@@ -1003,8 +1003,8 @@ async def test_the_document_check_is_on_by_default_and_says_what_it_keeps(
     await playwright_async.expect(signed_in).to_have_accessible_description(
         re.compile(
             "Checks each PDF, Word and PowerPoint file during the scan.*"
-            "downloads each of them on this website with your sign-in, as you.*"
-            "lists files on other sites but does not download them"
+            "downloads each of them once through your signed-in browser, as you, also from "
+            "other sites.*Another site you are also signed in to sees the download as you"
         )
     )
 

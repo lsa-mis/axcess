@@ -895,13 +895,16 @@ function DocumentsCoverageNote({ recorded }: { recorded: boolean }) {
           check turned off. A new scan with the document check on lists the site’s documents.
         </p>
         {/* Sign-in scans check documents since 2026-11-16, through the
-            person's sign-in and only on the signed-in site (the developer's
-            decision). Said here because a file on another site then reads
-            "could not check" with the scan's-settings reason, which alone
-            would not tell the reader why. */}
+            person's signed-in browser. Until 2026-11-30 this said they
+            downloaded files only from the signed-in site; the code never
+            did that (the browser's download rule allows any public site),
+            and the developer chose to describe what it does rather than
+            change it (2026-11-30). Said here because it is a privacy fact:
+            another site the person is signed in to sees the download as
+            them (AGENTS.md, Interface language rule 4). */}
         <p>
-          A scan that signs in to a site downloads files only from that site, with the sign-in. It
-          lists files on other sites but does not download them.
+          A scan that signs in to a site downloads each file through your signed-in browser, also
+          from other sites. Another site you are also signed in to sees the download as you.
         </p>
       </div>
     </ReportNote>

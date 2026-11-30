@@ -626,10 +626,11 @@ A file with no problem that makes it Mostly sure is [Not sure](#not-sure),
 even when it lists possible problems: a person must still check its
 reading order, how good its alt text is, and its table headers. Every other
 file, and any file Axcess could not open, is "Could not check", with the
-reason. It is on by
-default for every scan that does not sign in (**Check the documents the pages
-link to**, under Checks on the New scan page), and a sign-in scan never runs
-it. While a scan runs, the scanning page's **Document check** column shows it
+reason. The document check is on by default in every scan, of a public
+website or of a site with a sign-in (**Check the documents the pages link
+to**, under Checks on the New scan page). In a scan of a site with a sign-in,
+Axcess downloads each file through your signed-in browser, also from other
+sites; another site you are also signed in to sees the download as you. While a scan runs, the scanning page's **Document check** column shows it
 on each page: the page's document links are found and its files are
 checked, each file once; a file on this site that a page links to is checked
 in its own row.

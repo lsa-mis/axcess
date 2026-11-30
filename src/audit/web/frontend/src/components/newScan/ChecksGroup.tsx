@@ -193,8 +193,10 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
             downloaded too, since this is the one check that reaches beyond
             the scanned site (AGENTS.md, Interface language rule 4: never
             drop a privacy fact). In a sign-in scan its own hint replaces
-            that one: there the PDFs download with the person's sign-in,
-            and files on other sites are not downloaded (2026-11-16). In a
+            that one: there the files download through the person's
+            signed-in browser, also from other sites, and another site they
+            are signed in to sees that as them (2026-11-30; until then it
+            wrongly said other sites' files were not downloaded). In a
             public scan that follows robots.txt, a line says Google Drive
             files will not be downloaded (Google's robots.txt asks scanners
             not to), so the reader learns it before scanning, not from the
