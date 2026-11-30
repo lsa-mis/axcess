@@ -20,6 +20,9 @@ from audit.db import queue
 
 SCAN_ID = 7
 SEED = "https://site.example.test/"
+# A worker that never returns fails the test instead of hanging the suite:
+# the one below once waited forever for a sitemap reader it never had.
+WORKER_TIMEOUT_SECS = 10
 
 
 class _FakeFetcher:
@@ -76,7 +79,9 @@ async def test_a_closed_browser_stops_the_crawl_and_keeps_every_try(
     _enqueue(tmp_db, 29)
     ctx = _context(tmp_db, browser_closed=True)
 
-    await asyncio.gather(*(_worker(ctx) for _ in range(8)))
+    await asyncio.wait_for(
+        asyncio.gather(*(_worker(ctx) for _ in range(8))), timeout=WORKER_TIMEOUT_SECS
+    )
 
     assert ctx.browser_closed
     assert calls <= 8, "each worker stops after its first failure at most"
@@ -97,7 +102,7 @@ async def test_a_page_that_fails_with_the_browser_running_still_uses_its_tries(
     _enqueue(tmp_db, 1)
     ctx = _context(tmp_db, browser_closed=False)
 
-    await _worker(ctx)
+    await asyncio.wait_for(_worker(ctx), timeout=WORKER_TIMEOUT_SECS)
 
     assert not ctx.browser_closed
     row = tmp_db.execute("SELECT state, attempts FROM jobs").fetchone()

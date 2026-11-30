@@ -838,9 +838,10 @@ async def run_crawl(
             # such a scan must get every document from its browser.
             async with asyncio.TaskGroup() as tg:
                 if config.read_sitemaps and not config.browser_only:
+                    # Cleared before any worker starts, so none passes the
+                    # wait before the reader has begun.
+                    ctx.sitemap_read.clear()
                     tg.create_task(_read_sitemap_pages(ctx, client, normalized_seed))
-                else:
-                    ctx.sitemap_read.set()
                 for _ in range(config.workers):
                     tg.create_task(_worker(ctx))
             # After the last page and before synthesis: the PDF checks the
@@ -1435,10 +1436,14 @@ class _WorkerContext:
     # browser crashing). Workers stop and the scan ends interrupted, so it
     # can be continued (see _worker).
     browser_closed: bool = False
-    # The sitemap's pages: set when the sitemaps have been read (or there
-    # are none to read), and whether they have been queued, which happens
-    # once, when the links run out (_queue_sitemap_pages).
-    sitemap_read: asyncio.Event = field(default_factory=asyncio.Event)
+    # The sitemap's pages: set when the sitemaps have been read, and whether
+    # they have been queued, which happens once, when the links run out
+    # (_queue_sitemap_pages). Set from the start, so a context with no
+    # sitemap reader never waits for one; the crawl clears it only when it
+    # starts the reader. Unset by default, a worker built without the reader
+    # (as in test_worker_browser_closed) waited forever once its queue ran
+    # out.
+    sitemap_read: asyncio.Event = field(default_factory=lambda: _set_event())
     sitemap_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     sitemap_queued: bool = False
 
@@ -2636,6 +2641,13 @@ async def _read_sitemap_pages(
         log.warning("crawl.sitemap_failed", error_type=type(exc).__name__)
     finally:
         ctx.sitemap_read.set()
+
+
+def _set_event() -> asyncio.Event:
+    """An ``asyncio.Event`` that is already set."""
+    event = asyncio.Event()
+    event.set()
+    return event
 
 
 async def _queue_sitemap_pages(ctx: _WorkerContext) -> None:
