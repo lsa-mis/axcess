@@ -517,8 +517,8 @@ class LinkedFileTracker:
         # "Disallow: /" there (2026-11-16), so a scan that follows robots.txt
         # lists Drive files as not checked, and one set to ignore it
         # downloads them (the developer's decision, 2026-11-16). A sign-in
-        # scan without a Google sign-in keeps its own fetcher, whose egress
-        # policy refuses a file on another site.
+        # scan without a Google sign-in keeps its own fetcher, which
+        # downloads from any public site, other sites included (2026-11-30).
         # A Google Doc or Slides deck: the Word or PowerPoint file Google
         # exports (google.export_address), and robots.txt is asked about
         # that address; Google's allows /document and /presentation
@@ -905,7 +905,8 @@ _FETCH_REASON: dict[str, formats.Reason] = {
     "broken_link": "broken_link",
     "too_large": "too_large",
     "timed_out": "timed_out",
-    # A sign-in scan's download refused by its egress policy (another site).
+    # A sign-in scan's download refused by its egress policy (a private or
+    # loopback address, an unsafe redirect).
     "blocked": "blocked",
 }
 _CHECK_REASON: dict[str, formats.Reason] = {

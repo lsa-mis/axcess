@@ -97,7 +97,17 @@ const MAX_NOTES = 2000;
  * puts exactly those elements back as they were, so a slip costs one
  * press and the common case costs none. The two buttons take turns in
  * one place, and focus moves to whichever is there. The outcome is said
- * on the "Your review:" line, in the region's one status region.
+ * on the "Checked by a person:" line, in the region's one status region.
+ *
+ * Until it is offered (no element of this issue reported yet, and more
+ * than one element on screen to mark), a line in its place says how to get
+ * it: "Report one element first. Then you can mark the rest as repeats in
+ * one press." The developer did not find the button and asked whether it
+ * had been removed (2026-11-30), so the way to it is said in words, where
+ * it will appear (W3C COGA, "Making Content Usable", paraphrased: make it
+ * clear what to do next, https://www.w3.org/TR/coga-usable/). Text, not an
+ * unavailable button: a control that does nothing yet invites a press that
+ * fails, and the developer chose the hint over it.
  *
  * Suggested notes. An element with no saved notes opens with notes built
  * from the scan (``suggestIssueNotes``: page state, element, problem, in
@@ -145,10 +155,14 @@ export default function ElementReview({
    * which knows every element in it. ``markCount`` is how many have no
    * review yet (0 hides the button, as does no element of the issue being
    * reported yet); ``undoCount`` how many the last press changed.
+   * ``needsReport``: the button is held back only because nothing of this
+   * issue is reported yet, and there are elements it would mark; the hint
+   * that says so shows in its place.
    */
   bulk?: {
     markCount: number;
     undoCount: number;
+    needsReport?: boolean;
     busy: boolean;
     message: { text: string; error?: boolean } | null;
     onMark: () => Promise<void>;
@@ -262,16 +276,29 @@ export default function ElementReview({
 
   return (
     <div className="min-w-0 text-sm text-fg">
-      {/* The review at a glance: the decision as a chip, then the notes.
-          The outcome of a save is said on the "Your review:" line, which has
-          room to spare: beside the chip, a long decision ("Checked: a repeat
-          of one already reported") pushed it onto a line of its own, and
-          under the buttons it did the same, so the region grew and moved
-          the saved page below. */}
-      <div className="flex flex-wrap items-baseline gap-x-2">
+      {/* The review at a glance, one label and its value per line, then the
+          button (the developer's layout, 2026-11-30): "Checked by a person:
+          Not checked yet", "Issue notes: None yet", [Review this element].
+          It was "Your review:" with the decision as a chip on the line under
+          it. The labels are the words the rest of the app uses for these two
+          things: "Checked by a person" is the issue page's column and the
+          dialog's question, "Issue notes" the ITS technical review's column.
+          The developer's draft said "Review status" and "Review notes";
+          "review status" is a word the terms table rules out, because
+          "status" is where a fix stands (New, In progress, Fixed), and the
+          developer chose the current words (docs/plain-language.md; W3C
+          COGA: the same word for the same thing). The outcome of a save
+          ("Saved.") is said at the end of the first line, in its status
+          region; a long decision wraps the line rather than pushing the
+          region taller than it needs. */}
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <p id={summaryLabelId} className="font-semibold">
-          Your review:
+          Checked by a person:
         </p>{" "}
+        <span id={summaryId}>
+          <ReviewDecisionChip value={value.decision} />
+          {dirty && <span className="font-semibold"> Not saved yet</span>}
+        </span>{" "}
         <p
           role="status"
           className={cn(
@@ -281,12 +308,6 @@ export default function ElementReview({
         >
           {status.text}
         </p>
-      </div>{" "}
-      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span id={summaryId}>
-          <ReviewDecisionChip value={value.decision} />
-          {dirty && <span className="font-semibold"> Not saved yet</span>}
-        </span>
       </div>
       {/* Two lines at most, so the panel stays about as tall as the element
           facts beside it and the saved page below keeps its place; the
@@ -346,6 +367,11 @@ export default function ElementReview({
           repeat of one already reported. Elements already checked are not changed.
         </span>
       </div>
+      {bulk?.needsReport && bulk.markCount === 0 && bulk.undoCount === 0 && (
+        <p className="mt-2 text-sm text-fg-muted">
+          Report one element first. Then you can mark the rest as repeats in one press.
+        </p>
+      )}
 
       <dialog
         ref={dialogRef}

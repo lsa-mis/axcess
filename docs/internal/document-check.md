@@ -159,9 +159,12 @@ developer's decision), on by default. Its PDFs download only through the
 signed-in browser's request client (`SignedInFileFetcher` in `fetch.py`,
 made by `ManualAuthenticationSession.create_authenticated_file_fetcher`), with
 the person's cookies, and every address and redirect goes through the
-sign-in scan's egress policy first. A file on another site is refused, never
-downloaded anonymously instead, and reads "Could not check" with the reason
-`blocked`. The crawl will not start the check without that fetcher
+sign-in scan's egress policy first. That policy allows any public site, so a
+file on another site is downloaded too, through the signed-in browser and
+never anonymously; only a private or loopback address or an unsafe redirect is
+refused (reason `blocked`). Until 2026-11-30 this note, the New scan hint and
+the Documents tab said other sites' files were not downloaded; the developer
+chose to describe the code rather than change it. The crawl will not start the check without that fetcher
 (`CrawlConfig.documents_signed_in`, `run_crawl`'s `file_fetcher`); the
 protected agent pipeline never runs it. Playwright reads a response whole,
 so the 10 MB limit is checked from a HEAD request's declared size first and
