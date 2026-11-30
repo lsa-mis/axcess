@@ -771,6 +771,8 @@ async def run_crawl(
                 scope=scope,
                 allow_subdomains=config.allow_subdomains,
                 protected=config.browser_only,
+                # As many downloads at once as the scan has workers.
+                concurrency=config.workers,
             )
             if _linked_files_on(config)
             else None

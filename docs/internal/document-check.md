@@ -32,8 +32,9 @@ because a crawler "document" is an HTML page.
 ## Timing: downloads run beside the crawl, never in front of it
 
 **Rule: a page worker never waits for a document download.** The crawl
-has `workers` page workers; the document check has its own downloads
-(`DOWNLOAD_CONCURRENCY` at a time). After a page is read:
+has `workers` page workers; the document check has its own downloads, as
+many at a time as the scan has workers (since 2026-11-30; it was
+`DOWNLOAD_CONCURRENCY`, 4). After a page is read:
 
 1. `record_page` stores the page's document links (fast, no network).
 2. `queue_page` queues the PDFs this page reaches that are not checked
@@ -195,8 +196,9 @@ about as much: a 50-page scan of hr.umich.edu makes about 57 page requests
 and 110 PDF downloads, at least 83 s of requests at the crawl's 2 a
 second, while the page crawl alone takes about 95 s, so pages and PDFs
 now share an almost full rate limit. The per-host connection limit is not
-the bottleneck: the app sets it to the worker count (8 by default), and at
-most 4 downloads run at once. The rate limit is the floor.
+the bottleneck: the app sets it to the worker count (8 by default), and
+downloads now run as many at once as that too (4 until 2026-11-30). The
+rate limit is the floor.
 
 ## Creation and modified dates (2026-11-25)
 

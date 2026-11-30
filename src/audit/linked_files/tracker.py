@@ -143,7 +143,10 @@ class _Downloads:
 #: PDFs downloaded by ``check_pending`` per scan. The ones the crawler
 #: fetched itself are checked from its response and do not count.
 MAX_DOWNLOADS = 200
-#: Downloads at once. Each host is still limited by the crawl's own limiter.
+#: Downloads at once when the scan does not say. A scan passes its own
+#: number of workers (the developer's choice, 2026-11-30), so the document
+#: check keeps up with the pages that find the files. Each host is still
+#: limited by the crawl's own limiter (requests per second, per host).
 DOWNLOAD_CONCURRENCY = 4
 #: Longest the checks may take on one PDF. pypdf is pure Python, so a hostile
 #: file can be slow; past this the file is "timed out" and the crawl moves on.
@@ -165,6 +168,7 @@ class LinkedFileTracker:
         scope: HostScope,
         allow_subdomains: bool,
         protected: bool = False,
+        concurrency: int = DOWNLOAD_CONCURRENCY,
     ) -> None:
         self._conn = conn
         #: A sign-in scan: the log leaves out file addresses (check_log).
@@ -185,7 +189,7 @@ class LinkedFileTracker:
         # across the whole scan, and a file being checked for one page is
         # awaited, not downloaded again, by another.
         self._started = 0
-        self._semaphore = asyncio.Semaphore(DOWNLOAD_CONCURRENCY)
+        self._semaphore = asyncio.Semaphore(max(1, concurrency))
         self._in_flight: dict[int, asyncio.Task[None]] = {}
         # One task per page whose PDFs are being checked; see queue_page.
         self._background: set[asyncio.Task[None]] = set()
