@@ -17,7 +17,7 @@
  * copy said "DOM states", "interaction states", "Click-Through states" and
  * "views opened by clicking"; those should not reach a reader.
  */
-import type { FindingType, ReviewLane, WcagRef } from "../api/types";
+import type { FindingType, ReviewLane, UnvisitedCounts, WcagRef } from "../api/types";
 import { REVIEW_TYPE_LABEL } from "./terms";
 
 export const CLICK_THROUGH = "Click-Through";
@@ -29,6 +29,52 @@ export const CLICK_THROUGH_STATES_LABEL = "Page states opened by clicking";
 
 export function clickThroughStates(count: number): string {
   return `${count.toLocaleString()} ${count === 1 ? CLICK_THROUGH_STATE : CLICK_THROUGH_STATES}`;
+}
+
+/**
+ * Pages a scan found but did not visit, by reason, as the value of the
+ * "Found but not visited" row in "How this scan ran" (ReportSummary,
+ * ReportScanNote). Only the reasons that apply are named, in the order a
+ * reader can act on them: raise the page limit, raise the link depth, then
+ * the pages kept out on purpose, then the pages a stopped scan never
+ * reached. "Page limit" and "link depth" are the in-sentence names
+ * docs/plain-language.md gives the New scan form's "Maximum pages" and
+ * "Maximum link depth", which the same list shows a line above, so the
+ * reader can find the setting to change (SC 3.2.4 Consistent
+ * Identification, Level AA). Blocked pages name both causes, because a
+ * reader who sees only "blocked" may think the site refused the scan.
+ *
+ * The coverage ticket put this as a line under "Pages visited". Main then
+ * moved the facts under the numbers to one short line (ScanFacts) and gave
+ * the details to "How this scan ran", so the breakdown is a row there, and
+ * "7 of 60 found" beside "Pages visited" already shows the gap (merged
+ * 2026-11-30). Rejected: also adding it to ScanFacts, which would say the
+ * same thing twice on one screen (COGA, one way to one thing).
+ *
+ * Returns null when every page the scan found was visited: the row would
+ * tell the reader nothing (the developer's rule on the coverage ticket).
+ * A report from before these pages were counted says "Not recorded", the
+ * word the same list uses for a missing pages-found count, because a
+ * missing count is a limitation, never zero (AGENTS.md, Interface language
+ * rule 4).
+ */
+export function unvisitedPagesText(counts: UnvisitedCounts | null): string | null {
+  if (counts === null) return "Not recorded";
+  const total = counts.page_limit + counts.depth_limit + counts.blocked + counts.stopped;
+  if (total === 0) return null;
+  const n = (count: number) => count.toLocaleString();
+  const reasons = [
+    counts.page_limit > 0 ? `${n(counts.page_limit)} over the page limit` : null,
+    counts.depth_limit > 0 ? `${n(counts.depth_limit)} beyond the link depth` : null,
+    counts.blocked > 0
+      ? `${n(counts.blocked)} blocked by robots.txt or by links a scan never follows, such as Sign out`
+      : null,
+    counts.stopped > 0 ? `${n(counts.stopped)} not reached before the scan ended` : null,
+  ].filter((reason): reason is string => reason !== null);
+  // One reason already carries the total; "18 pages: 18 over the page
+  // limit" said the number twice.
+  if (reasons.length === 1) return reasons[0];
+  return `${n(total)} ${total === 1 ? "page" : "pages"}: ${reasons.join(", ")}`;
 }
 
 /** Which family of checks produced an issue type's evidence. Table order. */

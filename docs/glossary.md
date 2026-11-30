@@ -311,7 +311,23 @@ each scan. Neither part shows that a site meets WCAG. Not to be confused with
 ### Crawl
 
 How a scan moves through a site: Axcess starts at the address you give,
-follows links to find more pages, and tests each page in the [scope](#scope).
+follows links and buttons to find more pages, and tests each page in the
+[scope](#scope). It also reads the site's sitemap (the list of pages a site
+publishes for search engines). The pages links lead to come first; the pages
+only the sitemap lists are tested after them, if the page limit leaves room.
+A scan that signs in does not read the sitemap. A page found only through the
+sitemap is marked that way in the scan's data.
+
+### Pages found but not visited
+
+Pages in the [scope](#scope) that a scan learned about but did not test.
+They are part of "Pages found". "How this scan ran" on the report counts them
+by reason: over the page limit, beyond the link depth (more clicks from the
+start page than the scan was set to follow), blocked (the site's robots.txt
+asked scanners to stay out, or it is a link a scan never follows, such as
+Sign out), or not reached before the scan ended (it was stopped or failed).
+It gives counts only, not a list. Reports from before these pages were
+counted say "Not recorded".
 
 ### When a scan does not complete
 
@@ -334,9 +350,10 @@ the report could not open yet (such as Google Docs before 2026-11-18).
 Pages the scan tried but could not load, which the report summary counts
 under the number of pages visited ("3 pages could not be loaded"); a page
 that answered with an error, such as "Sign-in required", is listed with that
-status instead. The
-report does not list pages skipped because the site asked scanners to stay out
-(its robots.txt file) or because they were outside the [scope](#scope).
+status instead. Pages the scan skipped because the site asked scanners to stay
+out (its robots.txt file) are counted under
+[pages found but not visited](#pages-found-but-not-visited); pages outside the
+[scope](#scope) are not counted at all.
 
 ### Scope
 

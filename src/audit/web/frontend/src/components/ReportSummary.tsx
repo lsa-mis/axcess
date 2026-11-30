@@ -5,7 +5,7 @@ import type { IssueRow, ScanDetail } from "../api/types";
 import MethodCoverageLedger, { methodsRan } from "./MethodCoverageLedger";
 import { Card, Disclosure } from "./ui";
 import { cn } from "../lib/cn";
-import { CLICK_THROUGH_STATES_LABEL } from "../lib/labels";
+import { CLICK_THROUGH_STATES_LABEL, unvisitedPagesText } from "../lib/labels";
 import { SCAN_END_LABEL } from "../lib/terms";
 import { NUMBERS } from "./newScan/copy";
 
@@ -411,6 +411,10 @@ export function ReportCoverageNote({ scan, rows }: { scan: ScanDetail; rows: Iss
  * (``scan_note``, migration 0039), such as a sign-in scan that went back
  * from several tabs to one, follows them.
  *
+ * "Found but not visited" says why the pages found were not visited, by
+ * reason (``unvisitedPagesText``, lib/labels.ts, which records why it is a
+ * row here). It follows "Pages visited", the two numbers it explains.
+ *
  * The labels are the New scan form's ("Maximum pages", "Maximum link
  * depth"), so a setting has one name on both screens (SC 3.2.4 Consistent
  * Identification, Level AA). An inline ``dl``, the pattern Compare's legend
@@ -423,6 +427,12 @@ export function ReportScanNote({ scan }: { scan: ScanDetail }) {
     ["How it ended", endText(coverage)],
     ["Pages found", coverage.pages_found != null ? coverage.pages_found.toLocaleString() : "Not recorded"],
     ["Pages visited", coverage.pages_visited.toLocaleString()],
+    ...(() => {
+      // Not counted for a scan still running: the counts are made when it ends.
+      if (coverage.ended === "running") return [];
+      const text = unvisitedPagesText(coverage.unvisited);
+      return text === null ? [] : [["Found but not visited", text] as [string, string]];
+    })(),
     // Both were on a line under the report's numbers until 2026-11-27,
     // when the developer removed it; here so no limitation is dropped
     // (Interface language rule 4). Page states stay at zero, because zero
@@ -444,12 +454,28 @@ export function ReportScanNote({ scan }: { scan: ScanDetail }) {
           </div>
         ))}
       </dl>
-      <p className="mt-3 max-w-prose text-sm text-fg-muted">
-        A page is found when the scan finds a link to it. The scan stops looking for new pages when it reaches its
-        maximum pages, when it is stopped, or when it fails, and it does not follow links deeper than its maximum
-        link depth. The site may have more pages than it found. &ldquo;Stopped before the scan finished&rdquo; means
-        someone pressed Stop or Axcess closed while the scan ran.
-      </p>
+      {/* Two versions, because reports made before the sitemap and
+          not-visited counts were added counted pages found differently
+          (coverage.counts_known_pages), and each paragraph must say what
+          its report's numbers mean (Interface language rule 5). */}
+      {coverage.counts_known_pages ? (
+        <p className="mt-3 max-w-prose text-sm text-fg-muted">
+          A page is found when the scan finds a link to it, or when the site&rsquo;s sitemap (its list of pages for
+          search engines) names it. A scan that signs in does not read the sitemap. The scan visits the pages its
+          links lead to first, then the pages only the sitemap names. Pages it does not visit are still counted as
+          found: pages over the page limit or beyond the link depth, pages that are blocked, and pages it had not
+          reached when it was stopped or failed. The site may have more pages than it found.
+          &ldquo;Stopped before the scan finished&rdquo; means someone pressed Stop or Axcess closed while the scan
+          ran.
+        </p>
+      ) : (
+        <p className="mt-3 max-w-prose text-sm text-fg-muted">
+          A page is found when the scan finds a link to it. The scan stops looking for new pages when it reaches its
+          maximum pages, when it is stopped, or when it fails, and it does not follow links deeper than its maximum
+          link depth. The site may have more pages than it found. &ldquo;Stopped before the scan finished&rdquo;
+          means someone pressed Stop or Axcess closed while the scan ran.
+        </p>
+      )}
     </ReportNote>
   );
 }

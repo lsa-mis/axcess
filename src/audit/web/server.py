@@ -1574,8 +1574,10 @@ def create_app(
             # earlier one, which a site's first report never has.
             "has_other_reports": other_reports,
             # How much of the site this scan covered, as facts: pages found,
-            # pages visited, the limits chosen and how it ended. This replaces
-            # the old "partial report" label for a stopped scan.
+            # pages visited, the limits chosen, how it ended, and why the
+            # pages found were not visited (``coverage.unvisited``, from
+            # audit.db.crawl_coverage). This replaces the old "partial
+            # report" label for a stopped scan.
             "coverage": coverage.model_dump(),
             "blocked": blocked,
             "progress": progress,
