@@ -1,6 +1,6 @@
 """The pages a crawl knew about, and what it says about the ones it skipped.
 
-Covers ``audit.db.crawl_coverage`` (migration 0032), the link sources in
+Covers ``audit.db.crawl_coverage`` (migration 0051), the link sources in
 ``audit.crawler.links``, tracking-parameter normalization, and sitemap
 reading restricted to the scanned host.
 """
@@ -19,7 +19,7 @@ from audit.crawler.sitemap import discover_sitemaps, read_site_sitemaps
 from audit.crawler.url_policy import normalize
 from audit.db import crawl_coverage
 
-MIGRATION = Path(__file__).parents[2] / "src/audit/db/migrations/0032_crawl_coverage"
+MIGRATION = Path(__file__).parents[2] / "src/audit/db/migrations/0051_crawl_coverage"
 BASE = "https://x.test/docs/"
 
 
@@ -85,13 +85,16 @@ def test_finalize_counts_each_reason(tmp_db: sqlite3.Connection) -> None:
 
     counts = crawl_coverage.finalize(tmp_db, scan_id=scan_id, max_depth=10, page_limit_reached=True)
 
-    assert (counts.page_limit, counts.depth_limit, counts.blocked) == (2, 1, 1)
+    assert (counts.page_limit, counts.depth_limit, counts.blocked, counts.stopped) == (2, 1, 1, 0)
     row = tmp_db.execute(
-        "SELECT unvisited_page_limit, unvisited_depth_limit, unvisited_blocked "
-        "FROM scans WHERE id = ?",
+        "SELECT unvisited_page_limit, unvisited_depth_limit, unvisited_blocked, "
+        "unvisited_stopped, pages_found FROM scans WHERE id = ?",
         (scan_id,),
     ).fetchone()
-    assert tuple(row) == (2, 1, 1)
+    # Pages found: every page the scan knew of. No page row was saved here,
+    # so it is the 2 waiting, 1 too deep and 1 blocked; the duplicate and
+    # the folder's slash-less twin are not counted again.
+    assert tuple(row) == (2, 1, 1, 0, 4)
 
 
 def test_finalize_does_not_blame_the_page_limit_when_it_was_not_reached(
@@ -102,7 +105,48 @@ def test_finalize_does_not_blame_the_page_limit_when_it_was_not_reached(
     counts = crawl_coverage.finalize(
         tmp_db, scan_id=scan_id, max_depth=10, page_limit_reached=False
     )
-    assert counts.page_limit == 0
+    # Not reached because the scan ended first (stopped or failed).
+    assert (counts.page_limit, counts.stopped) == (0, 1)
+
+
+def test_pages_found_counts_pages_visited_and_failed_once(tmp_db: sqlite3.Connection) -> None:
+    scan_id = _scan(tmp_db)
+    for name in ("a.html", "landing.html", "broken.html", "saved-error.html"):
+        crawl_coverage.note_known(tmp_db, scan_id=scan_id, url=BASE + name, depth=1, via="link")
+    _page(tmp_db, scan_id, BASE + "a.html")
+    crawl_coverage.set_outcome(tmp_db, scan_id=scan_id, url=BASE + "a.html", outcome="visited")
+    # A redirect's landing address is marked visited but has no page row of
+    # its own: it is the page saved under the address that led to it.
+    crawl_coverage.set_outcome(
+        tmp_db, scan_id=scan_id, url=BASE + "landing.html", outcome="visited"
+    )
+    crawl_coverage.set_outcome(tmp_db, scan_id=scan_id, url=BASE + "broken.html", outcome="failed")
+    _page(tmp_db, scan_id, BASE + "saved-error.html")
+    crawl_coverage.set_outcome(
+        tmp_db, scan_id=scan_id, url=BASE + "saved-error.html", outcome="failed"
+    )
+
+    crawl_coverage.finalize(tmp_db, scan_id=scan_id, max_depth=10, page_limit_reached=False)
+
+    found = tmp_db.execute("SELECT pages_found FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    # 2 page rows, plus the failed page that left none. The landing address
+    # is not a second page.
+    assert found["pages_found"] == 3
+    assert crawl_coverage.count_found_live(tmp_db, scan_id) == 3
+
+
+def test_sitemap_not_visited_keeps_the_sitemap_order(tmp_db: sqlite3.Connection) -> None:
+    scan_id = _scan(tmp_db)
+    for name in ("c.html", "a.html", "b.html"):
+        crawl_coverage.note_known(tmp_db, scan_id=scan_id, url=BASE + name, depth=1, via="sitemap")
+    crawl_coverage.set_outcome(tmp_db, scan_id=scan_id, url=BASE + "a.html", outcome="visited")
+    crawl_coverage.note_known(
+        tmp_db, scan_id=scan_id, url=BASE + "linked.html", depth=1, via="link"
+    )
+    assert crawl_coverage.sitemap_not_visited(tmp_db, scan_id=scan_id) == [
+        BASE + "c.html",
+        BASE + "b.html",
+    ]
 
 
 def test_finalize_marks_pages_only_a_sitemap_led_to(tmp_db: sqlite3.Connection) -> None:
@@ -132,7 +176,7 @@ def test_one_scan_never_counts_another_scans_pages(tmp_db: sqlite3.Connection) -
     crawl_coverage.note_known(tmp_db, scan_id=scan_b, url=BASE + "b.html", depth=11, via="link")
     _page(tmp_db, scan_b, BASE + "b.html")
     counts = crawl_coverage.finalize(tmp_db, scan_id=scan_a, max_depth=10, page_limit_reached=True)
-    assert (counts.page_limit, counts.depth_limit, counts.blocked) == (0, 0, 0)
+    assert (counts.page_limit, counts.depth_limit, counts.blocked, counts.stopped) == (0, 0, 0, 0)
     assert (
         crawl_coverage.page_for_address(
             tmp_db, scan_id=scan_a, url=BASE + "b.html", raw=BASE + "b.html"

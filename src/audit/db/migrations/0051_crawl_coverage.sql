@@ -1,4 +1,4 @@
--- 0032 — remember every page a crawl knew about, and say which it skipped.
+-- 0051 — remember every page a crawl knew about, and say which it skipped.
 --
 -- A crawl used to keep only the pages it visited (``pages``) and the queue it
 -- worked from (``jobs``). A page it found but never reached, because of the
@@ -15,7 +15,9 @@
 --               not been visited
 --
 -- When the crawl ends, the scan stores how many known pages it did not visit,
--- by reason. NULL means the scan predates this count, not zero.
+-- by reason: the page limit, the link depth limit, blocked, or the scan
+-- stopped first. NULL means the scan predates this count, not zero. It also
+-- stores pages_found (migration 0040) from this table: every page it knew of.
 -- pages.found_only_in_sitemap marks a page no link led to.
 CREATE TABLE crawl_known_urls (
     scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
@@ -39,3 +41,4 @@ CREATE INDEX idx_pages_scan_final_url ON pages(scan_id, final_url);
 ALTER TABLE scans ADD COLUMN unvisited_page_limit INTEGER;
 ALTER TABLE scans ADD COLUMN unvisited_depth_limit INTEGER;
 ALTER TABLE scans ADD COLUMN unvisited_blocked INTEGER;
+ALTER TABLE scans ADD COLUMN unvisited_stopped INTEGER;

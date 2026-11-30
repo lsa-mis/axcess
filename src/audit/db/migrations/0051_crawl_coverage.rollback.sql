@@ -1,4 +1,5 @@
--- Roll back 0032. Reports go back to not counting pages they did not visit.
+-- Roll back 0051. Reports go back to not counting pages they did not visit.
+ALTER TABLE scans DROP COLUMN unvisited_stopped;
 ALTER TABLE scans DROP COLUMN unvisited_blocked;
 ALTER TABLE scans DROP COLUMN unvisited_depth_limit;
 ALTER TABLE scans DROP COLUMN unvisited_page_limit;

@@ -7,23 +7,59 @@ again. If a word is missing or unclear, please open an issue on GitHub.
 ## Report groups
 
 The Issues table's **How sure** column puts every [issue type](#issue-type)
-in one of these three groups: how sure Axcess is that it is a real problem.
+in one of these four groups: how sure Axcess is that it is a real problem.
+The table opens showing every group. A line over the table counts each one and
+says what [Not sure](#not-sure) and [For information](#for-information) mean;
+**Show only Mostly sure and Measured** there, or the **How sure** boxes in the
+**Filter issues** menu, narrow the table. Exports always include every group.
 
 ### Mostly sure
 
-A result where a [rule engine](#rule-engine) ([axe-core](#axe-core) or
-[Siteimprove Alfa](#siteimprove-alfa)) failed a fixed, machine-testable rule,
-such as an image with no [alt text](#alt-text). These rules give the same result
-every time, so these are the most certain results. Start here: check that the
-rule applies to that part of the page, fix it, test the fix, then
-[rescan](#rescan-comparison) to see if it is still found.
+A result Axcess is close to certain about. It comes from one of two places:
+
+- a [rule engine](#rule-engine) ([axe-core](#axe-core) or
+  [Siteimprove Alfa](#siteimprove-alfa)) failed a fixed, machine-testable
+  rule, such as an image with no [alt text](#alt-text). These rules give the
+  same result every time.
+- the [form error check](#form-error-check) saw a clear failure: after the
+  press, a field was marked in error, or a general error message appeared,
+  and no text named the field and said what was wrong.
+- the [page code check](#page-code-check) read a fact from the page code,
+  such as a form field whose only name is its placeholder text.
+
+Start here: check that the result applies to that part of the page, fix it,
+test the fix, then [rescan](#rescan-comparison) to see if it is still found.
 
 - Good to know: some Mostly sure issues are [best practices](#best-practice),
   not WCAG failures. The Issues table's WCAG column shows Best practice for
   these.
-- Why "mostly": a fixed rule can still be wrong about a page, so check each one
-  (see [Zero false positive goal](#zero-false-positive-goal)).
+- Why "mostly": a fixed rule or a clear-looking form error can still be wrong
+  about a page, so check each one (see
+  [Zero false positive goal](#zero-false-positive-goal)).
 - Called "Barrier" in earlier versions of Axcess.
+
+### Measured
+
+A result where a [browser check](#browser-check) measured the page itself and
+no AI was used: the [keyboard trap](#keyboard-trap) check, the
+[reflow](#reflow) check at phone width, the check for a changed Tab order (positive tabindex), and the
+[motion check](#motion-check). The measurement is repeatable, but it can miss
+how a person uses the page. For example, focus that looks stuck may leave
+with a key the check did not press. Check each occurrence on the page before
+you report it.
+
+- Shown when the Issues table opens, after Mostly sure.
+- In exports and the written report it is handled like [Not sure](#not-sure):
+  it stays a lead until a person records a decision.
+- Three browser checks are not Measured: text cut off at 200% zoom
+  ([resize text](#resize-text)), text cut off with wider
+  [text spacing](#text-spacing), and a focused control hidden behind a sticky
+  bar ([focus not obscured](#focus-not-obscured)). A check of a real report
+  in November 2026 found the zoom and sticky bar checks reporting problems
+  that were not on the page. The text spacing check finds cut-off text the
+  same way as the zoom check. All three are marked Not sure until they are
+  shown to be right on real pages.
+- Added in November 2026. Earlier these results were marked Not sure.
 
 ### Not sure
 
@@ -32,11 +68,16 @@ confirm before you report it. Open the page and check the item
 yourself. If it is a real problem, record that in its [status](#status) and fix
 it; if not, mark it as a [false positive](#false-positive) with a short note.
 
-- Found by: a [browser check](#browser-check) (such as focus, zoom, or reflow),
-  the [keyboard trap](#keyboard-trap) check, a [motion check](#motion-check),
-  image text whose [alt text](#alt-text) is missing or does not match, a
+- Found by: the reading-order check, the three browser checks that are not
+  yet trusted (text cut off at 200% zoom, text cut off with wider text
+  spacing, and a focused control hidden behind a sticky bar), the
+  [form error check](#form-error-check) when its result is unclear, image
+  text whose [alt text](#alt-text) is missing or does not match, a
   [local AI model](#local-ai-model) (such as for link text, headings, or form
-  labels), or a [Siteimprove Alfa](#siteimprove-alfa) "cannot tell" result.
+  labels), an [axe-core](#axe-core) "needs review" result, a
+  [Siteimprove Alfa](#siteimprove-alfa) "cannot tell" result, or the
+  [page code check](#page-code-check)'s guess that text styled like a heading
+  should be one.
 - Called "Needs review" in earlier versions of Axcess.
 
 ### For information
@@ -45,7 +86,9 @@ A record kept so you can see what was checked, not a problem to fix. You do not
 need to act on it, and it should not be reported as an issue.
 
 - Examples: text in an image whose [alt text](#alt-text) already says the same
-  words, and results from older checks that are no longer considered reliable.
+  words, a link whose `title` repeats its own text (found by the
+  [page code check](#page-code-check)), and results from older checks that
+  are no longer considered reliable.
 - Called "Informational" in earlier versions of Axcess.
 
 ## Issues and findings
@@ -135,8 +178,9 @@ field.
 The text that finds one [element](#element) in the page code. The rule check
 (axe) and the browser checks record it as a CSS selector, such as
 `main > h2`. The rule check (Alfa) records it as an XPath, a path from the top
-of the page, such as `/html[1]/body[1]/main[1]/h2[1]`. The page inspector names
-which one it shows and can copy it.
+of the page, such as `/html[1]/body[1]/main[1]/h2[1]`. The app does not show
+it: each occurrence shows its element code (HTML) instead. The CSV, JSON and
+Excel exports keep it, for developers.
 
 ## Severity and priority
 
@@ -150,9 +194,10 @@ Moderate.
 
 ### Priority
 
-A High, Medium, or Low label in the Issues table that combines
-[impact](#impact) with how many pages an issue type touches. Because it rewards
-spread, a severe problem on a single page shows as Low, so check its impact too.
+A High, Medium, or Low label in the Issues table. It starts from the
+[impact](#impact) rating, so a critical problem is High even on one page. More
+pages and more occurrences raise it. Not sure lowers it, so a Not sure issue
+type is never High: a person must confirm it first.
 
 ### Status
 
@@ -161,6 +206,29 @@ Accepted risk (a known problem your team chose not to fix for now), or Not a
 problem (a [false positive](#false-positive)). The last four need a short
 reason. The Excel workbook uses Not Started for New, Resolved for Fixed, and
 Not an Issue for Not a problem.
+
+### Checked by a person
+
+A person's choice about an element in the page inspector, under **Your review
+of this element**:
+
+- **Not checked yet**: no one has decided. This is where every element starts.
+- **Checked: a problem to report**: a person looked at it, and it is a real
+  problem.
+- **Checked: a repeat of one already reported**: a real problem, but the same
+  as one already reported, such as the same menu on another page. Which
+  elements are repeats is the person's call; Axcess does not decide it.
+
+It is separate from the [status](#status): In progress means a fix is planned,
+which is a different decision. The **Pages with this issue** table counts it
+for each page: Not checked yet, 2 of 6 checked, or All checked.
+
+### Issue notes
+
+What a person writes about one element in the page inspector, for the vendor:
+where the problem is, what is wrong, and what to fix. The name matches the
+Issue notes column of the ITS technical review. Email addresses, phone numbers
+and sign-in tokens are removed when the notes are saved.
 
 ## WCAG terms
 
@@ -179,6 +247,28 @@ WCAG 2.2 has 55 success criteria at Levels A and AA.
 The written description of an image that [screen readers](#screen-reader) read
 aloud, and that appears if the image does not load. WCAG calls it a text
 alternative.
+
+### Alt text verdict
+
+On a report's Images tab, one verdict on each image's alt text:
+
+- **Needs alt text**: the image has no alt attribute, or it has empty alt
+  text (`alt=""`) but the scan read text in it. Found in the page code.
+- **Needs better alt text**: the image has alt text, but it only partly
+  matches, or does not match, the text the scan read in the image. For an
+  image with no text in it, the local AI model said so when a person asked.
+- **Good alt text**: it matches the text in the image, or the local AI model
+  said it is good when a person asked.
+- **Needs a person to check**: Axcess could not judge the alt text, so a
+  person must. This happens when the image has no text to compare and no one
+  has asked the local AI model, or when the local AI model said one alt text
+  is good but the image has other alt text on other pages. Empty alt text on
+  an image with no text means the author marked it decorative; a person
+  checks that it adds nothing. (Called "Not checked yet" until November
+  2026.)
+
+A verdict from the local AI model, and its suggested alt text, is a lead for
+a person to confirm. No verdict proves that the site meets WCAG.
 
 ### Conformance
 
@@ -207,23 +297,53 @@ What a scan actually checked: which pages it tested, which checks ran, and how
 many [page states](#page-state) it reached. The report shows this under **What
 was checked**, above the Issues table.
 
+### Coverage page
+
+The page at the bottom of the sidebar that answers two questions in two parts.
+**What Axcess checks** is built from Axcess's own code and is the same for
+every site: for each WCAG criterion, whether Axcess checks it, partly checks
+it, gives AI hints, or leaves it to you, plus an estimate from a published
+study of how many real problems Axcess finds. **What Axcess found** counts the
+[occurrences](#occurrence) in the completed reports on this computer, after
+each scan. Neither part shows that a site meets WCAG. Not to be confused with
+[scan coverage](#scan-coverage), which is what one scan checked.
+
 ### Crawl
 
-How a scan moves through a site: Axcess starts at the address you give, reads
-the site's sitemap (the list of pages a site publishes for search engines),
+How a scan moves through a site: Axcess starts at the address you give,
 follows links and buttons to find more pages, and tests each page in the
-[scope](#scope). A page found only through the sitemap is marked that way in
-the scan's data.
+[scope](#scope). It also reads the site's sitemap (the list of pages a site
+publishes for search engines). The pages links lead to come first; the pages
+only the sitemap lists are tested after them, if the page limit leaves room.
+A scan that signs in does not read the sitemap. A page found only through the
+sitemap is marked that way in the scan's data.
 
 ### Pages found but not visited
 
-Pages in the [scope](#scope) that a scan learned about but did not test. The
-report summary counts them under the number of pages visited, by reason:
-over the page limit, beyond the link depth (more clicks from the start page
-than the scan was set to follow), or blocked (the site's robots.txt asked
-scanners to stay out, or it is a link a scan never follows, such as Sign out).
-It gives counts only, not a list. Reports from before these pages were counted
-say "not counted".
+Pages in the [scope](#scope) that a scan learned about but did not test.
+They are part of "Pages found". "How this scan ran" on the report counts them
+by reason: over the page limit, beyond the link depth (more clicks from the
+start page than the scan was set to follow), blocked (the site's robots.txt
+asked scanners to stay out, or it is a link a scan never follows, such as
+Sign out), or not reached before the scan ended (it was stopped or failed).
+It gives counts only, not a list. Reports from before these pages were
+counted say "Not recorded".
+
+### When a scan does not complete
+
+How a scan that did not complete ended, as the Reports list shows it:
+
+| Status | What happened | What you can do |
+| --- | --- | --- |
+| Stopped | A person pressed Stop. The pages it had not reached yet are dropped. | **Scan again** makes a new report. |
+| Not finished | Axcess closed during the scan. The pages it had not reached yet are kept. | **Continue scan** carries on the same report, with the settings it started with. |
+
+Both are still reports when they saved a page. **Scan again** always makes
+a new report: it never continues an older one (since 2026-11-20). A
+sign-in scan cut off this way cannot be continued, because its signed-in
+browser closed with Axcess. When a report is continued, Axcess also checks
+the files it had not finished checking, and files the version that started
+the report could not open yet (such as Google Docs before 2026-11-18).
 
 ### Pages not reached
 
@@ -256,6 +376,23 @@ page again in each new [page state](#page-state) it reaches. It is on by
 default. On the New scan form it is **Open menus, tabs, and pop-up windows
 (Click-Through)**.
 
+### Browser the site sees
+
+The browser name a scan sends to the site with every page request. Developers
+call it the user agent. By default Axcess sends Chrome's name, with the
+version of Chrome it runs and this computer's system ("Chrome on this
+computer"), so the site serves the page a visitor in Chrome gets. Some sites
+show a different page, or block scans, when a scanner names itself. On the
+New scan form, under **Speed and browser window**, you can choose Axcess's
+own name instead, so the site can see that a scanner is visiting, or another
+browser, such as Safari on iPhone, or type your own. (Until November 2026
+Axcess sent its own name by default.)
+
+Only the name changes. Every page still opens in Chromium, so a site that
+checks what the browser can do may still tell. The site's robots.txt rules
+for Axcess still apply. In a sign-in scan, the sign-in window sends the
+same name, so the site sees one browser throughout.
+
 ## Accuracy
 
 ### False positive
@@ -268,7 +405,8 @@ it out of the written report's worklist.
 
 Our goal is that nothing Axcess marks [Mostly sure](#mostly-sure) is a false
 positive, which is why only rule-engine failures go there and every other
-check waits for a person. It is a goal, not a guarantee, so confirm each
+check waits for a person. A [Measured](#measured) result is shown beside
+them, under its own name, and still waits for a person before it is reported. It is a goal, not a guarantee, so confirm each
 Mostly sure issue on the page before you report it.
 
 ## Testing methods
@@ -290,6 +428,14 @@ can only be judged this way.
 Software that reads a page aloud, or shows it on a braille display, for people
 who are blind or have low vision. JAWS, NVDA, and VoiceOver are common screen
 readers.
+
+### Rotor (VoiceOver)
+
+VoiceOver's list of page parts on a Mac, such as headings, links, and
+landmarks. Open it with Control + Option + U, then press Right Arrow to move
+from one kind of part to the next. NVDA on Windows has the same kind of list,
+called the Elements List (NVDA key + F7). Issue guidance for landmark,
+heading, and link issues gives the full steps for both.
 
 ### Keyboard focus
 
@@ -315,7 +461,10 @@ Axcess runs [axe-core](#axe-core) by default and can also run, or instead run,
 ### axe-core
 
 The open-source rule engine from Deque Systems. By default, Axcess runs a
-bundled copy on every [rendered page](#rendered-page).
+bundled copy on every [rendered page](#rendered-page). When axe-core cannot
+decide a result by itself, such as the contrast of text over an image, it
+reports "needs review", and Axcess puts that result [Not sure](#not-sure), as
+its own issue type ending ", a person must decide".
 
 ### Siteimprove Alfa
 
@@ -333,22 +482,209 @@ tools can run it the same way.
 ### Browser check
 
 A check that measures how a page behaves in a real browser, such as resizing it
-to phone width or pressing Tab through it. Its results are marked
-[Not sure](#not-sure).
+to phone width or pressing Tab through it. Most of its results are marked
+[Measured](#measured). Four are marked [Not sure](#not-sure): the
+reading-order check, because a vision model judges it, and the three checks
+named under [Measured](#measured) that are not yet trusted. The
+[form error check](#form-error-check)'s clear failures are
+[Mostly sure](#mostly-sure), and its unclear ones Not sure.
 
 ### Motion check
 
 A check for audio that plays by itself with no control, and for autoplaying
 video or scrolling marquee text with no way to pause it (WCAG 1.4.2 and 2.2.2).
-Its results are marked [Not sure](#not-sure), and in the app it runs only
+Its results are marked [Measured](#measured), and in the app it runs only
 when you turn on **Check motion and animation**.
+
+### Form error check
+
+A check for forms that show an error without saying in words what is wrong
+([error identification](#error-identification), WCAG 3.3.1). It presses each
+form's submit button once, with nothing typed. By default it stops the form
+from being sent, so a form that only the site's server checks is counted as
+could not judge. On New scan you can choose instead to let it send a form to
+the site when every field is empty, and check the page the site sends back:
+use that only on a site you own or a test site, because the site may still
+act on an empty form, for example by emailing a blank message to someone. It
+never presses sign-in, payment, search or delete forms, and it checks only a
+form's first step. Each result comes with a picture of the form before and
+after the press. A clear failure is marked [Mostly sure](#mostly-sure): a
+field marked in error, or a general error message, and no text that names the
+field and says what is wrong. An unclear one is marked [Not sure](#not-sure),
+as "Form may show an error without describing it in text": for example a
+"Required" hint that only turns red, or a message only screen readers get.
+Reports made before 5 November 2026 mark every result Not sure. In the app it is on by
+default for public websites (**Check that forms describe their errors**,
+under **Checks** on New scan) and never runs in a sign-in scan.
+
+### Page code check
+
+A check that reads each page's code (the [rendered page](#rendered-page)'s
+DOM) for problems the [axe-core](#axe-core) rule check does not look for. It
+runs right after axe-core, reads the page only as it loaded (not after
+clicking), and changes nothing on the page. Each problem it finds is its own
+[issue type](#issue-type), and each one says how sure Axcess is. It is on by
+default (**Check the page code for problems the rule check misses**, under
+**Checks** on New scan), and it also runs in a sign-in scan made in the app.
+It looks for:
+
+- a form field whose only name is its placeholder text, the hint inside the
+  field that disappears when someone types (WCAG 3.3.2). Marked
+  [Mostly sure](#mostly-sure).
+- a label whose `for` value matches no field, so the label is tied to
+  nothing (WCAG 1.3.1). Marked [Mostly sure](#mostly-sure).
+- a `title` on a link, button or field that repeats its visible text, so
+  some screen readers read the words twice. A [best practice](#best-practice),
+  not a WCAG failure. Marked [For information](#for-information).
+- a short line of text that is bold or large, on its own line, with more
+  content after it, but that is not marked up as a heading (WCAG 1.3.1). This
+  is a guess from the text's style, so it is marked [Not sure](#not-sure),
+  and at most 20 are reported a page.
+
+### Creation date
+
+The day a document says it was first created, in the Documents table. Axcess
+reads it from the file itself: a Word or PowerPoint file's document
+properties, or a PDF's document information or XMP metadata. It is not the
+day the file was posted on the site, because a file copied from an older one
+keeps the older date, and it is only as right as the clock of the computer
+that made the file. A Google Doc, Sheet or Slides file carries none, so its
+date is **Not known**, as it is for a file Axcess could not open and for a
+report made before Axcess version 0.2.12. The exception: a scan with
+**Google sign-in** on reads the day Google's File, Details says the Google
+file was created, when the account signed in can open that file.
+
+### Document check
+
+The check behind the report's **Documents** tab. While the scan runs, Axcess
+records every PDF, Word, Excel, PowerPoint, OpenDocument, RTF and Google file
+the scanned pages link to or show inside the page (in a frame, object or
+embed), including links that appear only after a click, and files on other
+sites. During the scan it downloads each PDF, Word (.docx) and PowerPoint
+(.pptx) file once (at most 10 MB, at most 200 downloads a scan), checks it on
+your computer with no AI, and keeps only the result, in the background while
+the scan goes on to the next page. A Google Doc or Google Slides file is
+downloaded as the Word or PowerPoint file Google exports, and checked as
+that; Google Sheets are not downloaded (Google asks scanners not to). A link to
+a document is never visited as a page, so documents take no part of the page
+limit and do not appear in Pages visited. A scan stopped part way keeps the
+results for the files it reached. In code these are called *linked files*, because in the crawler a
+"document" means a web page.
+
+A PDF is marked [Mostly sure](#mostly-sure) when it fails one of these:
+
+- not tagged: it has no structure tree, so a screen reader cannot tell
+  headings, lists and tables apart (WCAG 1.3.1);
+- no text a screen reader can read: no page of the first 50 has text, as in a
+  scan saved as pictures (WCAG 1.1.1);
+- its security settings forbid copying text for accessibility;
+- no document title (WCAG 2.4.2, technique PDF18);
+- no language set (WCAG 3.1.1, technique PDF16);
+- a form field without a name a screen reader can say: no tooltip, or a
+  tooltip a script left behind such as "undefined" (WCAG 4.1.2, technique
+  PDF12). Only files with form fields get this check;
+- a link with no text inside it, so a screen reader can only say "link"
+  (WCAG 2.4.4, technique PDF11). Only tagged files with links;
+- an image tagged as a figure with no alt text (WCAG 1.1.1, technique PDF1).
+  Only tagged files with images. Axcess does not judge whether alt text is
+  good, or whether an image is only decoration;
+- a formula tagged as one with no alt text, so a screen reader cannot read
+  the math (WCAG 1.1.1). Only tagged files with formulas;
+- a table cell under the wrong heading: a cell that sits under one column on
+  the page but is tagged in another, often a heading over several columns
+  tagged as one cell, so a screen reader reads it under the wrong heading
+  (WCAG 1.3.1). Axcess compares where each cell's text is on the page with
+  the column its tags give it;
+- a table whose rows have different numbers of cells, counting merged cells,
+  where Axcess did not see a cell out of place: for example a label across
+  the table tagged as one cell, or a table past the first 50 pages, whose
+  text Axcess does not place (WCAG 1.3.1). Both table checks run only on
+  tagged files with tables;
+- text a screen reader skips: visible text outside the tags, not counting the
+  top and bottom 5% of a page, where headers and footers go (WCAG 1.3.1).
+  Only tagged files.
+
+The first five run on every PDF Axcess opens; the other seven were added
+from 2026-11-17, so a report made before then did not run them.
+
+A Word or PowerPoint file is marked [Mostly sure](#mostly-sure) when it fails
+one of these (Axcess's own rules, modelled on Microsoft's Accessibility
+Checker). These checks made no false alarm on the real files we tested
+them on:
+
+- images without alt text: a picture, chart, diagram or video with no alt
+  text that is not marked as decorative; alt text of only spaces or marks
+  counts as none (WCAG 1.1.1). The same check, and the same words in the
+  report, as the PDF one, except that in a PDF only missing alt text counts;
+- slides without a title (PowerPoint; WCAG 2.4.6);
+- no language set (WCAG 3.1.1).
+
+It also lists **possible problems**, which a person must judge and which
+never make a file Mostly sure:
+
+- tables without a header row: a table that is a plain grid of at least 2
+  rows and 2 columns (no merged cells, no table inside it) whose first row
+  is not marked as a header row (WCAG 1.3.1). A person must check whether
+  the table holds data: a table that only lays out a form or a page needs
+  no header row. Tables with merged cells are not listed, but a person must
+  check them too;
+- no headings: a Word document that uses no heading style but has a line
+  in bold that is a paragraph of its own and one sentence or less, such as
+  "Construction Records" (WCAG 1.3.1). A person must check whether the line
+  is a heading. Lines in tables, in text boxes and in Word's Title and
+  Subtitle styles are not looked at;
+- link text that is a web address or "click here" (WCAG 2.4.4);
+- heading levels skipped (Heading 1, then Heading 3);
+- no document title. Word and PowerPoint show the file name, not the
+  title. A Google Doc or Slides deck is not checked for a title at all:
+  Google's exports never have one, and its author cannot set one.
+
+A file with no problem that makes it Mostly sure is [Not sure](#not-sure),
+even when it lists possible problems: a person must still check its
+reading order, how good its alt text is, and its table headers. Every other
+file, and any file Axcess could not open, is "Could not check", with the
+reason. It is on by
+default for every scan that does not sign in (**Check the documents the pages
+link to**, under Checks on the New scan page), and a sign-in scan never runs
+it. While a scan runs, the scanning page's **Document check** column shows it
+on each page: the page's document links are found and its files are
+checked, each file once; a file on this site that a page links to is checked
+in its own row.
+
+### Google sign-in
+
+A New scan setting, "Sign in to Google for Google files", off unless you turn
+it on, for a scan with the document check on: a scan of a public website or
+a scan of a site with a sign-in. Before the scan, a browser window opens on
+this computer for you to sign in to Google. In a scan of a site with a
+sign-in, it opens after you sign in to the site, as a second, separate
+browser window. The document check then downloads Google Docs and Slides
+through that sign-in, so files shared only with signed-in accounts can be
+checked, and reads each Google Doc, Sheet and Slides file's creation and
+last-changed days from Google's File, Details. It opens only the Google
+files the pages link to, as Google's robots.txt allows, one each second, and
+changes nothing. The page checks never use this sign-in: in a scan of a site
+with a sign-in, they use only your sign-in to the site. When the scan ends,
+Axcess signs out of Google and deletes that browser's data.
 
 ### Local AI model
 
 An optional AI model that reads text (a language model) or looks at images (a
-vision model), running on your own computer through a free program called
-Ollama. Axcess never installs one for you, and AI results
-are never marked [Mostly sure](#mostly-sure).
+vision model), running on your own computer. The desktop app runs it in its
+own private AI service: the AI program (llama.cpp), which comes with the app,
+kept away from the internet. It downloads the models only from **Settings >
+AI features**, after you choose a size (Small, Standard or Large). If you [run Axcess from source
+code](https://github.com/lsa-mis/axcess#run-from-source) or on a server, it can
+use an Ollama you run instead. AI results are never marked [Mostly sure](#mostly-sure)
+or [Measured](#measured).
+
+### AI features
+
+Optional model-based suggestions and checks that run on this computer.
+You can choose them when the desktop app first opens or in **Settings > AI
+features**. Turning AI off keeps downloaded models and saved results, but
+stops new model calls and Axcess's private AI service. It does not stop an
+Ollama you started yourself. Regular checks and [OCR](#ocr) still work.
 
 ### OCR
 
@@ -397,6 +733,13 @@ A control that has [keyboard focus](#keyboard-focus) should not be completely
 hidden behind something else on the page, such as a sticky header that stays
 on screen while you scroll (WCAG 2.4.11).
 
+### Error identification
+
+When a form finds a mistake, such as an empty required field, it should say
+in words which field is wrong and what is wrong (WCAG 3.3.1). A field that only
+turns red, or a message drawn as a picture, tells nothing to someone who cannot
+see the colour or who uses a [screen reader](#screen-reader).
+
 ### Target size
 
 Buttons and links should be at least 24 by 24 CSS pixels, or have enough space
@@ -425,11 +768,42 @@ side by side and links to it. No longer found means only that the later scan did
 find that issue type again. It is not proof of a fix, so check the page
 yourself before you mark its occurrences Fixed.
 
+### AI suggestion
+
+A fix that the local AI model suggests for one [occurrence](#occurrence),
+when you press **Suggest a fix (AI)** on a page's details. It has a view for
+developers (element code before and after) and a view for content editors
+(steps and text to paste). It is written on this computer and can be wrong,
+so check it before you use it. It is off unless an administrator turns it
+on. See [AI fix suggestions](./ai-suggestions.md).
+
 ### Draft export
 
 An export downloaded from the app before expert review is finished. The app
 marks it DRAFT in the file name and inside the file; command-line exports are
 not marked.
+
+### Redacted copy
+
+An export downloaded with **Remove private details (redact)** turned on in
+the **Export report** menu. Axcess replaces likely private details in the file
+with "[redacted]": form field values, email addresses, phone numbers, card and
+ID numbers, and secret codes (tokens) in web addresses and page code. Element
+locators, check names, WCAG criteria and page addresses stay, so a developer
+can still find and fix each problem. The file name ends in `_REDACTED`, and a
+notice inside the file says the same.
+
+Redaction is best effort. It can miss names and other private text, and it
+does not change text inside images, so screenshots are left out. It changes
+only the download: the report in Axcess keeps everything. Check the file
+before you share it.
+
+Element locators (CSS selectors) are kept whole, so that each still finds its
+element. A locator that quotes a value from the page, such as
+`input[data-owner="jane@example.com"]`, therefore still shows that value. The
+same value is replaced everywhere else in the file. The fix brief for a coding
+agent is the exception: it redacts inside locators too, and tells the agent
+when a locator is no longer exact.
 
 ### Configured search
 

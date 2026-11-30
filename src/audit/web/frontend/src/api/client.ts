@@ -1,4 +1,6 @@
 import type {
+  DocumentOnPage,
+  ScanDocumentResponse,
   ScanSettingsSnapshot,
   A11yByRuleResponse,
   A11yDrillFinding,
@@ -15,19 +17,31 @@ import type {
   ManualChecksResponse,
   ManualOutcome,
   PageEvidence,
+  ScanPagesResponse,
+  ScanPagesSort,
+  ScanDocumentsResponse,
   PageInspection,
   DiffReport,
   ExportFormat,
+  OccurrenceReview,
+  OccurrenceReviewRequest,
   ExportOptions,
   FindingDetail,
+  ReportImage,
+  ReportImagesFilter,
+  ReportImageDetail,
+  ReportImagesResponse,
   FindingsFilter,
   FindingsPage,
   FindingStatus,
   GroupedFindingsResponse,
   IssuesResponse,
+  CreateScanResult,
+  CurrentGoogleSignIn,
   CurrentLocalSignIn,
   LocalLoginScanPayload,
   LocalLoginScanState,
+  GoogleSignInState,
   LocalSignInState,
   LocalAnalysisCapability,
   NewScanPayload,
@@ -47,7 +61,19 @@ import type {
   ScanSummary,
   SiteGroup,
   ScopePreview,
+  AiInstallStatus,
+  AiPlan,
+  MyModelFile,
+  AiPreferences,
+  AiTierId,
+  SuggestionAvailability,
+  SuggestionFeedback,
+  SuggestionOccurrenceKind,
+  SuggestionRecord,
   TrackingData,
+  CoverageChecks,
+  CoverageFound,
+  WcagVersion,
 } from "./types";
 
 /**
@@ -120,6 +146,40 @@ async function request<T>(input: string, init?: RequestInit): Promise<T> {
 }
 
 /**
+ * Copy one GGUF file the person chose into Axcess's AI folder.
+ *
+ * XMLHttpRequest, not fetch: fetch reports no upload progress, and a model
+ * file is gigabytes. The browser streams the file from disk.
+ */
+function copyMyModel(
+  file: File,
+  kind: MyModelFile["kind"],
+  onProgress: (fraction: number) => void,
+  forModel: string | null = null,
+): Promise<MyModelFile> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const query = new URLSearchParams({ kind, name: file.name });
+    if (forModel) query.set("for_model", forModel);
+    xhr.open("PUT", `/api/ai/my-models?${query.toString()}`);
+    xhr.setRequestHeader("Accept", "application/json");
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(JSON.parse(xhr.responseText) as MyModelFile);
+      } else {
+        reject(new ApiError(xhr.status, apiErrorMessage(xhr.status, xhr.responseText)));
+      }
+    };
+    xhr.onerror = () => reject(new ApiError(0, "Axcess could not copy the file. Try again."));
+    xhr.send(file);
+  });
+}
+
+/**
  * Deliver the protected report's deliberately redacted Markdown summary.
  *
  * This is intentionally not an ``exportUrl`` anchor: the server requires an
@@ -174,8 +234,9 @@ function dispositionFilename(header: string | null): string | null {
 async function downloadExport(
   scanId: number,
   format: ExportFormat,
-): Promise<{ filename: string; sizeBytes: number; draft: boolean }> {
-  const res = await fetch(exportUrl(scanId, format, true), {
+  redact = false,
+): Promise<{ filename: string; sizeBytes: number; draft: boolean; redacted: boolean }> {
+  const res = await fetch(exportUrl(scanId, format, true, redact), {
     credentials: "same-origin",
     cache: "no-store",
   });
@@ -191,7 +252,31 @@ async function downloadExport(
     filename,
     sizeBytes: blob.size,
     draft: res.headers.get("X-Axcess-Export-State") === "draft",
+    redacted: res.headers.get("X-Axcess-Export-Redaction") !== null,
   };
+}
+
+/**
+ * One report export's text, for the clipboard rather than a file.
+ *
+ * Same URL and refusals as ``downloadExport`` (a running, failed or deleted
+ * scan is refused with the server's own message), so copying a file and
+ * downloading it can never disagree about what the file holds.
+ */
+async function fetchExportText(
+  scanId: number,
+  format: ExportFormat,
+  redact = false,
+): Promise<string> {
+  const res = await fetch(exportUrl(scanId, format, true, redact), {
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new ApiError(res.status, apiErrorMessage(res.status, body));
+  }
+  return res.text();
 }
 
 /** The comparison API's row cap (``comparison.MAX_PAGE_SIZE``). Issue groups
@@ -228,12 +313,45 @@ export const api = {
     request<LocalLoginScanState>(`/api/local-sign-ins/${encodeURIComponent(signInId)}/start`, {
       method: "POST",
     }),
+  /** "I'm signed in to the site, next: sign in to Google": opens a second,
+   *  separate Google window for this sign-in. Checks nothing yet. */
+  openLocalSignInGoogle: (signInId: string) =>
+    request<LocalSignInState>(`/api/local-sign-ins/${encodeURIComponent(signInId)}/google`, {
+      method: "POST",
+    }),
   reopenLocalSignIn: (signInId: string) =>
     request<LocalSignInState>(`/api/local-sign-ins/${encodeURIComponent(signInId)}/reopen`, {
       method: "POST",
     }),
+  /** Reopens a sign-in scan's closed Google window, from the kept Google sign-in. */
+  reopenSignInGoogle: (signInId: string) =>
+    request<LocalSignInState>(
+      `/api/local-sign-ins/${encodeURIComponent(signInId)}/google/reopen`,
+      { method: "POST" },
+    ),
   cancelLocalSignIn: (signInId: string) =>
     request<LocalSignInState>(`/api/local-sign-ins/${encodeURIComponent(signInId)}/cancel`, {
+      method: "POST",
+    }),
+  getCurrentGoogleSignIn: () =>
+    request<CurrentGoogleSignIn>("/api/google-sign-ins/current", { cache: "no-store" }),
+  getGoogleSignIn: (signInId: string) =>
+    request<GoogleSignInState>(`/api/google-sign-ins/${encodeURIComponent(signInId)}`, {
+      cache: "no-store",
+    }),
+  /** "I'm signed in to Google, start scan": checks the sign-in, then starts the scan. */
+  startGoogleSignInScan: (signInId: string) =>
+    request<{ scan_id: number }>(`/api/google-sign-ins/${encodeURIComponent(signInId)}/start`, {
+      method: "POST",
+    }),
+  /** Reopens a closed Google window, from the kept Google sign-in. */
+  reopenGoogleSignIn: (signInId: string) =>
+    request<GoogleSignInState>(`/api/google-sign-ins/${encodeURIComponent(signInId)}/reopen`, {
+      method: "POST",
+    }),
+  /** Signs out of Google, closes the window and deletes its data. */
+  cancelGoogleSignIn: (signInId: string) =>
+    request<GoogleSignInState>(`/api/google-sign-ins/${encodeURIComponent(signInId)}/cancel`, {
       method: "POST",
     }),
   getLocalLoginScan: (scanId: number) =>
@@ -244,6 +362,12 @@ export const api = {
     request<EvaluationRecord>(`/api/scans/${scanId}/evaluation`),
   updateEvaluation: (scanId: number, payload: Partial<EvaluationRecord>) =>
     request<EvaluationRecord>(`/api/scans/${scanId}/evaluation`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  /** Save a person's review of the occurrences on one element of a page. */
+  saveOccurrenceReview: (scanId: number, pageId: number, payload: OccurrenceReviewRequest) =>
+    request<OccurrenceReview>(`/api/scans/${scanId}/pages/${pageId}/review`, {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
@@ -267,8 +391,90 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  /** One page of the pages a report visited; `limit` is at most 200. */
+  listScanPages: (
+    scanId: number,
+    { limit, offset, sort }: { limit: number; offset: number; sort: ScanPagesSort },
+  ) => {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+      sort,
+    });
+    return request<ScanPagesResponse>(`/api/scans/${scanId}/pages?${params}`);
+  },
+  /** One page of the files a report's pages link to; `limit` is at most 200. */
+  listScanDocuments: (scanId: number, { limit, offset }: { limit: number; offset: number }) => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    return request<ScanDocumentsResponse>(`/api/scans/${scanId}/documents?${params}`);
+  },
+  getScanDocument: (scanId: number, fileId: number) =>
+    request<ScanDocumentResponse>(`/api/scans/${scanId}/documents/${fileId}`),
+  getDocumentOnPage: (scanId: number, fileId: number, pageId: number) =>
+    request<DocumentOnPage>(`/api/scans/${scanId}/documents/${fileId}/pages/${pageId}`),
   getPageEvidence: (scanId: number, pageId: number) =>
     request<PageEvidence>(`/api/scans/${scanId}/pages/${pageId}`),
+  /** Desktop only: this computer, the AI sizes it can run, and the current setup. 404 elsewhere. */
+  startAiRuntime,
+  getAiRuntime,
+  getAiPlan: () => request<AiPlan>("/api/ai/plan", { cache: "no-store" }),
+  getAiPreferences: () => request<AiPreferences>("/api/ai/preferences", { cache: "no-store" }),
+  setAiEnabled: (enabled: boolean) =>
+    request<AiPreferences>("/api/ai/preferences", {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    }),
+  /** "Run AI on the graphics card only"; restarts AI when it runs. */
+  setAiGpuOnly: (gpuOnly: boolean) =>
+    request<AiPreferences>("/api/ai/preferences", {
+      method: "PUT",
+      body: JSON.stringify({ gpu_only: gpuOnly }),
+    }),
+  getAiInstall: () => request<AiInstallStatus>("/api/ai/install", { cache: "no-store" }),
+  /** Start or resume downloading the AI program and models for one size. */
+  installAi: (tier: AiTierId) =>
+    request<AiInstallStatus>("/api/ai/install", {
+      method: "POST",
+      body: JSON.stringify({ tier }),
+    }),
+  pauseAiInstall: () => request<AiInstallStatus>("/api/ai/install", { method: "DELETE" }),
+  /** Turn AI features off and delete what Axcess downloaded. */
+  removeAi: () => request<void>("/api/ai", { method: "DELETE" }),
+  copyMyModel,
+  /** Run your own model (files copied in before) in the private AI service. */
+  useMyModel: (model: string, imageAddon: string | null, sampling: Record<string, number> | null) =>
+    request<AiPlan>("/api/ai/my-models/use", {
+      method: "POST",
+      body: JSON.stringify({ model, image_addon: imageAddon, sampling, confirm: true }),
+    }),
+  /** Whether AI fix suggestions are turned on and their local model is ready. */
+  getSuggestionStatus: () =>
+    request<SuggestionAvailability>("/api/suggestions/status", { cache: "no-store" }),
+  /** Queue an AI fix suggestion for one occurrence. Nothing leaves this computer. */
+  requestSuggestion: (scanId: number, kind: SuggestionOccurrenceKind, occurrenceId: number) =>
+    request<SuggestionRecord>(`/api/scans/${scanId}/suggestions`, {
+      method: "POST",
+      body: JSON.stringify({ occurrence_kind: kind, occurrence_id: occurrenceId }),
+    }),
+  /** The newest suggestion for one occurrence, or null when there is none. */
+  getLatestSuggestion: (scanId: number, kind: SuggestionOccurrenceKind, occurrenceId: number) =>
+    request<SuggestionRecord | null>(
+      `/api/scans/${scanId}/occurrences/${kind}/${occurrenceId}/suggestion`,
+      { cache: "no-store" },
+    ),
+  cancelSuggestion: (scanId: number, suggestionId: number) =>
+    request<SuggestionRecord>(`/api/scans/${scanId}/suggestions/${suggestionId}/cancel`, {
+      method: "POST",
+    }),
+  setSuggestionFeedback: (
+    scanId: number,
+    suggestionId: number,
+    feedback: SuggestionFeedback | null,
+  ) =>
+    request<SuggestionRecord>(`/api/scans/${scanId}/suggestions/${suggestionId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify({ feedback }),
+    }),
   /**
    * Rendered page + DOM for the Page/DOM inspector. Serves the rendered
    * document persisted at scan time when present; otherwise re-renders the
@@ -295,7 +501,7 @@ export const api = {
     return request<ScopePreview>(`/api/scope-preview?${params}`);
   },
   createScan: (payload: NewScanPayload) =>
-    request<{ scan_id: number }>("/api/scans", {
+    request<CreateScanResult>("/api/scans", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
@@ -373,8 +579,16 @@ export const api = {
   /** Explicit, identity-protected download of the minimal redacted summary. */
   downloadProtectedRedactedExport,
   /** Name, size and draft state of each file the Export panel offers. */
-  getExportOptions: (scanId: number) => request<ExportOptions>(`/api/scans/${scanId}/exports`),
+  getExportOptions: (scanId: number, redact = false) =>
+    request<ExportOptions>(`/api/scans/${scanId}/exports${redact ? "?redact=true" : ""}`),
   downloadExport,
+  fetchExportText,
+  /**
+   * Continue a report that is not finished, with its own settings (409 when
+   * it has nothing left to scan, or another scan is running).
+   */
+  continueScan: (id: number) =>
+    request<{ scan_id: number }>(`/api/scans/${id}/continue`, { method: "POST" }),
   cancelScan: (id: number) =>
     request<{ ok: boolean }>(`/api/scans/${id}/cancel`, { method: "POST" }),
   /**
@@ -409,6 +623,29 @@ export const api = {
     if (filter.q) params.set("q", filter.q);
     return request<FindingsPage>(`/api/scans/${scanId}/findings?${params}`);
   },
+  /** One page of one group of the report's images (the Images tab). */
+  /** One image of the report, and every page it appears on (up to 2,000). */
+  getReportImage: (scanId: number, imageId: number) =>
+    request<ReportImageDetail>(`/api/scans/${scanId}/images/${imageId}`),
+  listReportImages: (scanId: number, filter: ReportImagesFilter) => {
+    const params = new URLSearchParams();
+    params.set("group", filter.group);
+    if (filter.verdict) params.set("verdict", filter.verdict);
+    if (filter.q) params.set("q", filter.q);
+    params.set("limit", String(filter.limit));
+    params.set("offset", String(filter.offset));
+    return request<ReportImagesResponse>(`/api/scans/${scanId}/images?${params}`);
+  },
+  /**
+   * Ask the local model about one image's alt text. A person's explicit
+   * request; the server saves the answer and returns the image's new row.
+   */
+  checkImageAlt: (scanId: number, imageId: number) =>
+    request<ReportImage>(`/api/scans/${scanId}/images/${imageId}/alt-check`, {
+      method: "POST",
+    }),
+  downloadImagesZip,
+  downloadScanPagesCsv,
   getFinding: (id: number) => request<FindingDetail>(`/api/findings/${id}`),
   setStatus: (id: number, status: FindingStatus, rationale?: string) =>
     request<{ status: FindingStatus }>(`/api/findings/${id}/status`, {
@@ -551,7 +788,7 @@ export const api = {
       responsibility?: string;
       abilities?: AbilityLabel | "";
       status?: FindingStatus | "";
-      review_lane?: "likely_barrier" | "expert_review" | "informational" | "" | (string & {});
+      review_lane?: "likely_barrier" | "measured" | "expert_review" | "informational" | "" | (string & {});
       finding_type?: FindingType | "" | (string & {});
       q?: string;
       sort?: string;
@@ -572,12 +809,104 @@ export const api = {
    * drift from the code.
    */
   getTracking: () => request<TrackingData>("/api/tracking"),
+  /** What Axcess checks for each WCAG criterion, built from its own code. */
+  getCoverageChecks: (version: WcagVersion) =>
+    request<CoverageChecks>(`/api/coverage/checks?version=${encodeURIComponent(version)}`),
+  /**
+   * What Axcess found, counted on request from this computer's completed
+   * reports: across the most recent ones, or one report.
+   */
+  getCoverageFound: (scanId?: number) =>
+    request<CoverageFound>(scanId ? `/api/coverage/found?scan_id=${scanId}` : "/api/coverage/found"),
 };
+
+/**
+ * A document's first-page picture, for <img src=…> (has_thumbnail rows only):
+ * ``small`` for the Documents table's 72 by 48 box, ``large`` for its own page.
+ */
+export const documentThumbnailUrl = (
+  scanId: number,
+  fileId: number,
+  size: "small" | "large" = "large",
+): string => `/api/scans/${scanId}/documents/${fileId}/thumbnail${size === "small" ? "?size=small" : ""}`;
 
 /** Direct URL (bypass fetch) for image blobs, used in <img src=…>. */
 export const blobUrl = (contentHash: string): string =>
   `/blobs/${contentHash}`;
 
-/** Download URL for a scan export; incomplete reports require explicit draft acknowledgement. */
-export const exportUrl = (scanId: number, format: string, acknowledgedDraft = false): string =>
-  `/api/scans/${scanId}/export/${format}${acknowledgedDraft ? "?draft=acknowledged" : ""}`;
+/**
+ * Fetch the Images tab's ZIP and hand it to the browser to save, the way
+ * Export report does (downloadExport): a plain download link was ignored in
+ * some windows (the developer's report, 2026-11-13), and fetching lets the
+ * page say it is working and show an error in words.
+ */
+/**
+ * Fetch one file and save it, then say what arrived: its name and size.
+ *
+ * ``fetch`` rather than a plain link, so a refusal or a server error reaches
+ * the page as text (ApiError) instead of being saved as the file. Used by
+ * every per-view download button (components/FileDownload.tsx).
+ */
+async function downloadFile(url: string, fallbackName: string): Promise<DownloadedFile> {
+  const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new ApiError(res.status, apiErrorMessage(res.status, body));
+  }
+  const blob = await res.blob();
+  const filename = dispositionFilename(res.headers.get("Content-Disposition")) ?? fallbackName;
+  saveBlob(blob, filename);
+  return { filename, sizeBytes: blob.size };
+}
+
+/** What a download saved: the file name and its size in bytes. */
+export interface DownloadedFile {
+  filename: string;
+  sizeBytes: number;
+}
+
+function downloadImagesZip(scanId: number): Promise<DownloadedFile> {
+  return downloadFile(imagesZipUrl(scanId), `report-${scanId}-images.zip`);
+}
+
+/** Every page a report visited, as CSV, in the order the list is sorted by. */
+function downloadScanPagesCsv(scanId: number, sort: ScanPagesSort): Promise<DownloadedFile> {
+  return downloadFile(scanPagesCsvUrl(scanId, sort), `report-${scanId}-pages-visited.csv`);
+}
+
+/** Download URL for the Pages visited list as CSV (``pages_csv.py``). */
+export const scanPagesCsvUrl = (scanId: number, sort: ScanPagesSort): string =>
+  `/api/scans/${scanId}/pages/export.csv?${new URLSearchParams({ sort })}`;
+
+/** Download URL for the Images tab's ZIP: pictures in folders by group and verdict, and a sheet. */
+export const imagesZipUrl = (scanId: number): string => `/api/scans/${scanId}/images/export.zip`;
+
+/**
+ * Download URL for a scan export; incomplete reports require explicit draft
+ * acknowledgement. ``redact`` asks for the redacted copy, with likely private
+ * details replaced by "[redacted]" (best effort, export only).
+ */
+export const exportUrl = (
+  scanId: number,
+  format: string,
+  acknowledgedDraft = false,
+  redact = false,
+): string => {
+  const params = new URLSearchParams();
+  if (acknowledgedDraft) params.set("draft", "acknowledged");
+  if (redact) params.set("redact", "true");
+  const query = params.toString();
+  return `/api/scans/${scanId}/export/${format}${query ? `?${query}` : ""}`;
+};
+
+/** Start only Axcess's private, isolated service after a deliberate button press. */
+export function startAiRuntime(): Promise<import("./types").AiRuntimeStartResponse> {
+  return request("/api/ai/runtime/start", {
+    method: "POST",
+    body: JSON.stringify({ confirm: true }),
+  });
+}
+
+export function getAiRuntime(): Promise<import("./types").AiRuntimeStatus> {
+  return request("/api/ai/runtime", { cache: "no-store" });
+}

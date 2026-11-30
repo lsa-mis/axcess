@@ -39,7 +39,7 @@ has the file-by-file tree.
 | Storage | `audit.db`, `audit.blob_store` | `repo`, `queue`, `BlobStore` |
 | Issue grouping | `audit.web.issues` | `list_issues`, `get_issue_detail` |
 | Web server | `audit.web.server` | `create_app` |
-| Exports | `audit.exports` | `csv_export`, `json_export`, `jira_export`, `markdown_report`, `xlsx_export`, `audit_report` |
+| Exports | `audit.exports` | `csv_export`, `json_export`, `jira_export`, `markdown_report`, `xlsx_export`, `its_review`, `audit_report` |
 | Login and protected scans | `audit.protected` | `session.ManualAuthenticationSession` |
 
 `src/audit/mcp_server.py` holds read-only, report-scoped tool functions for a
@@ -95,14 +95,24 @@ it accepts requests.
 2. **Fetch.** A plain HTTP fetch, then a render in Chromium. By default
    (`js_eager=True`) every HTML page is rendered. With `--static-only`, only
    pages that look like a script-only shell or a bot challenge are rendered.
-   `skip_static_when_rendering` (off by default) skips the plain fetch, and
-   login scans are always browser-only.
+   `skip_static_when_rendering` (off by default) skips the plain fetch. A
+   login scan is browser-only, except when it loads pages without running
+   scripts: then the plain fetch goes through the signed-in browser's own
+   request client (`AuthenticatedStaticFetcher`), never an anonymous one.
 3. **Record the page** with `_record_page`. The rendered HTML is stored
    gzipped, up to 2,000,000 uncompressed bytes, unless rendered storage is off.
 4. **Images.** `process_page` extracts images, stores them, and runs OCR and
    the vision model.
-5. **Rule engines.** axe-core results are persisted, then Alfa runs its own
-   browser capture of the same URL.
+5. **Rule engines.** axe-core results are persisted, then Alfa's. On a page
+   opened in the crawler's browser, Alfa took its snapshot in that tab right
+   after axe, and Click-Through and site search added one per page state
+   (`AlfaWorker.submit`); the checks run in one Node process for the whole
+   scan (`alfa_runner/worker.mjs`) and finish here (`alfa_states.settle`).
+   In a sign-in scan the worker runs in private mode (no error text from the
+   page in the log) and the snapshot comes from the signed-in tab, so no
+   cookie or browser state is handed to Node. A page read without the
+   browser gets Alfa's own browser capture of the URL instead
+   (`AlfaAnalyzer.run`; in a sign-in scan, with the session's state).
 6. **Browser checks.** Keyboard, responsive, focus, visual, and click-through
    results are persisted. These exist only for rendered pages.
 7. **AI language checks** run on the page's HTML, which is the rendered DOM
@@ -396,6 +406,7 @@ Exports read the database when you ask for one, through
 | Format | Built from | In the app's Export menu | On the command line |
 | --- | --- | --- | --- |
 | `xlsx` (remediation workbook) | `issues.list_issues` on a live connection | Yes | Yes |
+| `its` (U-M ITS Technical Review template, filled in) | `issues.list_issues` on a live connection, into `exports/templates/its_technical_review.xlsx` | Yes | Yes |
 | `audit` (audit report, Markdown) | `issues.list_issues` on a live connection | Yes | No |
 | `csv` (one row per finding) | `collector.collect_scan` | Yes | Yes, the default |
 | `json` (full evidence payload) | `collector.collect_scan` | Yes | Yes |
@@ -483,6 +494,19 @@ How it works:
    closed, the kept copy is used. With "Show the scanning browser window",
    the scan reuses the signed-in tabs instead, or a visible window reopened
    from the kept copy.
+   The scan gets one signed-in tab per worker ("Pages at once (workers)",
+   the same field and name as on the public form: 4 by default, at most 8
+   here; the interface never says "tabs"). Cookies, local storage and IndexedDB are shared by
+   every tab; sessionStorage belongs to one tab, so each tab after the first
+   is seeded with an in-memory copy of the first tab's. A copy can go stale
+   when the site issues a new token, and its pages then load as the sign-in
+   page. So a sign-in page in a copied tab is loaded again in the first tab
+   before any check runs (`audit.crawler.tab_pool`): if the first tab shows
+   the real page, the scan closes the other tabs, finishes in the first tab
+   alone, and writes a note on the report ("How this scan ran",
+   `scans.scan_note`); if it shows a sign-in page too, the page is recorded
+   as one, as before. If the site ends the whole sign-in, every tab is
+   signed out and the scan reports its sign-in pages as it always did.
 6. The crawl starts where sign-in landed, and the scope still comes from the
    URL you typed.
 7. When the scan ends, `session.close()` shuts the browsers and deletes the
@@ -541,7 +565,7 @@ for updates when the app window opens. This is what
 
 | Destination | When | Code |
 | --- | --- | --- |
-| The website you scan | Every scan: the plain HTTP fetch, the Chromium render, and Alfa's separate capture. A render also loads the page's own subresources from whatever hosts it names, such as CDNs. Only the click-through check's guard blocks cross-origin requests, and only while it operates controls. | `crawler/fetcher.py`, `crawler/js_fetcher.py`, `analyzer/alfa.py`, `analyzer/interaction/safety.py` |
+| The website you scan | Every scan: the plain HTTP fetch, the Chromium render, and, for a page read without the browser, Alfa's separate capture. A render also loads the page's own subresources from whatever hosts it names, such as CDNs. Only the click-through check's guard blocks cross-origin requests, and only while it operates controls. | `crawler/fetcher.py`, `crawler/js_fetcher.py`, `analyzer/alfa.py`, `analyzer/interaction/safety.py` |
 | The website you scan, from the page inspector | Opening a stored page: the capture gets the page's URL as `<base href>`, so the reviewer's browser loads that site's fonts and images live. Its stylesheets load live too, unless the scan saved the copy's CSS (`saved_copy_styles`, served by `/api/scans/{id}/pages/{page}/saved-styles.css`), which newer scans do. Its scripts never run. With no stored capture, the server renders the page again in a throwaway browser. | `frontend/src/routes/Inspector.tsx`, `web/page_inspector.py` |
 | Sign-in and two-factor services | Login scans only, while you sign in | `protected/session.py`, `protected/egress.py` |
 | Ollama, if you use it | The vision model, the visual reading-order check, the AI language checks, and one model-list request when the New scan form opens. The default address is `http://localhost:11434` (`AUDIT_OLLAMA_BASE_URL`). Axcess never pulls a model. | `config.py`, `web/server.py` |

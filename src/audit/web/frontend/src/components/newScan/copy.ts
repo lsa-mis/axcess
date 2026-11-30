@@ -53,11 +53,26 @@ export const GROUPS = {
   speed: {
     legend: "Speed and browser window",
     description:
-      "How fast the scan runs, and whether you can watch it.",
+      "How fast the scan runs, whether you can watch it, and which browser the site sees.",
   },
 } as const;
 
 /** Switch copy, keyed by the positive setting name used in `scanPolicy.ts`. */
+/** The form error check's three answers (ChecksGroup). The group's name is
+ *  SWITCHES.forms.label, so the rail and the report keep one name for it. */
+export const FORMS_CHOICE = {
+  off: { label: "Don’t check forms" },
+  page: {
+    label: "Check forms, and stop them from being sent",
+    hint: "Nothing reaches the site. A form that only the site’s server checks is counted as could not judge.",
+  },
+  send: {
+    label: "Check forms, and send empty ones to this site",
+    hint: "Use only on a site you own or a test site. Axcess sends a form only when every field is empty, then checks the page the site sends back. The site may still act on it, for example by emailing a blank message to someone.",
+  },
+  needsBrowser: "Needs a browser. Turn off Fast scan to use it.",
+} as const;
+
 export const SWITCHES = {
   whole_host: {
     label: "Scan the whole website",
@@ -65,7 +80,7 @@ export const SWITCHES = {
   },
   whole_host_login: {
     label: "Scan the whole signed-in website",
-    hint: "Ignores the path in the address above, but never leaves the website you sign in to.",
+    hint: "Ignores the path in the address above. Every signed-in page on this host is included.",
   },
   include_subdomain: {
     label: "Follow links to subdomains",
@@ -89,6 +104,46 @@ export const SWITCHES = {
     label: "Check that keyboard focus is never hidden",
     hint:
       "Finds the focus outline (the box that shows where the keyboard is) hidden behind sticky headers or footers. WCAG 2.4.11 is new in WCAG 2.2. A WCAG 2.1 scan reports it as Best practice.",
+  },
+  markup: {
+    label: "Check the page code for problems the rule check misses",
+    hint: "Reads each page’s code (HTML) for problems the rule check (axe) does not look for, such as a field named only by its placeholder text. It only reads the page and changes nothing.",
+  },
+  documents: {
+    label: "Check the documents the pages link to",
+    // Word and PowerPoint files, Google Docs and Slides are checked since
+    // 2026-11-17 (linked_files/office_check.py); the picture is a PDF's only.
+    hint: "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file, Google Doc and Google Slides file during the scan. Axcess downloads each of them once to this computer (up to 200, each up to 10 MB), also from other sites. It keeps the result and a picture of a PDF’s first page, not the file.",
+    // A sign-in scan's own hint, in place of the one above, not added to
+    // it: the public hint says files on other sites are downloaded, which
+    // is not true behind a sign-in (AGENTS.md, Interface language rule 5).
+    // Added to the public hint while robots.txt is followed (the
+    // developer's request, 2026-11-16): Google's robots.txt asks scanners
+    // not to download Drive files, so none is downloaded then.
+    driveRobotsNote:
+      "While Axcess follows robots.txt, it does not download files kept in Google Drive: Google asks scanners not to.",
+    hintSignedIn:
+      "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file during the scan. Axcess downloads each of them on this website with your sign-in, as you (up to 200, each up to 10 MB). It lists files on other sites but does not download them. It keeps the result and a picture of a PDF’s first page, not the file.",
+  },
+  // Under the document check, shown while it is on (the developer's
+  // request, 2026-11-26). Every privacy fact stays in the hint (AGENTS.md,
+  // Interface language rule 4): a window opens, what Axcess opens and how
+  // fast, that it changes nothing, and that the sign-in is ended and
+  // deleted. "as Google's robots.txt allows" keeps it true to the code:
+  // each page and download is asked of robots.txt (rule 5).
+  google_sign_in: {
+    label: "Sign in to Google for Google files",
+    hint: "Off by default. When on, a browser window opens before the scan for you to sign in to Google. Axcess then checks Google Docs and Slides that need a sign-in, and reads when each Google Doc, Sheet and Slides file was created and last changed (File, Details). Files kept in Google Drive download with this sign-in too, when robots.txt allows. It opens only the Google files the pages link to, as Google’s robots.txt allows, one each second, and changes nothing. When the scan ends, Axcess signs out and deletes that browser’s data.",
+    // The sign-in scan's own hint (2026-11-26): the same facts, plus the
+    // two windows, which one is for what, and that both browsers' data
+    // goes when the scan ends.
+    hintSignInScan:
+      "Off by default. When on, after you sign in to the site, a second, separate browser window opens for you to sign in to Google. Axcess then checks Google Docs and Slides that need a sign-in, and reads when each Google Doc, Sheet and Slides file was created and last changed (File, Details). Files kept in Google Drive download with this sign-in too, when robots.txt allows. It opens only the Google files the pages link to, as Google’s robots.txt allows, one each second, and changes nothing. Axcess uses the Google window only for these Google files. It checks the site’s pages in the site’s own browser, without your Google sign-in. When the scan ends, Axcess signs out of Google and deletes both browsers’ data.",
+  },
+  forms: {
+    label: "Check that forms describe their errors",
+    hint:
+      "Presses each form’s submit button once, with nothing typed. Finds forms that mark a field in error without saying in words what is wrong (WCAG 3.3.1). Never presses sign-in, payment, delete or search forms. Adds about 1–2 seconds per form.",
   },
   responsive: {
     label: "Check narrow screens and zoom",
@@ -131,6 +186,29 @@ export const SWITCHES = {
   },
 } as const;
 
+/**
+ * The browser name (user agent) a public scan sends (SpeedGroup). The hint
+ * keeps both limits, never to be dropped for length: only the name changes,
+ * not the browser, and robots.txt is still read for Axcess.
+ */
+export const USER_AGENT = {
+  label: "Browser the site sees (user agent)",
+  hint:
+    "Some sites show a different page, or block scans, depending on which browser they think is visiting. This changes only the browser name Axcess sends. Every page still opens in Chromium, so a site that checks what the browser can do may still tell. The site’s robots.txt rules for Axcess still apply.",
+  chromeOption: "Chrome on this computer (default)",
+  axcessOption: "Axcess (names itself)",
+  customOption: "Type your own…",
+  sendsChrome:
+    "Sends Chrome’s name, with the Chrome version Axcess runs and this computer’s system, so the site serves the page a visitor in Chrome gets.",
+  sendsAxcess: "Sends Axcess’s own name, so the site can see that a scanner is visiting.",
+  sends: "Sends:",
+  phone:
+    "The scanning window stays computer-sized. The site may send its phone layout to that wide window.",
+  customLabel: "Browser name to send (user agent)",
+  customHint:
+    "Paste the exact text a browser sends. For example, copy it from your browser’s developer tools. One line, up to 512 characters. Axcess does not keep this text for a later scan.",
+} as const;
+
 /** New scan's no-limit switch, beside Maximum pages (public scans only). */
 export const ALL_PAGES = {
   label: "Scan every page it finds",
@@ -158,10 +236,12 @@ export const NUMBERS = {
     label: "Pages at once (workers)",
     hint: "How many pages this computer works on at the same time. On a fast computer, such as an M4 Pro, start at 8 and go up to 32.",
   },
+  // A sign-in scan's own hint for the same "Pages at once (workers)"
+  // field: its numbers differ, and it has one limit the public scan does
+  // not (the site can sign out part of the scan).
   workers_login: {
-    label: "Signed-in tabs",
     hint:
-      "How many tabs the temporary signed-in browser uses at once. Axcess recommends 2. The safe maximum is 4.",
+      "How many pages this computer works on at the same time. Higher is faster but puts more load on the site. Axcess recommends 4. The maximum is 8. If the site signs out part of the scan, Axcess goes back to one page at a time and says so in the report.",
   },
 } as const;
 
@@ -193,8 +273,71 @@ export const ENGINE = {
   },
 } as const;
 
-export const FIXED_NOTE_LOGIN =
-  "Sign-in scans always work this way: they stay on this exact website, respect robots.txt, open every page in a real browser, and ask for 1 page per second.";
+/**
+ * What a setting means in addition behind a sign-in, added to its hint in
+ * the sign-in form. The sign-in form offers every setting the public form
+ * does (2026-11-16); these keep the extra risk or limit in words (AGENTS.md,
+ * Interface language rule 4: never drop a safety fact).
+ */
+export const SIGN_IN_NOTES = {
+  forms: "In a sign-in scan, Axcess presses each form as you, the person signed in.",
+  sendForms:
+    "In a sign-in scan, the site receives each empty form from your account and may act on it as if you sent it.",
+  staticOnly:
+    "In a sign-in scan, Axcess loads each page with your sign-in cookies. A site that keeps your sign-in only inside the page (session storage) shows its signed-out pages instead.",
+  userAgent: "In a sign-in scan, the sign-in window sends this name too, so the site sees one browser throughout.",
+} as const;
+
+/**
+ * The Google sign-in card (GoogleSignInCard): before a public scan with
+ * "Sign in to Google for Google files" starts. Wording from the developer's
+ * request, 2026-11-26.
+ */
+export const GOOGLE_SIGN_IN = {
+  eyebrow: "Google sign-in",
+  opening: {
+    title: "Opening the Google window",
+    detail: "A Chromium browser window should open on this computer, on Google’s sign-in page.",
+  },
+  open: {
+    title: "Sign in to Google",
+    detail:
+      "A browser window opened. Sign in to Google there, with the account that can open the site’s Google files. Then come back and start the scan.",
+  },
+  // A closed Google window works like a closed site sign-in window
+  // (SIGN_IN.closed, the developer's request, 2026-11-26): the same words,
+  // for Google, so the same situation reads the same way.
+  closed: {
+    title: "The Google window is closed",
+    detail: "Axcess has kept your Google sign-in, so you can start the scan or reopen the window.",
+  },
+  forget: (minutes: number) =>
+    `If you do nothing, Axcess signs out of Google and deletes that browser’s data after ${minutes} minutes.`,
+  whatHappens: "What happens when you start",
+  steps: [
+    "Axcess checks that Google says you are signed in.",
+    "It closes the Google window and uses your sign-in in a hidden browser, only for the Google files the pages link to.",
+    "When the scan ends, Axcess signs out of Google and deletes that browser’s data.",
+  ],
+  alreadyWaiting:
+    "Axcess keeps one Google sign-in at a time, so it shows the one in progress instead of opening another window.",
+  start: "I’m signed in to Google, start scan",
+  starting: "Starting the scan…",
+  reopen: "Reopen Google window",
+  reopening: "Reopening the Google window…",
+  cancel: "Cancel Google sign-in",
+  cancelling: "Cancelling…",
+  ended: {
+    cancelled:
+      "You cancelled the Google sign-in. Axcess signed out of Google, closed the window and deleted that browser’s data. Your settings are still filled in.",
+    expired: (minutes: number) =>
+      `The Google window was closed for ${minutes} minutes, so Axcess signed out of Google and deleted that browser’s data. Your settings are still filled in.`,
+    failed:
+      "Axcess could not open the Google window. Check that Chromium for Playwright is installed, then try again.",
+    gone:
+      "This Google sign-in has ended. Axcess keeps it only while Axcess runs. Start the scan again to sign in again.",
+  },
+} as const;
 
 export const AUTHORIZATION = {
   label:
@@ -208,7 +351,7 @@ export const IMAGE_ACK = {
   hintOcr:
     "Axcess saves the images and the text it reads from them (OCR) in its folder and database on this computer.",
   hintVision:
-    "Axcess saves the images, the text it reads from them, and the vision model’s explanations on this computer. It sends image data only to Ollama at a checked address on this same computer (loopback).",
+    "Axcess saves the images, the text it reads from them, and the vision model’s explanations on this computer. It sends image data only to the AI service on this same computer, through a checked private connection or local address (loopback).",
 } as const;
 
 export const SUBMIT = {
@@ -232,6 +375,10 @@ export const ERRORS = {
   notAuthorized: "Confirm that the site owner allows this accessibility scan.",
   imageAck:
     "Before you turn on reading text inside images, confirm where Axcess saves the images and their text.",
+  userAgentEmpty: "Type the browser name (user agent) to send, or choose one from the list.",
+  userAgentLong: (max: number) => `The browser name (user agent) can be at most ${max} characters.`,
+  userAgentCharacters:
+    "The browser name (user agent) can use only English letters, numbers, spaces and keyboard symbols, on one line.",
   limitEmpty: (label: string, min: number, max: number) =>
     `${label} is empty. Enter a whole number from ${min} to ${max.toLocaleString()}.`,
   limitWhole: (label: string) => `${label} must be a whole number.`,
@@ -277,6 +424,48 @@ export const SIGN_IN = {
   reopening: "Reopening the window…",
   cancel: "Cancel sign-in",
   cancelling: "Cancelling…",
+  // With "Sign in to Google for Google files" (2026-11-26): one card, two
+  // steps, two separate windows. Each step says which window it is about,
+  // so the two are never confused.
+  steps: {
+    site: "Step 1 of 2: sign in to the site",
+    google: "Step 2 of 2: sign in to Google",
+  },
+  nextGoogle: "I’m signed in to the site, next: sign in to Google",
+  openingGoogle: "Opening the Google window…",
+  whatHappensNext: "What happens next",
+  nextSteps: [
+    "A second, separate Chromium window opens on Google’s sign-in page. It does not share your sign-in with the site’s window.",
+    "Leave the site’s window as it is. You start the scan after you sign in to Google.",
+  ],
+  google: {
+    opening: {
+      title: "Opening the Google window",
+      detail: "A second, separate Chromium window should open on this computer, on Google’s sign-in page.",
+    },
+    open: {
+      title: "Now sign in to Google",
+      detail: GOOGLE_SIGN_IN.open.detail,
+    },
+    closed: GOOGLE_SIGN_IN.closed,
+    forget: (minutes: number) =>
+      `No sign-in window is open. If you do nothing for ${minutes} minutes, Axcess ends this sign-in: it signs out of Google and deletes both browsers’ data.`,
+    steps: [
+      "Axcess checks that Google says you are signed in.",
+      "It closes the Google window and uses your Google sign-in in a hidden browser, only for the Google files the pages link to.",
+      "It checks the site’s pages with your sign-in to the site, never with your Google sign-in.",
+      "If “Show the scanning browser window” is off, Axcess moves your sign-in to the site to a hidden browser and closes the site’s window.",
+      "If it is on, the scan runs in the site’s window. Leave it open. Closing it ends the scan.",
+      "Keep Axcess running. Progress appears on this page.",
+      "When the scan ends, Axcess signs out of Google and deletes both browsers’ data.",
+    ],
+    start: GOOGLE_SIGN_IN.start,
+    reopen: GOOGLE_SIGN_IN.reopen,
+    reopening: GOOGLE_SIGN_IN.reopening,
+  },
+  // Added to the ended notice when the sign-in had a Google window: rule 12
+  // in docs/plain-language.md, never drop a privacy fact.
+  endedGoogle: "Axcess also signed out of Google and deleted the Google browser’s data.",
   ended: {
     expired: (minutes: number) =>
       `Your sign-in was kept for ${minutes} minutes without use, so Axcess forgot it. Select “${SUBMIT.login.label}” to sign in again.`,
@@ -300,6 +489,7 @@ export const RECOVERY = {
     "Axcess never saves your sign-in. Sign in again in the browser window, and confirm again below that the site owner allows this scan.",
   failed: (id: number) =>
     `Axcess could not load the settings from scan ${id}. The form shows the default settings instead.`,
+  typedUserAgent: `Axcess does not keep a browser name you typed. Type it again under ${GROUPS.speed.legend}.`,
 } as const;
 
 /**
@@ -314,7 +504,7 @@ export const RETRY = {
   quick: "Scan again with faster settings",
   quickPending: "Starting the scan again…",
   quickHint:
-    `Scans the same address again right away, with the default settings. It does not open menus or pop-up windows (${CLICK_THROUGH}), so it finishes sooner. That shows quickly whether Axcess can scan the site. It keeps only this scan’s address and its Web Content Accessibility Guidelines (WCAG) version.`,
+    `Scans the same address again right away, with the default settings. It does not open menus or pop-up windows (${CLICK_THROUGH}) or press form buttons, so it finishes sooner. That shows quickly whether Axcess can scan the site. It keeps only this scan’s address and its Web Content Accessibility Guidelines (WCAG) version.`,
 } as const;
 
 export const SUMMARY = {
@@ -338,11 +528,17 @@ export const SUMMARY = {
   noSignIn: "Pages behind a sign-in",
   /** For a sign-in scan: it never leaves the approved website. */
   noOtherSites: "Pages on any other website",
+  /** A Pages to scan line when the scan sends a browser's name. */
+  userAgent: (browser: string) => `Tells the site it is ${browser}`,
+  /** The same line for a name the person typed. */
+  userAgentCustom: "Tells the site it is the browser you typed",
+  /** A Pages to scan line when the scan sends Axcess's own name, not the default Chrome. */
+  userAgentAxcess: "Tells the site it is Axcess, a scanner",
   /** A Pages to scan line during a Fast scan. */
   htmlOnly: "Page code (HTML) only, no browser",
   loginPrivacy: "Axcess uploads nothing. It deletes the sign-in cookie (session cookie) when the scan ends.",
   localModels:
-    "Uses only AI models already installed in Ollama on this computer. Axcess downloads nothing, and no image leaves this computer. Ollama may use several gigabytes (GB) of memory while it runs.",
+    "Uses only AI models already on this computer. Axcess downloads nothing, and no image leaves this computer. The AI service may use several gigabytes (GB) of memory while it runs.",
   defaultState: "Default settings",
   customized: "Customized",
   reset: "Reset to default settings",
@@ -362,7 +558,12 @@ export const RAIL_LABELS = {
   click_through: `Opens menus and pop-up windows (${CLICK_THROUGH})`,
   keyboard: CHECK_LABEL.keyboard,
   focus: CHECK_LABEL.focus,
+  markup: CHECK_LABEL.markup,
+  forms: CHECK_LABEL.forms,
   responsive: CHECK_LABEL.responsive,
+  // The glossary's name for it ("Document check", docs/glossary.md), as the
+  // other checks use their report names here.
+  documents: "Document check",
   ocr: CHECK_LABEL.image,
   vision: "Vision model review",
   semantic: CHECK_LABEL.semantic,
@@ -376,6 +577,14 @@ export const RAIL_LABELS = {
 export const CLICK_THROUGH_COPY = {
   /** Replaces the switch hint while the switch is disabled. */
   unavailableStatic: "Not available with Fast scan. Opening controls needs a browser.",
-  unavailableAlfa:
-    "Choose axe or Both as the rule check tool. Axcess checks the content that opens with Rule check (axe).",
+} as const;
+
+/**
+ * Search box wording: what it needs, and why it can be unavailable. Search
+ * results are checked with whichever rule check tool the scan runs (axe,
+ * Alfa or both), in public and sign-in scans alike (2026-11-23).
+ */
+export const SEARCH_COPY = {
+  needs: "Needs a browser.",
+  unavailableStatic: "To use search, turn off Fast scan.",
 } as const;

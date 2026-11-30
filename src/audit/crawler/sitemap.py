@@ -15,6 +15,9 @@ Gzipped sitemap files (``.xml.gz``) are not read.
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from urllib.parse import urljoin, urlsplit
 from xml.etree.ElementTree import Element
 
@@ -31,6 +34,39 @@ _MAX_DEPTH = 3
 # far above the default page limit, so no real site is cut short by it.
 MAX_SITEMAP_URLS = 50_000
 MAX_SITEMAP_FILES = 50
+# Redirects followed for one sitemap file, each checked against the host.
+_MAX_REDIRECTS = 5
+
+#: Wraps each request in the crawl's per-host rate limit (``HostLimiter.throttle``).
+Throttle = Callable[[str], AbstractAsyncContextManager[None]]
+
+
+def _no_throttle(_url: str) -> AbstractAsyncContextManager[None]:
+    return contextlib.nullcontext()
+
+
+async def _get_sitemap(
+    client: httpx.AsyncClient, url: str, *, same_host_only: bool, throttle: Throttle
+) -> httpx.Response | None:
+    """GET one sitemap file, following redirects one at a time.
+
+    Each request takes its own turn of the rate limit, as a page does. With
+    ``same_host_only`` a redirect to another host is not followed: the
+    crawler reads only the scanned host's sitemaps, and letting the client
+    follow redirects itself would fetch wherever the site pointed.
+    """
+    for _ in range(_MAX_REDIRECTS + 1):
+        async with throttle(url):
+            resp = await client.get(url, follow_redirects=False)
+        if not resp.is_redirect:
+            return resp
+        target = urljoin(url, resp.headers.get("location", ""))
+        if same_host_only and not _same_host(target, url):
+            log.info("sitemap.redirect_other_host", url=url, to=target)
+            return None
+        url = target
+    log.warning("sitemap.too_many_redirects", url=url)
+    return None
 
 
 async def urls_from_sitemap(
@@ -39,25 +75,29 @@ async def urls_from_sitemap(
     *,
     depth: int = 0,
     same_host_only: bool = False,
+    throttle: Throttle = _no_throttle,
     _files: list[str] | None = None,
 ) -> list[str]:
     """Fetch ``sitemap_url`` and return all ``<loc>`` URLs, recursing into indexes.
 
     Returns an empty list on fetch failure or malformed XML. Recursion stops at
     ``_MAX_DEPTH`` to bound work on pathological sitemap graphs, and after
-    ``MAX_SITEMAP_FILES`` files. With ``same_host_only`` an index's children on
-    another host are skipped.
+    ``MAX_SITEMAP_FILES`` files. With ``same_host_only`` an index's children,
+    or a redirect, on another host are skipped. ``throttle`` wraps each
+    request in the crawl's rate limit.
     """
     files = _files if _files is not None else []
     if depth > _MAX_DEPTH or len(files) >= MAX_SITEMAP_FILES:
         return []
     files.append(sitemap_url)
     try:
-        resp = await client.get(sitemap_url, follow_redirects=True)
+        resp = await _get_sitemap(
+            client, sitemap_url, same_host_only=same_host_only, throttle=throttle
+        )
     except httpx.HTTPError as exc:
         log.warning("sitemap.fetch_failed", url=sitemap_url, error=str(exc))
         return []
-    if resp.status_code != 200 or not resp.content:
+    if resp is None or resp.status_code != 200 or not resp.content:
         return []
     try:
         root = defused_et.fromstring(resp.content)
@@ -81,6 +121,7 @@ async def urls_from_sitemap(
                     loc,
                     depth=depth + 1,
                     same_host_only=same_host_only,
+                    throttle=throttle,
                     _files=files,
                 )
             )
@@ -141,12 +182,14 @@ async def read_site_sitemaps(
     *,
     path_prefix: str = "/",
     max_urls: int = MAX_SITEMAP_URLS,
+    throttle: Throttle = _no_throttle,
 ) -> list[str]:
     """Every address the site's sitemaps list, in the order they list them.
 
     Reads robots-declared and conventional sitemaps on the seed's host only,
-    deduplicated, and stops after ``max_urls`` addresses. The caller scopes,
-    normalizes and filters what comes back.
+    deduplicated, and stops after ``max_urls`` addresses. ``throttle`` wraps
+    each request in the crawl's rate limit. The caller scopes, normalizes and
+    filters what comes back.
     """
     files: list[str] = []
     seen: set[str] = set()
@@ -157,7 +200,9 @@ async def read_site_sitemaps(
             continue
         if sitemap_url in files:
             continue
-        for url in await urls_from_sitemap(client, sitemap_url, same_host_only=True, _files=files):
+        for url in await urls_from_sitemap(
+            client, sitemap_url, same_host_only=True, throttle=throttle, _files=files
+        ):
             if url in seen:
                 continue
             seen.add(url)

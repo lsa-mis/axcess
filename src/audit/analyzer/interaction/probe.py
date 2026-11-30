@@ -28,13 +28,18 @@ import asyncio
 import contextlib
 import gzip
 import re
-from collections.abc import Sequence
+import time
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from audit.analyzer.axe import AxeAnalyzer, AxeViolation, Level
+from audit import check_log
+from audit.analyzer.alfa import AlfaError
+from audit.analyzer.alfa_states import AlfaPageChecks, AlfaStateCheck
+from audit.analyzer.axe import AxeAnalyzer, AxeError, AxeViolation, Level
 from audit.analyzer.interaction.base import (
     InteractionResult,
+    RevealedLink,
     RevealedViolation,
     StateCapture,
 )
@@ -47,6 +52,7 @@ if TYPE_CHECKING:
 
     from playwright.async_api import Frame, Locator, Page
 
+    from audit.analyzer.alfa_worker import AlfaWorker
     from audit.crawler.style_snapshot import StyleSnapshot
 
     #: Takes an element screenshot for a CSS selector, or returns None. Supplied
@@ -119,6 +125,19 @@ DEFAULT_BLOCKED_LABELS: tuple[str, ...] = (
     "connect account",
     "start trial",
     "upgrade",
+    # Marking messages or tasks changes the account, not just the page. A
+    # signed-in scan pressed a notifications menu's "Mark all as read" on 98
+    # of 100 pages before these were added. Phrases, not the bare word: "mark"
+    # alone would also refuse "Markdown" and "Market". "archive" is left out
+    # on purpose: these words also stop click-through from queueing a link
+    # whose address holds them, and "/blog/archive" is an ordinary page.
+    "mark all",
+    "mark as",
+    "mark read",
+    "mark unread",
+    "mark complete",
+    "mark done",
+    "bookmark",
 )
 
 # Native and explicitly semantic controls, including controls implemented as
@@ -130,6 +149,23 @@ _CANDIDATE_SELECTOR = (
     '[role="switch"], [role="checkbox"], [role="radio"], '
     "details > summary, [aria-expanded], [aria-haspopup], [onclick], [tabindex]"
 )
+
+# Every link in a revealed state: its resolved address and an approximate
+# accessible name (aria-labelledby, aria-label, text, image alt, title), the
+# order the link-purpose check's reader uses (semantic/extractor.py).
+# Bounded to 1000 links and 2048-character addresses, as before.
+_LINKS_JS = r"""
+nodes => nodes.slice(0, 1000).filter(n => n.href.length <= 2048).map(n => {
+  const squash = s => (s || '').replace(/\s+/g, ' ').trim();
+  const byId = (n.getAttribute('aria-labelledby') || '').split(/\s+/)
+    .map(id => id && document.getElementById(id)).filter(Boolean)
+    .map(el => squash(el.textContent)).filter(Boolean).join(' ');
+  const img = n.querySelector('img[alt]');
+  const name = byId || squash(n.getAttribute('aria-label')) || squash(n.innerText)
+    || squash(img && img.getAttribute('alt')) || squash(n.getAttribute('title'));
+  return [n.href, name.slice(0, 300)];
+})
+"""
 
 # Keep identity separate from the repeat-sampling shape. A broad selector such
 # as button.card must never be passed to .first(): that re-clicks card one
@@ -338,6 +374,14 @@ DEFAULT_TIMEOUT_S = 120.0
 DEFAULT_MAX_STATE_CAPTURES = 25
 _MAX_CAPTURE_BYTES = 2_000_000
 _MAX_CAPTURE_TOTAL_BYTES = 8_000_000
+# Tentative captures: states axe found nothing new in, kept in case Alfa's
+# background check of the same state does. Alfa's results arrive after the
+# state is closed, so the markup has to be taken while it is open, before
+# anyone knows whether it is needed. The orchestrator keeps only the ones an
+# Alfa occurrence points to and drops the rest. Their own count and byte
+# budget, so they can never crowd out a state axe needs.
+DEFAULT_MAX_TENTATIVE_CAPTURES = 25
+_MAX_TENTATIVE_TOTAL_BYTES = 8_000_000
 _CAPTURE_TIMEOUT_S = 3.0
 # Reading a state's CSS. Usually quick: a site's cross-origin sheets were
 # already fetched for the page as it loaded and are cached for the scan.
@@ -360,6 +404,30 @@ _DOM_HASH_JS = """
 """
 
 _DIGITS = re.compile(r"\d+")
+
+
+_UNNAMED_NOUN = {"a": "link", "button": "button", "input": "control", "summary": "summary"}
+
+
+def _control_label(control: dict[str, Any]) -> str:
+    """What "After clicking ..." names: the control's accessible name.
+
+    A control with no name used to read as its bare tag, ``<button>``, so
+    every unnamed icon button on a page said "After clicking “<button>”"
+    and nobody could tell which one to click to reproduce the issue. It now
+    reads "button with no name (button.menu-toggle)": the plain words first
+    and the element locator (CSS selector) after, in parentheses, as
+    docs/plain-language.md asks. The locator is the control's id or first
+    two classes (``shape``), the same one repeat sampling groups by.
+    """
+    if control.get("label"):
+        return str(control["label"])
+    tag = str(control.get("tag") or "element")
+    noun = _UNNAMED_NOUN.get(tag, "element")
+    shape = str(control.get("shape") or tag).rstrip(".")
+    if shape == tag:
+        return f"{noun} with no name (<{tag}>)"
+    return f"{noun} with no name ({shape})"
 
 
 def _shape_of(control: dict[str, Any], pinned: str) -> str:
@@ -412,6 +480,9 @@ class _Budget:
     detail: str = ""
     limits: set[str] = field(default_factory=set)
     urls: set[str] = field(default_factory=set)
+    #: url -> the first link seen there after a click, with that click's
+    #: control. Bounded like ``urls``.
+    revealed_links: dict[str, RevealedLink] = field(default_factory=dict)
     # Every control this page exposed, including the ones a click revealed
     # and the ones that were then refused or capped. Keyed the same way as
     # ``seen_keys`` so a control found again in a later sweep is one control,
@@ -425,6 +496,10 @@ class _Budget:
     captures: dict[str, StateCapture] = field(default_factory=dict)
     #: Running total of compressed capture bytes held for this page.
     capture_bytes: int = 0
+    #: States taken in case Alfa finds something new there (see
+    #: ``DEFAULT_MAX_TENTATIVE_CAPTURES``), and their compressed bytes.
+    tentative: dict[str, StateCapture] = field(default_factory=dict)
+    tentative_bytes: int = 0
     #: ``target_hash`` -> element PNG, taken while the state is still open.
     screenshots: dict[str, bytes] = field(default_factory=dict)
     shot_bytes: int = 0
@@ -432,6 +507,12 @@ class _Budget:
     #: save styles. Held here rather than on the probe: the probe is shared
     #: by every worker, and this belongs to one page's fetch.
     capture_styles: StylesFn | None = None
+    #: This page's pending Alfa checks; each new state adds one. ``None``
+    #: when the scan does not run Alfa in the crawler's tab.
+    alfa_checks: AlfaPageChecks | None = None
+    #: Run axe in each state. False when there is no axe, or when axe failed
+    #: on the loaded page and there is no baseline to compare states with.
+    use_axe: bool = True
     #: Consecutive clicks per shape that changed nothing. A date grid answers
     #: every cell the same way, so once a few have done nothing the rest will
     #: too, and the page's remaining budget is better spent elsewhere. Reset
@@ -444,18 +525,47 @@ class _Budget:
     #: for the same button in another: Google Sites' embeds all have the
     #: address about:blank and the same markup.
     frame: str = ""
+    #: Seconds spent in each phase of the sweep, for the ``interaction.coverage``
+    #: log line. Diagnostic only: never stored, never shown in a report. The
+    #: phases do not nest, so they add up to at most the sweep's own time and
+    #: the rest ("other") is the work between them.
+    timing: dict[str, float] = field(default_factory=dict)
+
+
+@contextlib.contextmanager
+def _timed(budget: _Budget, phase: str) -> Iterator[None]:
+    """Add the time spent inside the block to ``budget.timing[phase]``."""
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        budget.timing[phase] = budget.timing.get(phase, 0.0) + time.perf_counter() - start
+
+
+def _timing_ms(budget: _Budget, total_s: float) -> dict[str, int]:
+    """Phase times in whole milliseconds, plus ``other`` and ``total``."""
+    phases = {name: round(seconds * 1000) for name, seconds in sorted(budget.timing.items())}
+    phases["other"] = max(0, round(total_s * 1000) - sum(phases.values()))
+    phases["total"] = round(total_s * 1000)
+    return phases
 
 
 @dataclass
 class InteractionProbe:
-    """Re-runs ``axe`` against DOM states reached by operating controls.
+    """Re-runs the rule checks against DOM states reached by operating controls.
 
     Construct one per crawl and reuse it across pages: it holds no per-page
     state, and the :class:`AxeAnalyzer` it wraps is the same instance the
     load-state pass uses, so axe is injected once per page either way.
+
+    ``axe`` and ``alfa`` are the two rule check tools; either may be absent
+    (the scan's choice), not both. Axe runs inline in each state. Alfa only
+    takes a snapshot of the state, and checks it in the background
+    (:meth:`AlfaWorker.submit`), so a state costs the tab about 0.1-0.6 s
+    more, not the 1.5 s Alfa's rules take.
     """
 
-    axe: AxeAnalyzer
+    axe: AxeAnalyzer | None
     level: Level = "AA"
     # The WCAG version ``level`` is read against; the scan's own choice.
     version: WcagVersion = LEGACY_WCAG_VERSION
@@ -494,12 +604,15 @@ class InteractionProbe:
     # behaviour exactly as it was.
     capture_states: bool = True
     max_state_captures: int = DEFAULT_MAX_STATE_CAPTURES
+    max_tentative_captures: int = DEFAULT_MAX_TENTATIVE_CAPTURES
     # How many same-shaped controls may change nothing before the rest of that
     # shape is left alone. Far below ``max_repeated``: proving a date grid
     # inert takes three clicks, not twenty.
     max_inert_repeats: int = DEFAULT_MAX_INERT_REPEATS
     min_inert_population: int = DEFAULT_MIN_INERT_POPULATION
     max_state_shots: int = DEFAULT_MAX_STATE_SHOTS
+    # The scan-long Alfa worker, when the scan runs Alfa in the crawler's tab.
+    alfa: AlfaWorker | None = None
 
     async def run(
         self,
@@ -508,6 +621,8 @@ class InteractionProbe:
         baseline: Sequence[AxeViolation] = (),
         capture_screenshot: ShotFn | None = None,
         capture_styles: StylesFn | None = None,
+        alfa_checks: AlfaPageChecks | None = None,
+        use_axe: bool = True,
     ) -> InteractionResult:
         """Return violations reachable only by operating the page.
 
@@ -516,14 +631,25 @@ class InteractionProbe:
         seen set and never reported again no matter how many states it
         survives into. Passing nothing is allowed but means the first
         revealed state re-reports the whole page.
+
+        ``alfa_checks`` is this page's pending Alfa checks, holding the load
+        check that is Alfa's baseline. Each new state adds an Alfa check to
+        it; ``alfa_states.settle`` later keeps what each state revealed.
+
+        ``use_axe`` is False when axe failed on the loaded page: without its
+        baseline every state would look new, so states get no axe check.
         """
         budget = _Budget(
             remaining=self.max_clicks,
             seen_hashes={v.target_hash for v in baseline},
             capture_styles=capture_styles,
+            alfa_checks=alfa_checks if self.alfa is not None else None,
+            use_axe=use_axe and self.axe is not None,
         )
         found: list[RevealedViolation] = []
         evaluated = False
+        stopped_by = ""
+        started = time.perf_counter()
         try:
             async with exploration_guard(page, budget.urls, self.blocked_labels):
                 async with asyncio.timeout(self.timeout_s):
@@ -545,7 +671,10 @@ class InteractionProbe:
         except Exception as exc:
             # A probe is evidence-gathering, not a gate. Whatever we managed
             # to reach before something went wrong is still valid evidence.
-            log.warning("interaction.aborted", error_type=type(exc).__name__)
+            # The orchestrator logs why the page's sweep stopped early
+            # (``stopped_by``), with the page address the probe does not
+            # have and the scan's privacy setting.
+            stopped_by = type(exc).__name__
         if budget.remaining <= 0:
             budget.limits.add("clicks")
         log.info(
@@ -559,6 +688,7 @@ class InteractionProbe:
             dialogs_opened=budget.dialogs_opened,
             dialogs_stuck=budget.dialogs_stuck,
             limits=sorted(budget.limits),
+            time_ms=_timing_ms(budget, time.perf_counter() - started),
         )
         if found:
             log.info(
@@ -571,7 +701,9 @@ class InteractionProbe:
             states=budget.states_found,
             screenshots=dict(budget.screenshots),
             captures=tuple(budget.captures.values()),
+            tentative_captures=tuple(budget.tentative.values()),
             urls=tuple(sorted(budget.urls)),
+            revealed_links=tuple(budget.revealed_links.values()),
             evaluated=evaluated,
             controls_discovered=len(budget.discovered_keys),
             clicks_attempted=self.max_clicks - budget.remaining,
@@ -582,6 +714,7 @@ class InteractionProbe:
             dialogs_opened=budget.dialogs_opened,
             dialogs_stuck=budget.dialogs_stuck,
             detail=budget.detail,
+            stopped_by=stopped_by,
         )
 
     async def _explore_frames(
@@ -615,9 +748,16 @@ class InteractionProbe:
                 # spend its timeout.
                 if not await element.is_visible():
                     continue
-                budget.seen_hashes.update(
-                    v.target_hash for v in await self.axe.run(frame, self.level, self.version)
-                )
+                # With "needs review" results, as every re-run below asks for
+                # them: a frame's load-time cant_tell rows would otherwise all
+                # look revealed by the first click inside it.
+                if self.axe is not None and budget.use_axe:
+                    budget.seen_hashes.update(
+                        v.target_hash
+                        for v in await self.axe.run(
+                            frame, self.level, self.version, include_incomplete=True
+                        )
+                    )
             except Exception as exc:
                 log.debug("interaction.frame_skipped", error_type=type(exc).__name__)
                 continue
@@ -664,7 +804,10 @@ class InteractionProbe:
         # depth 0. Termination no longer rests on a progress counter: the
         # control list is finite and the recursion is bounded by max_depth.
         try:
-            controls: list[dict[str, Any]] = await page.evaluate(_COLLECT_JS, _CANDIDATE_SELECTOR)
+            with _timed(budget, "find_controls"):
+                controls: list[dict[str, Any]] = await page.evaluate(
+                    _COLLECT_JS, _CANDIDATE_SELECTOR
+                )
         except Exception:
             return  # navigated or detached mid-sweep
         if fresh_only:
@@ -783,24 +926,29 @@ class InteractionProbe:
         """Replay only missing ancestors, charging every replay to the budget."""
         for index, ancestor in enumerate(path):
             next_control = path[index + 1] if index + 1 < len(path) else control
-            if await self._resolve_control(page, next_control) is not None:
-                continue
+            with _timed(budget, "find_controls"):
+                if await self._resolve_control(page, next_control) is not None:
+                    continue
             if budget.remaining <= 0:
                 return None
-            opener = await self._resolve_control(page, ancestor)
+            with _timed(budget, "find_controls"):
+                opener = await self._resolve_control(page, ancestor)
             if opener is None:
                 return None
             budget.remaining -= 1
-            await opener.click(timeout=3000)
-            budget.clicks_succeeded += 1
-            await page.wait_for_timeout(self.settle_ms)
+            with _timed(budget, "reopen"):
+                await opener.click(timeout=3000)
+                budget.clicks_succeeded += 1
+                await page.wait_for_timeout(self.settle_ms)
             if page.url != pinned:
                 if safe_url(page.url, self.blocked_labels) and len(budget.urls) < 1000:
                     budget.urls.add(page.url)
-                await self._restore(page, pinned)
+                with _timed(budget, "go_back"):
+                    await self._restore(page, pinned)
                 return None
             log.info("interaction.reopened", control=ancestor["label"][:60], depth=index)
-        return await self._resolve_control(page, control)
+        with _timed(budget, "find_controls"):
+            return await self._resolve_control(page, control)
 
     def _is_blocked(self, label: str, *, in_frame: bool = False) -> bool:
         lowered = re.sub(r"[-_]+", " ", label).casefold()
@@ -839,9 +987,10 @@ class InteractionProbe:
         Each candidate is attempted once; failed attempts remain bounded.
         """
         selector = control["selector"]
-        label = control["label"] or f"<{control['tag']}>"
+        label = _control_label(control)
         try:
-            locator = await self._resolve_control(page, control)
+            with _timed(budget, "find_controls"):
+                locator = await self._resolve_control(page, control)
             if locator is None and path:
                 locator = await self._reopen_path(page, budget, control, path, pinned=pinned)
             if locator is None or budget.remaining <= 0:
@@ -851,21 +1000,26 @@ class InteractionProbe:
             # Everything operable right now is "old". Whatever the click
             # makes operable will be the only unmarked set afterwards, which
             # is exactly what the nested sweep descends into.
-            await page.evaluate(_MARK_JS, _CANDIDATE_SELECTOR)
+            with _timed(budget, "find_controls"):
+                await page.evaluate(_MARK_JS, _CANDIDATE_SELECTOR)
 
-            before_hash = await page.evaluate(_DOM_HASH_JS)
-            before_dialogs = {item["id"] for item in await self._open_dialogs(page)}
+            with _timed(budget, "page_hash"):
+                before_hash = await page.evaluate(_DOM_HASH_JS)
+            with _timed(budget, "dialogs"):
+                before_dialogs = {item["id"] for item in await self._open_dialogs(page)}
             budget.remaining -= 1
-            await locator.click(timeout=3000)
+            with _timed(budget, "click"):
+                await locator.click(timeout=3000)
             budget.clicks_succeeded += 1
             budget.operated_keys.add(self._interaction_key(control, pinned))
-            with contextlib.suppress(Exception):
-                await page.wait_for_function(
-                    "before => (" + _DOM_HASH_JS + ")() !== before",
-                    arg=before_hash,
-                    timeout=max(1000, self.settle_ms),
-                )
-            await page.wait_for_timeout(self.settle_ms)
+            with _timed(budget, "wait"):
+                with contextlib.suppress(Exception):
+                    await page.wait_for_function(
+                        "before => (" + _DOM_HASH_JS + ")() !== before",
+                        arg=before_hash,
+                        timeout=max(1000, self.settle_ms),
+                    )
+                await page.wait_for_timeout(self.settle_ms)
 
             # A click that navigated is out of this probe's remit: the page
             # it landed on belongs to the crawl frontier, which owns scope,
@@ -880,10 +1034,12 @@ class InteractionProbe:
                     depth=depth,
                     outcome="navigated",
                 )
-                await self._restore(page, pinned)
+                with _timed(budget, "go_back"):
+                    await self._restore(page, pinned)
                 return True
 
-            after_hash = await page.evaluate(_DOM_HASH_JS)
+            with _timed(budget, "page_hash"):
+                after_hash = await page.evaluate(_DOM_HASH_JS)
             if before_hash == after_hash:
                 log.info(
                     "interaction.clicked",
@@ -902,41 +1058,65 @@ class InteractionProbe:
             # Recorded here rather than after the nested sweep: exploring a
             # dialog can click its own close control, and a dialog that
             # closed itself is still a dialog this click opened.
-            opened = [
-                item for item in await self._open_dialogs(page) if item["id"] not in before_dialogs
-            ]
+            with _timed(budget, "dialogs"):
+                opened = [
+                    item
+                    for item in await self._open_dialogs(page)
+                    if item["id"] not in before_dialogs
+                ]
             budget.dialogs_opened += len(opened)
             # Links can be created by menus/dialogs after the load-time
-            # snapshot. Keep them for the crawler's normal scope checks.
-            links = await page.locator("a[href]").evaluate_all(
-                "nodes => nodes.slice(0, 1000).map(n => n.href).filter(u => u.length <= 2048)"
-            )
-            for url in links:
-                if (
-                    isinstance(url, str)
-                    and safe_url(url, self.blocked_labels)
-                    and len(budget.urls) < 1000
-                ):
+            # snapshot. Keep them for the crawler's normal scope checks, and
+            # with their names and this control's for the Documents tab.
+            with _timed(budget, "links"):
+                links = await page.locator("a[href]").evaluate_all(_LINKS_JS)
+            for item in links:
+                if not (isinstance(item, list) and len(item) == 2):
+                    continue
+                url, name = item
+                if not (isinstance(url, str) and safe_url(url, self.blocked_labels)):
+                    continue
+                if len(budget.urls) < 1000:
                     budget.urls.add(url)
+                if url not in budget.revealed_links and len(budget.revealed_links) < 1000:
+                    budget.revealed_links[url] = RevealedLink(
+                        url=url, name=str(name)[:300], revealed_by=label[:300]
+                    )
             before_found = len(found)
             state_key = self._interaction_key(control, pinned)
-            await self._collect(page, budget, found, label, state_key)
+            with _timed(budget, "axe"):
+                await self._collect(page, budget, found, label, state_key)
             # Only states that held something new are worth keeping: a state
             # nothing was found in is real coverage, but no finding points at
             # it, so nothing would ever ask the inspector to show it.
             if len(found) > before_found:
                 # Before the nested sweep and before any dialog is dismissed:
                 # this is the only moment the revealed element is on screen.
-                await self._capture_shots(page, budget, found[before_found:], shot)
-                await self._capture_state(
-                    page,
-                    budget,
-                    state_key=state_key,
-                    label=label,
-                    path_labels=tuple(
-                        item["label"] or f"<{item['tag']}>" for item in (*path, control)
-                    ),
-                )
+                with _timed(budget, "screenshots"):
+                    await self._capture_shots(page, budget, found[before_found:], shot)
+                with _timed(budget, "save_state"):
+                    await self._capture_state(
+                        page,
+                        budget,
+                        state_key=state_key,
+                        label=label,
+                        path_labels=tuple(_control_label(item) for item in (*path, control)),
+                    )
+            elif budget.alfa_checks is not None and any(
+                check.state_key == state_key for check in budget.alfa_checks.states
+            ):
+                # Alfa is checking this state in the background and may find
+                # something new in it after it closes: keep its markup now,
+                # tentatively. The orchestrator keeps it only if Alfa does.
+                with _timed(budget, "save_state"):
+                    await self._capture_state(
+                        page,
+                        budget,
+                        state_key=state_key,
+                        label=label,
+                        path_labels=tuple(_control_label(item) for item in (*path, control)),
+                        tentative=True,
+                    )
             log.info(
                 "interaction.clicked",
                 control=label[:60],
@@ -965,25 +1145,30 @@ class InteractionProbe:
             # unverified Escape is how a sweep ends up reporting clicks that
             # only ever hit an overlay. Dialogs the nested sweep already
             # closed need nothing further.
-            still_open = {item["id"] for item in await self._open_dialogs(page)}
-            for dialog in [item for item in opened if item["id"] in still_open]:
-                if not await self._dismiss_dialog(page, budget, dialog, opener=label, depth=depth):
-                    return True
+            with _timed(budget, "dialogs"):
+                still_open = {item["id"] for item in await self._open_dialogs(page)}
+                for dialog in [item for item in opened if item["id"] in still_open]:
+                    if not await self._dismiss_dialog(
+                        page, budget, dialog, opener=label, depth=depth
+                    ):
+                        return True
 
             # Close the state we opened so the next sibling is reachable.
             # Escaping every nested click can close the ancestor menu and
             # hide all its remaining siblings. Unwind at the root only, and
             # not when a dialog was already dismissed above.
             if depth == 0 and not opened:
-                await page.page.keyboard.press("Escape")
-                await page.wait_for_timeout(150)
+                with _timed(budget, "wait"):
+                    await page.page.keyboard.press("Escape")
+                    await page.wait_for_timeout(150)
             return True
 
         except Exception as exc:
             log.debug("interaction.click_failed", label=label[:40], error_type=type(exc).__name__)
             # If the failure left the browser somewhere else, get back.
             if page.url != pinned:
-                await self._restore(page, pinned)
+                with _timed(budget, "go_back"):
+                    await self._restore(page, pinned)
             return True
 
     async def _open_dialogs(self, page: Frame) -> list[dict[str, Any]]:
@@ -1066,11 +1251,24 @@ class InteractionProbe:
         label: str,
         state_key: str = "",
     ) -> None:
-        """Run axe on the current state and keep only unseen violations."""
+        """Check the current state: axe keeps only unseen violations, Alfa
+        takes a snapshot to check in the background."""
+        await self._submit_alfa(page, budget, label, state_key)
+        if self.axe is None or not budget.use_axe:
+            return
         try:
-            violations = await self.axe.run(page, self.level, self.version)
+            violations = await self.axe.run(page, self.level, self.version, include_incomplete=True)
+        except AxeError as exc:
+            # No address: the probe does not know whether this is a sign-in
+            # scan. The reason itself follows the analyzer's privacy setting.
+            check_log.not_run("axe", scope="page_state", part=label[:80], reason=str(exc))
+            return
         except Exception as exc:
-            log.debug("interaction.axe_failed", error_type=type(exc).__name__)
+            check_log.not_run(
+                "axe",
+                scope="page_state",
+                reason=f"Axe failed in a page state a click opened ({type(exc).__name__}).",
+            )
             return
         for violation in violations:
             digest = violation.target_hash
@@ -1080,6 +1278,23 @@ class InteractionProbe:
             found.append(
                 RevealedViolation(violation=violation, revealed_by=label, state_key=state_key)
             )
+
+    async def _submit_alfa(self, page: Frame, budget: _Budget, label: str, state_key: str) -> None:
+        """Snapshot the whole page in this state for Alfa, like the load check.
+
+        Always the top document, even for a state inside a frame: the load
+        check that serves as Alfa's baseline is of the top document too, so
+        the two compare like for like.
+        """
+        checks = budget.alfa_checks
+        if checks is None or self.alfa is None:
+            return
+        try:
+            task = await self.alfa.submit(page.page, level=self.level, version=self.version)
+        except AlfaError as exc:
+            checks.state_errors.append(str(exc))
+            return
+        checks.states.append(AlfaStateCheck(task=task, revealed_by=label, state_key=state_key))
 
     async def _capture_shots(
         self,
@@ -1138,8 +1353,12 @@ class InteractionProbe:
         state_key: str,
         label: str,
         path_labels: tuple[str, ...],
+        tentative: bool = False,
     ) -> None:
         """Store this state's markup, or store nothing. Never raises.
+
+        ``tentative`` stores it in ``budget.tentative`` instead, under its own
+        limits, for a state only Alfa may turn out to need.
 
         The caller sits inside ``_operate``'s ``try``, whose ``except`` covers
         the nested sweep, the dialog-dismissal loop and the Escape unwind. A
@@ -1160,7 +1379,13 @@ class InteractionProbe:
         # inspector, and a frame's document is not the page.
         if not self.capture_states or state_key in budget.captures or page.parent_frame:
             return
-        if len(budget.captures) >= self.max_state_captures:
+        if tentative:
+            if (
+                state_key in budget.tentative
+                or len(budget.tentative) >= self.max_tentative_captures
+            ):
+                return
+        elif len(budget.captures) >= self.max_state_captures:
             budget.limits.add("state_captures")
             return
         try:
@@ -1179,7 +1404,10 @@ class InteractionProbe:
                 error_type=type(exc).__name__,
             )
             return
-        if budget.capture_bytes + len(blob) > _MAX_CAPTURE_TOTAL_BYTES:
+        if tentative:
+            if budget.tentative_bytes + len(blob) > _MAX_TENTATIVE_TOTAL_BYTES:
+                return
+        elif budget.capture_bytes + len(blob) > _MAX_CAPTURE_TOTAL_BYTES:
             budget.limits.add("state_captures")
             return
         # The state's CSS, read while it is still open. Its own timeout, and
@@ -1192,14 +1420,19 @@ class InteractionProbe:
                     styles = await budget.capture_styles(page.page)
             except Exception as exc:
                 log.debug("interaction.styles_failed", error_type=type(exc).__name__)
-        budget.capture_bytes += len(blob)
-        budget.captures[state_key] = StateCapture(
+        capture = StateCapture(
             state_key=state_key,
             revealed_by=label,
             path_labels=path_labels,
             html=blob,
             styles=styles,
         )
+        if tentative:
+            budget.tentative_bytes += len(blob)
+            budget.tentative[state_key] = capture
+        else:
+            budget.capture_bytes += len(blob)
+            budget.captures[state_key] = capture
 
     async def _restore(self, page: Frame, pinned: str) -> None:
         """Return the browser to the page we are probing.

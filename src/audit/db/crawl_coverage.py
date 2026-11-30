@@ -1,12 +1,12 @@
 """The pages a crawl knew about, and the count of those it did not visit.
 
-One row per in-scope address in ``crawl_known_urls`` (migration 0032). The
+One row per in-scope address in ``crawl_known_urls`` (migration 0051). The
 orchestrator writes a row the moment it learns of an address, from the start
 address, a sitemap, or a page, before deciding whether to queue it. That is
 what lets a report say how many pages it left out: an address the crawl
 refused or never reached still has a row, with no ``visited`` outcome.
 
-A report counts three reasons, and only these:
+A report counts four reasons, and only these:
 
 * ``page_limit``: known, within the depth limit, never visited, and the scan
   stopped because it reached its page limit.
@@ -14,6 +14,13 @@ A report counts three reasons, and only these:
   start than the depth limit allows.
 * ``blocked``: refused by robots.txt, the blocked-address patterns (a sign-out
   link) or the operator's excluded addresses.
+* ``stopped``: known, within the depth limit, never visited, and the scan
+  ended before it reached its page limit: someone pressed Stop, Axcess
+  closed, or the scan failed.
+
+The scan's ``pages_found`` is the pages it visited plus the ones it could not
+load and the four counts, so "Pages found" in a report is every in-scope page
+the scan learned of, and the counts say why the rest were not visited.
 
 Out-of-scope addresses are never recorded: they are not pages under the
 starting address, so they are not pages the report missed.
@@ -46,6 +53,7 @@ class UnvisitedCounts:
     page_limit: int
     depth_limit: int
     blocked: int
+    stopped: int
 
 
 def directory_twin(url: str) -> str | None:
@@ -141,24 +149,33 @@ def finalize(
     max_depth: int,
     page_limit_reached: bool,
 ) -> UnvisitedCounts:
-    """Store the unvisited counts on the scan and mark sitemap-only pages.
+    """Store the unvisited counts and pages found on the scan; mark sitemap-only pages.
 
     Known pages within the depth limit that were never visited are counted
-    against the page limit only when the scan actually reached it. Otherwise
-    they were left by a scan that stopped early (it was interrupted), which is
-    none of the three reasons, so they are not counted at all.
+    against the page limit when the scan reached it, and as ``stopped``
+    otherwise (the scan ended first).
     """
     blocked = 0
     deep = 0
     waiting = 0
+    failed = 0
     rows = conn.execute(
         "SELECT url_normalized, min_depth, outcome FROM crawl_known_urls WHERE scan_id = ?",
         (scan_id,),
     ).fetchall()
     known = {str(r["url_normalized"]) for r in rows}
+    recorded = {
+        str(r["url_normalized"])
+        for r in conn.execute("SELECT url_normalized FROM pages WHERE scan_id = ?", (scan_id,))
+    }
     for r in rows:
         if r["outcome"] == "blocked":
             blocked += 1
+        elif r["outcome"] == "failed":
+            # A page that could not be loaded and left no page row is still
+            # a page found. One with a row is counted with the pages visited.
+            if str(r["url_normalized"]) not in recorded:
+                failed += 1
         elif r["outcome"] is None:
             # ``/docs/guides`` beside a known ``/docs/guides/`` is one page,
             # counted once under the spelling with the slash.
@@ -173,16 +190,20 @@ def finalize(
         page_limit=waiting if page_limit_reached else 0,
         depth_limit=deep,
         blocked=blocked,
+        stopped=0 if page_limit_reached else waiting,
     )
+    found = len(recorded) + failed + waiting + deep + blocked
     conn.execute(
         """
         UPDATE scans
            SET unvisited_page_limit = ?,
                unvisited_depth_limit = ?,
-               unvisited_blocked = ?
+               unvisited_blocked = ?,
+               unvisited_stopped = ?,
+               pages_found = ?
          WHERE id = ?
         """,
-        (counts.page_limit, counts.depth_limit, counts.blocked, scan_id),
+        (counts.page_limit, counts.depth_limit, counts.blocked, counts.stopped, found, scan_id),
     )
     conn.execute(
         """
@@ -197,6 +218,66 @@ def finalize(
         (scan_id, scan_id),
     )
     return counts
+
+
+def has_known(conn: sqlite3.Connection, scan_id: int) -> bool:
+    """Whether the scan recorded the addresses it knew of (migration 0051 on)."""
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM crawl_known_urls WHERE scan_id = ? LIMIT 1", (scan_id,)
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return False
+    return row is not None
+
+
+def count_found_live(conn: sqlite3.Connection, scan_id: int) -> int:
+    """Pages found so far by a running scan, from the addresses it knows of.
+
+    The same count ``finalize`` stores, less exact: a redirect's landing
+    address and a slash-less folder twin are left out by a quick rule rather
+    than one by one. It is replaced by the exact count when the scan ends.
+    """
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS n FROM crawl_known_urls k
+         WHERE k.scan_id = ?
+           AND (k.outcome IS NULL OR k.outcome != 'duplicate')
+           AND NOT (
+               k.outcome = 'visited'
+               AND NOT EXISTS (
+                   SELECT 1 FROM pages p
+                    WHERE p.scan_id = k.scan_id AND p.url_normalized = k.url_normalized
+               )
+           )
+           AND NOT (
+               k.outcome IS NULL
+               AND EXISTS (
+                   SELECT 1 FROM crawl_known_urls t
+                    WHERE t.scan_id = k.scan_id AND t.url_normalized = k.url_normalized || '/'
+               )
+           )
+        """,
+        (scan_id,),
+    ).fetchone()
+    return int(row["n"])
+
+
+def sitemap_not_visited(conn: sqlite3.Connection, *, scan_id: int) -> list[str]:
+    """The sitemap's addresses with no outcome yet, in the order first learned of.
+
+    Rowid order is insertion order, so a sitemap's own order is kept for the
+    pages first learned of from it.
+    """
+    rows = conn.execute(
+        """
+        SELECT url_normalized FROM crawl_known_urls
+         WHERE scan_id = ? AND in_sitemap = 1 AND outcome IS NULL
+         ORDER BY rowid
+        """,
+        (scan_id,),
+    ).fetchall()
+    return [str(r["url_normalized"]) for r in rows]
 
 
 def page_exists(conn: sqlite3.Connection, *, scan_id: int, url: str) -> bool:

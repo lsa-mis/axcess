@@ -26,6 +26,8 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from audit import evaluation
+from audit.ai.model_client import endpoint_from_settings
+from audit.ai.state import ai_enabled
 from audit.config import Settings
 from audit.crawler import url_policy
 from audit.crawler.orchestrator import CrawlConfig, config_json_for_scan
@@ -253,6 +255,8 @@ def build_protected_router(
         _companion_public_origin(settings)
         require_same_origin(request, settings)
         active_vault = _require_vault(vault)
+        if body.allow_local_ai and not ai_enabled(settings):
+            raise HTTPException(409, "AI features are off. Turn them on in Settings > AI features.")
         # Retention is a protected-data invariant in staging as well as
         # production. A non-revocable development KEK cannot make a prior
         # SQLite/WAL/backup snapshot unreadable, so it is not eligible for
@@ -813,6 +817,10 @@ def build_protected_router(
             record = get_protected_scan(conn, scan_id=enrollment["scan_id"])
             if record is None:
                 raise HTTPException(status_code=404, detail="Protected scan work is unavailable")
+            if record.allow_local_ai and not ai_enabled(settings):
+                raise HTTPException(
+                    409, "AI features are off. Turn them on in Settings > AI features."
+                )
             if record.protection_status not in {
                 ProtectedScanStatus.AWAITING_AUTHENTICATION,
                 ProtectedScanStatus.AUTHENTICATION_REQUIRED,
@@ -1029,6 +1037,7 @@ def _protected_crawl_config(
     request: ProtectedScanRequest, settings: Settings, seed_url: str
 ) -> CrawlConfig:
     """Build a safe persisted work specification, not a running crawl."""
+    model_endpoint = endpoint_from_settings(settings)
     return CrawlConfig(
         seed_url=seed_url,
         max_pages=request.max_pages,
@@ -1042,9 +1051,11 @@ def _protected_crawl_config(
         # Protected assets stay in memory; the companion performs its own
         # authenticated image pass rather than the public blob pipeline.
         ocr_enabled=True,
-        vlm_enabled=bool(request.allow_local_ai),
+        vlm_enabled=bool(request.allow_local_ai) and ai_enabled(settings),
         vlm_model=settings.vlm_model,
-        vlm_base_url=settings.ollama_base_url,
+        vlm_base_url=model_endpoint.base_url,
+        model_backend=model_endpoint.backend,
+        model_socket=model_endpoint.socket_path,
         js_enabled=True,
         js_eager=True,
         axe_enabled=request.scan_engine in {"axe", "both"},
@@ -1058,6 +1069,9 @@ def _protected_crawl_config(
         keyboard_probe_enabled=True,
         responsive_checks_enabled=True,
         focus_checks_enabled=True,
+        # The helper app does not run the page code check yet, so the stored
+        # settings must not say it ran.
+        markup_checks_enabled=False,
         # A full-page/element screenshot is not eligible for automatic
         # protected persistence, and v1 has no reviewer attachment upload.
         visual_checks_enabled=False,
@@ -1261,9 +1275,19 @@ def _protected_work_config(config: CrawlConfig, *, allow_local_ai: bool) -> dict
     if allow_local_ai:
         work_config["vlm_base_url"] = config.vlm_base_url
         work_config["vlm_model"] = config.vlm_model
+        # Which request format the service speaks ("ollama" or "llama_cpp").
+        work_config["model_backend"] = config.model_backend
+        # The desktop's private llama.cpp service listens on a UNIX socket
+        # on this computer; the companion checks it before using it.
+        if config.model_socket:
+            work_config["model_socket"] = config.model_socket
+        else:
+            work_config.pop("model_socket", None)
     else:
         work_config.pop("vlm_base_url", None)
         work_config.pop("vlm_model", None)
+        work_config.pop("model_backend", None)
+        work_config.pop("model_socket", None)
     return work_config
 
 

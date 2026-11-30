@@ -88,9 +88,12 @@ test("desktop evidence uses the operating system application-data directory", ()
     electronExecutable: path.join("Applications", "Axcess"),
     resourcesPath: path.join("Applications", "Axcess Resources"),
     packaged: true,
+    inherited: {},
   });
   assert.equal(env.AUDIT_DB_PATH, path.join("tmp", "Axcess User", "data", "audit.db"));
   assert.equal(env.AUDIT_ACCESS_TOKEN, "");
+  assert.equal(env.AUDIT_SUGGESTIONS_ENABLED, "true");
+  assert.equal(env.AUDIT_DESKTOP, "1");
   assert.equal(
     env.PLAYWRIGHT_BROWSERS_PATH,
     path.join("Applications", "Axcess Resources", "playwright-browsers"),
@@ -103,6 +106,10 @@ test("desktop evidence uses the operating system application-data directory", ()
     env.PATH.startsWith(
       path.join("Applications", "Axcess Resources", "ocr-runtime", "bin") + path.delimiter,
     ),
+  );
+  assert.equal(
+    env.AUDIT_LLAMA_SERVER_DIR,
+    path.join("Applications", "Axcess Resources", "llama-runtime"),
   );
 });
 
@@ -206,3 +213,14 @@ test("only a copy Setup installed updates in place", () => {
   assert.equal(windowsUpdateMethod({ execPath: exe, exists: () => false }), "download");
 });
 
+
+test("a person can turn AI suggestions off before starting the app", () => {
+  const env = desktopEnvironment({
+    userDataPath: "u",
+    electronExecutable: "e",
+    resourcesPath: "r",
+    packaged: false,
+    inherited: { AUDIT_SUGGESTIONS_ENABLED: "false" },
+  });
+  assert.equal(env.AUDIT_SUGGESTIONS_ENABLED, "false");
+});

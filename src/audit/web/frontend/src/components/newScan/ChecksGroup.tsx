@@ -1,4 +1,13 @@
-import { CLICK_THROUGH_COPY, ENGINE, GROUPS, STANDARD, SWITCHES, WCAG_VERSION } from "./copy";
+import {
+  CLICK_THROUGH_COPY,
+  ENGINE,
+  FORMS_CHOICE,
+  GROUPS,
+  SIGN_IN_NOTES,
+  STANDARD,
+  SWITCHES,
+  WCAG_VERSION,
+} from "./copy";
 import { CHECK_LABEL } from "../../lib/terms";
 import type { GroupProps } from "./groupProps";
 import PillGroup from "./PillGroup";
@@ -15,20 +24,24 @@ import SwitchRow from "./SwitchRow";
  * rule check tool" (see ScanForm): which tool checks the pages is part of
  * what Axcess tests on each page, this group's own description. It sits
  * under the standard it checks against, before the switches that add
- * checks of their own, and it decides whether Click-Through can run (Alfa
- * alone cannot), so the switch it disables is right below it.
+ * checks of their own.
+ *
+ * Since 2026-11-23 (the developer's request, "make Alfa the same logic as
+ * axe"), Alfa checks the crawler's own browser tab, in public and sign-in
+ * scans alike, so it checks the page states Click-Through opens just as axe
+ * does: choosing Alfa no longer turns Click-Through off. Until then Alfa
+ * alone disabled the switch, because Alfa opened its own browser and saw
+ * each page only as it loaded. Only Fast scan disables it now, and its hint
+ * says why (SC 3.3.2 Labels or Instructions, Level A).
  */
 export default function ChecksGroup({ settings, update, policy, capabilities }: GroupProps) {
+  const login = policy.mode === "login";
   const rendered = !settings.static_only;
   const alfaOff = capabilities.alfa?.available === false;
   const alfaReason = alfaOff
     ? `${CHECK_LABEL.alfa} is not available: ${capabilities.alfa?.reason ?? "not installed"}.`
     : undefined;
-  const clickThroughBlocked = settings.static_only
-    ? CLICK_THROUGH_COPY.unavailableStatic
-    : settings.scan_engine === "alfa"
-      ? CLICK_THROUGH_COPY.unavailableAlfa
-      : null;
+  const clickThroughBlocked = settings.static_only ? CLICK_THROUGH_COPY.unavailableStatic : null;
 
   return (
     <SettingsGroup variant="plain" id="checks" legend={GROUPS.checks.legend} description={GROUPS.checks.description}>
@@ -65,10 +78,8 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
         value={settings.scan_engine}
         onChange={(scan_engine) => {
           const patch: Partial<ScanSettings> = { scan_engine };
-          // Alfa alone cannot re-check revealed content; axe or Both
-          // cannot run without a rendered page.
-          if (scan_engine === "alfa") patch.skip_interaction = true;
-          else if (settings.static_only) patch.static_only = false;
+          // Axe or Both cannot run without a rendered page.
+          if (scan_engine !== "alfa" && settings.static_only) patch.static_only = false;
           update(patch);
         }}
         options={[
@@ -102,6 +113,70 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
             hint={rendered ? SWITCHES.focus.hint : "Needs a browser. Turn off Fast scan to use it."}
           />
         )}
+        {/* The page code check, after focus: like the switches above it, one
+            switch per check that needs a browser, worded as what it checks
+            (repo plain-language rules: a verb and an object). Its hint says
+            it only reads the page, because the switches around it change
+            or press the page and a reader deciding whether to turn one off
+            needs to know which do (W3C COGA "Making Content Usable",
+            https://www.w3.org/TR/coga-usable/, paraphrased: say what will
+            happen). Offered in a sign-in scan too (2026-11-16): the two
+            forms offer the same settings. */}
+        {!isFixed(policy, "skip_markup") && (
+          <SwitchRow
+            checked={switchOn(settings, "markup")}
+            onChange={(on) => update(switchPatch(settings, "markup", on))}
+            disabled={!rendered}
+            label={SWITCHES.markup.label}
+            hint={rendered ? SWITCHES.markup.hint : "Needs a browser. Turn off Fast scan to use it."}
+          />
+        )}
+        {/* One question with three answers, in place of the old on/off
+            switch: don't check forms, check them without sending anything
+            (the default for public websites), or check them and send empty
+            ones to the site. The developer asked for the sending choice to
+            replace the switch (2026-11-04). Rejected: the sending switch
+            alone, which either sends by default on every public site or
+            loses the safe check by default; and a second switch under this
+            one, enabled only when it is on, which splits one decision
+            across two controls whose meanings depend on each other (W3C
+            COGA "Making Content Usable": one way to do one thing,
+            https://www.w3.org/TR/coga-usable/). Native radios in a
+            fieldset whose legend names the question (SC 1.3.1 Info and
+            Relationships, Level A, technique H71), each answer's risk in
+            its own hint (SC 3.3.2 Labels or Instructions, Level A). Offered
+            in a sign-in scan too since 2026-11-16 (the developer's decision:
+            the two forms offer the same settings), off by default there
+            (LOGIN_DEFAULTS), and its hints add that a form is pressed, or
+            sent, as the person signed in (SIGN_IN_NOTES). */}
+        {!isFixed(policy, "skip_forms") && (
+          <PillGroup
+            name="form-check"
+            layout="list"
+            label={SWITCHES.forms.label}
+            hint={
+              rendered
+                ? login
+                  ? `${SWITCHES.forms.hint} ${SIGN_IN_NOTES.forms}`
+                  : SWITCHES.forms.hint
+                : FORMS_CHOICE.needsBrowser
+            }
+            value={settings.skip_forms ? "off" : settings.send_empty_forms ? "send" : "page"}
+            onChange={(choice) =>
+              update({ skip_forms: choice === "off", send_empty_forms: choice === "send" })
+            }
+            options={[
+              { value: "off", label: FORMS_CHOICE.off.label },
+              { value: "page", label: FORMS_CHOICE.page.label, hint: FORMS_CHOICE.page.hint, disabled: !rendered },
+              {
+                value: "send",
+                label: FORMS_CHOICE.send.label,
+                hint: login ? `${FORMS_CHOICE.send.hint} ${SIGN_IN_NOTES.sendForms}` : FORMS_CHOICE.send.hint,
+                disabled: !rendered,
+              },
+            ]}
+          />
+        )}
         <SwitchRow
           checked={switchOn(settings, "responsive")}
           onChange={(on) => update(switchPatch(settings, "responsive", on))}
@@ -109,6 +184,67 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
           label={SWITCHES.responsive.label}
           hint={rendered ? SWITCHES.responsive.hint : "Needs a browser. Turn off Fast scan to use it."}
         />
+        {/* The document check, last: every switch above checks the pages;
+            this one checks the files they link to (the report's Documents
+            tab), so it follows them rather than sitting among them. On by
+            default (the developer's request, 2026-11-14). Not disabled in
+            Fast scan: finding a page's links needs no browser. Its hint says
+            what is downloaded and kept, and that files on other sites are
+            downloaded too, since this is the one check that reaches beyond
+            the scanned site (AGENTS.md, Interface language rule 4: never
+            drop a privacy fact). In a sign-in scan its own hint replaces
+            that one: there the PDFs download with the person's sign-in,
+            and files on other sites are not downloaded (2026-11-16). In a
+            public scan that follows robots.txt, a line says Google Drive
+            files will not be downloaded (Google's robots.txt asks scanners
+            not to), so the reader learns it before scanning, not from the
+            report (the developer's request, 2026-11-16). */}
+        {!isFixed(policy, "skip_documents") && (
+          <SwitchRow
+            checked={switchOn(settings, "documents")}
+            onChange={(on) => update(switchPatch(settings, "documents", on))}
+            label={SWITCHES.documents.label}
+            hint={
+              login
+                ? SWITCHES.documents.hintSignedIn
+                : settings.ignore_robots
+                  ? SWITCHES.documents.hint
+                  : `${SWITCHES.documents.hint} ${SWITCHES.documents.driveRobotsNote}`
+            }
+          />
+        )}
+        {/* Sign in to Google for Google files (the developer's request,
+            2026-11-26): right under the document check, and only while it
+            is on, because it changes only how that check downloads Google
+            files and reads their dates; with the check off it would do
+            nothing (W3C COGA "Making Content Usable",
+            https://www.w3.org/TR/coga-usable/, paraphrased: group related
+            content). Not indented: the vision model switch under OCR is a
+            dependent switch at the same level, and one pattern is kept for
+            both (SC 3.2.4 Consistent Identification, Level AA). Its own
+            switch, not a choice inside the document switch: on/off of the
+            check and opening a Google window are two decisions, and
+            folding them into one control would make "check documents"
+            mean "and sign in" (one control, one job). In a sign-in scan it
+            works too since 2026-11-26 (the developer's decision: "one flow,
+            two separate browsers, one after another"), in the same place
+            and with the same behaviour, so the two forms offer the same
+            settings (the developer's rule, 2026-11-16; SC 3.2.4 Consistent
+            Identification, Level AA). Its sign-in hint says the Google
+            window is a second, separate one, opened after the site
+            sign-in, and that the site's pages are checked without it, so
+            the reader knows which window is for what before they start
+            (SC 3.3.2 Labels or Instructions, Level A). It changes nothing
+            about the page checks or their browser: the Google browser is
+            the document check's own (audit/linked_files/google_session.py). */}
+        {!isFixed(policy, "skip_documents") && switchOn(settings, "documents") && (
+          <SwitchRow
+            checked={switchOn(settings, "google")}
+            onChange={(on) => update(switchPatch(settings, "google", on))}
+            label={SWITCHES.google_sign_in.label}
+            hint={login ? SWITCHES.google_sign_in.hintSignInScan : SWITCHES.google_sign_in.hint}
+          />
+        )}
       </SwitchList>
     </SettingsGroup>
   );
