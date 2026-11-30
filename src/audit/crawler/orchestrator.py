@@ -156,7 +156,11 @@ class CrawlConfig:
     # OCR, disable with ``ocr_enabled=False`` or by passing ``--skip-ocr`` on the CLI.
     ocr_enabled: bool = True
     ocr_language: str = "eng"
-    ocr_max_workers: int = 2
+    # OCR reads as many images at once as the scan has workers (``workers``),
+    # like every check but the local AI ones (the developer's rule,
+    # 2026-11-30). True reads them in this process instead, one at a time,
+    # for tests that need the same result every run.
+    ocr_in_process: bool = False
     ocr_min_confidence: float = 60.0
     ocr_min_word_count: int = 3
     # VLM, disabled unless Ollama is reachable and the model is loaded.
@@ -261,7 +265,6 @@ class CrawlConfig:
     # or alone; Axcess still owns scope, page inventory, and evidence storage.
     alfa_enabled: bool = False
     alfa_timeout_s: float = 75.0
-    alfa_concurrency: int = 1
     # Per-criterion semantic analyzers (Phase 9+). Each enabled SC runs
     # one LLM call per page; the criteria list is the SCs to evaluate.
     # Default is the Phase 9 wave-1 set (the 10 SCs picked for first
@@ -586,7 +589,10 @@ async def run_crawl(
     ocr_pool: OcrPool | None = None
     ocr_config: OcrConfig | None = None
     if config.ocr_enabled:
-        ocr_pool = OcrPool(lang=config.ocr_language, max_workers=config.ocr_max_workers)
+        ocr_pool = OcrPool(
+            lang=config.ocr_language,
+            max_workers=0 if config.ocr_in_process else config.workers,
+        )
         ocr_config = OcrConfig(
             pool=ocr_pool,
             blob_store=blob_store,
@@ -648,7 +654,8 @@ async def run_crawl(
             alfa_analyzer = AlfaAnalyzer(
                 user_agent=config.user_agent,
                 timeout_s=config.alfa_timeout_s,
-                concurrency=config.alfa_concurrency,
+                # As many pages at once as the scan has workers.
+                concurrency=config.workers,
                 chromium_path=chromium_path,
             )
     else:
@@ -1095,7 +1102,8 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             "wcag_version": config.wcag_version,
             "alfa_enabled": config.alfa_enabled,
             "alfa_timeout_s": config.alfa_timeout_s,
-            "alfa_concurrency": config.alfa_concurrency,
+            # One Alfa process per crawler worker since 2026-11-30; it was 1.
+            "alfa_concurrency": config.workers,
             # Where Alfa took its snapshots. "crawler_tab": in the crawler's
             # own tab, right after axe, and in the page states Click-Through
             # opened (public scans and sign-in scans alike since 2026-11-23).

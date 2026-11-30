@@ -540,7 +540,6 @@ def crawl(
             request_timeout_s=settings.request_timeout_s,
             ocr_enabled=not skip_ocr,
             ocr_language=settings.ocr_language,
-            ocr_max_workers=settings.ocr_max_workers,
             ocr_min_confidence=settings.ocr_min_confidence,
             ocr_min_word_count=settings.ocr_min_word_count,
             vlm_enabled=not skip_vlm,

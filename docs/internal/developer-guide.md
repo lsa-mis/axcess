@@ -430,8 +430,9 @@ The review app is the React app; there are no server-rendered pages.
   with the start URL's path. Queued jobs outside the scope are dropped when a
   crawl resumes and rejected again when leased, so leftover jobs cannot widen
   a scan.
-- **"OCR is slow."** Raise `AUDIT_OCR_MAX_WORKERS` (default 2) on a computer
-  with more cores. Inline SVG text skips OCR, so it costs nothing.
+- **"OCR is slow."** OCR runs one process per crawler worker
+  (`CrawlConfig.workers`), so raise the scan's workers on a computer with
+  more cores. Inline SVG text skips OCR, so it costs nothing.
 - **"Status changes in the app don't persist."** Look at `finding_history`
   for image findings and `a11y_finding_history` for everything else. A row
   with `actor='user'` and the new status means the database is fine. If there

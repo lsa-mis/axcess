@@ -1504,8 +1504,7 @@
         "available": "boolean",
         "bundled_in_desktop": "boolean",
         "engine": "string",
-        "language": "string",
-        "max_workers": "integer"
+        "language": "string"
       },
       "ollama": {"reachable": "boolean", "service": "string"},
       "semantic": {

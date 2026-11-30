@@ -1574,7 +1574,7 @@ async def test_login_scan_is_visible_and_explains_login_before_crawl(
             content_type="application/json",
             body=(
                 '{"ocr":{"available":true,"engine":"Tesseract 5",'
-                '"language":"eng","max_workers":2,"bundled_in_desktop":true},'
+                '"language":"eng","bundled_in_desktop":true},'
                 '"ollama":{"reachable":true},'
                 '"vision":{"available":true,"model":"qwen3-vl:2b-instruct",'
                 '"installed_size_bytes":1900000000,"reason":null},'

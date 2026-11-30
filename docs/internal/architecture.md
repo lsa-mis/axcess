@@ -202,9 +202,12 @@ other checks are described in [Detection pipelines](detection-pipelines.md).
   uses `image_to_data` for per-word confidences and returns an `OcrResult`
   with the text, mean confidence, word count, and engine version. An image is
   a text candidate at a mean confidence of 60 or more with at least 3 words.
-- **`ocr.pool.OcrPool`** runs OCR in a `ProcessPoolExecutor`, 2 workers by
-  default (`AUDIT_OCR_MAX_WORKERS`), so CPU-bound OCR runs beside the crawler's
-  network work. `in_process=True` exists for deterministic tests.
+- **`ocr.pool.OcrPool`** runs OCR in a `ProcessPoolExecutor`, one process
+  per crawler worker (`CrawlConfig.workers`), so CPU-bound OCR runs beside the
+  crawler's network work. Every check follows the scan's workers except the
+  local AI ones, which keep their own limits for their memory use.
+  `ocr_in_process=True` (`in_process=True` on the pool) exists for
+  deterministic tests.
 - **`vlm.base.VlmProvider`** is the protocol: `classify(image_bytes, mime,
   context)` returns a `Classification`.
 - **`vlm.ollama.OllamaProvider`** talks to Ollama, by default

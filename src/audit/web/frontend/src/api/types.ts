@@ -325,7 +325,6 @@ export interface LocalAnalysisCapability {
     available: boolean;
     engine: string;
     language: string;
-    max_workers: number;
     bundled_in_desktop: boolean;
   };
   /** The model service; named for Ollama, it means whichever runs. */

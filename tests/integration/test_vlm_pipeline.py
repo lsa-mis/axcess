@@ -95,7 +95,7 @@ def _config(base: str, *, vlm_enabled: bool = True) -> CrawlConfig:
         max_pages=5,
         rps=100.0,
         workers=2,
-        ocr_max_workers=0,
+        ocr_in_process=True,
         vlm_enabled=vlm_enabled,
         # VLM routing is injected below. Semantic rules are intentionally not
         # part of these fixture tests and must never use a live model.

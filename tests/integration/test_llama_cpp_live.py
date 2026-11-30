@@ -205,7 +205,7 @@ def test_crawl_classifies_images_through_the_socket(
                         max_pages=5,
                         rps=100.0,
                         workers=2,
-                        ocr_max_workers=0,
+                        ocr_in_process=True,
                         vlm_enabled=True,
                         vlm_model=model,
                         vlm_base_url=BASE,

@@ -91,7 +91,7 @@ def _config(base: str, **overrides: object) -> CrawlConfig:
         "max_pages": 20,
         "rps": 100.0,
         "workers": 1,
-        "ocr_max_workers": 0,
+        "ocr_in_process": True,
         "vlm_enabled": True,
         # This suite uses a stub VLM; semantic rules are tested separately and
         # must not turn fixture tests into live Ollama calls.

@@ -63,7 +63,7 @@ def _config(base: str, **overrides: object) -> CrawlConfig:
         "max_pages": 5,
         "rps": 100.0,
         "workers": 2,
-        "ocr_max_workers": 0,  # in-process for test determinism
+        "ocr_in_process": True,  # in-process for test determinism
         "vlm_enabled": False,
         # Semantic analysis is covered separately. Fixture crawls must not
         # depend on a live Ollama daemon.
