@@ -1219,3 +1219,30 @@ async def test_a_restarted_scan_keeps_its_browser_choice_but_not_typed_text(
         await playwright_async.expect(page.locator("#speed")).to_contain_text(_CHROME_WINDOWS)
     assert "secret-77" not in await page.content()
     assert "Chrome/150" not in await page.content()
+
+
+async def test_no_saved_copies_says_page_states_are_not_kept_either(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """With "Don't keep a saved copy of each page" on, Click-Through still
+    runs but keeps none of the page states it opens. The summary says so
+    under Not included, and only while Click-Through is on (report 96,
+    2026-11-30: its after-click occurrences had no page state to show)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    summary = page.get_by_role("complementary", name="What this scan will do")
+    await _open_groups(page)
+
+    no_copies = re.compile(r"^Don.t keep a saved copy of each page")
+    await page.get_by_role("switch", name=no_copies).check()
+    await playwright_async.expect(summary).to_contain_text("Customized")
+    left_out = await _rail_items(summary, "Not included")
+    assert "Saved copy of each page" in left_out
+    assert "Saved copies of page states opened by clicking" in left_out
+
+    click_through = re.compile(r"^Open menus, tabs, and pop-up windows")
+    await page.get_by_role("switch", name=click_through).uncheck()
+    await playwright_async.expect(summary).not_to_contain_text(
+        "Saved copies of page states opened by clicking"
+    )

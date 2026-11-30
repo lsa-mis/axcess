@@ -149,10 +149,15 @@ export const SWITCHES = {
     label: "Check narrow screens and zoom",
     hint: "Checks each page at 320 pixels wide, at 200% zoom, and with wider text spacing (WCAG 1.4.4, 1.4.10, 1.4.12). Adds 1–2 seconds per page.",
   },
+  // The page states are said too (2026-11-30): with this on, Click-Through
+  // still runs and finds occurrences after clicks, but no state is kept, so
+  // the Page inspector cannot show them and they mostly get no screenshot
+  // (report 96: 25 of 888 after-click occurrences had one). The old hint
+  // named only the live page load, and the setting looked harmless.
   skip_rendered_storage: {
     label: "Don’t keep a saved copy of each page",
     hint:
-      "Keeps the stored report smaller. The Page inspector then loads the live page when you open it, instead of the saved copy. Occurrences and their evidence are saved as usual.",
+      "Keeps the stored report smaller. Page states that clicking opens are not kept either. The Page inspector then loads the live page when you open it, and cannot show an occurrence found after a click, which usually has no screenshot. Occurrences and their evidence are saved as usual.",
   },
   ocr: {
     label: "Read text inside images (OCR)",
@@ -518,6 +523,8 @@ export const SUMMARY = {
   nothingLeftOut: "Nothing: every option is on.",
   /** Listed under Not included when the saved page copies are skipped. */
   noRenderedCopies: "Saved copy of each page",
+  /** With Click-Through on: it still runs, but keeps none of the states it opens. */
+  noSavedStates: "Saved copies of page states opened by clicking",
   /**
    * Also listed for a sign-in scan: its screenshots are cut from the same
    * signed-in pages, so the one switch drops both (server.py, the
