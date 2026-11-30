@@ -242,6 +242,35 @@ async def test_image_viewer_opens_and_closes(images_server: tuple[str, int], new
         await page.context.close()
 
 
+async def test_image_viewer_reopens_when_pressed_right_after_escape(
+    images_server: tuple[str, int], new_page: Any
+) -> None:
+    """Escape, then "View larger image" before React hears the dialog
+    closed, still opens it. ``requestClose()`` is what Escape does (a cancel
+    event, then close); the press comes in the same task, before the close
+    event's turn. Before 2026-11-30 the viewer stayed shut: the press set
+    "open" while it still was, and the late close set it false (the CI
+    failure of test_image_viewer_opens_and_closes on a slow runner)."""
+    base, scan_id = images_server
+    page = await new_page()
+    try:
+        await _photo_page(page, base, scan_id)
+        await page.get_by_role("button", name=re.compile(r"^View larger image")).click()
+        viewer = page.get_by_role("dialog")
+        await playwright_async.expect(viewer).to_be_visible()
+        await page.evaluate(
+            """() => {
+                document.querySelector('dialog[open]').requestClose();
+                [...document.querySelectorAll('button')]
+                  .find(b => b.textContent.startsWith('View larger image')).click();
+            }"""
+        )
+        await page.wait_for_timeout(500)
+        await playwright_async.expect(viewer).to_be_visible()
+    finally:
+        await page.context.close()
+
+
 async def test_image_viewer_zooms_and_scrolls_by_keyboard(
     images_server: tuple[str, int], new_page: Any
 ) -> None:
