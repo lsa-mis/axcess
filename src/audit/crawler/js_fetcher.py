@@ -605,7 +605,8 @@ class JsFetcher:
                 and 200 <= status < 300
                 and "text/html" in headers.get("content-type", "text/html")
             ):
-                focus_findings = await self._focus_probe.run(page)
+                with live_progress.check("focus"):
+                    focus_findings = await self._focus_probe.run(page)
 
             # Visual (VLM) probe, screenshots, so also before the responsive
             # probe mutates the viewport.
@@ -615,7 +616,8 @@ class JsFetcher:
                 and 200 <= status < 300
                 and "text/html" in headers.get("content-type", "text/html")
             ):
-                visual_findings = await self._visual_probe.run(page)
+                with live_progress.check("visual"):
+                    visual_findings = await self._visual_probe.run(page)
 
             # Interaction probe, clicks controls and re-runs axe on each
             # state a click reveals. Given the load-state violations as a
@@ -724,7 +726,18 @@ class JsFetcher:
                                 *interaction.captures,
                             )
                         }
-                        await self._capture_alfa(page, alfa_checks, screenshots, saved_states)
+                        # Alfa's cell on the progress page reads "Checking"
+                        # for this step: the wait for the page's Alfa checks
+                        # and the pictures of their occurrences. Its snapshot
+                        # of the loaded page had already marked it done, so
+                        # for the minutes a page's checks queue behind other
+                        # pages' on the one Alfa worker, and the half minute
+                        # its pictures take, no cell read "Checking" and the
+                        # row looked finished but for the document check,
+                        # which starts only once the page is saved (report
+                        # 96, 2026-11-30: 2-3 minutes a page).
+                        with live_progress.check("alfa"):
+                            await self._capture_alfa(page, alfa_checks, screenshots, saved_states)
                     if len(screenshots) >= MAX_SHOTS_PER_PAGE:
                         # Says why later occurrences on this page have no
                         # picture: the cap, not a failure.
@@ -773,14 +786,15 @@ class JsFetcher:
                 # The form, outlined, before and after its submit press, when
                 # the scan keeps screenshots; centred, so the picture has the
                 # form's surroundings.
-                form_results = await self._form_error_probe.run(
-                    page,
-                    capture=(
-                        (lambda p, selector: self._capture_element(p, selector, center=True))
-                        if self._capture_screenshots
-                        else None
-                    ),
-                )
+                with live_progress.check("forms"):
+                    form_results = await self._form_error_probe.run(
+                        page,
+                        capture=(
+                            (lambda p, selector: self._capture_element(p, selector, center=True))
+                            if self._capture_screenshots
+                            else None
+                        ),
+                    )
                 form_check_ran = True
                 for r in form_results:
                     form_outcomes[r.outcome] = form_outcomes.get(r.outcome, 0) + 1

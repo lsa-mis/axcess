@@ -126,3 +126,43 @@ def test_without_a_record_the_rows_fall_back_to_the_queue() -> None:
         {"url": "https://a.test/now", "state": "checking", "checks": {}},
         {"url": "https://a.test/done", "state": "checked", "checks": {}},
     ]
+
+
+def _ctx(**config: Any) -> Any:
+    """A crawl context with only what ``_tracked_checks`` reads."""
+    from types import SimpleNamespace
+
+    from audit.crawler.orchestrator import CrawlConfig
+
+    return SimpleNamespace(
+        config=CrawlConfig(seed_url="https://a.test/", **config),
+        js=object(),
+        alfa=object(),
+        ocr=object(),
+        vlm=None,
+        semantic_analyzers=[],
+        linked_files=object(),
+    )
+
+
+def test_every_check_a_browser_page_runs_has_a_column() -> None:
+    """Report 96 (2026-11-30): the focus and form error checks, and reading
+    text in images with the vision model off, ran with no column, so a page
+    busy in one of them read as finished but for the document check."""
+    from audit.crawler.orchestrator import _tracked_checks
+
+    checks = _tracked_checks(
+        _ctx(
+            axe_enabled=False,
+            alfa_enabled=True,
+            focus_checks_enabled=True,
+            form_error_checks_enabled=True,
+            visual_checks_enabled=False,
+            interaction_checks_enabled=True,
+            image_extraction_enabled=True,
+        )
+    )
+    for key in ("focus", "forms", "interaction", "alfa", "image", "documents"):
+        assert key in checks, key
+    assert "visual" not in checks
+    assert "axe" not in checks

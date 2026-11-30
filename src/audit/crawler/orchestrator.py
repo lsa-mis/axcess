@@ -1606,13 +1606,26 @@ def _tracked_checks(ctx: _WorkerContext) -> list[str]:
             checks.append("markup")
         if config.keyboard_probe_enabled:
             checks.append("keyboard")
+        # The focus, motion and reading-order, and form error checks run in
+        # the page's browser like the others, and each marks its cell
+        # (js_fetcher). Untracked until 2026-11-30, they ran with no cell
+        # reading "Checking", so a page in one of them looked finished but
+        # for the document check (report 96).
+        if config.focus_checks_enabled:
+            checks.append("focus")
+        if config.visual_checks_enabled:
+            checks.append("visual")
         if config.responsive_checks_enabled:
             checks.append("responsive")
         if config.interaction_checks_enabled and (config.axe_enabled or config.alfa_enabled):
             checks.append("interaction")
+        if config.form_error_checks_enabled:
+            checks.append("forms")
     if ctx.alfa is not None:
         checks.append("alfa")
-    if config.image_extraction_enabled and ctx.ocr is not None and ctx.vlm is not None:
+    # Reading text in images runs with OCR alone; it needed the vision model
+    # too to get a cell, so a scan with the model off read images untracked.
+    if config.image_extraction_enabled and (ctx.ocr is not None or ctx.vlm is not None):
         checks.append("image")
     if ctx.semantic_analyzers:
         checks.append("semantic")
