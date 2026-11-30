@@ -170,6 +170,38 @@ def test_finalize_marks_pages_only_a_sitemap_led_to(tmp_db: sqlite3.Connection) 
     assert marked == {BASE + "only-sitemap.html"}
 
 
+def test_finalize_clears_the_sitemap_only_mark_once_a_link_is_found(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    # A scan stopped and continued: the first finish knew the page only from
+    # the sitemap, the second found a link to it.
+    scan_id = _scan(tmp_db)
+    url = BASE + "later-linked.html"
+    crawl_coverage.note_known(tmp_db, scan_id=scan_id, url=url, depth=1, via="sitemap")
+    _page(tmp_db, scan_id, url)
+    crawl_coverage.finalize(tmp_db, scan_id=scan_id, max_depth=10, page_limit_reached=False)
+    mark = "SELECT found_only_in_sitemap FROM pages WHERE url_normalized = ?"
+    assert tmp_db.execute(mark, (url,)).fetchone()[0] == 1
+
+    crawl_coverage.note_known(tmp_db, scan_id=scan_id, url=url, depth=2, via="link")
+    crawl_coverage.finalize(tmp_db, scan_id=scan_id, max_depth=10, page_limit_reached=False)
+    assert tmp_db.execute(mark, (url,)).fetchone()[0] == 0
+
+
+def test_live_count_includes_pages_still_waiting(tmp_db: sqlite3.Connection) -> None:
+    scan_id = _scan(tmp_db)
+    crawl_coverage.note_known(tmp_db, scan_id=scan_id, url=BASE + "a.html", depth=1, via="link")
+    crawl_coverage.set_outcome(
+        tmp_db, scan_id=scan_id, url=BASE + "a.html", outcome="visited", depth=1
+    )
+    _page(tmp_db, scan_id, BASE + "a.html")
+    # Known, no outcome yet, no page row: waiting to be visited.
+    crawl_coverage.note_known(tmp_db, scan_id=scan_id, url=BASE + "b.html", depth=2, via="link")
+    crawl_coverage.note_known(tmp_db, scan_id=scan_id, url=BASE + "c.html", depth=1, via="sitemap")
+
+    assert crawl_coverage.count_found_live(tmp_db, scan_id) == 3
+
+
 def test_one_scan_never_counts_another_scans_pages(tmp_db: sqlite3.Connection) -> None:
     scan_a = _scan(tmp_db)
     scan_b = _scan(tmp_db)
@@ -234,6 +266,35 @@ def test_discover_links_reads_areas_buttons_and_button_only_forms() -> None:
         "https://x.test/x/y.html",
         BASE + "popup.html",
         BASE + "results.html?view=all",
+    ]
+
+
+def test_discover_links_skips_addresses_built_in_code() -> None:
+    body = b"""
+    <button onclick="location.href='/docs/item/' + itemId">Item</button>
+    <button onclick="location.href = 'whole.html'; return false">Whole</button>
+    """
+    assert discover_links(BASE, body) == [BASE + "whole.html"]
+
+
+def test_discover_links_follows_what_each_submit_button_sends() -> None:
+    body = b"""
+    <form action="results.html">
+      <button name="view" value="all">All results</button>
+      <button name="view" value="new">New results</button>
+    </form>
+    <form action="a.html">
+      <button formaction="b.html">Go to B</button>
+      <button formmethod="post">Post it</button>
+      <input type="image" src="go.png" alt="Go">
+    </form>
+    <form action="lone.html"><input type="hidden" name="k" value="1"></form>
+    """
+    assert discover_links(BASE, body) == [
+        BASE + "results.html?view=all",
+        BASE + "results.html?view=new",
+        BASE + "b.html",
+        BASE + "lone.html?k=1",
     ]
 
 
@@ -321,3 +382,45 @@ async def test_read_site_sitemaps_stops_at_the_cap() -> None:
     async with httpx.AsyncClient() as client:
         urls = await read_site_sitemaps(client, "https://x.test/", [], max_urls=3)
     assert len(urls) == 3
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_read_site_sitemaps_requests_no_file_once_the_cap_is_reached() -> None:
+    respx.get("https://x.test/sitemap.xml").mock(
+        return_value=httpx.Response(
+            200,
+            content=(
+                b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                b"<sitemap><loc>https://x.test/one.xml</loc></sitemap>"
+                b"<sitemap><loc>https://x.test/two.xml</loc></sitemap>"
+                b"</sitemapindex>"
+            ),
+        )
+    )
+    respx.get("https://x.test/one.xml").mock(
+        return_value=httpx.Response(200, content=_urls(*(f"https://x.test/{i}" for i in range(5))))
+    )
+    two = respx.get("https://x.test/two.xml").mock(
+        return_value=httpx.Response(200, content=_urls("https://x.test/later"))
+    )
+    index = respx.get("https://x.test/sitemap_index.xml").mock(return_value=httpx.Response(404))
+    async with httpx.AsyncClient() as client:
+        urls = await read_site_sitemaps(client, "https://x.test/", [], max_urls=3)
+    assert urls == ["https://x.test/0", "https://x.test/1", "https://x.test/2"]
+    assert not two.called
+    assert not index.called
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_sitemap_over_the_size_cap_is_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    from audit.crawler import sitemap
+
+    monkeypatch.setattr(sitemap, "MAX_SITEMAP_BYTES", 100)
+    respx.get("https://x.test/sitemap.xml").mock(
+        return_value=httpx.Response(200, content=_urls(*(f"https://x.test/{i}" for i in range(20))))
+    )
+    respx.get("https://x.test/sitemap_index.xml").mock(return_value=httpx.Response(404))
+    async with httpx.AsyncClient() as client:
+        assert await read_site_sitemaps(client, "https://x.test/", []) == []

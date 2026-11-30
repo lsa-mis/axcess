@@ -833,11 +833,8 @@ async def run_crawl(
         )
     try:
         try:
-            # Not for a signed-in (browser-only) scan: the sitemap would be
-            # fetched over anonymous HTTP, outside the signed-in session, and
-            # such a scan must get every document from its browser.
             async with asyncio.TaskGroup() as tg:
-                if config.read_sitemaps and not config.browser_only:
+                if _reads_sitemaps(config):
                     # Cleared before any worker starts, so none passes the
                     # wait before the reader has begun.
                     ctx.sitemap_read.clear()
@@ -2586,6 +2583,10 @@ async def _consider_url(
         return known.new
     if via == "sitemap":
         return known.new
+    # The shortest route the crawl knows: a page the sitemap lists is one
+    # step from the start (_SITEMAP_DEPTH) even when a link reaches it
+    # deeper, so its own links are followed as a sitemap-only page's are.
+    depth = min(depth, known.min_depth)
     if depth > ctx.config.max_depth or _page_limit_reached(ctx):
         return known.new
     queue.enqueue(
@@ -2641,6 +2642,20 @@ async def _read_sitemap_pages(
         log.warning("crawl.sitemap_failed", error_type=type(exc).__name__)
     finally:
         ctx.sitemap_read.set()
+
+
+def _reads_sitemaps(config: CrawlConfig) -> bool:
+    """Whether this crawl reads the site's sitemaps.
+
+    Never for a scan that signs in, in either of its modes: the sitemap is
+    read with the crawl's anonymous client, outside the signed-in session,
+    and such a scan makes no anonymous request to the site. A sign-in scan
+    that loads pages without scripts is not ``browser_only`` (its pages come
+    through the signed-in browser's request client), but it is
+    ``documents_signed_in``, so both are checked. The report says "A scan
+    that signs in does not read the sitemap".
+    """
+    return config.read_sitemaps and not config.browser_only and not config.documents_signed_in
 
 
 def _set_event() -> asyncio.Event:
@@ -2753,7 +2768,10 @@ def _fetched_duplicate(ctx: _WorkerContext, url: str, result: FetchResult) -> st
         existing = crawl_coverage.page_for_address(
             ctx.conn, scan_id=ctx.scan_id, url=landed_normalized, raw=landed
         )
-        if existing is not None:
+        # Its own row, saved by an earlier try of this job (a redirect is
+        # stored under the address requested), is not a duplicate: skipping
+        # it would end the retry before its unfinished checks ran.
+        if existing is not None and existing != url:
             return existing
     else:
         # Fetched directly while a redirect to it was in flight, and the

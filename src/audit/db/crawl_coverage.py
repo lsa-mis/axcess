@@ -205,15 +205,18 @@ def finalize(
         """,
         (counts.page_limit, counts.depth_limit, counts.blocked, counts.stopped, found, scan_id),
     )
+    # Set for every page, 1 or 0, not only raised to 1: a scan stopped and
+    # then continued can find a link to a page it first knew only from the
+    # sitemap, and the mark must follow what is known now.
     conn.execute(
         """
         UPDATE pages
-           SET found_only_in_sitemap = 1
+           SET found_only_in_sitemap = CASE
+               WHEN url_normalized IN (
+                   SELECT url_normalized FROM crawl_known_urls
+                    WHERE scan_id = ? AND in_sitemap = 1 AND linked = 0
+               ) THEN 1 ELSE 0 END
          WHERE scan_id = ?
-           AND url_normalized IN (
-               SELECT url_normalized FROM crawl_known_urls
-                WHERE scan_id = ? AND in_sitemap = 1 AND linked = 0
-           )
         """,
         (scan_id, scan_id),
     )
@@ -244,7 +247,9 @@ def count_found_live(conn: sqlite3.Connection, scan_id: int) -> int:
          WHERE k.scan_id = ?
            AND (k.outcome IS NULL OR k.outcome != 'duplicate')
            AND NOT (
-               k.outcome = 'visited'
+               -- IS, not =: for a waiting address (outcome NULL) "=" gives
+               -- NULL, the NOT gives NULL, and the row was left out.
+               k.outcome IS 'visited'
                AND NOT EXISTS (
                    SELECT 1 FROM pages p
                     WHERE p.scan_id = k.scan_id AND p.url_normalized = k.url_normalized

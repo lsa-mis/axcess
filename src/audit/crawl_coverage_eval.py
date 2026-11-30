@@ -186,7 +186,9 @@ def run_coverage_eval(config: CoverageEvalConfig) -> dict[str, Any]:
 
     expected = {_page_key(origin, p) for p in key.expected_pages}
     visited_keys = [row["effective_key"] for row in full["pages"]]
-    found = expected & set(visited_keys)
+    # Recall counts only pages that loaded: a stored 404 is a row, not a
+    # page found. Every row still counts toward wrong pages and repeats.
+    found = expected & {row["effective_key"] for row in full["pages"] if _loaded(row)}
     recall = len(found) / len(expected) if expected else 1.0
 
     wrong_rows = [row["effective"] for row in full["pages"] if row["effective_key"] not in expected]
@@ -489,6 +491,12 @@ def _extra_requests(page_requests: list[tuple[float, str]], run: dict[str, Any])
     return extra
 
 
+def _loaded(row: dict[str, Any]) -> bool:
+    """Whether a stored page row is a page that loaded (status 200 to 399)."""
+    status = row.get("status")
+    return isinstance(status, int) and 200 <= status < 400
+
+
 def _score_case(
     case: HardCase, origin: str, run: dict[str, Any], requests: list[tuple[float, str]]
 ) -> dict[str, Any]:
@@ -498,8 +506,11 @@ def _score_case(
     for row in run["pages"]:
         rows_by_key.setdefault(row["effective_key"], []).append(row)
     for page in case.must_visit:
-        if _page_key(origin, page) in rows_by_key:
+        page_rows = rows_by_key.get(_page_key(origin, page), [])
+        if any(_loaded(row) for row in page_rows):
             evidence.append(f"visited {page}")
+        elif page_rows:
+            problems.append(f"{page} did not load (status {page_rows[0]['status']})")
         else:
             problems.append(f"did not visit {page}")
     for page in case.single_page_rows:
