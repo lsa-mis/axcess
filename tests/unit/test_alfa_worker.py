@@ -7,6 +7,7 @@ accepts back from the worker.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -142,3 +143,56 @@ def test_a_sign_in_scan_withholds_the_worker_error_output() -> None:
     worker._stderr_tail.extend(b"at https://app.example.edu/records/123")
 
     assert worker._stderr_text() == "withheld in a sign-in scan"
+
+
+def _lanes_that_record(worker: AlfaWorker, seconds: float = 0.05) -> dict[str, int]:
+    """Replace each lane's check with one that sleeps and counts overlap."""
+    seen = {"now": 0, "most": 0, "calls": 0}
+
+    def fake_for(lane: AlfaWorker) -> Any:
+        async def evaluate(snapshot: Any, *, level: str, version: str = "2.1") -> str:
+            seen["now"] += 1
+            seen["calls"] += 1
+            seen["most"] = max(seen["most"], seen["now"])
+            await asyncio.sleep(seconds)
+            seen["now"] -= 1
+            return f"checked by lane {worker._lanes.index(lane)}"
+
+        return evaluate
+
+    for lane in worker._lanes:
+        lane.evaluate = fake_for(lane)  # type: ignore[method-assign]
+    return seen
+
+
+async def test_several_processes_check_page_states_at_once() -> None:
+    """With processes=3, three snapshots are checked together, not in turn
+    (report 96: 72 checks one after another set a 6-minute floor)."""
+    worker = AlfaWorker(processes=3)
+    seen = _lanes_that_record(worker)
+    snap = AlfaSnapshot(url="https://example.test/", payload="{}")
+    results = await asyncio.gather(*(worker.evaluate(snap, level="AA") for _ in range(6)))
+    assert seen["most"] == 3
+    assert seen["calls"] == 6
+    assert len(set(results)) == 3  # every lane took a share
+
+
+async def test_one_process_has_no_lanes() -> None:
+    assert AlfaWorker()._lanes == []
+    assert AlfaWorker(processes=1)._lanes == []
+
+
+async def test_a_lane_that_gave_up_is_retired_but_never_the_last() -> None:
+    worker = AlfaWorker(processes=2)
+    _lanes_that_record(worker, seconds=0)
+    snap = AlfaSnapshot(url="https://example.test/", payload="{}")
+    first, second = worker._lanes
+    first._gave_up = "stopped too often"
+    # The free queue hands out the first lane first: it is retired after.
+    await worker.evaluate(snap, level="AA")
+    assert worker._live_lanes == 1
+    # Every later check goes to the second, and it stays even if it gives up.
+    second._gave_up = "stopped too often"
+    for _ in range(3):
+        assert await worker.evaluate(snap, level="AA") == "checked by lane 1"
+    assert worker._live_lanes == 1

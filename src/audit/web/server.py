@@ -5354,13 +5354,16 @@ async def _run_local_login_background(
         )
         # Alfa checks the signed-in tab, as in a public scan: a snapshot at
         # load and in each state Click-Through or site search opens, checked
-        # by one local worker. Pages read without scripts keep the signed-in
+        # by local worker processes, one per crawler worker. Pages read
+        # without scripts keep the signed-in
         # separate capture (authenticated_alfa below).
         login_alfa = (
             AlfaWorker(
                 evaluate_timeout_s=config.alfa_timeout_s,
                 chromium_path=await chromium_executable_path(),
                 private=True,
+                # One process per crawler worker, as in a public scan.
+                processes=config.workers,
             )
             if config.alfa_enabled
             else None

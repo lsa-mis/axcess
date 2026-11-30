@@ -129,8 +129,9 @@ MAX_SHOTS_PER_PAGE = 100
 # page to finish before photographing their occurrences. The page is saved
 # only once every one of its Alfa checks is done (``alfa_states.settle``),
 # so waiting here costs the scan no time: it only keeps the tab open until
-# the results it needs arrive. With eight pages sharing one Alfa worker a
-# page's checks can queue for minutes; the old 30-second wait left every
+# the results it needs arrive. While eight pages shared one Alfa process
+# (until 2026-11-30) a page's checks queued for minutes; the old 30-second
+# wait left every
 # Alfa occurrence of such a page without a screenshot (a 10-page scan of
 # rossweb.bus.umich.edu/ross-it/, 2026-11-24: 50 on one page). This limit
 # only guards a stuck queue; each check has its own time limits. A check
@@ -731,7 +732,7 @@ class JsFetcher:
                         # and the pictures of their occurrences. Its snapshot
                         # of the loaded page had already marked it done, so
                         # for the minutes a page's checks queue behind other
-                        # pages' on the one Alfa worker, and the half minute
+                        # pages' on what was one Alfa process, and the half minute
                         # its pictures take, no cell read "Checking" and the
                         # row looked finished but for the document check,
                         # which starts only once the page is saved (report

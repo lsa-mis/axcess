@@ -633,9 +633,13 @@ async def run_crawl(
         # own worker (the sign-in scan does, in server.py) or none (a test);
         # without one its pages keep the separate capture below.
         if config.js_enabled and js_fetcher is None:
+            # One Alfa process per crawler worker (the developer's choice,
+            # 2026-11-30): each worker's page states are checked as soon as
+            # they are taken instead of queueing behind every other page's.
             alfa_worker = AlfaWorker(
                 evaluate_timeout_s=config.alfa_timeout_s,
                 chromium_path=chromium_path,
+                processes=config.workers,
             )
         # Pages read without a browser (Fast scan, or a page whose browser
         # load fell back): Alfa still needs one, so it opens its own and

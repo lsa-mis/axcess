@@ -10,10 +10,12 @@ Now Alfa works like axe:
 1. :meth:`AlfaWorker.snapshot` runs Alfa's own serializer inside a page or
    frame the crawler already has open (at load, and in each state a click
    opens). That takes about 0.6 s and returns one JSON string.
-2. :meth:`AlfaWorker.evaluate` sends the snapshot to one Node process that
-   runs for the whole scan (``alfa_runner/worker.mjs``) and returns an
+2. :meth:`AlfaWorker.evaluate` sends the snapshot to a Node process that
+   runs for the whole scan (``alfa_runner/worker.mjs``), one of as many as
+   the scan has crawler workers, and returns an
    :class:`~audit.analyzer.alfa.AlfaResult`. The rules take about 1.5 s per
-   snapshot, so callers start evaluation as a task and let the tab move on.
+   snapshot on a small page and about 5 s on a 1 MB one (report 96), so
+   callers start evaluation as a task and let the tab move on.
 
 Every limit here is explicit: snapshot size, how many snapshots may wait,
 the time per snapshot, and how often the worker may be restarted. Each
@@ -77,11 +79,19 @@ class AlfaSnapshot:
 
 
 class AlfaWorker:
-    """One Node process for the whole scan, checking snapshots in order.
+    """The scan's Alfa checks, in one Node process or several.
 
-    Safe to share between crawler workers: requests are written and answered
-    one at a time. Start it with :meth:`start` (or let the first call do it)
-    and end it with :meth:`close`.
+    Safe to share between crawler workers. With ``processes`` 1, requests are
+    written and answered one at a time. With more, each snapshot is checked
+    by whichever process is free, so as many page states are checked at once
+    as the scan has crawler workers (the developer's choice, 2026-11-30).
+    Report 96 showed why: 10 pages and 62 page states took about 72 checks
+    of about 5 seconds each, one after another, so the scan could not end
+    sooner than 6 minutes however many crawler workers it had, and while
+    Click-Through waited for room in the queue its time limit cut pages off
+    at 3 or 4 of their 10 states. Each process starts only when a check
+    first needs it. Start with :meth:`start` (or let the first call do it)
+    and end with :meth:`close`.
     """
 
     def __init__(
@@ -91,10 +101,29 @@ class AlfaWorker:
         max_pending: int = DEFAULT_MAX_PENDING,
         chromium_path: str | None = None,
         private: bool = False,
+        processes: int = 1,
     ) -> None:
         # A sign-in scan: the worker's own error text and error output can
         # quote the signed-in page, so reasons leave them out.
         self._private = private
+        # Several processes: each is a one-process AlfaWorker (a "lane"),
+        # handed out free-first; this object only takes snapshots, queues
+        # them, and passes each to a free lane. One process: no lanes.
+        self._lanes: list[AlfaWorker] = [
+            AlfaWorker(
+                evaluate_timeout_s=evaluate_timeout_s,
+                chromium_path=chromium_path,
+                private=private,
+            )
+            for _ in range(processes if processes > 1 else 0)
+        ]
+        self._free: asyncio.Queue[AlfaWorker] = asyncio.Queue()
+        for lane in self._lanes:
+            self._free.put_nowait(lane)
+        # Lanes still handed out. One that gave up (it stopped more than
+        # MAX_RESTARTS times) is retired, so checks go to the others; the
+        # last one never is, or the queue would wait forever.
+        self._live_lanes = len(self._lanes)
         self._evaluate_timeout_s = evaluate_timeout_s
         self._pending = asyncio.Semaphore(max(1, max_pending))
         self._turn = asyncio.Lock()
@@ -111,10 +140,17 @@ class AlfaWorker:
 
     @property
     def snapshot_script(self) -> str | None:
+        if self._lanes:
+            return self._lanes[0].snapshot_script
         return self._snapshot_script
 
     async def start(self) -> None:
         """Start the worker and read its handshake, once."""
+        if self._lanes:
+            # The first lane gives the snapshot script; the others start
+            # when a check first goes to them.
+            await self._lanes[0].start()
+            return
         async with self._start_lock:
             if self._closed:
                 raise AlfaError("Alfa was already stopped for this scan.")
@@ -188,6 +224,8 @@ class AlfaWorker:
 
     async def snapshot(self, target: Snapshottable) -> AlfaSnapshot:
         """Take Alfa's snapshot of ``target`` (a page or frame) as it is now."""
+        if self._lanes:
+            return await self._lanes[0].snapshot(target)
         await self.start()
         script = self._snapshot_script
         if script is None:  # pragma: no cover - start() sets it or raises
@@ -273,6 +311,16 @@ class AlfaWorker:
         version: str = LEGACY_WCAG_VERSION,
     ) -> AlfaResult:
         """Check one snapshot with the Alfa rules for ``level`` and ``version``."""
+        if self._lanes:
+            lane = await self._free.get()
+            try:
+                return await lane.evaluate(snapshot, level=level, version=version)
+            finally:
+                if lane._gave_up and self._live_lanes > 1:
+                    self._live_lanes -= 1
+                    log.warning("alfa.lane_retired", lanes_left=self._live_lanes)
+                else:
+                    self._free.put_nowait(lane)
         if level not in {"A", "AA", "AAA"}:
             raise AlfaError(f"Unsupported Alfa WCAG level: {level}")
         if not is_wcag_version(version):
@@ -311,6 +359,9 @@ class AlfaWorker:
     async def close(self) -> None:
         """End the worker; safe to call more than once."""
         self._closed = True
+        if self._lanes:
+            await asyncio.gather(*(lane.close() for lane in self._lanes))
+            return
         process = self._process
         if process is None:
             return
