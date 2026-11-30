@@ -1,6 +1,6 @@
 """A person's review in the page inspector, driven by keyboard alone.
 
-Beside the element facts, "Your review: …" says the circled element's review
+Beside the element facts, "Checked by a person: …" says the circled element's review
 in words, and "Review this element" opens a modal dialog: "Checked by a
 person" (three radios), Issue notes, "Save review" (saves and closes) and
 "Close without saving". Previous / Next change which element it is for. An
@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from ._inspector_case import open_inspector, seed
+from ._inspector_case import open_inspector, open_manual_review, seed
 from .test_accessibility_axe import _AXE_TAGS, _AXE_TEXT, _render_violations
 
 pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
@@ -74,6 +74,12 @@ async def test_review_by_keyboard_alone(
     db_path = seeded_db[0]
     page_id = seed(db_path, scan_id, CAPTURE, RULE, FINDINGS)
     page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    # The review is in "Manual review", closed until opened (2026-11-27):
+    # open it by keyboard too.
+    section = page.get_by_role("button", name="Manual review", exact=True)
+    await _tab_to(page, section)
+    await page.keyboard.press("Enter")
+    await expect(section).to_have_attribute("aria-expanded", "true")
 
     panel = page.get_by_role("group", name="The flagged element you are on")
     opener = panel.get_by_role("button", name="Review this element")
@@ -91,7 +97,7 @@ async def test_review_by_keyboard_alone(
 
     # The review is said in words beside the facts, and on the button.
     await expect(panel).to_contain_text("Issue notes: None yet")
-    await expect(opener).to_have_accessible_description("Your review: Not checked yet")
+    await expect(opener).to_have_accessible_description("Checked by a person: Not checked yet")
     await expect(dialog).to_be_hidden()
 
     # Open by keyboard: focus goes to the chosen radio in a named dialog.
@@ -120,7 +126,9 @@ async def test_review_by_keyboard_alone(
     await expect(dialog).to_be_hidden()
     await expect(opener).to_be_focused()
     await expect(status).to_have_text("Saved.")
-    await expect(opener).to_have_accessible_description("Your review: Checked: a problem to report")
+    await expect(opener).to_have_accessible_description(
+        "Checked by a person: Checked: a problem to report"
+    )
     await expect(panel).to_contain_text("Issue notes: The first button has no accessible name.")
     assert _reviews(db_path) == [("#one", "report", "The first button has no accessible name.")]
 
@@ -137,7 +145,7 @@ async def test_review_by_keyboard_alone(
 
     # Next: the second element, with no review yet.
     await page.get_by_role("button", name="Next element").click()
-    await expect(opener).to_have_accessible_description("Your review: Not checked yet")
+    await expect(opener).to_have_accessible_description("Checked by a person: Not checked yet")
     await expect(status).to_have_text("")
     # An unedited suggestion is not an unsaved change.
     await opener.click()
@@ -154,11 +162,13 @@ async def test_review_by_keyboard_alone(
     await dialog.get_by_role("button", name="Close without saving").click()
     await expect(dialog).to_be_hidden()
     await expect(opener).to_have_accessible_description(
-        "Your review: Checked: a repeat of one already reported Not saved yet"
+        "Checked by a person: Checked: a repeat of one already reported Not saved yet"
     )
     await expect(panel).to_contain_text("Issue notes: Draft for the second button.")
     await page.get_by_role("button", name="Previous element").click()
-    await expect(opener).to_have_accessible_description("Your review: Checked: a problem to report")
+    await expect(opener).to_have_accessible_description(
+        "Checked by a person: Checked: a problem to report"
+    )
     await page.get_by_role("button", name="Next element").click()
     await opener.click()
     await expect(repeat).to_be_checked()
@@ -168,9 +178,12 @@ async def test_review_by_keyboard_alone(
 
     # Leaving the page discards the unsaved edit; the saved review stays.
     await page.reload(wait_until="networkidle")
-    await expect(opener).to_have_accessible_description("Your review: Checked: a problem to report")
+    await open_manual_review(page)
+    await expect(opener).to_have_accessible_description(
+        "Checked by a person: Checked: a problem to report"
+    )
     await page.get_by_role("button", name="Next element").click()
-    await expect(opener).to_have_accessible_description("Your review: Not checked yet")
+    await expect(opener).to_have_accessible_description("Checked by a person: Not checked yet")
 
 
 async def test_review_passes_axe_and_fits_narrow_screens(
@@ -179,6 +192,7 @@ async def test_review_passes_axe_and_fits_narrow_screens(
     base, scan_id = live_server
     page_id = seed(seeded_db[0], scan_id, CAPTURE, RULE, FINDINGS)
     page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    await open_manual_review(page)
     opener = page.get_by_role("button", name="Review this element")
     await expect(opener).to_be_visible()
 
@@ -271,6 +285,7 @@ def _seed_finding(
 
 async def _suggestion(new_page: Any, base: str, scan_id: int, page_id: int, rule: str) -> str:
     page = await open_inspector(new_page, base, scan_id, page_id, rule)
+    await open_manual_review(page)
     await page.get_by_role("button", name="Review this element").click()
     notes = page.get_by_role("dialog").get_by_role("textbox", name="Issue notes")
     await expect(notes).not_to_have_value("")
@@ -376,6 +391,7 @@ async def test_mark_not_checked_as_repeats_in_one_press(
     findings = [*FINDINGS, ("#three", '<button id="three"></button>')]
     page_id = seed(db_path, scan_id, capture, RULE, findings)
     page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    await open_manual_review(page)
     panel = page.get_by_role("group", name="The flagged element you are on")
     opener = panel.get_by_role("button", name="Review this element")
     dialog = page.get_by_role("dialog", name="Review this element")
@@ -385,6 +401,11 @@ async def test_mark_not_checked_as_repeats_in_one_press(
     # nothing, so the bulk button is not offered.
     await expect(opener).to_be_visible()
     await expect(bulk).to_have_count(0)
+    # It says how to get it, in words where it will appear (2026-11-30).
+    hint = panel.get_by_text(
+        "Report one element first. Then you can mark the rest as repeats in one press."
+    )
+    await expect(hint).to_be_visible()
 
     # Report the first element; then the other two can be marked.
     await opener.click()
@@ -398,6 +419,7 @@ async def test_mark_not_checked_as_repeats_in_one_press(
     await dialog.get_by_role("button", name="Save review").click()
 
     await expect(bulk).to_have_text("Mark 2 elements not checked yet as repeats")
+    await expect(hint).to_have_count(0)
     await expect(bulk).to_have_accessible_description(
         re.compile(r"^Every flagged element in this page state with no review yet")
     )
@@ -413,7 +435,7 @@ async def test_mark_not_checked_as_repeats_in_one_press(
     await expect(undo).to_be_focused()
     await expect(panel).to_contain_text("2 elements marked as repeats.")
     await expect(opener).to_have_accessible_description(
-        "Your review: Checked: a repeat of one already reported"
+        "Checked by a person: Checked: a repeat of one already reported"
     )
     assert _reviews(db_path) == [
         ("#one", "report", "No name on the button."),

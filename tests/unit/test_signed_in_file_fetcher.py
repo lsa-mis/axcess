@@ -2,7 +2,7 @@
 
 A PDF behind the sign-in is downloaded through the signed-in browser's
 request client; every address and redirect goes through the sign-in scan's
-egress policy, and a file on another site is refused, never downloaded.
+egress policy, and an address that policy refuses is never downloaded.
 Run against a stand-in for Playwright's APIRequestContext.
 """
 
@@ -134,8 +134,9 @@ async def test_a_sign_in_scan_will_not_check_documents_without_the_signed_in_fet
 
 async def test_the_tracker_downloads_through_the_signed_in_fetcher_only(tmp_db: Any) -> None:
     """With ``fetch`` given, the crawl's own client is never used: a file on
-    the site comes through the signed-in browser, one on another site is
-    "could not check", reason blocked."""
+    the site comes through the signed-in browser, one the fetcher refuses
+    (here a stand-in refusing another site) is "could not check", reason
+    blocked."""
     import httpx
 
     from audit.crawler.rate_limit import HostLimiter

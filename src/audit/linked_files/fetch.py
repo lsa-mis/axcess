@@ -89,8 +89,11 @@ class SignedInFileFetcher:
     request that would get a sign-in page instead. Every address and every
     redirect is checked by ``validate_url``, the sign-in scan's egress
     policy, before it is requested, as ``AuthenticatedStaticFetcher`` does
-    for pages; an address it refuses (a file on another site) is not
-    downloaded at all, and is reported as ``blocked``.
+    for pages; an address it refuses (a private or loopback address, an
+    unsafe redirect) is not downloaded at all, and is reported as
+    ``blocked``. That policy allows any public site, so a file on another
+    site is downloaded too, through the signed-in browser (2026-11-30: the
+    developer chose to describe this rather than change it).
 
     Playwright reads a response whole, so this cannot stop a download part
     way as ``fetch_file`` does. It asks first (HEAD) and does not download a

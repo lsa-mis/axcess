@@ -193,8 +193,10 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
             downloaded too, since this is the one check that reaches beyond
             the scanned site (AGENTS.md, Interface language rule 4: never
             drop a privacy fact). In a sign-in scan its own hint replaces
-            that one: there the PDFs download with the person's sign-in,
-            and files on other sites are not downloaded (2026-11-16). In a
+            that one: there the files download through the person's
+            signed-in browser, also from other sites, and another site they
+            are signed in to sees that as them (2026-11-30; until then it
+            wrongly said other sites' files were not downloaded). In a
             public scan that follows robots.txt, a line says Google Drive
             files will not be downloaded (Google's robots.txt asks scanners
             not to), so the reader learns it before scanning, not from the
@@ -211,6 +213,38 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
                   ? SWITCHES.documents.hint
                   : `${SWITCHES.documents.hint} ${SWITCHES.documents.driveRobotsNote}`
             }
+          />
+        )}
+        {/* Sign in to Google for Google files (the developer's request,
+            2026-11-26): right under the document check, and only while it
+            is on, because it changes only how that check downloads Google
+            files and reads their dates; with the check off it would do
+            nothing (W3C COGA "Making Content Usable",
+            https://www.w3.org/TR/coga-usable/, paraphrased: group related
+            content). Not indented: the vision model switch under OCR is a
+            dependent switch at the same level, and one pattern is kept for
+            both (SC 3.2.4 Consistent Identification, Level AA). Its own
+            switch, not a choice inside the document switch: on/off of the
+            check and opening a Google window are two decisions, and
+            folding them into one control would make "check documents"
+            mean "and sign in" (one control, one job). In a sign-in scan it
+            works too since 2026-11-26 (the developer's decision: "one flow,
+            two separate browsers, one after another"), in the same place
+            and with the same behaviour, so the two forms offer the same
+            settings (the developer's rule, 2026-11-16; SC 3.2.4 Consistent
+            Identification, Level AA). Its sign-in hint says the Google
+            window is a second, separate one, opened after the site
+            sign-in, and that the site's pages are checked without it, so
+            the reader knows which window is for what before they start
+            (SC 3.3.2 Labels or Instructions, Level A). It changes nothing
+            about the page checks or their browser: the Google browser is
+            the document check's own (audit/linked_files/google_session.py). */}
+        {!isFixed(policy, "skip_documents") && switchOn(settings, "documents") && (
+          <SwitchRow
+            checked={switchOn(settings, "google")}
+            onChange={(on) => update(switchPatch(settings, "google", on))}
+            label={SWITCHES.google_sign_in.label}
+            hint={login ? SWITCHES.google_sign_in.hintSignInScan : SWITCHES.google_sign_in.hint}
           />
         )}
       </SwitchList>

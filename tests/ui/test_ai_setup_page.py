@@ -352,8 +352,12 @@ async def test_remove_by_keyboard_confirms_and_announces(new_page: Any, server_s
         await page.keyboard.press("Enter")
         await page.get_by_role("status").filter(has_text="AI features removed.").wait_for()
         await page.get_by_role("heading", name=ON).wait_for(state="detached")
-        focused = await page.evaluate("document.activeElement?.getAttribute('type')")
-        assert focused == "radio"
+        # Focus moves to the size choice in the frame after the new plan
+        # loads (AiSetup's remove.onSuccess), so wait for it there rather
+        # than read it the moment the heading goes.
+        await page.wait_for_function(
+            "document.activeElement?.getAttribute('type') === 'radio'", timeout=5000
+        )
     finally:
         await page.context.close()
 
