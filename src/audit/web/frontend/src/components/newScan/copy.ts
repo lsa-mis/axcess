@@ -123,7 +123,7 @@ export const SWITCHES = {
     driveRobotsNote:
       "While Axcess follows robots.txt, it does not download files kept in Google Drive: Google asks scanners not to.",
     hintSignedIn:
-      "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file during the scan. Axcess downloads each of them on this website with your sign-in, as you (up to 200, each up to 10 MB). It lists files on other sites but does not download them. It keeps the result and a picture of a PDF’s first page, not the file.",
+      "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file during the scan. Axcess downloads each of them once through your signed-in browser, as you, also from other sites (up to 200, each up to 10 MB). Another site you are also signed in to sees the download as you. It keeps the result and a picture of a PDF’s first page, not the file.",
   },
   // Under the document check, shown while it is on (the developer's
   // request, 2026-11-26). Every privacy fact stays in the hint (AGENTS.md,

@@ -986,8 +986,9 @@ class ManualAuthenticationSession:
     def create_authenticated_file_fetcher(self) -> SignedInFileFetcher:
         """Download the document check's PDFs through the signed-in context.
 
-        The same egress policy as pages: a file on another site is refused,
-        never downloaded anonymously instead.
+        The same egress policy as pages, which allows any public site, so a
+        file on another site is downloaded too, through this signed-in
+        context and never anonymously (2026-11-30: described, not changed).
         """
 
         if self._state is not ManualAuthState.AUTHENTICATED:

@@ -225,9 +225,9 @@ export const LOGIN_POLICY: ScanPolicy = {
   // behind a sign-in, its hint says so (SIGN_IN_NOTES in copy.ts). Defaults
   // may still differ (LOGIN_DEFAULTS).
   // The document check too, since 2026-11-16 (the developer's decision):
-  // in a sign-in scan its PDFs download through the signed-in browser, and
-  // files on other sites are listed but not downloaded (copy.ts, the
-  // switch's signed-in hint).
+  // in a sign-in scan its files download through the signed-in browser,
+  // also from other sites (2026-11-30: the developer's decision to describe
+  // what the code does; copy.ts, the switch's signed-in hint).
   fixed: {},
   fixedNote: null,
   urlLabel: URL_COPY.login.label,

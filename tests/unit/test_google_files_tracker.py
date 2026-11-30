@@ -379,7 +379,7 @@ async def test_a_sign_in_scan_whose_google_sign_in_was_lost_uses_the_site_fetche
     tmp_db: sqlite3.Connection,
 ) -> None:
     """Never the anonymous client: a Google file goes as before the Google
-    sign-in existed, through the site's fetcher (which refuses other sites)."""
+    sign-in existed, through the site's fetcher."""
     google = FakeGoogle(active=False)
     site = SiteFetcher()
     _, anonymous = await _run(tmp_db, google, links=[DOC, DRIVE], ignore_robots=True, fetch=site)
