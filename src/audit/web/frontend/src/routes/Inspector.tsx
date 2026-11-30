@@ -1891,6 +1891,7 @@ export default function InspectorRoute() {
                         suggestedNotes={suggestedNotes}
                         bulk={{
                           markCount: reportedInIssue > 0 ? notCheckedElements.length : 0,
+                          needsReport: Boolean(issueDetail) && reportedInIssue === 0 && notCheckedElements.length > 1,
                           undoCount: lastRepeats.length,
                           busy: bulkBusy,
                           message: bulkMessage,

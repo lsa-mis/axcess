@@ -91,7 +91,7 @@ To reproduce a problem that appears only after a click:
 
 ### Record your review of an element
 
-In **Manual review**, above the page in the inspector, **Your review:** shows what you
+In **Manual review**, above the page in the inspector, **Checked by a person:** shows what you
 decided about the element the arrow buttons are on, as a badge such as **Not
 checked yet**, and the first two lines of its **Issue notes**. It is there when the inspector was opened for one issue (from **Pages
 with this issue**), in **Page view**.
@@ -118,12 +118,13 @@ flagged element in the page state on screen with no review yet becomes
 **Checked: a repeat of one already reported**, in one press. Elements
 already checked, and every note, are left as they are. It is offered once
 an element of the issue has been reported, since a repeat is a repeat of
-one already reported. **Undo 9 repeats** then takes exactly those back to
+one already reported; until then, the panel says "Report one element first.
+Then you can mark the rest as repeats in one press." **Undo 9 repeats** then takes exactly those back to
 **Not checked yet**.
 
 The review covers every occurrence of the issue on that element, in the page
 state on screen. **Close without saving** (or Escape) keeps your choice and
-notes while you stay on the page, and **Your review:** then says **Not saved
+notes while you stay on the page, and **Checked by a person:** then says **Not saved
 yet** beside the badge. Leaving the page or reloading it discards them. Any report can
 be reviewed, finished or not, except a protected report.
 
