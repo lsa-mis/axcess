@@ -251,7 +251,9 @@ export function CurrentAlt({ image }: { image: ReportImage }) {
 const ZOOM_STEPS = [1, 1.5, 2, 3, 4] as const;
 
 export function ImageViewer({ image, onClose }: { image: ReportImage | null; onClose: () => void }) {
-  const ref = useModalDialog(image != null);
+  // Escape goes through onClose, so a press on "View larger image" right
+  // after it reopens the viewer (see useModalDialog).
+  const ref = useModalDialog(image != null, onClose);
   const name = image ? imageName(image) : "";
   const [step, setStep] = useState(0);
   // The picture's width when fitted, measured, so a zoom step is a multiple
