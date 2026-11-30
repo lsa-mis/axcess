@@ -559,10 +559,21 @@ async def inspect_page(
                     "ok": False,
                     "source": "state",
                     "state_key": state_key,
+                    # The reason this report has, not two possible ones. A
+                    # scan with "Don't keep a saved copy of each page" saves
+                    # no page states either (Click-Through's capture_states
+                    # follows store_rendered_html), which report 96 hit
+                    # (2026-11-30): the old words named both causes in
+                    # developer terms ("declined to store rendered pages",
+                    # "markup") and left the reader to guess which applied.
                     "error": (
-                        f"This {CLICK_THROUGH_STATE} was not captured. Reports made "
-                        "before state capture, and scans that declined to store "
-                        "rendered pages, keep no markup for it."
+                        f"This report has no copy of this {CLICK_THROUGH_STATE}. "
+                        "Its scan was set to \u201cDon\u2019t keep a saved copy of "
+                        "each page\u201d, which also keeps no page states."
+                        if not validated["store_rendered_html"]
+                        else f"This report has no copy of this {CLICK_THROUGH_STATE}. "
+                        "The scan did not save it, or the report was made before "
+                        "Axcess saved page states."
                     ),
                 }
             ),
