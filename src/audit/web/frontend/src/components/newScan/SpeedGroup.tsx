@@ -87,7 +87,13 @@ export default function SpeedGroup({ settings, update, policy, errors, fieldIds 
             the numbers and the sign-out limit do. */}
         <NumberField
           label={NUMBERS.workers.label}
-          hint={login ? NUMBERS.workers_login.hint : NUMBERS.workers.hint}
+          // The memory note joins the hint while Alfa is chosen: each
+          // worker runs its own Alfa (copy.ts, workers_alfa).
+          hint={`${login ? NUMBERS.workers_login.hint : NUMBERS.workers.hint}${
+            settings.scan_engine === "alfa" || settings.scan_engine === "both"
+              ? ` ${NUMBERS.workers_alfa.note}`
+              : ""
+          }`}
           value={settings.workers}
           min={1}
           max={policy.caps.workers}

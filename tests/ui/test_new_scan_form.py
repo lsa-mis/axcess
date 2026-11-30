@@ -1246,3 +1246,26 @@ async def test_no_saved_copies_says_page_states_are_not_kept_either(
     await playwright_async.expect(summary).not_to_contain_text(
         "Saved copies of page states opened by clicking"
     )
+
+
+async def test_workers_hint_warns_about_alfa_memory_only_with_alfa(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Each worker runs its own Alfa process, up to about 0.9 GB each
+    (2026-11-30: 8 workers peaked at 5.4 GB). The Workers hint says so while
+    Alfa is a chosen rule check tool, and not otherwise."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await _open_groups(page)
+    workers = page.get_by_role("spinbutton", name="Pages at once (workers)")
+    note = re.compile(r"With Alfa, each worker also runs its own Alfa")
+    engines = page.get_by_role("group", name="Rule check tool", exact=True)
+
+    await engines.get_by_role("radio", name=re.compile(r"^axe")).check()
+    await playwright_async.expect(workers).not_to_have_accessible_description(note)
+    alfa = engines.get_by_role("radio", name=re.compile(r"^Alfa"))
+    if await alfa.is_disabled():
+        pytest.skip("Alfa is not installed here")
+    await alfa.check()
+    await playwright_async.expect(workers).to_have_accessible_description(note)

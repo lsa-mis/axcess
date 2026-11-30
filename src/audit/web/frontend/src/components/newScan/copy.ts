@@ -239,7 +239,17 @@ export const NUMBERS = {
   },
   workers: {
     label: "Pages at once (workers)",
-    hint: "How many pages this computer works on at the same time. On a fast computer, such as an M4 Pro, start at 8 and go up to 32.",
+    hint: "How many pages this computer works on at the same time. Every check except the local AI ones also runs this many at once. On a fast computer, such as an M4 Pro, start at 8 and go up to 32.",
+  },
+  // Added to either Workers hint while Alfa is a chosen rule check tool
+  // (2026-11-30). Alfa runs one process per worker, and each takes up to
+  // about 0.9 GB: 8 workers peaked at 5.4 GB on rossweb.bus.umich.edu
+  // (report 96's settings), and the computer's free memory fell to 1.3 GB.
+  // The developer chose to keep Alfa on Workers and warn here rather than
+  // cap it. A memory limit is never left out to keep the hint short
+  // (Interface language rule 4).
+  workers_alfa: {
+    note: "With Alfa, each worker also runs its own Alfa, which can use up to about 0.9 GB of memory. In testing, 8 workers used about 5.4 GB. On a computer with less free memory, choose fewer workers.",
   },
   // A sign-in scan's own hint for the same "Pages at once (workers)"
   // field: its numbers differ, and it has one limit the public scan does
