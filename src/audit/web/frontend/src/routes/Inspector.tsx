@@ -7,7 +7,7 @@ import DomSource from "../components/DomSource";
 import FixSuggestion, { SuggestionsBlockedNote, useSavedSuggestion } from "../components/FixSuggestion";
 import FlaggedStepper from "../components/FlaggedStepper";
 import ElementReview, { type ReviewDraft } from "../components/ElementReview";
-import ElementInformation from "../components/ElementInformation";
+import ElementInformation, { HIDDEN_NOTE_CLASS } from "../components/ElementInformation";
 import { IssueGuidance } from "../components/IssueEvidence";
 import { ApiError, api } from "../api/client";
 import type {
@@ -836,10 +836,14 @@ export default function InspectorRoute() {
 
   // Which Analysis sections are open (see the Analysis bar's comment). Here,
   // not in each section, so a section that briefly has nothing to show while
-  // the reader steps comes back as they left it. All start closed.
+  // the reader steps comes back as they left it. All start closed, except
+  // Element information while the element the reader is on is hidden
+  // (display: none): it then opens by itself, so the reason no box shows is
+  // in view (the developer's call, 2026-12-01; see HIDDEN_NOTE_CLASS). Once
+  // the reader opens or closes it, their choice holds.
   const [openCarets, setOpenCarets] = useState<Record<string, boolean>>({});
   const caret = (key: string) => ({
-    open: openCarets[key] ?? false,
+    open: openCarets[key] ?? (key === "element" && currentElement?.where === "hidden"),
     onOpenChange: (open: boolean) => setOpenCarets((current) => ({ ...current, [key]: open })),
   });
 
@@ -1924,6 +1928,7 @@ export default function InspectorRoute() {
                       target={scopedTargets[highlight?.steps[pageMark]?.targets[0] ?? -1]}
                       sharedCount={highlight?.steps[pageMark]?.targets.length ?? 0}
                       boxNote={currentElement.where ? BOX_NOTES[currentElement.where] : null}
+                      boxNoteHidden={currentElement.where === "hidden"}
                     />
                   </Disclosure>
                 )}
@@ -2007,7 +2012,12 @@ export default function InspectorRoute() {
             <div id="inspect-box-note" className="empty:hidden">
               {!highlightPending && showHighlights && highlightedCount > 0 && currentElement?.where && (
                 <p className="border-t border-border px-3 py-2 text-xs text-fg-muted">
-                  <span className="block max-w-measure">Where the box is: {BOX_NOTES[currentElement.where]}</span>
+                  <span className="block max-w-measure">
+                    Where the box is:{" "}
+                    <span className={cn(currentElement.where === "hidden" && HIDDEN_NOTE_CLASS)}>
+                      {BOX_NOTES[currentElement.where]}
+                    </span>
+                  </span>
                 </p>
               )}
             </div>

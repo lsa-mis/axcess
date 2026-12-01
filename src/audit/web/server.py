@@ -110,6 +110,7 @@ from audit.labels import (
     CLICK_THROUGH_STATES,
     click_through_states,
 )
+from audit.linked_files import hidden_links as hidden_links_module
 from audit.linked_files.google_session import GoogleBrowserSession
 from audit.logging import configure_logging, get_logger
 from audit.protected.crypto import DeterministicLocalKms, ProtectedVault
@@ -171,7 +172,9 @@ from audit.web.export_readiness import (
 )
 from audit.web.issue_share import IssueShareError, IssueShareResponse, issue_share
 from audit.web.linked_files_queries import (
+    DocumentHiddenLinksResponse,
     DocumentOnPage,
+    PageHiddenLinksModel,
     ScanDocumentResponse,
     ScanDocumentsResponse,
 )
@@ -3301,6 +3304,36 @@ def create_app(
                 status_code=404, detail="This page of the report does not link to that file"
             )
         return found
+
+    @app.get(
+        "/api/scans/{scan_id:int}/documents/{file_id:int}/hidden-links",
+        response_model=DocumentHiddenLinksResponse,
+    )
+    async def api_document_hidden_links(
+        scan_id: int,
+        file_id: int,
+        page: Annotated[list[int], Query(max_length=hidden_links_module.MAX_PAGES_PER_REQUEST)],
+    ) -> DocumentHiddenLinksResponse:
+        """Which links to one file the asked pages' saved copies hide (display: none).
+
+        For the "How it appears" column of the document's page table. Drawn
+        in a local browser with no network, from the saved copy and its
+        saved CSS, and kept in memory; see :mod:`audit.linked_files.hidden_links`.
+        """
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            gathered = hidden_links_module.gather(conn, blob_store, scan_id, file_id, page)
+        if gathered is None:
+            raise HTTPException(status_code=404, detail="This report has no such document")
+        answers = await hidden_links_module.finish(gathered)
+        return DocumentHiddenLinksResponse(
+            scan_id=scan_id,
+            file_id=file_id,
+            pages=[
+                PageHiddenLinksModel(page_id=a.page_id, links=a.links, hidden=a.hidden)
+                for a in answers
+            ],
+        )
 
     @app.get("/api/scans/{scan_id:int}/pages/{page_id:int}")
     def api_page_evidence(scan_id: int, page_id: int) -> JSONResponse:

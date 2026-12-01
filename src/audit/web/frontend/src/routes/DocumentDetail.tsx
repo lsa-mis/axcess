@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
 import { ExternalLink, ScanEye } from "lucide-react";
 import { ApiError, api } from "../api/client";
-import type { DocumentPage, LinkedFileRow } from "../api/types";
+import type { DocumentPage, LinkedFileRow, PageHiddenLinks } from "../api/types";
 import {
   DocumentPreview,
   Found,
@@ -379,6 +379,22 @@ function DocumentPagesTable({
   );
   const paged = usePagedRows(visible, { resetKey: `${needle}|${sort.column}|${sort.direction}` });
   const offset = (paged.page - 1) * paged.pageSize;
+  // Which of the shown pages hide their links to the file (see
+  // HiddenLinksChip). Only the rows on screen are asked about: the server
+  // draws each saved copy to find out, so it is asked as the reader pages.
+  // An answer never changes, so it is never fetched again.
+  const shownIds = paged.pageRows.map((page) => page.page_id);
+  const hiddenQuery = useQuery({
+    queryKey: ["document-hidden-links", scanId, fileId, shownIds.join(",")],
+    queryFn: () => api.getDocumentHiddenLinks(scanId, fileId, shownIds),
+    enabled: shownIds.length > 0,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const hiddenByPage = useMemo(
+    () => new Map((hiddenQuery.data?.pages ?? []).map((row) => [row.page_id, row])),
+    [hiddenQuery.data],
+  );
   const sortProps = { sort, onSort: setSort };
   const cut = total > pages.length;
 
@@ -403,6 +419,7 @@ function DocumentPagesTable({
         {cut ? `Showing the first ${pages.length.toLocaleString()} of ${total.toLocaleString()} pages. ` : ""}
         {needle ? `${visible.length} of ${pages.length} page${pages.length === 1 ? "" : "s"} match. ` : ""}
         Sorted by {sort.column}, {sortWords(SORT_KINDS[sort.column], sort.direction)}.
+        {hiddenQuery.isFetching ? " Checking which links are hidden…" : ""}
       </TableStatus>
       {visible.length === 0 ? (
         <TableEmpty>No pages match that search.</TableEmpty>
@@ -429,6 +446,7 @@ function DocumentPagesTable({
                 <DocumentPageRow
                   key={page.page_id}
                   page={page}
+                  hidden={hiddenByPage.get(page.page_id)}
                   index={offset + rowIndex}
                   scanId={scanId}
                   fileId={fileId}
@@ -456,6 +474,7 @@ function documentInspectorPath(scanId: number, pageId: number, fileId: number, n
 /** One page the document appears on. */
 const DocumentPageRow = memo(function DocumentPageRow({
   page,
+  hidden,
   index,
   scanId,
   fileId,
@@ -463,6 +482,8 @@ const DocumentPageRow = memo(function DocumentPageRow({
   backTo,
 }: {
   page: DocumentPage;
+  /** How many of its links to the file the page's saved copy hides, once checked. */
+  hidden: PageHiddenLinks | undefined;
   index: number;
   scanId: number;
   fileId: number;
@@ -487,7 +508,46 @@ const DocumentPageRow = memo(function DocumentPageRow({
       <Cell className="min-w-[14rem] max-w-md break-all text-xs text-fg-muted">{page.page_url}</Cell>
       <Cell className="min-w-[14rem] max-w-sm text-sm">
         <HowItAppears ways={page.ways} />
+        {hidden && <HiddenLinksChip hidden={hidden} />}
       </Cell>
     </Row>
   );
 });
+
+/**
+ * Says in the "How it appears" cell when the page hides its links to the
+ * file: "Hidden (display: none)", or "3 of 6 hidden (display: none)" when
+ * only some are, as on a page that links the file from a mega menu and
+ * again from a closed accordion. The inspector says the same thing for the
+ * link it is on ("No box. It was hidden in this saved copy (display:
+ * none)."), in the same orange (HIDDEN_NOTE_CLASS); this gives the answer
+ * without opening every page (the developer's request, 2026-12-01).
+ *
+ * The server works it out from the saved copy and its saved CSS, at the
+ * scan's window size, by the inspector's rule (audit.linked_files
+ * .hidden_links). Nothing is shown for a page it could not check (no saved
+ * copy or CSS, a login-protected report, a link that appears only after a
+ * click), and nothing while it checks; the table's status line says
+ * "Checking which links are hidden…" meanwhile (SC 4.1.3 Status Messages,
+ * Level AA). So no label means "not hidden" only once that line is gone, or
+ * "not checked".
+ *
+ * Looks like: the orange severity chip (``sev-chip--major``), the developer's
+ * choice of an existing label, after the tradeoff was raised: orange is the
+ * "major" severity colour, so it can read as an accessibility problem,
+ * while a link hidden with display: none is hidden from everyone, screen
+ * readers included, and is not one by itself. The words carry the meaning,
+ * so colour is not the only cue (SC 1.4.1 Use of Color, Level A). Its own
+ * line under the ways, not beside one of them: the check counts the page's
+ * links, and cannot tell which line of "How it appears" each hidden one is.
+ */
+function HiddenLinksChip({ hidden }: { hidden: PageHiddenLinks }) {
+  if (hidden.hidden === null || hidden.hidden === 0) return null;
+  const words =
+    hidden.hidden === hidden.links ? "Hidden (display: none)" : `${hidden.hidden} of ${hidden.links} hidden (display: none)`;
+  return (
+    <span className="mt-1.5 block">
+      <span className="sev-chip sev-chip--major">{words}</span>
+    </span>
+  );
+}

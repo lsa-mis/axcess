@@ -79,6 +79,16 @@ async def test_hidden_content_is_opened_or_said(
         await playwright_async.expect(box_note(page)).to_contain_text(
             "Where the box is: No box. It was hidden in this saved copy (display: none)."
         )
+        # Hidden: Element information opens by itself, and the note is
+        # marked in orange (the developer's call) there and under the copy.
+        element_info = page.get_by_role("button", name="Element information", exact=True)
+        await playwright_async.expect(element_info).to_have_attribute("aria-expanded", "true")
+        hidden_words = "No box. It was hidden in this saved copy (display: none)."
+        marked = page.locator(".text-sev-major", has_text=hidden_words)
+        await playwright_async.expect(marked).to_have_count(2)
+        # Closed by the reader, it stays closed.
+        await element_info.click()
+        await playwright_async.expect(element_info).to_have_attribute("aria-expanded", "false")
         await settled(page)
         assert await page.evaluate(f"({BOX_RECT})()") is None
         assert await page.evaluate(f"{DOC}.defaultView.scrollY") == before

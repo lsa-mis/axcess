@@ -1646,6 +1646,26 @@ export interface DocumentOnPage {
   places: ElementPlace[];
 }
 
+/** How many of one page's links to a file its saved copy hides (`linked_files_queries.PageHiddenLinksModel`). */
+export interface PageHiddenLinks {
+  page_id: number;
+  /** Links to the file in the page's saved copy (the inspector's count). */
+  links: number;
+  /** How many are hidden (display: none); null when the page was not checked. */
+  hidden: number | null;
+}
+
+/**
+ * `GET /api/scans/{id}/documents/{file}/hidden-links?page=…`
+ * (`linked_files_queries.DocumentHiddenLinksResponse`): only pages of the
+ * report that reach the file are answered.
+ */
+export interface DocumentHiddenLinksResponse {
+  scan_id: number;
+  file_id: number;
+  pages: PageHiddenLinks[];
+}
+
 /** `GET /api/scans/{id}/documents` (`linked_files_queries.ScanDocumentsResponse`). */
 export interface ScanDocumentsResponse {
   scan_id: number;

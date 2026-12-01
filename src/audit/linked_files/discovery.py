@@ -12,10 +12,11 @@ reports them (``FetchResult.revealed_links``) and the tracker merges them.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
-from selectolax.parser import HTMLParser
+from selectolax.parser import HTMLParser, Node
 
 from audit.analyzer.semantic.extractor import extract_links
 from audit.crawler import url_policy
@@ -98,3 +99,38 @@ def find_links(body: bytes, base_url: str) -> list[FoundLink]:
             if len(out) >= MAX_PER_PAGE:
                 return out
     return out
+
+
+#: The elements a saved page reaches a file with, and the attribute that
+#: names it, in the order the inspector counts them.
+_PLACE_TAGS: tuple[tuple[str, str], ...] = (
+    ("a", "href"),
+    ("iframe", "src"),
+    ("object", "data"),
+    ("embed", "src"),
+)
+
+
+def nodes_reaching(tree: HTMLParser, base_url: str, file_url: str) -> Iterator[tuple[Node, str]]:
+    """Each element of a saved page that reaches ``file_url``, with its tag.
+
+    The one rule for which elements of a saved copy count as reaching a
+    file: the page inspector marks these (``document_on_page``) and the
+    hidden-link check measures them (:mod:`audit.linked_files.hidden_links`),
+    so the two always agree on which links they mean. The address is read
+    with :func:`resolve`, as the scan read it; an element inside a
+    ``<template>`` or ``<noscript>`` is left out, as the inspector leaves it
+    out, and so is an in-page ``#`` link.
+    """
+    from audit.extractor.places import hidden_from_inspector
+
+    for tag, attribute in _PLACE_TAGS:
+        for node in tree.css(tag):
+            raw = node.attributes.get(attribute)
+            if not raw or hidden_from_inspector(node):
+                continue
+            if tag == "a" and raw.strip().startswith("#"):
+                continue
+            if resolve(base_url, raw) != file_url:
+                continue
+            yield node, tag
