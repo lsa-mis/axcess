@@ -509,12 +509,17 @@ class JsFetcher:
             if 200 <= status < 300 and "text/html" in headers.get("content-type", "text/html"):
                 styles = await self._snapshot_styles(page)
                 # The frames' documents, at the same moment as the page's, so
-                # the inspector can show them as the scan saw them. Not in a
-                # sign-in scan: a frame there can hold another service's
-                # signed-in content, and the inspector does not open those
-                # reports anyway.
-                if not self._private_context:
-                    frames = await capture_frames(page)
+                # the inspector can show them as the scan saw them. In a
+                # sign-in scan too (the developer's decision, 2026-12-01):
+                # the inspector opens a desktop sign-in report like any
+                # other, and without the frames it could not show what they
+                # held. A frame there can hold another service's signed-in
+                # content; it is kept on this computer like the page itself,
+                # and the one "do not store rendered pages" choice leaves
+                # out both (orchestrator._record_page keeps frames only with
+                # the page's saved copy). The hosted protected companion
+                # keeps no page code at all, so this changes nothing there.
+                frames = await capture_frames(page)
             # ``Response.url`` omits the fragment because fragments are not
             # sent over HTTP. ``Page.url`` retains React/Vue hash-router
             # routes such as ``#/projects`` and also reflects client-side

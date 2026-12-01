@@ -2024,8 +2024,9 @@ def create_app(
             browser_only=not body.static_only,
             # The document check downloads through the signed-in browser
             # only (file_fetcher in _run_local_login_background), also when
-            # pages load without scripts; files on other sites are listed,
-            # not downloaded (the sign-in scan's egress policy).
+            # pages load without scripts. Files on other sites are
+            # downloaded too, through that browser: its rules allow any
+            # public site (the developer's decision, 2026-11-30).
             linked_files_enabled=not body.skip_documents,
             documents_signed_in=True,
             # Google files through a second, separate Google sign-in

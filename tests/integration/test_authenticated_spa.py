@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import sqlite3
 import time
@@ -152,7 +153,8 @@ function render() {
       route === '/projects' ? '/projects/detail' : null;
   document.querySelector('main').innerHTML = '<h1>' + route + '</h1>' +
       (next ? '<a href="' + prefix + next + '">Next page</a>' : '') +
-      '<button id="expand" aria-expanded="false">Show options</button><div id="options"></div>';
+      '<button id="expand" aria-expanded="false">Show options</button><div id="options"></div>' +
+      '<iframe title="Embedded note" srcdoc="<p>Embedded note</p>"></iframe>';
   document.querySelector('#expand').onclick = () => {
     document.querySelector('#expand').setAttribute('aria-expanded', 'true');
     document.querySelector('#options').innerHTML = '<input id="unlabelled">';
@@ -274,6 +276,13 @@ async def test_login_traverses_nested_spa_routes_with_session_intact(
                     for s in json.loads(row["sheets_json"])
                 )
                 assert "rgb(1, 2, 3)" in css and "rgb(4, 5, 6)" in css, row["state_key"]
+            # And each page's frames, as any other scan does (since
+            # 2026-12-01), so the inspector can show what the frame held.
+            frames = tmp_db.execute(
+                "SELECT html FROM page_frames WHERE scan_id = ?", (summary.scan_id,)
+            ).fetchall()
+            assert len(frames) == 3
+            assert all(b"Embedded note" in gzip.decompress(row["html"]) for row in frames)
             # One tab per worker either way; a sessionStorage sign-in gets a
             # copy in the second tab, and the crawl above was signed in.
             assert len(pages) == 2
