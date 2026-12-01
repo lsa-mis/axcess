@@ -88,7 +88,11 @@ def saved_css(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("audit.web.page_inspector.saved_styles_css", fake)
 
 
-PAGE = b"<html><head></head><body><nav><a href='/files/map.pdf'>Map</a></nav></body></html>"
+# A full address, so it reaches FILE from a page on any host.
+PAGE = (
+    b"<html><head></head><body><nav>"
+    b"<a href='https://a.test/files/map.pdf'>Map</a></nav></body></html>"
+)
 
 
 @pytest.mark.usefixtures("saved_css")

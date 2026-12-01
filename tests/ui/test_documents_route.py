@@ -498,6 +498,65 @@ def test_a_file_is_looked_up_only_on_its_own_reports_pages(
     assert client.get(f"/api/scans/999999/documents/{form}/pages/{home}").status_code == 404
 
 
+def test_hidden_links_answer_only_this_reports_pages(
+    client: TestClient, seeded_db: tuple[Path, Path, int], documents: int
+) -> None:
+    """The hidden-link check: scoped like the inspector lookup, and bounded."""
+    home = _save_copy(seeded_db[0], documents, HOME, _HOME_COPY)
+    with sqlite3.connect(seeded_db[0]) as conn:
+        conn.row_factory = sqlite3.Row
+        other = int(
+            conn.execute(
+                "INSERT INTO scans (seed_url, status, config_json) "
+                "VALUES ('http://example.com/', 'completed', '{\"linked_files_enabled\": true}')"
+            ).lastrowid
+            or 0
+        )
+        their_page = repo.upsert_page(
+            conn,
+            scan_id=other,
+            url_normalized=HOME,
+            status_code=200,
+            title="Home",
+            render_mode="js",
+            html_hash=None,
+        )
+        their_file = _file(
+            conn,
+            other,
+            "http://example.com/files/permit-form.pdf",
+            "pdf",
+            store.CheckResult("not_sure"),
+            [(their_page, "link", "Apply", None)],
+        )
+    form = _file_id(client, documents, "permit-form.pdf")
+    url = f"/api/scans/{documents}/documents/{form}/hidden-links"
+
+    # This report's page is answered; another report's page is left out.
+    # The fixture saved no CSS for the copy, so it is not checked: the
+    # live site's stylesheets would have to load, and the check never does.
+    body = client.get(f"{url}?page={home}&page={their_page}").json()
+    assert body == {
+        "scan_id": documents,
+        "file_id": form,
+        "pages": [{"page_id": home, "links": 0, "hidden": None}],
+    }
+    # Another report's file through this report, and an unknown report.
+    assert (
+        client.get(
+            f"/api/scans/{documents}/documents/{their_file}/hidden-links?page={home}"
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(f"/api/scans/999999/documents/{form}/hidden-links?page={home}").status_code
+        == 404
+    )
+    # At most one table page of rows per request.
+    too_many = "&".join(f"page={n}" for n in range(1, 52))
+    assert client.get(f"{url}?{too_many}").status_code == 422
+
+
 # -- the screen -------------------------------------------------------------
 
 

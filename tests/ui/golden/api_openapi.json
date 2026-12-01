@@ -1446,6 +1446,45 @@
         }
       }
     },
+    "/api/scans/{scan_id}/documents/{file_id}/hidden-links": {
+      "get": {
+        "summary": "Api Document Hidden Links",
+        "description": "Which links to one file the asked pages' saved copies hide (display: none).\n\nFor the \"How it appears\" column of the document's page table. Drawn\nin a local browser with no network, from the saved copy and its\nsaved CSS, and kept in memory; see :mod:`audit.linked_files.hidden_links`.",
+        "operationId": "api_document_hidden_links_api_scans__scan_id__documents__file_id__hidden_links_get",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "File Id"}
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": true,
+            "schema": {"type": "array", "items": {"type": "integer"}, "maxItems": 50, "title": "Page"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/DocumentHiddenLinksResponse"}}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
     "/api/scans/{scan_id}/pages/{page_id}": {
       "get": {
         "summary": "Api Page Evidence",
@@ -3010,6 +3049,21 @@
         "required": ["explanation"],
         "title": "DeveloperView"
       },
+      "DocumentHiddenLinksResponse": {
+        "properties": {
+          "scan_id": {"type": "integer", "title": "Scan Id"},
+          "file_id": {"type": "integer", "title": "File Id"},
+          "pages": {
+            "items": {"$ref": "#/components/schemas/PageHiddenLinksModel"},
+            "type": "array",
+            "title": "Pages"
+          }
+        },
+        "type": "object",
+        "required": ["scan_id", "file_id", "pages"],
+        "title": "DocumentHiddenLinksResponse",
+        "description": "For the pages asked about, which links to one file are hidden.\n\nOnly pages of this report that reach the file are answered\n(:func:`audit.linked_files.hidden_links.hidden_links`)."
+      },
       "DocumentOnPage": {
         "properties": {
           "file_id": {"type": "integer", "title": "File Id"},
@@ -3712,6 +3766,17 @@
         "required": ["decision", "notes", "updated_at"],
         "title": "OccurrenceReviewResponse",
         "description": "The review as stored: notes are trimmed and redacted."
+      },
+      "PageHiddenLinksModel": {
+        "properties": {
+          "page_id": {"type": "integer", "title": "Page Id"},
+          "links": {"type": "integer", "title": "Links"},
+          "hidden": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Hidden"}
+        },
+        "type": "object",
+        "required": ["page_id", "links", "hidden"],
+        "title": "PageHiddenLinksModel",
+        "description": "How many of one page's links to the file its saved copy hides."
       },
       "PasteText": {
         "properties": {
