@@ -7,7 +7,9 @@ running on your computer.
 
 A pop-up dialog (a "modal dialog") is a box that opens over the page, such
 as a sign-in box or a settings box. Axcess **does not check** most of how
-these boxes work with a keyboard. It only notices a box that never closes.
+these boxes work with a keyboard. It only notices a box that it could not
+close itself, and that is a note about how much of the page it checked, not
+proof that the box can never be closed.
 So every pop-up dialog on a site needs a person to try it with the keyboard.
 The details are in
 [keyboard-probe-modal-verification.md](keyboard-probe-modal-verification.md).

@@ -9,13 +9,20 @@ ships, not to build anything new.
 
 Axcess does **not** check most modal dialog keyboard behaviour today.
 
-- It finds a dialog that **traps the keyboard completely** (Tab, Shift+Tab
-  and Escape all fail) **only if the dialog is already open when the page
-  loads**. Most dialogs open after a click, so in practice this is rare.
-- When a dialog opens after a click, Click-Through opens it and checks that
-  it **closes again**. A dialog that will not close is counted in the
-  report's coverage notes ("1 dialog would not close, stopping those pages
-  early"). It is **not** listed as an issue type or an occurrence.
+- It finds a dialog where **focus stays on one element** after repeated Tab
+  and Shift+Tab presses, **only if the dialog is already open when the page
+  loads**. Most dialogs open after a click, so in practice this is rare. The
+  Keyboard check does not press Escape, so it can also flag a dialog that
+  Escape would close. That is why its occurrence needs a person to confirm
+  that the dialog has no other keyboard way out before calling it a WCAG
+  2.1.2 failure.
+- When a dialog opens after a click, Click-Through opens it and tries to
+  **close it again** (Escape, then a button named Close, Cancel or similar).
+  A dialog it could not close is counted in the report's coverage notes
+  ("1 dialog would not close, stopping those pages early"). It is **not**
+  listed as an issue type or an occurrence. The note means Click-Through
+  could not close the dialog, not that no one can: a person still has to
+  check.
 - Axcess does **not** check whether focus moves into the dialog, whether Tab
   stays inside it, whether Escape closes it, whether focus goes back to the
   button that opened it, or the Tab order inside it.
