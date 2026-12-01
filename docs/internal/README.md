@@ -14,6 +14,8 @@ Every term is defined once, in the [glossary](../glossary.md).
 | [Detection pipelines](detection-pipelines.md) | Every check, the report group it lands in, and the safeguards against false positives. |
 | [Adding a check](adding-a-check.md) | How to add a new check or tune an existing one. |
 | [Form error check](form-error-check.md) | The WCAG 3.3.1 check: how it decides, how well it does on test pages, and what is left to do. |
+| [Keyboard check and modal dialogs](keyboard-probe-modal-verification.md) | What the Keyboard check and Click-Through catch in modal dialogs, and what they miss (checked 6 November 2026). |
+| [How to test pop-up dialogs with the keyboard](testing-keyboard-probe.md) | Steps for a person to test a pop-up (modal) dialog by hand, and to try the six test pages in Axcess. |
 | [Releases](releases.md) | Desktop releases, the in-app update check, and publishing the public site. |
 | [Protected scans](protected-scans.md) | Deploying the off-by-default protected companion for hosted scans of signed-in pages. |
 | [UI accessibility](ui-accessibility.md) | The accessibility contract for the Axcess review app itself. |
