@@ -182,6 +182,8 @@ export default function ScanSummaryCard({
     ...scope.filter((line) => !line.on).map((line) => line.label),
     ...checks.filter((line) => !line.on).map((line) => line.label),
     ...(skipsStorage ? [SUMMARY.noRenderedCopies] : []),
+    // Click-Through still opens states, but none is kept (copy.ts).
+    ...(skipsStorage && !settings.skip_interaction ? [SUMMARY.noSavedStates] : []),
     ...(skipsStorage && login ? [SUMMARY.noScreenshots] : []),
   ];
 

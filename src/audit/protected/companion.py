@@ -721,7 +721,10 @@ class _ProtectedBrowserCrawler:
         return AlfaAnalyzer(
             user_agent=_config_text(self._config, "user_agent", "axcess-companion/0.1"),
             timeout_s=float(_config_float(self._config, "alfa_timeout_s", 75.0)),
-            concurrency=1,
+            # As many pages at once as the scan has workers: every check but
+            # the local AI ones follows Workers (the developer's rule,
+            # 2026-11-30; local AI keeps its limit for its memory use).
+            concurrency=max(1, _config_int(self._config, "workers", 1)),
             chromium_path=await chromium_executable_path(),
         )
 

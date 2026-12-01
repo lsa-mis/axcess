@@ -1560,9 +1560,18 @@ def create_app(
             prev = previous_scan_id(conn, scan)
             other_reports = prev is not None or has_other_report(conn, scan)
             blocked = _detect_blocked_scan(conn, scan_id, scan)
-            progress = _scan_progress(conn, scan_id) if scan["status"] == "running" else None
-            method_coverage = _scan_method_coverage(conn, scan_id)
             coverage = scan_coverage(conn, scan, page_count=int(scan.get("page_count") or 0))
+            progress = (
+                _scan_progress(
+                    conn,
+                    scan_id,
+                    page_limit=coverage.page_limit,
+                    pages_saved=coverage.pages_visited,
+                )
+                if scan["status"] == "running"
+                else None
+            )
+            method_coverage = _scan_method_coverage(conn, scan_id)
             unfinished = can_continue(conn, scan_id)
         payload: dict[str, Any] = {
             **_scan_row_to_summary(scan, can_continue=unfinished),
@@ -1662,7 +1671,6 @@ def create_app(
                         "available": shutil.which("tesseract") is not None,
                         "engine": "Tesseract 5",
                         "language": settings.ocr_language,
-                        "max_workers": settings.ocr_max_workers,
                         "bundled_in_desktop": bool(shutil.which("tesseract")),
                     },
                     "ollama": {"reachable": False, "service": model_service(settings)},
@@ -1722,7 +1730,6 @@ def create_app(
                     "available": shutil.which("tesseract") is not None,
                     "engine": "Tesseract 5",
                     "language": settings.ocr_language,
-                    "max_workers": settings.ocr_max_workers,
                     "bundled_in_desktop": bool(shutil.which("tesseract")),
                 },
                 "ollama": {"reachable": ollama_reachable, "service": model_service(settings)},
@@ -1985,7 +1992,6 @@ def create_app(
             # browser context and never falls back to anonymous downloads.
             ocr_enabled=not body.skip_ocr,
             ocr_language=settings.ocr_language,
-            ocr_max_workers=settings.ocr_max_workers,
             ocr_min_confidence=settings.ocr_min_confidence,
             ocr_min_word_count=settings.ocr_min_word_count,
             vlm_enabled=not body.skip_vlm,
@@ -5095,7 +5101,6 @@ def _build_crawl_config(form: dict[str, Any], settings: Settings) -> CrawlConfig
         request_timeout_s=settings.request_timeout_s,
         ocr_enabled=not bool(form["skip_ocr"]),
         ocr_language=settings.ocr_language,
-        ocr_max_workers=settings.ocr_max_workers,
         ocr_min_confidence=settings.ocr_min_confidence,
         ocr_min_word_count=settings.ocr_min_word_count,
         vlm_enabled=not bool(form["skip_vlm"]) and ai_enabled(settings),
@@ -5347,13 +5352,16 @@ async def _run_local_login_background(
         )
         # Alfa checks the signed-in tab, as in a public scan: a snapshot at
         # load and in each state Click-Through or site search opens, checked
-        # by one local worker. Pages read without scripts keep the signed-in
+        # by local worker processes, one per crawler worker. Pages read
+        # without scripts keep the signed-in
         # separate capture (authenticated_alfa below).
         login_alfa = (
             AlfaWorker(
                 evaluate_timeout_s=config.alfa_timeout_s,
                 chromium_path=await chromium_executable_path(),
                 private=True,
+                # One process per crawler worker, as in a public scan.
+                processes=config.workers,
             )
             if config.alfa_enabled
             else None
@@ -5768,13 +5776,25 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
-def _scan_progress(conn: sqlite3.Connection, scan_id: int) -> dict[str, Any]:
+def _scan_progress(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    *,
+    page_limit: int | None = None,
+    pages_saved: int = 0,
+) -> dict[str, Any]:
     """Live, factual snapshot for the Scan -> Progress experience.
 
     The crawler cannot know its final page total while it is still following
     links, so this deliberately exposes queue/state counts instead of a made-up
     percentage.  ``stage`` is derived from durable work state: it is safe to
     announce to assistive technology and remains truthful after a page reload.
+
+    ``page_limit`` and ``pages_saved`` let a scan that has reached its page
+    limit count as preparing its report. The crawler stops taking pages at
+    the limit and leaves the rest of the pages it found waiting in the
+    queue (report 78: 5 visited, 71 still waiting), so "nothing waiting"
+    alone never came true for it.
     """
     jobs = conn.execute(
         "SELECT state, COUNT(*) AS n FROM jobs "
@@ -5843,9 +5863,10 @@ def _scan_progress(conn: sqlite3.Connection, scan_id: int) -> dict[str, Any]:
 
     if discovered == 0:
         stage = "starting"
-    elif pending == 0 and leased == 0:
-        # The crawl queue is settled but the scan row is still running: final
-        # synthesis and report materialization are the only remaining work.
+    elif leased == 0 and (pending == 0 or (page_limit is not None and pages_saved >= page_limit)):
+        # The crawl queue is settled, or the page limit is reached, but the
+        # scan row is still running: final synthesis and report
+        # materialization are the only remaining work.
         stage = "preparing_report"
     else:
         stage = "scanning"

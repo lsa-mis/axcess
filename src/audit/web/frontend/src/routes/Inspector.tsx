@@ -1194,8 +1194,14 @@ export default function InspectorRoute() {
   // 2026-11-27 a page state always said "Saved page state" here; the
   // developer removed it, since the Page state list above the page already
   // says which state is shown.
+  //
+  // No line for a page state with no saved copy: nothing tried to load the
+  // live page, so "Could not load the live page" was untrue there (report
+  // 96, 2026-11-30), and the message over the page says what is missing.
   const renderNote = !render.ok
-    ? "Could not load the live page"
+    ? render.source === "state"
+      ? null
+      : "Could not load the live page"
     : render.source === "stored" || render.source === "state"
       ? status
         ? `Saved copy${status}`
@@ -2008,7 +2014,11 @@ export default function InspectorRoute() {
           </div>
         ) : (
           <div className="p-6 text-sm text-fg-muted">
-            {render.error || "This page could not be shown."}
+            {/* A missing page state is explained in full over the page;
+                here it is named once, not repeated word for word. */}
+            {render.source === "state"
+              ? "This page state has no saved copy to show."
+              : render.error || "This page could not be shown."}
           </div>
         )}
       </div>
@@ -2059,7 +2069,9 @@ export default function InspectorRoute() {
           <div className="p-6 text-sm text-fg-muted">
             {render.dom_html
               ? "No page code was saved."
-              : render.error || "This page could not be shown."}
+              : render.source === "state"
+                ? "This page state has no saved copy to show."
+                : render.error || "This page could not be shown."}
           </div>
         )}
       </div>

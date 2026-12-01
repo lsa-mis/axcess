@@ -39,7 +39,9 @@ export default function LocalAiGroup({ settings, update, policy, capabilities }:
           hint={
             ocrOff
               ? "Reading text inside images (Tesseract OCR) is not available on this computer."
-              : `${SWITCHES.ocr.hint} Reads up to ${local?.ocr.max_workers ?? 2} images at a time.`
+              : // As many as the scan's Workers (2026-11-30): every check
+                // but the local AI ones follows that one setting.
+                `${SWITCHES.ocr.hint} Reads up to ${settings.workers} images at a time, one per worker.`
           }
         />
         <SwitchRow

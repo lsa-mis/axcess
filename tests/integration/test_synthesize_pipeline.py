@@ -85,7 +85,7 @@ def _config(base: str, **overrides: object) -> CrawlConfig:
         "max_pages": 5,
         "rps": 100.0,
         "workers": 1,
-        "ocr_max_workers": 0,
+        "ocr_in_process": True,
         # The injected VLM is a deterministic stub. Keep semantic analysis
         # out of this fixture suite so it never contacts local Ollama.
         "semantic_enabled": False,

@@ -1219,3 +1219,53 @@ async def test_a_restarted_scan_keeps_its_browser_choice_but_not_typed_text(
         await playwright_async.expect(page.locator("#speed")).to_contain_text(_CHROME_WINDOWS)
     assert "secret-77" not in await page.content()
     assert "Chrome/150" not in await page.content()
+
+
+async def test_no_saved_copies_says_page_states_are_not_kept_either(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """With "Don't keep a saved copy of each page" on, Click-Through still
+    runs but keeps none of the page states it opens. The summary says so
+    under Not included, and only while Click-Through is on (report 96,
+    2026-11-30: its after-click occurrences had no page state to show)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    summary = page.get_by_role("complementary", name="What this scan will do")
+    await _open_groups(page)
+
+    no_copies = re.compile(r"^Don.t keep a saved copy of each page")
+    await page.get_by_role("switch", name=no_copies).check()
+    await playwright_async.expect(summary).to_contain_text("Customized")
+    left_out = await _rail_items(summary, "Not included")
+    assert "Saved copy of each page" in left_out
+    assert "Saved copies of page states opened by clicking" in left_out
+
+    click_through = re.compile(r"^Open menus, tabs, and pop-up windows")
+    await page.get_by_role("switch", name=click_through).uncheck()
+    await playwright_async.expect(summary).not_to_contain_text(
+        "Saved copies of page states opened by clicking"
+    )
+
+
+async def test_workers_hint_warns_about_alfa_memory_only_with_alfa(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Each worker runs its own Alfa process, up to about 0.9 GB each
+    (2026-11-30: 8 workers peaked at 5.4 GB). The Workers hint says so while
+    Alfa is a chosen rule check tool, and not otherwise."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await _open_groups(page)
+    workers = page.get_by_role("spinbutton", name="Pages at once (workers)")
+    note = re.compile(r"With Alfa, each worker also runs its own Alfa")
+    engines = page.get_by_role("group", name="Rule check tool", exact=True)
+
+    await engines.get_by_role("radio", name=re.compile(r"^axe")).check()
+    await playwright_async.expect(workers).not_to_have_accessible_description(note)
+    alfa = engines.get_by_role("radio", name=re.compile(r"^Alfa"))
+    if await alfa.is_disabled():
+        pytest.skip("Alfa is not installed here")
+    await alfa.check()
+    await playwright_async.expect(workers).to_have_accessible_description(note)

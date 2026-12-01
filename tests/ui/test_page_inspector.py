@@ -538,8 +538,43 @@ def test_a_state_that_was_never_captured_is_not_faked_with_a_live_render(
 
     assert payload["render"]["ok"] is False
     assert payload["render"]["source"] == "state"
-    assert "not captured" in payload["render"]["error"]
+    assert payload["render"]["error"].startswith(
+        "This report has no copy of this page state opened by clicking."
+    )
+    # A scan that kept saved copies: the setting is not blamed.
+    assert "Don\u2019t keep a saved copy" not in payload["render"]["error"]
     assert "dom_html" not in payload["render"]
+
+
+def test_a_missing_state_names_the_setting_that_kept_no_copy(
+    seeded_db: tuple[Path, Path, int],
+    client: TestClient,
+) -> None:
+    """A scan set to "Don't keep a saved copy of each page" saves no page
+    states either. The message says that is why, in the setting's own words,
+    not "declined to store rendered pages" (report 96, 2026-11-30)."""
+    db_path, _, scan_id = seeded_db
+    page_id = _first_page_id(db_path, scan_id)
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "UPDATE scans SET config_json = ? WHERE id = ?",
+            ('{"store_rendered_html": false}', scan_id),
+        )
+    finally:
+        conn.close()
+
+    payload = client.get(
+        f"/api/scans/{scan_id}/pages/{page_id}/inspect",
+        params={"state": "s|#missing|Gone"},
+    ).json()
+
+    assert payload["render"]["ok"] is False
+    assert payload["render"]["error"] == (
+        "This report has no copy of this page state opened by clicking. "
+        "Its scan was set to \u201cDon\u2019t keep a saved copy of each page\u201d, "
+        "which also keeps no page states."
+    )
 
 
 def test_state_list_carries_the_whole_reproduction_path(

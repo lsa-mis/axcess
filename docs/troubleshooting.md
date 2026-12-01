@@ -53,10 +53,11 @@ and the page title.
 - **The site is struggling.** Lower **Requests per second** or **Parallel
   workers** under Advanced settings, **Speed and debugging**, then scan again.
   On the command line, lower `--rps`.
-- **Text recognition is slow.** [OCR](./glossary.md#ocr) uses 2 workers by
-  default. On a source install, raise `AUDIT_OCR_MAX_WORKERS`. If you only
-  need the other checks, turn off **Read text inside images (OCR)**, or pass
-  `--skip-ocr`.
+- **Text recognition is slow.** [OCR](./glossary.md#ocr) reads as many
+  images at once as the scan has **Parallel workers**, like every check
+  except the local AI ones. Raise that number if the site can take it. If you
+  only need the other checks, turn off **Read text inside images (OCR)**, or
+  pass `--skip-ocr`.
 - **Local AI is slow.** The optional AI checks add time to every page, which
   is why the app leaves them off by default. The vision model reviews one
   image at a time (`AUDIT_VLM_CONCURRENCY`, default 1), and raising that can

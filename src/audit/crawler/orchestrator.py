@@ -169,7 +169,11 @@ class CrawlConfig:
     # OCR, disable with ``ocr_enabled=False`` or by passing ``--skip-ocr`` on the CLI.
     ocr_enabled: bool = True
     ocr_language: str = "eng"
-    ocr_max_workers: int = 2
+    # OCR reads as many images at once as the scan has workers (``workers``),
+    # like every check but the local AI ones (the developer's rule,
+    # 2026-11-30). True reads them in this process instead, one at a time,
+    # for tests that need the same result every run.
+    ocr_in_process: bool = False
     ocr_min_confidence: float = 60.0
     ocr_min_word_count: int = 3
     # VLM, disabled unless Ollama is reachable and the model is loaded.
@@ -274,7 +278,6 @@ class CrawlConfig:
     # or alone; Axcess still owns scope, page inventory, and evidence storage.
     alfa_enabled: bool = False
     alfa_timeout_s: float = 75.0
-    alfa_concurrency: int = 1
     # Per-criterion semantic analyzers (Phase 9+). Each enabled SC runs
     # one LLM call per page; the criteria list is the SCs to evaluate.
     # Default is the Phase 9 wave-1 set (the 10 SCs picked for first
@@ -611,7 +614,10 @@ async def run_crawl(
     ocr_pool: OcrPool | None = None
     ocr_config: OcrConfig | None = None
     if config.ocr_enabled:
-        ocr_pool = OcrPool(lang=config.ocr_language, max_workers=config.ocr_max_workers)
+        ocr_pool = OcrPool(
+            lang=config.ocr_language,
+            max_workers=0 if config.ocr_in_process else config.workers,
+        )
         ocr_config = OcrConfig(
             pool=ocr_pool,
             blob_store=blob_store,
@@ -658,9 +664,13 @@ async def run_crawl(
         # own worker (the sign-in scan does, in server.py) or none (a test);
         # without one its pages keep the separate capture below.
         if config.js_enabled and js_fetcher is None:
+            # One Alfa process per crawler worker (the developer's choice,
+            # 2026-11-30): each worker's page states are checked as soon as
+            # they are taken instead of queueing behind every other page's.
             alfa_worker = AlfaWorker(
                 evaluate_timeout_s=config.alfa_timeout_s,
                 chromium_path=chromium_path,
+                processes=config.workers,
             )
         # Pages read without a browser (Fast scan, or a page whose browser
         # load fell back): Alfa still needs one, so it opens its own and
@@ -669,7 +679,8 @@ async def run_crawl(
             alfa_analyzer = AlfaAnalyzer(
                 user_agent=config.user_agent,
                 timeout_s=config.alfa_timeout_s,
-                concurrency=config.alfa_concurrency,
+                # As many pages at once as the scan has workers.
+                concurrency=config.workers,
                 chromium_path=chromium_path,
             )
     else:
@@ -792,6 +803,8 @@ async def run_crawl(
                 scope=scope,
                 allow_subdomains=config.allow_subdomains,
                 protected=config.browser_only,
+                # As many downloads at once as the scan has workers.
+                concurrency=config.workers,
             )
             if _linked_files_on(config)
             else None
@@ -1121,7 +1134,8 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             "wcag_version": config.wcag_version,
             "alfa_enabled": config.alfa_enabled,
             "alfa_timeout_s": config.alfa_timeout_s,
-            "alfa_concurrency": config.alfa_concurrency,
+            # One Alfa process per crawler worker since 2026-11-30; it was 1.
+            "alfa_concurrency": config.workers,
             # Where Alfa took its snapshots. "crawler_tab": in the crawler's
             # own tab, right after axe, and in the page states Click-Through
             # opened (public scans and sign-in scans alike since 2026-11-23).
@@ -1129,6 +1143,13 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             # scan before then, and any page read without the browser).
             "alfa_capture": (
                 "crawler_tab" if config.alfa_enabled and config.js_enabled else "separate_browser"
+            ),
+            # Focus Visible screenshots are taken with keyboard focus on the
+            # element (since 2026-11-25, js_fetcher._capture_element), and
+            # the report says so beside them (alfa_states.screenshot_focused).
+            # Older reports' were taken without focus.
+            "alfa_focus_screenshots": (
+                config.alfa_enabled and config.js_enabled and config.capture_screenshots
             ),
             "semantic_enabled": config.semantic_enabled,
             "keyboard_probe_enabled": config.keyboard_probe_enabled,
@@ -1661,13 +1682,26 @@ def _tracked_checks(ctx: _WorkerContext) -> list[str]:
             checks.append("markup")
         if config.keyboard_probe_enabled:
             checks.append("keyboard")
+        # The focus, motion and reading-order, and form error checks run in
+        # the page's browser like the others, and each marks its cell
+        # (js_fetcher). Untracked until 2026-11-30, they ran with no cell
+        # reading "Checking", so a page in one of them looked finished but
+        # for the document check (report 96).
+        if config.focus_checks_enabled:
+            checks.append("focus")
+        if config.visual_checks_enabled:
+            checks.append("visual")
         if config.responsive_checks_enabled:
             checks.append("responsive")
         if config.interaction_checks_enabled and (config.axe_enabled or config.alfa_enabled):
             checks.append("interaction")
+        if config.form_error_checks_enabled:
+            checks.append("forms")
     if ctx.alfa is not None:
         checks.append("alfa")
-    if config.image_extraction_enabled and ctx.ocr is not None and ctx.vlm is not None:
+    # Reading text in images runs with OCR alone; it needed the vision model
+    # too to get a cell, so a scan with the model off read images untracked.
+    if config.image_extraction_enabled and (ctx.ocr is not None or ctx.vlm is not None):
         checks.append("image")
     if ctx.semantic_analyzers:
         checks.append("semantic")

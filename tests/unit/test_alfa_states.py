@@ -113,11 +113,54 @@ async def test_an_unexpected_error_is_a_reason_not_a_clean_result() -> None:
             '{"type":"element","path":"/html[1]/body[1]/main[1]/button[2]"}',
             "/html[1]/body[1]/main[1]/button[2]",
         ),
+        # A text target (sia-r69, contrast): the element holding the text.
+        # Report 79's Qualtrics page, 2026-11-25.
+        (
+            '{"type":"text","path":"/html[1]/body[1]/div[1]/main[1]/p[3]/a[1]/text()[1]",'
+            '"data":"4HELP@umich.edu"}',
+            "/html[1]/body[1]/div[1]/main[1]/p[3]/a[1]",
+        ),
         # Through a shadow root or a frame: not a plain path the page can resolve.
         ('{"type":"element","path":"/html[1]/body[1]/x-app[1]/#shadow-root/button[1]"}', None),
         ('{"type":"element","path":"/html[1]/body[1]\\"]|//*["}', None),
         ("Alfa target unavailable; see the stored evidence.", None),
     ],
 )
-def test_alfa_xpath_reads_only_a_plain_element_path(target_hint: str, expected: str | None) -> None:
+def test_alfa_xpath_reads_only_a_plain_path_to_an_element(
+    target_hint: str, expected: str | None
+) -> None:
     assert alfa_xpath(target_hint) == expected
+
+
+def test_a_saved_state_document_uses_its_saved_css_like_the_inspector() -> None:
+    from audit.crawler.js_fetcher import _saved_state_document
+    from audit.crawler.style_snapshot import CapturedSheet, StyleSnapshot
+
+    html = (
+        '<html><head><meta http-equiv="Content-Security-Policy" content="style-src \'self\'">'
+        '<link rel="stylesheet" href="/site.css"><link rel="icon" href="/i.png">'
+        "<style>p{color:blue}</style></head><body><p>x</p></body></html>"
+    )
+    styles = StyleSnapshot(
+        sheets=(CapturedSheet(css="p{color:red}", media="", source_url=None),), complete=True
+    )
+
+    document = _saved_state_document(html, styles)
+
+    assert "Content-Security-Policy" not in document
+    assert "/site.css" not in document and "color:blue" not in document
+    assert '<link rel="icon" href="/i.png">' in document
+    assert document.index("p{color:red}") < document.index("</head>")
+    # Without saved CSS the page's own stylesheets stay.
+    assert "/site.css" in _saved_state_document(html, None)
+
+
+def test_only_focus_visible_screenshots_from_a_scan_that_took_them_focused_say_so() -> None:
+    from audit.analyzer.alfa_states import screenshot_focused
+
+    focused_scan = {"alfa_focus_screenshots": True}
+    assert screenshot_focused(focused_scan, "alfa", "sia-r65")
+    assert not screenshot_focused(focused_scan, "alfa", "sia-r69")
+    assert not screenshot_focused(focused_scan, "axe", "sia-r65")
+    # A report made before 2026-11-25: its pictures were not focused.
+    assert not screenshot_focused({}, "alfa", "sia-r65")
