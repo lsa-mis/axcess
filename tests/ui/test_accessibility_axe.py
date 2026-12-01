@@ -746,7 +746,7 @@ async def test_completed_scan_opens_as_report_output_not_pipeline_dashboard(
     # No line of facts under the numbers since 2026-11-27: how the scan
     # ended is on the closed "How this scan ran" row, and nowhere by the
     # numbers. "List the pages visited" sits under "Pages visited", in its dl.
-    ended = re.compile(r"^Visited every page it found$")
+    ended = re.compile(r"^Visited every page it was allowed to$")
     await playwright_async.expect(summary.get_by_text(ended)).to_have_count(0)
     await playwright_async.expect(page.get_by_text(ended)).to_have_count(1)
     await playwright_async.expect(
@@ -763,6 +763,10 @@ async def test_completed_scan_opens_as_report_output_not_pipeline_dashboard(
         conn.execute("UPDATE scans SET error_count = 3 WHERE id = ?", (scan_id,))
     await page.reload(wait_until="networkidle")
     await playwright_async.expect(failed).to_have_text("3 pages could not be loaded")
+    # Pages found but not visited are not a line here: "of N found" beside
+    # Pages visited shows the gap, and "How this scan ran" says why
+    # (test_how_this_scan_ran_is_a_closed_row_with_coverage_and_note).
+    await playwright_async.expect(summary.get_by_text(re.compile(r"not visited"))).to_have_count(0)
     # Nothing under the title (2026-10-30): no "Based on the report
     # generated" line, no site name, no disclaimer line, and no ACT rule
     # note among the notes. Scan again is on Reports only; Export report
@@ -1991,7 +1995,46 @@ async def test_how_this_scan_ran_is_a_closed_row_with_coverage_and_note(
         for term in ("How it ended", "Pages found", "Pages visited", "Maximum pages"):
             await playwright_async.expect(panel.get_by_text(term, exact=True)).to_be_visible()
         await playwright_async.expect(panel.get_by_text(note)).to_be_visible()
+        # Pages found but not visited, by reason. A report from before they
+        # were counted says so, never zero.
+        unvisited = panel.get_by_role("term").filter(
+            has_text=re.compile(r"^Found but not visited$")
+        )
+        value = unvisited.locator("xpath=following-sibling::dd")
+        await playwright_async.expect(value).to_have_text(": Not recorded")
         violations = await _run_axe(page)
         assert not violations, _render_violations(violations)
+        with sqlite3.connect(seeded_db[0]) as conn:
+            conn.execute(
+                "UPDATE scans SET unvisited_page_limit = 9, unvisited_depth_limit = 1, "
+                "unvisited_blocked = 2, unvisited_stopped = 0 WHERE id = ?",
+                (scan_id,),
+            )
+        await page.reload(wait_until="networkidle")
+        await page.get_by_role("button", name=re.compile(r"^How this scan ran")).click()
+        await playwright_async.expect(value).to_have_text(
+            ": 12 pages: 9 over the page limit, 1 beyond the link depth, "
+            "2 blocked by robots.txt or by links a scan never follows, such as Sign out"
+        )
+        # One reason carries the total itself.
+        with sqlite3.connect(seeded_db[0]) as conn:
+            conn.execute(
+                "UPDATE scans SET unvisited_depth_limit = 0, unvisited_blocked = 0 WHERE id = ?",
+                (scan_id,),
+            )
+        await page.reload(wait_until="networkidle")
+        await page.get_by_role("button", name=re.compile(r"^How this scan ran")).click()
+        await playwright_async.expect(value).to_have_text(": 9 over the page limit")
+        # Every page found was visited: the row says nothing, so it is not shown.
+        with sqlite3.connect(seeded_db[0]) as conn:
+            conn.execute(
+                "UPDATE scans SET unvisited_page_limit = 0, unvisited_depth_limit = 0, "
+                "unvisited_blocked = 0 WHERE id = ?",
+                (scan_id,),
+            )
+        await page.reload(wait_until="networkidle")
+        await page.get_by_role("button", name=re.compile(r"^How this scan ran")).click()
+        await playwright_async.expect(panel.get_by_text("How it ended", exact=True)).to_be_visible()
+        await playwright_async.expect(unvisited).to_have_count(0)
     finally:
         await page.context.close()

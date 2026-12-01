@@ -54,6 +54,10 @@ def test_stopped_scan_keeps_pages_found_after_stop_empties_the_queue(
         "pages_visited": 100,
         "page_limit": None,
         "depth_limit": 10,
+        # No crawl_coverage rows (a scan from before migration 0051): pages
+        # found comes from the jobs, and the not-visited counts were never made.
+        "counts_known_pages": False,
+        "unvisited": None,
     }
 
 

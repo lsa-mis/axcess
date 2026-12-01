@@ -137,18 +137,43 @@ export interface ScanPageChecks {
   checks: Partial<Record<string, PageCheckState>>;
 }
 
-/** How a scan ended: ``all_found`` visited every page it found,
+/**
+ * Pages a scan found but did not visit, by reason. Counted when the crawl
+ * ends (src/audit/db/crawl_coverage.py); null for a scan from before they
+ * were counted, or one still running.
+ */
+export interface UnvisitedCounts {
+  /** Within the link depth, left out because the scan reached its page limit. */
+  page_limit: number;
+  /** Found only more clicks from the start page than the link depth allows. */
+  depth_limit: number;
+  /** Refused by the site's robots.txt or by the blocked addresses (sign-out links). */
+  blocked: number;
+  /** Within the limits, not reached before the scan was stopped or failed. */
+  stopped: number;
+}
+
+/** How a scan ended: ``all_found`` visited every page its limits allowed,
  *  ``page_limit`` stopped at the page limit chosen for it. */
 export type ScanEndReason = "running" | "all_found" | "page_limit" | "stopped" | "failed";
 
 export interface ScanCoverage {
   ended: ScanEndReason;
-  /** Pages the scan found (queued to visit). Null when not recorded. */
+  /** Pages the scan found: every in-scope page it learned of from a link or
+   *  a sitemap, visited or not. For a report from before
+   *  ``counts_known_pages``, only the pages it queued. Null when not
+   *  recorded. */
   pages_found: number | null;
+  /** Pages found counts every page the scan learned of, including pages
+   *  past its limits and pages only a sitemap listed. False for an older
+   *  report, whose pages found are the pages it queued. */
+  counts_known_pages: boolean;
   pages_visited: number;
   /** The page limit chosen; null means no limit. */
   page_limit: number | null;
   depth_limit: number | null;
+  /** Why the pages found were not visited; null when not counted. */
+  unvisited: UnvisitedCounts | null;
 }
 
 export interface ScanDetail extends ScanSummary {

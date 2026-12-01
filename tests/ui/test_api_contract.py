@@ -723,8 +723,13 @@ def _add_contract_evidence(db_path: Path, blob_dir: Path, scan_id: int) -> dict[
         conn.commit()
         # The scan's page counters, as a crawl writes them, so a scan's
         # ``rule_checks`` lists both checks rather than an empty list.
+        # And the pages it found but did not visit, as a crawl stores them
+        # when it ends, so ``coverage.unvisited`` is an object rather than null.
         conn.execute(
-            "UPDATE scans SET axe_pages_scanned = 2, alfa_pages_scanned = 1 WHERE id = ?",
+            "UPDATE scans SET axe_pages_scanned = 2, alfa_pages_scanned = 1, "
+            "unvisited_page_limit = 3, unvisited_depth_limit = 1, unvisited_blocked = 2, "
+            "unvisited_stopped = 0 "
+            "WHERE id = ?",
             (scan_id,),
         )
         # The limits a scan was given and Axcess's note on how it ran, so

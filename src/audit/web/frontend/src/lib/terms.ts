@@ -552,7 +552,10 @@ export const FIX_BRIEF_SCOPE_NOTE =
  */
 export const SCAN_END_LABEL: Record<ScanEndReason, string> = {
   running: "Still scanning",
-  all_found: "Visited every page it found",
+  // Not "Visited every page it found" (merged 2026-11-30): pages found
+  // now include pages past the link depth and blocked pages, which a scan
+  // that finished still did not visit (Interface language rule 5).
+  all_found: "Visited every page it was allowed to",
   page_limit: "Stopped at its page limit",
   stopped: "Stopped before the scan finished",
   failed: "Failed before the scan finished",
