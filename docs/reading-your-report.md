@@ -512,7 +512,7 @@ out. Axcess fills in:
 | Sheet | What Axcess fills in |
 | --- | --- |
 | Coversheet | Scan date, site name and main web address, and the checks used. If an expert review records a purpose, it goes in Background. Tester(s), Login info and the other prompts are left for a person to answer. |
-| Test Plan | Each place a reported element is, one row each: a page, or a page state reached by clicking (such as "Home, after clicking “Menu”"). URL or location gives the clicks, then the web address. The Description column is left empty for you. These rows are the choices in the Test column. |
+| Test Plan | Each place a reported element is, one row each: a page, or a page state reached by clicking (such as "Home, after clicking “Menu”"). URL or location gives the clicks, then the web address. The Description column is left empty for you. These rows are the choices in the Test column. The links to the team's two tutorials (how to choose sections, how to choose functions) are in their own cells above the instructions, because an Excel cell can hold only one link. |
 | Summary | A short summary of the scan, in the Narrative Summary box. The form's own counts are left as they are. |
 | Findings Issues | One row for each reported element. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
 | Reference, Reference Impact | Nothing. They stay as the team wrote them. |

@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from openpyxl import load_workbook
+from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.workbook.workbook import Workbook
 from support.rich_scan import dom_finding, seed_rich_reviews, seed_rich_scan
 from test_audit_report import _scan_with_real_findings  # tests/unit on sys.path
@@ -450,7 +451,9 @@ def test_template_structure_is_kept(tmp_db: sqlite3.Connection) -> None:
     """Formulas, lists, names and styles stay as supplied, except the auto-fill.
 
     The auto-fill replaces Findings Issues' Criterion dropdown and gives the
-    Info cells F2's link font (see ``test_every_row_fills_in_from_its_criterion``).
+    Info cells F2's link font (see ``test_every_row_fills_in_from_its_criterion``),
+    and Test Plan's tutorial links move to row 2 (see
+    ``test_test_plan_note_keeps_its_formatting_and_both_tutorial_links``).
 
     The baseline is the template after one openpyxl load and save, so the
     comparison sees what this exporter changed, not openpyxl's own rewrite.
@@ -479,9 +482,10 @@ def test_template_structure_is_kept(tmp_db: sqlite3.Connection) -> None:
             for v in got.data_validations.dataValidation
             if not (name == "Findings Issues" and str(v.sqref).startswith("E"))
         ] == kept, name
+        added = {"A2:B2"} if name == "Test Plan" else set()
         assert {str(r) for r in got.merged_cells.ranges} == {
             str(r) for r in want.merged_cells.ranges
-        }, name
+        } | added, name
         assert {k: v.width for k, v in got.column_dimensions.items()} == {
             k: v.width for k, v in want.column_dimensions.items()
         }, name
@@ -492,11 +496,93 @@ def test_template_structure_is_kept(tmp_db: sqlite3.Connection) -> None:
                 if name == "Findings Issues" and cell.column_letter == "F" and cell.row > 1:
                     assert _style(mine)[1:] == _style(cell)[1:], f"{name}!{cell.coordinate}"
                     continue
+                if name == "Test Plan" and cell.coordinate in {"A2", "B2", "C2"}:
+                    continue  # the tutorial links
                 assert _style(mine) == _style(cell), f"{name}!{cell.coordinate} style"
                 if cell.data_type == "f":
                     assert mine.value == cell.value, f"{name}!{cell.coordinate} formula"
     # The template's example value is kept, too.
     assert wb["Coversheet"]["B5"].value == template["Coversheet"]["B5"].value
+
+
+def test_test_plan_note_keeps_its_formatting_and_both_tutorial_links(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """The template's bold words survive, and each tutorial gets its own link.
+
+    An .xlsx cell holds one link, so Google's download linked the whole note
+    to the sections tutorial and dropped the functions one.
+    """
+    scan_id = seed_rich_scan(tmp_db)
+    out = render_its_review(collect_scan(tmp_db, scan_id), conn=tmp_db)
+    plan = load_workbook(io.BytesIO(out), rich_text=True)["Test Plan"]
+
+    intro = plan["B1"].value
+    assert isinstance(intro, CellRichText)
+    bold = [p.text for p in intro if isinstance(p, TextBlock) and p.font.b]
+    assert bold == ["Sections testing ", "Functions testing"]
+
+    note = plan["A3"].value
+    assert isinstance(note, CellRichText)
+    assert plan["A3"].hyperlink is None
+    runs = {p.text: p.font for p in note if isinstance(p, TextBlock)}
+    assert runs["Sections testing:"].b and runs["Functions testing:"].b
+    for phrase in (
+        "See tutorial on how to choose sections",
+        "See tutorial on how to choose functions",
+    ):
+        # Still bold, no longer styled as a link: the links are in row 2.
+        assert runs[phrase].b and not runs[phrase].u, phrase
+    assert plan.row_dimensions[3].height == 210
+
+    assert "A2:B2" in {str(r) for r in plan.merged_cells.ranges}
+    links = {
+        plan[c].value: (plan[c].hyperlink.target if plan[c].hyperlink else None)
+        for c in ("A2", "C2")
+    }
+    assert links == {
+        "See tutorial on how to choose sections": (
+            "https://www.mivideo.it.umich.edu/media/t/1_qy9qpl37?st=128&ed=251"
+        ),
+        "See tutorial on how to choose functions": (
+            "https://www.mivideo.it.umich.edu/media/t/1_qy9qpl37?st=255&ed=311"
+        ),
+    }
+    for c in ("A2", "C2"):
+        assert plan[c].font.u == "single" and plan[c].font.b
+
+
+def test_verified_status_is_coloured_by_choice(tmp_db: sqlite3.Connection) -> None:
+    """Grey, red and green, as the team's sheet shows them, each at 7:1 or more."""
+    scan_id = _rich(tmp_db)
+    wb = _render(tmp_db, scan_id)
+    ws = wb["Findings Issues"]
+    choices = ws.data_validations.dataValidation
+    (verified,) = [v for v in choices if str(v.sqref) == "K2:K49"]
+
+    rules = {
+        rule.formula[0]: (rule.dxf.font.color.rgb, rule.dxf.fill.fgColor.rgb)
+        for cf in ws.conditional_formatting
+        if str(cf.sqref) == "K2:K49"
+        for rule in cf.rules
+    }
+    assert rules == {
+        '"Not tested by UM A11y team"': ("FF3C4043", "FFE8EAED"),
+        '"Not fixed, tested by UM A11y team"': ("FF8A0101", "FFFFCFC9"),
+        '"Fixed, tested by UM A11y team"': ("FF0A5234", "FFD4EDBC"),
+    }
+    # Every choice in the template's dropdown has a colour, spelled exactly.
+    choices_listed = [rule.strip('"') for rule in rules]
+    assert verified.formula1 == '"' + ",".join(choices_listed) + '"'
+
+    def luminance(rgb: str) -> float:
+        channels = [int(rgb[i : i + 2], 16) / 255 for i in (2, 4, 6)]
+        linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    for text, background in rules.values():
+        light, dark = sorted((luminance(text), luminance(background)), reverse=True)
+        assert (light + 0.05) / (dark + 0.05) >= 7
 
 
 def test_summary_when_nothing_is_reported_yet(tmp_db: sqlite3.Connection) -> None:

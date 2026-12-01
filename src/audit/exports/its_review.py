@@ -113,6 +113,9 @@ from urllib.parse import urlsplit
 
 from openpyxl import load_workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.cell.rich_text import CellRichText, TextBlock
+from openpyxl.formatting.rule import CellIsRule
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -161,6 +164,33 @@ _TEMPLATE_LAST_ISSUE_ROW = 49
 _FIRST_PLAN_ROW = 5
 _TEMPLATE_LAST_PLAN_ROW = 138
 
+# Test Plan's note (A3) links two tutorials. In the team's Google Sheet each
+# "See tutorial" phrase is its own link, but an .xlsx cell holds one link,
+# so Google's download kept only the first, on the whole note. The export
+# gives each its own cell in the empty row above the note (the developer's
+# choice, December 2026), with the note's own words for them.
+_TUTORIALS = (
+    (
+        "A2",
+        "A2:B2",
+        "See tutorial on how to choose sections",
+        "https://www.mivideo.it.umich.edu/media/t/1_qy9qpl37?st=128&ed=251",
+    ),
+    (
+        "C2",
+        None,
+        "See tutorial on how to choose functions",
+        "https://www.mivideo.it.umich.edu/media/t/1_qy9qpl37?st=255&ed=311",
+    ),
+)
+# The template's link colour (its tutorial phrases, and Findings Issues F2).
+_LINK_COLOR = "FF1155CC"
+# Excel and LibreOffice do not size a merged cell's row to its text, so the
+# note (A3:C3, which Google Sheets sizes itself) is given a height in points.
+# In LibreOffice, with a fallback font wider than the template's Nunito, the
+# note needed about 200; 210 leaves room for another font.
+_PLAN_NOTE_HEIGHT = 210.0
+
 
 # The template's severity scale, exactly as Reference!A19:A23 spells it
 # (two spaces after the digit). The Summary counts match on this text.
@@ -182,6 +212,20 @@ _SEVERITY_FROM_IMPACT = {
 
 # The template's starting value for Verified by a11y team (column K).
 _NOT_TESTED_BY_TEAM = "Not tested by UM A11y team"
+_NOT_FIXED_BY_TEAM = "Not fixed, tested by UM A11y team"
+_FIXED_BY_TEAM = "Fixed, tested by UM A11y team"
+# Each Verified by a11y team choice's colours: (text, background). The
+# backgrounds are the chip colours in the team's Google Sheet (grey, light
+# red, light green). The red and green text is darker than Google's (B10202,
+# 11734B, which reach 5.2:1 and 4.7:1) so every choice reaches 7:1 (WCAG 2.2
+# SC 1.4.6 Contrast (Enhanced), Level AAA, which this repo meets): 8.7:1,
+# 7.2:1 and 7.3:1. The words name the status, so colour is never the only
+# sign of it (SC 1.4.1 Use of Color, Level A).
+_VERIFIED_COLORS = {
+    _NOT_TESTED_BY_TEAM: ("3C4043", "E8EAED"),
+    _NOT_FIXED_BY_TEAM: ("8A0101", "FFCFC9"),
+    _FIXED_BY_TEAM: ("0A5234", "D4EDBC"),
+}
 
 # Criteria the ITS Reference sheet does not list (it predates WCAG 2.2 and
 # covers A/AA only), placed in the category of the listed criterion they
@@ -628,6 +672,44 @@ def _places(rows: list[_Row]) -> list[_Place]:
     return sorted(seen.values(), key=lambda where: (where.page_id, where.state_key or ""))
 
 
+def _fix_test_plan_note(ws: Worksheet) -> None:
+    """Give each tutorial its own link cell, and let the note show in full.
+
+    The note keeps its words and bold headings, as in the team's Google
+    Sheet. Its two "See tutorial" phrases stay bold but lose the link
+    styling (blue, underlined): they cannot be links here, and words styled
+    as links that do nothing when clicked would mislead (W3C COGA, "Making
+    Content Usable", objective 3, paraphrased: make controls clear and
+    recognizable, https://www.w3.org/TR/coga-usable/). The developer chose
+    this over matching the Google Sheet's look exactly (December 2026). The
+    cell's own link (to the sections tutorial only) is removed, so clicking
+    the note opens nothing; the real links are directly above it.
+    """
+    note = ws["A3"]
+    note.hyperlink = None
+    if isinstance(note.value, CellRichText):
+        parts: list[str | TextBlock] = []
+        for part in note.value:
+            if isinstance(part, TextBlock) and part.font.u:
+                font = copy(part.font)
+                font.u = None
+                font.color = None
+                part = TextBlock(font, part.text)
+            parts.append(part)
+        note.value = CellRichText(parts)
+    ws.row_dimensions[3].height = _PLAN_NOTE_HEIGHT
+
+    ws.row_dimensions[2].height = None
+    for coordinate, merged, text, url in _TUTORIALS:
+        if merged:
+            ws.merge_cells(merged)
+        cell = ws[coordinate]
+        cell.value = text
+        cell.hyperlink = url
+        cell.font = Font(name=cell.font.name, bold=True, underline="single", color=_LINK_COLOR)
+        cell.alignment = Alignment(wrap_text=True, vertical="top")
+
+
 def _fill_test_plan(
     ws: Worksheet,
     places: list[_Place],
@@ -746,6 +828,31 @@ def _set_criterion_dropdowns(ws: Worksheet, last: int) -> None:
         )
 
 
+def _color_verified_status(ws: Worksheet, last: int) -> None:
+    """Colour each Verified by a11y team cell by its choice, as the team's sheet does.
+
+    The Google Sheet shows these choices as coloured, rounded chips. An
+    .xlsx cannot hold chips or a dropdown choice's colour, so conditional
+    formatting colours the whole cell instead, which Excel, LibreOffice and
+    Google Sheets all show. In Google Sheets a person can still turn the
+    rounded chips on (the dropdown rule's Display style, "Chip").
+    """
+    for value, (text, background) in _VERIFIED_COLORS.items():
+        ws.conditional_formatting.add(
+            f"K{_FIRST_ISSUE_ROW}:K{last}",
+            CellIsRule(
+                operator="equal",
+                formula=[f'"{value}"'],
+                # "FF": opaque. openpyxl would write "00", which an app may
+                # read as transparent.
+                font=Font(color=f"FF{text}"),
+                fill=PatternFill(
+                    fill_type="solid", start_color=f"FF{background}", end_color=f"FF{background}"
+                ),
+            ),
+        )
+
+
 def _info_formula(r: int, last_link_row: int) -> str:
     """Info: "<number> Info", linked to the criterion's page in Info links."""
     number = f'LEFT($E{r},FIND(" ",$E{r}&" ")-1)'
@@ -802,6 +909,7 @@ def _fill_findings(
         ws[f"J{row_number}"].value = False
         ws[f"K{row_number}"].value = _NOT_TESTED_BY_TEAM
     _set_criterion_dropdowns(ws, last)
+    _color_verified_status(ws, last)
 
     for r, item in enumerate(rows, start=_FIRST_ISSUE_ROW):
         row = item.issue
@@ -883,7 +991,9 @@ def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection) -> bytes:
     projection the app's Issues table shows.
     """
     source = resources.files(_TEMPLATE_PACKAGE).joinpath(*_TEMPLATE_PATH)
-    wb = load_workbook(io.BytesIO(source.read_bytes()))
+    # rich_text keeps the template's formatted words (the bold headings and
+    # tutorial links in Test Plan's notes); without it openpyxl saves them plain.
+    wb = load_workbook(io.BytesIO(source.read_bytes()), rich_text=True)
     ref = _read_reference(wb)
 
     scan_day = _scan_date(scan)
@@ -893,6 +1003,7 @@ def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection) -> bytes:
     names = _test_names(places)
 
     _fill_coversheet(wb[_COVER], scan, scan_day, evaluation.get_evaluation(conn, scan.id), rows)
+    _fix_test_plan_note(wb[_PLAN])
     _fill_test_plan(wb[_PLAN], places, names)
     links = _understanding_links()
     last_link_row = _fill_info_links(wb, links)
