@@ -500,9 +500,10 @@ Instance.
 
 ### ITS technical review
 
-The ITS technical review is the ITS Accessibility Team's own form, kept
-exactly as the team wrote it: its sheets, formulas, lists, styles and
-reference tables are not changed. It lists only what a person reported: the
+The ITS technical review is the ITS Accessibility Team's own form. Its
+sheets, formulas, lists, styles and reference tables are kept as the team
+wrote them. The one change is that rows on Findings Issues fill themselves
+in (described below the table). It lists only what a person reported: the
 elements reviewed in the page inspector as **Checked: a problem to report**
 (see [Record your review of an element](#record-your-review-of-an-element)).
 Elements not checked yet, and repeats of a problem already reported, are left
@@ -515,15 +516,48 @@ out. Axcess fills in:
 | Summary | A short summary of the scan, in the Narrative Summary box. The form's own counts are left as they are. |
 | Findings Issues | One row for each reported element. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
 | Reference, Reference Impact | Nothing. They stay as the team wrote them. |
+| Info links | A sheet Axcess adds at the end: each WCAG criterion's number and its page on the W3C website. The Info column gets its links from here. |
 
 If nothing has been reported yet, Findings Issues is empty and the summary
 says how to report elements.
 
 The form has room for 48 rows. If more elements are reported, Axcess still
-lists them all, but the rows after row 49 have no drop-down lists or formatting, and the
-Summary counts leave them out. The summary text says when this happens.
+lists them all, but the rows after row 49 have none of the form's own drop-down lists or
+formatting, and the Summary counts leave them out. The summary text says when this happens.
+Those rows still fill themselves in.
 In Excel, the Summary's percentages show `#NAME?`, because the form uses a
 Google Sheets function (`DIVIDE`). They work in Google Sheets.
+
+**Rows that fill themselves in.** On Findings Issues, each row fills itself
+in, as in the team's Google Sheet:
+
+- Choose a Category, and the Criterion drop-down list shows only the
+  criteria in that category. For example, Navigation and Consistency shows
+  2.4.5, 2.4.6, 3.2.3 and 3.2.4.
+- Choose a Criterion, and Info, Impact and "Most affects people who
+  are/have" fill in. Info is a link to the criterion's page on the W3C
+  website.
+
+The team's Google Sheet does this with a script. An Excel file can't keep a
+script, so Axcess uses formulas and a drop-down list instead, which are saved
+in the file. Rows Axcess wrote use them too, so if you change a row's
+Criterion, the row updates. Some limits:
+
+- A criterion that the Reference Impact sheet doesn't list, such as the
+  criteria new in WCAG 2.2, has no Impact or "Most affects" text to fill
+  in. On a row Axcess wrote, that text comes from Axcess instead, and
+  doesn't change if you change the Criterion. On a row you add, those
+  cells stay empty.
+- An issue with no WCAG criterion keeps its link to the rule's page in
+  Info.
+- The Criterion list that follows Category is a formula. Excel and
+  LibreOffice allow a formula as a drop-down list. Google Sheets may not, so
+  there the list may not follow Category. The Info, Impact and "Most
+  affects" formulas use common functions that Excel, LibreOffice and Google
+  Sheets all have.
+- If you type over a formula cell, that cell stops filling itself in.
+- A file preview, such as one in an email, may show these cells empty.
+  Open the file in a spreadsheet app to see them.
 
 Severity is a first estimate. Axcess turns each issue's automated impact into
 the form's scale: Critical becomes 4 Critical, Serious becomes 3 Major, and

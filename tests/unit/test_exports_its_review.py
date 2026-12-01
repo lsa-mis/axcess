@@ -20,7 +20,12 @@ from audit import cli
 from audit.config import Settings
 from audit.db import repo
 from audit.exports.collector import collect_scan
-from audit.exports.its_review import render_its_review
+from audit.exports.its_review import (
+    _criterion_list_formula,
+    _impact_formula,
+    _info_formula,
+    render_its_review,
+)
 from audit.occurrence_reviews import Decision, save_review
 from audit.web import issues
 
@@ -135,7 +140,8 @@ def test_keeps_the_templates_sheets_and_reference_tables(tmp_db: sqlite3.Connect
     wb = _render(tmp_db, scan_id)
     template = _template()
 
-    assert wb.sheetnames == template.sheetnames
+    # The template's sheets, in order, then the Info column's link table.
+    assert wb.sheetnames == [*template.sheetnames, "Info links"]
     for name in ("Reference", "Reference Impact"):
         got = [[c.value for c in row] for row in wb[name].iter_rows()]
         want = [[c.value for c in row] for row in template[name].iter_rows()]
@@ -167,29 +173,137 @@ def test_lists_only_the_elements_a_person_reported(tmp_db: sqlite3.Connection) -
     assert "nav > a:nth-child(2)" not in text  # not checked yet
 
 
+def _lookups(wb: Workbook) -> tuple[int, int]:
+    """The last rows of the Info links and Reference Impact tables the formulas read."""
+    return wb["Info links"].max_row, wb["Reference Impact"].max_row
+
+
 def test_an_issue_row_uses_the_templates_own_words(tmp_db: sqlite3.Connection) -> None:
+    """A written row's Info, Impact and Most affects are the auto-fill formulas.
+
+    openpyxl cannot calculate, so this checks each formula and the table row
+    it looks up; the formulas themselves were checked in LibreOffice.
+    """
     scan_id = _rich(tmp_db)
     wb = _render(tmp_db, scan_id)
+    links, impact_rows = _lookups(wb)
     impact = {
-        str(a).split(" ")[0]: (b, c)
+        a: (b, c)
         for a, b, c in _template()["Reference Impact"].iter_rows(max_col=3, values_only=True)
     }
 
     # The template's own spelling, with an en dash.
     criterion = "1.4.3 \u2013 Contrast (Minimum)"
-    contrast = [r for r in _issue_rows(wb) if r["criterion"] == criterion]
+    ws = wb["Findings Issues"]
+    contrast = [r for r in range(2, ws.max_row + 1) if ws[f"E{r}"].value == criterion]
     assert len(contrast) == 2
-    for row in contrast:
+    for r in contrast:
+        row = {key: ws[f"{col}{r}"].value for col, key in _HEADERS.items()}
         assert row["test"] == "Home"
         assert row["category"] == "Contrast"
         assert row["severity"] == "3  Major"  # axe "serious"
-        assert (row["affects"], row["impact"]) == impact["1.4.3"]
-        assert row["info"] == "1.4.3 Info"
-        assert row["info_link"] == (
-            "https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html"
-        )
+        assert row["info"] == _info_formula(r, links)
+        assert row["impact"] == _impact_formula(r, 3, impact_rows)
+        assert row["affects"] == _impact_formula(r, 2, impact_rows)
+        assert ws[f"F{r}"].hyperlink is None  # the formula is the link
         assert row["vendor_ready"] is False
         assert row["verified"] == "Not tested by UM A11y team"
+    # What those formulas find: the criterion, spelled exactly, in Reference
+    # Impact, and its number in Info links with W3C's page.
+    assert impact[criterion][0] and impact[criterion][1]
+    info_links = dict(wb["Info links"].iter_rows(min_row=4, max_col=2, values_only=True))
+    assert info_links["1.4.3"] == (
+        "https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html"
+    )
+
+
+def test_every_row_fills_in_from_its_criterion(tmp_db: sqlite3.Connection) -> None:
+    """The auto-fill the team's Google Sheets script does, as formulas and a dropdown.
+
+    Every row to the last one written gets the Info, Impact and Most affects
+    formulas, and one Criterion dropdown that lists the row's Category.
+    """
+    scan_id = _rich(tmp_db)
+    wb = _render(tmp_db, scan_id)
+    ws = wb["Findings Issues"]
+    links, impact_rows = _lookups(wb)
+
+    for r in range(6, 50):  # blank rows, after the four written ones
+        assert ws[f"E{r}"].value is None
+        assert ws[f"F{r}"].value == _info_formula(r, links)
+        assert ws[f"H{r}"].value == _impact_formula(r, 3, impact_rows)
+        assert ws[f"I{r}"].value == _impact_formula(r, 2, impact_rows)
+        # Info looks like a link on every row, as the template's row 2 does.
+        assert ws[f"F{r}"].font == ws["F2"].font
+
+    criterion_lists = [
+        v
+        for v in ws.data_validations.dataValidation
+        if any(cells.min_col == 5 for cells in v.sqref.ranges)
+    ]
+    assert len(criterion_lists) == 1  # the template's frozen E2 list is replaced
+    (criterion_list,) = criterion_lists
+    assert str(criterion_list.sqref) == "E2:E49"
+    assert criterion_list.type == "list"
+    assert criterion_list.formula1 == _criterion_list_formula()
+    assert criterion_list.formula1 == (
+        "OFFSET(Reference!$A$5,0,MATCH($D2,Reference!$B$4:$K$4,0),"
+        "COUNTA(OFFSET(Reference!$A$5,0,MATCH($D2,Reference!$B$4:$K$4,0),12,1)),1)"
+    )
+    # A criterion Reference does not list (a WCAG 2.2 one) can still be typed.
+    assert not criterion_list.showErrorMessage
+    assert _info_formula(7, 58) == (
+        '=IFERROR(HYPERLINK(VLOOKUP(LEFT($E7,FIND(" ",$E7&" ")-1),'
+        '\'Info links\'!$A$4:$B$58,2,FALSE),LEFT($E7,FIND(" ",$E7&" ")-1)&" Info"),"")'
+    )
+    assert _impact_formula(7, 3, 51) == (
+        '=IF($E7="","",IFERROR(VLOOKUP($E7,\'Reference Impact\'!$A$1:$C$51,3,FALSE)&"",""))'
+    )
+
+    # The categories the dropdown reads are the Category dropdown's own list,
+    # and each one's criteria start at row 5 with no gap, as OFFSET needs.
+    reference = wb["Reference"]
+    for col in range(2, 12):
+        filled = [reference.cell(row=r, column=col).value for r in range(5, 17)]
+        count = sum(1 for value in filled if value)
+        assert count and all(filled[:count]) and not any(filled[count:])
+
+
+def test_rows_the_lookups_cannot_fill_keep_the_exports_text(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """No criterion, or one Reference Impact does not list: plain values, as before."""
+    scan_id = seed_rich_scan(tmp_db)
+    page_id = tmp_db.execute(
+        "SELECT id FROM pages WHERE scan_id = ? ORDER BY id LIMIT 1", (scan_id,)
+    ).fetchone()[0]
+    for target, sc, level in (("#best-practice", None, None), ("#wcag22", "2.4.11", "AA")):
+        dom_finding(
+            tmp_db,
+            scan_id=scan_id,
+            page_id=page_id,
+            rule_id=f"rule{target}",
+            help_text=f"Rule {target}",
+            target=target,
+            impact="moderate",
+            wcag_sc=sc,
+            wcag_level=level,
+        )
+        _review(tmp_db, scan_id, [_finding_id(tmp_db, scan_id, target)], notes=target)
+    wb = _render(tmp_db, scan_id)
+    ws = wb["Findings Issues"]
+    by_notes = {ws[f"C{r}"].value: r for r in range(2, 50) if ws[f"C{r}"].value}
+
+    best = by_notes["#best-practice"]
+    assert ws[f"E{best}"].value == "No WCAG criterion (best practice)"
+    assert ws[f"F{best}"].value == "Rule info"
+    assert ws[f"F{best}"].hyperlink is not None
+    new = by_notes["#wcag22"]
+    # Info links covers WCAG 2.2, so Info is still the formula.
+    assert ws[f"F{new}"].data_type == "f"
+    for r in (best, new):
+        for col in "HI":
+            assert ws[f"{col}{r}"].data_type != "f", f"{col}{r}"
 
 
 def test_one_row_per_element(tmp_db: sqlite3.Connection) -> None:
@@ -294,8 +408,19 @@ def test_scan_text_never_becomes_a_formula(tmp_db: sqlite3.Connection) -> None:
         if isinstance(cell.value, str) and cell.value.startswith("=")
     ]
     # The page title, as the Test and in the Test Plan, and the notes: text.
-    assert {c.value for c in cells} == {hostile, "=2+2"}
-    assert all(cell.data_type == "s" for cell in cells)
+    text = [cell for cell in cells if cell.data_type != "f"]
+    assert {c.value for c in text} == {hostile, "=2+2"}
+    assert all(cell.data_type == "s" for cell in text)
+    # The only formulas are the auto-fill's own, which hold no scan text.
+    links, impact_rows = _lookups(wb)
+    for cell in cells:
+        if cell.data_type == "f":
+            assert cell.parent.title == "Findings Issues"
+            assert cell.value in {
+                _info_formula(cell.row, links),
+                _impact_formula(cell.row, 3, impact_rows),
+                _impact_formula(cell.row, 2, impact_rows),
+            }, cell.coordinate
 
 
 def _style(cell: Any) -> tuple[Any, ...]:
@@ -309,8 +434,11 @@ def _style(cell: Any) -> tuple[Any, ...]:
     )
 
 
-def test_template_structure_is_unchanged(tmp_db: sqlite3.Connection) -> None:
-    """Only data cells change: formulas, lists, names and styles stay as supplied.
+def test_template_structure_is_kept(tmp_db: sqlite3.Connection) -> None:
+    """Formulas, lists, names and styles stay as supplied, except the auto-fill.
+
+    The auto-fill replaces Findings Issues' Criterion dropdown and gives the
+    Info cells F2's link font (see ``test_every_row_fills_in_from_its_criterion``).
 
     The baseline is the template after one openpyxl load and save, so the
     comparison sees what this exporter changed, not openpyxl's own rewrite.
@@ -329,11 +457,16 @@ def test_template_structure_is_unchanged(tmp_db: sqlite3.Connection) -> None:
     }
     for name in template.sheetnames:
         got, want = wb[name], template[name]
+        kept = [
+            (str(v.sqref), v.type, v.formula1)
+            for v in want.data_validations.dataValidation
+            if not (name == "Findings Issues" and str(v.sqref) == "E2")
+        ]
         assert [
-            (str(v.sqref), v.type, v.formula1) for v in got.data_validations.dataValidation
-        ] == [(str(v.sqref), v.type, v.formula1) for v in want.data_validations.dataValidation], (
-            name
-        )
+            (str(v.sqref), v.type, v.formula1)
+            for v in got.data_validations.dataValidation
+            if not (name == "Findings Issues" and str(v.sqref) == "E2:E49")
+        ] == kept, name
         assert {str(r) for r in got.merged_cells.ranges} == {
             str(r) for r in want.merged_cells.ranges
         }, name
@@ -344,6 +477,9 @@ def test_template_structure_is_unchanged(tmp_db: sqlite3.Connection) -> None:
         for row in want.iter_rows():
             for cell in row:
                 mine = got[cell.coordinate]
+                if name == "Findings Issues" and cell.column_letter == "F" and cell.row > 1:
+                    assert _style(mine)[1:] == _style(cell)[1:], f"{name}!{cell.coordinate}"
+                    continue
                 assert _style(mine) == _style(cell), f"{name}!{cell.coordinate} style"
                 if cell.data_type == "f":
                     assert mine.value == cell.value, f"{name}!{cell.coordinate} formula"
@@ -383,8 +519,12 @@ def test_summary_says_when_its_counts_miss_rows(tmp_db: sqlite3.Connection) -> N
     wb = _render(tmp_db, scan_id)
     narrative = str(wb["Summary"]["A4"].value)
 
-    # Every reported element is still listed, past the template's last row.
+    # Every reported element is still listed, past the template's last row,
+    # and the auto-fill reaches the last one.
     assert len(_issue_rows(wb)) == 50
+    ws = wb["Findings Issues"]
+    assert ws["F51"].data_type == "f"
+    assert any(str(v.sqref) == "E2:E51" for v in ws.data_validations.dataValidation)
     assert "reported 50 elements with 1 problem" in narrative
     assert "The counts below include the first 48 rows only." in narrative
     assert "2 more rows are listed" in narrative
@@ -471,4 +611,4 @@ def test_cli_writes_the_its_review(
 
     assert result.exit_code == 0, result.output
     written = data_dir / "exports" / f"scan_{scan_id}.its.xlsx"
-    assert load_workbook(written).sheetnames == _template().sheetnames
+    assert load_workbook(written).sheetnames == [*_template().sheetnames, "Info links"]
