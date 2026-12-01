@@ -3,7 +3,7 @@
 Asana 1218150268010182 asked whether the keyboard probe covers modal
 dialogs. This module records the answer against the fixtures in
 ``tests/fixtures/site/sc_2_1_2/modal_verify/``; the write-up is
-``docs/keyboard-probe-modal-verification.md``.
+``docs/internal/keyboard-probe-modal-verification.md``.
 
 These tests pin current behaviour, including gaps. A test that asserts
 "nothing is reported" for a broken modal documents a known limit, not a
