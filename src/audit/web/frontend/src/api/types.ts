@@ -1,3 +1,5 @@
+import type { HiddenCause } from "../../../../rules/hidden_at_load.js";
+
 /**
  * Shared types for the /api/* surface the FastAPI backend exposes.
  * Keep these in sync with the Pydantic response models in
@@ -1651,8 +1653,12 @@ export interface PageHiddenLinks {
   page_id: number;
   /** Links to the file in the page's saved copy (the inspector's count). */
   links: number;
-  /** How many are hidden (display: none); null when the page was not checked. */
+  /** How many are hidden when the page loads; null when the page was not checked. */
   hidden: number | null;
+  /** How many of the hidden ones a screen reader can still read. */
+  screen_reader: number | null;
+  /** Why they are hidden, each cause once (``audit/rules/hidden_at_load.js``). */
+  causes: HiddenCause[];
 }
 
 /**

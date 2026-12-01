@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import gzip
+import re
 import sqlite3
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -126,9 +127,17 @@ class _Draws:
 
     async def __call__(
         self, jobs: Sequence[Any], workers: int, browser: Any = None
-    ) -> dict[int, dict[int, int] | None]:
+    ) -> dict[int, dict[int, hidden_links._Tally] | None]:
         self.calls.append(([job.page_id for job in jobs], workers))
-        return {job.page_id: None if job.page_id in self.fail else dict(job.links) for job in jobs}
+        return {
+            job.page_id: None
+            if job.page_id in self.fail
+            else {
+                file_id: hidden_links._Tally(hidden=n, screen_reader=0, causes=["display-none"])
+                for file_id, n in job.links.items()
+            }
+            for job in jobs
+        }
 
 
 @pytest.mark.usefixtures("saved_css")
@@ -279,3 +288,27 @@ async def test_one_warm_up_at_a_time_and_a_new_report_replaces_it(
     assert started == [1, 2]
     release.set()
     await hidden_links._warm["task"]
+
+
+RULE = Path(__file__).parents[2] / "src/audit/rules"
+
+
+def test_the_rule_runs_as_a_function_with_its_export_line_removed() -> None:
+    script = hidden_links.measure_script()
+    assert script.startswith("(mark) => {")
+    assert not re.search(r"^export ", script, re.MULTILINE)
+    assert "function hiddenAtLoad(el)" in script
+    # Measured with CSS motion off, as the inspector measures.
+    assert "return withoutMotion(document, '*', () => " in script
+    assert "[el.getAttribute(mark), hiddenAtLoad(el)]" in script
+
+
+def test_the_rules_causes_are_the_same_in_every_place_that_names_them() -> None:
+    """The JavaScript rule, its types for the app, and the server's order."""
+    source = (RULE / "hidden_at_load.js").read_text(encoding="utf-8")
+    block = source.split("const HIDDEN_CAUSE_TERMS = {", 1)[1].split("};", 1)[0]
+    in_rule = re.findall(r'^\s*"?([a-z-]+)"?:', block, re.MULTILINE)
+    types = (RULE / "hidden_at_load.d.ts").read_text(encoding="utf-8")
+    in_types = re.findall(r'\|\s*"([a-z-]+)"', types)
+    assert in_rule == list(hidden_links._CAUSE_ORDER)
+    assert in_types == list(hidden_links._CAUSE_ORDER)

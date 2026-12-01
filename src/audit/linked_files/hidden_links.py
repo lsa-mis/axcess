@@ -1,4 +1,4 @@
-"""Which links to a document a page's saved copy hides (``display: none``).
+"""Which links to a document a page's saved copy hides when it loads.
 
 The Documents tab's page table says, beside a page's links to a file, when
 those links are hidden on the page: most often a document linked from a
@@ -19,11 +19,14 @@ it, so the saved copy is drawn again in a local browser:
 * At the scan's own window size (1440 by 900), so a menu that is hidden only
   on a phone is judged as the scan saw it.
 * The links counted are the ones the inspector marks
-  (:func:`audit.linked_files.discovery.elements_reaching`), and a link counts
-  as hidden by the inspector's own rule (``boxPlace`` in
-  ``frontend/src/lib/highlightTargets.ts``): it has no box, and it or an
-  element around it is ``display: none``, after any closed ``<details>``
-  section around it is opened, as the inspector opens it.
+  (:func:`audit.linked_files.discovery.elements_reaching`), and each is
+  judged by the one rule for "hidden" that the inspector runs too,
+  ``audit/rules/hidden_at_load.js``: hidden when a person cannot see it on
+  the page as it loaded, whatever the cause (``display: none``,
+  ``visibility: hidden``, a closed ``<details>``, clipped by ``overflow:
+  hidden``, off the screen, ``opacity: 0``, 1 pixel or smaller), and
+  whether a screen reader can still read it. The file is read here and run
+  as it is, so the two cannot drift apart.
 
 Each page is drawn once for every file it links to, and the answers are kept
 in memory for as long as the server runs (an answer for one saved copy never
@@ -45,13 +48,16 @@ too), or the browser cannot run. Never a guess.
 from __future__ import annotations
 
 import asyncio
+import functools
 import gzip
 import json
+import re
 import sqlite3
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
+from importlib import resources
 from typing import Any
 
 from selectolax.parser import HTMLParser
@@ -74,32 +80,43 @@ _PAGE_TIMEOUT_MS = 15_000
 _DEFAULT_WORKERS = 8
 
 _MARK = "data-axcess-doc-link"
+# The order the rule checks its causes in (hidden_at_load.js).
+_CAUSE_ORDER = (
+    "display-none",
+    "closed-details",
+    "visibility-hidden",
+    "clipped",
+    "off-screen",
+    "transparent",
+    "tiny",
+)
 
-# The inspector's rule, run in the drawn copy. First every closed <details>
-# around a marked link is opened (unless the link is in its summary), as
-# ``openSection`` does; then each link is hidden when it has no box and it or
-# an element around it is display: none, as ``notDisplayed`` reads it.
-_MEASURE_JS = r"""
-(mark) => {
-  const links = Array.from(document.querySelectorAll(`[${mark}]`));
-  for (const el of links) {
-    for (let p = el.parentElement; p; p = p.parentElement) {
-      if (p.tagName !== 'DETAILS' || p.hasAttribute('open')) continue;
-      const summary = Array.from(p.children).find((c) => c.tagName === 'SUMMARY');
-      if (!summary || !summary.contains(el)) p.setAttribute('open', '');
-    }
-  }
-  return links.map((el) => {
-    let hidden = false;
-    if (el.getClientRects().length === 0) {
-      for (let n = el; n; n = n.parentElement) {
-        if (getComputedStyle(n).display === 'none') { hidden = true; break; }
-      }
-    }
-    return [el.getAttribute(mark), hidden];
-  });
-}
-"""
+#: The one rule for "hidden" (see the module docstring), shared with the inspector.
+RULE_FILE = "hidden_at_load.js"
+# The file's last statement; everything before it runs as a function body.
+_EXPORT_LINE = re.compile(r"^export \{[^}]*\};?\s*\Z", re.MULTILINE)
+
+
+@functools.cache
+def measure_script() -> str:
+    """The rule file as a function Playwright can run on the drawn copy.
+
+    It takes the mark attribute and returns, for each marked link, its file
+    id and the rule's verdict. The file's one ``export { ... }`` line is
+    removed; the page's scripts are off, so it cannot be loaded as a module.
+    """
+    source = (resources.files("audit.rules") / RULE_FILE).read_text(encoding="utf-8")
+    body, found = _EXPORT_LINE.subn("", source)
+    if found != 1:
+        raise RuntimeError(f"{RULE_FILE} must end with one export {{ ... }} line")
+    return (
+        "(mark) => {\n"
+        + body
+        + "\nreturn withoutMotion(document, '*', () => "
+        + "Array.from(document.querySelectorAll(`[${mark}]`))"
+        + ".map((el) => [el.getAttribute(mark), hiddenAtLoad(el)]));\n}"
+    )
+
 
 #: Opens a new database connection; the warm-up closes each one it opens.
 ConnectFactory = Callable[[], sqlite3.Connection]
@@ -112,8 +129,22 @@ class PageHiddenLinks:
     page_id: int
     #: Links to the file in the saved copy (the inspector's count).
     links: int
-    #: How many of them are hidden; None when the page could not be checked.
+    #: How many of them are hidden when the page loads; None when the page
+    #: could not be checked.
     hidden: int | None
+    #: How many of the hidden ones a screen reader can still read.
+    screen_reader: int | None = None
+    #: The rule's causes for the hidden ones, each once, in the rule's order.
+    causes: tuple[str, ...] = ()
+
+
+@dataclass
+class _Tally:
+    """One file's links on one drawn page, as the rule judged them."""
+
+    hidden: int = 0
+    screen_reader: int = 0
+    causes: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -323,8 +354,8 @@ def gather(
 
 async def _draw(
     jobs: Sequence[_PageJob], workers: int, browser: Any = None
-) -> dict[int, dict[int, int] | None]:
-    """Hidden-link counts per page and file id; None for a page that could not be drawn.
+) -> dict[int, dict[int, _Tally] | None]:
+    """What the rule found per page and file id; None for a page that could not be drawn.
 
     ``workers`` pages at a time, the report's Workers setting. Uses
     ``browser`` when given, else starts one for these pages.
@@ -346,13 +377,14 @@ async def _draw(
     )
     await context.route("**/*", lambda route: route.abort())
     slots = asyncio.Semaphore(max(1, workers))
+    script = measure_script()
 
-    async def one(job: _PageJob) -> dict[int, int] | None:
+    async def one(job: _PageJob) -> dict[int, _Tally] | None:
         async with slots:
             page = await context.new_page()
             try:
                 await page.set_content(job.html, wait_until="load", timeout=_PAGE_TIMEOUT_MS)
-                marks = await page.evaluate(_MEASURE_JS, _MARK)
+                marks = await page.evaluate(script, _MARK)
             except Exception as exc:  # one page must not stop the rest
                 log.warning(
                     "hidden_links.page_failed", page_id=job.page_id, error=type(exc).__name__
@@ -360,11 +392,18 @@ async def _draw(
                 return None
             finally:
                 await page.close()
-        counts = dict.fromkeys(job.links, 0)
-        for mark, hidden in marks:
-            if hidden is True and str(mark).isdigit() and int(mark) in counts:
-                counts[int(mark)] += 1
-        return counts
+        tallies = {file_id: _Tally() for file_id in job.links}
+        for mark, verdict in marks:
+            tally = tallies.get(int(mark)) if str(mark).isdigit() else None
+            if tally is None or not isinstance(verdict, dict) or verdict.get("hidden") is not True:
+                continue
+            tally.hidden += 1
+            if verdict.get("screenReader") is True:
+                tally.screen_reader += 1
+            for cause in verdict.get("causes") or []:
+                if isinstance(cause, str) and cause not in tally.causes:
+                    tally.causes.append(cause)
+        return tallies
 
     try:
         results = await asyncio.gather(*(one(job) for job in jobs))
@@ -373,16 +412,28 @@ async def _draw(
     return {job.page_id: result for job, result in zip(jobs, results, strict=True)}
 
 
-def _store(report: _Report, job: _PageJob, counts: dict[int, int] | None) -> None:
+def _answer(job: _PageJob, file_id: int, tallies: dict[int, _Tally] | None) -> PageHiddenLinks:
+    links = job.links.get(file_id, 0)
+    if tallies is None:
+        return PageHiddenLinks(job.page_id, links, None)
+    tally = tallies.get(file_id, _Tally())
+    order = list(_CAUSE_ORDER)
+    return PageHiddenLinks(
+        job.page_id,
+        links,
+        tally.hidden,
+        tally.screen_reader,
+        tuple(sorted(tally.causes, key=lambda c: order.index(c) if c in order else len(order))),
+    )
+
+
+def _store(report: _Report, job: _PageJob, tallies: dict[int, _Tally] | None) -> None:
     """Remember a drawn page's answers. A page that failed is not remembered,
     so a later request tries again."""
-    if counts is None:
+    if tallies is None:
         return
-    for file_id, links in job.links.items():
-        _remember(
-            _key(report, file_id, job.page_id),
-            PageHiddenLinks(job.page_id, links, counts.get(file_id, 0)),
-        )
+    for file_id in job.links:
+        _remember(_key(report, file_id, job.page_id), _answer(job, file_id, tallies))
 
 
 async def finish(gathered: Gathered) -> list[PageHiddenLinks]:
@@ -399,13 +450,7 @@ async def finish(gathered: Gathered) -> list[PageHiddenLinks]:
     for job in gathered.jobs:
         result = counts.get(job.page_id)
         _store(gathered.report, job, result)
-        known.append(
-            PageHiddenLinks(
-                job.page_id,
-                job.links[gathered.file_id],
-                result.get(gathered.file_id, 0) if result is not None else None,
-            )
-        )
+        known.append(_answer(job, gathered.file_id, result))
     return known
 
 

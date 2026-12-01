@@ -3320,7 +3320,7 @@ def create_app(
         file_id: int,
         page: Annotated[list[int], Query(max_length=hidden_links_module.MAX_PAGES_PER_REQUEST)],
     ) -> DocumentHiddenLinksResponse:
-        """Which links to one file the asked pages' saved copies hide (display: none).
+        """Which links to one file the asked pages' saved copies hide when they load.
 
         For the "How it appears" column of the document's page table. Drawn
         in a local browser with no network, from the saved copy and its
@@ -3336,7 +3336,13 @@ def create_app(
             scan_id=scan_id,
             file_id=file_id,
             pages=[
-                PageHiddenLinksModel(page_id=a.page_id, links=a.links, hidden=a.hidden)
+                PageHiddenLinksModel(
+                    page_id=a.page_id,
+                    links=a.links,
+                    hidden=a.hidden,
+                    screen_reader=a.screen_reader,
+                    causes=list(a.causes),
+                )
                 for a in answers
             ],
         )

@@ -139,7 +139,8 @@ async def test_an_element_focus_does_not_bring_on_screen_gets_no_box(
     page = await open_inspector(new_page, base, scan_id, page_id, "skip-link")
     try:
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: No box. It is off the screen in this saved copy."
+            "Where the box is: No box. The page hides it when it loads (off-screen position). "
+            "Screen readers can still read it."
         )
         await settled(page)
         assert await page.evaluate(f"({BOX_RECT})()") is None

@@ -500,8 +500,13 @@ class PageHiddenLinksModel(BaseModel):
     page_id: int
     #: Links to the file in the page's saved copy (the inspector's count).
     links: int
-    #: How many are hidden (display: none); null when the page was not checked.
+    #: How many are hidden when the page loads; null when the page was not checked.
     hidden: int | None
+    #: How many of the hidden ones a screen reader can still read.
+    screen_reader: int | None = None
+    #: Why they are hidden: keys of ``audit/rules/hidden_at_load.js``
+    #: ("display-none", "visibility-hidden", "clipped", ...), each once.
+    causes: list[str] = []
 
 
 class DocumentHiddenLinksResponse(BaseModel):

@@ -539,7 +539,9 @@ def test_hidden_links_answer_only_this_reports_pages(
     assert body == {
         "scan_id": documents,
         "file_id": form,
-        "pages": [{"page_id": home, "links": 0, "hidden": None}],
+        "pages": [
+            {"page_id": home, "links": 0, "hidden": None, "screen_reader": None, "causes": []}
+        ],
     }
     # Another report's file through this report, and an unknown report.
     assert (
@@ -969,8 +971,9 @@ async def test_hidden_links_are_said_in_sentence_case_in_how_it_appears(
     """The "How it appears" label, in its words and in sentence case.
 
     The server's answer is replaced here (the fixture has no saved CSS to
-    draw with): the first page hides 3 of its 6 links, every other page its
-    only link. The label is never shown in capitals: the plain-language
+    draw with): the first page hides 3 of its 6 links on screen only, so
+    screen readers can still read 2 of them; every other page hides its only
+    link from everyone. The label is never shown in capitals: the plain-language
     rules ask for sentence case (docs/plain-language.md, rule 11), and the
     severity chip it reuses is capitals by default.
     """
@@ -988,9 +991,15 @@ async def test_hidden_links_are_said_in_sentence_case_in_how_it_appears(
     async def answer(route: Any) -> None:
         ids = [int(v) for v in re.findall(r"page=(\d+)", route.request.url)]
         pages = [
-            {"page_id": pid, "links": 6, "hidden": 3}
+            {"page_id": pid, "links": 6, "hidden": 3, "screen_reader": 2, "causes": ["clipped"]}
             if n == 0
-            else {"page_id": pid, "links": 1, "hidden": 1}
+            else {
+                "page_id": pid,
+                "links": 1,
+                "hidden": 1,
+                "screen_reader": 0,
+                "causes": ["display-none", "visibility-hidden"],
+            }
             for n, pid in enumerate(ids)
         ]
         await route.fulfill(
@@ -1002,14 +1011,18 @@ async def test_hidden_links_are_said_in_sentence_case_in_how_it_appears(
     await page.goto(f"{base}/app/scans/{scan_id}/documents/{form}", wait_until="networkidle")
     table = page.get_by_role("table", name="Pages permit-form.pdf appears on")
     partial = table.get_by_text(
-        "3 of 6 links are hidden when the page loads (display: none)", exact=True
+        "3 of 6 links are hidden when the page loads (overflow: hidden). "
+        "Screen readers can still read 2 of them.",
+        exact=True,
     )
     await expect(partial).to_be_visible()
     labels = [partial]
     rows = await table.locator("tbody tr").count()
     if rows > 1:
         whole = table.get_by_text(
-            "The link is hidden when the page loads (display: none)", exact=True
+            "The link is hidden when the page loads (display: none, visibility: hidden). "
+            "Screen readers skip it too.",
+            exact=True,
         ).first
         await expect(whole).to_be_visible()
         labels.append(whole)

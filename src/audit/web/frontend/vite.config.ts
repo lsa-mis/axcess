@@ -20,6 +20,10 @@ export default defineConfig(({ command }) => ({
     // Let a Cloudflare quick tunnel (cloudflared tunnel --url http://localhost:5173)
     // reach the dev server; Vite rejects unknown Host headers otherwise.
     allowedHosts: [".trycloudflare.com"],
+    // The rule for "hidden" lives in src/audit/rules/hidden_at_load.js, so
+    // the server and this app run one file (see that file). The dev server
+    // serves only files under this folder unless told otherwise.
+    fs: { allow: [".", "../../rules"] },
     proxy: {
       // `changeOrigin: false` keeps the browser's Host header on the
       // forwarded request. Vite's string shorthand rewrites Host to the

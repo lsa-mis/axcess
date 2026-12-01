@@ -1449,7 +1449,7 @@
     "/api/scans/{scan_id}/documents/{file_id}/hidden-links": {
       "get": {
         "summary": "Api Document Hidden Links",
-        "description": "Which links to one file the asked pages' saved copies hide (display: none).\n\nFor the \"How it appears\" column of the document's page table. Drawn\nin a local browser with no network, from the saved copy and its\nsaved CSS, and kept in memory; see :mod:`audit.linked_files.hidden_links`.",
+        "description": "Which links to one file the asked pages' saved copies hide when they load.\n\nFor the \"How it appears\" column of the document's page table. Drawn\nin a local browser with no network, from the saved copy and its\nsaved CSS, and kept in memory; see :mod:`audit.linked_files.hidden_links`.",
         "operationId": "api_document_hidden_links_api_scans__scan_id__documents__file_id__hidden_links_get",
         "parameters": [
           {
@@ -3771,7 +3771,9 @@
         "properties": {
           "page_id": {"type": "integer", "title": "Page Id"},
           "links": {"type": "integer", "title": "Links"},
-          "hidden": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Hidden"}
+          "hidden": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Hidden"},
+          "screen_reader": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Screen Reader"},
+          "causes": {"items": {"type": "string"}, "type": "array", "title": "Causes", "default": []}
         },
         "type": "object",
         "required": ["page_id", "links", "hidden"],

@@ -28,11 +28,14 @@ import { Button } from "./ui";
  * Copy). No shared component fits: ElementCode shows code, not facts.
  */
 /**
- * The orange look of "No box. It was hidden in this saved copy (display:
- * none).", wherever the inspector says it: in this table and in the note
- * under the page copy, so the same words look the same in both (SC 3.2.4
- * Consistent Identification, Level AA). With it, the inspector opens
- * Element information by itself while the element is hidden.
+ * The orange look of "Where the box is" when the page hid the element as it
+ * loaded ("No box. The page hides it when it loads (display: none). Screen
+ * readers skip it too."), wherever the inspector says it: in this table and
+ * in the note under the page copy, so the same words look the same in both
+ * (SC 3.2.4 Consistent Identification, Level AA). With it, the inspector
+ * opens Element information by itself. "Hidden" is the one rule the
+ * Documents tab uses too (``audit/rules/hidden_at_load.js``), and the
+ * Documents tab's label has the same orange.
  *
  * Why: a reader who stepped to a hidden link (a document linked from a
  * closed site-wide menu) saw no box and could not tell why; the reason sat
@@ -41,12 +44,11 @@ import { Button } from "./ui";
  *
  * Tradeoff, recorded at the developer's decision after it was raised:
  * orange is this app's "major" severity colour (``sev-major``), so the note
- * can read as an accessibility problem, while an element hidden with
- * ``display: none`` is hidden from everyone, screen readers included, and
- * is not one by itself. The option offered instead was a grey chip. The
- * words still carry the meaning, so colour is not the only cue (SC 1.4.1
- * Use of Color, Level A); the severity colour pair keeps the text contrast
- * the chips already have.
+ * can read as an accessibility problem, while a hidden element is not one
+ * by itself. The option offered instead was a grey chip. The words still
+ * carry the meaning, so colour is not the only cue (SC 1.4.1 Use of Color,
+ * Level A); the severity colour pair keeps the text contrast the chips
+ * already have.
  */
 export const HIDDEN_NOTE_CLASS = "rounded-xs bg-sev-major-bg px-1 font-semibold text-sev-major";
 

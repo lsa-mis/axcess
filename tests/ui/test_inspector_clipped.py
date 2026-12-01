@@ -8,6 +8,10 @@ part that shows, and the table says the part of the page around it hides the
 rest; when none of it shows there is no box. An element the browser does
 not cut off (a menu placed by a positioned ancestor outside the clipping
 part) keeps its whole box.
+
+A slide cut off entirely is hidden when the page loads, by the one rule for
+"hidden" (``audit/rules/hidden_at_load.js``), and clipping hides it only on
+screen, so the note says a screen reader can still read it.
 """
 
 from __future__ import annotations
@@ -89,7 +93,8 @@ async def test_the_box_covers_only_what_a_clipping_part_shows(
 
         # The third slide: hidden by the carousel, so no box.
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: No box. The part of the page around it hides it (overflow: hidden)."
+            "Where the box is: No box. The page hides it when it loads (overflow: hidden). "
+            "Screen readers can still read it."
         )
         await settled(page)
         assert await page.evaluate(f"({BOX_RECT})()") is None

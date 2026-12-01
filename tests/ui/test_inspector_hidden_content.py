@@ -6,7 +6,10 @@ jumped to the top left of the frame, and the frame scrolled to the top. Now
 the closed section is opened in the saved copy (it is a copy, so nothing on
 the site changes) and the link is boxed, and the table says so. The button
 that is not displayed gets no box, the view stays where it was, and the table
-says it was hidden in this saved copy.
+says the page hides it when it loads. A link in a closed mega menu
+(``visibility: hidden`` inside a menu 1 pixel tall) is said to be hidden
+for both reasons. The words come from the one rule for "hidden"
+(``audit/rules/hidden_at_load.js``) that the Documents tab uses too.
 """
 
 from __future__ import annotations
@@ -34,12 +37,19 @@ CAPTURE = (
     "<div role='tabpanel'>Books panel</div>"
     "<div role='tabpanel' id='films' style='display:none'>"
     "<button id='intab' type='button'></button></div>"
+    # A closed mega menu, as on rossweb.bus.umich.edu: the submenu is hidden
+    # (visibility: hidden) and 1 pixel tall, cutting off its links.
+    "<nav style='position:relative;height:40px'>Menu"
+    "<ul style='position:absolute;top:40px;left:0;width:600px;height:1px;margin:0;"
+    "overflow:hidden;visibility:hidden'><li style='padding-top:20px'>"
+    "<a id='mega' href='/maps'>Building Maps</a></li></ul></nav>"
     "<div style='height:900px'></div></body></html>"
 )
 
 FINDINGS = [
     ("#inside", '<a id="inside" href="/hours">See every branch</a>'),
     ("#intab", '<button id="intab" type="button"></button>'),
+    ("#mega", '<a id="mega" href="/maps">Building Maps</a>'),
 ]
 
 
@@ -53,7 +63,7 @@ async def test_hidden_content_is_opened_or_said(
     try:
         group = page.get_by_role("group", name="Flagged elements", exact=True)
         box = page.frame_locator("iframe[title^='Saved copy']").locator("#axcess-spotlight")
-        await playwright_async.expect(box).to_have_text("1 of 2")
+        await playwright_async.expect(box).to_have_text("1 of 3")
 
         # The closed section is opened in the saved copy, and the link boxed.
         await settled(page)
@@ -69,21 +79,25 @@ async def test_hidden_content_is_opened_or_said(
         assert drawn["top"] <= link[1] and link[3] <= drawn["bottom"], (drawn, link)
         await playwright_async.expect(box_note(page)).to_contain_text(
             "Where the box is: "
-            "Around it. Axcess opened the closed section it is in (<details>) in this saved copy."
+            "Around it. Axcess opened the closed section it is in (<details>) in this saved copy. "
+            "Screen readers skip it too."
         )
 
         # Not displayed: no box, and the view is not moved to the top.
         before = await page.evaluate(f"{DOC}.defaultView.scrollY")
         await group.get_by_role("button", name="Next element").click()
-        await playwright_async.expect(box).to_have_text("2 of 2")
+        await playwright_async.expect(box).to_have_text("2 of 3")
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: No box. It was hidden in this saved copy (display: none)."
+            "Where the box is: No box. The page hides it when it loads (display: none). "
+            "Screen readers skip it too."
         )
         # Hidden: Element information opens by itself, and the note is
         # marked in orange (the developer's call) there and under the copy.
         element_info = page.get_by_role("button", name="Element information", exact=True)
         await playwright_async.expect(element_info).to_have_attribute("aria-expanded", "true")
-        hidden_words = "No box. It was hidden in this saved copy (display: none)."
+        hidden_words = (
+            "No box. The page hides it when it loads (display: none). Screen readers skip it too."
+        )
         marked = page.locator(".text-sev-major", has_text=hidden_words)
         await playwright_async.expect(marked).to_have_count(2)
         # Closed by the reader, it stays closed.
@@ -92,5 +106,15 @@ async def test_hidden_content_is_opened_or_said(
         await settled(page)
         assert await page.evaluate(f"({BOX_RECT})()") is None
         assert await page.evaluate(f"{DOC}.defaultView.scrollY") == before
+
+        # The closed mega menu: hidden by visibility: hidden and cut off by
+        # its 1 pixel menu. Both causes are said, not only the clipping, and
+        # screen readers skip it (the one rule for "hidden", 2026-12-01).
+        await group.get_by_role("button", name="Next element").click()
+        await playwright_async.expect(box).to_have_text("3 of 3")
+        await playwright_async.expect(box_note(page)).to_contain_text(
+            "Where the box is: No box. The page hides it when it loads "
+            "(visibility: hidden, overflow: hidden). Screen readers skip it too."
+        )
     finally:
         await page.context.close()

@@ -4,6 +4,7 @@ import { Link, useLocation, useParams } from "react-router";
 import { ExternalLink, ScanEye } from "lucide-react";
 import { ApiError, api } from "../api/client";
 import type { DocumentPage, LinkedFileRow, PageHiddenLinks } from "../api/types";
+import { HIDDEN_CAUSE_TERMS } from "../../../../rules/hidden_at_load.js";
 import {
   DocumentPreview,
   Found,
@@ -516,16 +517,29 @@ const DocumentPageRow = memo(function DocumentPageRow({
 
 /**
  * Says in the "How it appears" cell when the page hides its links to the
- * file, as one sentence:
- * - "3 of 6 links are hidden when the page loads (display: none)", when
- *   only some are, as on a page that links the file from a mega menu and
- *   again from a closed accordion;
- * - "All 6 links are hidden when the page loads (display: none)";
- * - "The link is hidden when the page loads (display: none)".
- * The inspector says the same thing for the link it is on ("No box. It was
- * hidden in this saved copy (display: none)."), in the same orange
- * (HIDDEN_NOTE_CLASS); this gives the answer without opening every page
- * (the developer's request, 2026-12-01).
+ * file, in two sentences: how many are hidden and why (the technical causes
+ * in brackets), then what that means for screen readers.
+ * - "All 6 links are hidden when the page loads (display: none, visibility:
+ *   hidden, overflow: hidden). Screen readers skip them too."
+ * - "3 of 6 links are hidden when the page loads (overflow: hidden).
+ *   Screen readers can still read 2 of them."
+ * - "The link is hidden when the page loads (display: none). Screen readers
+ *   skip it too."
+ * The inspector says the same for the link it is on, in the same orange
+ * (HIDDEN_NOTE_CLASS): both judge "hidden" by one rule, the file
+ * ``audit/rules/hidden_at_load.js`` that the server runs for this table and
+ * the inspector runs on its saved copy (the developer's decision,
+ * 2026-12-01).
+ *
+ * Every way a link can be hidden counts, not only ``display: none``: the
+ * question this answers is why a reader cannot see the link. The first
+ * version counted only ``display: none``, and said "3 of 6" on a page where
+ * all 6 were out of sight (3 in a closed accordion, 3 in a closed mega menu
+ * hidden with ``visibility: hidden``). The second sentence keeps apart what
+ * the count mixes: ``display: none``, ``visibility: hidden`` and a closed
+ * section hide a link from screen readers too, while clipping, an
+ * off-screen place, ``opacity: 0`` or a tiny size hide it only on screen,
+ * and a screen reader (and the keyboard) still reach it.
  *
  * The words. Ten wordings were weighed for the case "3 of 6" (the
  * developer's request, 2026-12-01, after "3 of 6 hidden (display: none)",
@@ -576,7 +590,7 @@ const DocumentPageRow = memo(function DocumentPageRow({
  * links, and cannot tell which line of "How it appears" each hidden one is.
  */
 function HiddenLinksChip({ hidden }: { hidden: PageHiddenLinks }) {
-  const words = hiddenLinksWords(hidden.links, hidden.hidden);
+  const words = hiddenLinksWords(hidden);
   if (!words) return null;
   return (
     <span className="mt-1.5 block">
@@ -585,10 +599,24 @@ function HiddenLinksChip({ hidden }: { hidden: PageHiddenLinks }) {
   );
 }
 
-/** The sentence HiddenLinksChip shows; null when no link is hidden or the page was not checked. */
-function hiddenLinksWords(links: number, hidden: number | null): string | null {
+/** The sentences HiddenLinksChip shows; null when no link is hidden or the page was not checked. */
+function hiddenLinksWords({ links, hidden, screen_reader, causes }: PageHiddenLinks): string | null {
   if (hidden === null || hidden === 0) return null;
-  const when = "hidden when the page loads (display: none)";
-  if (hidden < links) return `${hidden} of ${links} links are ${when}`;
-  return links === 1 ? `The link is ${when}` : `All ${links} links are ${when}`;
+  const terms = causes.map((cause) => HIDDEN_CAUSE_TERMS[cause]).join(", ");
+  const when = `hidden when the page loads${terms ? ` (${terms})` : ""}.`;
+  const count =
+    hidden < links
+      ? `${hidden} of ${links} links are ${when}`
+      : links === 1
+        ? `The link is ${when}`
+        : `All ${links} links are ${when}`;
+  const readable = screen_reader ?? 0;
+  const them = hidden === 1 ? "it" : "them";
+  const reader =
+    readable === 0
+      ? `Screen readers skip ${them} too.`
+      : readable >= hidden
+        ? `Screen readers can still read ${them}.`
+        : `Screen readers can still read ${readable} of them.`;
+  return `${count} ${reader}`;
 }

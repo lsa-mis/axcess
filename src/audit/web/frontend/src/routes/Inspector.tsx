@@ -8,6 +8,7 @@ import FixSuggestion, { SuggestionsBlockedNote, useSavedSuggestion } from "../co
 import FlaggedStepper from "../components/FlaggedStepper";
 import ElementReview, { type ReviewDraft } from "../components/ElementReview";
 import ElementInformation, { HIDDEN_NOTE_CLASS } from "../components/ElementInformation";
+import { HIDDEN_CAUSE_TERMS } from "../../../../rules/hidden_at_load.js";
 import { IssueGuidance } from "../components/IssueEvidence";
 import { ApiError, api } from "../api/client";
 import type {
@@ -837,13 +838,16 @@ export default function InspectorRoute() {
   // Which Analysis sections are open (see the Analysis bar's comment). Here,
   // not in each section, so a section that briefly has nothing to show while
   // the reader steps comes back as they left it. All start closed, except
-  // Element information while the element the reader is on is hidden
-  // (display: none): it then opens by itself, so the reason no box shows is
-  // in view (the developer's call, 2026-12-01; see HIDDEN_NOTE_CLASS). Once
-  // the reader opens or closes it, their choice holds.
+  // Element information while the page hid the element the reader is on
+  // when it loaded (``hiddenOnPage``): it then opens by itself, so the
+  // reason is in view (the developer's call, 2026-12-01; see
+  // HIDDEN_NOTE_CLASS). Once the reader opens or closes it, their choice
+  // holds.
+  const elementHidden = currentElement ? hiddenOnPage(currentElement) : false;
+  const boxNote = currentElement ? boxNoteText(currentElement) : null;
   const [openCarets, setOpenCarets] = useState<Record<string, boolean>>({});
   const caret = (key: string) => ({
-    open: openCarets[key] ?? (key === "element" && currentElement?.where === "hidden"),
+    open: openCarets[key] ?? (key === "element" && elementHidden),
     onOpenChange: (open: boolean) => setOpenCarets((current) => ({ ...current, [key]: open })),
   });
 
@@ -1927,8 +1931,8 @@ export default function InspectorRoute() {
                       element={currentElement}
                       target={scopedTargets[highlight?.steps[pageMark]?.targets[0] ?? -1]}
                       sharedCount={highlight?.steps[pageMark]?.targets.length ?? 0}
-                      boxNote={currentElement.where ? BOX_NOTES[currentElement.where] : null}
-                      boxNoteHidden={currentElement.where === "hidden"}
+                      boxNote={boxNote}
+                      boxNoteHidden={elementHidden}
                     />
                   </Disclosure>
                 )}
@@ -2010,13 +2014,11 @@ export default function InspectorRoute() {
             {/* Always in the page, empty (and taking no room) when there is
                 nothing to say, so tests and a reader find it in one place. */}
             <div id="inspect-box-note" className="empty:hidden">
-              {!highlightPending && showHighlights && highlightedCount > 0 && currentElement?.where && (
+              {!highlightPending && showHighlights && highlightedCount > 0 && boxNote && (
                 <p className="border-t border-border px-3 py-2 text-xs text-fg-muted">
                   <span className="block max-w-measure">
                     Where the box is:{" "}
-                    <span className={cn(currentElement.where === "hidden" && HIDDEN_NOTE_CLASS)}>
-                      {BOX_NOTES[currentElement.where]}
-                    </span>
+                    <span className={cn(elementHidden && HIDDEN_NOTE_CLASS)}>{boxNote}</span>
                   </span>
                 </p>
               )}
@@ -2519,6 +2521,66 @@ const BOX_NOTES: Record<BoxNote, string> = {
   canvas:
     "Around a drawing area (canvas). The saved copy runs no scripts, so it shows the area's backup content, not the drawing.",
 };
+
+/**
+ * Box notes whose own words already say why the element does not show as
+ * it is (a skip link that shows with keyboard focus, a section Axcess
+ * opened), or that are about something other than hiding (a list box's
+ * option, an image map's area, an element with no box of its own, the whole
+ * page, a drawing area). The rule's verdict does not replace them: for the
+ * first three, only the screen reader sentence is added.
+ */
+const KEEPS_ITS_NOTE: ReadonlySet<BoxNote> = new Set(["focus-only", "focus-unread", "opened"]);
+const NOT_ABOUT_HIDING: ReadonlySet<BoxNote> = new Set([
+  "contents",
+  "list-box",
+  "image-map",
+  "whole-page",
+  "canvas",
+]);
+
+/**
+ * Whether the page hid the element when it loaded, by the one rule for
+ * "hidden" the Documents tab uses too (``hiddenWhenLoaded``,
+ * ``audit/rules/hidden_at_load.js``), so the inspector and the table
+ * always agree (the developer's decision, 2026-12-01).
+ */
+function hiddenOnPage(element: ElementDescription): boolean {
+  return element.atLoad.hidden && !(element.where && NOT_ABOUT_HIDING.has(element.where));
+}
+
+/**
+ * "Where the box is", in words: the rule's verdict when the page hid the
+ * element as it loaded, else the box note as before.
+ *
+ * Until 2026-12-01 the inspector judged "hidden" by its own narrower rule
+ * (no box and ``display: none``), after showing the element whatever the
+ * page's styles said. A link in a closed mega menu (``visibility: hidden``
+ * inside a menu 1 pixel tall) was then described only as cut off by
+ * ``overflow: hidden``, which did not say the page hid it, and the Documents
+ * tab, judging by the same narrow rule, did not count it. Now:
+ * - no box: "No box. The page hides it when it loads (visibility: hidden,
+ *   overflow: hidden). Screen readers skip it too."
+ * - a box, because Axcess shows it in the saved copy: "Around it. The page
+ *   hides it when it loads (...), and Axcess shows it in this saved copy."
+ * The technical causes stay in brackets for developers
+ * (docs/plain-language.md, rule 6). The screen reader sentence says what a
+ * hidden element means for screen reader users, which the box cannot show:
+ * ``display: none``, ``visibility: hidden`` and a closed section hide it
+ * from them too; clipping, an off-screen place, ``opacity: 0`` or a tiny
+ * size do not (SC 1.3.3 Sensory Characteristics, Level A, for saying it in
+ * words).
+ */
+function boxNoteText(element: ElementDescription): string | null {
+  const { where, atLoad } = element;
+  if (!hiddenOnPage(element)) return where ? BOX_NOTES[where] : null;
+  const reader = atLoad.screenReader ? "Screen readers can still read it." : "Screen readers skip it too.";
+  if (where && KEEPS_ITS_NOTE.has(where)) return `${BOX_NOTES[where]} ${reader}`;
+  const terms = atLoad.causes.map((cause) => HIDDEN_CAUSE_TERMS[cause]).join(", ");
+  return drawsNoBox(where)
+    ? `No box. The page hides it when it loads (${terms}). ${reader}`
+    : `Around it. The page hides it when it loads (${terms}), and Axcess shows it in this saved copy. ${reader}`;
+}
 
 /**
  * Why some occurrences are not outlined: where they are, and that the saved
