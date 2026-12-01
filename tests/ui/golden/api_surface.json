@@ -592,6 +592,16 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/documents/{file_id:int}/pages/{page_id:int}/states",
+        "methods": ["GET"],
+        "name": "api_document_link_states",
+        "async": true,
+        "params": {"path": ["scan_id", "file_id", "page_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/documents/{file_id:int}/hidden-links",
         "methods": ["GET"],
         "name": "api_document_hidden_links",
@@ -1643,6 +1653,16 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/documents/{file_id:int}/pages/{page_id:int}/states",
+        "methods": ["GET"],
+        "name": "api_document_link_states",
+        "async": true,
+        "params": {"path": ["scan_id", "file_id", "page_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/documents/{file_id:int}/hidden-links",
         "methods": ["GET"],
         "name": "api_document_hidden_links",
@@ -2674,6 +2694,16 @@
         "methods": ["GET"],
         "name": "api_document_on_page",
         "async": false,
+        "params": {"path": ["scan_id", "file_id", "page_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/documents/{file_id:int}/pages/{page_id:int}/states",
+        "methods": ["GET"],
+        "name": "api_document_link_states",
+        "async": true,
         "params": {"path": ["scan_id", "file_id", "page_id"]},
         "request_param": null,
         "background_tasks_param": null
@@ -3724,6 +3754,16 @@
         "methods": ["GET"],
         "name": "api_document_on_page",
         "async": false,
+        "params": {"path": ["scan_id", "file_id", "page_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/documents/{file_id:int}/pages/{page_id:int}/states",
+        "methods": ["GET"],
+        "name": "api_document_link_states",
+        "async": true,
         "params": {"path": ["scan_id", "file_id", "page_id"]},
         "request_param": null,
         "background_tasks_param": null

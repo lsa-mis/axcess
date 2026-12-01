@@ -494,6 +494,34 @@ def document_on_page(
     )
 
 
+class StateLinksModel(BaseModel):
+    """A saved page state, and the links to the file a click shows in it."""
+
+    state_key: str
+    #: Each link the page hid when it loaded and this state shows, as the
+    #: inspector finds it in this state's saved copy.
+    places: list[ElementPlaceModel]
+
+
+class DocumentLinkStates(BaseModel):
+    """Which page states of one page show links to a file the page hid at page load.
+
+    The inspector, opened from the document, offers only these states and
+    marks only these links (:func:`audit.linked_files.hidden_links.finish_states`).
+    """
+
+    file_id: int
+    page_id: int
+    #: False when page load could not be checked; the inspector then offers
+    #: every state, as it did before.
+    checked: bool
+    states: list[StateLinksModel]
+    #: Links hidden at page load that no saved page state shows.
+    never_shown: int
+    #: Saved page states that could not be checked.
+    unchecked_states: int
+
+
 class PageHiddenLinksModel(BaseModel):
     """How many of one page's links to the file its saved copy hides."""
 

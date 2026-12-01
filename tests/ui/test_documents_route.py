@@ -1270,6 +1270,88 @@ async def test_the_inspector_marks_the_links_to_the_document(
 
 
 @on_module_loop
+async def test_from_a_document_only_the_page_states_that_show_its_links_are_offered(
+    documents: int,
+    seeded_db: tuple[Path, Path, int],
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """Opened from a document, the Page state list holds page load and the
+    states in which a click shows a link the page hid at load; a state that
+    changes nothing is not offered. The sentence under the list points to
+    them, and says how many links no saved state shows (the developer's
+    wording, 2026-12-01). The server's answer is replaced here: the fixture
+    has no saved CSS to draw with (tests/integration/test_hidden_links_browser.py
+    draws it for real)."""
+    import gzip
+    import json
+
+    from playwright.async_api import expect
+
+    home = _save_copy(seeded_db[0], documents, HOME, _MARKED_COPY)
+    with sqlite3.connect(seeded_db[0]) as conn:
+        for key, label in (("menu-state", "Menu"), ("chat-state", "Start a chat")):
+            conn.execute(
+                "INSERT INTO page_dom_states (page_id, scan_id, state_key, revealed_by, "
+                "path_labels, encoding, dom) VALUES (?, ?, ?, ?, ?, 'gzip', ?)",
+                (home, documents, key, label, json.dumps([label]), gzip.compress(_MARKED_COPY)),
+            )
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    response = await page.request.get(f"{base}/api/scans/{scan_id}/documents?limit=200")
+    form = next(
+        f["file_id"] for f in (await response.json())["files"] if f["name"] == "permit-form.pdf"
+    )
+
+    async def answer(route: Any) -> None:
+        await route.fulfill(
+            content_type="application/json",
+            body=json.dumps(
+                {
+                    "file_id": form,
+                    "page_id": home,
+                    "checked": True,
+                    "states": [
+                        {
+                            "state_key": "menu-state",
+                            "places": [{"selector": "a", "index": 0, "total": 3}],
+                        }
+                    ],
+                    "never_shown": 1,
+                    "unchecked_states": 0,
+                }
+            ),
+        )
+
+    await page.route("**/documents/*/pages/*/states", answer)
+    try:
+        await page.goto(
+            f"{base}/app/scans/{scan_id}/pages/{home}/inspect?file={form}",
+            wait_until="networkidle",
+        )
+        await expect(page.locator("#inspect-state-elsewhere")).to_have_text(
+            "1 link to this document shows after clicking “Menu”. "
+            "Choose it in the Page state list. "
+            "1 link does not show in any saved page state."
+        )
+        picker = page.get_by_role("combobox", name="Page state")
+        await picker.click()
+        options = page.get_by_role("option")
+        # "Start a chat" changes nothing for the links, so it is not offered.
+        await expect(options).to_have_text(["At page load", "After clicking “Menu”"])
+        await options.nth(1).click()
+        group = page.get_by_role("group", name="Links to this document", exact=True)
+        await expect(group.get_by_role("status")).to_have_text(
+            re.compile(r"^1 link to this document")
+        )
+        frame = page.frame_locator("iframe[title^='Saved copy']")
+        await expect(frame.locator("#first")).to_have_css("outline-color", "rgb(0, 39, 76)")
+        await expect(frame.locator("#second")).not_to_have_css("outline-style", "dashed")
+    finally:
+        await page.context.close()
+
+
+@on_module_loop
 async def test_the_inspector_says_why_a_revealed_link_is_not_marked(
     documents: int,
     seeded_db: tuple[Path, Path, int],

@@ -312,3 +312,71 @@ def test_the_rules_causes_are_the_same_in_every_place_that_names_them() -> None:
     in_types = re.findall(r'\|\s*"([a-z-]+)"', types)
     assert in_rule == list(hidden_links._CAUSE_ORDER)
     assert in_types == list(hidden_links._CAUSE_ORDER)
+
+
+def _states(conn: sqlite3.Connection, page: int, scan: int, keys: Sequence[str]) -> None:
+    for key in keys:
+        conn.execute(
+            "INSERT INTO page_dom_states (page_id, scan_id, state_key, revealed_by, path_labels, "
+            "encoding, dom) VALUES (?, ?, ?, ?, '[]', 'gzip', ?)",
+            (page, scan, key, key, gzip.compress(PAGE)),
+        )
+
+
+def test_page_states_are_read_only_for_this_reports_page_and_file(
+    tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "audit.web.page_inspector.saved_styles_css",
+        lambda conn, blob_store, *, scan_id, page_id, state_key="": ("", "etag"),
+    )
+    blobs = BlobStore(tmp_path / "blobs")
+    scan_a, page_a = _scan(tmp_db, "a.test", PAGE)
+    scan_b, page_b = _scan(tmp_db, "b.test", PAGE)
+    file_a = _file(tmp_db, scan_a, [page_a])
+    file_b = _file(tmp_db, scan_b, [page_b], "https://b.test/files/map.pdf")
+    _states(tmp_db, page_a, scan_a, ["menu"])
+
+    gathered = hidden_links.gather_states(tmp_db, blobs, scan_a, file_a, page_a)
+    assert gathered is not None
+    assert [copy.state_key for copy in gathered.copies] == ["", "menu"]
+    # Another report's file or page, through this report: refused.
+    assert hidden_links.gather_states(tmp_db, blobs, scan_a, file_b, page_b) is None
+    assert hidden_links.gather_states(tmp_db, blobs, scan_a, file_a, page_b) is None
+
+
+def test_a_state_without_saved_css_is_unchecked_and_page_load_without_is_not_checked(
+    tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing: set[str] = {"menu"}
+
+    def css(
+        conn: sqlite3.Connection,
+        blob_store: BlobStore,
+        *,
+        scan_id: int,
+        page_id: int,
+        state_key: str = "",
+    ) -> tuple[str, str]:
+        if state_key in missing:
+            raise InspectionUnavailableError(
+                "This saved copy has no saved styles.", status_code=404
+            )
+        return "", "etag"
+
+    monkeypatch.setattr("audit.web.page_inspector.saved_styles_css", css)
+    blobs = BlobStore(tmp_path / "blobs")
+    scan, page = _scan(tmp_db, "a.test", PAGE)
+    file_id = _file(tmp_db, scan, [page])
+    _states(tmp_db, page, scan, ["menu", "chat"])
+
+    gathered = hidden_links.gather_states(tmp_db, blobs, scan, file_id, page)
+    assert gathered is not None
+    assert [copy.state_key for copy in gathered.copies] == ["", "chat"]
+    assert gathered.unchecked == 1
+
+    missing.add("")
+    hidden_links.clear_cache()
+    gathered = hidden_links.gather_states(tmp_db, blobs, scan, file_id, page)
+    assert gathered is not None and gathered.known is not None
+    assert gathered.known.checked is False

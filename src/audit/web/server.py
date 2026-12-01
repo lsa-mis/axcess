@@ -173,10 +173,13 @@ from audit.web.export_readiness import (
 from audit.web.issue_share import IssueShareError, IssueShareResponse, issue_share
 from audit.web.linked_files_queries import (
     DocumentHiddenLinksResponse,
+    DocumentLinkStates,
     DocumentOnPage,
+    ElementPlaceModel,
     PageHiddenLinksModel,
     ScanDocumentResponse,
     ScanDocumentsResponse,
+    StateLinksModel,
 )
 from audit.web.local_sign_in import (
     SIGN_IN_KEEP_MINUTES,
@@ -3310,6 +3313,47 @@ def create_app(
                 status_code=404, detail="This page of the report does not link to that file"
             )
         return found
+
+    @app.get(
+        "/api/scans/{scan_id:int}/documents/{file_id:int}/pages/{page_id:int}/states",
+        response_model=DocumentLinkStates,
+    )
+    async def api_document_link_states(
+        scan_id: int, file_id: int, page_id: int
+    ) -> DocumentLinkStates:
+        """Which saved page states show links to the file that the page hid at page load.
+
+        For the inspector opened from a document: it offers only these
+        states. Drawn offline from the saved copies; see
+        :mod:`audit.linked_files.hidden_links`.
+        """
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            gathered = hidden_links_module.gather_states(
+                conn, blob_store, scan_id, file_id, page_id
+            )
+        if gathered is None:
+            raise HTTPException(
+                status_code=404, detail="This page of the report does not link to that file"
+            )
+        answer = await hidden_links_module.finish_states(gathered)
+        return DocumentLinkStates(
+            file_id=file_id,
+            page_id=page_id,
+            checked=answer.checked,
+            states=[
+                StateLinksModel(
+                    state_key=state.state_key,
+                    places=[
+                        ElementPlaceModel(selector=tag, index=index, total=total)
+                        for tag, index, total in state.places
+                    ],
+                )
+                for state in answer.states
+            ],
+            never_shown=answer.never_shown,
+            unchecked_states=answer.unchecked_states,
+        )
 
     @app.get(
         "/api/scans/{scan_id:int}/documents/{file_id:int}/hidden-links",

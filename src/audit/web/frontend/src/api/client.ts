@@ -1,5 +1,6 @@
 import type {
   DocumentHiddenLinksResponse,
+  DocumentLinkStates,
   DocumentOnPage,
   ScanDocumentResponse,
   ScanSettingsSnapshot,
@@ -413,6 +414,9 @@ export const api = {
     request<ScanDocumentResponse>(`/api/scans/${scanId}/documents/${fileId}`),
   getDocumentOnPage: (scanId: number, fileId: number, pageId: number) =>
     request<DocumentOnPage>(`/api/scans/${scanId}/documents/${fileId}/pages/${pageId}`),
+  /** Drawn on the server from every saved copy of the page; can take a few seconds. */
+  getDocumentLinkStates: (scanId: number, fileId: number, pageId: number) =>
+    request<DocumentLinkStates>(`/api/scans/${scanId}/documents/${fileId}/pages/${pageId}/states`),
   /** At most 50 pages; drawn on the server, so it can take a few seconds the first time. */
   getDocumentHiddenLinks: (scanId: number, fileId: number, pageIds: number[]) =>
     request<DocumentHiddenLinksResponse>(

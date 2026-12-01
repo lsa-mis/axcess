@@ -200,6 +200,16 @@ visibility: hidden, overflow: hidden). Screen readers skip them too."
   linked page of that report in the background, Workers pages at a time.
   The table asks only for its shown rows and waits at most one batch.
   Measured on the Ross IT home page copy: about 0.2 s a page at 8 at a time.
+- **Page states.** Opened from a document, the inspector offers only the
+  saved page states in which a click shows a link the page hid at page
+  load, and marks only those links there (`GET .../documents/{file}/pages/
+  {page}/states`, `finish_states`). A link is matched across copies by its
+  tag, words and order. At page load a sentence points to those states and
+  says how many hidden links no saved state shows. Ross IT home page:
+  "Students", "Faculty" and "Staff" each show one "Building Maps" link;
+  "Alumni", "Expand to full screen" and "Start a new chat" change nothing
+  and are not offered; 3 links (a closed accordion) show in no state.
+  About 1.6 s for the page's 7 copies.
 - **Known difference.** The inspector judges its frame, which is narrower
   than 1440 pixels in a normal window. A site whose menu changes layout at
   that width can show other causes there (rossweb's mega menu: `display:

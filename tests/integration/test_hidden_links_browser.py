@@ -10,6 +10,8 @@ never run.
 
 from __future__ import annotations
 
+from typing import Any
+
 from audit.linked_files import hidden_links
 
 FILE = "https://a.test/files/map.pdf"
@@ -67,3 +69,73 @@ async def test_every_way_of_hiding_counts_and_screen_readers_are_told_apart() ->
         0,
         ("display-none",),
     )
+
+
+# -- Which page states show the links ------------------------------------
+
+LOAD_COPY = (
+    b"<html><head></head><body><nav>"
+    b"<ul class='menu' id='students'><li><a href='/files/map.pdf'>Building Maps</a></li></ul>"
+    b"<ul class='menu' id='faculty'><li><a href='/files/map.pdf'>Building Maps</a></li></ul>"
+    b"</nav><div class='closed'><a href='/files/map.pdf'>Building Maps</a></div>"
+    b"<a href='/files/map.pdf'>Building Maps (shown)</a></body></html>"
+)
+# After clicking "Students": that menu is open. The other state changes nothing.
+STUDENTS_COPY = LOAD_COPY.replace(b"id='students'", b"id='students' style='display:block'")
+STATE_CSS = ".menu{display:none}.closed{display:none}"
+
+
+async def test_only_states_that_show_a_hidden_link_are_offered(
+    tmp_db: Any, tmp_path: Any, monkeypatch: Any
+) -> None:
+    import gzip
+    import json
+
+    from audit.blob_store import BlobStore
+    from audit.db import linked_files as store
+
+    monkeypatch.setattr(
+        "audit.web.page_inspector.saved_styles_css",
+        lambda conn, blob_store, *, scan_id, page_id, state_key="": (STATE_CSS, "etag"),
+    )
+    scan = int(
+        tmp_db.execute(
+            "INSERT INTO scans (seed_url, status, config_json) "
+            "VALUES ('https://a.test/', 'completed', '{}')"
+        ).lastrowid
+    )
+    page = int(
+        tmp_db.execute(
+            "INSERT INTO pages (scan_id, url_normalized, render_mode, rendered_html) "
+            "VALUES (?, 'https://a.test/', 'js', ?)",
+            (scan, gzip.compress(LOAD_COPY)),
+        ).lastrowid
+    )
+    for key, label, body in (
+        ("students", "Students", STUDENTS_COPY),
+        ("chat", "Start a new chat", LOAD_COPY),
+    ):
+        tmp_db.execute(
+            "INSERT INTO page_dom_states (page_id, scan_id, state_key, revealed_by, path_labels, "
+            "encoding, dom) VALUES (?, ?, ?, ?, ?, 'gzip', ?)",
+            (page, scan, key, label, json.dumps([label]), gzip.compress(body)),
+        )
+    file_id = store.upsert_file(
+        tmp_db, scan_id=scan, url=FILE, file_type="pdf", found_by="extension", off_site=False
+    )
+    assert file_id is not None
+    store.add_ref(tmp_db, scan_id=scan, file_id=file_id, page_id=page, how="link", link_text="M")
+
+    gathered = hidden_links.gather_states(
+        tmp_db, BlobStore(tmp_path / "blobs"), scan, file_id, page
+    )
+    assert gathered is not None
+    answer = await hidden_links.finish_states(gathered)
+
+    # "Students" shows the first menu's link (the 1st of 4 links); "Start a
+    # new chat" shows nothing new, so it is not listed. The other menu's
+    # link and the one in the closed panel show in no saved state; the link
+    # shown at page load is not counted.
+    assert answer.checked
+    assert [(s.state_key, s.places) for s in answer.states] == [("students", (("a", 0, 4),))]
+    assert (answer.never_shown, answer.unchecked_states) == (2, 0)

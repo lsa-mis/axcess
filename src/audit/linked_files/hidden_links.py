@@ -209,6 +209,11 @@ def prepare(
             continue
         node.attrs[_MARK] = str(file_id)
         counts[file_id] = counts.get(file_id, 0) + 1
+    return _ready(tree, css), counts
+
+
+def _ready(tree: HTMLParser, css: str) -> str:
+    """The marked copy as HTML to draw: no scripts, the saved CSS in place of the page's."""
     tree.strip_tags(["script", "noscript", "style"])
     for link in tree.css("link"):
         if "stylesheet" in (link.attributes.get("rel") or "").lower().split():
@@ -221,8 +226,7 @@ def prepare(
     # is the same character as ``/``.
     style = "<style>" + css.replace("</style", "<\\/style") + "</style>"
     close = html.lower().find("</head>")
-    html = html[:close] + style + html[close:] if close != -1 else style + html
-    return html, counts
+    return html[:close] + style + html[close:] if close != -1 else style + html
 
 
 def _report(conn: sqlite3.Connection, scan_id: int) -> _Report | None:
@@ -352,13 +356,14 @@ def gather(
     return Gathered(report=report, file_id=file_id, known=known, jobs=jobs)
 
 
-async def _draw(
-    jobs: Sequence[_PageJob], workers: int, browser: Any = None
-) -> dict[int, dict[int, _Tally] | None]:
-    """What the rule found per page and file id; None for a page that could not be drawn.
+async def _draw_marks(
+    copies: Sequence[tuple[int, str]], workers: int, browser: Any = None
+) -> dict[int, list[tuple[str, dict[str, Any]]] | None]:
+    """The rule's verdict on every marked link, per copy id; None for a copy
+    that could not be drawn.
 
-    ``workers`` pages at a time, the report's Workers setting. Uses
-    ``browser`` when given, else starts one for these pages.
+    ``copies`` are (id, HTML) pairs, drawn ``workers`` at a time (the
+    report's Workers setting). Uses ``browser`` when given, else starts one.
     """
     if browser is None:
         from playwright.async_api import async_playwright
@@ -366,7 +371,7 @@ async def _draw(
         async with async_playwright() as pw:
             own = await pw.chromium.launch(headless=True)
             try:
-                return await _draw(jobs, workers, own)
+                return await _draw_marks(copies, workers, own)
             finally:
                 await own.close()
 
@@ -379,23 +384,45 @@ async def _draw(
     slots = asyncio.Semaphore(max(1, workers))
     script = measure_script()
 
-    async def one(job: _PageJob) -> dict[int, _Tally] | None:
+    async def one(copy_id: int, html: str) -> list[tuple[str, dict[str, Any]]] | None:
         async with slots:
             page = await context.new_page()
             try:
-                await page.set_content(job.html, wait_until="load", timeout=_PAGE_TIMEOUT_MS)
+                await page.set_content(html, wait_until="load", timeout=_PAGE_TIMEOUT_MS)
                 marks = await page.evaluate(script, _MARK)
-            except Exception as exc:  # one page must not stop the rest
-                log.warning(
-                    "hidden_links.page_failed", page_id=job.page_id, error=type(exc).__name__
-                )
+            except Exception as exc:  # one copy must not stop the rest
+                log.warning("hidden_links.page_failed", copy=copy_id, error=type(exc).__name__)
                 return None
             finally:
                 await page.close()
+        return [
+            (str(mark), verdict)
+            for mark, verdict in marks
+            if isinstance(verdict, dict) and mark is not None
+        ]
+
+    try:
+        results = await asyncio.gather(*(one(copy_id, html) for copy_id, html in copies))
+    finally:
+        await context.close()
+    return {copy_id: result for (copy_id, _), result in zip(copies, results, strict=True)}
+
+
+async def _draw(
+    jobs: Sequence[_PageJob], workers: int, browser: Any = None
+) -> dict[int, dict[int, _Tally] | None]:
+    """What the rule found per page and file id; None for a page that could not be drawn."""
+    drawn = await _draw_marks([(job.page_id, job.html) for job in jobs], workers, browser)
+    out: dict[int, dict[int, _Tally] | None] = {}
+    for job in jobs:
+        marks = drawn.get(job.page_id)
+        if marks is None:
+            out[job.page_id] = None
+            continue
         tallies = {file_id: _Tally() for file_id in job.links}
         for mark, verdict in marks:
-            tally = tallies.get(int(mark)) if str(mark).isdigit() else None
-            if tally is None or not isinstance(verdict, dict) or verdict.get("hidden") is not True:
+            tally = tallies.get(int(mark)) if mark.isdigit() else None
+            if tally is None or verdict.get("hidden") is not True:
                 continue
             tally.hidden += 1
             if verdict.get("screenReader") is True:
@@ -403,13 +430,8 @@ async def _draw(
             for cause in verdict.get("causes") or []:
                 if isinstance(cause, str) and cause not in tally.causes:
                     tally.causes.append(cause)
-        return tallies
-
-    try:
-        results = await asyncio.gather(*(one(job) for job in jobs))
-    finally:
-        await context.close()
-    return {job.page_id: result for job, result in zip(jobs, results, strict=True)}
+        out[job.page_id] = tallies
+    return out
 
 
 def _answer(job: _PageJob, file_id: int, tallies: dict[int, _Tally] | None) -> PageHiddenLinks:
@@ -541,9 +563,234 @@ async def start_warm(connect: ConnectFactory, blob_store: BlobStore, scan_id: in
     _warm["task"] = asyncio.create_task(warm_report(connect, blob_store, scan_id))
 
 
+# -- Which page states show a link the page hid when it loaded -----------------
+#
+# The page inspector, opened from a document, offers only the page states in
+# which a click shows a link to the document that the page hid as it loaded
+# ("After clicking 'Students'" opens the menu that holds one "Building Maps"
+# link), and marks only those links there. A state that leaves the links as
+# they were would only repeat page load. Each copy (page load and every saved
+# state) is drawn with its own saved CSS and judged by the same rule.
+
+#: Saved page states read for one page.
+MAX_STATES = 50
+
+
+@dataclass(frozen=True)
+class _CopyLink:
+    """One link to the file in one saved copy."""
+
+    #: Where the inspector finds it in that copy: (tag, index, total).
+    place: tuple[str, int, int]
+    #: The same link in another copy: its tag, its words, and which one of
+    #: the links with that tag and those words it is, in page order.
+    key: tuple[str, str, int]
+
+
+@dataclass(frozen=True)
+class StateLinks:
+    """A page state, and the links to the file a click shows in it."""
+
+    state_key: str
+    places: tuple[tuple[str, int, int], ...]
+
+
+@dataclass(frozen=True)
+class LinkStates:
+    """Which saved page states show the links the page hid when it loaded."""
+
+    #: False when page load itself could not be checked: nothing is known.
+    checked: bool
+    #: Only the states that show at least one such link, in the scan's order.
+    states: tuple[StateLinks, ...] = ()
+    #: Links hidden at page load that no saved state shows.
+    never_shown: int = 0
+    #: Saved states that could not be checked (no saved copy or CSS, or the
+    #: browser could not draw them).
+    unchecked_states: int = 0
+
+
+@dataclass(frozen=True)
+class _Copy:
+    copy_id: int
+    #: "" for page load.
+    state_key: str
+    html: str
+    links: tuple[_CopyLink, ...]
+
+
+@dataclass(frozen=True)
+class GatheredStates:
+    """What :func:`gather_states` read: the copies to draw, or the answer already known."""
+
+    key: _Key
+    workers: int
+    known: LinkStates | None = None
+    copies: tuple[_Copy, ...] = ()
+    unchecked: int = 0
+
+
+_states_cache: OrderedDict[_Key, LinkStates] = OrderedDict()
+
+
+def prepare_links(
+    body: bytes, base_url: str, file_url: str, css: str
+) -> tuple[str, list[_CopyLink]]:
+    """One saved copy ready to draw, with its links to ``file_url`` marked by number.
+
+    Each link's place is counted as the inspector counts it
+    (:class:`audit.extractor.places.Places`), before anything is removed.
+    """
+    from collections import Counter
+
+    from audit.extractor.places import Places
+    from audit.linked_files.discovery import nodes_reaching
+
+    tree = HTMLParser(body)
+    counter = Places(tree)
+    seen: Counter[tuple[str, str]] = Counter()
+    links: list[_CopyLink] = []
+    for node, tag in nodes_reaching(tree, base_url, file_url):
+        place = counter.of(node, tag)
+        if place is None:
+            continue
+        words = " ".join((node.text() or "").split())[:200]
+        nth = seen[(tag, words)]
+        seen[(tag, words)] += 1
+        node.attrs[_MARK] = str(len(links))
+        links.append(_CopyLink((place.selector, place.index, place.total), (tag, words, nth)))
+        if len(links) >= MAX_LINKS_PER_FILE:
+            break
+    return _ready(tree, css), links
+
+
+def gather_states(
+    conn: sqlite3.Connection, blob_store: BlobStore, scan_id: int, file_id: int, page_id: int
+) -> GatheredStates | None:
+    """Read every saved copy of the page; None unless the page of ``scan_id`` reaches the file."""
+    from audit.web.page_inspector import InspectionUnavailableError, saved_styles_css
+
+    file_row = conn.execute(
+        "SELECT url FROM linked_files WHERE id = ? AND scan_id = ?", (file_id, scan_id)
+    ).fetchone()
+    reaches = conn.execute(
+        "SELECT 1 FROM linked_file_refs WHERE scan_id = ? AND file_id = ? AND page_id = ? LIMIT 1",
+        (scan_id, file_id, page_id),
+    ).fetchone()
+    report = _report(conn, scan_id)
+    if file_row is None or reaches is None or report is None:
+        return None
+    key = _key(report, file_id, page_id)
+    known = _states_cache.get(key)
+    if known is not None:
+        return GatheredStates(key=key, workers=report.workers, known=known)
+    page = conn.execute(
+        "SELECT rendered_html, final_url, url_normalized FROM pages WHERE id = ? AND scan_id = ?",
+        (page_id, scan_id),
+    ).fetchone()
+    if page is None or page[0] is None:
+        return GatheredStates(key=key, workers=report.workers, known=LinkStates(checked=False))
+    base_url = str(page[1] or page[2])
+    bodies: list[tuple[str, bytes | None]] = [("", page[0])]
+    has_states = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'page_dom_states'"
+    ).fetchone()
+    if has_states:
+        bodies += [
+            (str(row[0]), row[1] if row[2] == "gzip" else None)
+            for row in conn.execute(
+                "SELECT state_key, dom, encoding FROM page_dom_states WHERE page_id = ? "
+                "ORDER BY rowid LIMIT ?",
+                (page_id, MAX_STATES),
+            )
+        ]
+    copies: list[_Copy] = []
+    unchecked = 0
+    for copy_id, (state_key, raw) in enumerate(bodies):
+        try:
+            if raw is None:
+                raise OSError("no saved copy")
+            css, _etag = saved_styles_css(
+                conn, blob_store, scan_id=scan_id, page_id=page_id, state_key=state_key
+            )
+            body = gzip.decompress(raw)
+        except (InspectionUnavailableError, OSError, EOFError):
+            if state_key == "":
+                return GatheredStates(
+                    key=key, workers=report.workers, known=LinkStates(checked=False)
+                )
+            unchecked += 1
+            continue
+        html, links = prepare_links(body, base_url, str(file_row[0]), css)
+        copies.append(_Copy(copy_id, state_key, html, tuple(links)))
+    return GatheredStates(
+        key=key, workers=report.workers, copies=tuple(copies), unchecked=unchecked
+    )
+
+
+async def finish_states(gathered: GatheredStates) -> LinkStates:
+    """Draw the copies and say which states show the links page load hid."""
+    if gathered.known is not None:
+        return gathered.known
+    async with _lock:
+        try:
+            drawn = await _draw_marks(
+                [(copy.copy_id, copy.html) for copy in gathered.copies if copy.links],
+                gathered.workers,
+            )
+        except Exception as exc:  # no browser: the inspector offers what it did before
+            log.warning("hidden_links.browser_failed", error=type(exc).__name__)
+            return LinkStates(checked=False)
+
+    def shown(copy: _Copy) -> dict[int, bool] | None:
+        if not copy.links:
+            return {}
+        marks = drawn.get(copy.copy_id)
+        if marks is None:
+            return None
+        return {
+            int(mark): verdict.get("hidden") is not True
+            for mark, verdict in marks
+            if mark.isdigit()
+        }
+
+    load = gathered.copies[0] if gathered.copies and gathered.copies[0].state_key == "" else None
+    load_shown = shown(load) if load is not None else None
+    if load is None or load_shown is None:
+        return LinkStates(checked=False)
+    hidden_at_load = {link.key for n, link in enumerate(load.links) if not load_shown.get(n, False)}
+    at_load = {link.key for link in load.links}
+    states: list[StateLinks] = []
+    shown_somewhere: set[tuple[str, str, int]] = set()
+    unchecked = gathered.unchecked
+    for copy in gathered.copies[1:]:
+        verdicts = shown(copy)
+        if verdicts is None:
+            unchecked += 1
+            continue
+        places = []
+        for n, link in enumerate(copy.links):
+            if verdicts.get(n) and (link.key in hidden_at_load or link.key not in at_load):
+                places.append(link.place)
+                shown_somewhere.add(link.key)
+        if places:
+            states.append(StateLinks(copy.state_key, tuple(places)))
+    answer = LinkStates(
+        checked=True,
+        states=tuple(states),
+        never_shown=len(hidden_at_load - shown_somewhere),
+        unchecked_states=unchecked,
+    )
+    _states_cache[gathered.key] = answer
+    while len(_states_cache) > MAX_CACHED:
+        _states_cache.popitem(last=False)
+    return answer
+
+
 def clear_cache() -> None:
     """Forget every answer, and stop a warm-up (for tests)."""
     _cache.clear()
+    _states_cache.clear()
     _warmed.clear()
     task: asyncio.Task[None] | None = _warm["task"]
     if task is not None and not task.done():

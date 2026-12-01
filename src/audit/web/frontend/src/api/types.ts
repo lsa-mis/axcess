@@ -1672,6 +1672,31 @@ export interface DocumentHiddenLinksResponse {
   pages: PageHiddenLinks[];
 }
 
+/** A saved page state, and the links to the file a click shows in it (`linked_files_queries.StateLinksModel`). */
+export interface StateLinks {
+  state_key: string;
+  /** Each link the page hid when it loaded and this state shows, in this state's saved copy. */
+  places: ElementPlace[];
+}
+
+/**
+ * `GET /api/scans/{id}/documents/{file}/pages/{page}/states`
+ * (`linked_files_queries.DocumentLinkStates`): which saved page states show
+ * links to the file that the page hid when it loaded.
+ */
+export interface DocumentLinkStates {
+  file_id: number;
+  page_id: number;
+  /** False when page load could not be checked: offer every state, as before. */
+  checked: boolean;
+  /** Only the states that show at least one such link, in the scan's order. */
+  states: StateLinks[];
+  /** Links hidden at page load that no saved page state shows. */
+  never_shown: number;
+  /** Saved page states that could not be checked. */
+  unchecked_states: number;
+}
+
 /** `GET /api/scans/{id}/documents` (`linked_files_queries.ScanDocumentsResponse`). */
 export interface ScanDocumentsResponse {
   scan_id: number;
