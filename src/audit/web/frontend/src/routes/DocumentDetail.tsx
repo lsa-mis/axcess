@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
 import { ExternalLink, ScanEye } from "lucide-react";
 import { ApiError, api } from "../api/client";
-import type { DocumentPage, LinkedFileRow } from "../api/types";
+import type { DocumentPage, LinkedFileRow, PageHiddenLinks } from "../api/types";
+import { HIDDEN_CAUSE_TERMS } from "../../../../rules/hidden_at_load.js";
 import {
   DocumentPreview,
   Found,
@@ -379,6 +380,22 @@ function DocumentPagesTable({
   );
   const paged = usePagedRows(visible, { resetKey: `${needle}|${sort.column}|${sort.direction}` });
   const offset = (paged.page - 1) * paged.pageSize;
+  // Which of the shown pages hide their links to the file (see
+  // HiddenLinksChip). Only the rows on screen are asked about: the server
+  // draws each saved copy to find out, so it is asked as the reader pages.
+  // An answer never changes, so it is never fetched again.
+  const shownIds = paged.pageRows.map((page) => page.page_id);
+  const hiddenQuery = useQuery({
+    queryKey: ["document-hidden-links", scanId, fileId, shownIds.join(",")],
+    queryFn: () => api.getDocumentHiddenLinks(scanId, fileId, shownIds),
+    enabled: shownIds.length > 0,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const hiddenByPage = useMemo(
+    () => new Map((hiddenQuery.data?.pages ?? []).map((row) => [row.page_id, row])),
+    [hiddenQuery.data],
+  );
   const sortProps = { sort, onSort: setSort };
   const cut = total > pages.length;
 
@@ -403,6 +420,7 @@ function DocumentPagesTable({
         {cut ? `Showing the first ${pages.length.toLocaleString()} of ${total.toLocaleString()} pages. ` : ""}
         {needle ? `${visible.length} of ${pages.length} page${pages.length === 1 ? "" : "s"} match. ` : ""}
         Sorted by {sort.column}, {sortWords(SORT_KINDS[sort.column], sort.direction)}.
+        {hiddenQuery.isFetching ? " Checking which links are hidden…" : ""}
       </TableStatus>
       {visible.length === 0 ? (
         <TableEmpty>No pages match that search.</TableEmpty>
@@ -429,6 +447,7 @@ function DocumentPagesTable({
                 <DocumentPageRow
                   key={page.page_id}
                   page={page}
+                  hidden={hiddenByPage.get(page.page_id)}
                   index={offset + rowIndex}
                   scanId={scanId}
                   fileId={fileId}
@@ -456,6 +475,7 @@ function documentInspectorPath(scanId: number, pageId: number, fileId: number, n
 /** One page the document appears on. */
 const DocumentPageRow = memo(function DocumentPageRow({
   page,
+  hidden,
   index,
   scanId,
   fileId,
@@ -463,6 +483,8 @@ const DocumentPageRow = memo(function DocumentPageRow({
   backTo,
 }: {
   page: DocumentPage;
+  /** How many of its links to the file the page's saved copy hides, once checked. */
+  hidden: PageHiddenLinks | undefined;
   index: number;
   scanId: number;
   fileId: number;
@@ -487,7 +509,114 @@ const DocumentPageRow = memo(function DocumentPageRow({
       <Cell className="min-w-[14rem] max-w-md break-all text-xs text-fg-muted">{page.page_url}</Cell>
       <Cell className="min-w-[14rem] max-w-sm text-sm">
         <HowItAppears ways={page.ways} />
+        {hidden && <HiddenLinksChip hidden={hidden} />}
       </Cell>
     </Row>
   );
 });
+
+/**
+ * Says in the "How it appears" cell when the page hides its links to the
+ * file, in two sentences: how many are hidden and why (the technical causes
+ * in brackets), then what that means for screen readers.
+ * - "All 6 links are hidden when the page loads (display: none, visibility:
+ *   hidden, overflow: hidden). Screen readers skip them too."
+ * - "3 of 6 links are hidden when the page loads (overflow: hidden).
+ *   Screen readers can still read 2 of them."
+ * - "The link is hidden when the page loads (display: none). Screen readers
+ *   skip it too."
+ * The inspector says the same for the link it is on, in the same orange
+ * (HIDDEN_NOTE_CLASS): both judge "hidden" by one rule, the file
+ * ``audit/rules/hidden_at_load.js`` that the server runs for this table and
+ * the inspector runs on its saved copy (the developer's decision,
+ * 2026-12-01).
+ *
+ * Every way a link can be hidden counts, not only ``display: none``: the
+ * question this answers is why a reader cannot see the link. The first
+ * version counted only ``display: none``, and said "3 of 6" on a page where
+ * all 6 were out of sight (3 in a closed accordion, 3 in a closed mega menu
+ * hidden with ``visibility: hidden``). The second sentence keeps apart what
+ * the count mixes: ``display: none``, ``visibility: hidden`` and a closed
+ * section hide a link from screen readers too, while clipping, an
+ * off-screen place, ``opacity: 0`` or a tiny size hide it only on screen,
+ * and a screen reader (and the keyboard) still reach it.
+ *
+ * The words. Ten wordings were weighed for the case "3 of 6" (the
+ * developer's request, 2026-12-01, after "3 of 6 hidden (display: none)",
+ * which had no noun and no verb):
+ *   1. 3 of 6 hidden (display: none)
+ *   2. 3 of 6 links hidden (display: none)
+ *   3. 3 of 6 links are hidden (display: none)
+ *   4. 3 of 6 links are hidden when the page loads (display: none)
+ *   5. Hidden when the page loads: 3 of 6 links (display: none)
+ *   6. 3 of 6 links do not show when the page loads (display: none)
+ *   7. 3 of 6 links start out hidden (display: none)
+ *   8. Not on screen: 3 of 6 links (display: none)
+ *   9. 3 of 6 links are hidden, for example in a closed menu (display: none)
+ *  10. 3 of 6 links are hidden until someone opens them (display: none)
+ * Chosen: 4. It is a whole sentence with the count first, so it is read in
+ * one pass (docs/plain-language.md, rules 1 and 2: main point first, short
+ * sentences). "When the page loads" keeps the limit: the check reads the
+ * page as it was when it loaded, so a link can still show after a click
+ * (rule 12: never drop a limit to make text shorter). "Hidden" is the word
+ * the inspector uses for the same thing (W3C COGA, "Making Content
+ * Usable", https://www.w3.org/TR/coga-usable/, paraphrased: the same word
+ * for the same thing), and the technical term stays in brackets for
+ * developers (rule 6). Rejected: 1 to 3 drop that limit, and 1 and 2 are
+ * not sentences; 5 and 8 put the label before the fact; 6 is a negative;
+ * 7 is an idiom (rule 5); 9 and 10 claim why the link is hidden, which the
+ * check does not know (Interface language rule 5: keep text accurate).
+ *
+ * The server works it out from the saved copy and its saved CSS, at the
+ * scan's window size, by the inspector's rule (audit.linked_files
+ * .hidden_links), and starts as soon as the report opens, so the answers
+ * are usually ready before this table is. Nothing is shown for a page it
+ * could not check (no saved copy or CSS, a login-protected report, a link
+ * that appears only after a click), and nothing while it checks; the
+ * table's status line says "Checking which links are hidden…" meanwhile
+ * (SC 4.1.3 Status Messages, Level AA). So no label means "not hidden"
+ * only once that line is gone, or "not checked".
+ *
+ * Looks like: the orange severity chip (``sev-chip--major``), the developer's
+ * choice of an existing label, after the tradeoff was raised: orange is the
+ * "major" severity colour, so it can read as an accessibility problem,
+ * while a link hidden with display: none is hidden from everyone, screen
+ * readers included, and is not one by itself. The words carry the meaning,
+ * so colour is not the only cue (SC 1.4.1 Use of Color, Level A). In
+ * sentence case (``normal-case``), not the chip's capitals: it is a
+ * sentence, the plain-language rules ask for sentence case everywhere
+ * (rule 11), and capitals are harder to read in a long phrase. Its own
+ * line under the ways, not beside one of them: the check counts the page's
+ * links, and cannot tell which line of "How it appears" each hidden one is.
+ */
+function HiddenLinksChip({ hidden }: { hidden: PageHiddenLinks }) {
+  const words = hiddenLinksWords(hidden);
+  if (!words) return null;
+  return (
+    <span className="mt-1.5 block">
+      <span className="sev-chip sev-chip--major normal-case tracking-normal">{words}</span>
+    </span>
+  );
+}
+
+/** The sentences HiddenLinksChip shows; null when no link is hidden or the page was not checked. */
+function hiddenLinksWords({ links, hidden, screen_reader, causes }: PageHiddenLinks): string | null {
+  if (hidden === null || hidden === 0) return null;
+  const terms = causes.map((cause) => HIDDEN_CAUSE_TERMS[cause]).join(", ");
+  const when = `hidden when the page loads${terms ? ` (${terms})` : ""}.`;
+  const count =
+    hidden < links
+      ? `${hidden} of ${links} links are ${when}`
+      : links === 1
+        ? `The link is ${when}`
+        : `All ${links} links are ${when}`;
+  const readable = screen_reader ?? 0;
+  const them = hidden === 1 ? "it" : "them";
+  const reader =
+    readable === 0
+      ? `Screen readers skip ${them} too.`
+      : readable >= hidden
+        ? `Screen readers can still read ${them}.`
+        : `Screen readers can still read ${readable} of them.`;
+  return `${count} ${reader}`;
+}

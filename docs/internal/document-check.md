@@ -179,6 +179,43 @@ when that page's queued PDFs are checked (`live_progress.later`). Because
 the page does not wait, its row can read "Checked" while this column still
 reads "Checking"; the line over the table says so.
 
+## Hidden links (2026-12-01)
+
+A document's page says in "How it appears" when a page hides its links to
+the file: "All 6 links are hidden when the page loads (display: none,
+visibility: hidden, overflow: hidden). Screen readers skip them too."
+
+- **One rule.** `src/audit/rules/hidden_at_load.js` decides "hidden" and
+  whether screen readers still read it. The page inspector imports it
+  (`lib/highlightTargets.ts`, `hiddenWhenLoaded`); the server reads the same
+  file and runs it (`audit/linked_files/hidden_links.py`, `measure_script`).
+  Change the rule there only. `tests/unit/test_hidden_links.py` checks that
+  its causes match its types file and the server's order.
+- **How the server checks.** It draws each page's saved copy with its saved
+  CSS at the scan's 1440 by 900 window, offline, with the page's scripts and
+  all CSS motion off, and judges every link to every file on the page in
+  one drawing. Nothing is stored in the database; answers stay in memory
+  until the server restarts.
+- **When.** Opening a report (`GET /api/scans/{id}`) starts drawing every
+  linked page of that report in the background, Workers pages at a time.
+  The table asks only for its shown rows and waits at most one batch.
+  Measured on the Ross IT home page copy: about 0.2 s a page at 8 at a time.
+- **Page states.** Opened from a document, the inspector offers only the
+  saved page states in which a click shows a link the page hid at page
+  load, and marks only those links there (`GET .../documents/{file}/pages/
+  {page}/states`, `finish_states`). A link is matched across copies by its
+  tag, words and order. At page load a sentence points to those states and
+  says how many hidden links no saved state shows. Ross IT home page:
+  "Students", "Faculty" and "Staff" each show one "Building Maps" link;
+  "Alumni", "Expand to full screen" and "Start a new chat" change nothing
+  and are not offered; 3 links (a closed accordion) show in no state.
+  About 1.6 s for the page's 7 copies.
+- **Known difference.** The inspector judges its frame, which is narrower
+  than 1440 pixels in a normal window. A site whose menu changes layout at
+  that width can show other causes there (rossweb's mega menu: `display:
+  none` in a 1,102 pixel frame, `visibility: hidden` and `overflow: hidden`
+  at 1,438). Whether the link is hidden did not change.
+
 ## Measured cost (hr.umich.edu, 50-page cap, the real app)
 
 Before document links stopped being queued as pages, PDFs on the site

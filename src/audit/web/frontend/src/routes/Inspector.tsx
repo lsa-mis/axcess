@@ -7,7 +7,8 @@ import DomSource from "../components/DomSource";
 import FixSuggestion, { SuggestionsBlockedNote, useSavedSuggestion } from "../components/FixSuggestion";
 import FlaggedStepper from "../components/FlaggedStepper";
 import ElementReview, { type ReviewDraft } from "../components/ElementReview";
-import ElementInformation from "../components/ElementInformation";
+import ElementInformation, { HIDDEN_NOTE_CLASS } from "../components/ElementInformation";
+import { HIDDEN_CAUSE_TERMS } from "../../../../rules/hidden_at_load.js";
 import { IssueGuidance } from "../components/IssueEvidence";
 import { ApiError, api } from "../api/client";
 import type {
@@ -132,6 +133,19 @@ export default function InspectorRoute() {
     enabled: fileId != null && Number.isFinite(scan) && Number.isFinite(page),
     retry: false,
   });
+  // Which page states show the links to the document that the page hid when
+  // it loaded, and where each such link is in that state's copy. The server
+  // draws every saved copy with its own saved CSS and judges it by the one
+  // rule for "hidden" (audit.linked_files.hidden_links.finish_states). See
+  // ``offeredStates`` and ``documentStatesSentence`` for what it changes.
+  const { data: linkStates } = useQuery({
+    queryKey: ["document-link-states", scan, fileId, page],
+    queryFn: () => api.getDocumentLinkStates(scan, fileId as number, page),
+    enabled: fileId != null && Number.isFinite(scan) && Number.isFinite(page),
+    retry: false,
+    staleTime: Infinity,
+  });
+  const documentStates = linkStates?.checked ? linkStates : null;
 
   // The findings that belong to the issue being reviewed on this page. For the
   // ?issue= path this is every finding of the issue (an issue can have several
@@ -230,8 +244,16 @@ export default function InspectorRoute() {
     for (const place of documentOnPage?.places ?? []) {
       out.push({ selector: null, snippet: null, revealedBy: null, stateKey: null, place });
     }
+    // And in each page state that shows links the page hid at load: only
+    // those links, so "After clicking “Students”" marks the one link the
+    // click shows, not the five it leaves as they were.
+    for (const state of documentStates?.states ?? []) {
+      for (const place of state.places) {
+        out.push({ selector: null, snippet: null, revealedBy: null, stateKey: state.state_key, place });
+      }
+    }
     return out;
-  }, [currentFindings, shownImages, documentOnPage]);
+  }, [currentFindings, shownImages, documentOnPage, documentStates]);
   const hasTarget = targets.length > 0;
 
   // The controls that were operated before these findings were first flagged,
@@ -461,14 +483,31 @@ export default function InspectorRoute() {
    * An issue found only at page load is offered no revealed states at all:
    * none of them holds an occurrence of it.
    *
+   * Opened from a document (``?file=``), the same idea: only the states in
+   * which a click shows a link to the document that the page hid when it
+   * loaded. On the Ross IT home page, "Students", "Faculty" and "Staff" each
+   * open the menu holding one "Building Maps" link; "Alumni", "Expand to
+   * full screen" and "Start a new chat" leave all six links as they were,
+   * so they would only repeat page load and are not offered at all (the
+   * developer's decision, 2026-12-01). Until the server has answered, and
+   * if it could not check page load, only "At page load" is offered and
+   * then every state, as before (``documentStates`` is null).
+   *
    * With nothing specific under review (no `?issue=` or `?selector=`), every
    * state is offered: then the picker is for exploring, not for locating.
    */
   const offeredStates = useMemo(() => {
     const all = data?.states ?? [];
+    if (fileId != null) {
+      if (documentStates) {
+        const showing = new Set(documentStates.states.map((state) => state.state_key));
+        return all.filter((state) => showing.has(state.state_key));
+      }
+      return linkStates ? all : [];
+    }
     if (!reviewing) return all;
     return all.filter((state) => findingStateKeys.has(state.state_key));
-  }, [data?.states, findingStateKeys, reviewing]);
+  }, [data?.states, findingStateKeys, reviewing, fileId, documentStates, linkStates]);
 
   /** Occurrences of this issue that were already present at page load. */
   const loadStateCount = useMemo(
@@ -503,6 +542,21 @@ export default function InspectorRoute() {
     return out;
   }, [data?.render.state_key, loadStateCount, offeredStates, occurrencesByState]);
   const elsewhereCount = elsewhere.reduce((total, state) => total + state.count, 0);
+  // The sentence under the Page state list: where else the occurrences are,
+  // or, opened from a document, which states show its hidden links.
+  const elsewhereText =
+    elsewhere.length > 0
+      ? elsewhereSentence(elsewhereCount, elsewhere.length, Boolean(activeStateKey))
+      : documentStates && !activeStateKey
+        ? documentStatesSentence(
+            documentStates.states.map((state) => {
+              const saved = data?.states.find((s) => s.state_key === state.state_key);
+              return { chain: saved ? clickChain(saved) : "a control", count: state.places.length };
+            }),
+            documentStates.never_shown,
+            documentStates.unchecked_states,
+          )
+        : null;
 
   const scopedTargets = useMemo(
     () => targets.filter((target) => target.stateKey === activeStateKey),
@@ -836,10 +890,17 @@ export default function InspectorRoute() {
 
   // Which Analysis sections are open (see the Analysis bar's comment). Here,
   // not in each section, so a section that briefly has nothing to show while
-  // the reader steps comes back as they left it. All start closed.
+  // the reader steps comes back as they left it. All start closed, except
+  // Element information while the page hid the element the reader is on
+  // when it loaded (``hiddenOnPage``): it then opens by itself, so the
+  // reason is in view (the developer's call, 2026-12-01; see
+  // HIDDEN_NOTE_CLASS). Once the reader opens or closes it, their choice
+  // holds.
+  const elementHidden = currentElement ? hiddenOnPage(currentElement) : false;
+  const boxNote = currentElement ? boxNoteText(currentElement) : null;
   const [openCarets, setOpenCarets] = useState<Record<string, boolean>>({});
   const caret = (key: string) => ({
-    open: openCarets[key] ?? false,
+    open: openCarets[key] ?? (key === "element" && elementHidden),
     onOpenChange: (open: boolean) => setOpenCarets((current) => ({ ...current, [key]: open })),
   });
 
@@ -1363,7 +1424,7 @@ export default function InspectorRoute() {
           <Select
             id="inspect-state"
             label="Page state"
-            aria-describedby={elsewhere.length > 0 ? ELSEWHERE_ID : undefined}
+            aria-describedby={elsewhereText ? ELSEWHERE_ID : undefined}
             value={stateKey ?? ""}
             onChange={(next) => navigate(stateHref(next || null), { replace: true })}
             options={[
@@ -1424,10 +1485,10 @@ export default function InspectorRoute() {
           (aria-describedby), so a screen reader hears it on the control
           too. The term stays "page state": docs/plain-language.md lists
           "interaction state" as a word not to use. */}
-      {elsewhere.length > 0 && (
+      {elsewhereText && (
         <p id={ELSEWHERE_ID} className="-mt-1 mb-3 flex items-start gap-2 text-sm text-fg">
           <Layers className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue" aria-hidden />
-          <span>{elsewhereSentence(elsewhereCount, elsewhere.length, Boolean(activeStateKey))}</span>
+          <span>{elsewhereText}</span>
         </p>
       )}
 
@@ -1923,7 +1984,8 @@ export default function InspectorRoute() {
                       element={currentElement}
                       target={scopedTargets[highlight?.steps[pageMark]?.targets[0] ?? -1]}
                       sharedCount={highlight?.steps[pageMark]?.targets.length ?? 0}
-                      boxNote={currentElement.where ? BOX_NOTES[currentElement.where] : null}
+                      boxNote={boxNote}
+                      boxNoteHidden={elementHidden}
                     />
                   </Disclosure>
                 )}
@@ -2005,9 +2067,12 @@ export default function InspectorRoute() {
             {/* Always in the page, empty (and taking no room) when there is
                 nothing to say, so tests and a reader find it in one place. */}
             <div id="inspect-box-note" className="empty:hidden">
-              {!highlightPending && showHighlights && highlightedCount > 0 && currentElement?.where && (
+              {!highlightPending && showHighlights && highlightedCount > 0 && boxNote && (
                 <p className="border-t border-border px-3 py-2 text-xs text-fg-muted">
-                  <span className="block max-w-measure">Where the box is: {BOX_NOTES[currentElement.where]}</span>
+                  <span className="block max-w-measure">
+                    Where the box is:{" "}
+                    <span className={cn(elementHidden && HIDDEN_NOTE_CLASS)}>{boxNote}</span>
+                  </span>
                 </p>
               )}
             </div>
@@ -2475,6 +2540,40 @@ function elsewhereSentence(occurrences: number, states: number, inClickedState: 
   return `${many} ${occurrences === 1 ? "appears" : "appear"} only after clicking a control, in ${where}. ${choose}`;
 }
 
+/**
+ * Opened from a document, at page load: which page states show the links
+ * the page hid when it loaded, and how many no saved state shows.
+ * "1 link to this document shows after clicking “Students”, 1 after
+ * “Faculty”, 1 after “Staff”. Choose one in the Page state list. 3 links do
+ * not show in any saved page state." In the place, and the manner, the
+ * issue view says where its other occurrences are (``elsewhereSentence``):
+ * one sentence for the one control, read with it by screen readers
+ * (aria-describedby). The developer's wording, 2026-12-01. The last
+ * sentence is a limit of the evidence, never dropped (plain-language rule
+ * 12): the scan's clicks did not reach those links, so the saved states
+ * cannot show how to reach them. "Axcess could check" is added when some
+ * state could not be checked, so the claim stays true.
+ */
+function documentStatesSentence(
+  states: { chain: string; count: number }[],
+  neverShown: number,
+  unchecked: number,
+): string | null {
+  const parts: string[] = [];
+  if (states.length > 0) {
+    const [first, ...rest] = states;
+    const lead = `${plural(first.count, "link")} to this document ${first.count === 1 ? "shows" : "show"} after clicking ${first.chain}`;
+    const more = rest.map((state) => `${state.count.toLocaleString()} after ${state.chain}`);
+    const choose = states.length === 1 ? "Choose it in the Page state list." : "Choose one in the Page state list.";
+    parts.push(`${[lead, ...more].join(", ")}. ${choose}`);
+  }
+  if (neverShown > 0) {
+    const where = unchecked > 0 ? "any saved page state Axcess could check" : "any saved page state";
+    parts.push(`${plural(neverShown, "link")} ${neverShown === 1 ? "does" : "do"} not show in ${where}.`);
+  }
+  return parts.length > 0 ? parts.join(" ") : null;
+}
+
 function IssueNotHereChip() {
   return (
     <span className="sev-chip shrink-0 bg-surface-muted text-fg-muted">
@@ -2509,6 +2608,66 @@ const BOX_NOTES: Record<BoxNote, string> = {
   canvas:
     "Around a drawing area (canvas). The saved copy runs no scripts, so it shows the area's backup content, not the drawing.",
 };
+
+/**
+ * Box notes whose own words already say why the element does not show as
+ * it is (a skip link that shows with keyboard focus, a section Axcess
+ * opened), or that are about something other than hiding (a list box's
+ * option, an image map's area, an element with no box of its own, the whole
+ * page, a drawing area). The rule's verdict does not replace them: for the
+ * first three, only the screen reader sentence is added.
+ */
+const KEEPS_ITS_NOTE: ReadonlySet<BoxNote> = new Set(["focus-only", "focus-unread", "opened"]);
+const NOT_ABOUT_HIDING: ReadonlySet<BoxNote> = new Set([
+  "contents",
+  "list-box",
+  "image-map",
+  "whole-page",
+  "canvas",
+]);
+
+/**
+ * Whether the page hid the element when it loaded, by the one rule for
+ * "hidden" the Documents tab uses too (``hiddenWhenLoaded``,
+ * ``audit/rules/hidden_at_load.js``), so the inspector and the table
+ * always agree (the developer's decision, 2026-12-01).
+ */
+function hiddenOnPage(element: ElementDescription): boolean {
+  return element.atLoad.hidden && !(element.where && NOT_ABOUT_HIDING.has(element.where));
+}
+
+/**
+ * "Where the box is", in words: the rule's verdict when the page hid the
+ * element as it loaded, else the box note as before.
+ *
+ * Until 2026-12-01 the inspector judged "hidden" by its own narrower rule
+ * (no box and ``display: none``), after showing the element whatever the
+ * page's styles said. A link in a closed mega menu (``visibility: hidden``
+ * inside a menu 1 pixel tall) was then described only as cut off by
+ * ``overflow: hidden``, which did not say the page hid it, and the Documents
+ * tab, judging by the same narrow rule, did not count it. Now:
+ * - no box: "No box. The page hides it when it loads (visibility: hidden,
+ *   overflow: hidden). Screen readers skip it too."
+ * - a box, because Axcess shows it in the saved copy: "Around it. The page
+ *   hides it when it loads (...), and Axcess shows it in this saved copy."
+ * The technical causes stay in brackets for developers
+ * (docs/plain-language.md, rule 6). The screen reader sentence says what a
+ * hidden element means for screen reader users, which the box cannot show:
+ * ``display: none``, ``visibility: hidden`` and a closed section hide it
+ * from them too; clipping, an off-screen place, ``opacity: 0`` or a tiny
+ * size do not (SC 1.3.3 Sensory Characteristics, Level A, for saying it in
+ * words).
+ */
+function boxNoteText(element: ElementDescription): string | null {
+  const { where, atLoad } = element;
+  if (!hiddenOnPage(element)) return where ? BOX_NOTES[where] : null;
+  const reader = atLoad.screenReader ? "Screen readers can still read it." : "Screen readers skip it too.";
+  if (where && KEEPS_ITS_NOTE.has(where)) return `${BOX_NOTES[where]} ${reader}`;
+  const terms = atLoad.causes.map((cause) => HIDDEN_CAUSE_TERMS[cause]).join(", ");
+  return drawsNoBox(where)
+    ? `No box. The page hides it when it loads (${terms}). ${reader}`
+    : `Around it. The page hides it when it loads (${terms}), and Axcess shows it in this saved copy. ${reader}`;
+}
 
 /**
  * Why some occurrences are not outlined: where they are, and that the saved

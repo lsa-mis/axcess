@@ -498,6 +498,67 @@ def test_a_file_is_looked_up_only_on_its_own_reports_pages(
     assert client.get(f"/api/scans/999999/documents/{form}/pages/{home}").status_code == 404
 
 
+def test_hidden_links_answer_only_this_reports_pages(
+    client: TestClient, seeded_db: tuple[Path, Path, int], documents: int
+) -> None:
+    """The hidden-link check: scoped like the inspector lookup, and bounded."""
+    home = _save_copy(seeded_db[0], documents, HOME, _HOME_COPY)
+    with sqlite3.connect(seeded_db[0]) as conn:
+        conn.row_factory = sqlite3.Row
+        other = int(
+            conn.execute(
+                "INSERT INTO scans (seed_url, status, config_json) "
+                "VALUES ('http://example.com/', 'completed', '{\"linked_files_enabled\": true}')"
+            ).lastrowid
+            or 0
+        )
+        their_page = repo.upsert_page(
+            conn,
+            scan_id=other,
+            url_normalized=HOME,
+            status_code=200,
+            title="Home",
+            render_mode="js",
+            html_hash=None,
+        )
+        their_file = _file(
+            conn,
+            other,
+            "http://example.com/files/permit-form.pdf",
+            "pdf",
+            store.CheckResult("not_sure"),
+            [(their_page, "link", "Apply", None)],
+        )
+    form = _file_id(client, documents, "permit-form.pdf")
+    url = f"/api/scans/{documents}/documents/{form}/hidden-links"
+
+    # This report's page is answered; another report's page is left out.
+    # The fixture saved no CSS for the copy, so it is not checked: the
+    # live site's stylesheets would have to load, and the check never does.
+    body = client.get(f"{url}?page={home}&page={their_page}").json()
+    assert body == {
+        "scan_id": documents,
+        "file_id": form,
+        "pages": [
+            {"page_id": home, "links": 0, "hidden": None, "screen_reader": None, "causes": []}
+        ],
+    }
+    # Another report's file through this report, and an unknown report.
+    assert (
+        client.get(
+            f"/api/scans/{documents}/documents/{their_file}/hidden-links?page={home}"
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(f"/api/scans/999999/documents/{form}/hidden-links?page={home}").status_code
+        == 404
+    )
+    # At most one table page of rows per request.
+    too_many = "&".join(f"page={n}" for n in range(1, 52))
+    assert client.get(f"{url}?{too_many}").status_code == 422
+
+
 # -- the screen -------------------------------------------------------------
 
 
@@ -904,6 +965,74 @@ def test_a_document_is_found_only_in_its_own_report(
 
 
 @on_module_loop
+async def test_hidden_links_are_said_in_sentence_case_in_how_it_appears(
+    documents: int, live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The "How it appears" label, in its words and in sentence case.
+
+    The server's answer is replaced here (the fixture has no saved CSS to
+    draw with): the first page hides 3 of its 6 links on screen only, so
+    screen readers can still read 2 of them; every other page hides its only
+    link from everyone. The label is never shown in capitals: the plain-language
+    rules ask for sentence case (docs/plain-language.md, rule 11), and the
+    severity chip it reuses is capitals by default.
+    """
+    import json
+
+    from playwright.async_api import expect
+
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 800})
+    response = await page.request.get(f"{base}/api/scans/{scan_id}/documents?limit=200")
+    form = next(
+        f["file_id"] for f in (await response.json())["files"] if f["name"] == "permit-form.pdf"
+    )
+
+    async def answer(route: Any) -> None:
+        ids = [int(v) for v in re.findall(r"page=(\d+)", route.request.url)]
+        pages = [
+            {"page_id": pid, "links": 6, "hidden": 3, "screen_reader": 2, "causes": ["clipped"]}
+            if n == 0
+            else {
+                "page_id": pid,
+                "links": 1,
+                "hidden": 1,
+                "screen_reader": 0,
+                "causes": ["display-none", "visibility-hidden"],
+            }
+            for n, pid in enumerate(ids)
+        ]
+        await route.fulfill(
+            content_type="application/json",
+            body=json.dumps({"scan_id": scan_id, "file_id": form, "pages": pages}),
+        )
+
+    await page.route("**/hidden-links?*", answer)
+    await page.goto(f"{base}/app/scans/{scan_id}/documents/{form}", wait_until="networkidle")
+    table = page.get_by_role("table", name="Pages permit-form.pdf appears on")
+    partial = table.get_by_text(
+        "3 of 6 links are hidden when the page loads (overflow: hidden). "
+        "Screen readers can still read 2 of them.",
+        exact=True,
+    )
+    await expect(partial).to_be_visible()
+    labels = [partial]
+    rows = await table.locator("tbody tr").count()
+    if rows > 1:
+        whole = table.get_by_text(
+            "The link is hidden when the page loads (display: none, visibility: hidden). "
+            "Screen readers skip it too.",
+            exact=True,
+        ).first
+        await expect(whole).to_be_visible()
+        labels.append(whole)
+    for label in labels:
+        assert await label.evaluate("el => getComputedStyle(el).textTransform") == "none"
+        # What a sighted reader sees is the same text, not capitals.
+        assert (await label.inner_text()).startswith(("3 of 6 links", "The link"))
+
+
+@on_module_loop
 @pytest.mark.parametrize("width", [1280, 320])
 @pytest.mark.parametrize("theme", ["light", "dark"])
 async def test_a_documents_page_passes_axe_and_the_aaa_checks(
@@ -1136,6 +1265,88 @@ async def test_the_inspector_marks_the_links_to_the_document(
 
         violations = await _run_axe(page, _AXE_TAGS_AA)
         assert not violations, _render_violations(violations)
+    finally:
+        await page.context.close()
+
+
+@on_module_loop
+async def test_from_a_document_only_the_page_states_that_show_its_links_are_offered(
+    documents: int,
+    seeded_db: tuple[Path, Path, int],
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """Opened from a document, the Page state list holds page load and the
+    states in which a click shows a link the page hid at load; a state that
+    changes nothing is not offered. The sentence under the list points to
+    them, and says how many links no saved state shows (the developer's
+    wording, 2026-12-01). The server's answer is replaced here: the fixture
+    has no saved CSS to draw with (tests/integration/test_hidden_links_browser.py
+    draws it for real)."""
+    import gzip
+    import json
+
+    from playwright.async_api import expect
+
+    home = _save_copy(seeded_db[0], documents, HOME, _MARKED_COPY)
+    with sqlite3.connect(seeded_db[0]) as conn:
+        for key, label in (("menu-state", "Menu"), ("chat-state", "Start a chat")):
+            conn.execute(
+                "INSERT INTO page_dom_states (page_id, scan_id, state_key, revealed_by, "
+                "path_labels, encoding, dom) VALUES (?, ?, ?, ?, ?, 'gzip', ?)",
+                (home, documents, key, label, json.dumps([label]), gzip.compress(_MARKED_COPY)),
+            )
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    response = await page.request.get(f"{base}/api/scans/{scan_id}/documents?limit=200")
+    form = next(
+        f["file_id"] for f in (await response.json())["files"] if f["name"] == "permit-form.pdf"
+    )
+
+    async def answer(route: Any) -> None:
+        await route.fulfill(
+            content_type="application/json",
+            body=json.dumps(
+                {
+                    "file_id": form,
+                    "page_id": home,
+                    "checked": True,
+                    "states": [
+                        {
+                            "state_key": "menu-state",
+                            "places": [{"selector": "a", "index": 0, "total": 3}],
+                        }
+                    ],
+                    "never_shown": 1,
+                    "unchecked_states": 0,
+                }
+            ),
+        )
+
+    await page.route("**/documents/*/pages/*/states", answer)
+    try:
+        await page.goto(
+            f"{base}/app/scans/{scan_id}/pages/{home}/inspect?file={form}",
+            wait_until="networkidle",
+        )
+        await expect(page.locator("#inspect-state-elsewhere")).to_have_text(
+            "1 link to this document shows after clicking “Menu”. "
+            "Choose it in the Page state list. "
+            "1 link does not show in any saved page state."
+        )
+        picker = page.get_by_role("combobox", name="Page state")
+        await picker.click()
+        options = page.get_by_role("option")
+        # "Start a chat" changes nothing for the links, so it is not offered.
+        await expect(options).to_have_text(["At page load", "After clicking “Menu”"])
+        await options.nth(1).click()
+        group = page.get_by_role("group", name="Links to this document", exact=True)
+        await expect(group.get_by_role("status")).to_have_text(
+            re.compile(r"^1 link to this document")
+        )
+        frame = page.frame_locator("iframe[title^='Saved copy']")
+        await expect(frame.locator("#first")).to_have_css("outline-color", "rgb(0, 39, 76)")
+        await expect(frame.locator("#second")).not_to_have_css("outline-style", "dashed")
     finally:
         await page.context.close()
 

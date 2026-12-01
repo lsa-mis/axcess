@@ -410,14 +410,6 @@ class DocumentOnPage(BaseModel):
     places: list[ElementPlaceModel]
 
 
-_PLACE_TAGS: tuple[tuple[str, str], ...] = (
-    ("a", "href"),
-    ("iframe", "src"),
-    ("object", "data"),
-    ("embed", "src"),
-)
-
-
 def document_on_page(
     conn: sqlite3.Connection, scan_id: int, file_id: int, page_id: int
 ) -> DocumentOnPage | None:
@@ -437,8 +429,8 @@ def document_on_page(
     from selectolax.parser import HTMLParser
 
     from audit.evaluation import saved_copy
-    from audit.extractor.places import Places, hidden_from_inspector
-    from audit.linked_files.discovery import resolve
+    from audit.extractor.places import Places
+    from audit.linked_files.discovery import nodes_reaching
 
     file_row = conn.execute(
         "SELECT url FROM linked_files WHERE id = ? AND scan_id = ?", (file_id, scan_id)
@@ -489,29 +481,72 @@ def document_on_page(
         tree = None
     if tree is not None:
         counter = Places(tree)
-        for tag, attribute in _PLACE_TAGS:
-            for node in tree.css(tag):
-                raw = node.attributes.get(attribute)
-                if not raw or hidden_from_inspector(node):
-                    continue
-                if tag == "a" and raw.strip().startswith("#"):
-                    continue
-                if resolve(base_url, raw) != file_url:
-                    continue
-                place = counter.of(node, tag)
-                if place is not None:
-                    places.append(
-                        ElementPlaceModel(
-                            selector=place.selector, index=place.index, total=place.total
-                        )
-                    )
-                if len(places) >= MAX_PLACES:
-                    break
+        for node, tag in nodes_reaching(tree, base_url, file_url):
+            place = counter.of(node, tag)
+            if place is not None:
+                places.append(
+                    ElementPlaceModel(selector=place.selector, index=place.index, total=place.total)
+                )
             if len(places) >= MAX_PLACES:
                 break
     return DocumentOnPage(
         file_id=file_id, page_id=page_id, name=name, refs=refs, saved_copy=True, places=places
     )
+
+
+class StateLinksModel(BaseModel):
+    """A saved page state, and the links to the file a click shows in it."""
+
+    state_key: str
+    #: Each link the page hid when it loaded and this state shows, as the
+    #: inspector finds it in this state's saved copy.
+    places: list[ElementPlaceModel]
+
+
+class DocumentLinkStates(BaseModel):
+    """Which page states of one page show links to a file the page hid at page load.
+
+    The inspector, opened from the document, offers only these states and
+    marks only these links (:func:`audit.linked_files.hidden_links.finish_states`).
+    """
+
+    file_id: int
+    page_id: int
+    #: False when page load could not be checked; the inspector then offers
+    #: every state, as it did before.
+    checked: bool
+    states: list[StateLinksModel]
+    #: Links hidden at page load that no saved page state shows.
+    never_shown: int
+    #: Saved page states that could not be checked.
+    unchecked_states: int
+
+
+class PageHiddenLinksModel(BaseModel):
+    """How many of one page's links to the file its saved copy hides."""
+
+    page_id: int
+    #: Links to the file in the page's saved copy (the inspector's count).
+    links: int
+    #: How many are hidden when the page loads; null when the page was not checked.
+    hidden: int | None
+    #: How many of the hidden ones a screen reader can still read.
+    screen_reader: int | None = None
+    #: Why they are hidden: keys of ``audit/rules/hidden_at_load.js``
+    #: ("display-none", "visibility-hidden", "clipped", ...), each once.
+    causes: list[str] = []
+
+
+class DocumentHiddenLinksResponse(BaseModel):
+    """For the pages asked about, which links to one file are hidden.
+
+    Only pages of this report that reach the file are answered
+    (:func:`audit.linked_files.hidden_links.hidden_links`).
+    """
+
+    scan_id: int
+    file_id: int
+    pages: list[PageHiddenLinksModel]
 
 
 #: Pages listed on one document's page. A file linked from more pages than

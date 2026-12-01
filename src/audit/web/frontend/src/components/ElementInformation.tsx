@@ -27,11 +27,37 @@ import { Button } from "./ui";
  * lines, and this table has its own state (the locator's Show all and
  * Copy). No shared component fits: ElementCode shows code, not facts.
  */
+/**
+ * The orange look of "Where the box is" when the page hid the element as it
+ * loaded ("No box. The page hides it when it loads (display: none). Screen
+ * readers skip it too."), wherever the inspector says it: in this table and
+ * in the note under the page copy, so the same words look the same in both
+ * (SC 3.2.4 Consistent Identification, Level AA). With it, the inspector
+ * opens Element information by itself. "Hidden" is the one rule the
+ * Documents tab uses too (``audit/rules/hidden_at_load.js``), and the
+ * Documents tab's label has the same orange.
+ *
+ * Why: a reader who stepped to a hidden link (a document linked from a
+ * closed site-wide menu) saw no box and could not tell why; the reason sat
+ * in a closed caret and under a 75vh-tall copy (the developer's report and
+ * call, 2026-12-01).
+ *
+ * Tradeoff, recorded at the developer's decision after it was raised:
+ * orange is this app's "major" severity colour (``sev-major``), so the note
+ * can read as an accessibility problem, while a hidden element is not one
+ * by itself. The option offered instead was a grey chip. The words still
+ * carry the meaning, so colour is not the only cue (SC 1.4.1 Use of Color,
+ * Level A); the severity colour pair keeps the text contrast the chips
+ * already have.
+ */
+export const HIDDEN_NOTE_CLASS = "rounded-xs bg-sev-major-bg px-1 font-semibold text-sev-major";
+
 export default function ElementInformation({
   element,
   target,
   sharedCount,
   boxNote,
+  boxNoteHidden = false,
 }: {
   element: ElementDescription;
   /** The occurrence's target the box is on, for its locator or place. */
@@ -40,6 +66,8 @@ export default function ElementInformation({
   sharedCount: number;
   /** Where the box is, in words, when it is not simply around the element. */
   boxNote: string | null;
+  /** The element is hidden (display: none): ``boxNote`` gets HIDDEN_NOTE_CLASS. */
+  boxNoteHidden?: boolean;
 }) {
   // An image or an AI review finding is found by its place among elements of
   // its kind; its selector (``a[ord=6]``) is not one a browser can use.
@@ -78,7 +106,11 @@ export default function ElementInformation({
           </span>
         )}
       </ElementFact>
-      {boxNote && <ElementFact term="Where the box is">{boxNote}</ElementFact>}
+      {boxNote && (
+        <ElementFact term="Where the box is">
+          <span className={cn(boxNoteHidden && HIDDEN_NOTE_CLASS)}>{boxNote}</span>
+        </ElementFact>
+      )}
       {sharedCount > 1 && <ElementFact term="Issue occurrences">{sharedCount} on this element</ElementFact>}
       {place ? (
         <>

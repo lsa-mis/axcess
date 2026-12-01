@@ -1446,6 +1446,82 @@
         }
       }
     },
+    "/api/scans/{scan_id}/documents/{file_id}/pages/{page_id}/states": {
+      "get": {
+        "summary": "Api Document Link States",
+        "description": "Which saved page states show links to the file that the page hid at page load.\n\nFor the inspector opened from a document: it offers only these\nstates. Drawn offline from the saved copies; see\n:mod:`audit.linked_files.hidden_links`.",
+        "operationId": "api_document_link_states_api_scans__scan_id__documents__file_id__pages__page_id__states_get",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "File Id"}
+          },
+          {
+            "name": "page_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Page Id"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DocumentLinkStates"}}}
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
+    "/api/scans/{scan_id}/documents/{file_id}/hidden-links": {
+      "get": {
+        "summary": "Api Document Hidden Links",
+        "description": "Which links to one file the asked pages' saved copies hide when they load.\n\nFor the \"How it appears\" column of the document's page table. Drawn\nin a local browser with no network, from the saved copy and its\nsaved CSS, and kept in memory; see :mod:`audit.linked_files.hidden_links`.",
+        "operationId": "api_document_hidden_links_api_scans__scan_id__documents__file_id__hidden_links_get",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "File Id"}
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": true,
+            "schema": {"type": "array", "items": {"type": "integer"}, "maxItems": 50, "title": "Page"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/DocumentHiddenLinksResponse"}}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
     "/api/scans/{scan_id}/pages/{page_id}": {
       "get": {
         "summary": "Api Page Evidence",
@@ -3010,6 +3086,39 @@
         "required": ["explanation"],
         "title": "DeveloperView"
       },
+      "DocumentHiddenLinksResponse": {
+        "properties": {
+          "scan_id": {"type": "integer", "title": "Scan Id"},
+          "file_id": {"type": "integer", "title": "File Id"},
+          "pages": {
+            "items": {"$ref": "#/components/schemas/PageHiddenLinksModel"},
+            "type": "array",
+            "title": "Pages"
+          }
+        },
+        "type": "object",
+        "required": ["scan_id", "file_id", "pages"],
+        "title": "DocumentHiddenLinksResponse",
+        "description": "For the pages asked about, which links to one file are hidden.\n\nOnly pages of this report that reach the file are answered\n(:func:`audit.linked_files.hidden_links.hidden_links`)."
+      },
+      "DocumentLinkStates": {
+        "properties": {
+          "file_id": {"type": "integer", "title": "File Id"},
+          "page_id": {"type": "integer", "title": "Page Id"},
+          "checked": {"type": "boolean", "title": "Checked"},
+          "states": {
+            "items": {"$ref": "#/components/schemas/StateLinksModel"},
+            "type": "array",
+            "title": "States"
+          },
+          "never_shown": {"type": "integer", "title": "Never Shown"},
+          "unchecked_states": {"type": "integer", "title": "Unchecked States"}
+        },
+        "type": "object",
+        "required": ["file_id", "page_id", "checked", "states", "never_shown", "unchecked_states"],
+        "title": "DocumentLinkStates",
+        "description": "Which page states of one page show links to a file the page hid at page load.\n\nThe inspector, opened from the document, offers only these states and\nmarks only these links (:func:`audit.linked_files.hidden_links.finish_states`)."
+      },
       "DocumentOnPage": {
         "properties": {
           "file_id": {"type": "integer", "title": "File Id"},
@@ -3713,6 +3822,19 @@
         "title": "OccurrenceReviewResponse",
         "description": "The review as stored: notes are trimmed and redacted."
       },
+      "PageHiddenLinksModel": {
+        "properties": {
+          "page_id": {"type": "integer", "title": "Page Id"},
+          "links": {"type": "integer", "title": "Links"},
+          "hidden": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Hidden"},
+          "screen_reader": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Screen Reader"},
+          "causes": {"items": {"type": "string"}, "type": "array", "title": "Causes", "default": []}
+        },
+        "type": "object",
+        "required": ["page_id", "links", "hidden"],
+        "title": "PageHiddenLinksModel",
+        "description": "How many of one page's links to the file its saved copy hides."
+      },
       "PasteText": {
         "properties": {
           "label": {"type": "string", "maxLength": 60, "minLength": 1, "title": "Label"},
@@ -4235,6 +4357,20 @@
         "type": "object",
         "required": ["occurrences", "issue_occurrences", "pages", "statuses", "outcomes", "issues", "evidence"],
         "title": "Snapshot"
+      },
+      "StateLinksModel": {
+        "properties": {
+          "state_key": {"type": "string", "title": "State Key"},
+          "places": {
+            "items": {"$ref": "#/components/schemas/ElementPlaceModel"},
+            "type": "array",
+            "title": "Places"
+          }
+        },
+        "type": "object",
+        "required": ["state_key", "places"],
+        "title": "StateLinksModel",
+        "description": "A saved page state, and the links to the file a click shows in it."
       },
       "StudyFigures": {
         "properties": {

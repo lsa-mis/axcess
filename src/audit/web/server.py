@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
@@ -110,6 +110,7 @@ from audit.labels import (
     CLICK_THROUGH_STATES,
     click_through_states,
 )
+from audit.linked_files import hidden_links as hidden_links_module
 from audit.linked_files.google_session import GoogleBrowserSession
 from audit.logging import configure_logging, get_logger
 from audit.protected.crypto import DeterministicLocalKms, ProtectedVault
@@ -171,9 +172,14 @@ from audit.web.export_readiness import (
 )
 from audit.web.issue_share import IssueShareError, IssueShareResponse, issue_share
 from audit.web.linked_files_queries import (
+    DocumentHiddenLinksResponse,
+    DocumentLinkStates,
     DocumentOnPage,
+    ElementPlaceModel,
+    PageHiddenLinksModel,
     ScanDocumentResponse,
     ScanDocumentsResponse,
+    StateLinksModel,
 )
 from audit.web.local_sign_in import (
     SIGN_IN_KEEP_MINUTES,
@@ -1544,11 +1550,17 @@ def create_app(
         return JSONResponse(counts.model_dump())
 
     @app.get("/api/scans/{scan_id:int}")
-    def api_scan_detail(scan_id: int) -> JSONResponse:
+    def api_scan_detail(scan_id: int, background: BackgroundTasks) -> JSONResponse:
         from audit.web.continuing import can_continue
 
         with get_conn() as conn:
             scan = _load_scan_or_404(conn, scan_id)
+            if scan["status"] != "running":
+                # Every screen of a report reads this first, so the report's
+                # Documents answers start drawing as soon as it opens (see
+                # audit.linked_files.hidden_links). After the reply; a
+                # report that is still saving pages waits until it ends.
+                background.add_task(hidden_links_module.start_warm, get_conn, blob_store, scan_id)
             if scan["status"] != "completed":
                 # ``scans.page_count`` is written when a crawl finishes, so
                 # for a scan that is running, stopped or failed it can lag
@@ -3301,6 +3313,83 @@ def create_app(
                 status_code=404, detail="This page of the report does not link to that file"
             )
         return found
+
+    @app.get(
+        "/api/scans/{scan_id:int}/documents/{file_id:int}/pages/{page_id:int}/states",
+        response_model=DocumentLinkStates,
+    )
+    async def api_document_link_states(
+        scan_id: int, file_id: int, page_id: int
+    ) -> DocumentLinkStates:
+        """Which saved page states show links to the file that the page hid at page load.
+
+        For the inspector opened from a document: it offers only these
+        states. Drawn offline from the saved copies; see
+        :mod:`audit.linked_files.hidden_links`.
+        """
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            gathered = hidden_links_module.gather_states(
+                conn, blob_store, scan_id, file_id, page_id
+            )
+        if gathered is None:
+            raise HTTPException(
+                status_code=404, detail="This page of the report does not link to that file"
+            )
+        answer = await hidden_links_module.finish_states(gathered)
+        return DocumentLinkStates(
+            file_id=file_id,
+            page_id=page_id,
+            checked=answer.checked,
+            states=[
+                StateLinksModel(
+                    state_key=state.state_key,
+                    places=[
+                        ElementPlaceModel(selector=tag, index=index, total=total)
+                        for tag, index, total in state.places
+                    ],
+                )
+                for state in answer.states
+            ],
+            never_shown=answer.never_shown,
+            unchecked_states=answer.unchecked_states,
+        )
+
+    @app.get(
+        "/api/scans/{scan_id:int}/documents/{file_id:int}/hidden-links",
+        response_model=DocumentHiddenLinksResponse,
+    )
+    async def api_document_hidden_links(
+        scan_id: int,
+        file_id: int,
+        page: Annotated[list[int], Query(max_length=hidden_links_module.MAX_PAGES_PER_REQUEST)],
+    ) -> DocumentHiddenLinksResponse:
+        """Which links to one file the asked pages' saved copies hide when they load.
+
+        For the "How it appears" column of the document's page table. Drawn
+        in a local browser with no network, from the saved copy and its
+        saved CSS, and kept in memory; see :mod:`audit.linked_files.hidden_links`.
+        """
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            gathered = hidden_links_module.gather(conn, blob_store, scan_id, file_id, page)
+        if gathered is None:
+            raise HTTPException(status_code=404, detail="This report has no such document")
+        answers = await hidden_links_module.finish(gathered)
+        return DocumentHiddenLinksResponse(
+            scan_id=scan_id,
+            file_id=file_id,
+            pages=[
+                PageHiddenLinksModel(
+                    page_id=a.page_id,
+                    links=a.links,
+                    hidden=a.hidden,
+                    screen_reader=a.screen_reader,
+                    causes=list(a.causes),
+                )
+                for a in answers
+            ],
+        )
 
     @app.get("/api/scans/{scan_id:int}/pages/{page_id:int}")
     def api_page_evidence(scan_id: int, page_id: int) -> JSONResponse:

@@ -173,6 +173,23 @@ check a result later.
 One piece of a web page, such as a heading, image, link, button, or form
 field.
 
+### Hidden when the page loads
+
+An [element](#element) a person cannot see on the page as it first loads,
+for example a link inside a closed menu. The page inspector says it under
+"Where the box is", and a document's page says it under "How it appears",
+such as "All 6 links are hidden when the page loads". Both use one rule, so
+they agree. The technical cause follows in brackets for developers:
+
+| Cause | Screen readers |
+| --- | --- |
+| `display: none`, `visibility: hidden`, a closed section (`<details>`) | Skip it too. |
+| Cut off by `overflow: hidden`, placed off the screen, `opacity: 0`, 1 pixel or smaller | Can still read it, and a keyboard can still reach a link. |
+
+Hidden is not a problem by itself: menus and accordions hide links until
+someone opens them. The page is judged as it was when it loaded, so a hidden
+link can still show after a click.
+
 ### Element locator
 
 The text that finds one [element](#element) in the page code. The rule check

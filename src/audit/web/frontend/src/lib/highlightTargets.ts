@@ -35,6 +35,7 @@
  */
 
 import type { ElementPlace, ImageLocator } from "../api/types";
+import { hiddenAtLoad, withoutMotion, type HiddenAtLoad } from "../../../../rules/hidden_at_load.js";
 
 export type Target = {
   selector: string | null;
@@ -270,6 +271,7 @@ export function buildHighlightedHtml(html: string | null, targets: Target[]): Hi
 
 /** Outline a flagged element and keep it visible whatever the page's own styles say. */
 export function markElement(el: HTMLElement | SVGElement): void {
+  rememberStyle(el);
   el.classList.add(HIGHLIGHT_CLASS);
   // The whole page is not outlined: a ring round the edge of the saved copy
   // marks nothing in it (see ``spotlight``).
@@ -285,10 +287,64 @@ export function markElement(el: HTMLElement | SVGElement): void {
   // composites), so the chain is cleared too.
   let parent = el.parentElement;
   while (parent && parent !== el.ownerDocument.documentElement) {
+    rememberStyle(parent);
     forceVisible(parent);
     openSection(parent, el);
     parent = parent.parentElement;
   }
+}
+
+/**
+ * Set on an element the inspector changes the styles of (``markElement``):
+ * its own ``style`` attribute as the page had it, so ``hiddenWhenLoaded``
+ * can look at the page as it loaded.
+ */
+const PAGE_STYLE = "data-axcess-page-style";
+
+function rememberStyle(el: Element): void {
+  if (!el.hasAttribute(PAGE_STYLE)) el.setAttribute(PAGE_STYLE, el.getAttribute("style") ?? "");
+}
+
+/**
+ * Whether ``el`` is hidden on the page as it loaded, and whether a screen
+ * reader can still read it: the one rule for "hidden"
+ * (``audit/rules/hidden_at_load.js``), which the server also runs for the
+ * Documents tab, so the inspector and the table always agree.
+ *
+ * The saved copy is not the page as it loaded: the inspector shows flagged
+ * elements whatever the page's styles say (``forceVisible``), opens closed
+ * sections (``openSection``) and shows skip links with their focus look
+ * (``showAsFocused``). So for the moment it measures, every element the
+ * inspector changed gets the page's own ``style`` attribute back and every
+ * section it opened is closed again, with transitions and animations off
+ * for those elements (``withoutMotion``), as the server measures; then all
+ * of it is put back as it was. It all happens before the browser paints,
+ * so nothing flickers.
+ */
+export function hiddenWhenLoaded(el: Element): HiddenAtLoad {
+  const doc = el.ownerDocument;
+  const changed = Array.from(doc.querySelectorAll(`[${PAGE_STYLE}]`)).map((node) => ({
+    node,
+    now: node.getAttribute("style"),
+  }));
+  const opened = Array.from(doc.querySelectorAll(`details[${OPENED}]`));
+  // Transitions off first, only on the elements put back: otherwise putting
+  // back a menu's own ``visibility: hidden`` starts its transition, and it
+  // still reads ``visible`` (the Ross IT mega menu, 2026-12-01). Not on the
+  // whole page, so its other animations do not restart at every step.
+  return withoutMotion(doc, `[${PAGE_STYLE}]`, () => {
+    try {
+      for (const { node } of changed) node.setAttribute("style", node.getAttribute(PAGE_STYLE) ?? "");
+      for (const section of opened) section.removeAttribute("open");
+      return hiddenAtLoad(el);
+    } finally {
+      for (const { node, now } of changed) {
+        if (now === null) node.removeAttribute("style");
+        else node.setAttribute("style", now);
+      }
+      for (const section of opened) section.setAttribute("open", "");
+    }
+  });
 }
 
 /** Set on a ``<details>`` section the inspector opened (see ``openSection``). */
@@ -1194,6 +1250,8 @@ export type ElementDescription = {
   height: number;
   /** Why the box is somewhere other than around it, or null. */
   where: BoxNote | null;
+  /** Whether the page hid it when it loaded (``hiddenWhenLoaded``). */
+  atLoad: HiddenAtLoad;
 };
 
 export function describeElement(el: Element): ElementDescription {
@@ -1230,6 +1288,7 @@ export function describeElement(el: Element): ElementDescription {
     width: Math.round(rect.width),
     height: Math.round(rect.height),
     where: boxPlace(el).note,
+    atLoad: hiddenWhenLoaded(el),
   };
 }
 
