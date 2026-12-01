@@ -140,8 +140,8 @@ def test_keeps_the_templates_sheets_and_reference_tables(tmp_db: sqlite3.Connect
     wb = _render(tmp_db, scan_id)
     template = _template()
 
-    # The template's sheets, in order, then the Info column's link table.
-    assert wb.sheetnames == [*template.sheetnames, "Info links"]
+    # The template's sheets, in order, then the auto-fill's two tables.
+    assert wb.sheetnames == [*template.sheetnames, "Info links", "Criterion lists"]
     for name in ("Reference", "Reference Impact"):
         got = [[c.value for c in row] for row in wb[name].iter_rows()]
         want = [[c.value for c in row] for row in template[name].iter_rows()]
@@ -221,7 +221,9 @@ def test_every_row_fills_in_from_its_criterion(tmp_db: sqlite3.Connection) -> No
     """The auto-fill the team's Google Sheets script does, as formulas and a dropdown.
 
     Every row to the last one written gets the Info, Impact and Most affects
-    formulas, and one Criterion dropdown that lists the row's Category.
+    formulas, and a Criterion dropdown that reads its own row of Criterion
+    lists, which lists the row's Category. A fixed range, because Google
+    Sheets shows a dropdown whose list is a formula as empty.
     """
     scan_id = _rich(tmp_db)
     wb = _render(tmp_db, scan_id)
@@ -236,22 +238,31 @@ def test_every_row_fills_in_from_its_criterion(tmp_db: sqlite3.Connection) -> No
         # Info looks like a link on every row, as the template's row 2 does.
         assert ws[f"F{r}"].font == ws["F2"].font
 
-    criterion_lists = [
-        v
+    criterion_lists = {
+        str(v.sqref): v
         for v in ws.data_validations.dataValidation
         if any(cells.min_col == 5 for cells in v.sqref.ranges)
+    }
+    # One per row; the template's frozen E2 list is replaced.
+    assert sorted(criterion_lists) == sorted(f"E{r}" for r in range(2, 50))
+    for r in (2, 49):
+        dropdown = criterion_lists[f"E{r}"]
+        assert dropdown.type == "list"
+        assert dropdown.formula1 == f"'Criterion lists'!$B${r}:$M${r}"
+        # A criterion Reference does not list (a WCAG 2.2 one) can still be typed.
+        assert not dropdown.showErrorMessage
+
+    lists = wb["Criterion lists"]
+    assert [lists.cell(row=7, column=c).value for c in (1, 2, 13)] == [
+        7,
+        _criterion_list_formula(7, 1),
+        _criterion_list_formula(7, 12),
     ]
-    assert len(criterion_lists) == 1  # the template's frozen E2 list is replaced
-    (criterion_list,) = criterion_lists
-    assert str(criterion_list.sqref) == "E2:E49"
-    assert criterion_list.type == "list"
-    assert criterion_list.formula1 == _criterion_list_formula()
-    assert criterion_list.formula1 == (
-        "OFFSET(Reference!$A$5,0,MATCH($D2,Reference!$B$4:$K$4,0),"
-        "COUNTA(OFFSET(Reference!$A$5,0,MATCH($D2,Reference!$B$4:$K$4,0),12,1)),1)"
+    assert lists["B49"].value == _criterion_list_formula(49, 1)
+    assert _criterion_list_formula(7, 3) == (
+        "=IFERROR(INDEX(Reference!$B$5:$K$16,3,"
+        'MATCH(\'Findings Issues\'!$D7,Reference!$B$4:$K$4,0))&"","")'
     )
-    # A criterion Reference does not list (a WCAG 2.2 one) can still be typed.
-    assert not criterion_list.showErrorMessage
     assert _info_formula(7, 58) == (
         '=IFERROR(HYPERLINK(VLOOKUP(LEFT($E7,FIND(" ",$E7&" ")-1),'
         '\'Info links\'!$A$4:$B$58,2,FALSE),LEFT($E7,FIND(" ",$E7&" ")-1)&" Info"),"")'
@@ -261,7 +272,8 @@ def test_every_row_fills_in_from_its_criterion(tmp_db: sqlite3.Connection) -> No
     )
 
     # The categories the dropdown reads are the Category dropdown's own list,
-    # and each one's criteria start at row 5 with no gap, as OFFSET needs.
+    # and each one's criteria fit in rows 5-16, the 12 the lists hold, with no
+    # gap, so a list has no blank choice between criteria.
     reference = wb["Reference"]
     for col in range(2, 12):
         filled = [reference.cell(row=r, column=col).value for r in range(5, 17)]
@@ -465,7 +477,7 @@ def test_template_structure_is_kept(tmp_db: sqlite3.Connection) -> None:
         assert [
             (str(v.sqref), v.type, v.formula1)
             for v in got.data_validations.dataValidation
-            if not (name == "Findings Issues" and str(v.sqref) == "E2:E49")
+            if not (name == "Findings Issues" and str(v.sqref).startswith("E"))
         ] == kept, name
         assert {str(r) for r in got.merged_cells.ranges} == {
             str(r) for r in want.merged_cells.ranges
@@ -524,7 +536,8 @@ def test_summary_says_when_its_counts_miss_rows(tmp_db: sqlite3.Connection) -> N
     assert len(_issue_rows(wb)) == 50
     ws = wb["Findings Issues"]
     assert ws["F51"].data_type == "f"
-    assert any(str(v.sqref) == "E2:E51" for v in ws.data_validations.dataValidation)
+    assert any(str(v.sqref) == "E51" for v in ws.data_validations.dataValidation)
+    assert wb["Criterion lists"]["B51"].value is not None
     assert "reported 50 elements with 1 problem" in narrative
     assert "The counts below include the first 48 rows only." in narrative
     assert "2 more rows are listed" in narrative
@@ -611,4 +624,8 @@ def test_cli_writes_the_its_review(
 
     assert result.exit_code == 0, result.output
     written = data_dir / "exports" / f"scan_{scan_id}.its.xlsx"
-    assert load_workbook(written).sheetnames == [*_template().sheetnames, "Info links"]
+    assert load_workbook(written).sheetnames == [
+        *_template().sheetnames,
+        "Info links",
+        "Criterion lists",
+    ]

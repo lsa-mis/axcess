@@ -517,6 +517,7 @@ out. Axcess fills in:
 | Findings Issues | One row for each reported element. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
 | Reference, Reference Impact | Nothing. They stay as the team wrote them. |
 | Info links | A sheet Axcess adds at the end: each WCAG criterion's number and its page on the W3C website. The Info column gets its links from here. |
+| Criterion lists | A sheet Axcess adds at the end: for each row of Findings Issues, the criteria in that row's Category. The Criterion drop-down list gets its choices from here. |
 
 If nothing has been reported yet, Findings Issues is empty and the summary
 says how to report elements.
@@ -539,8 +540,8 @@ in, as in the team's Google Sheet:
   website.
 
 The team's Google Sheet does this with a script. An Excel file can't keep a
-script, so Axcess uses formulas and a drop-down list instead, which are saved
-in the file. Rows Axcess wrote use them too, so if you change a row's
+script, so Axcess uses formulas and drop-down lists instead, which are saved
+in the file, of a kind both Excel and Google Sheets support. Rows Axcess wrote use them too, so if you change a row's
 Criterion, the row updates. Some limits:
 
 - A criterion that the Reference Impact sheet doesn't list, such as the
@@ -550,11 +551,8 @@ Criterion, the row updates. Some limits:
   cells stay empty.
 - An issue with no WCAG criterion keeps its link to the rule's page in
   Info.
-- The Criterion list that follows Category is a formula. Excel and
-  LibreOffice allow a formula as a drop-down list. Google Sheets may not, so
-  there the list may not follow Category. The Info, Impact and "Most
-  affects" formulas use common functions that Excel, LibreOffice and Google
-  Sheets all have.
+- In Excel, the Criterion list may end with a few empty lines. They are
+  the unused places in that row of Criterion lists.
 - If you type over a formula cell, that cell stops filling itself in.
 - A file preview, such as one in an email, may show these cells empty.
   Open the file in a spreadsheet app to see them.

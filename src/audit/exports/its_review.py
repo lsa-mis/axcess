@@ -29,13 +29,14 @@ frozen on the Text Alternatives list. The export puts the behaviour back
 with spreadsheet features that are part of the file, on every row from 2
 to the last one written:
 
-* Criterion: a dropdown whose list is a formula (``OFFSET`` and ``MATCH``)
-  that picks the row's Category column from Reference (row 4 names the
-  categories, the criteria sit below). It replaces the frozen row-2 one.
-  Typed values are still accepted, as before, for criteria Reference does
-  not list. Excel and LibreOffice accept a formula as a dropdown's list
-  (the list formula was checked in LibreOffice); Google Sheets may not, and
-  has not been tried.
+* Criterion: a dropdown on each row listing the criteria of the row's
+  Category. It reads a fixed range, that row of an added last sheet,
+  **Criterion lists**, whose formulas (``INDEX`` and ``MATCH``) copy the
+  Category's column from Reference (row 4 names the categories, the
+  criteria sit below). It replaces the frozen row-2 one. Typed values are
+  still accepted, as before, for criteria Reference does not list. A
+  dropdown whose list is itself a formula was tried first: Google Sheets
+  showed it empty, because a Sheets dropdown takes only a range.
 * Info: a link to W3C's Understanding page for the criterion, looked up by
   its number in an added last sheet, **Info links** (one row per criterion
   in the coverage matrix).
@@ -85,6 +86,7 @@ What each sheet receives:
   Summary counts match.
 * **Reference**, **Reference Impact**: unchanged.
 * **Info links**: added after them, read by the Info column's formula.
+* **Criterion lists**: added last, read by the Criterion dropdowns.
 
 Severity is a first estimate. The template's scale judges access to core
 and secondary tasks, which a crawl cannot know, so the automated impact
@@ -111,6 +113,7 @@ from urllib.parse import urlsplit
 
 from openpyxl import load_workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.utils import get_column_letter
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.worksheet import Worksheet
@@ -143,6 +146,9 @@ _FIRST_LINK_ROW = 4
 _CATEGORY_ROW = 4
 _FIRST_CRITERION_ROW = 5
 _LAST_CRITERION_ROW = 16
+_CRITERIA_PER_CATEGORY = _LAST_CRITERION_ROW - _FIRST_CRITERION_ROW + 1
+# Added by the export, last: each Findings Issues row's Criterion choices.
+_CRITERION_LISTS = "Criterion lists"
 
 # Findings Issues: the template ships 48 numbered blank rows (2-49), and its
 # Summary formulas and dropdowns cover only those. The export keeps at least
@@ -672,40 +678,72 @@ def _fill_info_links(wb: Workbook, links: dict[str, str]) -> int:
     return row
 
 
-def _criterion_list_formula() -> str:
-    """The Criterion dropdown's list: the criteria under the row's Category in Reference.
+def _criterion_list_formula(r: int, k: int) -> str:
+    """The ``k``-th criterion under Findings Issues row ``r``'s Category, else "".
 
-    ``MATCH`` finds the Category's column in Reference row 4, and ``OFFSET``
-    takes that column from row 5, as many cells down as it has criteria
-    (``COUNTA``). ``$D2`` is relative to the dropdown's first cell, so each
-    row reads its own Category.
+    ``MATCH`` finds the Category's column in Reference row 4 and ``INDEX``
+    takes the ``k``-th cell below it. ``&""`` turns an empty cell into ""
+    (Excel would show 0), and ``IFERROR`` gives "" when the row has no
+    Category or one Reference does not name.
     """
-    first = _FIRST_ISSUE_ROW
-    pick = f"MATCH($D{first},{_REFERENCE}!$B${_CATEGORY_ROW}:$K${_CATEGORY_ROW},0)"
-    height = _LAST_CRITERION_ROW - _FIRST_CRITERION_ROW + 1
-    start = f"{_REFERENCE}!$A${_FIRST_CRITERION_ROW}"
-    return f"OFFSET({start},0,{pick},COUNTA(OFFSET({start},0,{pick},{height},1)),1)"
+    criteria = f"{_REFERENCE}!$B${_FIRST_CRITERION_ROW}:$K${_LAST_CRITERION_ROW}"
+    categories = f"{_REFERENCE}!$B${_CATEGORY_ROW}:$K${_CATEGORY_ROW}"
+    pick = f"MATCH('{_FINDINGS}'!$D{r},{categories},0)"
+    return f'=IFERROR(INDEX({criteria},{k},{pick})&"","")'
 
 
-def _set_criterion_dropdown(ws: Worksheet, last: int) -> None:
-    """Replace the template's frozen row-2 Criterion dropdown with one per Category.
+def _fill_criterion_lists(wb: Workbook, last: int) -> None:
+    """Add the Criterion lists sheet: one row per Findings Issues row, same row number.
 
-    No error message, as in the template: a criterion Reference does not
-    list (a WCAG 2.2 one) can still be typed.
+    Each row holds the criteria of that row's Category, as formulas, and
+    the row's Criterion dropdown reads that fixed range. A dropdown whose
+    list is itself a formula (``OFFSET``) works in Excel but shows an empty
+    list in Google Sheets, which the team uses: Sheets only takes a range
+    as a dropdown's list. A range of formulas works in both.
+    """
+    ref = wb[_REFERENCE]
+    ws = wb.create_sheet(_CRITERION_LISTS)
+    for coordinate, text in (
+        ("A1", "Findings Issues row"),
+        (
+            "B1",
+            "Criteria in that row's Category. The Criterion drop-down list on "
+            "Findings Issues reads them from here. Do not edit.",
+        ),
+    ):
+        ws[coordinate].value = text
+        ws[coordinate].font = copy(ref["A4"].font)
+        ws[coordinate].fill = copy(ref["A4"].fill)
+    for r in range(_FIRST_ISSUE_ROW, last + 1):
+        ws[f"A{r}"].value = r
+        for k in range(1, _CRITERIA_PER_CATEGORY + 1):
+            ws.cell(row=r, column=1 + k).value = _criterion_list_formula(r, k)
+    ws.column_dimensions["A"].width = 18
+
+
+def _set_criterion_dropdowns(ws: Worksheet, last: int) -> None:
+    """Replace the template's frozen row-2 Criterion dropdown with one per row.
+
+    Each row's list is its own row of the Criterion lists sheet, a fixed
+    range, so each row needs its own dropdown. No error message, as in the
+    template: a criterion Reference does not list (a WCAG 2.2 one) can still
+    be typed.
     """
     ws.data_validations.dataValidation = [
         v
         for v in ws.data_validations.dataValidation
         if not all(r.min_col == r.max_col == 5 for r in v.sqref.ranges)
     ]
-    ws.add_data_validation(
-        DataValidation(
-            type="list",
-            formula1=_criterion_list_formula(),
-            allow_blank=True,
-            sqref=f"E{_FIRST_ISSUE_ROW}:E{last}",
+    end = get_column_letter(1 + _CRITERIA_PER_CATEGORY)
+    for r in range(_FIRST_ISSUE_ROW, last + 1):
+        ws.add_data_validation(
+            DataValidation(
+                type="list",
+                formula1=f"'{_CRITERION_LISTS}'!$B${r}:${end}${r}",
+                allow_blank=True,
+                sqref=f"E{r}",
+            )
         )
-    )
 
 
 def _info_formula(r: int, last_link_row: int) -> str:
@@ -722,6 +760,11 @@ def _impact_formula(r: int, column: int, last_impact_row: int) -> str:
     """
     table = f"'{_IMPACT}'!$A$1:$C${last_impact_row}"
     return f'=IF($E{r}="","",IFERROR(VLOOKUP($E{r},{table},{column},FALSE)&"",""))'
+
+
+def _last_issue_row(rows: list[_Row]) -> int:
+    """The last Findings Issues row: the template's own, or further for more rows."""
+    return max(_TEMPLATE_LAST_ISSUE_ROW, _FIRST_ISSUE_ROW + len(rows) - 1)
 
 
 def _fill_findings(
@@ -743,7 +786,7 @@ def _fill_findings(
     Criterion updates it. Where they cannot (a criterion missing from Info
     links or Reference Impact, or none), the export's own text is written.
     """
-    last = max(_TEMPLATE_LAST_ISSUE_ROW, _FIRST_ISSUE_ROW + len(rows) - 1)
+    last = _last_issue_row(rows)
     # Info is a link on every row, so it looks like one on every row; the
     # template styles only F2 as a link.
     link_font = copy(ws[f"F{_FIRST_ISSUE_ROW}"].font)
@@ -758,7 +801,7 @@ def _fill_findings(
         ws[f"I{row_number}"].value = _impact_formula(row_number, 2, last_impact_row)
         ws[f"J{row_number}"].value = False
         ws[f"K{row_number}"].value = _NOT_TESTED_BY_TEAM
-    _set_criterion_dropdown(ws, last)
+    _set_criterion_dropdowns(ws, last)
 
     for r, item in enumerate(rows, start=_FIRST_ISSUE_ROW):
         row = item.issue
@@ -871,6 +914,7 @@ def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection) -> bytes:
         impact_keys=impact_keys,
         last_impact_row=impact.max_row,
     )
+    _fill_criterion_lists(wb, _last_issue_row(rows))
     _fill_summary(wb[_SUMMARY], scan, rows, scan_date)
 
     buf = io.BytesIO()
