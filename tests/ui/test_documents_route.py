@@ -963,6 +963,63 @@ def test_a_document_is_found_only_in_its_own_report(
 
 
 @on_module_loop
+async def test_hidden_links_are_said_in_sentence_case_in_how_it_appears(
+    documents: int, live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The "How it appears" label, in its words and in sentence case.
+
+    The server's answer is replaced here (the fixture has no saved CSS to
+    draw with): the first page hides 3 of its 6 links, every other page its
+    only link. The label is never shown in capitals: the plain-language
+    rules ask for sentence case (docs/plain-language.md, rule 11), and the
+    severity chip it reuses is capitals by default.
+    """
+    import json
+
+    from playwright.async_api import expect
+
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 800})
+    response = await page.request.get(f"{base}/api/scans/{scan_id}/documents?limit=200")
+    form = next(
+        f["file_id"] for f in (await response.json())["files"] if f["name"] == "permit-form.pdf"
+    )
+
+    async def answer(route: Any) -> None:
+        ids = [int(v) for v in re.findall(r"page=(\d+)", route.request.url)]
+        pages = [
+            {"page_id": pid, "links": 6, "hidden": 3}
+            if n == 0
+            else {"page_id": pid, "links": 1, "hidden": 1}
+            for n, pid in enumerate(ids)
+        ]
+        await route.fulfill(
+            content_type="application/json",
+            body=json.dumps({"scan_id": scan_id, "file_id": form, "pages": pages}),
+        )
+
+    await page.route("**/hidden-links?*", answer)
+    await page.goto(f"{base}/app/scans/{scan_id}/documents/{form}", wait_until="networkidle")
+    table = page.get_by_role("table", name="Pages permit-form.pdf appears on")
+    partial = table.get_by_text(
+        "3 of 6 links are hidden when the page loads (display: none)", exact=True
+    )
+    await expect(partial).to_be_visible()
+    labels = [partial]
+    rows = await table.locator("tbody tr").count()
+    if rows > 1:
+        whole = table.get_by_text(
+            "The link is hidden when the page loads (display: none)", exact=True
+        ).first
+        await expect(whole).to_be_visible()
+        labels.append(whole)
+    for label in labels:
+        assert await label.evaluate("el => getComputedStyle(el).textTransform") == "none"
+        # What a sighted reader sees is the same text, not capitals.
+        assert (await label.inner_text()).startswith(("3 of 6 links", "The link"))
+
+
+@on_module_loop
 @pytest.mark.parametrize("width", [1280, 320])
 @pytest.mark.parametrize("theme", ["light", "dark"])
 async def test_a_documents_page_passes_axe_and_the_aaa_checks(

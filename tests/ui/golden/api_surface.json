@@ -258,7 +258,7 @@
         "async": false,
         "params": {"path": ["scan_id"]},
         "request_param": null,
-        "background_tasks_param": null
+        "background_tasks_param": "background"
       },
       {
         "type": "APIRoute",
@@ -1309,7 +1309,7 @@
         "async": false,
         "params": {"path": ["scan_id"]},
         "request_param": null,
-        "background_tasks_param": null
+        "background_tasks_param": "background"
       },
       {
         "type": "APIRoute",
@@ -2346,7 +2346,7 @@
         "async": false,
         "params": {"path": ["scan_id"]},
         "request_param": null,
-        "background_tasks_param": null
+        "background_tasks_param": "background"
       },
       {
         "type": "APIRoute",
@@ -3396,7 +3396,7 @@
         "async": false,
         "params": {"path": ["scan_id"]},
         "request_param": null,
-        "background_tasks_param": null
+        "background_tasks_param": "background"
       },
       {
         "type": "APIRoute",

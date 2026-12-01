@@ -1,14 +1,17 @@
-"""The hidden-link check for the Documents tab: marking, scan isolation, memory.
+"""The hidden-link check for the Documents tab: marking, scan isolation, memory, warm-up.
 
 The browser part runs in ``tests/integration/test_hidden_links_browser.py``.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import gzip
 import sqlite3
 from collections.abc import Iterator, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -18,6 +21,7 @@ from audit.linked_files import hidden_links
 from audit.web.page_inspector import InspectionUnavailableError
 
 FILE = "https://a.test/files/map.pdf"
+OTHER = "https://a.test/files/other.pdf"
 
 
 @pytest.fixture(autouse=True)
@@ -27,7 +31,7 @@ def _fresh_cache() -> Iterator[None]:
     hidden_links.clear_cache()
 
 
-def test_prepare_marks_the_links_the_inspector_marks() -> None:
+def test_prepare_marks_each_link_with_the_file_it_reaches() -> None:
     body = (
         b"<html><head><link rel='stylesheet' href='/site.css'><style>a{color:red}</style>"
         b"<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'\">"
@@ -35,18 +39,23 @@ def test_prepare_marks_the_links_the_inspector_marks() -> None:
         b"<a href='/files/map.pdf'>Map</a>"
         b"<a href='https://a.test/files/map.pdf'>Map again</a>"
         b"<a href='/files/other.pdf'>Other</a>"
+        b"<a href='/files/not-in-the-report.pdf'>Not in the report</a>"
         b"<a href='#top'>Top</a>"
         b"<noscript><a href='/files/map.pdf'>No script</a></noscript>"
         b"<template><a href='/files/map.pdf'>Template</a></template>"
         b"<iframe src='/files/map.pdf' title='Map'></iframe>"
         b"</body></html>"
     )
-    html, count = hidden_links.prepare(body, "https://a.test/", FILE, "nav{display:none}</style>")
+    html, counts = hidden_links.prepare(
+        body, "https://a.test/", {FILE: 7, OTHER: 8}, "nav{display:none}</style>"
+    )
 
-    # Two links and the frame; not the other file, the in-page link, or
-    # anything in <noscript> or <template>.
-    assert count == 3
-    assert html.count('data-axcess-doc-link="') == 3
+    # Two links and the frame for one file, one link for the other; never a
+    # file the report does not list, the in-page link, or anything in
+    # <noscript> or <template>.
+    assert counts == {7: 3, 8: 1}
+    assert html.count('data-axcess-doc-link="7"') == 3
+    assert html.count('data-axcess-doc-link="8"') == 1
     assert "<script" not in html and "<noscript" not in html
     assert "site.css" not in html and "color:red" not in html
     assert "Content-Security-Policy" not in html
@@ -54,25 +63,37 @@ def test_prepare_marks_the_links_the_inspector_marks() -> None:
     assert "<style>nav{display:none}<\\/style></style></head>" in html
 
 
-def _scan(conn: sqlite3.Connection, host: str, html: bytes | None) -> tuple[int, int]:
+def _scan(
+    conn: sqlite3.Connection, host: str, html: bytes | None, config: str = "{}"
+) -> tuple[int, int]:
     scan = conn.execute(
-        "INSERT INTO scans (seed_url, status, config_json) VALUES (?, 'completed', '{}')",
-        (f"https://{host}/",),
+        "INSERT INTO scans (seed_url, status, config_json) VALUES (?, 'completed', ?)",
+        (f"https://{host}/", config),
     ).lastrowid
-    page = conn.execute(
-        "INSERT INTO pages (scan_id, url_normalized, render_mode, rendered_html) "
-        "VALUES (?, ?, 'js', ?)",
-        (scan, f"https://{host}/", gzip.compress(html) if html is not None else None),
-    ).lastrowid
-    return int(scan or 0), int(page or 0)
+    page = _page(conn, int(scan or 0), f"https://{host}/", html)
+    return int(scan or 0), page
 
 
-def _file(conn: sqlite3.Connection, scan: int, page: int, url: str = FILE) -> int:
+def _page(conn: sqlite3.Connection, scan: int, url: str, html: bytes | None) -> int:
+    return int(
+        conn.execute(
+            "INSERT INTO pages (scan_id, url_normalized, render_mode, rendered_html) "
+            "VALUES (?, ?, 'js', ?)",
+            (scan, url, gzip.compress(html) if html is not None else None),
+        ).lastrowid
+        or 0
+    )
+
+
+def _file(conn: sqlite3.Connection, scan: int, pages: Sequence[int], url: str = FILE) -> int:
     file_id = store.upsert_file(
         conn, scan_id=scan, url=url, file_type="pdf", found_by="extension", off_site=False
     )
     assert file_id is not None
-    store.add_ref(conn, scan_id=scan, file_id=file_id, page_id=page, how="link", link_text="Map")
+    for page in pages:
+        store.add_ref(
+            conn, scan_id=scan, file_id=file_id, page_id=page, how="link", link_text="Map"
+        )
     return file_id
 
 
@@ -88,11 +109,26 @@ def saved_css(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("audit.web.page_inspector.saved_styles_css", fake)
 
 
-# A full address, so it reaches FILE from a page on any host.
+# Full addresses, so they reach the files from a page on any host.
 PAGE = (
     b"<html><head></head><body><nav>"
-    b"<a href='https://a.test/files/map.pdf'>Map</a></nav></body></html>"
+    b"<a href='https://a.test/files/map.pdf'>Map</a>"
+    b"<a href='https://a.test/files/other.pdf'>Other</a></nav></body></html>"
 )
+
+
+class _Draws:
+    """A stand-in for the browser: every link hidden, every call recorded."""
+
+    def __init__(self, fail: Sequence[int] = ()) -> None:
+        self.calls: list[tuple[list[int], int]] = []
+        self.fail = set(fail)
+
+    async def __call__(
+        self, jobs: Sequence[Any], workers: int, browser: Any = None
+    ) -> dict[int, dict[int, int] | None]:
+        self.calls.append(([job.page_id for job in jobs], workers))
+        return {job.page_id: None if job.page_id in self.fail else dict(job.links) for job in jobs}
 
 
 @pytest.mark.usefixtures("saved_css")
@@ -102,16 +138,10 @@ def test_only_this_reports_pages_that_reach_the_file_are_read(
     blobs = BlobStore(tmp_path / "blobs")
     scan_a, page_a = _scan(tmp_db, "a.test", PAGE)
     scan_b, page_b = _scan(tmp_db, "b.test", PAGE)
-    file_a = _file(tmp_db, scan_a, page_a)
-    file_b = _file(tmp_db, scan_b, page_b, "https://b.test/files/map.pdf")
+    file_a = _file(tmp_db, scan_a, [page_a])
+    file_b = _file(tmp_db, scan_b, [page_b], "https://b.test/files/map.pdf")
     # A page of report A that does not link to the file.
-    other_page = int(
-        tmp_db.execute(
-            "INSERT INTO pages (scan_id, url_normalized, render_mode) VALUES (?, ?, 'js')",
-            (scan_a, "https://a.test/other"),
-        ).lastrowid
-        or 0
-    )
+    other_page = _page(tmp_db, scan_a, "https://a.test/other", PAGE)
 
     gathered = hidden_links.gather(tmp_db, blobs, scan_a, file_a, [page_a, page_b, other_page])
     assert gathered is not None
@@ -130,10 +160,8 @@ def test_a_page_without_saved_css_or_copy_is_not_checked(
     monkeypatch.setattr("audit.web.page_inspector.saved_styles_css", no_css)
     blobs = BlobStore(tmp_path / "blobs")
     scan, page = _scan(tmp_db, "a.test", PAGE)
-    file_id = _file(tmp_db, scan, page)
-    _, bare = _scan(tmp_db, "bare.test", None)
-    tmp_db.execute("UPDATE pages SET scan_id = ? WHERE id = ?", (scan, bare))
-    store.add_ref(tmp_db, scan_id=scan, file_id=file_id, page_id=bare, how="link", link_text="M")
+    bare = _page(tmp_db, scan, "https://a.test/bare", None)
+    file_id = _file(tmp_db, scan, [page, bare])
 
     gathered = hidden_links.gather(tmp_db, blobs, scan, file_id, [page, bare])
     assert gathered is not None
@@ -142,23 +170,16 @@ def test_a_page_without_saved_css_or_copy_is_not_checked(
 
 
 @pytest.mark.usefixtures("saved_css")
-async def test_answers_are_remembered_and_failures_are_not(
+async def test_a_page_is_drawn_once_for_every_file_and_failures_are_retried(
     tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     blobs = BlobStore(tmp_path / "blobs")
-    scan, page = _scan(tmp_db, "a.test", PAGE)
-    _, failing = _scan(tmp_db, "failing.test", PAGE)
-    tmp_db.execute("UPDATE pages SET scan_id = ? WHERE id = ?", (scan, failing))
-    file_id = _file(tmp_db, scan, page)
-    store.add_ref(tmp_db, scan_id=scan, file_id=file_id, page_id=failing, how="link", link_text="M")
-    drawn: list[int] = []
-
-    async def fake_draw(jobs: Sequence[object]) -> dict[int, int | None]:
-        ids = [job.page_id for job in jobs]  # type: ignore[attr-defined]
-        drawn.extend(ids)
-        return {page: 1, failing: None}
-
-    monkeypatch.setattr(hidden_links, "_draw", fake_draw)
+    scan, page = _scan(tmp_db, "a.test", PAGE, '{"workers": 3}')
+    failing = _page(tmp_db, scan, "https://a.test/failing", PAGE)
+    file_id = _file(tmp_db, scan, [page, failing])
+    other = _file(tmp_db, scan, [page], OTHER)
+    draws = _Draws(fail=[failing])
+    monkeypatch.setattr(hidden_links, "_draw", draws)
 
     gathered = hidden_links.gather(tmp_db, blobs, scan, file_id, [page, failing])
     assert gathered is not None
@@ -167,10 +188,94 @@ async def test_answers_are_remembered_and_failures_are_not(
         (page, 1, 1),
         (failing, 1, None),
     ]
+    # Drawn as many at a time as the report's Workers setting.
+    assert draws.calls == [([page, failing], 3)]
 
+    # The other file on the same page was answered by the same drawing.
+    for_other = hidden_links.gather(tmp_db, blobs, scan, other, [page])
+    assert for_other is not None
+    assert (for_other.jobs, [(a.links, a.hidden) for a in for_other.known]) == ([], [(1, 1)])
+    # The page that failed is drawn again; the other is remembered.
     again = hidden_links.gather(tmp_db, blobs, scan, file_id, [page, failing])
     assert again is not None
-    # The answer is kept; the page that failed is drawn again.
     assert [a.page_id for a in again.known] == [page]
     assert [job.page_id for job in again.jobs] == [failing]
-    assert drawn == [page, failing]
+
+
+class _Browser:
+    async def close(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+
+@pytest.mark.usefixtures("saved_css")
+async def test_the_warm_up_draws_every_linked_page_in_batches_of_workers(
+    tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = Path(tmp_db.execute("PRAGMA database_list").fetchone()[2])
+    blobs = BlobStore(tmp_path / "blobs")
+    scan, home = _scan(tmp_db, "a.test", PAGE, '{"workers": 2}')
+    pages = [home] + [_page(tmp_db, scan, f"https://a.test/p{n}", PAGE) for n in range(2)]
+    unlinked = _page(tmp_db, scan, "https://a.test/unlinked", PAGE)
+    file_id = _file(tmp_db, scan, pages)
+    # Another report's page is never drawn.
+    other_scan, other_page = _scan(tmp_db, "b.test", PAGE)
+    _file(tmp_db, other_scan, [other_page], "https://b.test/files/map.pdf")
+    tmp_db.commit()
+    draws = _Draws()
+    monkeypatch.setattr(hidden_links, "_draw", draws)
+
+    async def launch() -> tuple[Any, Any]:
+        return _Browser(), _Browser()
+
+    monkeypatch.setattr(hidden_links, "_launch", launch)
+
+    def connect() -> sqlite3.Connection:
+        return sqlite3.connect(db_path)
+
+    await hidden_links.warm_report(connect, blobs, scan)
+    drawn = [page for batch, _ in draws.calls for page in batch]
+    assert sorted(drawn) == sorted(pages) and unlinked not in drawn
+    assert [len(batch) for batch, _ in draws.calls] == [2, 1]
+    assert {workers for _, workers in draws.calls} == {2}
+
+    # The table then reads every answer from memory, and the warm-up does
+    # not run again for the same report.
+    gathered = hidden_links.gather(tmp_db, blobs, scan, file_id, pages)
+    assert gathered is not None
+    assert gathered.jobs == [] and len(gathered.known) == 3
+    await hidden_links.warm_report(connect, blobs, scan)
+    assert len(draws.calls) == 2
+
+
+async def test_one_warm_up_at_a_time_and_a_new_report_replaces_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    started: list[int] = []
+    release = asyncio.Event()
+
+    async def slow(connect: Any, blob_store: Any, scan_id: int) -> None:
+        started.append(scan_id)
+        await release.wait()
+
+    monkeypatch.setattr(hidden_links, "warm_report", slow)
+    blobs = BlobStore(tmp_path / "blobs")
+
+    def no_connect() -> sqlite3.Connection:
+        raise AssertionError("not used")
+
+    await hidden_links.start_warm(no_connect, blobs, 1)
+    first = hidden_links._warm["task"]
+    await hidden_links.start_warm(no_connect, blobs, 1)
+    assert hidden_links._warm["task"] is first
+    await asyncio.sleep(0)
+    await hidden_links.start_warm(no_connect, blobs, 2)
+    with contextlib.suppress(asyncio.CancelledError):
+        await first
+    assert first.cancelled()
+    await asyncio.sleep(0)
+    assert started == [1, 2]
+    release.set()
+    await hidden_links._warm["task"]

@@ -111,8 +111,8 @@ _PLACE_TAGS: tuple[tuple[str, str], ...] = (
 )
 
 
-def nodes_reaching(tree: HTMLParser, base_url: str, file_url: str) -> Iterator[tuple[Node, str]]:
-    """Each element of a saved page that reaches ``file_url``, with its tag.
+def elements_reaching(tree: HTMLParser, base_url: str) -> Iterator[tuple[Node, str, str]]:
+    """Each element of a saved page that reaches an address, with its tag and that address.
 
     The one rule for which elements of a saved copy count as reaching a
     file: the page inspector marks these (``document_on_page``) and the
@@ -131,6 +131,14 @@ def nodes_reaching(tree: HTMLParser, base_url: str, file_url: str) -> Iterator[t
                 continue
             if tag == "a" and raw.strip().startswith("#"):
                 continue
-            if resolve(base_url, raw) != file_url:
-                continue
+            url = resolve(base_url, raw)
+            if url is not None:
+                yield node, tag, url
+
+
+def nodes_reaching(tree: HTMLParser, base_url: str, file_url: str) -> Iterator[tuple[Node, str]]:
+    """Each element of a saved page that reaches ``file_url``, with its tag
+    (:func:`elements_reaching`, for one file)."""
+    for node, tag, url in elements_reaching(tree, base_url):
+        if url == file_url:
             yield node, tag

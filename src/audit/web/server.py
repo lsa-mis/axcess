@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
@@ -1547,11 +1547,17 @@ def create_app(
         return JSONResponse(counts.model_dump())
 
     @app.get("/api/scans/{scan_id:int}")
-    def api_scan_detail(scan_id: int) -> JSONResponse:
+    def api_scan_detail(scan_id: int, background: BackgroundTasks) -> JSONResponse:
         from audit.web.continuing import can_continue
 
         with get_conn() as conn:
             scan = _load_scan_or_404(conn, scan_id)
+            if scan["status"] != "running":
+                # Every screen of a report reads this first, so the report's
+                # Documents answers start drawing as soon as it opens (see
+                # audit.linked_files.hidden_links). After the reply; a
+                # report that is still saving pages waits until it ends.
+                background.add_task(hidden_links_module.start_warm, get_conn, blob_store, scan_id)
             if scan["status"] != "completed":
                 # ``scans.page_count`` is written when a crawl finishes, so
                 # for a scan that is running, stopped or failed it can lag
