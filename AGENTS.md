@@ -266,6 +266,19 @@ route and an end-to-end test for keyboard-only use.
 8. Include failure behavior for no configured chat provider, unavailable MCP
    server, model timeout, malformed tool output, and deleted scan. Existing
    report browsing must remain usable in every one of these cases.
+9. Remove or reuse code before you add it. When two paths should behave
+   the same (a sign-in scan and a public scan, two screens), make them
+   share one piece of code, and delete the copy. Do not add a special case
+   that keeps two copies in step: the copy is the bug, and the next change
+   will miss it again. Example: the sign-in scan builds its page checks by
+   hand in `server.py`, apart from the orchestrator's. Once that copy left
+   out Click-Through, so sign-in scans recorded every page as checked and
+   reached no page states (see `create_shared_js_fetcher`). On 2026-12-01
+   the start-up log still described the orchestrator's unused copy and
+   said Alfa checked page loads only, while it checked page states too.
+   If sharing the code is a large change, say so and propose it; do not
+   patch around it. This holds for the frontend as well (see "Reuse before
+   you build").
 
 ## Interface language
 
