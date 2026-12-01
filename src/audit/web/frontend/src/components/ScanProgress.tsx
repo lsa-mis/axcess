@@ -29,19 +29,44 @@ import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion } fro
 import { Button, Card, relativeTime } from "./ui";
 import { cn } from "../lib/cn";
 import { CLICK_THROUGH } from "../lib/labels";
-import { checkedPercent, formatScanEta } from "../lib/scanProgress";
+import { checkedCountText, checkedShare, formatScanEta, type CheckedShare } from "../lib/scanProgress";
 import { CHECK_LABEL } from "../lib/terms";
+
+/**
+ * The document check's column, by the check's own name (the glossary's
+ * "Document check", the New scan summary's too). On each page it finds the
+ * links to PDF, Word and other files and checks the PDFs among them that
+ * no earlier page had checked (audit/linked_files/tracker.py, queue_page).
+ * So "Done" means the page's documents are found and each of its PDFs is
+ * checked. A PDF is never a row of its own: the scan does not open a
+ * document link as a page. The page does not wait for its PDFs: its row
+ * can read "Checked" while this column still reads "Checking", and the
+ * line over the table says so, so the two are not read as a
+ * contradiction. It was "Document links" while PDFs on other sites were
+ * checked only after the last page (until 2026-11-14), when "Done" under a
+ * check's name would have claimed more than was done.
+ */
+const DOCUMENT_CHECK_COLUMN = "Document check";
 
 /** Each check a page goes through, by its interface name, keyed as the API keys methods. */
 const CHECK_NAME: Record<string, string> = {
   axe: CHECK_LABEL.axe,
   alfa: CHECK_LABEL.alfa,
+  markup: CHECK_LABEL.markup,
   keyboard: CHECK_LABEL.keyboard,
+  // The focus, motion and reading-order, and form error checks have their
+  // columns since 2026-11-30: without them a page busy in one of them read
+  // as finished but for the document check (report 96).
+  focus: CHECK_LABEL.focus,
+  visual: CHECK_LABEL.visual,
   responsive: CHECK_LABEL.responsive,
   interaction: CLICK_THROUGH,
+  forms: CHECK_LABEL.forms,
   image: CHECK_LABEL.image,
   semantic: CHECK_LABEL.semantic,
+  documents: DOCUMENT_CHECK_COLUMN,
 };
+
 
 type StepStatus = "done" | "active" | "waiting";
 
@@ -63,15 +88,23 @@ export default function ScanProgressView({
   const preparing = stage === "preparing_report";
   const discovered = progress?.discovered ?? 0;
   const completed = progress?.completed ?? 0;
-  const percent = checkedPercent(progress);
+  const share = checkedShare(progress, scan.coverage.page_limit);
+  const percent = share.percent;
   const checks = scan.methods_used.filter((method) => method.enabled && method.key in CHECK_NAME);
+  // The pages table's columns: those checks, then the document check. It is
+  // not one of the report's methods (it fills the Documents tab, not
+  // Issues), so its column comes from the pages' own records: a scan that
+  // looks for documents marks "documents" on each page it reads.
+  const rows = pageRows(progress);
+  const documents = rows.some((row) => "documents" in row.checks);
+  const columns = [...checks.map((method) => method.key), ...(documents ? ["documents"] : [])];
   const site = siteLabel(scan.seed_url);
 
   return (
     <>
       <ReportHeader
         scanId={scan.id}
-        previousScanId={null}
+        canCompare={false}
         title="Scan in progress"
         meta={
           <>
@@ -92,7 +125,7 @@ export default function ScanProgressView({
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {preparing
           ? "All pages are checked. Preparing the report."
-          : `${percent}% checked: ${completed} of ${discovered} pages found so far. ${progress?.leased ?? 0} being checked now.`}
+          : `${percent}% checked: ${checkedCountText(share)}. ${progress?.leased ?? 0} being checked now.`}
       </p>
 
       <ProgressCard
@@ -101,7 +134,7 @@ export default function ScanProgressView({
         stage={stage}
         discovered={discovered}
         completed={completed}
-        percent={percent}
+        share={share}
         cancel={cancel}
         details={
           <ProgressDetails
@@ -114,8 +147,9 @@ export default function ScanProgressView({
       />
 
       <PagesTable
-        rows={pageRows(progress)}
-        checks={checks}
+        rows={rows}
+        columns={columns}
+        documents={documents}
         preparing={preparing}
         seedUrl={scan.seed_url}
       />
@@ -129,7 +163,7 @@ function ProgressCard({
   stage,
   discovered,
   completed,
-  percent,
+  share,
   cancel,
   details,
 }: {
@@ -138,7 +172,7 @@ function ProgressCard({
   stage: ScanProgress["stage"];
   discovered: number;
   completed: number;
-  percent: number;
+  share: CheckedShare;
   cancel: { mutate: () => void; isPending: boolean };
   details: ReactNode;
 }) {
@@ -173,12 +207,15 @@ function ProgressCard({
             {preparing ? "Preparing your report" : "Finding and checking pages"}
           </h2>
           {/* The percent leads; the counts it comes from follow, since the
-              total grows as the scan finds links. */}
+              total grows as the scan finds links. The total is the page
+              limit when that is smaller than the pages found, and the words
+              say so (checkedShare). */}
           <p className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="text-4xl font-semibold leading-none tabular-nums text-umich-blue">{percent}%</span>
+            <span className="text-4xl font-semibold leading-none tabular-nums text-umich-blue">
+              {share.percent}%
+            </span>
             <span className="text-sm text-fg-muted">
-              <span className="font-semibold text-fg">checked</span> · {completed.toLocaleString()} of{" "}
-              {discovered.toLocaleString()} pages found so far
+              <span className="font-semibold text-fg">checked</span> · {checkedCountText(share)}
             </span>
           </p>
         </div>
@@ -199,7 +236,7 @@ function ProgressCard({
       <div aria-hidden className="mt-4 h-3 overflow-hidden rounded-full bg-surface-muted ring-1 ring-inset ring-border">
         <div
           className="h-full rounded-full bg-umich-blue transition-[width] duration-500 motion-reduce:transition-none"
-          style={{ width: `${percent}%` }}
+          style={{ width: `${share.percent}%` }}
         />
       </div>
       <p className="mt-2 flex items-center gap-1.5 text-sm text-fg-muted">
@@ -424,12 +461,16 @@ function pagePath(url: string, seedUrl: string): string {
 
 function PagesTable({
   rows,
-  checks: chosen,
+  columns: chosen,
+  documents,
   preparing,
   seedUrl,
 }: {
   rows: ScanPageChecks[];
-  checks: ScanMethodCoverage[];
+  /** Each check's key, one column each, in order (CHECK_NAME names them). */
+  columns: string[];
+  /** Whether the scan looks for documents, which the line over the table explains. */
+  documents: boolean;
   preparing: boolean;
   seedUrl: string;
 }) {
@@ -448,6 +489,12 @@ function PagesTable({
         </h2>
         <p className="mt-1 text-sm text-fg-muted">
           The pages being checked now, the latest finished, and the next few waiting.
+          {/* What the Document check column does on a page, and why a page
+              that links only to PDFs checked before is quick (see
+              DOCUMENT_CHECK_COLUMN). */}
+          {tracked && documents && (
+            <> {DOCUMENT_CHECK_COLUMN} finds the documents each page links to and checks its PDFs, each PDF once. The next page starts while a page&rsquo;s PDFs download, so a page marked Checked can still show Checking under {DOCUMENT_CHECK_COLUMN}.</>
+          )}
           {!tracked && rows.length > 0 && (
             <> Each check&rsquo;s progress on a page is not available for this scan, so each page shows its status only.</>
           )}
@@ -467,27 +514,39 @@ function PagesTable({
               <tr>
                 <ColumnHeader>Page</ColumnHeader>
                 <ColumnHeader>Status</ColumnHeader>
-                {checks.map((method) => (
-                  <ColumnHeader key={method.key}>{CHECK_NAME[method.key]}</ColumnHeader>
+                {checks.map((key) => (
+                  <ColumnHeader key={key}>{CHECK_NAME[key]}</ColumnHeader>
                 ))}
               </tr>
             </TableHead>
             <tbody>
               {rows.map((row, index) => (
                 <Row key={`${row.state}-${row.url}`} index={index}>
-                  <RowHeader className="max-w-[22rem] font-normal">
+                  {/* min-w-[10rem]: Page is at least 160px wide, close to
+                      Status and the check columns (the developer's request,
+                      2026-11-20). `break-all` lets an address break between
+                      any two letters, so without a minimum a narrow screen
+                      squeezed this column to one or two letters a line
+                      ("/pl", "atf", "orm") while the other columns, whose
+                      words do not break, kept their width. 160px leaves
+                      about 18 letters a line, so most addresses take one or
+                      two lines; the column still grows to 22rem on a wider
+                      screen. The table already
+                      scrolls sideways on a narrow screen, which SC 1.4.10
+                      Reflow (Level AA) allows for a data table. */}
+                  <RowHeader className="min-w-[10rem] max-w-[22rem] font-normal">
                     <span className="block break-all font-mono text-xs text-fg" title={withoutUserinfo(row.url)}>
                       {pagePath(row.url, seedUrl)}
                     </span>
                   </RowHeader>
-                  <Cell className="whitespace-nowrap text-center text-sm font-semibold text-fg">{PAGE_WORD[row.state]}</Cell>
-                  {checks.map((method) => {
+                  <Cell className="whitespace-nowrap text-sm font-semibold text-fg">{PAGE_WORD[row.state]}</Cell>
+                  {checks.map((key) => {
                       // A waiting page has started no check; any other page
                       // without a state for a check was not tracked for it
                       // (checked before a restart, say), which says so.
-                      const state = row.checks[method.key] ?? (row.state === "waiting" ? "waiting" : undefined);
+                      const state = row.checks[key] ?? (row.state === "waiting" ? "waiting" : undefined);
                       return (
-                        <Cell key={method.key} className="text-center">
+                        <Cell key={key}>
                           {state ? (
                             <Chip tone={state}>{CELL_WORD[state]}</Chip>
                           ) : (

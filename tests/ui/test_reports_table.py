@@ -40,11 +40,11 @@ def _site(index: int, findings: int) -> dict[str, Any]:
         return {
             "site_url": url,
             "scan_count": 1,
-            "completed_count": 0,
+            "report_count": 0,
             "most_recent": failed,
-            "most_recent_completed": None,
-            "most_recent_completed_issue_count": None,
-            "most_recent_completed_occurrence_count": None,
+            "most_recent_report": None,
+            "most_recent_report_issue_count": None,
+            "most_recent_report_occurrence_count": None,
             "scans": [failed],
         }
     completed = _scan(7 + 2 * (index - 1), "completed", site=url, findings=findings)
@@ -52,11 +52,11 @@ def _site(index: int, findings: int) -> dict[str, Any]:
     return {
         "site_url": url,
         "scan_count": 2,
-        "completed_count": 1,
+        "report_count": 1,
         "most_recent": interrupted,
-        "most_recent_completed": completed,
-        "most_recent_completed_issue_count": 5,
-        "most_recent_completed_occurrence_count": 5 + findings,
+        "most_recent_report": completed,
+        "most_recent_report_issue_count": 5,
+        "most_recent_report_occurrence_count": 5 + findings,
         "scans": [interrupted, completed],
     }
 
@@ -75,18 +75,30 @@ async def _open_reports(
         elif counts := re.fullmatch(r"/api/scans/(\d+)/issue-counts", path):
             # Only completed reports are counted, as the server does.
             completed = {
-                s["most_recent_completed"]["id"]: s
+                s["most_recent_report"]["id"]: s
                 for s in sites
-                if s["most_recent_completed"] is not None
+                if s["most_recent_report"] is not None
             }
             site = completed.get(int(counts.group(1)))
             if site is None:
                 await route.fulfill(status=409, json={"detail": "Not finished"})
             else:
                 await route.fulfill(
+                    # The shown counts are left out when a site has none, as
+                    # in a response cached before the fields existed.
                     json={
-                        "issue_count": site["most_recent_completed_issue_count"],
-                        "occurrence_count": site["most_recent_completed_occurrence_count"],
+                        "issue_count": site["most_recent_report_issue_count"],
+                        "occurrence_count": site["most_recent_report_occurrence_count"],
+                        **(
+                            {
+                                "shown_issue_count": site["most_recent_report_shown_issue_count"],
+                                "shown_occurrence_count": site[
+                                    "most_recent_report_shown_occurrence_count"
+                                ],
+                            }
+                            if "most_recent_report_shown_issue_count" in site
+                            else {}
+                        ),
                     }
                 )
         elif path.startswith("/api/"):
@@ -125,7 +137,7 @@ async def test_reports_table_keyboard_and_columns(
     # The caption says where a site row's numbers come from; the sentence
     # that repeated it over the table was removed after user testing.
     await playwright_async.expect(table).to_have_accessible_name(
-        "Public reports by site. A site\u2019s row shows its most recent completed scan. "
+        "Public reports by site. A site\u2019s row shows its most recent report. "
         "Open a site to list each of its scans under it."
     )
     await playwright_async.expect(page.get_by_text("Each row shows", exact=False)).to_have_count(0)
@@ -147,9 +159,7 @@ async def test_reports_table_keyboard_and_columns(
         f"site{newest}.example"
     )
     # How many scans the site has sits under its name, not in a column.
-    await playwright_async.expect(row.get_by_role("rowheader")).to_contain_text(
-        "2 scans, 1 completed"
-    )
+    await playwright_async.expect(row.get_by_role("rowheader")).to_contain_text("2 scans")
     headline_id = 7 + 2 * (newest - 1)
     # The site's newest run was interrupted ("Stopped"); the row shows only
     # the completed one.
@@ -179,7 +189,7 @@ async def test_reports_table_keyboard_and_columns(
     await playwright_async.expect(table.locator("thead")).not_to_contain_text("Page states")
     open_link = row.get_by_role(
         "link",
-        name=f"Open latest scan of site{newest}.example, the most recent completed scan",
+        name=f"Open latest scan of site{newest}.example, the most recent report",
     )
     await playwright_async.expect(open_link).to_have_attribute("href", f"/app/scans/{headline_id}")
     # Both actions are shown, no menu to open: "Scan again" sits beside
@@ -259,7 +269,7 @@ async def test_reports_table_keyboard_and_columns(
     await region.focus()
     await page.keyboard.press("ArrowRight")
     await playwright_async.expect(region).to_be_focused()
-    pagination = page.get_by_role("navigation", name="Public reports: page controls")
+    pagination = page.get_by_role("navigation", name="Public reports: page controls", exact=True)
     previous = pagination.get_by_role("button", name="Previous page of public reports")
     next_page = pagination.get_by_role("button", name="Next page of public reports")
     if site_count > 10:
@@ -291,9 +301,9 @@ async def test_reports_table_keyboard_and_columns(
         table_box = await table.bounding_box()
         assert region_box and table_box
         assert region_box["height"] <= table_box["height"] + 2, (region_box, table_box)
-        # The failed-only site is last: no completed scan, so no numbers.
+        # The failed-only site is last: its scan saved no page, so no report.
         last = table.locator(":scope > tbody > tr").last
-        await playwright_async.expect(last).to_contain_text("No completed scan yet")
+        await playwright_async.expect(last).to_contain_text("No report yet")
         # Nothing to open yet, so only "Scan again", from its latest scan.
         await playwright_async.expect(
             last.get_by_role("link", name=re.compile(r"^Scan again\W+site\d+\.example"))
@@ -360,11 +370,15 @@ def _comparable_site() -> dict[str, Any]:
     return {
         "site_url": url,
         "scan_count": 3,
-        "completed_count": 2,
+        "report_count": 2,
         "most_recent": stopped,
-        "most_recent_completed": latest,
-        "most_recent_completed_issue_count": 3,
-        "most_recent_completed_occurrence_count": 6,
+        "most_recent_report": latest,
+        "most_recent_report_issue_count": 3,
+        "most_recent_report_occurrence_count": 6,
+        # What the report's Issues table shows when it opens: 2 of the 3
+        # issue types (Mostly sure, Measured), 4 of the 6 occurrences.
+        "most_recent_report_shown_issue_count": 2,
+        "most_recent_report_shown_occurrence_count": 4,
         "scans": [stopped, latest, earlier],
     }
 
@@ -389,6 +403,10 @@ async def test_compare_with_on_each_completed_scan_row(width: int, new_page: Any
     table = page.get_by_role("table", name="Public reports by site", exact=False)
     rows = table.locator(":scope > tbody > tr")
     compared = rows.nth(0)
+    # The counts are what the report's Issues table shows when it opens,
+    # with what it holds back said under each number, never dropped.
+    await playwright_async.expect(compared.locator("td").nth(1)).to_have_text("2plus 1 hidden")
+    await playwright_async.expect(compared.locator("td").nth(2)).to_have_text("4plus 2 hidden")
     # The site row has no compare link any more: its two links stay.
     await playwright_async.expect(
         table.get_by_role("link", name=re.compile(r"^Compare"))
@@ -520,6 +538,115 @@ async def test_compare_with_on_each_completed_scan_row(width: int, new_page: Any
     await page.wait_for_url("**/app/scans/21/compare?compare_to=20")
 
 
+async def test_site_actions_line_up_with_their_heading_and_have_even_space(
+    new_page: Any,
+) -> None:
+    """A site's links start where "Actions" does, with equal space each side.
+
+    The developer's request (2026-11-20): the Actions column was 22rem with
+    the links centred in it, so they sat well right of the heading's words
+    with wide space round them. The column now fits its widest row, which
+    is not always the site row ("Compare with" and Delete can be wider), so
+    the links spread to the cell's edges. A wider column is forced below to
+    show the edges stay even when another row sets the width.
+    """
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    page = await _open_reports(
+        new_page, [_comparable_site(), *(_site(index, 1) for index in range(1, 4))]
+    )
+    await page.set_viewport_size({"width": 1280, "height": 900})
+    await _assert_site_actions_even(page)
+    # An open site's "Compare with" starts its words where "Open latest
+    # scan" does (2026-11-20), whichever row sets the column's width.
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    await table.get_by_role("button", name=re.compile(r"^Show all 3 scans for compared")).click()
+    await playwright_async.expect(
+        table.get_by_role("button", name=re.compile(r"^Hide all 3 scans for compared"))
+    ).to_have_attribute("aria-expanded", "true")
+    await playwright_async.expect(
+        table.get_by_role("button", name=re.compile(r"^Compare with")).first
+    ).to_be_visible()
+    await _assert_compare_words_line_up(page)
+    await _assert_lone_delete_centred(page)
+    # A scan row much wider than the site's links, as a larger font can make
+    # it: the extra width goes between the links, not to one side.
+    await page.add_style_tag(content="tfoot td:last-child > div { padding-right: 300px; }")
+    await _assert_site_actions_even(page)
+    await _assert_compare_words_line_up(page)
+    await _assert_lone_delete_centred(page)
+
+
+async def _assert_lone_delete_centred(page: Any) -> None:
+    """Delete alone (the stopped scan: nothing to compare) is centred (2026-11-20).
+
+    Between the column's left line and the right edge of the white box drawn
+    behind the scan rows (its ``::before``, inset from the column's edge).
+    """
+    left, right = await page.evaluate(
+        """() => {
+          const heading = document.querySelector('table thead th:last-child');
+          const column = heading.getBoundingClientRect();
+          const cell = [...document.querySelectorAll('table tbody > tr > td:last-child')]
+            .find((td) => td.textContent.startsWith('Delete'));
+          const button = [...cell.querySelectorAll('button')]
+            .find((b) => b.textContent.startsWith('Delete'))
+            .getBoundingClientRect();
+          const boxRight = column.right - parseFloat(getComputedStyle(cell, '::before').right);
+          return [button.left - column.left, boxRight - button.right];
+        }"""
+    )
+    assert abs(left - right) <= 1, (left, right)
+    assert left > 20, left
+
+
+async def _assert_compare_words_line_up(page: Any) -> None:
+    """The words, not the boxes: "Compare with" has a border and padding."""
+    starts = await page.evaluate(
+        """() => {
+          const start = (el, text) => {
+            const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            while (walk.nextNode()) {
+              const at = walk.currentNode.data.indexOf(text);
+              if (at < 0) continue;
+              const range = document.createRange();
+              range.setStart(walk.currentNode, at);
+              range.setEnd(walk.currentNode, at + text.length);
+              return range.getBoundingClientRect().left;
+            }
+            return null;
+          };
+          const rows = [...document.querySelectorAll('table tbody > tr')];
+          const site = rows.find((r) => r.querySelector('button[aria-expanded="true"]'));
+          const scan = rows.find((r) => start(r, 'Compare with') !== null);
+          return [start(site, 'Open latest scan'), start(scan, 'Compare with')];
+        }"""
+    )
+    assert None not in starts, starts
+    assert abs(starts[0] - starts[1]) <= 1, starts
+
+
+async def _assert_site_actions_even(page: Any) -> None:
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    heading = table.locator("thead th").last.get_by_text("Actions", exact=True)
+    row = table.locator(":scope > tbody > tr").first
+    cell = row.locator(":scope > td").last
+    open_link = row.get_by_role("link", name=re.compile(r"^Open latest scan"))
+    again_link = row.get_by_role("link", name=re.compile(r"^Scan again"))
+    heading_box = await heading.bounding_box()
+    cell_box = await cell.bounding_box()
+    open_box = await open_link.bounding_box()
+    again_box = await again_link.bounding_box()
+    assert heading_box and cell_box and open_box and again_box
+    # Both boxes include their 4px of side padding (px-1), so their left
+    # edges line up exactly when their words do.
+    assert abs(open_box["x"] - heading_box["x"]) <= 1, (open_box, heading_box)
+    left = open_box["x"] - cell_box["x"]
+    right = cell_box["x"] + cell_box["width"] - (again_box["x"] + again_box["width"])
+    assert abs(left - right) <= 1, (left, right)
+    assert left <= 13, left
+
+
 async def test_a_new_sort_order_is_announced(new_page: Any) -> None:
     """The order is said in a live region (SC 4.1.3), not in a visible line."""
     if not (DIST / "index.html").exists():
@@ -556,11 +683,11 @@ async def test_reports_page_has_no_last_scanned_card_but_shows_a_running_scan(
         {
             "site_url": "https://site3.example/",
             "scan_count": 1,
-            "completed_count": 0,
+            "report_count": 0,
             "most_recent": running,
-            "most_recent_completed": None,
-            "most_recent_completed_issue_count": None,
-            "most_recent_completed_occurrence_count": None,
+            "most_recent_report": None,
+            "most_recent_report_issue_count": None,
+            "most_recent_report_occurrence_count": None,
             "scans": [running],
         },
     ]
@@ -706,3 +833,73 @@ async def test_sites_stay_open_when_coming_back_by_the_navigation(new_page: Any)
         table.get_by_role("button", name="Show all 2 scans for site3.example")
     ).to_be_visible()
     await page.context.close()
+
+
+async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
+    new_page: Any,
+) -> None:
+    """A report cut off when Axcess closed, with pages still waiting, is
+    "Not finished" and offers Continue scan, not Scan again (the developer's
+    decision, 2026-11-20). Continue asks first, then carries on the same
+    report and opens its progress page."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://unfinished.example/"
+    unfinished = {**_scan(71, "interrupted", site=url), "page_count": 142, "can_continue": True}
+    older = _scan(70, "completed", site=url)
+    site = {
+        "site_url": url,
+        "scan_count": 2,
+        "report_count": 2,
+        "most_recent": unfinished,
+        "most_recent_report": unfinished,
+        "most_recent_report_issue_count": 4,
+        "most_recent_report_occurrence_count": 9,
+        "scans": [unfinished, older],
+    }
+    page = await _open_reports(new_page, [site])
+    continued: list[str] = []
+
+    async def continue_scan(route: Any) -> None:
+        continued.append(route.request.method)
+        await route.fulfill(status=202, json={"scan_id": 71})
+
+    await page.route("**/api/scans/71/continue", continue_scan)
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    row = table.locator(":scope > tbody > tr").first
+    button = row.get_by_role(
+        "button", name=re.compile(r"^Continue scan\W+report #71, unfinished\.example$")
+    )
+    await playwright_async.expect(button).to_be_visible()
+    await playwright_async.expect(
+        row.get_by_role("link", name=re.compile(r"^Scan again"))
+    ).to_have_count(0)
+    # Its own status, in words: not finished, not stopped.
+    await row.get_by_role("button", name=re.compile(r"^Show all 2 scans")).click()
+    # One visible badge; the hidden sizing rows (SizerRows) copy its words.
+    await playwright_async.expect(
+        table.get_by_text("Not finished", exact=True).locator("visible=true")
+    ).to_have_count(1)
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+    # It asks first: dismissing starts nothing.
+    async def dismiss(dialog: Any) -> None:
+        await dialog.dismiss()
+
+    async def accept(dialog: Any) -> None:
+        assert "Continue report #71 (unfinished.example)?" in dialog.message
+        await dialog.accept()
+
+    # By keyboard, as the Scan again test does: at 320px a pointer's
+    # scroll-into-view leaves the button under the sticky Site column.
+    page.once("dialog", dismiss)
+    await button.focus()
+    await page.keyboard.press("Enter")
+    await page.wait_for_timeout(300)
+    assert continued == []
+    page.once("dialog", accept)
+    await button.focus()
+    await page.keyboard.press("Enter")
+    await page.wait_for_url(re.compile(r"/app/scans/71$"))
+    assert continued == ["POST"]

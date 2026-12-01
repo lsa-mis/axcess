@@ -165,6 +165,7 @@ def test_api_scan_detail(client: TestClient, seeded_db: tuple[object, object, in
         "info",
     }
     assert body["previous_scan_id"] is None  # only one scan seeded
+    assert body["has_other_reports"] is False  # so no Compare reports tab
     assert body["blocked"] is None
     assert body["progress"] is None  # not running
     methods = {method["key"]: method for method in body["methods_used"]}
@@ -175,6 +176,34 @@ def test_api_scan_detail(client: TestClient, seeded_db: tuple[object, object, in
     assert "link purpose" in methods["semantic"]["description"]
     assert methods["semantic"]["state"] == "coverage_unknown"
     assert methods["semantic"]["result"] == "Coverage not recorded for this older scan"
+
+
+def test_api_scan_detail_counts_pages_found_but_not_visited(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    db_path, _, scan_id = seeded_db
+    # A scan from before the counts existed says "not counted", never zero.
+    coverage = client.get(f"/api/scans/{scan_id}").json()["coverage"]
+    assert coverage["unvisited"] is None
+    assert coverage["counts_known_pages"] is False
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE scans SET unvisited_page_limit = 9, unvisited_depth_limit = 1, "
+            "unvisited_blocked = 2, unvisited_stopped = 3 WHERE id = ?",
+            (scan_id,),
+        )
+        conn.execute(
+            "INSERT INTO crawl_known_urls (scan_id, url_normalized, min_depth) VALUES (?, ?, 0)",
+            (scan_id, "https://example.com/"),
+        )
+    coverage = client.get(f"/api/scans/{scan_id}").json()["coverage"]
+    assert coverage["unvisited"] == {
+        "page_limit": 9,
+        "depth_limit": 1,
+        "blocked": 2,
+        "stopped": 3,
+    }
+    assert coverage["counts_known_pages"] is True
 
 
 def test_api_scan_detail_reports_actual_method_coverage(
@@ -461,6 +490,142 @@ def test_local_login_scan_starts_from_same_loopback_origin(
     assert config.capture_screenshots is True
 
 
+def _sign_in_config(
+    seeded_db: tuple[Path, Path, int],
+    monkeypatch: pytest.MonkeyPatch,
+    extra: dict[str, object],
+) -> tuple[object, dict[str, object]]:
+    """The crawl config a sign-in scan starts with, and the sign-in browser's
+    arguments, for a request with ``extra`` settings."""
+    from audit.web import server
+
+    db_path, blob_dir, _ = seeded_db
+    captured: dict[str, object] = {}
+
+    async def _no_browser_run(
+        _db_path: object, _blob_dir: object, config: object, _run: object
+    ) -> None:
+        captured["config"] = config
+
+    FakeSignInSession.instances.clear()
+    monkeypatch.setattr(server, "_run_local_login_background", _no_browser_run)
+    monkeypatch.setattr(server, "ManualAuthenticationSession", FakeSignInSession)
+    app = server.create_app(db_path=db_path, blob_dir=blob_dir)
+    with TestClient(
+        app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 45678)
+    ) as local_client:
+        response = local_client.post(
+            "/api/local-login-scans",
+            headers={"origin": "http://127.0.0.1:8765"},
+            json={
+                "seed_url": "https://app.example.test/secure/",
+                "authorization_acknowledged": True,
+                **extra,
+            },
+        )
+        assert response.status_code == 201, response.text
+        sign_in_id = response.json()["sign_in_id"]
+        assert wait_for_sign_in(local_client, sign_in_id)["status"] == "awaiting_authentication"
+        started = start_sign_in_scan(local_client, sign_in_id)
+        assert started.status_code == 201, started.text
+    return captured["config"], FakeSignInSession.instances[-1].kwargs
+
+
+def test_a_sign_in_scan_keeps_its_defaults_when_nothing_new_is_sent(
+    seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older client that sends none of the settings added on 2026-11-16
+    gets what a sign-in scan always did."""
+    from audit.config import get_settings
+
+    config, browser = _sign_in_config(seeded_db, monkeypatch, {})
+    assert config.max_pages == 10_000  # type: ignore[attr-defined]
+    assert config.allow_subdomains is False  # type: ignore[attr-defined]
+    assert config.ignore_robots is True  # type: ignore[attr-defined]
+    assert config.browser_only is True and config.js_eager is True  # type: ignore[attr-defined]
+    assert config.focus_checks_enabled is True  # type: ignore[attr-defined]
+    assert config.markup_checks_enabled is True  # type: ignore[attr-defined]
+    assert config.semantic_enabled is False  # type: ignore[attr-defined]
+    assert config.visual_checks_enabled is False  # type: ignore[attr-defined]
+    assert config.form_error_checks_enabled is False  # type: ignore[attr-defined]
+    assert config.form_send_empty_forms is False  # type: ignore[attr-defined]
+    # Chrome's name by default since 2026-11-16, while signing in and while
+    # scanning; robots.txt is still read for Axcess.
+    from audit.crawler.user_agent import chromium_user_agent
+
+    assert config.user_agent == chromium_user_agent()  # type: ignore[attr-defined]
+    assert config.robots_user_agent == get_settings().user_agent  # type: ignore[attr-defined]
+    assert browser["user_agent"] == chromium_user_agent()
+
+
+def test_a_sign_in_scan_takes_every_setting_the_public_form_has(
+    seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The settings the sign-in form offers since 2026-11-16 reach the crawl,
+    and the chosen browser name reaches the sign-in window too."""
+    from audit.config import get_settings
+
+    chrome = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
+    )
+    config, browser = _sign_in_config(
+        seeded_db,
+        monkeypatch,
+        {
+            "all_pages": True,
+            "include_subdomain": True,
+            "ignore_robots": False,
+            "static_only": True,
+            "skip_focus": True,
+            "skip_markup": True,
+            "skip_visual": False,
+            "skip_forms": False,
+            "send_empty_forms": True,
+            "user_agent_choice": "chrome_windows",
+            "user_agent": chrome,
+        },
+    )
+    assert config.max_pages is None  # type: ignore[attr-defined]
+    assert config.allow_subdomains is True  # type: ignore[attr-defined]
+    assert config.ignore_robots is False  # type: ignore[attr-defined]
+    # Without scripts, through the signed-in browser's request client.
+    assert config.js_eager is False and config.browser_only is False  # type: ignore[attr-defined]
+    assert config.focus_checks_enabled is False  # type: ignore[attr-defined]
+    assert config.markup_checks_enabled is False  # type: ignore[attr-defined]
+    assert config.visual_checks_enabled is True  # type: ignore[attr-defined]
+    assert config.form_error_checks_enabled is True  # type: ignore[attr-defined]
+    assert config.form_send_empty_forms is True  # type: ignore[attr-defined]
+    assert config.user_agent == chrome  # type: ignore[attr-defined]
+    assert config.robots_user_agent == get_settings().user_agent  # type: ignore[attr-defined]
+    # One name while signing in and while scanning.
+    assert browser["user_agent"] == chrome
+
+
+def test_a_sign_in_scan_refuses_a_browser_name_it_cannot_send(
+    seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from audit.web import server
+
+    db_path, blob_dir, _ = seeded_db
+    monkeypatch.setattr(server, "ManualAuthenticationSession", FakeSignInSession)
+    app = server.create_app(db_path=db_path, blob_dir=blob_dir)
+    with TestClient(
+        app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 45678)
+    ) as local_client:
+        response = local_client.post(
+            "/api/local-login-scans",
+            headers={"origin": "http://127.0.0.1:8765"},
+            json={
+                "seed_url": "https://app.example.test/secure/",
+                "authorization_acknowledged": True,
+                "user_agent_choice": "custom",
+                "user_agent": "two\nlines",
+            },
+        )
+    assert response.status_code == 422, response.text
+
+
 def test_local_login_screenshots_follow_the_rendered_storage_opt_out(
     seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -509,13 +674,13 @@ def test_local_login_screenshots_follow_the_rendered_storage_opt_out(
     assert config.capture_screenshots is False
 
 
-def test_local_login_scan_rejects_more_than_four_workers(client: TestClient) -> None:
+def test_local_login_scan_rejects_more_than_eight_workers(client: TestClient) -> None:
     response = client.post(
         "/api/local-login-scans",
         json={
             "seed_url": "https://app.example.test/secure/",
             "authorization_acknowledged": True,
-            "workers": 5,
+            "workers": 9,
         },
     )
 
@@ -680,7 +845,7 @@ def test_background_crawl_startup_failure_finishes_scan(
             (canonical_seed,),
         )
 
-    async def _fail_before_queue(_conn, _config):  # type: ignore[no-untyped-def]
+    async def _fail_before_queue(_conn, _config, **_kwargs):  # type: ignore[no-untyped-def]
         raise RuntimeError("browser could not start")
 
     monkeypatch.setattr(server, "run_crawl", _fail_before_queue)
@@ -751,7 +916,7 @@ def test_prepare_scan_row_leaves_a_signed_in_scan_alone(
     db_path, _, _ = seeded_db
     seed = "https://app.example.test/secure/"
     signed_in_config = server.CrawlConfig(seed_url=seed, resumable=False)
-    signed_in_id = server._prepare_scan_row(db_path, signed_in_config, resume_interrupted=False)
+    signed_in_id = server._prepare_scan_row(db_path, signed_in_config)
 
     anonymous_id = server._prepare_scan_row(db_path, server.CrawlConfig(seed_url=seed))
 
@@ -1464,7 +1629,25 @@ def test_export_xlsx_route(client: TestClient, seeded_db: tuple[object, object, 
     assert load_workbook(BytesIO(resp.content)).sheetnames[0] == "Summary"
 
 
-@pytest.mark.parametrize("fmt", ("csv", "json", "jira", "markdown", "audit", "xlsx"))
+def test_export_its_route(client: TestClient, seeded_db: tuple[object, object, int]) -> None:
+    """The ITS technical review downloads as the team's own template, filled in."""
+    db_path, _, scan_id = seeded_db
+    _complete_evaluation(client, db_path, scan_id)
+    resp = client.get(f"/api/scans/{scan_id}/export/its")
+    assert resp.status_code == 200
+    assert "spreadsheetml.sheet" in resp.headers["content-type"]
+    assert f'filename="scan_{scan_id}.its.xlsx"' in resp.headers["content-disposition"]
+    assert load_workbook(BytesIO(resp.content)).sheetnames == [
+        "Coversheet",
+        "Test Plan",
+        "Summary",
+        "Findings Issues",
+        "Reference",
+        "Reference Impact",
+    ]
+
+
+@pytest.mark.parametrize("fmt", ("csv", "json", "jira", "markdown", "audit", "xlsx", "its"))
 def test_incomplete_evaluation_export_requires_explicit_draft_acknowledgement(
     client: TestClient,
     seeded_db: tuple[object, object, int],
@@ -1479,7 +1662,7 @@ def test_incomplete_evaluation_export_requires_explicit_draft_acknowledgement(
     assert "draft=acknowledged" in response.json()["detail"]
 
 
-@pytest.mark.parametrize("fmt", ("csv", "json", "jira", "markdown", "audit", "xlsx"))
+@pytest.mark.parametrize("fmt", ("csv", "json", "jira", "markdown", "audit", "xlsx", "its"))
 def test_acknowledged_draft_export_uses_draft_filename_and_visible_label(
     client: TestClient,
     seeded_db: tuple[object, object, int],
@@ -1503,7 +1686,7 @@ def test_acknowledged_draft_export_uses_draft_filename_and_visible_label(
         assert notice["draft"] is True
         assert notice["evaluation_status"] == "draft"
         assert notice["label"] == "DRAFT, INCOMPLETE ACCESSIBILITY EVALUATION"
-    elif fmt == "xlsx":
+    elif fmt in {"xlsx", "its"}:
         workbook = load_workbook(BytesIO(response.content))
         assert workbook.sheetnames[0] == "DRAFT NOTICE"
         assert workbook["DRAFT NOTICE"]["A1"].value == (
@@ -1625,6 +1808,70 @@ def test_export_unknown_format_rejected(
 def test_export_unknown_scan_returns_404(client: TestClient) -> None:
     resp = client.get("/api/scans/99999/export/csv")
     assert resp.status_code == 404
+
+
+# The coding-agent fix brief (Asana 1220313732698508): a completed report
+# only, served through the same export route and refusals as every format.
+
+
+def test_export_fix_brief_route_serves_a_redacted_markdown_brief(
+    client: TestClient, seeded_db: tuple[object, object, int]
+) -> None:
+    db_path, _, scan_id = seeded_db
+    _complete_evaluation(client, db_path, scan_id, actionable_status="in_progress")
+    resp = client.get(f"/api/scans/{scan_id}/export/brief")
+    assert resp.status_code == 200, resp.text
+    assert "text/markdown" in resp.headers["content-type"]
+    # Always the redacted hand-off copy, even without ``redact=true``.
+    assert (
+        f'filename="scan_{scan_id}_REDACTED.fix-brief.md"' in (resp.headers["content-disposition"])
+    )
+    assert resp.headers["x-axcess-export-redaction"] == "best-effort"
+    assert "x-axcess-export-state" not in resp.headers
+    body = resp.text
+    assert body.startswith(f"# Fix brief for a coding agent: Report #{scan_id}\n")
+    assert "REDACTED COPY" in body
+    assert "```untrusted-data" in body
+    # Links back to the app use the request's base URL.
+    assert f"http://testserver/app/scans/{scan_id}/issues/" in body
+
+
+def test_export_fix_brief_draft_needs_the_same_acknowledgement(
+    client: TestClient, seeded_db: tuple[object, object, int]
+) -> None:
+    _, _, scan_id = seeded_db
+    assert client.get(f"/api/scans/{scan_id}/export/brief").status_code == 409
+    resp = client.get(f"/api/scans/{scan_id}/export/brief", params={"draft": "acknowledged"})
+    assert resp.status_code == 200
+    assert resp.headers["x-axcess-export-state"] == "draft"
+    assert f"scan_{scan_id}_DRAFT_REDACTED.fix-brief.md" in resp.headers["content-disposition"]
+    assert resp.text.startswith("> **DRAFT, INCOMPLETE ACCESSIBILITY EVALUATION**")
+    # Asking for redaction changes nothing: the brief is already redacted.
+    redacted = client.get(
+        f"/api/scans/{scan_id}/export/brief",
+        params={"draft": "acknowledged", "redact": "true"},
+    )
+    assert redacted.status_code == 200
+    assert redacted.text.count("REDACTED COPY") == 1
+
+
+def test_export_fix_brief_of_a_deleted_or_unknown_scan_returns_404(
+    client: TestClient, seeded_db: tuple[object, object, int]
+) -> None:
+    _, _, scan_id = seeded_db
+    assert client.delete(f"/api/scans/{scan_id}").status_code == 200
+    assert client.get(f"/api/scans/{scan_id}/export/brief").status_code == 404
+    assert client.get("/api/scans/99999/export/brief").status_code == 404
+
+
+def test_export_options_list_the_fix_brief_as_redacted(
+    client: TestClient, seeded_db: tuple[object, object, int]
+) -> None:
+    _, _, scan_id = seeded_db
+    options = client.get(f"/api/scans/{scan_id}/exports").json()
+    brief = next(entry for entry in options["formats"] if entry["format"] == "brief")
+    assert brief["filename"] == f"scan_{scan_id}_DRAFT_REDACTED.fix-brief.md"
+    assert brief["size_bytes"] > 0
 
 
 def test_legacy_jinja_export_alias_is_gone(client: TestClient) -> None:
@@ -1757,7 +2004,14 @@ async def test_login_handoff_starts_the_crawl_where_sign_in_landed(
             assert not headless
 
         def create_shared_js_fetcher(self, **kwargs):  # type: ignore[no-untyped-def]
-            return SimpleNamespace()
+            # The handoff reads the fetcher's tab pool (one signed-in tab per
+            # worker); None means no pool, as for one worker.
+            return SimpleNamespace(tab_pool=None)
+
+        def create_authenticated_file_fetcher(self):  # type: ignore[no-untyped-def]
+            # The document check's downloads go through the signed-in
+            # browser (2026-11-16); this test never downloads one.
+            return None
 
         async def close(self):  # type: ignore[no-untyped-def]
             return None
@@ -2217,6 +2471,31 @@ def test_local_login_scan_defaults_to_wcag_21(
     assert getattr(captured["config"], "wcag_version", None) == "2.1"
 
 
+def test_local_login_scan_defaults_to_four_tabs_and_accepts_eight(
+    seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One signed-in tab per worker; four by default, at most eight."""
+    status, captured = _local_login_post(seeded_db, monkeypatch)
+    assert status == 201
+    assert captured["config"].workers == 4
+    assert captured["config"].concurrency_per_host == 4
+    status, captured = _local_login_post(seeded_db, monkeypatch, workers=8)
+    assert status == 201
+    assert captured["config"].workers == 8
+
+
+def test_scan_detail_carries_the_scan_note(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    db_path, _, scan_id = seeded_db
+    assert client.get(f"/api/scans/{scan_id}").json()["scan_note"] is None
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE scans SET scan_note = 'Went back to one tab.' WHERE id = ?", (scan_id,)
+        )
+    assert client.get(f"/api/scans/{scan_id}").json()["scan_note"] == "Went back to one tab."
+
+
 @pytest.mark.parametrize("bad", ["3.0", "2.0", 2.1, None])
 def test_local_login_scan_rejects_an_unknown_wcag_version(
     seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch, bad: object
@@ -2308,7 +2587,11 @@ def test_a_sign_in_makes_no_scan_row_and_no_report(
         "forget_in_seconds",
         "already_waiting",
         "settings",
+        # The Google step's state, None without "Sign in to Google for
+        # Google files" (2026-11-26); never session data.
+        "google",
     }
+    assert state["google"] is None
 
 
 def test_starting_creates_the_scan_row_and_starts_the_crawl(
@@ -2598,3 +2881,19 @@ def test_quitting_axcess_ends_a_waiting_sign_in(
     session = fake_sign_in.instances[0]
     assert session.closed and session.kept is None
     assert app.state.local_sign_ins.current() is None  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("skip", [False, True])
+def test_a_sign_in_scan_checks_documents_only_through_the_signed_in_browser(
+    seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch, skip: bool
+) -> None:
+    """The document check is a sign-in setting too (2026-11-16): on unless
+    turned off, marked as signed in, so the crawl downloads its PDFs only
+    through the signed-in browser and refuses to start the check without
+    it."""
+    from audit.crawler.orchestrator import _linked_files_on
+
+    config, _ = _sign_in_config(seeded_db, monkeypatch, {"skip_documents": skip})
+    assert config.documents_signed_in is True  # type: ignore[attr-defined]
+    assert config.linked_files_enabled is (not skip)  # type: ignore[attr-defined]
+    assert _linked_files_on(config) is (not skip)  # type: ignore[arg-type]

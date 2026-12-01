@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import socket
+from pathlib import Path
 
 import httpx
 import pytest
@@ -18,6 +21,8 @@ async def test_local_image_assessment_keeps_only_a_bounded_signal() -> None:
     captured: dict[str, object] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":  # the model runs on this computer
+            return httpx.Response(200, json={"models": [{"name": "local-test"}]})
         captured["path"] = request.url.path
         payload = json.loads(request.content)
         captured["image_count"] = len(payload["images"])
@@ -40,7 +45,12 @@ async def test_local_image_assessment_keeps_only_a_bounded_signal() -> None:
 
 @pytest.mark.asyncio
 async def test_local_image_assessment_rejects_untrusted_model_shape() -> None:
-    def handler(_: httpx.Request) -> httpx.Response:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":  # the model runs on this computer
+            return httpx.Response(200, json={"models": [{"name": "local-test"}]})
+        calls.append(request.url.path)
         return httpx.Response(
             200,
             json={
@@ -60,6 +70,8 @@ async def test_local_image_assessment_rejects_untrusted_model_shape() -> None:
         transport=httpx.MockTransport(handler),
     ) as local:
         assert await local.assess_image(bytearray(b"image")) is None
+    # Refused for the answer's shape, after the model was asked.
+    assert calls == ["/api/generate"]
 
 
 def test_companion_only_accepts_loopback_ollama_and_detects_login_forms() -> None:
@@ -76,6 +88,32 @@ def test_companion_only_accepts_loopback_ollama_and_detects_login_forms() -> Non
     assert not companion.looks_like_authentication_page(
         "https://app.example.test/dashboard", b"<main>Account overview</main>"
     )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="UNIX sockets need a POSIX system")
+def test_companion_accepts_only_this_users_unix_socket(tmp_path: Path) -> None:
+    """The desktop's private AI service is a socket file this user owns."""
+    path = tmp_path / "s.sock"
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        server.bind(str(path))
+        assert companion.is_own_unix_socket(str(path))
+        # The same socket by a relative path is refused: only absolute paths.
+        relative = os.path.relpath(path)
+        assert not os.path.isabs(relative)
+        assert not companion.is_own_unix_socket(relative)
+        # A link to the socket is not the socket (no following symlinks).
+        link = tmp_path / "link.sock"
+        link.symlink_to(path)
+        assert not companion.is_own_unix_socket(str(link))
+    finally:
+        server.close()
+    regular = tmp_path / "regular.sock"
+    regular.write_text("not a socket")
+    assert not companion.is_own_unix_socket(str(regular))
+    assert not companion.is_own_unix_socket(str(tmp_path / "missing.sock"))
+    assert not companion.is_own_unix_socket(str(tmp_path))
+    assert not companion.is_own_unix_socket("")
 
 
 def test_companion_indexes_each_axe_violation_once() -> None:

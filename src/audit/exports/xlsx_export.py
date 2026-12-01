@@ -77,6 +77,7 @@ from audit.exports.collector import ExportScan
 from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES_LABEL, REVIEW_LANE_LABELS
 from audit.logging import get_logger
 from audit.web import issues
+from audit.web.screen_reader_checks import as_text_lines
 
 log = get_logger(__name__)
 
@@ -132,6 +133,8 @@ _GUIDANCE_TEMPLATE = (
     "Prioritization Guidance, Start with rows marked "
     f"{REVIEW_LANE_LABELS['likely_barrier']} in the How sure column: a rule "
     "check failed, so check each one on the page, then fix it. Rows marked "
+    f"{REVIEW_LANE_LABELS['measured']} were measured in a browser with no AI: "
+    "check each one on the page before you report it. Rows marked "
     f"{REVIEW_LANE_LABELS['expert_review']} need a person to decide whether "
     "they are real problems before you report them. Rows marked "
     f"{REVIEW_LANE_LABELS['informational']} are not problems to fix. Among "
@@ -146,6 +149,11 @@ _GUIDANCE_TEMPLATE = (
     "the table is sorted by Axcess's priority score (occurrence count, "
     "impact, and reach)."
 )
+
+
+def _axe_version_text(version: str | None) -> str:
+    """Which axe-core rules the scan ran, for the summaries."""
+    return f"axe-core {version}" if version else "Not recorded for this report"
 
 
 def _guidance(wcag_version: str) -> str:
@@ -376,7 +384,12 @@ class _Ticket:
     def reproduce(self) -> str:
         if self.detail is None:
             return ""
-        return plain_text(self.detail.verify_manual or self.detail.verify_automated or "")
+        text = plain_text(self.detail.verify_manual or self.detail.verify_automated or "")
+        check = self.detail.screen_reader_check
+        if check is None:
+            return text
+        # The same Mac and Windows steps the issue guidance shows.
+        return "\n".join([text, *as_text_lines(check)]).strip()
 
     @property
     def help_url(self) -> str:
@@ -435,7 +448,9 @@ def _scan_environment(scan: ExportScan, conn: sqlite3.Connection) -> str:
     return ". ".join(parts) + ".\n" + _ENVIRONMENT_TO_SUPPLY
 
 
-def _build_tickets(conn: sqlite3.Connection, scan: ExportScan) -> list[_Ticket]:
+def _build_tickets(
+    conn: sqlite3.Connection, scan: ExportScan, *, redact: bool = False
+) -> list[_Ticket]:
     # Read the authored rule copy once for the whole workbook, not once per
     # issue: a scan with 200 issue types would otherwise re-parse the YAML
     # 200 times to answer the same question.
@@ -448,7 +463,7 @@ def _build_tickets(conn: sqlite3.Connection, scan: ExportScan) -> list[_Ticket]:
     rows = issues.list_issues(conn, scan.id)
     tickets: list[_Ticket] = []
     for index, row in enumerate(rows):
-        locations, overflow = issue_locations(conn, row)
+        locations, overflow = issue_locations(conn, row, redact=redact)
         tickets.append(
             _Ticket(
                 index=index,
@@ -962,6 +977,7 @@ def _build_summary_sheet(
         seed_url_cell.hyperlink = scan.seed_url
         seed_url_cell.style = "Hyperlink"
     metric("Audited against", f"WCAG {scan.wcag_version} Level {scan.axe_level}")
+    metric("Rule check (axe) version", _axe_version_text(scan.axe_core_version))
     metric("Pages crawled", scan.page_count)
     metric("Audit date", audit_date)
     r += 1
@@ -1154,6 +1170,8 @@ def _build_page_references_sheet(
     scan: ExportScan,
     conn: sqlite3.Connection,
     cards: list[AuditCard],
+    *,
+    redact: bool = False,
 ) -> None:
     """List every issue/page pairing with plain-language element locations."""
     rows: list[tuple[Any, ...]] = []
@@ -1173,7 +1191,7 @@ def _build_page_references_sheet(
                 if card is not None
                 else [
                     location
-                    for location in issue_locations(conn, issue)[0]
+                    for location in issue_locations(conn, issue, redact=redact)[0]
                     if location.page_url == page.page_url
                 ]
             )
@@ -1396,8 +1414,14 @@ def render_xlsx(
     auditor: str = "Axcess",
     audit_date: str | None = None,
     blob_store: BlobStore | None = None,
+    redact: bool = False,
 ) -> bytes:
     """Render the full Excel audit workbook and return the .xlsx bytes.
+
+    ``redact`` is for a redacted download: the plain-language element
+    locations are then written from a redacted copy of the evidence (see
+    ``audit_report._locations_for_row``). The caller still runs
+    ``redaction.redact_export`` over the finished workbook.
 
     The sheet count varies with the number of issues:
 
@@ -1426,7 +1450,7 @@ def render_xlsx(
     location screenshot beside its instance table.
     """
     date_str = audit_date or _fmt_date(scan.finished_at or scan.started_at)
-    cards, dropped, best_practice = build_audit_cards(conn, scan)
+    cards, dropped, best_practice = build_audit_cards(conn, scan, redact=redact)
 
     wb = Workbook()
     summary = wb.active
@@ -1444,7 +1468,7 @@ def render_xlsx(
 
     # Names are reserved before any sheet is written: the index links to
     # them, so the link and the tab have to agree on the truncated name.
-    tickets = _build_tickets(conn, scan)
+    tickets = _build_tickets(conn, scan, redact=redact)
     environment = _scan_environment(scan, conn)
     # Names are reserved before any sheet is written: the index links to
     # them, so the link and the tab have to agree on the truncated name.
@@ -1475,7 +1499,9 @@ def render_xlsx(
     if pooled:
         _build_pooled_instances_sheet(wb.create_sheet(_POOLED_SHEET), pooled)
     _build_hotspots_sheet(wb.create_sheet("Page Hotspots"), cards)
-    _build_page_references_sheet(wb.create_sheet("Page References"), scan, conn, cards)
+    _build_page_references_sheet(
+        wb.create_sheet("Page References"), scan, conn, cards, redact=redact
+    )
     _build_dom_states_sheet(wb.create_sheet(CLICK_THROUGH), conn, scan)
     _build_affected_sheet(wb.create_sheet("Who's Affected"), cards)
     _build_coverage_sheet(wb.create_sheet("Coverage & Method"))

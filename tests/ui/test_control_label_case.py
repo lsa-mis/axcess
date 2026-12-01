@@ -34,6 +34,8 @@ _NAMES = {
     "WCAG",
     "Alfa",
     "Excel",
+    # Microsoft Word, named beside Excel in the document check's hint.
+    "Word",
     "Markdown",
     "Ollama",
     "Chromium",
@@ -41,8 +43,21 @@ _NAMES = {
     "Tesseract",
     "Windows",
     "Mac",
+    "Android",
     "GitHub",
     "Google",
+    # Google Drive, named in the document check's hint (2026-11-16).
+    "Drive",
+    # Microsoft PowerPoint, Google Docs and Google Slides, named in the
+    # document check's hint since the Word and PowerPoint check (2026-11-17).
+    "PowerPoint",
+    "Doc",
+    "Docs",
+    "Slides",
+    # Google Sheets, named beside Docs and Slides in "Sign in to Google for
+    # Google files" (2026-11-26): "each Google Doc, Sheet and Slides file".
+    "Sheet",
+    "Sheets",
     "Siteimprove",
     "XPath",
     "Level",
@@ -68,15 +83,31 @@ _NAMES = {
 
 # Named terms the interface capitalizes wherever they appear, as whole
 # phrases, so "Delete Page" still fails while "the Page inspector" passes.
-# Each is one name from docs/plain-language.md's terms table or lib/.
+# Each is one name from docs/plain-language.md's terms table or lib/, or a
+# product name of more than one word, which has to be matched whole: "Code"
+# alone in ``_NAMES`` would let "Copy Code" pass.
 _PHRASES = (
     "Mostly sure",  # issue type, lib/terms.ts
+    "Measured",  # issue type, lib/terms.ts
     "Not sure",  # issue type, lib/terms.ts
     "For information",  # issue type, lib/terms.ts
+    "How sure",  # the Issues column those four values fill, COLUMN_LABEL.Type
+    # The other Issues columns with a "?" that names them (Issues.tsx, ColumnHelp).
+    "Where it shows",
+    "Priority",
     "Best practice",  # level, docs/plain-language.md
     "Rule check",  # check name: Rule check (axe), Rule check (Alfa)
     "Page inspector",  # the tool's name
     "Click-Through",  # the feature's one name, lib/labels.ts CLICK_THROUGH
+    # The organization and team the ITS technical review export is for
+    # (ExportMenu.tsx); both are proper names.
+    "University of Michigan Information and Technology Services",
+    "Accessibility Team",
+    "Claude Code",  # product name, in the fix brief's export hints, lib/terms.ts
+    # Google's own menu and item names, as Google writes them, in "Sign in to
+    # Google for Google files" ("File, Details"): matched whole, so a lone
+    # "File" or "Details" elsewhere still fails.
+    "File, Details",
 )
 
 _WORD = re.compile("[A-Za-z][A-Za-z'\u2019-]*")
@@ -111,6 +142,9 @@ def title_case_words(text: str) -> list[str]:
             match = _WORD.match(bare)
             if match and match.group(0) in _NAMES:
                 continue
+            # A name's possessive ("Google's") is still the name.
+            if re.sub("['\u2019]s$", "", bare) in _NAMES:
+                continue
             wrong.append(bare)
     return wrong
 
@@ -120,9 +154,15 @@ def test_the_check_catches_title_case() -> None:
     assert title_case_words("Delete Report #40") == ["Report"]
     assert title_case_words("Start a scan") == []
     assert title_case_words("Rule check (Alfa)") == []
+    # A name's possessive, and Google's menu names only as the whole phrase.
+    assert title_case_words("signs out of Google\u2019s browser") == []
+    assert title_case_words("read from Google (File, Details)") == []
+    assert title_case_words("Open the File menu") == ["File"]
     assert title_case_words("Export to Excel. Open the PDF") == []
     assert title_case_words("Open example.com") == []
     assert title_case_words("Open the Page inspector") == []
+    assert title_case_words("Paste into Claude Code or another agent") == []
+    assert title_case_words("Copy Code") == ["Code"]
     assert title_case_words("Delete Page") == ["Page"]
     assert title_case_words("Search everything (Cmd+K)") == []
 
@@ -136,8 +176,10 @@ _COLLECT = r"""
     '[role=option]', 'option', '[role=switch]', '[role=radio]',
     '[role=checkbox]', 'summary', 'label',
   ].join(',');
-  // Text from the scanned site is shown as the site wrote it.
-  const scanned = '[data-scanned-content], code, pre, kbd, samp';
+  // Text from the scanned site is shown as the site wrote it,
+  // and so is a title quoted from the W3C, such as a WCAG criterion's name
+  // ("Contrast (Minimum)"), marked [data-official-title].
+  const scanned = '[data-scanned-content], [data-official-title], code, pre, kbd, samp';
   const out = [];
   for (const el of document.querySelectorAll(selector)) {
     const label = el.getAttribute('aria-label');
@@ -199,9 +241,13 @@ async def _labels_on(new_page: Any, url: str, *, open_groups: bool = False) -> l
         "/app/scans/new",
         "/app/scans/{scan_id}",
         "/app/scans/{scan_id}/issues",
+        "/app/scans/{scan_id}/pages",
+        "/app/scans/{scan_id}/documents",
         "/app/scans/{scan_id}/compare",
         "/app/scans/{scan_id}/compare/changes",
         "/app/tracking",
+        "/app/coverage",
+        "/app/coverage/found",
         "/app/about",
         "/app/settings",
         "/app/no-such-page",

@@ -16,6 +16,21 @@ import respx
 from audit.analyzer.ollama_base import OllamaError
 from audit.analyzer.semantic.ollama_text import OllamaTextProvider
 
+
+@pytest.fixture(autouse=True)
+def _no_remote_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests mock only /api/generate; the model runs on this computer.
+
+    The /api/tags read that refuses a cloud model is tested in
+    tests/unit/test_ollama_cloud_models.py.
+    """
+
+    async def local(*_args: object) -> None:
+        return None
+
+    monkeypatch.setattr("audit.analyzer.ollama_base.why_not_local", local)
+
+
 BASE = "http://ollama-test.local"
 MODEL = "qwen2.5:7b-instruct"
 
@@ -138,6 +153,50 @@ async def test_generate_retries_on_5xx_then_succeeds() -> None:
 
     assert out == json.dumps({"ok": True})
     assert route.call_count == 2
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_the_answer_length_is_capped() -> None:
+    """2026-11-19: without a cap the model wrote for over two minutes."""
+    from audit.analyzer.semantic.budget import ANSWER_TOKENS
+
+    route = respx.post(f"{BASE}/api/generate").mock(
+        return_value=httpx.Response(200, json=_reply({"ok": True}))
+    )
+    async with httpx.AsyncClient() as client:
+        provider = OllamaTextProvider(client, model=MODEL, base_url=BASE)
+        await provider.generate("p")
+    assert json.loads(route.calls[0].request.content)["options"]["num_predict"] == ANSWER_TOKENS
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_schema_replaces_plain_json_mode() -> None:
+    """2026-11-19: with only "some JSON" the Small model answered {} or
+    {{{{{{{{ to most requests; the answer is now held to the shape."""
+    from audit.analyzer.semantic.budget import violations_schema
+
+    route = respx.post(f"{BASE}/api/generate").mock(
+        return_value=httpx.Response(200, json=_reply({"violations": []}))
+    )
+    async with httpx.AsyncClient() as client:
+        provider = OllamaTextProvider(client, model=MODEL, base_url=BASE)
+        await provider.generate_json("p", json_schema=violations_schema(3))
+    assert json.loads(route.calls[0].request.content)["format"] == violations_schema(3)
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_timeout_is_not_sent_again() -> None:
+    """At temperature 0 the same prompt times out the same way; a retry only
+    repeats the wait (three 2-minute timeouts on one page, 2026-11-19)."""
+    route = respx.post(f"{BASE}/api/generate").mock(side_effect=httpx.ReadTimeout("slow"))
+    async with httpx.AsyncClient() as client:
+        provider = OllamaTextProvider(client, model=MODEL, base_url=BASE, max_attempts=3)
+        with pytest.raises(OllamaError, match="did not answer within"):
+            await provider.generate("p")
+    assert route.call_count == 1
 
 
 @pytest.mark.asyncio

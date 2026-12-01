@@ -9,12 +9,14 @@ read-only MCP tools use the same scope and manual-test record.
 from __future__ import annotations
 
 import gzip
+import json
 import sqlite3
 from collections import defaultdict
 from typing import Any
 
-from audit import coverage_matrix
+from audit import coverage_matrix, occurrence_reviews
 from audit.analyzer.alfa_evidence import normalize_finding
+from audit.analyzer.alfa_states import screenshot_focused
 from audit.analyzer.semantic.extractor import locate_ordinals
 from audit.extractor.html_images import locate_image_refs
 from audit.extractor.svg_text import locate_inline_svg_text
@@ -483,6 +485,13 @@ def get_page_evidence(
             (page_id, scan_id),
         ).fetchall()
     ]
+    # Whether each screenshot was taken with focus on the element, so the
+    # page can say so beside it (alfa_states.screenshot_focused).
+    config = _scan_config(conn, scan_id)
+    for finding in findings:
+        finding["screenshot_focused"] = bool(finding.get("screenshot_hash")) and (
+            screenshot_focused(config, str(finding["pipeline"]), str(finding["rule_id"]))
+        )
     images = [
         dict(row)
         for row in conn.execute(
@@ -507,6 +516,21 @@ def get_page_evidence(
     )
     for image in images:
         image["issue_key"] = issue_keys.get(int(image.pop("image_id")))
+    # Whether a fix suggestion can be asked for each occurrence, by the rule
+    # the suggestion service applies, so a screen never offers a button that
+    # is refused.
+    from audit.suggest.context import suggestable
+
+    finding_ok, image_ok = suggestable(
+        conn,
+        scan_id,
+        finding_ids=[int(f["id"]) for f in findings],
+        image_issue_keys=[image["issue_key"] for image in images],
+    )
+    for finding, can in zip(findings, finding_ok, strict=True):
+        finding["can_suggest"] = can
+    for image, can in zip(images, image_ok, strict=True):
+        image["can_suggest"] = can
     # The saved copy is the exact document the image check and the AI review
     # read, so their own walks over it give back the element each occurrence
     # came from. Read only when something needs it.
@@ -523,14 +547,24 @@ def get_page_evidence(
         and "[ord=" in (f.get("target_selector") or "")
     ]
     if images or ordinal:
-        saved = _saved_copy(conn, page_id)
+        saved = saved_copy(conn, page_id)
         if saved is not None:
             _add_element_places(saved[0], ordinal)
             _add_image_locators(saved[0], saved[1], images)
+    # A person's review of each occurrence (decision, issue notes), which
+    # the inspector shows and edits beside the circled element. None when
+    # there is no review, or the reviews cannot be read.
+    by_finding, by_image = occurrence_reviews.reviews_for_page(
+        conn, scan_id=scan_id, page_id=page_id
+    )
+    for finding in findings:
+        finding["review"] = by_finding.get(int(finding["id"]))
+    for image in images:
+        image["review"] = by_image.get(int(image["occurrence_id"]))
     return {"page": dict(page), "a11y_findings": findings, "image_occurrences": images}
 
 
-def _saved_copy(conn: sqlite3.Connection, page_id: int) -> tuple[bytes, str] | None:
+def saved_copy(conn: sqlite3.Connection, page_id: int) -> tuple[bytes, str] | None:
     """The page as the scan read it, and the address it was read at; None if not kept."""
     row = conn.execute(
         "SELECT rendered_html, final_url, url_normalized FROM pages WHERE id = ?", (page_id,)
@@ -617,3 +651,13 @@ def _add_image_locators(body: bytes, base_url: str, images: list[dict[str, Any]]
                     "candidate": None,
                     "text": svg.visible_text,
                 }
+
+
+def _scan_config(conn: sqlite3.Connection, scan_id: int) -> dict[str, Any]:
+    """A scan's stored settings, or an empty dict when unreadable."""
+    row = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    try:
+        config = json.loads(row[0]) if row is not None and row[0] else {}
+    except (TypeError, ValueError):
+        return {}
+    return config if isinstance(config, dict) else {}

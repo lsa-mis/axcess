@@ -19,11 +19,11 @@ import secrets
 import shutil
 import sqlite3
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -50,29 +50,59 @@ from pydantic import (
 from starlette.background import BackgroundTask
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from audit import __version__, coverage_matrix, evaluation
+from audit import __version__, coverage_matrix, evaluation, occurrence_reviews
+from audit.ai.manager import AIManager
+from audit.ai.model_client import (
+    ModelEndpoint,
+    ModelServiceError,
+    endpoint_from_settings,
+    make_model_client,
+    open_model_http_client,
+)
+from audit.ai.state import AIConfig, ai_enabled, initialize_preferences, model_service
+from audit.ai.state import effective_settings as effective_ai_settings
+from audit.ai.state import load_config as load_ai_config
+from audit.ai.state import semantic_model as ai_semantic_model
 from audit.analyzer.alfa import AlfaAnalyzer, AlfaResult, chromium_executable_path
 from audit.analyzer.alfa import availability as alfa_availability
+from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer
 from audit.analyzer.focus import FocusProbe
+from audit.analyzer.forms import ErrorIdentificationProbe
 from audit.analyzer.interaction import DEFAULT_BLOCKED_LABELS, InteractionProbe
 from audit.analyzer.keyboard import KeyboardProbe
+from audit.analyzer.markup import MarkupProbe
 from audit.analyzer.model_registry import get_pick
 from audit.analyzer.responsive import ResponsiveProbe
 from audit.analyzer.semantic.registry import supported_criteria
+from audit.analyzer.visual import VisualProbe
 from audit.blob_store import BlobStore
 from audit.config import Settings, get_settings
 from audit.crawler import live_progress, url_policy
-from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, build_search_explorer, run_crawl
+from audit.crawler.orchestrator import (
+    CrawlConfig,
+    CrawlSummary,
+    build_search_explorer,
+    build_vision_provider,
+    model_http_client,
+    run_crawl,
+)
 from audit.crawler.search import SearchConfig, search_url_allowed
+from audit.crawler.tab_pool import TabPool
+from audit.crawler.user_agent import CHROME_CHOICE, chosen_user_agent
 from audit.db import repo
+from audit.db.linked_files import reopen_for_continuing
+from audit.db.reports import record_pages_found, scan_coverage
 from audit.db.schema import connect
 from audit.exports.audit_report import render_audit_report
-from audit.exports.collector import ExportScan, collect_scan
+from audit.exports.collector import DEFAULT_UI_BASE, ExportScan, collect_scan
 from audit.exports.csv_export import render_csv
+from audit.exports.fix_brief import render_fix_brief
+from audit.exports.its_review import render_its_review
 from audit.exports.jira_export import render_jira_csv
 from audit.exports.json_export import render_json
 from audit.exports.markdown_report import render_markdown
+from audit.exports.redaction import redact_export, scan_locators
 from audit.exports.xlsx_export import render_xlsx
 from audit.labels import (
     CLICK_THROUGH,
@@ -80,6 +110,7 @@ from audit.labels import (
     CLICK_THROUGH_STATES,
     click_through_states,
 )
+from audit.linked_files.google_session import GoogleBrowserSession
 from audit.logging import configure_logging, get_logger
 from audit.protected.crypto import DeterministicLocalKms, ProtectedVault
 from audit.protected.models import ProtectedScanStatus, normalize_exact_https_origin
@@ -92,6 +123,20 @@ from audit.protected.repository import (
 )
 from audit.protected.session import ManualAuthenticationSession
 from audit.protected.vaults import resolve_configured_protected_vault
+from audit.suggest import repo as suggestion_repo
+from audit.suggest import service as suggest_service
+from audit.suggest.models import (
+    FeedbackUpdate,
+    OccurrenceKind,
+    SuggestionAvailability,
+    SuggestionCreate,
+    SuggestionRecord,
+)
+from audit.suggest.provider import OllamaSuggestionProvider
+from audit.suggest.provider import Provider as SuggestionProvider
+from audit.suggest.queue import SuggestionWorker
+from audit.suggest.verify import AxeFragmentVerifier
+from audit.suggest.verify import Verifier as SuggestionVerifier
 from audit.synthesizer.diff import compute_diff
 from audit.wcag_version import (
     DEFAULT_WCAG_VERSION,
@@ -100,7 +145,8 @@ from audit.wcag_version import (
     is_wcag_version,
     stored_wcag_version,
 )
-from audit.web import local_sign_in
+from audit.web import image_inventory, linked_files_queries, local_sign_in, pages_queries
+from audit.web.ai_api import build_ai_router
 from audit.web.comparison import (
     MAX_PAGE_SIZE,
     Category,
@@ -109,9 +155,11 @@ from audit.web.comparison import (
     Pipeline,
     SiteHistory,
     compare_reports,
+    has_other_report,
     previous_scan_id,
     site_history,
 )
+from audit.web.coverage_checks import CoverageChecksResponse, coverage_checks
 from audit.web.coverage_status import ROADMAP, SHIPPED, roadmap_counts
 from audit.web.export_options import ExportOptions, PanelFormat, build_export_options
 from audit.web.export_readiness import (
@@ -121,6 +169,12 @@ from audit.web.export_readiness import (
     label_draft_export,
     public_export_filename,
 )
+from audit.web.issue_share import IssueShareError, IssueShareResponse, issue_share
+from audit.web.linked_files_queries import (
+    DocumentOnPage,
+    ScanDocumentResponse,
+    ScanDocumentsResponse,
+)
 from audit.web.local_sign_in import (
     SIGN_IN_KEEP_MINUTES,
     EndedReason,
@@ -128,6 +182,7 @@ from audit.web.local_sign_in import (
     SignInInProgressError,
     SignInRegistry,
 )
+from audit.web.pages_queries import ScanPagesResponse
 from audit.web.protected_api import build_protected_router
 from audit.web.protected_auth import (
     require_protected_identity,
@@ -137,6 +192,10 @@ from audit.web.protected_auth import (
 from audit.web.scan_settings import ScanFormSettings
 
 log = get_logger(__name__)
+#: How long quitting waits for a running scan to stop and close its browser
+#: (``_stop_running_crawl``). The desktop backend gives up on the whole
+#: shutdown a little after this (``audit.desktop_server``).
+CRAWL_STOP_TIMEOUT_S = 15.0
 
 _STATUS_OPTIONS = (
     "new",
@@ -159,6 +218,33 @@ _PAGE_SIZE = 50
 _CONTENT_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+class OccurrenceReviewRequest(BaseModel):
+    """A person's review of the occurrences on one circled element."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    a11y_finding_ids: list[int] = Field(
+        default_factory=list, max_length=occurrence_reviews.MAX_OCCURRENCES_PER_SAVE
+    )
+    page_image_ids: list[int] = Field(
+        default_factory=list, max_length=occurrence_reviews.MAX_OCCURRENCES_PER_SAVE
+    )
+    #: None: not checked yet. "report": checked, a problem to report.
+    #: "repeat": checked, a repeat of one already reported.
+    decision: occurrence_reviews.Decision | None
+    #: Leave out (or null) to set the decision only and keep each
+    #: occurrence's notes, as "Mark … as repeats" does.
+    notes: str | None = Field(default=None, max_length=occurrence_reviews.MAX_NOTES_LENGTH)
+
+
+class OccurrenceReviewResponse(BaseModel):
+    """The review as stored: notes are trimmed and redacted."""
+
+    decision: occurrence_reviews.Decision | None
+    notes: str
+    updated_at: str
+
+
 class LocalLoginScanRequest(BaseModel):
     """Local-only manual-login scan input, never credentials or browser state."""
 
@@ -167,12 +253,54 @@ class LocalLoginScanRequest(BaseModel):
     seed_url: str = Field(min_length=12, max_length=2048)
     approved_auth_origins: tuple[str, ...] = Field(default=(), max_length=32)
     authorization_acknowledged: bool
-    max_pages: int = Field(default=2500, ge=1, le=2500)
+    max_pages: int = Field(default=10_000, ge=1, le=10_000)
+    # "Scan every page it finds": no page limit. ``max_pages`` then only
+    # keeps the form's value. Offered in sign-in scans since 2026-11-16
+    # (the developer's decision: the sign-in form offers every setting the
+    # public form does).
+    all_pages: bool = False
     max_depth: int = Field(default=10, ge=1, le=20)
     rps: float = Field(default=1.0, ge=0.1, le=5.0)
-    workers: int = Field(default=2, ge=1, le=4)
+    # "Pages at once (workers)": one signed-in tab per worker. Each tab after
+    # the first holds a copy of the sign-in;
+    # a copy the site signs out sends the scan back to one tab
+    # (audit.crawler.tab_pool), so more tabs cost speed at worst, not pages.
+    workers: int = Field(default=4, ge=1, le=8)
     show_browser: bool = False
     whole_host: bool = False
+    # The settings below joined the sign-in scan on 2026-11-16, so its form
+    # offers every setting the public form does (the developer's decision).
+    # Before that a sign-in scan stayed on the exact host, ignored
+    # robots.txt, always rendered, always ran the focus and page code
+    # checks, never ran the AI review, the visual check or the form error
+    # check, and always sent Axcess's own browser name.
+    include_subdomain: bool = False
+    # A sign-in scan ignores robots.txt unless asked not to: robots.txt is
+    # written for anonymous crawlers, and the authorization box is the
+    # consent that replaces it.
+    ignore_robots: bool = True
+    # Load each page's code without running its scripts, through the
+    # signed-in browser's own request client (its cookies), never an
+    # anonymous request (``AuthenticatedStaticFetcher``).
+    static_only: bool = False
+    skip_focus: bool = False
+    skip_markup: bool = False
+    # The document check, through the signed-in browser (2026-11-16).
+    skip_documents: bool = False
+    # "Sign in to Google for Google files" (2026-11-26): after the site
+    # sign-in, a second, separate Google window. Its session is used by the
+    # document check alone, for Google files; needs the document check.
+    google_sign_in: bool = False
+    skip_semantic: bool = True
+    skip_visual: bool = True
+    # Off by default in a sign-in scan, unlike a public one: pressing a
+    # form's submit button while signed in acts as the person signed in.
+    skip_forms: bool = True
+    send_empty_forms: bool = False
+    # Chrome's name, as the Chromium Axcess runs, unless the request chose
+    # otherwise (the default since 2026-11-16, as in a public scan).
+    user_agent_choice: str | None = CHROME_CHOICE
+    user_agent: str | None = Field(default=None, max_length=1024)
     scan_engine: Literal["axe", "alfa", "both"] = "axe"
     axe_level: Literal["A", "AA", "AAA"] = "AA"
     wcag_version: WcagVersion = DEFAULT_WCAG_VERSION
@@ -213,6 +341,20 @@ class LocalLoginScanRequest(BaseModel):
             raise ValueError("seed URL must be HTTPS with no credentials, query, or fragment")
         if not self.skip_vlm and self.skip_ocr:
             raise ValueError("VLM classification requires OCR image analysis")
+        if self.google_sign_in and self.skip_documents:
+            # Only the document check uses the Google sign-in; without it a
+            # Google window would open for nothing.
+            raise ValueError(
+                "Sign in to Google for Google files needs the check of the documents "
+                "the pages link to. Turn that check on, or turn off the Google sign-in."
+            )
+        from audit.web.scan_settings import user_agent_refusal
+
+        refusal_ua = user_agent_refusal(
+            {"user_agent_choice": self.user_agent_choice, "user_agent": self.user_agent}
+        )
+        if refusal_ua is not None:
+            raise ValueError(refusal_ua[1])
         if (not self.skip_ocr or not self.skip_vlm) and not self.image_analysis_acknowledged:
             raise ValueError("local protected-image storage acknowledgement is required")
         if self.search:
@@ -223,7 +365,6 @@ class LocalLoginScanRequest(BaseModel):
                 self.search,
                 seed_url=self.seed_url,
                 whole_host=self.whole_host,
-                engine=self.scan_engine,
             )
             if refusal:
                 raise ValueError(refusal)
@@ -233,6 +374,13 @@ class LocalLoginScanRequest(BaseModel):
     def target_origin(self) -> str:
         parsed = urlsplit(self.seed_url)
         return normalize_exact_https_origin(f"{parsed.scheme}://{parsed.netloc}")
+
+    @property
+    def chosen_user_agent(self) -> str | None:
+        """The browser name to send, or None for Axcess's own."""
+        return chosen_user_agent(
+            {"user_agent_choice": self.user_agent_choice, "user_agent": self.user_agent}
+        )
 
 
 @dataclass
@@ -249,6 +397,11 @@ class _LocalLoginRun:
     error: str | None = None
     browser_backgrounded: bool = False
     task: asyncio.Task[Any] | None = None
+    # "Sign in to Google for Google files" (2026-11-26): the Google
+    # sign-in, a browser of its own, handed to the document check only
+    # (``run_crawl(google_files=...)``), never to ``session`` or the page
+    # checks. None without the switch.
+    google: GoogleBrowserSession | None = None
 
 
 # A sign-in ID as ``SignInRegistry`` issues it (``secrets.token_urlsafe``).
@@ -270,6 +423,16 @@ _SIGN_IN_ENDED_MESSAGE: dict[str, str] = {
 }
 
 
+class SignInGoogleStep(BaseModel):
+    """The Google window of a sign-in scan with "Sign in to Google for Google
+    files" (2026-11-26): its state only. Never session data, no address the
+    browser visited, no account name."""
+
+    status: Literal["opening_browser", "awaiting_authentication", "failed"]
+    window_open: bool = False
+    error: str | None = None
+
+
 class LocalSignInResponse(BaseModel):
     """A sign-in in progress, before any scan exists. Never session data.
 
@@ -288,6 +451,70 @@ class LocalSignInResponse(BaseModel):
     forget_in_seconds: int | None = None
     already_waiting: bool = False
     settings: ScanFormSettings | None = None
+    # The Google step, once "next: sign in to Google" was pressed; None
+    # before that and in a scan without the Google sign-in.
+    google: SignInGoogleStep | None = None
+
+
+# Google sign-in for a public scan's Google files (2026-11-26), before the
+# scan exists. Its words, in one place so the tests can pin them.
+_GOOGLE_NOT_SIGNED_IN = (
+    "Google says you are not signed in yet. Finish signing in in the Google window, then try again."
+)
+# A closed Google window is reopened like a closed site sign-in window
+# (2026-11-26): the same answers as ``api_reopen_local_sign_in``, for Google.
+_GOOGLE_ALREADY_OPEN = "The Google window is already open."
+_GOOGLE_REOPEN_FAILED = (
+    "Axcess could not reopen the Google window. Your Google sign-in is still kept. "
+    "Try again, or start the scan."
+)
+_GOOGLE_OPEN_FAILED = (
+    "Axcess could not open the Google window. Check that Chromium for Playwright is "
+    "installed, then try again."
+)
+_GOOGLE_LOCAL_ONLY = (
+    "Google sign-in works only on the computer that runs Axcess: the Google window opens there."
+)
+# The same, for the Google step of a sign-in scan (2026-11-26), whose cancel
+# button is "Cancel sign-in": it ends the site sign-in and the Google one.
+_SIGN_IN_GOOGLE_FIRST = "Sign in to Google first."
+_SIGN_IN_GOOGLE_OPENING = "Wait for the Google window to open, then sign in to Google."
+_SIGN_IN_GOOGLE_HANDOVER_FAILED = (
+    "Axcess could not move your Google sign-in to the scan. It signed out of Google and "
+    "deleted that browser's data. Your sign-in to the site is still kept. Sign in to "
+    "Google again, then start the scan."
+)
+_SIGN_IN_GOOGLE_NOT_ASKED = (
+    "This scan does not sign in to Google. To check Google files with a Google sign-in, "
+    "cancel this sign-in and turn on Sign in to Google for Google files."
+)
+
+
+class GoogleSignInResponse(BaseModel):
+    """A Google sign-in in progress, before its public scan exists.
+
+    Never session data: no cookie, no address the browser visited, no
+    account name. ``settings`` are the New scan form's own fields, so the
+    form can be refilled.
+    """
+
+    sign_in_id: str
+    status: Literal["opening_browser", "awaiting_authentication", "cancelled", "expired", "failed"]
+    window_open: bool = False
+    error: str | None = None
+    keep_minutes: int = SIGN_IN_KEEP_MINUTES
+    already_waiting: bool = False
+    settings: ScanFormSettings | None = None
+
+
+class CurrentGoogleSignInResponse(BaseModel):
+    """``GET /api/google-sign-ins/current``: the waiting Google sign-in, if any.
+
+    The same answer, for the same reason, as ``CurrentLocalSignInResponse``:
+    New scan returns to a sign-in still waiting after the person left it.
+    """
+
+    sign_in: GoogleSignInResponse | None
 
 
 class CurrentLocalSignInResponse(BaseModel):
@@ -494,13 +721,18 @@ _EXPORT_RENDERERS: dict[str, Any] = {
     "json": render_json,
     "jira": render_jira_csv,
     "markdown": render_markdown,
-    # `audit` and `xlsx` are rendered via a special-case branch in the route
-    # handler because they need the live `conn` (not just the collector
+    # `audit`, `xlsx` and `its` are rendered via a special-case branch in the
+    # route handler because they need the live `conn` (not just the collector
     # result) to build their issue tables. The entries here exist only so
     # the format-validation check (`fmt in _EXPORT_RENDERERS`) accepts them;
     # the values are unused for those formats.
     "audit": render_audit_report,
     "xlsx": render_xlsx,
+    # The U-M ITS Accessibility Team's Technical Review template, filled in.
+    "its": render_its_review,
+    # The coding-agent fix brief also needs the live `conn` (it reads the
+    # issue list), so it has its own branch in `render_public_export`.
+    "brief": render_fix_brief,
 }
 _EXPORT_MEDIA_TYPES = {
     "csv": "text/csv; charset=utf-8",
@@ -509,6 +741,8 @@ _EXPORT_MEDIA_TYPES = {
     "markdown": "text/markdown; charset=utf-8",
     "audit": "text/markdown; charset=utf-8",
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "its": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "brief": "text/markdown; charset=utf-8",
 }
 _EXPORT_EXTENSIONS = {
     "csv": "csv",
@@ -517,7 +751,13 @@ _EXPORT_EXTENSIONS = {
     "markdown": "md",
     "audit": "audit.md",
     "xlsx": "xlsx",
+    "its": "its.xlsx",
+    "brief": "fix-brief.md",
 }
+#: Formats that are always redacted, whatever the ``redact`` query asks: the
+#: fix brief is made to be handed to a coding agent, so it never carries the
+#: unredacted evidence.
+_ALWAYS_REDACTED_FORMATS = frozenset({"brief"})
 
 _BASE_DIR = Path(__file__).resolve().parent
 _FRONTEND_DIST = _BASE_DIR / "frontend" / "dist"
@@ -598,25 +838,20 @@ def _search_setup_refusal(
     *,
     seed_url: str,
     whole_host: bool,
-    engine: str,
     static_only: bool = False,
 ) -> str:
     """Return the one setting that makes a configured search unusable.
 
     Each cause has its own fix, and they are not interchangeable: an
-    out-of-scope page URL is corrected in a different box from an engine
-    choice. Returns an empty string when the setup is usable.
+    out-of-scope page URL is corrected in a different box from Fast scan.
+    Returns an empty string when the setup is usable. Alfa alone may search
+    in either scan type since 2026-11-23: it checks the crawler's own tab.
     """
 
     if static_only:
         return (
             "Search-driven pages: unavailable in static-only mode, "
             "because searching needs Axcess' browser."
-        )
-    if engine == "alfa":
-        return (
-            "Search-driven pages: needs axe-core. "
-            "Choose axe-core or both engines, or turn the search off."
         )
     if not search_url_allowed(search, seed_url, whole_host=whole_host):
         return (
@@ -678,9 +913,18 @@ def create_app(
     blob_dir: Path | None = None,
     *,
     protected_vault: ProtectedVault | None = None,
+    suggestion_provider: SuggestionProvider | None = None,
+    suggestion_verifier: SuggestionVerifier | None = None,
 ) -> FastAPI:
     """Build the FastAPI app. Accepts overrides so tests can point at tmp paths."""
-    settings = get_settings()
+    base_settings = get_settings()
+    initialize_preferences(
+        base_settings, existing_install=(db_path or base_settings.db_path).exists()
+    )
+    # The desktop AI setup (if any) chooses the Ollama address and models.
+    # ``settings`` is rebound when that setup changes, so every route below
+    # reads the current choice.
+    settings = effective_ai_settings(base_settings)
     resolved_db = db_path or settings.db_path
     slow_request_ms = settings.slow_request_ms
     resolved_blob = blob_dir or settings.blob_dir
@@ -806,6 +1050,16 @@ def create_app(
     )
     app.state.local_sign_ins = sign_ins
     sign_in_watch: dict[str, asyncio.Task[None] | None] = {"task": None}
+    # Google sign-ins for a public scan's Google files (2026-11-26): the same
+    # rules (memory only, one at a time, forgotten 30 minutes after the
+    # window closes), a registry of their own. ``google_session_factory``
+    # lets a test hand in a fake; None makes a real GoogleBrowserSession.
+    google_sign_ins: SignInRegistry[GoogleBrowserSession] = SignInRegistry(
+        keep_for_s=local_sign_in.SIGN_IN_KEEP_SECONDS
+    )
+    app.state.google_sign_ins = google_sign_ins
+    app.state.google_session_factory = None
+    google_watch: dict[str, asyncio.Task[None] | None] = {"task": None}
 
     # Startup sweep: any scan left in 'running' when the server boots is
     # stale by definition, its live asyncio task is gone. Flip those to
@@ -888,12 +1142,40 @@ def create_app(
             retention_task = asyncio.create_task(_protected_retention_worker())
 
     @app.on_event("shutdown")
+    async def _stop_running_crawl() -> None:
+        """Quitting Axcess stops a running scan and closes its browsers.
+
+        It has to happen here, while the event loop still runs everything.
+        Left to ``asyncio.run``'s final sweep, the crawl was cancelled in the
+        same breath as Playwright's own connection task, so a worker waiting
+        on the browser waited forever: the process never exited, and its
+        Playwright driver and Chromium windows were left running for hours
+        after the desktop app closed (2026-11-20). Stopped here, the crawl's
+        own cleanup closes the browser, and the report is left "Not
+        finished", so Continue scan can carry it on.
+        """
+        task = crawl_state.get("task")
+        if not isinstance(task, asyncio.Task) or task.done():
+            return
+        log.info("web.shutdown_stopping_crawl", scan_id=crawl_state.get("scan_id"))
+        task.cancel()
+        done, _ = await asyncio.wait({task}, timeout=CRAWL_STOP_TIMEOUT_S)
+        if not done:
+            log.warning("web.shutdown_crawl_did_not_stop", timeout_s=CRAWL_STOP_TIMEOUT_S)
+
+    @app.on_event("shutdown")
     async def _end_waiting_sign_ins() -> None:
         """Quitting Axcess ends a waiting sign-in at once. Memory only."""
         watcher = sign_in_watch.get("task")
         if watcher is not None and not watcher.done():
             watcher.cancel()
         await sign_ins.close_all()
+        # A waiting Google sign-in: signed out, its browser data deleted. A
+        # running scan's is closed by the crawl (_stop_running_crawl).
+        google_watcher = google_watch.get("task")
+        if google_watcher is not None and not google_watcher.done():
+            google_watcher.cancel()
+        await google_sign_ins.close_all()
 
     @app.on_event("shutdown")
     async def _stop_protected_retention_worker() -> None:
@@ -904,6 +1186,169 @@ def create_app(
         with contextlib.suppress(asyncio.CancelledError):
             await retention_task
         retention_task = None
+
+    # AI fix suggestions: one background worker, started only when an
+    # administrator has turned the feature on. With it off, nothing talks
+    # to the model and no task runs.
+    suggestion_state: dict[str, Any] = {"worker": None, "provider": suggestion_provider}
+
+    async def _start_worker() -> None:
+        if not settings.suggestions_enabled:
+            return
+        provider = suggestion_state["provider"]
+        if provider is None:
+            endpoint = endpoint_from_settings(settings)
+            client = open_model_http_client(endpoint)
+            suggestion_state["client"] = client
+            provider = OllamaSuggestionProvider(
+                client,
+                base_url=endpoint.base_url,
+                timeout_s=settings.suggestion_timeout_s,
+                backend=endpoint.backend,
+                temperature=settings.suggestion_temperature,
+            )
+            suggestion_state["provider"] = provider
+        worker = SuggestionWorker(
+            db_path=resolved_db,
+            blob_dir=resolved_blob,
+            provider=provider,
+            verifier=suggestion_verifier or AxeFragmentVerifier(),
+            text_model=settings.suggestion_text_model,
+            vision_model=settings.suggestion_vision_model,
+            timeout_s=settings.suggestion_timeout_s,
+        )
+        suggestion_state["worker"] = worker
+        worker.start()
+
+    async def _stop_worker() -> None:
+        worker = suggestion_state.get("worker")
+        if worker is not None:
+            await worker.stop()
+            suggestion_state["worker"] = None
+        client = suggestion_state.pop("client", None)
+        if client is not None:
+            await client.aclose()
+            suggestion_state["provider"] = suggestion_provider
+
+    @app.on_event("startup")
+    async def _start_suggestion_worker() -> None:
+        await _start_worker()
+
+    @app.on_event("shutdown")
+    async def _stop_suggestion_worker() -> None:
+        await _stop_worker()
+
+    # Desktop AI setup. Only the desktop app has it: a server install keeps
+    # the AI settings its administrator chose in the environment.
+    ai_state: dict[str, Any] = {"manager": None, "loop": None}
+    ai_mutation_lock = asyncio.Lock()
+
+    def _ai_busy_reason() -> str | None:
+        task = crawl_state.get("task")
+        if isinstance(task, asyncio.Task) and not task.done():
+            return "Finish or stop the current scan before changing AI settings."
+        worker = suggestion_state.get("worker")
+        if worker is not None and worker.busy:
+            return "Wait for the current AI answer to finish before changing AI settings."
+        with get_conn() as conn:
+            if suggestion_repo.table_exists(conn) and suggestion_repo.queue_length(conn):
+                return "Finish or cancel waiting AI answers before changing AI settings."
+            if conn.execute("SELECT 1 FROM scans WHERE status = 'running' LIMIT 1").fetchone():
+                return "Finish or stop the current scan before changing AI settings."
+            if (
+                _protected_scan_table_exists(conn)
+                and conn.execute(
+                    "SELECT 1 FROM protected_scans WHERE protection_status = 'running' "
+                    "OR (run_lease_id IS NOT NULL "
+                    "AND julianday(run_lease_expires_at) > julianday('now')) LIMIT 1"
+                ).fetchone()
+            ):
+                return "Finish or stop the protected scan before changing AI settings."
+        return None
+
+    async def _apply_ai_setup() -> None:
+        nonlocal settings
+        previous = settings
+        next_settings = effective_ai_settings(base_settings)
+        try:
+            await _stop_worker()
+            settings = next_settings
+            # The Images tab's alt text check follows AI features too.
+            app.state.alt_checker_factory = _alt_checker_factory_for(settings)
+            await _start_worker()
+        except (Exception, asyncio.CancelledError):
+            # Do not leave a half-applied setting after a worker failure or
+            # an expired settings request. The caller rolls back the file.
+            settings = previous
+            await _stop_worker()
+            await _start_worker()
+            raise
+
+    def _ai_changed(_config: AIConfig | None) -> None:
+        # Called from the setup thread; the worker lives on the event loop.
+        loop = ai_state["loop"]
+        if loop is not None and loop.is_running():
+            # This callback runs in a thread. Do not report an updated choice
+            # before the event loop has applied it and replaced the worker.
+            change = asyncio.run_coroutine_threadsafe(_apply_ai_setup(), loop)
+            try:
+                change.result(timeout=30)
+            except TimeoutError:
+                change.cancel()
+                raise
+
+    if base_settings.desktop:
+        ai_state["manager"] = AIManager(base_settings, _ai_changed, busy_reason=_ai_busy_reason)
+
+    async def _serialize_desktop_ai_changes(request: Request, call_next):  # type: ignore[no-untyped-def]
+        # Serialize admission, not the scan itself: a setting cannot change
+        # between checking a request and queueing its model/crawl work.
+        related = request.url.path.startswith(
+            ("/api/ai", "/api/scans", "/api/local-login-scans", "/api/protected", "/api/agents")
+        )
+        releases_work = request.url.path.startswith("/api/agents/") and request.url.path.endswith(
+            "/work"
+        )
+        # Copying your own model file can take minutes and only adds a
+        # checked file to the AI folder; switching to it (".../use") is
+        # serialized like every other AI change.
+        if request.method == "PUT" and request.url.path == "/api/ai/my-models":
+            related = False
+        if (
+            base_settings.desktop
+            and related
+            and (request.method in {"POST", "PUT", "DELETE"} or releases_work)
+        ):
+            async with ai_mutation_lock:
+                return await call_next(request)
+        return await call_next(request)
+
+    async def _start_ai_runtime() -> None:
+        ai_state["loop"] = asyncio.get_running_loop()
+        manager = ai_state["manager"]
+        if manager is not None:
+            # In the background: the private service loads both models
+            # before it counts as started, which can take a while, and the
+            # app should open at once. Until it is ready, AI requests fail
+            # closed (``private_runtime_socket``) and say the service is
+            # not running.
+            ai_state["startup"] = asyncio.create_task(asyncio.to_thread(manager.startup))
+
+    async def _stop_ai_runtime() -> None:
+        manager = ai_state["manager"]
+        if manager is not None:
+            # Stopping also ends a start that is still loading models.
+            await asyncio.to_thread(manager.shutdown)
+            startup = ai_state.get("startup")
+            if startup is not None:
+                with contextlib.suppress(Exception):
+                    await startup
+
+    if ai_state["manager"] is not None:
+        app.middleware("http")(_serialize_desktop_ai_changes)
+        app.router.add_event_handler("startup", _start_ai_runtime)
+        app.router.add_event_handler("shutdown", _stop_ai_runtime)
+        app.include_router(build_ai_router(ai_state["manager"]), prefix="/api")
 
     @app.middleware("http")
     async def _require_protected_scan_access(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -1057,24 +1502,35 @@ def create_app(
 
     @app.get("/api/scans")
     def api_list_scans() -> JSONResponse:
+        from audit.web.continuing import continuable_ids
+
         with get_conn() as conn:
             rows = _public_scan_rows(conn)
-        return JSONResponse([_scan_row_to_summary(r) for r in rows])
+            unfinished = continuable_ids(conn)
+        return JSONResponse(
+            [_scan_row_to_summary(r, can_continue=int(r["id"]) in unfinished) for r in rows]
+        )
 
     @app.get("/api/sites")
     def api_list_sites() -> JSONResponse:
         """Public reports grouped by site, for the Reports list."""
         from audit.web import sites
+        from audit.web.continuing import continuable_ids
 
         with get_conn() as conn:
+            unfinished = continuable_ids(conn)
             groups = sites.group_scans(
-                conn, (_scan_row_to_summary(r) for r in _public_scan_rows(conn))
+                conn,
+                (
+                    _scan_row_to_summary(r, can_continue=int(r["id"]) in unfinished)
+                    for r in _public_scan_rows(conn)
+                ),
             )
         return JSONResponse([group.model_dump(mode="json") for group in groups])
 
     @app.get("/api/scans/{scan_id:int}/issue-counts")
     def api_scan_issue_counts(scan_id: int) -> JSONResponse:
-        """One completed report's two issue counts, for the Reports list.
+        """One report's two issue counts, for the Reports list.
 
         Fetched when a site's list of scans is opened, not with ``/api/sites``:
         counting means building the issue list, and the site list is fetched
@@ -1083,17 +1539,14 @@ def create_app(
         from audit.web import sites
 
         with get_conn() as conn:
-            scan = _load_scan_or_404(conn, scan_id)
-            if scan["status"] != "completed":
-                raise HTTPException(
-                    status_code=409,
-                    detail="Issues are counted only for a scan that finished.",
-                )
+            _load_scan_or_404(conn, scan_id)
             counts = sites.report_counts(conn, scan_id)
         return JSONResponse(counts.model_dump())
 
     @app.get("/api/scans/{scan_id:int}")
     def api_scan_detail(scan_id: int) -> JSONResponse:
+        from audit.web.continuing import can_continue
+
         with get_conn() as conn:
             scan = _load_scan_or_404(conn, scan_id)
             if scan["status"] != "completed":
@@ -1105,14 +1558,36 @@ def create_app(
             protection = _get_protected_scan_compat(conn, scan_id=scan_id)
             breakdown = _severity_breakdown(conn, scan_id)
             prev = previous_scan_id(conn, scan)
+            other_reports = prev is not None or has_other_report(conn, scan)
             blocked = _detect_blocked_scan(conn, scan_id, scan)
-            progress = _scan_progress(conn, scan_id) if scan["status"] == "running" else None
+            coverage = scan_coverage(conn, scan, page_count=int(scan.get("page_count") or 0))
+            progress = (
+                _scan_progress(
+                    conn,
+                    scan_id,
+                    page_limit=coverage.page_limit,
+                    pages_saved=coverage.pages_visited,
+                )
+                if scan["status"] == "running"
+                else None
+            )
             method_coverage = _scan_method_coverage(conn, scan_id)
+            unfinished = can_continue(conn, scan_id)
         payload: dict[str, Any] = {
-            **_scan_row_to_summary(scan),
+            **_scan_row_to_summary(scan, can_continue=unfinished),
             "error_count": int(scan.get("error_count") or 0),
             "by_severity": {level: int(breakdown.get(level, 0)) for level in _SEVERITY_OPTIONS},
             "previous_scan_id": prev,
+            # Another report of the same site, earlier or later: the report
+            # then offers Compare reports. ``previous_scan_id`` is only the
+            # earlier one, which a site's first report never has.
+            "has_other_reports": other_reports,
+            # How much of the site this scan covered, as facts: pages found,
+            # pages visited, the limits chosen, how it ended, and why the
+            # pages found were not visited (``coverage.unvisited``, from
+            # audit.db.crawl_coverage). This replaces the old "partial
+            # report" label for a stopped scan.
+            "coverage": coverage.model_dump(),
             "blocked": blocked,
             "progress": progress,
             # Axe counters denormalized on scans for cheap reads. The SPA
@@ -1126,6 +1601,9 @@ def create_app(
             "failure_reason": (
                 str(scan.get("failure_reason")) if scan.get("failure_reason") else None
             ),
+            # What Axcess wants a reader of this report to know about how it
+            # was made (migration 0039). None when there is nothing to say.
+            "scan_note": str(scan.get("scan_note")) if scan.get("scan_note") else None,
             # Coverage truth: which detection methods were on for this
             # scan (derived from config_json + counters). Lets the UI
             # show when a scan was a partial / static-only run.
@@ -1183,22 +1661,49 @@ def create_app(
         request and returns only model names/sizes already present locally.
         """
 
+        if settings.desktop and not ai_enabled(settings):
+            reason = "AI features are off. Turn them on in Settings > AI features."
+            chosen = ai_semantic_model(settings)
+            return JSONResponse(
+                {
+                    "ai_enabled": False,
+                    "ocr": {
+                        "available": shutil.which("tesseract") is not None,
+                        "engine": "Tesseract 5",
+                        "language": settings.ocr_language,
+                        "bundled_in_desktop": bool(shutil.which("tesseract")),
+                    },
+                    "ollama": {"reachable": False, "service": model_service(settings)},
+                    "vision": {
+                        "available": False,
+                        "model": settings.vlm_model,
+                        "installed_size_bytes": None,
+                        "reason": reason,
+                    },
+                    "semantic": {
+                        "available": False,
+                        "models": [chosen] if chosen else [],
+                        "ready_models": [],
+                        "missing_models": [],
+                        "checks_per_page": len(supported_criteria()),
+                        "reason": reason,
+                    },
+                }
+            )
+
         installed: dict[str, int] = {}
+        # Named for Ollama in the response; it means "the model service".
         ollama_reachable = False
+        endpoint = endpoint_from_settings(settings)
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
-                response = await client.get(f"{settings.ollama_base_url.rstrip('/')}/api/tags")
-                response.raise_for_status()
-                payload = response.json()
-            models = payload.get("models", []) if isinstance(payload, dict) else []
-            for model in models if isinstance(models, list) else []:
-                if not isinstance(model, dict):
-                    continue
-                name = str(model.get("name") or "").strip()
-                if name:
-                    installed[name] = max(0, int(model.get("size") or 0))
+            async with open_model_http_client(endpoint, timeout=2.0) as client:
+                served = await make_model_client(
+                    endpoint.backend, client, base_url=endpoint.base_url
+                ).ready_models()
+            for model in served:
+                installed[model.name] = model.size_bytes or 0
             ollama_reachable = True
-        except (httpx.HTTPError, ValueError, TypeError, json.JSONDecodeError):
+        except ModelServiceError:
             pass
 
         def installed_size(model: str) -> int | None:
@@ -1209,20 +1714,25 @@ def create_app(
 
         vision_model = settings.vlm_model
         vision_size = installed_size(vision_model)
-        semantic_models = sorted({get_pick(sc).primary for sc in supported_criteria()})
+        chosen_semantic = ai_semantic_model(settings)
+        semantic_models = (
+            [chosen_semantic]
+            if chosen_semantic
+            else sorted({get_pick(sc).primary for sc in supported_criteria()})
+        )
         semantic_ready = [model for model in semantic_models if installed_size(model) is not None]
         semantic_missing = [model for model in semantic_models if model not in semantic_ready]
 
         return JSONResponse(
             {
+                **({"ai_enabled": True} if settings.desktop else {}),
                 "ocr": {
                     "available": shutil.which("tesseract") is not None,
                     "engine": "Tesseract 5",
                     "language": settings.ocr_language,
-                    "max_workers": settings.ocr_max_workers,
                     "bundled_in_desktop": bool(shutil.which("tesseract")),
                 },
-                "ollama": {"reachable": ollama_reachable},
+                "ollama": {"reachable": ollama_reachable, "service": model_service(settings)},
                 "vision": {
                     "available": vision_size is not None,
                     "model": vision_model,
@@ -1231,9 +1741,9 @@ def create_app(
                         None
                         if vision_size is not None
                         else (
-                            f"Install the local model with: ollama pull {vision_model}"
+                            _model_missing_reason(settings, [vision_model])
                             if ollama_reachable
-                            else "Ollama is not running on this computer."
+                            else _service_down_reason(settings)
                         )
                     ),
                 },
@@ -1247,9 +1757,9 @@ def create_app(
                         None
                         if ollama_reachable and not semantic_missing
                         else (
-                            "Missing local model(s): " + ", ".join(semantic_missing)
+                            _model_missing_reason(settings, semantic_missing)
                             if ollama_reachable
-                            else "Ollama is not running on this computer."
+                            else _service_down_reason(settings)
                         )
                     ),
                 },
@@ -1298,6 +1808,12 @@ def create_app(
             sign_ins.window_opened(pending.id)
         elif not open_now and pending.window_open:
             sign_ins.window_closed(pending.id)
+        # The Google window, when the sign-in has one (2026-11-26).
+        second = pending.second
+        if second is not None and second.status == "awaiting_authentication":
+            google_open = bool(getattr(second.session, "window_open", False))
+            if google_open != second.window_open:
+                sign_ins.second_window_changed(pending.id, google_open)
 
     async def _refresh_sign_in() -> None:
         current = sign_ins.current()
@@ -1317,6 +1833,18 @@ def create_app(
             forget_in_seconds=None if left is None else math.ceil(left),
             already_waiting=already_waiting,
             settings=_sign_in_form_settings(pending.payload),
+            google=_sign_in_google_step(pending),
+        )
+
+    def _sign_in_google_step(
+        pending: PendingSignIn[ManualAuthenticationSession],
+    ) -> SignInGoogleStep | None:
+        """The Google window's state, never its session (2026-11-26)."""
+        second = pending.second
+        if second is None:
+            return None
+        return SignInGoogleStep(
+            status=second.status, window_open=second.window_open, error=second.error
         )
 
     def _ended_sign_in_state(sign_in_id: str, reason: EndedReason) -> LocalSignInResponse:
@@ -1402,18 +1930,22 @@ def create_app(
         """
 
         _require_local_login_request(request, mutation=True)
+        # AI features off (desktop setting): no image analysis by a model.
+        if not ai_enabled(settings) and not body.skip_vlm:
+            raise HTTPException(409, "AI features are off. Turn them on in Settings > AI features.")
         await _refresh_sign_in()
         existing = sign_ins.current()
         if existing is not None:
             _sync_sign_in_window(existing)
             return _sign_in_json(_sign_in_state(existing, already_waiting=True))
 
-        local_vlm_url = _local_login_ollama_url(settings.ollama_base_url)
-        if not body.skip_vlm and local_vlm_url is None:
+        local_model = _local_login_model_endpoint(settings)
+        if not body.skip_vlm and local_model is None:
             return JSONResponse(
                 {
                     "error": (
-                        "Protected VLM analysis requires Ollama on a literal loopback "
+                        "AI image checks on a signed-in site need the AI service on this "
+                        "computer: a private connection (UNIX socket) or a literal loopback "
                         "address such as http://127.0.0.1:11434."
                     )
                 },
@@ -1431,50 +1963,79 @@ def create_app(
                     status_code=400,
                 )
 
+        # The browser name the person chose, sent while signing in and while
+        # scanning, so a site that ties a session to the browser sees one
+        # name throughout. robots.txt rules are still matched against
+        # Axcess's own name, as in a public scan.
+        login_user_agent = body.chosen_user_agent
         config = CrawlConfig(
             seed_url=body.seed_url,
             search=body.search,
-            max_pages=body.max_pages,
+            max_pages=None if body.all_pages else body.max_pages,
             max_depth=body.max_depth,
             rps=body.rps,
             whole_host=body.whole_host,
+            allow_subdomains=body.include_subdomain,
             # Login scans reuse an authenticated BrowserContext and a fixed
-            # tab pool (one tab for sessionStorage-backed sign-in). Keep the cap small
-            # so concurrent pages cannot overwhelm the shared session or the
+            # pool of signed-in tabs, one per worker (each later tab holds a
+            # copy of a sessionStorage sign-in). The cap stays small so
+            # concurrent pages cannot overwhelm the shared session or the
             # target application while still using modern laptop capacity.
             concurrency_per_host=body.workers,
             workers=body.workers,
             browser_headless=not body.show_browser,
-            user_agent=settings.user_agent,
+            user_agent=login_user_agent or settings.user_agent,
+            robots_user_agent=settings.user_agent if login_user_agent else None,
+            user_agent_choice=body.user_agent_choice if login_user_agent else None,
             request_timeout_s=settings.request_timeout_s,
             # Optional protected-image analysis uses the same authenticated
             # browser context and never falls back to anonymous downloads.
             ocr_enabled=not body.skip_ocr,
             ocr_language=settings.ocr_language,
-            ocr_max_workers=settings.ocr_max_workers,
             ocr_min_confidence=settings.ocr_min_confidence,
             ocr_min_word_count=settings.ocr_min_word_count,
             vlm_enabled=not body.skip_vlm,
             vlm_model=settings.vlm_model,
-            vlm_base_url=local_vlm_url or "http://127.0.0.1:11434",
+            vlm_base_url=local_model.base_url if local_model else "http://127.0.0.1:11434",
+            model_backend=local_model.backend if local_model else "ollama",
+            model_socket=local_model.socket_path if local_model else None,
+            model_routes=dict(local_model.routes) or None if local_model else None,
             vlm_prompt_name=settings.vlm_prompt_name,
             vlm_concurrency=1,
-            semantic_enabled=False,
+            semantic_enabled=not body.skip_semantic and ai_enabled(settings),
             js_enabled=True,
-            js_eager=True,
-            browser_only=True,
+            # "Load pages without running scripts": each page's code comes
+            # from the signed-in browser's request client instead
+            # (_run_local_login_background), never an anonymous request. With
+            # it off, every page is rendered in the signed-in browser.
+            js_eager=not body.static_only,
+            browser_only=not body.static_only,
+            # The document check downloads through the signed-in browser
+            # only (file_fetcher in _run_local_login_background), also when
+            # pages load without scripts; files on other sites are listed,
+            # not downloaded (the sign-in scan's egress policy).
+            linked_files_enabled=not body.skip_documents,
+            documents_signed_in=True,
+            # Google files through a second, separate Google sign-in
+            # (2026-11-26): the document check alone uses it
+            # (``_LocalLoginRun.google``). The request refuses it without
+            # the document check.
+            google_sign_in=body.google_sign_in,
             image_extraction_enabled=not body.skip_ocr,
             axe_enabled=body.scan_engine in {"axe", "both"},
             axe_level=body.axe_level,
             wcag_version=body.wcag_version,
             alfa_enabled=body.scan_engine in {"alfa", "both"},
-            interaction_checks_enabled=(
-                not body.skip_interaction and body.scan_engine in {"axe", "both"}
-            ),
+            # Click-Through runs whichever rule check tools the scan uses;
+            # both check the signed-in tab (2026-11-23).
+            interaction_checks_enabled=not body.skip_interaction,
             keyboard_probe_enabled=not body.skip_keyboard,
             responsive_checks_enabled=not body.skip_responsive,
-            focus_checks_enabled=True,
-            visual_checks_enabled=False,
+            focus_checks_enabled=not body.skip_focus,
+            markup_checks_enabled=not body.skip_markup,
+            visual_checks_enabled=not body.skip_visual,
+            form_error_checks_enabled=not body.skip_forms,
+            form_send_empty_forms=not body.skip_forms and body.send_empty_forms,
             # A marked element screenshot is what makes a finding reviewable
             # without re-running the sign-in, so an authenticated scan needs
             # them at least as much as an anonymous one. It is also the same
@@ -1486,7 +2047,7 @@ def create_app(
             # docs/protected-scans.md.
             capture_screenshots=not body.skip_rendered_storage,
             store_rendered_html=not body.skip_rendered_storage,
-            ignore_robots=True,
+            ignore_robots=body.ignore_robots,
             # The signed-in context lives in this process's memory and dies
             # with it, so nothing can continue this scan later. Say so on the
             # row: an ordinary crawl of the same seed used to adopt it while
@@ -1498,7 +2059,7 @@ def create_app(
             seed_url=body.seed_url,
             approved_target_origins=(body.target_origin,),
             approved_auth_origins=body.approved_auth_origins,
-            user_agent=settings.user_agent,
+            user_agent=login_user_agent or settings.user_agent,
             # A local human-controlled login may cross dynamically assigned
             # public SSO/MFA origins. Scan mode still tightens to the exact
             # target origin before any page evidence is collected.
@@ -1544,6 +2105,87 @@ def create_app(
         await _refresh_sign_in()
         return _sign_in_json(_sign_in_or_ended(sign_in_id))
 
+    async def _open_sign_in_google(
+        pending: PendingSignIn[ManualAuthenticationSession], session: GoogleBrowserSession
+    ) -> None:
+        """Open the sign-in's Google window; a failure keeps the site sign-in."""
+        try:
+            await session.start()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # The session closed itself (signed out, profile deleted); its
+            # exception is not logged, as for the public Google window.
+            log.warning("web.local_sign_in_google_open_failed")
+            this_task = asyncio.current_task()
+            if this_task in pending.tasks:
+                pending.tasks.remove(this_task)
+            with contextlib.suppress(Exception):
+                await session.close()
+            sign_ins.second_failed(pending.id, _GOOGLE_OPEN_FAILED)
+            return
+        sign_ins.second_opened(pending.id)
+
+    @app.post("/api/local-sign-ins/{sign_in_id}/google", response_model=LocalSignInResponse)
+    async def api_open_local_sign_in_google(request: Request, sign_in_id: str) -> JSONResponse:
+        """ "I'm signed in to the site, next: sign in to Google" (2026-11-26).
+
+        Opens a second, separate Google window, a ``GoogleBrowserSession``
+        with its own Playwright and profile, never a tab of the site's
+        browser, and ties it to this sign-in. Checks nothing about Google and
+        leaves the site's sign-in and window as they are. Only for a sign-in
+        whose settings have "Sign in to Google for Google files". A second
+        press while a Google window opens or waits gives back the same
+        state; after a failed one it opens a new window.
+        """
+
+        _require_local_login_request(request, mutation=True)
+        await _refresh_sign_in()
+        pending = _waiting_sign_in_or_error(sign_in_id)
+        config: CrawlConfig = pending.payload
+        if not config.google_sign_in:
+            raise HTTPException(status_code=409, detail=_SIGN_IN_GOOGLE_NOT_ASKED)
+        if pending.status != "awaiting_authentication":
+            raise HTTPException(
+                status_code=409,
+                detail="Wait for the sign-in window to open, and sign in to the site first.",
+            )
+        if pending.second is not None and pending.second.status != "failed":
+            return _sign_in_json(_sign_in_state(pending))
+        session = _google_session_factory()
+        sign_ins.attach_second(pending.id, session)
+        pending_id = pending.id
+        session.on_window_change(
+            lambda is_open: sign_ins.second_window_changed(pending_id, is_open)
+        )
+        pending.tasks.append(asyncio.create_task(_open_sign_in_google(pending, session)))
+        return _sign_in_json(_sign_in_state(pending))
+
+    async def _google_ready_for_scan(
+        pending: PendingSignIn[ManualAuthenticationSession],
+    ) -> JSONResponse | None:
+        """The Google step's checks before a start (2026-11-26); None when ready.
+
+        Refused with the sign-in kept: no Google window yet, still opening,
+        or Google says it is not signed in. A closed Google window is not
+        refused (2026-11-26): the session asks Google through a hidden
+        browser on the same profile. Asks Google nothing about the site
+        sign-in, and the site session nothing about Google.
+        """
+        second = pending.second
+        if second is None or second.status == "failed":
+            return _google_error(_SIGN_IN_GOOGLE_FIRST, 409)
+        if second.status != "awaiting_authentication":
+            return _google_error(_SIGN_IN_GOOGLE_OPENING, 409)
+        session = cast(GoogleBrowserSession, second.session)
+        try:
+            signed_in = await session.is_signed_in()
+        except Exception:
+            signed_in = False
+        if not signed_in:
+            return _google_error(_GOOGLE_NOT_SIGNED_IN, 409)
+        return None
+
     @app.post("/api/local-sign-ins/{sign_in_id}/start")
     async def api_start_local_sign_in_scan(request: Request, sign_in_id: str) -> JSONResponse:
         """ "I'm signed in, start scan": create the scan row and start the crawl.
@@ -1551,6 +2193,14 @@ def create_app(
         The crawl lock is taken here and only here. If another scan is
         running, the start is refused and the sign-in stays waiting, so the
         person can start once that scan finishes.
+
+        With "Sign in to Google for Google files" (2026-11-26) this is "I'm
+        signed in to Google, start scan": refused, with the sign-in kept,
+        until the Google window has opened and Google says it is signed in
+        (asked in a hidden browser when the window is closed). Then the
+        Google window, if open, is closed and its profile reopened headless
+        (``enter_scan_mode``), and the scan starts with the site session as
+        before and the Google session for the document check only.
         """
 
         _require_local_login_request(request, mutation=True)
@@ -1563,33 +2213,91 @@ def create_app(
                     "Wait for the sign-in window to open, and sign in, before you start the scan."
                 ),
             )
-        task = crawl_state.get("task")
-        if isinstance(task, asyncio.Task) and not task.done():
-            scan_id_val = crawl_state.get("scan_id")
-            return JSONResponse(
-                {
-                    "error": (
-                        "A scan is already running. Axcess has kept your sign-in, so you "
-                        "can start this scan when that scan finishes."
-                    ),
-                    "running_scan_id": (int(scan_id_val) if isinstance(scan_id_val, int) else None),
-                },
-                status_code=409,
-                headers={"Cache-Control": "no-store"},
-            )
+
+        def busy() -> JSONResponse | None:
+            task = crawl_state.get("task")
+            if isinstance(task, asyncio.Task) and not task.done():
+                scan_id_val = crawl_state.get("scan_id")
+                return JSONResponse(
+                    {
+                        "error": (
+                            "A scan is already running. Axcess has kept your sign-in, so you "
+                            "can start this scan when that scan finishes."
+                        ),
+                        "running_scan_id": (
+                            int(scan_id_val) if isinstance(scan_id_val, int) else None
+                        ),
+                    },
+                    status_code=409,
+                    headers={"Cache-Control": "no-store"},
+                )
+            return None
+
+        if (running := busy()) is not None:
+            return running
+        with_google = bool(getattr(pending.payload, "google_sign_in", False))
+        google: GoogleBrowserSession | None = None
+        if with_google:
+            if (refused := await _google_ready_for_scan(pending)) is not None:
+                return refused
+            # Asking Google took a moment: the sign-in may have ended, or
+            # another scan started, meanwhile.
+            pending = _waiting_sign_in_or_error(sign_in_id)
+            if (running := busy()) is not None:
+                return running
+            second = pending.second
+            if second is None or second.status != "awaiting_authentication":
+                return _google_error(_SIGN_IN_GOOGLE_FIRST, 409)
+            google = cast(GoogleBrowserSession, second.session)
+            # The Google window closes and its profile reopens headless,
+            # before the site sign-in is handed over: a failure here keeps
+            # the site sign-in waiting, with the Google one closed.
+            try:
+                await google.enter_scan_mode()
+            except Exception:
+                log.warning("web.local_sign_in_google_handover_failed")
+                with contextlib.suppress(Exception):
+                    await google.close()
+                sign_ins.second_failed(pending.id, _SIGN_IN_GOOGLE_HANDOVER_FAILED)
+                return _google_error(_SIGN_IN_GOOGLE_HANDOVER_FAILED, 503)
+            # Ended (cancel, expiry) or beaten to the crawl lock while the
+            # Google window moved: the Google sign-in is not kept.
+            if sign_ins.get(pending.id) is None:
+                with contextlib.suppress(Exception):
+                    await google.close()
+                raise HTTPException(status_code=404, detail="This sign-in has ended.")
+            if (running := busy()) is not None:
+                with contextlib.suppress(Exception):
+                    await google.close()
+                sign_ins.second_failed(pending.id, _SIGN_IN_GOOGLE_HANDOVER_FAILED)
+                return running
         taken = sign_ins.take(pending.id)
         if taken is None:  # pragma: no cover - checked just above, same event-loop turn
+            if google is not None:
+                with contextlib.suppress(Exception):
+                    await google.close()
             raise HTTPException(status_code=404, detail="This sign-in has ended.")
         config: CrawlConfig = taken.payload
-        # A manual-login session is deliberately memory-only and cannot be
-        # resumed after interruption. Always allocate a fresh report and job
-        # frontier even when the auditor scans the same URL again.
-        scan_id = _prepare_scan_row(resolved_db, config, resume_interrupted=False)
+        try:
+            # A manual-login session is deliberately memory-only and cannot be
+            # resumed after interruption. Always allocate a fresh report and job
+            # frontier even when the auditor scans the same URL again.
+            scan_id = _prepare_scan_row(resolved_db, config)
+        except BaseException:
+            # With the Google sign-in, a start that fails after the hand-over
+            # ends both sign-ins: nothing will run to close them (Google is
+            # signed out and its data deleted). Without it, as before.
+            if google is not None:
+                with contextlib.suppress(Exception):
+                    await google.close()
+                with contextlib.suppress(Exception):
+                    await taken.session.close()
+            raise
         # Hand the crawler the row rather than letting it search: an
         # unresumable row is invisible to seed-based discovery, including its
         # own run's.
         config = replace(config, scan_id=scan_id)
-        run = _LocalLoginRun(scan_id=scan_id, session=taken.session)
+        run = _LocalLoginRun(scan_id=scan_id, session=taken.session, google=google)
         local_login_runs[scan_id] = run
         crawl_state["scan_id"] = scan_id
         run.task = asyncio.create_task(
@@ -1638,6 +2346,39 @@ def create_app(
                 )
         if sign_ins.get(pending.id) is not None:
             sign_ins.window_opened(pending.id)
+        return _sign_in_json(_sign_in_or_ended(pending.id))
+
+    @app.post("/api/local-sign-ins/{sign_in_id}/google/reopen", response_model=LocalSignInResponse)
+    async def api_reopen_local_sign_in_google(request: Request, sign_in_id: str) -> JSONResponse:
+        """Reopen a closed Google window of a sign-in scan (2026-11-26).
+
+        As ``api_reopen_local_sign_in`` does for the site's window: a new
+        visible Google window from the same profile, where the Google
+        sign-in is kept. The sign-in's one clock stops while it opens and
+        restarts if it fails; the site's window is left as it is.
+        """
+
+        _require_local_login_request(request, mutation=True)
+        await _refresh_sign_in()
+        pending = _waiting_sign_in_or_error(sign_in_id)
+        second = pending.second
+        if second is None or second.status == "failed":
+            return _google_error(_SIGN_IN_GOOGLE_FIRST, 409)
+        if second.status != "awaiting_authentication":
+            return _google_error(_SIGN_IN_GOOGLE_OPENING, 409)
+        if second.window_open:
+            return _google_error(_GOOGLE_ALREADY_OPEN, 409)
+        session = cast(GoogleBrowserSession, second.session)
+        sign_ins.reopening(pending.id)
+        try:
+            await session.reopen_window()
+        except Exception:
+            log.warning("web.local_sign_in_google_reopen_failed")
+            if sign_ins.get(pending.id) is not None and pending.second is second:
+                sign_ins.second_reopen_failed(pending.id)
+                return _google_error(_GOOGLE_REOPEN_FAILED, 503)
+        if sign_ins.get(pending.id) is not None and pending.second is second:
+            sign_ins.second_window_changed(pending.id, True)
         return _sign_in_json(_sign_in_or_ended(pending.id))
 
     @app.post("/api/local-sign-ins/{sign_in_id}/cancel", response_model=LocalSignInResponse)
@@ -1689,11 +2430,296 @@ def create_app(
             headers={"Cache-Control": "no-store"},
         )
 
+    # -- Google sign-in for a public scan's Google files (2026-11-26) ------
+    #
+    # Opened by ``POST /api/scans`` with ``google_sign_in`` on: no scan row
+    # until "I'm signed in to Google, start scan". The session and its
+    # safeguards live in audit.linked_files.google_session; these routes
+    # only open, start and end it, and hand it to the crawl, which gives it
+    # to the document check alone.
+
+    def _google_session_factory() -> GoogleBrowserSession:
+        factory = getattr(app.state, "google_session_factory", None)
+        return factory() if factory is not None else GoogleBrowserSession()
+
+    def _sync_google_window(pending: PendingSignIn[GoogleBrowserSession]) -> None:
+        if pending.status != "awaiting_authentication":
+            return
+        open_now = bool(pending.session.window_open)
+        if open_now and not pending.window_open:
+            google_sign_ins.window_opened(pending.id)
+        elif not open_now and pending.window_open:
+            google_sign_ins.window_closed(pending.id)
+
+    async def _refresh_google_sign_in() -> None:
+        current = google_sign_ins.current()
+        if current is not None:
+            _sync_google_window(current)
+        await google_sign_ins.expire_due()
+
+    def _google_state(
+        pending: PendingSignIn[GoogleBrowserSession], *, already_waiting: bool = False
+    ) -> GoogleSignInResponse:
+        return GoogleSignInResponse(
+            sign_in_id=pending.id,
+            status=pending.status,
+            window_open=pending.window_open,
+            already_waiting=already_waiting,
+            settings=_sign_in_form_settings(pending.payload),
+        )
+
+    def _google_json(state: GoogleSignInResponse, status_code: int = 200) -> JSONResponse:
+        return JSONResponse(
+            state.model_dump(mode="json"),
+            status_code=status_code,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    def _google_error(message: str, status_code: int) -> JSONResponse:
+        return JSONResponse(
+            {"error": message}, status_code=status_code, headers={"Cache-Control": "no-store"}
+        )
+
+    def _google_or_ended(sign_in_id: str) -> GoogleSignInResponse:
+        pending = google_sign_ins.get(sign_in_id) if _SIGN_IN_ID_RE.fullmatch(sign_in_id) else None
+        if pending is not None:
+            return _google_state(pending)
+        reason = google_sign_ins.ended_reason(sign_in_id)
+        if reason is not None:
+            return GoogleSignInResponse(
+                sign_in_id=sign_in_id,
+                status=reason,
+                error=_GOOGLE_OPEN_FAILED if reason == "failed" else None,
+            )
+        raise HTTPException(status_code=404, detail="This Google sign-in has ended.")
+
+    def _local_only(request: Request) -> JSONResponse | None:
+        """The Google window opens on the Axcess computer: loopback only."""
+        try:
+            _require_local_login_request(request, mutation=True)
+        except HTTPException:
+            return _google_error(_GOOGLE_LOCAL_ONLY, 403)
+        return None
+
+    def _watch_google_expiry() -> None:
+        task = google_watch.get("task")
+        if task is not None and not task.done():
+            return
+        google_watch["task"] = asyncio.create_task(_google_expiry_loop())
+
+    async def _google_expiry_loop() -> None:
+        while (current := google_sign_ins.current()) is not None:
+            left = google_sign_ins.seconds_left(current.id)
+            await asyncio.sleep(
+                _SIGN_IN_WATCH_S if left is None else min(_SIGN_IN_WATCH_S, max(left, 0.05))
+            )
+            await _refresh_google_sign_in()
+
+    async def _open_google_window(pending: PendingSignIn[GoogleBrowserSession]) -> None:
+        try:
+            await pending.session.start()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("web.google_sign_in_open_failed")
+            this_task = asyncio.current_task()
+            if this_task in pending.tasks:
+                pending.tasks.remove(this_task)
+            await google_sign_ins.fail(pending.id)
+            return
+        google_sign_ins.window_opened(pending.id)
+
+    async def _open_google_sign_in(request: Request, config: CrawlConfig) -> JSONResponse:
+        """Open the Google window for a public scan; the scan starts later."""
+        refused = _local_only(request)
+        if refused is not None:
+            return refused
+        await _refresh_google_sign_in()
+        existing = google_sign_ins.current()
+        if existing is not None:
+            _sync_google_window(existing)
+            return JSONResponse(
+                {
+                    "google_sign_in": _google_state(existing, already_waiting=True).model_dump(
+                        mode="json"
+                    )
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+        session = _google_session_factory()
+        try:
+            pending = google_sign_ins.add(site=session.site, session=session, payload=config)
+        except SignInInProgressError as exc:  # pragma: no cover - checked just above
+            return JSONResponse(
+                {
+                    "google_sign_in": _google_state(exc.existing, already_waiting=True).model_dump(
+                        mode="json"
+                    )
+                }
+            )
+        sign_in_id = pending.id
+        session.on_window_change(
+            lambda is_open: (
+                google_sign_ins.window_opened(sign_in_id)
+                if is_open
+                else google_sign_ins.window_closed(sign_in_id)
+            )
+        )
+        pending.tasks.append(asyncio.create_task(_open_google_window(pending)))
+        _watch_google_expiry()
+        return JSONResponse(
+            {"google_sign_in": _google_state(pending).model_dump(mode="json")},
+            status_code=202,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    # Before ``/{sign_in_id}``, which would otherwise take "current" for an id.
+    @app.get("/api/google-sign-ins/current", response_model=CurrentGoogleSignInResponse)
+    async def api_current_google_sign_in(request: Request) -> JSONResponse:
+        """The Google sign-in waiting on this computer, so New scan can return
+        to it, as ``/api/local-sign-ins/current`` does for a site sign-in."""
+        try:
+            _require_local_login_request(request, mutation=False)
+        except HTTPException:
+            return _google_error(_GOOGLE_LOCAL_ONLY, 403)
+        await _refresh_google_sign_in()
+        current = google_sign_ins.current()
+        payload = CurrentGoogleSignInResponse(
+            sign_in=_google_state(current) if current is not None else None
+        )
+        return JSONResponse(payload.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/google-sign-ins/{sign_in_id}", response_model=GoogleSignInResponse)
+    async def api_google_sign_in_status(request: Request, sign_in_id: str) -> JSONResponse:
+        """One Google sign-in's state, or the one word for why it ended."""
+        try:
+            _require_local_login_request(request, mutation=False)
+        except HTTPException:
+            return _google_error(_GOOGLE_LOCAL_ONLY, 403)
+        await _refresh_google_sign_in()
+        return _google_json(_google_or_ended(sign_in_id))
+
+    @app.post("/api/google-sign-ins/{sign_in_id}/start")
+    async def api_start_google_sign_in_scan(request: Request, sign_in_id: str) -> JSONResponse:
+        """ "I'm signed in to Google, start scan": check, hand over, start.
+
+        Refused, with the sign-in kept, while the window is still opening,
+        while another scan runs, and while Google says the browser is not
+        signed in. A closed window is not refused (2026-11-26): Google is
+        asked through a hidden browser on the same profile. Then the window,
+        if open, is closed and the profile reopened headless
+        (``enter_scan_mode``; with the window closed, that hidden browser),
+        and the crawl starts with the session.
+        """
+        refused = _local_only(request)
+        if refused is not None:
+            return refused
+        await _refresh_google_sign_in()
+        pending = google_sign_ins.get(sign_in_id) if _SIGN_IN_ID_RE.fullmatch(sign_in_id) else None
+        if pending is None:
+            raise HTTPException(status_code=404, detail="This Google sign-in has ended.")
+        if pending.status != "awaiting_authentication":
+            return _google_error("Wait for the Google window to open, then sign in.", 409)
+
+        def busy() -> JSONResponse | None:
+            task = crawl_state.get("task")
+            if isinstance(task, asyncio.Task) and not task.done():
+                return _google_error(
+                    "A scan is already running. Axcess has kept your Google sign-in, so you "
+                    "can start this scan when that scan finishes.",
+                    409,
+                )
+            return None
+
+        if (running := busy()) is not None:
+            return running
+        try:
+            signed_in = await pending.session.is_signed_in()
+        except Exception:
+            signed_in = False
+        if not signed_in:
+            return _google_error(_GOOGLE_NOT_SIGNED_IN, 409)
+        if (running := busy()) is not None:
+            return running
+        taken = google_sign_ins.take(pending.id)
+        if taken is None:
+            raise HTTPException(status_code=404, detail="This Google sign-in has ended.")
+        session = taken.session
+        try:
+            await session.enter_scan_mode()
+        except Exception:
+            log.warning("web.google_sign_in_handover_failed")
+            await session.close()
+            return _google_error(
+                "Axcess could not move your Google sign-in to the scan. It signed out of "
+                "Google and deleted that browser's data. Start the scan again.",
+                503,
+            )
+        config: CrawlConfig = taken.payload
+        scan_id = _prepare_scan_row(resolved_db, config)
+        config = replace(config, scan_id=scan_id)
+        crawl_state["scan_id"] = scan_id
+
+        async def _runner() -> None:
+            await _run_background_crawl(resolved_db, config, google_files=session)
+
+        crawl_state["task"] = asyncio.create_task(_runner())
+        return JSONResponse(
+            {"scan_id": scan_id}, status_code=201, headers={"Cache-Control": "no-store"}
+        )
+
+    @app.post("/api/google-sign-ins/{sign_in_id}/reopen", response_model=GoogleSignInResponse)
+    async def api_reopen_google_sign_in(request: Request, sign_in_id: str) -> JSONResponse:
+        """Reopen a closed Google window, as ``api_reopen_local_sign_in`` does
+        for a site's (2026-11-26): the same profile, where the sign-in is
+        kept, on Google's sign-in page. The clock stops while it opens and
+        restarts from zero if that fails; the sign-in is kept either way."""
+        refused = _local_only(request)
+        if refused is not None:
+            return refused
+        await _refresh_google_sign_in()
+        pending = google_sign_ins.get(sign_in_id) if _SIGN_IN_ID_RE.fullmatch(sign_in_id) else None
+        if pending is None:
+            raise HTTPException(status_code=404, detail="This Google sign-in has ended.")
+        if pending.status != "awaiting_authentication":
+            return _google_error("Wait for the Google window to open.", 409)
+        if pending.window_open:
+            return _google_error(_GOOGLE_ALREADY_OPEN, 409)
+        google_sign_ins.reopening(pending.id)
+        try:
+            await pending.session.reopen_window()
+        except Exception:
+            log.warning("web.google_sign_in_reopen_failed")
+            if google_sign_ins.get(pending.id) is not None:
+                google_sign_ins.window_closed(pending.id)
+                return _google_error(_GOOGLE_REOPEN_FAILED, 503)
+        if google_sign_ins.get(pending.id) is not None:
+            google_sign_ins.window_opened(pending.id)
+        return _google_json(_google_or_ended(pending.id))
+
+    @app.post("/api/google-sign-ins/{sign_in_id}/cancel", response_model=GoogleSignInResponse)
+    async def api_cancel_google_sign_in(request: Request, sign_in_id: str) -> JSONResponse:
+        """Sign out at Google, close the window, delete its data, record nothing."""
+        refused = _local_only(request)
+        if refused is not None:
+            return refused
+        if _SIGN_IN_ID_RE.fullmatch(sign_in_id) and await google_sign_ins.cancel(sign_in_id):
+            return _google_json(GoogleSignInResponse(sign_in_id=sign_in_id, status="cancelled"))
+        return _google_json(_google_or_ended(sign_in_id))
+
     @app.post("/api/scans")
     async def api_create_scan(
         request: Request, body: Annotated[dict[str, Any], Body()]
     ) -> JSONResponse:
         """Kick off a crawl. Body mirrors the new-scan form fields."""
+        desktop_ai_off = settings.desktop and not ai_enabled(settings)
+        if desktop_ai_off and any(
+            key in body and not bool(body[key]) for key in ("skip_vlm", "skip_semantic")
+        ):
+            return JSONResponse(
+                {"error": "AI features are off. Turn them on in Settings > AI features."},
+                status_code=409,
+            )
         url = str(body.get("url") or "").strip()
         validation_error = _validate_seed_url(url)
         if validation_error is not None:
@@ -1749,7 +2775,6 @@ def create_app(
                 search,
                 seed_url=url,
                 whole_host=bool(body.get("whole_host")),
-                engine=requested_engine,
                 static_only=static_only,
             )
             if refusal:
@@ -1771,7 +2796,14 @@ def create_app(
                 },
                 status_code=422,
             )
-        from audit.web.scan_settings import limit_refusal
+        from audit.web.scan_settings import limit_refusal, user_agent_refusal
+
+        # The browser name sent to the site. A missing choice, or Axcess's
+        # own, keeps the server's ``settings.user_agent``.
+        ua_refusal = user_agent_refusal(body)
+        if ua_refusal is not None:
+            field, message = ua_refusal
+            return JSONResponse({"error": message, "fields": [field]}, status_code=422)
 
         # "Scan every page it finds": no page limit, so any max_pages sent
         # alongside is the form's hidden value, not a limit to check.
@@ -1784,7 +2816,7 @@ def create_app(
         form = {
             "url": url,
             "search": search,
-            "max_pages": None if all_pages else int(body.get("max_pages") or 2500),
+            "max_pages": None if all_pages else int(body.get("max_pages") or 10_000),
             "max_depth": int(body.get("max_depth") or 10),
             "rps": float(body.get("rps") or 2.0),
             "workers": int(body.get("workers") or 8),
@@ -1792,7 +2824,7 @@ def create_app(
             "whole_host": bool(body.get("whole_host")),
             "ignore_robots": bool(body.get("ignore_robots")),
             "skip_ocr": bool(body.get("skip_ocr")),
-            "skip_vlm": bool(body.get("skip_vlm")),
+            "skip_vlm": bool(body.get("skip_vlm", desktop_ai_off)),
             # Render-every-page is the default; `static_only` is the
             # opt-out fast path. (`js_eager` accepted for older callers.)
             "static_only": static_only,
@@ -1802,15 +2834,40 @@ def create_app(
             "skip_interaction": bool(body.get("skip_interaction")),
             "skip_keyboard": bool(body.get("skip_keyboard")),
             "skip_responsive": bool(body.get("skip_responsive")),
-            "skip_semantic": bool(body.get("skip_semantic")),
+            "skip_semantic": bool(body.get("skip_semantic", desktop_ai_off)),
             "skip_focus": bool(body.get("skip_focus")),
+            # On unless asked off, like the other checks that only read.
+            "skip_markup": bool(body.get("skip_markup")),
+            # On unless asked off: the Documents tab lists the files the
+            # pages link to and checks each PDF.
+            "skip_documents": bool(body.get("skip_documents")),
+            # Off unless asked for (2026-11-26): it opens a Google window.
+            "google_sign_in": body.get("google_sign_in") is True,
             "skip_visual": bool(body.get("skip_visual")),
+            # Off unless asked for: an older client that sends nothing never
+            # starts the form error check, which presses submit buttons.
+            "skip_forms": bool(body.get("skip_forms", True)),
+            # Off unless asked for, and never on its own: sending an empty
+            # form to the site needs the check itself on.
+            "send_empty_forms": bool(body.get("send_empty_forms", False)),
             "skip_rendered_storage": bool(body.get("skip_rendered_storage")),
             "axe_level": str(body.get("axe_level", "AA")),
             "wcag_version": wcag_version,
+            # Chrome's name unless the request chose otherwise (2026-11-16):
+            # a request with no choice, such as one from an older New scan,
+            # gets the new default.
+            "user_agent_choice": body.get("user_agent_choice") or CHROME_CHOICE,
+            "user_agent": body.get("user_agent"),
         }
         config = _build_crawl_config(form, settings)
+        if config.google_sign_in:
+            # No scan yet: the Google window opens first, and the scan starts
+            # from "I'm signed in to Google, start scan".
+            return await _open_google_sign_in(request, config)
+        # Always a new report (audit.web.continuing), handed to the crawler
+        # by ID so it never goes looking for an older one to continue.
         scan_id = _prepare_scan_row(resolved_db, config)
+        config = replace(config, scan_id=scan_id)
         crawl_state["scan_id"] = scan_id
 
         async def _runner() -> None:
@@ -1818,6 +2875,74 @@ def create_app(
 
         crawl_state["task"] = asyncio.create_task(_runner())
         return JSONResponse({"scan_id": scan_id}, status_code=201)
+
+    @app.post("/api/scans/{scan_id:int}/continue")
+    async def api_continue_scan(scan_id: int) -> JSONResponse:
+        """Continue a report that is not finished (``audit.web.continuing``).
+
+        The same report, with the settings it started with, picks up the
+        addresses still waiting. Files an older build closed only because it
+        could not check them yet are checked too. Refused for a report that
+        was stopped, finished or failed: those have nothing waiting, and
+        "Scan again" makes a new report.
+        """
+        from audit.web import continuing, scan_settings
+
+        task = crawl_state.get("task")
+        if isinstance(task, asyncio.Task) and not task.done():
+            scan_id_val = crawl_state.get("scan_id")
+            return JSONResponse(
+                {
+                    "error": "A crawl is already running.",
+                    "running_scan_id": int(scan_id_val) if isinstance(scan_id_val, int) else None,
+                },
+                status_code=409,
+            )
+        with get_conn() as conn:
+            scan = _load_scan_or_404(conn, scan_id)
+            if not continuing.can_continue(conn, scan_id):
+                return JSONResponse(
+                    {
+                        "error": "This report has nothing left to scan. "
+                        "Use Scan again to make a new report."
+                    },
+                    status_code=409,
+                )
+            snapshot = scan_settings.snapshot_from_config(
+                scan_id=scan_id,
+                seed_url=str(scan["seed_url"]),
+                config_json=scan.get("config_json"),
+            )
+            form: dict[str, Any] = snapshot.settings.model_dump()
+            form["search"] = snapshot.settings.search
+            if form.pop("all_pages"):
+                form["max_pages"] = None
+            # The stored seed, not the snapshot's copy with any user:password@
+            # removed: the report goes on under its own address.
+            form["url"] = str(scan["seed_url"])
+            # The Google sign-in ended (signed out, deleted) with the scan
+            # it was for; a continued scan checks Google files without it.
+            form["google_sign_in"] = False
+            config = continuing.with_stored_user_agent(
+                _build_crawl_config(form, settings),
+                scan.get("config_json"),
+                server_user_agent=settings.user_agent,
+            )
+            config = replace(config, scan_id=scan_id)
+            reopened = reopen_for_continuing(conn, scan_id)
+            conn.execute(
+                "UPDATE scans SET status = 'running', finished_at = NULL, "
+                "failure_reason = NULL WHERE id = ?",
+                (scan_id,),
+            )
+        log.info("web.scan_continued", scan_id=scan_id, files_reopened=reopened)
+        crawl_state["scan_id"] = scan_id
+
+        async def _runner() -> None:
+            await _run_background_crawl(resolved_db, config)
+
+        crawl_state["task"] = asyncio.create_task(_runner())
+        return JSONResponse({"scan_id": scan_id}, status_code=202)
 
     @app.post("/api/scans/{scan_id:int}/cancel")
     async def api_cancel_scan(scan_id: int) -> JSONResponse:
@@ -1848,6 +2973,9 @@ def create_app(
                     "WHERE id = ?",
                     (scan_id, scan_id),
                 )
+                # Before the queue is emptied: the waiting addresses are part
+                # of "pages found", the report's own measure of coverage.
+                record_pages_found(conn, scan_id)
                 # Both states, for every scan. A leased job is one a worker
                 # had checked out when the stop arrived; leaving it behind
                 # meant the lease expired, the work became available again,
@@ -1964,9 +3092,8 @@ def create_app(
     def api_put_evaluation(scan_id: int, body: EvaluationUpdate) -> JSONResponse:
         """Persist the human-authored evaluation context for a completed scan."""
         with get_conn() as conn:
-            scan = _load_scan_or_404(conn, scan_id)
+            _load_scan_or_404(conn, scan_id)
             _deny_legacy_protected_review(conn, scan_id)
-            _require_completed_scan(scan)
             existing = evaluation.get_evaluation(conn, scan_id)
             changes = body.model_dump(exclude_none=True)
             values = {
@@ -2016,9 +3143,8 @@ def create_app(
         scan_id: int, criterion_sc: str, body: ManualCheckUpdate
     ) -> JSONResponse:
         with get_conn() as conn:
-            scan = _load_scan_or_404(conn, scan_id)
+            _load_scan_or_404(conn, scan_id)
             _deny_legacy_protected_review(conn, scan_id)
-            _require_completed_scan(scan)
             try:
                 payload = evaluation.update_manual_check(
                     conn,
@@ -2045,9 +3171,8 @@ def create_app(
         scan_id: int, criterion_sc: str, body: ManualEvidenceCreate
     ) -> JSONResponse:
         with get_conn() as conn:
-            scan = _load_scan_or_404(conn, scan_id)
+            _load_scan_or_404(conn, scan_id)
             _deny_legacy_protected_review(conn, scan_id)
-            _require_completed_scan(scan)
             try:
                 payload = evaluation.add_manual_evidence(
                     conn,
@@ -2061,6 +3186,122 @@ def create_app(
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         return JSONResponse(jsonable_encoder(payload), status_code=201)
 
+    @app.get("/api/scans/{scan_id:int}/pages", response_model=ScanPagesResponse)
+    def api_scan_pages(
+        scan_id: int,
+        limit: int = Query(default=pages_queries.DEFAULT_LIMIT, ge=1, le=pages_queries.MAX_LIMIT),
+        offset: int = Query(default=0, ge=0),
+        sort: pages_queries.PageSort = pages_queries.DEFAULT_SORT,
+    ) -> ScanPagesResponse:
+        """Every page this report visited, one bounded page of rows at a time."""
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            return pages_queries.list_scan_pages(
+                conn, scan_id, limit=limit, offset=offset, sort=sort
+            )
+
+    @app.get("/api/scans/{scan_id:int}/pages/export.csv")
+    def api_scan_pages_csv(
+        scan_id: int,
+        request: Request,
+        sort: pages_queries.PageSort = pages_queries.DEFAULT_SORT,
+    ) -> Response:
+        """Every page this report visited as one CSV file, in the list's order.
+
+        A download a person asks for from the Pages visited list. Refused
+        like the Images ZIP: for a protected report, whose page addresses and
+        titles stay in its store, and while the scan is still running and
+        adding pages. A stopped report with saved pages is a report and gets
+        its file (AGENTS.md: never refuse an action because a scan stopped).
+        """
+        from audit.exports.pages_csv import pages_csv_filename, render_pages_csv
+
+        with get_conn() as conn:
+            if _get_protected_scan_compat(conn, scan_id=scan_id) is not None:
+                raise HTTPException(
+                    status_code=403,
+                    detail="A protected report's list of pages cannot be downloaded.",
+                )
+            scan = _load_scan_or_404(conn, scan_id)
+            _require_ended_report(scan)
+            rows = pages_queries.all_scan_pages(conn, scan_id, sort=sort)
+        body = render_pages_csv(
+            rows, scan_id=scan_id, app_base_url=f"{str(request.base_url).rstrip('/')}/app"
+        )
+        return Response(
+            content=body,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{pages_csv_filename(scan_id)}"'
+            },
+        )
+
+    @app.get("/api/scans/{scan_id:int}/documents", response_model=ScanDocumentsResponse)
+    def api_scan_documents(
+        scan_id: int,
+        limit: int = Query(
+            default=linked_files_queries.DEFAULT_LIMIT, ge=1, le=linked_files_queries.MAX_LIMIT
+        ),
+        offset: int = Query(default=0, ge=0),
+    ) -> ScanDocumentsResponse:
+        """The files this report's pages link to (the Documents tab), in report order."""
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            return linked_files_queries.list_scan_documents(
+                conn, scan_id, limit=limit, offset=offset
+            )
+
+    @app.get(
+        "/api/scans/{scan_id:int}/documents/{file_id:int}", response_model=ScanDocumentResponse
+    )
+    def api_scan_document(scan_id: int, file_id: int) -> ScanDocumentResponse:
+        """One file of this report and every page it appears on (its own page)."""
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            found = linked_files_queries.get_scan_document(conn, scan_id, file_id)
+        if found is None:
+            raise HTTPException(status_code=404, detail="This report has no such document")
+        return found
+
+    @app.get("/api/scans/{scan_id:int}/documents/{file_id:int}/thumbnail")
+    def api_document_thumbnail(
+        scan_id: int, file_id: int, size: Literal["large", "small"] = "large"
+    ) -> FileResponse:
+        """A JPEG of one file's first page (PDFs the check could read).
+
+        ``size=small`` is the Documents table's picture, ``large`` the one on
+        the document's own page.
+        """
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            content_hash = linked_files_queries.thumbnail_hash(
+                conn, scan_id, file_id, small=size == "small"
+            )
+        path = blob_store.path_of(content_hash, "image/jpeg") if content_hash else None
+        if path is None or not path.is_file():
+            raise HTTPException(status_code=404, detail="This document has no picture")
+        # The file never changes (its name is its content hash).
+        return FileResponse(
+            path,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
+
+    @app.get(
+        "/api/scans/{scan_id:int}/documents/{file_id:int}/pages/{page_id:int}",
+        response_model=DocumentOnPage,
+    )
+    def api_document_on_page(scan_id: int, file_id: int, page_id: int) -> DocumentOnPage:
+        """Where one file of this report is linked on one of its pages, for the inspector."""
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            found = linked_files_queries.document_on_page(conn, scan_id, file_id, page_id)
+        if found is None:
+            raise HTTPException(
+                status_code=404, detail="This page of the report does not link to that file"
+            )
+        return found
+
     @app.get("/api/scans/{scan_id:int}/pages/{page_id:int}")
     def api_page_evidence(scan_id: int, page_id: int) -> JSONResponse:
         """Return page evidence only when the page belongs to this report."""
@@ -2070,6 +3311,144 @@ def create_app(
         if payload is None:
             raise HTTPException(status_code=404, detail="Page is not part of this report")
         return JSONResponse(jsonable_encoder(payload))
+
+    @app.put(
+        "/api/scans/{scan_id:int}/pages/{page_id:int}/review",
+        response_model=OccurrenceReviewResponse,
+    )
+    def api_save_occurrence_review(
+        scan_id: int, page_id: int, body: OccurrenceReviewRequest
+    ) -> OccurrenceReviewResponse:
+        """Save a person's review of the occurrences on one element of this page.
+
+        Any report can be reviewed, finished or not. A protected report is
+        refused: its ordinary tables keep only opaque aliases, and notes
+        about its pages would be the plaintext evidence they keep out.
+        """
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            if _get_protected_scan_compat(conn, scan_id=scan_id) is not None:
+                raise HTTPException(
+                    status_code=403, detail="Reviews are not kept for protected reports."
+                )
+            try:
+                saved = occurrence_reviews.save_review(
+                    conn,
+                    scan_id=scan_id,
+                    page_id=page_id,
+                    a11y_finding_ids=body.a11y_finding_ids,
+                    page_image_ids=body.page_image_ids,
+                    decision=body.decision,
+                    notes=body.notes,
+                )
+            except occurrence_reviews.ReviewScopeError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except occurrence_reviews.ReviewError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except sqlite3.OperationalError as exc:
+                if "occurrence_reviews" not in str(exc) and "decision" not in str(exc):
+                    raise
+                raise HTTPException(
+                    status_code=503,
+                    detail="Database migrations are incomplete. Restart Axcess, or run "
+                    "`make migrate`, and try again.",
+                ) from exc
+        return OccurrenceReviewResponse(
+            decision=saved.decision, notes=saved.notes, updated_at=saved.updated_at
+        )
+
+    def _suggestion_call(fn: Callable[[], SuggestionRecord]) -> SuggestionRecord:
+        try:
+            return fn()
+        except suggest_service.SuggestionRefusedError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+
+    def _is_protected(conn: sqlite3.Connection, scan_id: int) -> bool:
+        return _get_protected_scan_compat(conn, scan_id=scan_id) is not None
+
+    @app.get("/api/suggestions/status")
+    async def api_suggestion_status() -> SuggestionAvailability:
+        """Whether AI fix suggestions can be used now, and why not if not."""
+        conn = get_conn()
+        try:
+            task = crawl_state.get("task")
+            running = isinstance(task, asyncio.Task) and not task.done()
+            return await suggest_service.availability(
+                conn, settings, suggestion_state["provider"], scan_running=running
+            )
+        finally:
+            conn.close()
+
+    @app.post("/api/scans/{scan_id:int}/suggestions", status_code=202)
+    def api_create_suggestion(scan_id: int, body: SuggestionCreate) -> SuggestionRecord:
+        """Queue an AI fix suggestion for one occurrence in this report."""
+        with get_conn() as conn:
+            protected = _is_protected(conn, scan_id)
+            record = _suggestion_call(
+                lambda: suggest_service.create(
+                    conn, settings, scan_id=scan_id, body=body, is_protected=protected
+                )
+            )
+        worker = suggestion_state.get("worker")
+        if worker is not None:
+            worker.wake()
+        return record
+
+    @app.get("/api/scans/{scan_id:int}/suggestions/{suggestion_id:int}")
+    def api_get_suggestion(scan_id: int, suggestion_id: int) -> SuggestionRecord:
+        with get_conn() as conn:
+            protected = _is_protected(conn, scan_id)
+            return _suggestion_call(
+                lambda: suggest_service.get(
+                    conn, scan_id=scan_id, suggestion_id=suggestion_id, is_protected=protected
+                )
+            )
+
+    @app.get(
+        "/api/scans/{scan_id:int}/occurrences/{occurrence_kind}/{occurrence_id:int}/suggestion"
+    )
+    def api_latest_suggestion(
+        scan_id: int, occurrence_kind: OccurrenceKind, occurrence_id: int
+    ) -> SuggestionRecord | None:
+        """The newest suggestion for one occurrence, or null if none yet."""
+        with get_conn() as conn:
+            protected = _is_protected(conn, scan_id)
+            try:
+                return suggest_service.latest(
+                    conn,
+                    scan_id=scan_id,
+                    occurrence_kind=occurrence_kind,
+                    occurrence_id=occurrence_id,
+                    is_protected=protected,
+                )
+            except suggest_service.SuggestionRefusedError as exc:
+                raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+
+    @app.post("/api/scans/{scan_id:int}/suggestions/{suggestion_id:int}/cancel")
+    def api_cancel_suggestion(scan_id: int, suggestion_id: int) -> SuggestionRecord:
+        with get_conn() as conn:
+            protected = _is_protected(conn, scan_id)
+            return _suggestion_call(
+                lambda: suggest_service.cancel(
+                    conn, scan_id=scan_id, suggestion_id=suggestion_id, is_protected=protected
+                )
+            )
+
+    @app.post("/api/scans/{scan_id:int}/suggestions/{suggestion_id:int}/feedback")
+    def api_suggestion_feedback(
+        scan_id: int, suggestion_id: int, body: FeedbackUpdate
+    ) -> SuggestionRecord:
+        with get_conn() as conn:
+            protected = _is_protected(conn, scan_id)
+            return _suggestion_call(
+                lambda: suggest_service.set_feedback(
+                    conn,
+                    scan_id=scan_id,
+                    suggestion_id=suggestion_id,
+                    body=body,
+                    is_protected=protected,
+                )
+            )
 
     @app.get("/api/scans/{scan_id:int}/pages/{page_id:int}/inspect")
     async def api_page_inspect(
@@ -2227,7 +3606,7 @@ def create_app(
         """JSON form of the unified Issues list, used by the SPA."""
         from dataclasses import asdict
 
-        from audit.labels import FINDING_TYPES
+        from audit.labels import FINDING_TYPES, REVIEW_LANES
         from audit.web import issues as issues_mod
 
         with get_conn() as conn:
@@ -2247,11 +3626,7 @@ def create_app(
                 # Comma-separated like ``conformance``; a single value reads
                 # as before, and an unknown one is ignored rather than
                 # emptying the table.
-                review_lane=[
-                    lane
-                    for lane in _split_csv(review_lane)
-                    if lane in {"likely_barrier", "expert_review", "informational"}
-                ],
+                review_lane=[lane for lane in _split_csv(review_lane) if lane in REVIEW_LANES],
                 finding_type=[kind for kind in _split_csv(finding_type) if kind in FINDING_TYPES],
                 sort=sort,
             )
@@ -2270,6 +3645,10 @@ def create_app(
                     ),
                 },
                 "total_unfiltered": len(unfiltered),
+                # What the Issues page shows when it opens (Mostly sure and
+                # Measured) and what it leaves one click away. The totals
+                # above still describe every row.
+                "default_view_counts": issues_mod.default_view_counts(unfiltered),
             }
         )
 
@@ -2413,6 +3792,216 @@ def create_app(
                 conn, scan_id, status=status if status else None
             )
         return JSONResponse({"coverage": cov, "groups": groups})
+
+    # The report's Images tab: every image the scan saw, in three groups, with
+    # a verdict on its alt text (audit/web/image_inventory.py). Asking the
+    # local model about one image is a separate POST a person makes with a
+    # button; nothing here calls a model on its own.
+    # The check sends the saved image, its OCR text and nearby page text to
+    # the model, and the Images tab says that stays on this computer. So it
+    # runs only against a literal loopback Ollama address, the same rule as
+    # sign-in scans; a remote AUDIT_OLLAMA_BASE_URL leaves the check off.
+    # An Ollama cloud model (tag "cloud" or "...-cloud") runs on Ollama's
+    # servers even through the local daemon, so it leaves the check off too.
+    #
+    # The model: AUDIT_ALT_CHECK_MODEL when the administrator set one, else
+    # in the desktop app the vision model chosen in Settings > AI features
+    # (2026-11-16, the developer's request: turning AI features on is how a
+    # person turns this check on). With AI features off in the desktop app,
+    # the check is off. Worked out again whenever the AI setup changes
+    # (_apply_ai_setup), so turning AI features on needs no restart.
+    app.state.alt_checker_factory = _alt_checker_factory_for(settings)
+
+    @app.get("/api/scans/{scan_id:int}/images")
+    def api_scan_images(
+        scan_id: int,
+        group: str = Query(default="with_text"),
+        verdict: str = Query(default=""),
+        q: str = Query(default="", max_length=200),
+        limit: int = Query(default=25, ge=1, le=image_inventory.MAX_LIMIT),
+        offset: int = Query(default=0, ge=0, le=1_000_000),
+    ) -> JSONResponse:
+        """One page of one group of the report's images, worst verdict first."""
+        if group not in image_inventory.GROUPS:
+            raise HTTPException(status_code=400, detail="Unknown image group")
+        if verdict and verdict not in image_inventory.VERDICTS:
+            raise HTTPException(status_code=400, detail="Unknown alt text verdict")
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            result = image_inventory.list_report_images(
+                conn,
+                scan_id,
+                group=group,
+                verdict=verdict or None,
+                q=q,
+                limit=limit,
+                offset=offset,
+                check_available=app.state.alt_checker_factory is not None,
+            )
+        return JSONResponse(result.model_dump())
+
+    @app.get("/api/scans/{scan_id:int}/images/{image_id:int}")
+    def api_scan_image(scan_id: int, image_id: int) -> JSONResponse:
+        """One image of the report, and every page it appears on."""
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            detail = image_inventory.get_report_image_detail(
+                conn,
+                scan_id,
+                image_id,
+                check_available=app.state.alt_checker_factory is not None,
+            )
+        if detail is None:
+            raise HTTPException(status_code=404, detail="This image is not part of this report.")
+        return JSONResponse(detail.model_dump())
+
+    @app.post("/api/scans/{scan_id:int}/images/{image_id:int}/alt-check")
+    async def api_check_image_alt(scan_id: int, image_id: int) -> JSONResponse:
+        """Ask the local model about one image's alt text, keep and return its answer.
+
+        A person's explicit request from the Images tab. Refused while the
+        scan is still running, for a protected scan (its images do not leave
+        the protected store), and when no model is set. A timeout or an
+        unusable answer saves nothing and says so; the tab keeps working.
+        """
+        from audit.analyzer.vlm.alt_check import AltCheckInput, OllamaError
+
+        with get_conn() as conn:
+            scan = _load_scan_or_404(conn, scan_id)
+            _require_ended_report(scan)
+            target = image_inventory.check_target(conn, scan_id, image_id)
+        if _protected_scan_owner(resolved_db, scan_id) is not None:
+            raise HTTPException(
+                status_code=403,
+                detail="Images in a protected report are not sent to a model.",
+            )
+        if target is None:
+            raise HTTPException(status_code=404, detail="This image is not in this report")
+        factory = app.state.alt_checker_factory
+        if factory is None:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "No local model is set up to check alt text. "
+                    "Ask the person who runs Axcess to set one."
+                ),
+            )
+        manager = ai_state.get("manager")
+        if (
+            manager is not None
+            and (ai_config := load_ai_config(settings)) is not None
+            and ai_config.source == "private"
+            and not manager.runtime.running()
+        ):
+            # Said plainly, not as "did not give a usable answer": nothing
+            # was asked, because the service is not running.
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "The private AI service is not running. Start it in Settings → "
+                    "AI features, then try again."
+                ),
+            )
+        if not target.can_check:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "The model cannot look at this image: it is drawn in the page code (SVG) "
+                    "or was not saved. Check its alt text by hand."
+                ),
+            )
+        full = blob_store.path_for(str(target.blob_path)).resolve()
+        try:
+            full.relative_to(blob_store.root.resolve())
+            image_bytes = full.read_bytes()
+        except (ValueError, OSError) as exc:
+            raise HTTPException(
+                status_code=422, detail="The saved copy of this image is missing."
+            ) from exc
+        given = AltCheckInput(
+            alt_text=target.alt_text,
+            image_text=target.image_text,
+            context_snippet=target.context_snippet,
+        )
+        try:
+            # trust_env=False: proxy settings in the environment
+            # (HTTP_PROXY, ALL_PROXY) must not route the image and page text
+            # through another computer; the service is on this computer.
+            open_client = getattr(factory, "open_client", None)
+            client_cm = open_client() if open_client else httpx.AsyncClient(trust_env=False)
+            async with client_cm as client:
+                checker = factory(client)
+                answer = await asyncio.wait_for(
+                    checker.check(image_bytes, given),
+                    timeout=settings.alt_check_timeout_s,
+                )
+        except TimeoutError as exc:
+            raise HTTPException(
+                status_code=504,
+                detail="The local model took too long to answer. Try again later.",
+            ) from exc
+        except (OllamaError, httpx.HTTPError) as exc:
+            log.warning("alt_check.failed", scan_id=scan_id, image_id=image_id, error=str(exc))
+            raise HTTPException(
+                status_code=502,
+                detail="The local model did not give a usable answer. Nothing was saved.",
+            ) from exc
+        with get_conn() as conn:
+            image_inventory.save_check(
+                conn,
+                scan_id=scan_id,
+                image_id=image_id,
+                verdict=answer.verdict,
+                reason=answer.reason,
+                suggestion=answer.suggestion,
+                model=answer.model,
+                prompt_version=answer.prompt_version,
+            )
+            row = image_inventory.get_report_image(conn, scan_id, image_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="This image is not in this report")
+        return JSONResponse(row.model_dump())
+
+    @app.get("/api/scans/{scan_id:int}/images/export.zip")
+    def api_scan_images_zip(scan_id: int) -> Response:
+        """The report's images in folders by group and verdict, with a sheet.
+
+        A download a person asks for from the Images tab. Only for a completed,
+        non-protected report: a protected report's images stay in its store.
+        Built in a temporary file, not in memory, because a report can hold
+        thousands of images; the file is removed once it has been sent.
+        """
+        import os
+        import tempfile
+
+        from audit.exports.images_zip import images_zip_filename, write_images_zip
+
+        if _protected_scan_owner(resolved_db, scan_id) is not None:
+            raise HTTPException(
+                status_code=403,
+                detail="A protected report's images cannot be downloaded.",
+            )
+        fd, zip_path = tempfile.mkstemp(prefix="axcess-images-", suffix=".zip")
+        try:
+            with os.fdopen(fd, "wb") as out, get_conn() as conn:
+                scan = _load_scan_or_404(conn, scan_id)
+                _require_ended_report(scan)
+                write_images_zip(
+                    conn,
+                    scan_id=scan_id,
+                    seed_url=str(scan.get("seed_url") or ""),
+                    blob_store=blob_store,
+                    out=out,
+                )
+        except BaseException:
+            os.unlink(zip_path)
+            raise
+        return FileResponse(
+            zip_path,
+            media_type="application/zip",
+            filename=images_zip_filename(scan_id),
+            background=BackgroundTask(os.unlink, zip_path),
+        )
 
     @app.post("/api/findings/{finding_id:int}/status")
     async def api_set_finding_status(
@@ -2718,6 +4307,30 @@ def create_app(
             }
         )
 
+    @app.get("/api/coverage/checks", response_model=CoverageChecksResponse)
+    def api_coverage_checks(
+        wcag_version: Annotated[WcagVersion, Query(alias="version")] = DEFAULT_WCAG_VERSION,
+    ) -> CoverageChecksResponse:
+        """What Axcess checks for each WCAG criterion, built from its own code.
+
+        Describes Axcess, not a scan, so it holds no report data
+        (audit/web/coverage_checks.py).
+        """
+        return coverage_checks(wcag_version)
+
+    @app.get("/api/coverage/found", response_model=IssueShareResponse)
+    def api_coverage_found(scan_id: int | None = Query(default=None, ge=1)) -> IssueShareResponse:
+        """What Axcess found, counted on request from this computer's completed reports.
+
+        Across the most recent completed reports, or one of them. Nothing is
+        sent anywhere (audit/web/issue_share.py).
+        """
+        with get_conn() as conn:
+            try:
+                return issue_share(conn, scan_id)
+            except IssueShareError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
         # The React SPA is the only UI. /app/ serves a 503 "build the
@@ -2769,26 +4382,66 @@ def create_app(
         scan: ExportScan,
         fmt: str,
         readiness: PublicExportReadiness,
+        *,
+        redact: bool = False,
+        ui_base_url: str = DEFAULT_UI_BASE,
     ) -> str | bytes:
-        """Render one export format and apply its draft labeling."""
+        """Render one export format, redact it if asked, then label drafts."""
         # The audit-report renderer needs the live connection so it
         # can call the grouping helpers. The other renderers operate
         # on the pre-collected `scan` only.
         rendered: str | bytes
         if fmt == "audit":
-            rendered = render_audit_report(scan, conn=conn)
+            # ``redact`` here and for the workbook: these two write sentences
+            # from element code ("text area containing ..."), so they read a
+            # redacted copy of the evidence. The pass below cannot find a
+            # form value once it is part of a sentence.
+            rendered = render_audit_report(scan, conn=conn, redact=redact)
         elif fmt == "xlsx":
             # Pass the blob store so the Issues Overview sheet can embed
-            # each finding's marked location screenshot as evidence.
-            rendered = render_xlsx(scan, conn=conn, blob_store=blob_store)
+            # each finding's marked location screenshot as evidence. A
+            # redacted workbook gets none: text in a screenshot cannot be
+            # redacted, so the pictures are never put in.
+            rendered = render_xlsx(
+                scan, conn=conn, blob_store=None if redact else blob_store, redact=redact
+            )
+        elif fmt == "its":
+            # The ITS team's own template. A redacted copy goes through the
+            # same workbook pass as the issue workbook, below.
+            rendered = render_its_review(scan, conn=conn)
+        elif fmt == "brief":
+            # Redacted while it is built (scanned values only), so it skips
+            # the whole-file pass below.
+            rendered = render_fix_brief(scan, conn=conn, ui_base_url=ui_base_url)
         else:
             rendered = _EXPORT_RENDERERS[fmt](scan)
+        if redact and fmt not in _ALWAYS_REDACTED_FORMATS:
+            # Redaction runs on the finished file, never on stored evidence:
+            # the report in the app keeps everything (export-only scope).
+            # The scan's element locators are kept whole, so each still
+            # finds its element; the notice in the file says so.
+            rendered = redact_export(
+                rendered, export_format=fmt, locators=scan_locators(scan.a11y_findings)
+            )
         return label_draft_export(rendered, export_format=fmt, readiness=readiness)
 
     # The Export panel asks this before offering its downloads, so each
     # choice can say how big the file is and whether it will be a draft.
     @app.get("/api/scans/{scan_id:int}/exports", response_model=ExportOptions)
-    def export_options(request: Request, scan_id: int) -> ExportOptions:
+    def export_options(
+        request: Request,
+        scan_id: int,
+        redact: Annotated[
+            bool,
+            Query(
+                description=(
+                    "Set to true for a redacted copy: likely private details "
+                    "(form values, email addresses, phone numbers, card and ID "
+                    "numbers, tokens) are replaced with [redacted]. Best effort."
+                )
+            ),
+        ] = False,
+    ) -> ExportOptions:
         """Name, size and draft state of each file the Export panel offers.
 
         Each file is rendered exactly as the download route renders it, with
@@ -2800,11 +4453,20 @@ def create_app(
             scan = collect_public_export_scan(conn, scan_id, request)
             readiness = assess_public_export_readiness(conn, scan_id, draft_acknowledged=True)
 
+            base_url = str(request.base_url).rstrip("/")
+
             def render(fmt: PanelFormat) -> str | bytes:
-                return render_public_export(conn, scan, fmt, readiness)
+                return render_public_export(
+                    conn, scan, fmt, readiness, redact=redact, ui_base_url=base_url
+                )
 
             return build_export_options(
-                scan_id, readiness, extensions=_EXPORT_EXTENSIONS, render=render
+                scan_id,
+                readiness,
+                extensions=_EXPORT_EXTENSIONS,
+                render=render,
+                redacted=redact,
+                always_redacted=_ALWAYS_REDACTED_FORMATS,
             )
 
     # The SPA's Export panel downloads from this ``/api/*`` route with
@@ -2824,8 +4486,18 @@ def create_app(
                 )
             ),
         ] = None,
+        redact: Annotated[
+            bool,
+            Query(
+                description=(
+                    "Set to true for a redacted copy: likely private details "
+                    "(form values, email addresses, phone numbers, card and ID "
+                    "numbers, tokens) are replaced with [redacted]. Best effort."
+                )
+            ),
+        ] = False,
     ) -> Response:
-        """Download a scan export as CSV / JSON / Jira CSV / Markdown / Audit."""
+        """Download a scan export: CSV, JSON, Jira CSV, Markdown, Audit, Excel or fix brief."""
         fmt_lower = fmt.lower()
         if fmt_lower not in _EXPORT_RENDERERS:
             raise HTTPException(status_code=400, detail="Unknown export format")
@@ -2839,13 +4511,23 @@ def create_app(
                 )
             except IncompleteEvaluationExportError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
-            rendered = render_public_export(conn, scan, fmt_lower, readiness)
+            rendered = render_public_export(
+                conn,
+                scan,
+                fmt_lower,
+                readiness,
+                redact=redact,
+                ui_base_url=str(request.base_url).rstrip("/"),
+            )
+        redacted = redact or fmt_lower in _ALWAYS_REDACTED_FORMATS
         media = _EXPORT_MEDIA_TYPES[fmt_lower]
         ext = _EXPORT_EXTENSIONS[fmt_lower]
-        filename = public_export_filename(scan_id, ext, readiness)
+        filename = public_export_filename(scan_id, ext, readiness, redacted=redacted)
         headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
         if readiness.is_draft:
             headers["X-Axcess-Export-State"] = "draft"
+        if redacted:
+            headers["X-Axcess-Export-Redaction"] = "best-effort"
         return Response(
             content=rendered,
             media_type=media,
@@ -2885,6 +4567,8 @@ def create_app(
             mime = row["mime"] or "application/octet-stream"
         else:
             # Per-finding screenshots live in the same content-addressed store
+            # (the after picture in `screenshot_hash`, and for the form error
+            # check the before picture in `before_screenshot_hash`, 0035)
             # but have no `images` row: the crawler captures them from the live
             # element, they are not image content extracted from the page. This
             # lookup used to consider `images` only, so every marked screenshot
@@ -2896,7 +4580,7 @@ def create_app(
                         SELECT 1
                           FROM page_a11y_findings f
                           JOIN pages p ON p.id = f.page_id
-                         WHERE f.screenshot_hash = ?
+                         WHERE (f.screenshot_hash = ? OR f.before_screenshot_hash = ?)
                            AND NOT EXISTS (
                                SELECT 1
                                  FROM protected_scans ps
@@ -2904,7 +4588,7 @@ def create_app(
                            )
                          LIMIT 1
                         """,
-                        (content_hash,),
+                        (content_hash, content_hash),
                     ).fetchone()
                 else:
                     shot = conn.execute(
@@ -2912,10 +4596,10 @@ def create_app(
                         SELECT 1
                           FROM page_a11y_findings f
                           JOIN pages p ON p.id = f.page_id
-                         WHERE f.screenshot_hash = ?
+                         WHERE (f.screenshot_hash = ? OR f.before_screenshot_hash = ?)
                          LIMIT 1
                         """,
-                        (content_hash,),
+                        (content_hash, content_hash),
                     ).fetchone()
             if shot is None:
                 raise HTTPException(status_code=404, detail="Blob not found")
@@ -2959,12 +4643,21 @@ def _sweep_stale_running_scans(db_path: Path) -> int:
                  WHERE run_lease_id IS NOT NULL OR protection_status = 'running'
                 """
             )
-        cur = conn.execute(
-            "UPDATE scans SET status = 'interrupted', "
-            "finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP) "
-            "WHERE status = 'running'"
-        )
-        swept = int(cur.rowcount or 0)
+        stale = [
+            int(row["id"]) for row in conn.execute("SELECT id FROM scans WHERE status = 'running'")
+        ]
+        # The page count and pages found go with the status, as Stop writes
+        # them: an interrupted scan that saved pages is a report.
+        for scan_id in stale:
+            conn.execute(
+                "UPDATE scans SET status = 'interrupted', "
+                "finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP), "
+                "page_count = (SELECT COUNT(*) FROM pages WHERE scan_id = scans.id) "
+                "WHERE id = ?",
+                (scan_id,),
+            )
+            record_pages_found(conn, scan_id)
+        swept = len(stale)
         if swept:
             log.info("web.sweep_stale_scans", count=swept)
         return swept
@@ -3314,8 +5007,12 @@ def _deny_legacy_protected_review(conn: sqlite3.Connection, scan_id: int) -> Non
         )
 
 
-def _scan_row_to_summary(scan: Any) -> dict[str, Any]:
-    """Coerce a sqlite3.Row or dict into the ScanSummary JSON shape."""
+def _scan_row_to_summary(scan: Any, *, can_continue: bool = False) -> dict[str, Any]:
+    """Coerce a sqlite3.Row or dict into the ScanSummary JSON shape.
+
+    ``can_continue``: the report is not finished and **Continue scan** may
+    carry it on (``audit.web.continuing``).
+    """
     row = dict(scan) if not isinstance(scan, dict) else scan
     return {
         "id": int(row["id"]),
@@ -3330,6 +5027,7 @@ def _scan_row_to_summary(scan: Any) -> dict[str, Any]:
         "rule_checks": _rule_checks_run(row),
         "started_at": _to_iso_string(row.get("started_at")),
         "finished_at": _to_iso_string(row.get("finished_at")),
+        "can_continue": can_continue,
     }
 
 
@@ -3376,6 +5074,11 @@ def _build_crawl_config(form: dict[str, Any], settings: Settings) -> CrawlConfig
     if scan_engine not in {"axe", "alfa", "both"}:
         # Legacy non-browser callers retain the original axe-default behavior.
         scan_engine = "axe"
+    model_endpoint = endpoint_from_settings(settings)
+    # A browser name chosen on New scan (already checked by
+    # ``user_agent_refusal``); otherwise the server's own name. robots.txt
+    # is matched against the server's own name either way.
+    chosen = chosen_user_agent(form)
     return CrawlConfig(
         seed_url=str(form["url"]).strip(),
         search=form.get("search"),
@@ -3392,18 +5095,23 @@ def _build_crawl_config(form: dict[str, Any], settings: Settings) -> CrawlConfig
         allow_subdomains=bool(form["include_subdomain"]),
         whole_host=bool(form.get("whole_host")),
         ignore_robots=bool(form["ignore_robots"]),
-        user_agent=settings.user_agent,
+        user_agent=chosen or settings.user_agent,
+        robots_user_agent=settings.user_agent if chosen else None,
+        user_agent_choice=str(form["user_agent_choice"]) if chosen else None,
         request_timeout_s=settings.request_timeout_s,
         ocr_enabled=not bool(form["skip_ocr"]),
         ocr_language=settings.ocr_language,
-        ocr_max_workers=settings.ocr_max_workers,
         ocr_min_confidence=settings.ocr_min_confidence,
         ocr_min_word_count=settings.ocr_min_word_count,
-        vlm_enabled=not bool(form["skip_vlm"]),
+        vlm_enabled=not bool(form["skip_vlm"]) and ai_enabled(settings),
         vlm_model=settings.vlm_model,
-        vlm_base_url=settings.ollama_base_url,
+        vlm_base_url=model_endpoint.base_url,
+        model_backend=model_endpoint.backend,
+        model_socket=model_endpoint.socket_path,
+        model_routes=dict(model_endpoint.routes) or None,
         vlm_prompt_name=settings.vlm_prompt_name,
         vlm_concurrency=settings.vlm_concurrency,
+        semantic_model=ai_semantic_model(settings),
         # Render-every-page is the default (audit mode). `static_only`
         # is the opt-out fast path, HTML checkboxes can't post
         # "unchecked", so the form field is the inversion.
@@ -3414,82 +5122,52 @@ def _build_crawl_config(form: dict[str, Any], settings: Settings) -> CrawlConfig
         wcag_version=form.get("wcag_version", DEFAULT_WCAG_VERSION),
         alfa_enabled=scan_engine in {"alfa", "both"},
         # DOM-state discovery operates controls in Axcess' browser and
-        # re-runs axe-core after a control reveals new content. Keep the
-        # stored config honest when either prerequisite is unavailable.
+        # re-runs the rule check tools (axe, Alfa, or both, each in the
+        # crawler's own tab) after a control reveals new content. Keep the
+        # stored config honest when the browser is unavailable.
         interaction_checks_enabled=(
-            not bool(form.get("skip_interaction"))
-            and not bool(form.get("static_only"))
-            and scan_engine in {"axe", "both"}
+            not bool(form.get("skip_interaction")) and not bool(form.get("static_only"))
         ),
         # Per-criterion semantic analyzers (Phase 9+). Opt-out like axe;
         # the wiring to the runner lands in Phase 9.1, for now this
         # just plumbs the flag through so the web form has the same
         # surface as the CLI's `--skip-semantic`.
-        semantic_enabled=not bool(form.get("skip_semantic")),
+        semantic_enabled=not bool(form.get("skip_semantic")) and ai_enabled(settings),
         keyboard_probe_enabled=not bool(form.get("skip_keyboard")),
         responsive_checks_enabled=not bool(form.get("skip_responsive")),
         focus_checks_enabled=not bool(form.get("skip_focus")),
+        markup_checks_enabled=not bool(form.get("skip_markup")),
+        linked_files_enabled=not bool(form.get("skip_documents")),
+        # Only with the document check, which alone uses it.
+        google_sign_in=bool(form.get("google_sign_in")) and not bool(form.get("skip_documents")),
         visual_checks_enabled=not bool(form.get("skip_visual")),
+        form_error_checks_enabled=not bool(form.get("skip_forms", True)),
+        form_send_empty_forms=not bool(form.get("skip_forms", True))
+        and bool(form.get("send_empty_forms", False)),
         store_rendered_html=not bool(form.get("skip_rendered_storage")),
     )
 
 
-def _prepare_scan_row(
-    db_path: Path,
-    config: CrawlConfig,
-    *,
-    resume_interrupted: bool = True,
-) -> int:
-    """Create the scan row up front so the UI can redirect immediately.
+def _prepare_scan_row(db_path: Path, config: CrawlConfig) -> int:
+    """Create a new scan row up front so the UI can redirect immediately.
+
+    Always a new report. Until 2026-11-20 this took over the last
+    unfinished report of the same address instead, so "Scan again" could
+    quietly continue a days-old report made by an older build. Continuing
+    is now its own action, **Continue scan** (``audit.web.continuing``).
+    The caller hands the row to the crawler (``CrawlConfig.scan_id``), so
+    the crawler's own row discovery never runs for a web scan.
 
     ``run_crawl`` canonicalizes directory-like seeds before discovering its
-    row (for example, ``/about`` becomes ``/about/``).  Store and match that
-    exact canonical value here as well.  Otherwise the browser can finish a
-    crawl under a second scan ID while the progress screen remains attached
-    to the original, permanently ``running`` row.
+    row (for example, ``/about`` becomes ``/about/``).  Store that exact
+    canonical value here as well, so the report lists under the same
+    address the crawler uses.
     """
-    from audit.crawler.orchestrator import RESUMABLE_SCAN_SQL, config_json_for_scan
+    from audit.crawler.orchestrator import config_json_for_scan
 
     seed_url = _canonical_scan_seed(config.seed_url)
     conn = connect(db_path)
     try:
-        # Same refusal the crawler's own row discovery honours. Both paths look
-        # for a row to continue, so a scan that may not be continued has to be
-        # invisible to both or the one that ignores it wins the race.
-        if not resume_interrupted:
-            existing = None
-        elif _protected_scan_table_exists(conn):
-            existing = conn.execute(
-                "SELECT id FROM scans "  # noqa: S608, module constant only
-                "WHERE seed_url = ? AND status IN ('running', 'interrupted') "
-                f"AND {RESUMABLE_SCAN_SQL} "
-                "AND NOT EXISTS ("
-                "SELECT 1 FROM protected_scans p WHERE p.scan_id = scans.id"
-                ") ORDER BY id DESC LIMIT 1",
-                (seed_url,),
-            ).fetchone()
-        else:
-            existing = conn.execute(
-                "SELECT id FROM scans "  # noqa: S608, module constant only
-                "WHERE seed_url = ? AND status IN ('running', 'interrupted') "
-                f"AND {RESUMABLE_SCAN_SQL} "
-                "ORDER BY id DESC LIMIT 1",
-                (seed_url,),
-            ).fetchone()
-        if existing is not None:
-            scan_id = int(existing["id"])
-            # The adopted row keeps the WCAG version it started with (an old
-            # row without one ran 2.2); the crawler reads it back from here.
-            stored = conn.execute(
-                "SELECT config_json FROM scans WHERE id = ?", (scan_id,)
-            ).fetchone()
-            adopted = replace(config, wcag_version=stored_wcag_version(stored["config_json"]))
-            conn.execute(
-                "UPDATE scans SET status = 'running', finished_at = NULL, "
-                "failure_reason = NULL, config_json = ? WHERE id = ?",
-                (config_json_for_scan(adopted), scan_id),
-            )
-            return scan_id
         cur = conn.execute(
             "INSERT INTO scans (seed_url, status, config_json) VALUES (?, 'running', ?)",
             (seed_url, config_json_for_scan(config)),
@@ -3499,35 +5177,107 @@ def _prepare_scan_row(
         conn.close()
 
 
-async def _run_background_crawl(db_path: Path, config: CrawlConfig) -> None:
-    """Open a private DB connection and run the crawl. Never raises."""
+async def _run_background_crawl(
+    db_path: Path, config: CrawlConfig, *, google_files: GoogleBrowserSession | None = None
+) -> None:
+    """Open a private DB connection and run the crawl. Never raises.
+
+    ``google_files``: a public scan's Google sign-in, passed to the crawl for
+    the document check, and closed here too (signed out, data deleted) in
+    case the crawl failed before its own cleanup.
+    """
     log.info("web.crawl_start", seed=config.seed_url)
     conn = connect(db_path)
     try:
-        await run_crawl(conn, config)
+        await run_crawl(conn, config, google_files=google_files)
     except Exception as exc:
         # A failure can happen before the durable queue is seeded (for
         # example while starting Playwright or an optional analyzer).  Do not
         # leave the up-front scan row looking "running" forever: that makes a
         # failed startup indistinguishable from a very slow first page.
         log.warning("web.crawl_failed", seed=config.seed_url, error=str(exc))
-        conn.execute(
-            "UPDATE scans SET status = 'failed', finished_at = CURRENT_TIMESTAMP, "
-            "failure_reason = ? "
-            "WHERE id = ("
+        row = conn.execute(
             "SELECT id FROM scans WHERE seed_url = ? AND status = 'running' "
-            "ORDER BY id DESC LIMIT 1"
-            ")",
-            (str(exc)[:1000], _canonical_scan_seed(config.seed_url)),
-        )
+            "ORDER BY id DESC LIMIT 1",
+            (_canonical_scan_seed(config.seed_url),),
+        ).fetchone()
+        if row is not None:
+            # The page count goes with the status: a failed scan that saved
+            # pages is a report (audit.db.reports), and it says how far it got.
+            conn.execute(
+                "UPDATE scans SET status = 'failed', finished_at = CURRENT_TIMESTAMP, "
+                "failure_reason = ?, "
+                "page_count = (SELECT COUNT(*) FROM pages WHERE scan_id = scans.id) "
+                "WHERE id = ?",
+                (str(exc)[:1000], int(row["id"])),
+            )
+            record_pages_found(conn, int(row["id"]))
     finally:
         conn.close()
+        if google_files is not None:
+            with contextlib.suppress(Exception):
+                await google_files.close()
 
 
 def _canonical_scan_seed(seed_url: str) -> str:
     """Return the same seed identity used by the crawler orchestrator."""
 
     return url_policy.normalize(url_policy.normalize_seed_url(seed_url))
+
+
+def _alt_checker_factory_for(settings: Settings) -> Any:
+    """The Images tab's alt text checker for these settings, or None when off.
+
+    The check sends the saved image, its text and nearby page text to the
+    model, and the Images tab says that stays on this computer. So it runs
+    only on a model service on this computer (``_local_login_model_endpoint``:
+    the desktop app's private service, or a literal loopback address) and
+    never with an Ollama cloud model (tag "cloud" or "...-cloud"), which runs
+    on Ollama's servers even through the local daemon.
+    """
+    from audit.analyzer.ollama_base import is_cloud_model
+
+    model = settings.alt_check_model.strip()
+    if settings.desktop:
+        if not ai_enabled(settings):
+            return None
+        # effective_ai_settings put the AI setup's vision model here when
+        # there is one; a model the administrator named still comes first.
+        model = model or (
+            settings.vlm_model.strip() if load_ai_config(settings) is not None else ""
+        )
+    if not model or is_cloud_model(model):
+        return None
+    endpoint = _local_login_model_endpoint(settings)
+    if endpoint is None:
+        return None
+    return _AltCheckerFactory(endpoint, model, settings.alt_check_timeout_s)
+
+
+@dataclass(frozen=True)
+class _AltCheckerFactory:
+    """Builds the alt text checker for one model service on this computer."""
+
+    endpoint: ModelEndpoint
+    model: str
+    timeout_s: float
+
+    def open_client(self) -> httpx.AsyncClient:
+        """A client that reaches the service: its socket or routes, or the
+        loopback address. Never a proxy (trust_env=False): the image and page
+        text must not go through another computer."""
+        return open_model_http_client(self.endpoint, trust_env=False)
+
+    def __call__(self, client: httpx.AsyncClient) -> Any:
+        from audit.analyzer.vlm.alt_check import OllamaAltChecker
+
+        return OllamaAltChecker(
+            client,
+            model=self.model,
+            base_url=self.endpoint.base_url,
+            timeout_s=self.timeout_s,
+            backend=self.endpoint.backend,
+        )
 
 
 async def _run_local_login_background(
@@ -3549,6 +5299,16 @@ async def _run_local_login_background(
     """
 
     conn: sqlite3.Connection | None = None
+    tab_pool: TabPool | None = None
+    login_alfa: AlfaWorker | None = None
+    # Used only for the optional loopback model provider (the AI review and
+    # the visual check's vision model); browser_only or the authenticated
+    # static fetcher keeps it from fetching protected documents.
+    local_client = httpx.AsyncClient(trust_env=False)
+    # The visual check's model client: ``local_client`` for an Ollama
+    # address, or one for the private AI service's socket or routes, the
+    # same one a public scan's checks use (``model_http_client``).
+    vision_client: httpx.AsyncClient | None = None
     try:
         run.status = "verifying_authentication"
         if not config.browser_headless and not run.session.window_open:
@@ -3590,21 +5350,38 @@ async def _run_local_login_background(
         login_axe = (
             AxeAnalyzer.from_bundled(suppress_diagnostics=True) if config.axe_enabled else None
         )
+        # Alfa checks the signed-in tab, as in a public scan: a snapshot at
+        # load and in each state Click-Through or site search opens, checked
+        # by local worker processes, one per crawler worker. Pages read
+        # without scripts keep the signed-in
+        # separate capture (authenticated_alfa below).
+        login_alfa = (
+            AlfaWorker(
+                evaluate_timeout_s=config.alfa_timeout_s,
+                chromium_path=await chromium_executable_path(),
+                private=True,
+                # One process per crawler worker, as in a public scan.
+                processes=config.workers,
+            )
+            if config.alfa_enabled
+            else None
+        )
         login_interaction: InteractionProbe | None = None
         if config.interaction_checks_enabled:
-            if login_axe is None:
+            if login_axe is None and login_alfa is None:
                 get_logger(__name__).info(
                     "interaction.unavailable",
-                    reason="axe_engine_not_selected",
+                    reason="no_rule_check_tool",
                     hint=(
-                        f"{CLICK_THROUGH} re-runs axe on each state a control "
-                        "reveals. Choose an engine that includes axe-core to "
-                        f"test {CLICK_THROUGH_STATES}."
+                        f"{CLICK_THROUGH} runs the rule check tools on each state a "
+                        f"control reveals. Choose axe, Alfa or both to test "
+                        f"{CLICK_THROUGH_STATES}."
                     ),
                 )
             else:
                 login_interaction = InteractionProbe(
                     axe=login_axe,
+                    alfa=login_alfa,
                     level=config.axe_level,  # type: ignore[arg-type]
                     version=config.wcag_version,
                     max_clicks=config.interaction_max_clicks,
@@ -3631,7 +5408,34 @@ async def _run_local_login_background(
                 if config.responsive_checks_enabled
                 else None
             ),
-            focus_probe=FocusProbe(suppress_diagnostics=True),
+            focus_probe=(
+                FocusProbe(suppress_diagnostics=True) if config.focus_checks_enabled else None
+            ),
+            markup_probe=(
+                MarkupProbe(suppress_diagnostics=True) if config.markup_checks_enabled else None
+            ),
+            # The visual check and the form error check, offered in sign-in
+            # scans since 2026-11-16 and built here the way the orchestrator
+            # builds them for a public scan (this fetcher is built by hand).
+            visual_probe=(
+                VisualProbe(
+                    provider=(
+                        await build_vision_provider(
+                            config,
+                            vision_client := model_http_client(config, local_client),
+                        )
+                        if config.vlm_enabled
+                        else None
+                    )
+                )
+                if config.visual_checks_enabled
+                else None
+            ),
+            form_error_probe=(
+                ErrorIdentificationProbe(send_empty=config.form_send_empty_forms, private=True)
+                if config.form_error_checks_enabled
+                else None
+            ),
             interaction_probe=login_interaction,
             # Follow the scan's own setting rather than hardcoding it off.
             # This fetcher is built here instead of by the orchestrator, so
@@ -3639,8 +5443,10 @@ async def _run_local_login_background(
             # does and has to be handed the value explicitly.
             capture_screenshots=config.capture_screenshots,
             shared_pages=scan_pages,
-            search_explorer=build_search_explorer(config, login_axe),
+            search_explorer=build_search_explorer(config, login_axe, login_alfa),
+            alfa_worker=login_alfa,
         )
+        tab_pool = fetcher.tab_pool
         run.status = "scanning"
         authenticated_alfa: _AuthenticatedAlfaRunner | None = None
         if config.alfa_enabled:
@@ -3659,17 +5465,29 @@ async def _run_local_login_background(
             else None
         )
         conn = connect(db_path)
-        # This client is used only for the optional loopback model provider;
-        # browser_only prevents it from fetching protected documents.
-        async with httpx.AsyncClient(trust_env=False) as local_client:
-            summary = await run_crawl(
-                conn,
-                config,
-                http_client=local_client,
-                js_fetcher=fetcher,
-                image_downloader=image_downloader,
-                alfa_analyzer=authenticated_alfa,
-            )
+        summary = await run_crawl(
+            conn,
+            config,
+            http_client=local_client,
+            js_fetcher=fetcher,
+            image_downloader=image_downloader,
+            alfa_analyzer=authenticated_alfa,
+            # "Load pages without running scripts": the page code comes
+            # through the signed-in browser, never an anonymous request.
+            static_fetcher=(
+                None if config.js_eager else run.session.create_authenticated_static_fetcher()
+            ),
+            # The document check's PDFs, through the signed-in browser too.
+            file_fetcher=(
+                run.session.create_authenticated_file_fetcher()
+                if config.linked_files_enabled
+                else None
+            ),
+            # "Sign in to Google for Google files" (2026-11-26): the Google
+            # sign-in, a browser of its own, for the document check's Google
+            # files only. None without the switch. The crawl closes it.
+            google_files=run.google,
+        )
         run.status, run.error = _local_login_completion(summary)
         # run_crawl historically records an exhausted queue as completed even
         # when every page job failed.  That is useful for general best-effort
@@ -3677,7 +5495,7 @@ async def _run_local_login_background(
         # Override the row so the UI explains the failure instead of opening a
         # misleading empty report.
         if run.status != summary.status:
-            _finish_local_login_scan(db_path, run.scan_id, run.status)
+            _finish_local_login_scan(db_path, run.scan_id, run.status, run.error)
     except asyncio.CancelledError:
         run.status = "interrupted"
         _finish_local_login_scan(db_path, run.scan_id, "interrupted")
@@ -3690,12 +5508,58 @@ async def _run_local_login_background(
             "The local login scan could not continue. Check the approved sign-in "
             "origins and make sure Playwright Chromium is installed."
         )
-        _finish_local_login_scan(db_path, run.scan_id, "failed")
+        _finish_local_login_scan(db_path, run.scan_id, "failed", run.error)
         log.warning("web.local_login_scan_failed", scan_id=run.scan_id)
     finally:
+        # The Google sign-in, if any, however the scan ended: signed out at
+        # Google and its data deleted. First, so nothing below can skip it;
+        # the crawl has usually done it already (``close`` runs once and
+        # never raises).
+        if run.google is not None:
+            with contextlib.suppress(Exception):
+                await run.google.close()
+        if vision_client is not None and vision_client is not local_client:
+            await vision_client.aclose()
+        await local_client.aclose()
         if conn is not None:
             conn.close()
+        if tab_pool is not None and tab_pool.fell_back:
+            _record_scan_note(db_path, run.scan_id, tab_fallback_note(tab_pool.size))
+        if login_alfa is not None:
+            with contextlib.suppress(Exception):
+                await login_alfa.close()
         await run.session.close()
+
+
+def tab_fallback_note(tabs: int) -> str:
+    """The scan note for a sign-in scan that fell back to one tab.
+
+    Plain words, no page address (the note is shown and exported with the
+    report). Says what happened, what Axcess did about it, and the one
+    limit a reader needs: pages already done in another tab were each
+    checked for a sign-in page when they loaded, not at every moment after.
+    """
+    # Says pages, not tabs: the form calls the setting "Pages at once
+    # (workers)", and the tabs are how that works, not what the person chose.
+    return (
+        f"Axcess started this sign-in scan working on {tabs} pages at once. "
+        "Partway through, the site signed out part of the scan: a page showed a "
+        "sign-in page, but the real page when Axcess loaded it again. Axcess "
+        "kept the real page and scanned the rest of the site one page at a time, "
+        "which is slower. Every page was checked for a sign-in page when it loaded."
+    )
+
+
+def _record_scan_note(db_path: Path, scan_id: int, note: str) -> None:
+    """Write Axcess's own note on a scan row. Never raises."""
+    try:
+        conn = connect(db_path)
+        try:
+            conn.execute("UPDATE scans SET scan_note = ? WHERE id = ?", (note, scan_id))
+        finally:
+            conn.close()
+    except Exception:
+        log.warning("web.scan_note_not_saved", scan_id=scan_id)
 
 
 class _AuthenticatedAlfaRunner:
@@ -3744,6 +5608,49 @@ def _local_login_completion(summary: CrawlSummary) -> tuple[str, str | None]:
     return "failed", "The login scan ended before Axcess could finish the report."
 
 
+def _service_down_reason(settings: Settings) -> str:
+    """Why AI checks cannot run: the service in use is not reachable."""
+    service = model_service(settings)
+    if service == "private":
+        return "The private AI service is not running. Start it in Settings → AI features."
+    if service == "llama_cpp":
+        return "Axcess cannot reach its AI service. Ask the person who set up Axcess."
+    return "Ollama is not running on this computer."
+
+
+def _model_missing_reason(settings: Settings, models: list[str]) -> str:
+    """Why AI checks cannot run: the service lacks a model."""
+    service = model_service(settings)
+    if service == "private":
+        return "The AI models are not downloaded. Download them in Settings → AI features."
+    if service == "llama_cpp":
+        return "The AI service does not have this model: " + ", ".join(models)
+    if len(models) == 1:
+        return f"Install the local model with: ollama pull {models[0]}"
+    return "Missing local model(s): " + ", ".join(models)
+
+
+def _local_login_model_endpoint(settings: Settings) -> ModelEndpoint | None:
+    """The model service for signed-in content, only if it is on this computer.
+
+    A UNIX socket is a file on this computer, so it is local by
+    construction; a TCP address must be a literal loopback address.
+    """
+    endpoint = endpoint_from_settings(settings)
+    if endpoint.routes:
+        # Windows private service: every route is a launcher port on
+        # 127.0.0.1 that accepts only this Axcess process.
+        if all(_local_login_ollama_url(url) for _, url in endpoint.routes):
+            return endpoint
+        return None
+    if endpoint.socket_path:
+        return endpoint
+    url = _local_login_ollama_url(endpoint.base_url)
+    if url is None:
+        return None
+    return ModelEndpoint(endpoint.backend, url)
+
+
 def _local_login_ollama_url(value: str) -> str | None:
     """Return a literal loopback Ollama URL suitable for protected content."""
 
@@ -3777,15 +5684,33 @@ def _local_login_ollama_url(value: str) -> str | None:
     return parsed._replace(netloc=authority, path="").geturl()
 
 
-def _finish_local_login_scan(db_path: Path, scan_id: int, status: str) -> None:
-    """Finish a local-login row without retaining target/browser diagnostics."""
+def _finish_local_login_scan(
+    db_path: Path, scan_id: int, status: str, reason: str | None = None
+) -> None:
+    """Finish a local-login row without retaining target/browser diagnostics.
+
+    ``reason`` is one of Axcess's own sentences for why the scan failed
+    (``_local_login_completion``, or the fixed text when the browser could
+    not continue), never site content, an address or an exception. Saved as
+    the scan's ``failure_reason`` so the scan's own page says it, as for any
+    scan, now that New scan opens that page as soon as a sign-in scan starts
+    (2026-11-26). Until then it lived only in memory, for New scan's
+    in-between panel, and was lost when Axcess restarted.
+    """
 
     conn = connect(db_path)
     try:
-        conn.execute(
-            "UPDATE scans SET status = ?, finished_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (status, scan_id),
-        )
+        if reason:
+            conn.execute(
+                "UPDATE scans SET status = ?, failure_reason = ?, "
+                "finished_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (status, reason, scan_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE scans SET status = ?, finished_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (status, scan_id),
+            )
     finally:
         conn.close()
 
@@ -3851,13 +5776,25 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
-def _scan_progress(conn: sqlite3.Connection, scan_id: int) -> dict[str, Any]:
+def _scan_progress(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    *,
+    page_limit: int | None = None,
+    pages_saved: int = 0,
+) -> dict[str, Any]:
     """Live, factual snapshot for the Scan -> Progress experience.
 
     The crawler cannot know its final page total while it is still following
     links, so this deliberately exposes queue/state counts instead of a made-up
     percentage.  ``stage`` is derived from durable work state: it is safe to
     announce to assistive technology and remains truthful after a page reload.
+
+    ``page_limit`` and ``pages_saved`` let a scan that has reached its page
+    limit count as preparing its report. The crawler stops taking pages at
+    the limit and leaves the rest of the pages it found waiting in the
+    queue (report 78: 5 visited, 71 still waiting), so "nothing waiting"
+    alone never came true for it.
     """
     jobs = conn.execute(
         "SELECT state, COUNT(*) AS n FROM jobs "
@@ -3926,9 +5863,10 @@ def _scan_progress(conn: sqlite3.Connection, scan_id: int) -> dict[str, Any]:
 
     if discovered == 0:
         stage = "starting"
-    elif pending == 0 and leased == 0:
-        # The crawl queue is settled but the scan row is still running: final
-        # synthesis and report materialization are the only remaining work.
+    elif leased == 0 and (pending == 0 or (page_limit is not None and pages_saved >= page_limit)):
+        # The crawl queue is settled, or the page limit is reached, but the
+        # scan row is still running: final synthesis and report
+        # materialization are the only remaining work.
         stage = "preparing_report"
     else:
         stage = "scanning"
@@ -4093,8 +6031,6 @@ def _detect_blocked_scan(
     Returns ``{'status_code': int | None, 'title': str | None, 'seed_url': str}``
     when a warning should be shown, or ``None`` to render normally.
     """
-    if scan.get("status") != "completed":
-        return None
     page_count = int(scan.get("page_count") or 0)
     if page_count == 0:
         return None
@@ -4120,6 +6056,21 @@ def _detect_blocked_scan(
     }
 
 
+def _state_rule_checks(cfg: Mapping[str, Any]) -> str:
+    """Which rule check tools Click-Through ran on each page state, in words.
+
+    Alfa checks page states only when it took its snapshots in the
+    crawler's own tab (``alfa_capture``); before 2026-11-23 it never did.
+    """
+    axe = cfg.get("axe_enabled", True) is not False
+    alfa = bool(cfg.get("alfa_enabled")) and cfg.get("alfa_capture") == "crawler_tab"
+    if axe and alfa:
+        return "the rule checks (axe and Alfa)"
+    if alfa:
+        return "the rule check (Alfa)"
+    return "the rule check (axe)"
+
+
 def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[str, Any]]:
     """Describe configured methods and the evidence that they actually ran.
 
@@ -4139,6 +6090,8 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
     alfa_ran_counters = int(scan.get("alfa_pages_scanned") or 0) > 0
     interaction_pages = int(scan.get("interaction_pages_probed") or 0)
     interaction_states = int(scan.get("interaction_states_total") or 0)
+    forms_pages = int(scan.get("forms_pages_checked") or 0)
+    markup_pages = int(scan.get("markup_pages_checked") or 0)
     coverage_version = int(cfg.get("method_coverage_version") or 0)
     scan_status = str(scan.get("status") or "")
     page_count = int(scan.get("page_count") or 0)
@@ -4206,6 +6159,26 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             ),
         },
         {
+            "key": "markup",
+            "label": "Page code check",
+            # Scans before migration 0038 never ran it and stored no setting.
+            "enabled": (flag("markup_checks_enabled", default=False) and rendered)
+            or markup_pages > 0,
+            "checked_count": markup_pages,
+            "total_count": coverage["rendered_pages"],
+            "unit": "page",
+            "verb": "checked",
+            "description": (
+                "Reads each page's code for problems the rule check (axe) misses, such as "
+                "a field named only by its placeholder text."
+            ),
+            # One sentence, as every limit in this table.
+            "caveat": (
+                "It reads each page only as it loads, not after clicking, and a person "
+                "checks its guesses about text that looks like a heading."
+            ),
+        },
+        {
             "key": "image",
             "label": "Image text check",
             "enabled": flag("ocr_enabled") and flag("vlm_enabled"),
@@ -4270,8 +6243,8 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             "coverage_known": interaction_pages > 0
             or int(cfg.get("interaction_coverage_version") or 0) >= 1,
             "description": (
-                "Opens menus, tabs and dialogs, then runs the rule check (axe) "
-                f"on each {CLICK_THROUGH_STATE}."
+                "Opens menus, tabs and dialogs, then runs "
+                f"{_state_rule_checks(cfg)} on each {CLICK_THROUGH_STATE}."
             ),
             # One sentence, as every limit in the report's "What was checked"
             # table; the website's card for this check has the rest (safety
@@ -4282,6 +6255,37 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
                 "finds, and stops a page when a dialog would not close."
                 if int(cfg.get("interaction_safety_version") or 0) >= 1
                 else "It skips risky actions and may not reach every control."
+            ),
+        },
+        {
+            "key": "forms",
+            "label": "Form error check",
+            # Off unless the scan turned it on (New scan does, by default, for
+            # public websites); never in a sign-in scan.
+            "enabled": flag("form_error_checks_enabled", default=False) and rendered,
+            "checked_count": forms_pages,
+            "total_count": coverage["rendered_pages"],
+            "unit": "page",
+            "verb": "checked",
+            # Scans before migration 0036 kept no counts: their zero says
+            # nothing, so they say coverage was not recorded.
+            "coverage_known": forms_pages > 0
+            or int(cfg.get("form_check_coverage_version") or 0) >= 1,
+            "description": (
+                "Presses each form's submit button once, with nothing typed, and checks "
+                "that the form says in words what is wrong."
+                + (
+                    " This scan let it send a form to the site when every field was "
+                    "empty, and check the page the site sent back."
+                    if flag("form_send_empty_forms", default=False)
+                    else ""
+                )
+            ),
+            # One sentence, as every limit in this table. Which forms it never
+            # presses is the safety rule (analyzer/forms/base.skip_reason).
+            "caveat": (
+                "It never presses sign-in, payment, search or delete forms, checks only "
+                "the first step of a form, and a person confirms each result."
             ),
         },
     ]
@@ -4295,6 +6299,8 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             )
         elif method["key"] == "interaction" and method["state"] == "not_run":
             method["result"] = "Selected, but no page checks were recorded"
+        elif method["key"] == "forms" and forms_pages > 0:
+            method["result"] = "; ".join([str(method["result"]), *_form_clauses(scan)])
         elif (
             method["key"] == "search" and method["enabled"] and coverage.get("search_attention", 0)
         ):
@@ -4304,6 +6310,34 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
                 "search stopped early or found no results. Check the search settings and limits."
             )
     return method_specs
+
+
+def _form_clauses(scan: dict[str, Any]) -> list[str]:
+    """What the form error check did with the forms it found, in counts.
+
+    "2 pages checked" holds for a page whose every form was skipped as a
+    sign-in form, and for one whose every form was pressed. These clauses
+    separate the two, each from a recorded count (migration 0036).
+    """
+
+    def plural(count: int, unit: str) -> str:
+        return f"{count} {unit}" if count == 1 else f"{count} {unit}s"
+
+    pressed = int(scan.get("forms_pressed") or 0)
+    skipped = int(scan.get("forms_skipped") or 0)
+    not_checked = int(scan.get("forms_not_checked") or 0)
+    clauses = [f"{plural(pressed, 'form')} pressed"]
+    if skipped:
+        clauses.append(
+            f"{plural(skipped, 'form')} not pressed, such as sign-in, payment or search forms"
+        )
+    if not_checked:
+        one = not_checked == 1
+        clauses.append(
+            f"{plural(not_checked, 'form')} tried to send {'itself' if one else 'themselves'}, "
+            f"so Axcess could not judge {'it' if one else 'them'}"
+        )
+    return clauses
 
 
 def _interaction_clauses(states: int, coverage: dict[str, int]) -> list[str]:
@@ -4458,6 +6492,22 @@ def _saved_page_count(conn: sqlite3.Connection, scan_id: int) -> int:
     return int(row["n"]) if row is not None else 0
 
 
+def _require_ended_report(scan: dict[str, Any]) -> None:
+    """Guard the Images tab's alt check and ZIP, and the Pages visited CSV:
+    a report, not a live crawl.
+
+    A report is a completed scan or one that ended with saved pages, however
+    it ended (the rule since 2026-11-14, ``sites.group_scans``). A running
+    scan is still adding pages and images, so it is refused until it ends.
+    """
+    ended = scan["status"] != "running"
+    if not (scan["status"] == "completed" or (ended and int(scan.get("page_count") or 0) > 0)):
+        raise HTTPException(
+            status_code=409,
+            detail="This works once the scan has ended and saved pages.",
+        )
+
+
 def _load_scan_or_404(conn: sqlite3.Connection, scan_id: int) -> dict[str, Any]:
     # ``SELECT *`` keeps public report browsing compatible while a newly added
     # optional coverage column is being migrated. Accessors below use ``get``
@@ -4466,15 +6516,6 @@ def _load_scan_or_404(conn: sqlite3.Connection, scan_id: int) -> dict[str, Any]:
     if row is None:
         raise HTTPException(status_code=404, detail="Scan not found")
     return dict(row)
-
-
-def _require_completed_scan(scan: dict[str, Any]) -> None:
-    """Guard review writes: a live crawl cannot be a stable evaluation."""
-    if scan["status"] != "completed":
-        raise HTTPException(
-            status_code=409,
-            detail="Expert review can begin after this scan completes.",
-        )
 
 
 def _severity_breakdown(conn: sqlite3.Connection, scan_id: int) -> dict[str, int]:

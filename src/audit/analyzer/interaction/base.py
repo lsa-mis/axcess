@@ -98,6 +98,23 @@ class StateCapture:
 
 
 @dataclass(frozen=True)
+class RevealedLink:
+    """A link present on the page only after a click.
+
+    Kept for the report's Documents tab, which says which control a reader
+    must press before a file's link exists. ``url`` is as the browser
+    resolved it; ``name`` is the link's accessible name, approximated in the
+    page (aria-labelledby, aria-label, text, image alt, title).
+    """
+
+    url: str
+    name: str
+    #: Accessible name of the control whose click revealed it, as in
+    #: ``page_a11y_findings.revealed_by``.
+    revealed_by: str
+
+
+@dataclass(frozen=True)
 class InteractionResult:
     """What one page's interaction pass produced.
 
@@ -124,7 +141,16 @@ class InteractionResult:
     #: so ``len(captures) <= states`` always. Empty when capture is disabled,
     #: bounded, or failed.
     captures: tuple[StateCapture, ...] = ()
+    #: Markup of states axe found nothing new in, taken while Alfa checked
+    #: them in the background. Kept only for the states an Alfa occurrence
+    #: was first seen in (the orchestrator decides, once Alfa is done).
+    tentative_captures: tuple[StateCapture, ...] = ()
     urls: tuple[str, ...] = ()
+    #: Links seen after a click, each with the control that revealed it. The
+    #: first click to show a link names it, as for findings. Includes links
+    #: that were on the page all along; the reader of this field removes
+    #: those by comparing with the load-state HTML.
+    revealed_links: tuple[RevealedLink, ...] = ()
     #: False when exploration could not start with its required safety guard.
     evaluated: bool = True
     #: Distinct controls this page exposed, counting the ones a click
@@ -154,6 +180,9 @@ class InteractionResult:
     #: clicking on regardless would record coverage that never happened.
     dialogs_opened: int = 0
     dialogs_stuck: int = 0
+    #: The error type that stopped the sweep early, or "" when nothing did.
+    #: What it reached before the error is still kept.
+    stopped_by: str = ""
     #: Bounded, reproducible note about the first stuck dialog: which dialog,
     #: which control opened it, and what dismissal was tried.
     detail: str = ""

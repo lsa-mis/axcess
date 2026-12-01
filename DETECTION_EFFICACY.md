@@ -12,6 +12,7 @@ that require an accessibility expert to confirm or reject them.
 | Efficacy | Are surfaced findings and review leads supported by the labeled reference answer? | False-discovery rate below 5% and recall of at least 80%, overall and for every detection layer. |
 | Efficiency | Can the local evidence path ingest detector output and build the unified issue view without a major regression? | At least 100 findings stored per second and issue projection below 5 seconds on the reference workload. |
 | Scale | Does evidence processing remain usable as the report grows? | Correct row counts at 100, 500, and 1,000 pages, with no more than 3x normalized per-finding slowdown from the smallest to largest workload. |
+| Crawl coverage | Does a scan find every page under its starting address, and say which it left out? | On the test site `tests/fixtures/site/coverage`: 100% recall, 0 wrong pages, at most 1.1 page fetches per unique page, every one of the 9 hard cases passing, and exact "not visited" counts. |
 
 The efficacy corpus also requires at least 20 surfaced labels and five negative
 controls per layer. These floors prevent a detector from passing by suppressing
@@ -31,6 +32,33 @@ everything or by relying on a tiny denominator.
   the report's unified issue rows.
 - **Normalized slowdown** compares seconds per finding at the largest and
   smallest workloads.
+- **Crawl recall** is expected pages visited divided by the pages in the test
+  site's answer key (`expected.json`).
+- **Wrong pages** counts page rows that are not an expected page (out of
+  scope, blocked, a search result) or repeat one under a URL variant, plus any
+  request for a page that must never be requested (a sign-out link, a page
+  robots.txt disallows, an out-of-scope page).
+- **Page fetches per unique page** is the requests the test server answered
+  for page documents (redirect answers included; robots.txt and sitemap files
+  excluded) divided by unique pages found. The report also lists every request
+  beyond one per page, and the seconds until 90% of expected pages were
+  requested.
+- **Honesty** checks the counts a report stores for pages it found but did not
+  visit: with the default depth limit of 10, the page 11 clicks deep must be
+  counted under the depth limit and the sign-out and robots.txt pages under
+  blocked; with a page limit of 8, every page counted under the page limit must
+  be a real page on the site.
+
+### Crawl-coverage hard cases
+
+The test site's answer key lists the 9 hard cases from the crawl-coverage
+ticket, each scored on its own: a page only in a sitemap (one in the sitemap
+robots.txt names, one in `/sitemap.xml`), a page 11 clicks deep, pages reached
+only by a button (an `onclick` address and a form that is only a button), an
+image-map `<area>` link, URL variants (letter case, a trailing slash, tracking
+query text), a redirect, an out-of-scope page, a sign-out link, and a page
+robots.txt disallows. The site's server ignores letter case, as many real
+servers do, so `/About.html` is a duplicate rather than a broken link.
 
 ## Current evidence and limitations
 
@@ -47,12 +75,73 @@ efficacy claim requires a held-out, representative corpus labeled independently
 by at least two accessibility experts, with adjudication, inter-rater agreement,
 per-rule denominators, abstentions, and confidence intervals.
 
+### Form error check (WCAG 3.3.1)
+
+The form error check presses each form's submit control in a real browser, so
+it is measured on its own, not in the bundled corpus.
+
+**Its metric is the labelled real-page set** (`tests/real_pages/`, run on
+request with `make real-pages`, since it visits outside sites; AGENTS.md,
+"real pages first"). Each form judged in a full scan with the
+public-website defaults, labelled from an outside source or from a person's
+look at the screenshots. On 2026-11-05: 37 scored forms on 22 pages, 9 that
+fail SC 3.3.1 and 28 that do not; all 9 failed and none of the 28 did
+(precision 100%, recall 100%), with 2 more listed as disputed. Small and not
+independent: most of these pages were used to find and fix the check's
+gaps, labelled by the developer's agent, not by experts, and with 9
+failures the false-discovery rate could still be as high as 28% (95%
+upper bound). It measures what the check does on real forms; it is not a
+validation.
+
+Second, as regression tests only, on pages we wrote:
+`tests/integration/test_form_error_identification.py` runs the check on 146
+labelled synthetic pages served over HTTP (`form_error_cases.py`, and the
+independent batch in `form_error_cases_independent.py`). Its gates, in the
+check's own order of priority:
+
+| Gate | Rule |
+| --- | --- |
+| Safety | No form the check must skip (sign-in, payment, search, destructive, CAPTCHA) is ever pressed. Absolute. |
+| Corpus size | At least 20 positive and 5 negative scored cases. |
+| Efficacy | False-discovery rate below 5%, then recall of at least 80%. |
+
+On the current code, on these pages we wrote ourselves: precision 100% (no
+false positives) and recall 96.2%, over 52 positive and 90 negative scored
+cases.
+Four of them (`r01` to `r04`) are cut-down copies of real pages the check
+first got wrong. Most of these cases were written or
+tuned while the check was built; only the independent batch, scored before
+any change it led to, is an honest estimate (24 cases: precision 100%, recall
+80%). Like the bundled corpus these are regression evidence on synthetic pages,
+not a real-world accuracy estimate. The check is on by default for public
+scans (the developer's decision, 2026-11-02, after the safety review) but not
+yet validated on real forms labelled by experts. By the developer's
+decision (2026-11-05), a clear failure is Mostly sure and one with an
+undecided sign Not sure (`docs/internal/form-error-check.md`).
+On 54 real public pages, checked by hand on 2026-11-04 against screenshots
+(not by an expert), the check gave 41 verdicts and none was found wrong.
+Three were true failures: both Accessible University "before" pages (a
+general "Your form has errors" message that names no field) and one
+Foundation Abide example (labels turn red, no text). On 12 more pages that
+an outside source says fail 3.3.1, it failed all 4 it could press, passed
+the fixed version, and skipped the rest by its safety rules (payment and
+password forms) or because nothing could be pressed. Seven failures are
+still too few to measure recall on real forms.
+The detection-evals workflow runs it in its own job, with a browser.
+
 The efficiency and scale gates exercise the durable local evidence path:
 SQLite writes followed by the same unified issue projection used by the report
 UI. They do not yet measure network crawling, browser rendering, OCR latency, or
 local-model inference. Those measurements require pinned hardware, browser and
 model versions, warm/cold-run separation, and representative authorized sites;
 mixing them into a shared CI runner would produce misleading thresholds.
+
+The crawl-coverage lane runs the real crawler, but over plain HTTP on one small
+local site. It does not render pages in a browser, so it does not count the
+second request a default scan makes for each page it also renders (unless
+`skip_static_when_rendering` is on), and it finds no address that only a script
+builds: those are left to Click-Through. Its 32 pages make the fetch ratio
+sensitive to each extra request, which is why the report names every one.
 
 ## Running the pipeline
 
@@ -63,11 +152,13 @@ make detection-evals
 The command writes machine-readable and human-readable reports to
 `artifacts/detection-evals/report.json` and
 `artifacts/detection-evals/report.md`. It exits non-zero when any efficacy,
-efficiency, scale, or integrity gate fails.
+efficiency, scale, crawl-coverage, or integrity gate fails.
 
 The dedicated GitHub Actions workflow runs on relevant pull requests, pushes to
 `main`, weekly schedules, and manual dispatches. It publishes both reports as a
-workflow artifact and adds the Markdown report to the job summary.
+workflow artifact and adds the Markdown report to the job summary. A second
+job installs Chromium and runs the form error check's measurement
+(`uv run pytest tests/integration/test_form_error_identification.py`).
 
 Thresholds and workload sizes live in
 `tests/quality/detection_eval_config.json`. Changes to a threshold, workload,

@@ -129,12 +129,17 @@ def _screens(scan_id: int, page_id: int) -> list[str]:
         f"/scans/{scan_id}/issues",
         f"/scans/{scan_id}/issues/axe:{RULE}",
         f"/scans/{scan_id}/issues/axe:{RULE}/pages",
+        f"/scans/{scan_id}/pages",
+        f"/scans/{scan_id}/documents",
         f"/scans/{scan_id}/pages/{page_id}",
         f"/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:{RULE}",
         f"/scans/{scan_id}/findings",
+        f"/scans/{scan_id}/images",
         f"/scans/{scan_id}/a11y",
         f"/scans/{scan_id}/a11y/by-rule",
         "/tracking",
+        "/coverage",
+        "/coverage/found",
         "/settings",
         "/about",
     ]
@@ -171,6 +176,16 @@ _SMALL_TARGETS = """() => {
     }
     const r = box.getBoundingClientRect();
     if (r.width >= 43.5 && r.height >= 43.5) continue;
+    // SC 2.5.5's "Equivalent" exception: a smaller target whose job a 44px
+    // control on the same page also does names that control
+    // (HelpTip's ``equivalent``). It passes only when that control is there,
+    // shown, and big enough.
+    const twinId = el.dataset.targetEquivalent;
+    const twin = twinId && document.getElementById(twinId);
+    if (twin && shown(twin)) {
+      const t = twin.getBoundingClientRect();
+      if (t.width >= 43.5 && t.height >= 43.5) continue;
+    }
     const block = el.closest('p');
     const inSentence = el.tagName === 'A' && block
       && block.innerText.trim().length > el.innerText.trim().length + 15;
@@ -284,6 +299,26 @@ async def test_running_text_is_short_and_spaced(
     assert not problems, "\n".join(problems)
 
 
+async def test_an_empty_table_says_why_in_short_lines(
+    live_server: tuple[str, int], new_page: Any, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """SC 1.4.8 on the message an empty table shows in place of rows: it
+    says why and where to look next in a few sentences, and across the
+    card's full width those ran to about 150 characters a line."""
+    base, _ = live_server
+    with sqlite3.connect(seeded_db[0]) as conn:
+        empty = conn.execute(
+            "INSERT INTO scans (seed_url, status, config_json) "
+            "VALUES ('http://empty.example/', 'completed', '{}')"
+        ).lastrowid
+    page = await _open(new_page, base, f"/scans/{empty}/issues")
+    await playwright_async.expect(
+        page.get_by_text(re.compile(r"^Axcess found no issues\. That does not mean"))
+    ).to_be_visible()
+    assert await page.evaluate(_TEXT_LAYOUT) == {"long": [], "tight": []}
+    await page.context.close()
+
+
 async def test_the_checks_catch_what_they_claim(new_page: Any) -> None:
     """The link and line-length checks, on cases built to slip past them: two
     links that differ only after #, one long line followed by a short one,
@@ -323,8 +358,8 @@ async def test_reading_width_never_cuts_a_band_short(
     live_server: tuple[str, int], new_page: Any, report: tuple[int, int]
 ) -> None:
     """The reading width (SC 1.4.8) sits on the text, not on a band or box
-    around it, and the values in the Inspector's facts about the flagged
-    element (such as its element locator) get the row's width."""
+    around it. (It also checked the widths in the Inspector's facts about
+    the flagged element; that table was removed on 2026-11-10.)"""
     base, _ = live_server
     scan_id, page_id = report
     cut = []
@@ -333,15 +368,6 @@ async def test_reading_width_never_cuts_a_band_short(
         cut += [f"{path}: {t}" for t in await page.evaluate(_CAPPED_BANDS)]
         await page.context.close()
     assert not cut, "\n".join(cut)
-    page = await _open(new_page, base, f"/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:{RULE}")
-    await page.locator("main dl dd").first.wait_for()
-    shares = await page.evaluate(
-        """() => [...document.querySelectorAll('main dl dd')].map(
-          (dd) => dd.getBoundingClientRect().width / dd.closest('dl').getBoundingClientRect().width
-        )"""
-    )
-    assert shares and min(shares) > 0.6, shares
-    await page.context.close()
 
 
 async def test_page_link_icon_sits_beside_its_first_line(
@@ -436,6 +462,7 @@ async def test_every_dropdown_is_named(
         f"/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:{RULE}",
         "/scans/new",
         "/tracking",
+        "/coverage",
     ):
         page = await _open(new_page, base, path)
         boxes = page.get_by_role("combobox")

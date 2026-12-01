@@ -156,6 +156,14 @@ def _pixel_png(color: tuple[int, int, int] = (200, 200, 200)) -> bytes:
     return buf.getvalue()
 
 
+@pytest.fixture(autouse=True)
+def _no_graphics_card_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reading the graphics cards runs llama-server; UI tests never do."""
+    from audit.ai.runtime import LlamaRuntime
+
+    monkeypatch.setattr(LlamaRuntime, "devices", lambda self: [])
+
+
 @pytest.fixture
 def seeded_db(
     tmp_path: Path, migrate_db: Callable[[sqlite3.Connection], None]
@@ -276,6 +284,13 @@ def choose_option() -> Callable[[Page, str, str], Awaitable[None]]:
         await page.mouse.move(0, 0)
 
     return choose
+
+
+# The Issues table opens on "Mostly sure" and "Measured" and holds the other
+# two "How sure" values back (audit.labels.DEFAULT_REVIEW_LANES). A test that
+# is about the held-back rows, not about that default, opens the page with
+# every value checked: the URL "Show hidden issue types" writes.
+ALL_HOW_SURE = "type=likely_barrier,measured,expert_review,informational"
 
 
 @pytest.fixture
