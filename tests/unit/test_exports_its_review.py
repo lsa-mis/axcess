@@ -508,8 +508,8 @@ def test_template_structure_is_kept(tmp_db: sqlite3.Connection) -> None:
                 if name == "Findings Issues" and cell.column_letter == "F" and cell.row > 1:
                     assert _style(mine)[1:] == _style(cell)[1:], f"{name}!{cell.coordinate}"
                     continue
-                if name == "Test Plan" and cell.coordinate in {"A2", "B2", "C2"}:
-                    continue  # the tutorial links
+                if name == "Test Plan" and cell.coordinate in {"A2", "B2", "C2", "A3"}:
+                    continue  # the tutorial links, and the note no longer styled as one
                 assert _style(mine) == _style(cell), f"{name}!{cell.coordinate} style"
                 if cell.data_type == "f":
                     assert mine.value == cell.value, f"{name}!{cell.coordinate} formula"
@@ -545,7 +545,10 @@ def test_test_plan_note_keeps_its_formatting_and_both_tutorial_links(
     ):
         # Still bold, no longer styled as a link: the links are in row 2.
         assert runs[phrase].b and not runs[phrase].u, phrase
-    assert plan.row_dimensions[3].height == 210
+    assert plan.row_dimensions[3].height == 150
+    # Google Sheets gives the cell's font to text that sets none of its own.
+    assert not plan["A3"].font.u
+    assert plan["A3"].font.color.rgb == "FF000000"
 
     assert "A2:B2" in {str(r) for r in plan.merged_cells.ranges}
     links = {

@@ -189,10 +189,16 @@ _TUTORIALS = (
 # The template's link colour (its tutorial phrases, and Findings Issues F2).
 _LINK_COLOR = "FF1155CC"
 # Excel and LibreOffice do not size a merged cell's row to its text, so the
-# note (A3:C3, which Google Sheets sizes itself) is given a height in points.
-# In LibreOffice, with a fallback font wider than the template's Nunito, the
-# note needed about 200; 210 leaves room for another font.
-_PLAN_NOTE_HEIGHT = 210.0
+# note (A3:C3) is given a height in points. Sized for Google Sheets, which the
+# team uses, with the template's font (Nunito): the note's text takes about
+# 133, so 150 leaves about one line below it. At 210 the developer found the
+# space under the note too big (December 2026). An app without Nunito uses a
+# wider font and may cut off the note's last lines: LibreOffice with a
+# fallback font needed about 200.
+_PLAN_NOTE_HEIGHT = 150.0
+# Text colour of the note once it is no longer a link: black, as in the
+# team's Google Sheet.
+_TEXT_COLOR = "FF000000"
 
 
 # The template's severity scale, exactly as Reference!A19:A23 spells it
@@ -690,6 +696,14 @@ def _fix_test_plan_note(ws: Worksheet) -> None:
     """
     note = ws["A3"]
     note.hyperlink = None
+    # The cell's own font is still the link's (blue, underlined). Google
+    # Sheets gives it to every part of the note that does not set its own
+    # colour and underline, so the whole note looked like a link; Excel and
+    # LibreOffice ignore it there.
+    cell_font = copy(note.font)
+    cell_font.u = None
+    cell_font.color = _TEXT_COLOR
+    note.font = cell_font
     if isinstance(note.value, CellRichText):
         parts: list[str | TextBlock] = []
         for part in note.value:
