@@ -67,8 +67,9 @@ def _render(conn: sqlite3.Connection, scan_id: int) -> Workbook:
 def _issue_rows(wb: Workbook) -> list[dict[str, Any]]:
     ws = wb["Findings Issues"]
     rows = []
+    # Every exported row has Issue notes; Severity may be left empty.
     for r in range(2, ws.max_row + 1):
-        if ws[f"G{r}"].value is None:
+        if ws[f"C{r}"].value is None:
             continue
         row = {key: ws[f"{col}{r}"].value for col, key in _HEADERS.items()}
         row["info_link"] = ws[f"F{r}"].hyperlink.target if ws[f"F{r}"].hyperlink else None
@@ -250,7 +251,8 @@ def test_every_row_fills_in_from_its_criterion(tmp_db: sqlite3.Connection) -> No
         assert ws[f"H{r}"].value == _impact_formula(r, 3, impact_rows)
         assert ws[f"I{r}"].value == _impact_formula(r, 2, impact_rows)
         # Info looks like a link on every row, as the template's row 2 does.
-        assert ws[f"F{r}"].font == ws["F2"].font
+        # Compared as text: openpyxl's style proxies never compare equal with ==.
+        assert repr(ws[f"F{r}"].font) == repr(ws["F2"].font)
 
     criterion_lists = {
         str(v.sqref): v
