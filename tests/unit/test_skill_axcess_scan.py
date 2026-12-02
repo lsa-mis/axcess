@@ -2089,7 +2089,7 @@ def test_install_holds_the_instance_lock_while_it_works(
     home = axcess_env.home_from(str(tmp_path / "axcess"))
     held_while_working: list[bool] = []
 
-    def first_step(_home: Any, _commit: str) -> list[dict[str, Any]]:
+    def first_step(_home: Any, _commit: str, resuming: bool = False) -> list[dict[str, Any]]:
         held_while_working.append(axcess_env._lock_held(home))
         raise axcess_env.Stop(axcess_env.EXIT_FAILED, "Stopped here for this test.")
 
@@ -2143,7 +2143,7 @@ def test_install_marks_itself_unfinished_until_its_last_step(
     home = axcess_env.home_from(str(tmp_path / "axcess"))
     seen: list[Any] = []
 
-    def first_step_fails(_home: Any, _commit: str) -> list[dict[str, Any]]:
+    def first_step_fails(_home: Any, _commit: str, resuming: bool = False) -> list[dict[str, Any]]:
         seen.append((axcess_env.read_json(home.install_record) or {}).get("state"))
         raise axcess_env.Stop(axcess_env.EXIT_FAILED, "The download stopped.")
 
@@ -2171,7 +2171,7 @@ def test_a_refused_install_leaves_the_previous_install_as_it_was(
     }
     axcess_env.write_json(home.install_record, previous)
 
-    def refused(_home: Any, _commit: str) -> list[dict[str, Any]]:
+    def refused(_home: Any, _commit: str, resuming: bool = False) -> list[dict[str, Any]]:
         raise axcess_env.Stop(axcess_env.EXIT_REFUSED, "The code folder was left alone.")
 
     monkeypatch.setattr(axcess_env, "_fetch_code", refused)
@@ -2193,7 +2193,7 @@ def test_install_steps_use_axcess_own_environment(
     monkeypatch.setenv("VIRTUAL_ENV", str(other / ".venv"))
     monkeypatch.setenv("UV_PROJECT", str(other))
     monkeypatch.setattr(axcess_env, "find_tools", all_tools_found)
-    monkeypatch.setattr(axcess_env, "_fetch_code", lambda _home, _commit: [])
+    monkeypatch.setattr(axcess_env, "_fetch_code", lambda _home, _commit, resuming=False: [])
     monkeypatch.setattr(
         axcess_env,
         "source_state",
@@ -2422,7 +2422,7 @@ def quiet_install(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Install with every download stood in for. Returns the names of the steps run."""
     names: list[str] = []
     monkeypatch.setattr(axcess_env, "find_tools", all_tools_found)
-    monkeypatch.setattr(axcess_env, "_fetch_code", lambda _home, _commit: [])
+    monkeypatch.setattr(axcess_env, "_fetch_code", lambda _home, _commit, resuming=False: [])
     monkeypatch.setattr(axcess_env, "source_state", built_checkout)
 
     def step(
