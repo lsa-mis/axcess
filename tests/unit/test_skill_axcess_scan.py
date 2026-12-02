@@ -1,0 +1,1051 @@
+"""The axcess-scan skill's scripts keep their own rules.
+
+``skills/axcess-scan/scripts`` starts scans from chat. These tests pin what
+the scripts must never get wrong, against a stand-in for Axcess's API and a
+stand-in for the form's settings code (``form_policy.mjs`` needs Node.js,
+which this lane does not have):
+
+* a person's yes is tied to the exact settings they saw (the plan id);
+* a plan that was never confirmed, or was changed afterwards, starts nothing;
+* a repeated command never starts a second scan;
+* requests go to this computer only, with the app's own Origin;
+* nothing that can quote a scanned page reaches the output, and evidence
+  for a sign-in scan report needs the person's yes.
+
+The form itself is compared with the scripts in
+``tests/ui/test_skill_form_parity.py``.
+"""
+
+from __future__ import annotations
+
+import ast
+import http.client
+import json
+import re
+import sys
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SKILLS = REPO / "skills"
+SCRIPTS = SKILLS / "axcess-scan" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import axcess_env  # noqa: E402
+import axcess_scan  # noqa: E402
+
+AUTHORIZATION_ERROR = {
+    "field": "authorized",
+    "message": "Confirm that the site owner allows this accessibility scan.",
+}
+# The Issues table's "How sure" names (REVIEW_TYPE_LABEL in lib/terms.ts).
+HOW_SURE = {
+    "likely_barrier": "Mostly sure",
+    "measured": "Measured",
+    "expert_review": "Not sure",
+    "informational": "For information",
+    None: "",
+}
+SUMMARY = {
+    "title": "What this scan will do",
+    "state": "Default settings",
+    "labels": {
+        "website": "Website",
+        "pages": "Pages to scan",
+        "standard": "Standard",
+        "checks": "Checks that run",
+        "not_included": "Not included",
+    },
+    "website": {"scope": "example.test/", "note": "This section only, public pages"},
+    "pages": ["Up to 5 pages, 2 clicks deep", "Follows robots.txt"],
+    "standard": "WCAG 2.1 Level AA, checked with Rule check (axe)",
+    "checks": ["Keyboard check"],
+    "not_included": ["Pages behind a sign-in"],
+    "notes": [],
+    "footnote": "Automated checks find only about a third of accessibility problems.",
+}
+ELEMENT_CODE = "<img src=secret-element-code>"
+PAGE_TEXT = "secret page text"
+ALFA_QUOTE = "PAGE TEXT QUOTED BY ALFA"
+
+
+class FakeApi:
+    """A stand-in for Axcess's API that records every request it gets."""
+
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self.routes: dict[tuple[str, str], tuple[int, Any, dict[str, str]]] = {}
+        self.port = 0
+
+    def on(
+        self, method: str, path: str, status: int, body: Any, headers: dict[str, str] | None = None
+    ) -> None:
+        self.routes[(method, path)] = (status, body, headers or {})
+
+    def sent(self, method: str, path: str) -> list[dict[str, Any]]:
+        return [r for r in self.requests if r["method"] == method and r["path"] == path]
+
+
+@pytest.fixture
+def api() -> Iterator[FakeApi]:
+    fake = FakeApi()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args: Any) -> None:
+            return
+
+        def _answer(self, method: str) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length else b""
+            path = urlsplit(self.path).path
+            fake.requests.append(
+                {
+                    "method": method,
+                    "path": path,
+                    "query": urlsplit(self.path).query,
+                    "origin": self.headers.get("Origin"),
+                    "host": self.headers.get("Host"),
+                    "body": json.loads(raw) if raw else None,
+                }
+            )
+            status, body, headers = fake.routes.get(
+                (method, path), (404, {"detail": "Not Found"}, {})
+            )
+            text = isinstance(body, str)
+            payload = body.encode() if text else json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/markdown" if text else "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_GET(self) -> None:
+            self._answer("GET")
+
+        def do_POST(self) -> None:
+            self._answer("POST")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    fake.port = int(server.server_address[1])
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    fake.on("GET", "/api/capabilities/alfa", 200, {"available": False, "reason": "not installed"})
+    fake.on("GET", "/api/capabilities/local-analysis", 200, {"ocr": {"available": True}})
+    fake.on(
+        "GET",
+        "/api/scope-preview",
+        200,
+        {"host": "example.test", "path_prefix": "/", "whole_host": False, "error": None},
+    )
+    try:
+        yield fake
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def form(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any], str | None]]:
+    """Stand in for form_policy.mjs. Returns the calls it received."""
+    calls: list[tuple[str, dict[str, Any], str | None]] = []
+
+    def fake_form_policy(
+        source: str, command: str, request: dict[str, Any], pathway: str | None = None
+    ) -> dict[str, Any]:
+        calls.append((command, request, pathway))
+        if command == "build":
+            sign_in = pathway == "sign-in"
+            changes = dict(request.get("changes", []))
+            errors = []
+            if sign_in and not request.get("authorized"):
+                errors.append(AUTHORIZATION_ERROR)
+            if int(changes.get("max_pages", 5)) > 20000:
+                errors.append(
+                    {"field": "max_pages", "message": "Maximum pages can be at most 20,000."}
+                )
+            pages = int(changes.get("max_pages", 5))
+            body: dict[str, Any] = {
+                "max_pages": pages,
+                "max_depth": 2,
+                "rps": 2,
+                "all_pages": False,
+            }
+            if sign_in:
+                body.update(
+                    {"seed_url": "https://example.test/", "authorization_acknowledged": True}
+                )
+            else:
+                body.update({"url": "https://example.test/", "user_agent": ""})
+            built: dict[str, Any] = {
+                "ok": not errors,
+                "errors": errors,
+                "route": "/api/local-login-scans" if sign_in else "/api/scans",
+                "scope_query": {"url": "https://example.test/", "whole_host": False},
+                "body": None if errors else body,
+                "changed": [],
+                "summary": SUMMARY,
+            }
+            if sign_in:
+                built["confirmations"] = {
+                    "authorization": {"label": "The site owner allows this scan.", "given": False}
+                }
+            return built
+        if command == "words":
+            if request.get("kind") == "fix_brief":
+                return {"ok": True, "limits": "Best effort.", "scope": "Not the whole report."}
+            return {"ok": True, "site": None, "title": "Title", "detail": "Detail", "notes": []}
+        if command == "report":
+            return {
+                "ok": True,
+                "status": "Complete",
+                "how_it_ran": [["Pages visited", "5"]],
+                "progress": (
+                    {
+                        "percent": 55,
+                        "says": "55% checked: 5 of 9 pages found so far. 0 being checked now.",
+                        "time_left": "Estimate appears after two pages are checked",
+                    }
+                    if request["scan"].get("progress")
+                    else None
+                ),
+                "by_how_sure": [
+                    {
+                        "how_sure": HOW_SURE[i["lane"]],
+                        "issue_types": i["issue_types"],
+                        "occurrences": i["occurrences"],
+                    }
+                    for i in request.get("by_how_sure", [])
+                ],
+                "rows": [
+                    {
+                        "name": row["name"],
+                        "criterion": "WCAG 1.1.1 Non-text Content, Level A",
+                        # As the form's code answers: a name for a rating the
+                        # interface has one for, and nothing for any other.
+                        "impact": {"critical": "Critical", "serious": "Serious"}.get(
+                            row.get("impact")
+                        ),
+                        "how_sure": HOW_SURE[row.get("review_lane")],
+                        "where": "At page load",
+                        "occurrences": row["occurrence_count"],
+                        "pages": row["page_count"],
+                    }
+                    for row in request.get("rows", [])
+                ],
+                "footnote": SUMMARY["footnote"],
+            }
+        raise AssertionError(command)
+
+    monkeypatch.setattr(axcess_scan, "form_policy", fake_form_policy)
+    return calls
+
+
+@pytest.fixture
+def instance(api: FakeApi, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point the scripts at the stand-in API, as if this skill had started it."""
+    monkeypatch.setattr(
+        axcess_env,
+        "load_instance",
+        lambda _home: {
+            "pid": 0,
+            "port": api.port,
+            "source": str(REPO),
+            "version": "test",
+            "started_at": None,
+            "app_url": f"http://127.0.0.1:{api.port}/app/",
+        },
+    )
+    monkeypatch.setattr(axcess_env, "screen", lambda: {"available": True, "reason": None})
+
+
+def run(capsys: pytest.CaptureFixture[str], home: Path, *argv: str) -> tuple[int, dict[str, Any]]:
+    code = axcess_scan.main(["--home", str(home), *argv])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def public_plan(capsys: pytest.CaptureFixture[str], home: Path, *extra: str) -> str:
+    code, plan = run(capsys, home, "plan", "--pathway", "public", "--url", "example.test", *extra)
+    assert code == axcess_env.EXIT_DONE
+    return str(plan["plan_id"])
+
+
+def sign_in_plan(capsys: pytest.CaptureFixture[str], home: Path, *extra: str) -> str:
+    code, plan = run(
+        capsys,
+        home,
+        "plan",
+        "--pathway",
+        "sign-in",
+        "--url",
+        "example.test",
+        "--authorized",
+        *extra,
+    )
+    assert code == axcess_env.EXIT_DONE
+    return str(plan["plan_id"])
+
+
+# --- the plan ties a yes to exact settings ----------------------------------
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_plan_is_saved_under_a_hash_of_its_body(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, plan = run(capsys, tmp_path, "plan", "--pathway", "public", "--url", "example.test")
+
+    assert code == axcess_env.EXIT_DONE
+    saved = json.loads((tmp_path / "run" / "plans" / f"{plan['plan_id']}.json").read_text())
+    assert saved["body"] == plan["body"]
+    assert plan["plan_id"] == axcess_scan.plan_id_for("public", "/api/scans", plan["body"])
+    assert plan["text"].startswith("What this scan will do")
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_two_different_settings_never_share_a_plan_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert public_plan(capsys, tmp_path) != public_plan(capsys, tmp_path, "--set", "max_pages=6")
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_unconfirmed_sign_in_plan_saves_nothing_and_shows_no_body(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, plan = run(capsys, tmp_path, "plan", "--pathway", "sign-in", "--url", "example.test")
+
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert "plan_id" not in plan
+    assert "body" not in plan
+    assert not list((tmp_path / "run" / "plans").glob("*.json"))
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_plan_with_a_setting_the_form_refuses_exits_2_and_saves_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, plan = run(
+        capsys,
+        tmp_path,
+        "plan",
+        "--pathway",
+        "public",
+        "--url",
+        "example.test",
+        "--set",
+        "max_pages=50000",
+    )
+
+    assert code == axcess_env.EXIT_BAD_INPUT
+    assert plan["errors"][0]["field"] == "max_pages"
+    assert not list((tmp_path / "run" / "plans").glob("*.json"))
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_start_refuses_an_id_no_plan_has(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    code, _ = run(capsys, tmp_path, "start", "--plan-id", "0123456789ab")
+
+    assert code == axcess_env.EXIT_BAD_INPUT
+    assert not api.sent("POST", "/api/scans")
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_start_refuses_a_plan_changed_after_the_person_saw_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    plan_id = public_plan(capsys, tmp_path)
+    path = tmp_path / "run" / "plans" / f"{plan_id}.json"
+    saved = json.loads(path.read_text())
+    saved["body"]["max_pages"] = 9999
+    path.write_text(json.dumps(saved))
+
+    code, _ = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_BAD_INPUT
+    assert not api.sent("POST", "/api/scans")
+
+
+# --- starting ---------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_start_sends_the_plan_body_to_this_computer_with_the_apps_origin(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("POST", "/api/scans", 201, {"scan_id": 7})
+    plan_id = public_plan(capsys, tmp_path)
+    body = json.loads((tmp_path / "run" / "plans" / f"{plan_id}.json").read_text())["body"]
+    api.on("GET", "/api/scans/7/settings", 200, {"scan_id": 7, "mode": "public", "settings": body})
+
+    code, started = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_DONE
+    assert started["report"] == 7
+    assert started["settings_match"] is True
+    (request,) = api.sent("POST", "/api/scans")
+    assert request["body"] == body
+    assert request["origin"] == f"http://127.0.0.1:{api.port}"
+    assert request["host"] == f"127.0.0.1:{api.port}"
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_repeated_start_never_starts_a_second_scan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("POST", "/api/scans", 201, {"scan_id": 7})
+    plan_id = public_plan(capsys, tmp_path)
+    run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    code, again = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_DONE
+    assert again["already_started"] is True
+    assert again["report"] == 7
+    assert len(api.sent("POST", "/api/scans")) == 1
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_running_scan_is_reported_in_the_interfaces_words(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on(
+        "POST", "/api/scans", 409, {"error": "A crawl is already running.", "running_scan_id": 3}
+    )
+    plan_id = public_plan(capsys, tmp_path)
+
+    code, refused = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert refused["running_report"] == 3
+    assert "crawl" not in refused["message"].lower()
+    assert "A scan is already running (report #3)" in refused["message"]
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_settings_axcess_stored_differently_are_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("POST", "/api/scans", 201, {"scan_id": 7})
+    plan_id = public_plan(capsys, tmp_path)
+    body = json.loads((tmp_path / "run" / "plans" / f"{plan_id}.json").read_text())["body"]
+    api.on("GET", "/api/scans/7/settings", 200, {"settings": dict(body, max_depth=9, rps=2.0)})
+
+    _, started = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert started["settings_match"] is False
+    assert started["settings_differences"] == [{"setting": "max_depth", "sent": 2, "stored": 9}]
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_each_pathway_refuses_the_other_pathways_plan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    public_id = public_plan(capsys, tmp_path)
+    sign_in_id = sign_in_plan(capsys, tmp_path)
+
+    code, _ = run(capsys, tmp_path, "start", "--plan-id", sign_in_id)
+    assert code == axcess_env.EXIT_BAD_INPUT
+    code, _ = run(capsys, tmp_path, "sign-in", "open", "--plan-id", public_id)
+    assert code == axcess_env.EXIT_BAD_INPUT
+    assert not [r for r in api.requests if r["method"] == "POST"]
+
+
+# --- the sign-in pathway ----------------------------------------------------
+
+
+def waiting(sign_in_id: str = "abc123", **changes: Any) -> dict[str, Any]:
+    state: dict[str, Any] = {
+        "sign_in_id": sign_in_id,
+        "status": "awaiting_authentication",
+        "site": "example.test",
+        "window_open": True,
+        "error": None,
+        "keep_minutes": 30,
+        "forget_in_seconds": None,
+        "already_waiting": False,
+        "settings": {"url": "https://example.test/private-settings"},
+    }
+    state.update(changes)
+    return state
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_sign_in_open_needs_a_screen_and_sends_nothing_without_one(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan_id = sign_in_plan(capsys, tmp_path)
+    monkeypatch.setattr(axcess_env, "screen", lambda: {"available": False, "reason": "No screen."})
+
+    code, refused = run(capsys, tmp_path, "sign-in", "open", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert "No screen." in refused["message"]
+    assert not api.sent("POST", "/api/local-login-scans")
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_sign_in_open_records_the_sign_in_and_never_shows_its_settings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("POST", "/api/local-login-scans", 201, waiting())
+    plan_id = sign_in_plan(capsys, tmp_path)
+
+    code, opened = run(capsys, tmp_path, "sign-in", "open", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_DONE
+    assert opened["sign_in"]["state"] == "awaiting_authentication"
+    assert "private-settings" not in json.dumps(opened)
+    record = json.loads((tmp_path / "run" / "runs" / f"{plan_id}.json").read_text())
+    assert record["sign_in_id"] == "abc123"
+    assert record["pathway"] == "sign-in"
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_sign_in_another_plan_opened_is_never_adopted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("POST", "/api/local-login-scans", 200, waiting("other999", already_waiting=True))
+    plan_id = sign_in_plan(capsys, tmp_path)
+
+    code, refused = run(capsys, tmp_path, "sign-in", "open", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert "other999" in refused["message"]
+    assert not (tmp_path / "run" / "runs" / f"{plan_id}.json").exists()
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_sign_in_start_before_open_sends_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    plan_id = sign_in_plan(capsys, tmp_path)
+
+    code, _ = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_BAD_INPUT
+    assert not [r for r in api.requests if r["method"] == "POST"]
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_sign_in_start_records_the_report_and_starts_only_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("POST", "/api/local-login-scans", 201, waiting())
+    api.on(
+        "POST",
+        "/api/local-sign-ins/abc123/start",
+        201,
+        {
+            "scan_id": 21,
+            "status": "verifying_authentication",
+            "error": None,
+            "browser_backgrounded": True,
+        },
+    )
+    plan_id = sign_in_plan(capsys, tmp_path)
+    run(capsys, tmp_path, "sign-in", "open", "--plan-id", plan_id)
+
+    code, started = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+    again_code, again = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_DONE
+    assert started["report"] == 21
+    assert again_code == axcess_env.EXIT_DONE
+    assert again["already_started"] is True
+    assert len(api.sent("POST", "/api/local-sign-ins/abc123/start")) == 1
+    assert axcess_scan.pathway_of_report(axcess_env.home_from(str(tmp_path)), 21) == "sign-in"
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_sign_in_that_has_ended_is_reported_not_retried(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("POST", "/api/local-login-scans", 201, waiting())
+    plan_id = sign_in_plan(capsys, tmp_path)
+    run(capsys, tmp_path, "sign-in", "open", "--plan-id", plan_id)
+    # No start route is registered, so the stand-in answers 404, as Axcess
+    # does once a sign-in has expired or been cancelled.
+
+    code, _ = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert len(api.sent("POST", "/api/local-sign-ins/abc123/start")) == 1
+
+
+# --- progress and results ---------------------------------------------------
+
+
+def scan_detail(status: str) -> dict[str, Any]:
+    return {
+        "id": 7,
+        "seed_url": "https://example.test/",
+        "status": status,
+        "can_continue": False,
+        "coverage": {
+            "ended": "running" if status == "running" else "all_found",
+            "pages_visited": 5,
+        },
+        "progress": {"stage": "scanning", "discovered": 9, "completed": 5}
+        if status == "running"
+        else None,
+        "methods_used": [
+            {
+                "label": "Rule check (axe)",
+                "state": "checked",
+                "result": "5 pages checked",
+                "caveat": "c",
+            },
+            {"label": "Rule check (Alfa)", "state": "not_selected", "result": "Not selected"},
+            {
+                "label": "Form error check",
+                "state": "not_run",
+                "result": "Selected, but did not run",
+            },
+        ],
+    }
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_watch_exits_3_while_a_scan_runs_and_0_when_it_has_ended(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("GET", "/api/scans/7", 200, scan_detail("running"))
+    code, running = run(capsys, tmp_path, "watch", "--report", "7", "--for", "0")
+    assert code == axcess_env.EXIT_IN_PROGRESS
+    assert running["progress"]["stage"] == "Scanning pages"
+    # The progress card's own words, not a time worked out from raw seconds.
+    assert running["progress"]["says"].startswith("55% checked: 5 of 9 pages")
+    assert running["progress"]["time_left"] == "Estimate appears after two pages are checked"
+    assert "estimated_time_left" not in running["progress"]
+
+    api.on("GET", "/api/scans/7", 200, scan_detail("completed"))
+    code, ended = run(capsys, tmp_path, "watch", "--report", "7", "--for", "0")
+    assert code == axcess_env.EXIT_DONE
+    assert ended["running"] is False
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_stop_stops_a_running_scan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("GET", "/api/scans/7", 200, scan_detail("running"))
+    api.on("POST", "/api/scans/7/cancel", 200, {"ok": True})
+
+    code, stopped = run(capsys, tmp_path, "stop", "--report", "7")
+
+    assert code == axcess_env.EXIT_DONE
+    assert stopped["stopped"] is True
+    assert len(api.sent("POST", "/api/scans/7/cancel")) == 1
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_stop_says_so_when_the_scan_had_already_ended(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    # Axcess answers "ok" to a stop for any report (seen on a real instance,
+    # 2026-12-02), so the skill must not report an ended scan as stopped.
+    api.on("GET", "/api/scans/7", 200, scan_detail("completed"))
+    api.on("POST", "/api/scans/7/cancel", 200, {"ok": True})
+
+    code, answer = run(capsys, tmp_path, "stop", "--report", "7")
+
+    assert code == axcess_env.EXIT_DONE
+    assert answer["stopped"] is False
+    assert answer["status"] == "Complete"
+    assert "was not running" in answer["message"]
+    assert api.sent("POST", "/api/scans/7/cancel") == []
+
+
+@pytest.mark.usefixtures("instance")
+def test_summary_passes_on_no_element_code_and_no_text_a_page_wrote(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    form: list[tuple[str, dict[str, Any], str | None]],
+) -> None:
+    api.on("GET", "/api/scans/7", 200, scan_detail("completed"))
+    api.on("GET", "/api/scans/7/issue-counts", 200, {"issue_count": 3, "occurrence_count": 36})
+    api.on(
+        "GET",
+        "/api/scans/7/issues",
+        200,
+        {
+            "rows": [
+                {
+                    "pipeline": "axe",
+                    "issue_key": "axe:image-alt",
+                    "title": "Images must have alternative text",
+                    "impact": "critical",
+                    "review_lane": "likely_barrier",
+                    "occurrence_count": 24,
+                    "page_count": 5,
+                    "locations": [{"html_snippet": ELEMENT_CODE}],
+                    "evidence_summary": PAGE_TEXT,
+                },
+                {
+                    "pipeline": "alfa",
+                    "issue_key": "alfa:sia-r12:cant_tell",
+                    "title": f"{ALFA_QUOTE}, the button has no name (Alfa sia-r12)",
+                    "wcag_name": "Name, Role, Value",
+                    "impact": None,
+                    "review_lane": "expert_review",
+                    "occurrence_count": 11,
+                    "page_count": 3,
+                    "locations": [{"html_snippet": ELEMENT_CODE}],
+                },
+                {
+                    # An image issue type carries a level the interface has no
+                    # impact name for (seen on a real report, 2026-12-02).
+                    "pipeline": "image",
+                    "issue_key": "image:unclassified_adequate",
+                    "title": "Image with words has matching alt text",
+                    "impact": "info",
+                    "review_lane": "informational",
+                    "occurrence_count": 1,
+                    "page_count": 1,
+                },
+            ]
+        },
+    )
+
+    code, summary = run(capsys, tmp_path, "summary", "--report", "7")
+
+    assert code == axcess_env.EXIT_DONE
+    everything = json.dumps(summary)
+    assert ELEMENT_CODE not in everything
+    assert PAGE_TEXT not in everything
+    assert ALFA_QUOTE not in everything
+    assert "Name, Role, Value, a person must decide (Alfa sia-r12)" in summary["text"]
+    assert summary["what_was_checked"]["not_selected"] == ["Rule check (Alfa)"]
+    # The groups under "Found" are the Issues table's "How sure" groups, and
+    # they add up to the totals: every issue type is in exactly one.
+    groups = summary["by_how_sure"]
+    assert sum(group["issue_types"] for group in groups) == summary["issue_types"] == 3
+    assert sum(group["occurrences"] for group in groups) == summary["occurrences"] == 36
+    assert "  For information: 1 issue type, 1 occurrence" in summary["text"]
+    # An impact is printed only where the interface has a name for it.
+    lines = {
+        line.split(". ", 1)[1].split(" | ")[0]: line
+        for line in summary["text"].splitlines()
+        if " | " in line
+    }
+    assert "| Impact: Critical |" in lines["Images must have alternative text"]
+    assert "Impact:" not in lines["Image with words has matching alt text"]
+    assert "Impact:" not in lines["Name, Role, Value, a person must decide (Alfa sia-r12)"]
+    # The form's code is handed only the fields that are safe to print.
+    (report_call,) = [request for command, request, _ in form if command == "report"]
+    for row in report_call["rows"]:
+        assert set(row) <= {*axcess_scan.ROW_FIELDS, "name"}
+        assert row["title"] is None
+
+
+@pytest.mark.parametrize(
+    ("row", "name"),
+    [
+        (
+            {"pipeline": "axe", "issue_key": "axe:image-alt", "title": "Images  must\nhave alt"},
+            "Images must have alt",
+        ),
+        (
+            {
+                "pipeline": "alfa",
+                "issue_key": "alfa:sia-r1:failed",
+                "title": "quoted",
+                "wcag_name": "Page Titled",
+            },
+            "Page Titled (Alfa sia-r1)",
+        ),
+        (
+            {
+                "pipeline": "alfa",
+                "issue_key": "alfa:sia-r1:cant_tell",
+                "title": "quoted",
+                "wcag_name": "Page Titled",
+            },
+            "Page Titled, a person must decide (Alfa sia-r1)",
+        ),
+        (
+            {"pipeline": "alfa", "issue_key": "alfa:sia-r1", "title": "quoted", "wcag_name": None},
+            "Rule check (Alfa) (Alfa sia-r1)",
+        ),
+        (
+            {
+                "pipeline": "alfa",
+                "issue_key": "alfa:<b>x</b>:failed",
+                "title": "quoted",
+                "wcag_name": "N",
+            },
+            "N",
+        ),
+    ],
+)
+def test_an_issue_type_is_named_from_the_rule_never_from_an_alfa_title(
+    row: dict[str, Any], name: str
+) -> None:
+    """Mirrors ``_heading`` in ``audit/exports/fix_brief.py``."""
+    assert axcess_scan.issue_name(row) == name
+
+
+# --- evidence ---------------------------------------------------------------
+
+REDACTED = {"X-Axcess-Export-Redaction": "best-effort"}
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_evidence_for_a_report_this_skill_did_not_start_needs_the_persons_yes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("GET", "/api/scans/7", 200, scan_detail("completed"))
+    api.on("GET", "/api/scans/7/export/brief", 200, "# Fix brief\n", REDACTED)
+
+    code, asked = run(capsys, tmp_path, "evidence", "--report", "7")
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert not api.sent("GET", "/api/scans/7/export/brief")
+    assert asked["limits"]
+
+    code, saved = run(capsys, tmp_path, "evidence", "--report", "7", "--agree")
+    assert code == axcess_env.EXIT_DONE
+    assert Path(saved["saved_to"]).read_text() == "# Fix brief\n"
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_evidence_for_a_sign_in_scan_report_needs_the_persons_yes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("GET", "/api/scans/21", 200, dict(scan_detail("completed"), id=21))
+    home = axcess_env.home_from(str(tmp_path))
+    axcess_scan.save_run(home, {"plan_id": "a" * 12, "pathway": "sign-in", "report": 21})
+
+    code, _ = run(capsys, tmp_path, "evidence", "--report", "21")
+
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_evidence_for_a_public_scan_this_skill_started_needs_no_second_yes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("GET", "/api/scans/7", 200, scan_detail("completed"))
+    api.on("GET", "/api/scans/7/export/brief", 200, "# Fix brief\n", REDACTED)
+    home = axcess_env.home_from(str(tmp_path))
+    axcess_scan.save_run(home, {"plan_id": "b" * 12, "pathway": "public", "report": 7})
+
+    code, _ = run(capsys, tmp_path, "evidence", "--report", "7")
+
+    assert code == axcess_env.EXIT_DONE
+    (request,) = api.sent("GET", "/api/scans/7/export/brief")
+    assert request["query"] == "draft=acknowledged"
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_brief_axcess_did_not_mark_redacted_is_never_saved(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on("GET", "/api/scans/7", 200, scan_detail("completed"))
+    api.on("GET", "/api/scans/7/export/brief", 200, "# Not redacted\n")
+
+    code, _ = run(capsys, tmp_path, "evidence", "--report", "7", "--agree")
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert not list((tmp_path / "run" / "evidence").glob("*"))
+
+
+# --- this computer only -----------------------------------------------------
+
+
+def test_requests_can_only_go_to_this_computer(monkeypatch: pytest.MonkeyPatch) -> None:
+    hosts: list[str] = []
+
+    class Recorder(http.client.HTTPConnection):
+        def __init__(self, host: str, *args: Any, **kwargs: Any) -> None:
+            hosts.append(host)
+            super().__init__(host, *args, **kwargs)
+
+        def request(self, *args: Any, **kwargs: Any) -> None:
+            raise OSError("not sent")
+
+    monkeypatch.setattr(axcess_env.http.client, "HTTPConnection", Recorder)
+
+    with pytest.raises(axcess_env.Stop) as stopped:
+        axcess_env.call(8765, "GET", "/health")
+
+    assert hosts == ["127.0.0.1"]
+    assert stopped.value.code == axcess_env.EXIT_UNREACHABLE
+    assert axcess_env.health(8765) is None
+    assert set(hosts) == {"127.0.0.1"}
+
+
+def test_without_this_skills_own_instance_nothing_is_sent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, refused = run(capsys, tmp_path, "plan", "--pathway", "public", "--url", "example.test")
+
+    assert code == axcess_env.EXIT_UNREACHABLE
+    assert refused["ok"] is False
+
+
+@pytest.mark.parametrize(
+    ("said", "shown"),
+    [
+        ("A crawl is already running.", "A scan is already running."),
+        ("Login scan not found.", "Sign-in scan not found."),
+        ("Start a new login scan.", "Start a new sign-in scan."),
+    ],
+)
+def test_server_messages_are_shown_in_the_interfaces_words(said: str, shown: str) -> None:
+    assert axcess_scan.plain(said) == shown
+
+
+# --- the instance -----------------------------------------------------------
+
+
+def all_tools_found() -> list[dict[str, Any]]:
+    return [{"name": name, "required": True, "ok": True} for name in ("git", "uv", "node", "npm")]
+
+
+def test_install_without_the_persons_yes_changes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(axcess_env, "find_tools", all_tools_found)
+    home = tmp_path / "axcess"
+
+    code = axcess_env.main(["--home", str(home), "install"])
+    asked = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert asked["install_would"]
+    assert not home.exists()
+
+
+def test_install_names_a_missing_tool_and_never_installs_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = all_tools_found()
+    tools[1]["ok"] = False
+    monkeypatch.setattr(axcess_env, "find_tools", lambda: tools)
+
+    code = axcess_env.main(["--home", str(tmp_path / "axcess"), "install", "--agree"])
+    asked = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert "uv" in asked["message"]
+    assert not (tmp_path / "axcess").exists()
+
+
+def test_stop_refuses_while_a_scan_runs(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api.on("GET", "/api/scans", 200, [{"id": 4, "status": "running"}])
+    api.on("GET", "/api/local-sign-ins/current", 200, {"sign_in": None})
+    monkeypatch.setattr(axcess_env, "load_instance", lambda _home: {"pid": 0, "port": api.port})
+    killed: list[int] = []
+    monkeypatch.setattr(axcess_env.os, "kill", lambda pid, _signal: killed.append(pid))
+
+    code = axcess_env.main(["--home", str(tmp_path), "stop"])
+    refused = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert refused["running_reports"] == [4]
+    assert killed == []
+
+
+def test_a_session_on_another_computer_has_no_screen(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SSH_CONNECTION", "192.0.2.1 50000 192.0.2.2 22")
+
+    assert axcess_env.screen()["available"] is False
+
+
+@pytest.mark.parametrize(
+    ("text", "numbers"),
+    [
+        ("v24.8.0", (24, 8, 0)),
+        ("git version 2.54.0 (Apple Git-157)", (2, 54, 0)),
+        ("uv 0.11.7 (Homebrew)", (0, 11, 7)),
+        (None, ()),
+    ],
+)
+def test_version_numbers_are_read_from_what_a_tool_prints(
+    text: str | None, numbers: tuple[int, ...]
+) -> None:
+    assert axcess_env._numbers(text) == numbers
+
+
+def test_the_home_folder_can_be_set_by_the_person(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AXCESS_HOME", str(tmp_path / "elsewhere"))
+
+    assert axcess_env.home_from(None).root == (tmp_path / "elsewhere").resolve()
+    assert axcess_env.home_from(str(tmp_path / "named")).root == (tmp_path / "named").resolve()
+
+
+# --- the files themselves ---------------------------------------------------
+
+
+@pytest.mark.parametrize("script", ["axcess_env.py", "axcess_scan.py"])
+def test_the_scripts_run_on_the_python_a_mac_ships(script: str) -> None:
+    """They run before Axcess is installed, on ``python3`` 3.9 at the oldest."""
+    ast.parse((SCRIPTS / script).read_text(encoding="utf-8"), feature_version=(3, 9))
+
+
+def test_the_pinned_version_is_one_full_commit_id() -> None:
+    assert re.fullmatch(r"[0-9a-f]{40}", axcess_env.PINNED_COMMIT)
+
+
+def skill_folders() -> list[Path]:
+    return sorted(path.parent for path in SKILLS.glob("*/SKILL.md"))
+
+
+def test_there_is_at_least_the_scan_skill() -> None:
+    assert SKILLS / "axcess-scan" in skill_folders()
+
+
+@pytest.mark.parametrize("folder", skill_folders(), ids=lambda path: path.name)
+def test_each_skill_names_itself_as_its_folder_and_says_when_to_use_it(folder: Path) -> None:
+    text = (folder / "SKILL.md").read_text(encoding="utf-8")
+    assert text.startswith("---\n")
+    front = text.split("---\n", 2)[1]
+    fields = dict(re.findall(r'^(name|description): "(.*)"$', front, flags=re.MULTILINE))
+    assert fields["name"] == folder.name
+    assert 0 < len(fields["description"]) <= 1024
+    # Only these two keys: other agents that read skills expect no more.
+    assert re.findall(r"^(\w+):", front, flags=re.MULTILINE) == ["name", "description"]
+
+
+def test_nothing_under_skills_uses_an_em_dash_or_an_en_dash() -> None:
+    """CONTRIBUTING.md: plain punctuation in everything a person reads."""
+    found = []
+    for path in sorted(SKILLS.rglob("*")):
+        if path.is_file() and path.suffix in {".md", ".py", ".mjs", ".json", ".yaml", ".sh"}:
+            text = path.read_text(encoding="utf-8")
+            if "\u2014" in text or "\u2013" in text:
+                found.append(str(path.relative_to(REPO)))
+    assert found == []
+
+
+def test_the_plugin_manifest_loads_every_skill_folder() -> None:
+    manifest = json.loads((SKILLS / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    marketplace = json.loads(
+        (REPO / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")
+    )
+
+    assert manifest["skills"] == "."
+    (entry,) = marketplace["plugins"]
+    assert entry["source"] == "./skills"
+    assert entry["name"] == manifest["name"]
