@@ -109,8 +109,7 @@ START_SLACK_S = 2.0
 PLAN_LOCK_WAIT_S = 150.0
 UNANSWERED = (
     "This skill cannot tell whether the scan started. Run start again with the same plan "
-    "id: it first looks in Axcess for a report this plan made, and starts a scan only if "
-    "there is none."
+    "id: it looks in Axcess for a report this plan made, and never sends the plan again."
 )
 STAGE_WORDS = {
     "starting": "Starting",
@@ -504,8 +503,9 @@ def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
     A report is this plan's when it is a public scan with the plan's address
     and settings. One that agrees on only one of the two, or whose settings
     Axcess does not show, could be: then nothing is sent and the person
-    decides, so a retry never starts a second scan on a guess. None means no
-    report could be this plan's, so the plan never started.
+    decides, so a retry never starts a second scan on a guess. None means
+    Axcess shows no report that could be this plan's. That does not show the
+    plan never started: a request can arrive late and still begin a scan.
     """
     status, _, scans = env.call(port, "GET", "/api/scans")
     if status != 200 or not isinstance(scans, list):
@@ -602,7 +602,12 @@ def _one_at_a_time(command):
 
 
 def _forget_sending(home: env.Home, run: dict) -> None:
-    """Axcess refused the start, so it made no report: the plan may be sent again."""
+    """Axcess made no report from this start, so the plan may be sent again.
+
+    Only for a start Axcess answered with a refusal, or a connection it
+    refused, so nothing of it reached Axcess. Never after a start with no
+    answer: that one may still begin a scan.
+    """
     run.pop("sent_at", None)
     save_run(home, run)
 
@@ -631,7 +636,6 @@ def cmd_start(args: argparse.Namespace) -> int:
             }
         )
 
-    first_sent = time.time()
     if run.get("sent_at") is not None:
         # An earlier start of this plan got no answer. It may have started
         # the scan, so look for its report before sending anything.
@@ -666,22 +670,39 @@ def cmd_start(args: argparse.Namespace) -> int:
                     "reading its evidence into chat." % found,
                 }
             )
-        # Axcess has no report from that start yet. The first attempt's time
-        # is kept: if Axcess makes that report late, the next start finds it.
-        first_sent = sent_at
+        # Axcess shows no report from that start. A request can still arrive
+        # late and begin a scan, so this plan is never sent again from here:
+        # only a new plan, with the person's new yes, starts another scan. The
+        # record stays, so a report that appears later is still found.
+        raise env.Stop(
+            env.EXIT_NEEDS_PERSON,
+            "An earlier start of this plan got no answer, and Axcess shows no report from "
+            "it. Nothing was sent: that start may still begin a scan, and sending the plan "
+            "again could start a second one. Check the reports in Axcess with the person. "
+            "If no scan from it appears, run plan again and ask the person again.",
+        )
 
     # Recorded before sending: if the answer is lost, the next start of this
     # plan looks for the report instead of sending the plan again.
-    run.update({"pathway": "public", "sent_at": first_sent})
+    run.update({"pathway": "public", "sent_at": time.time()})
     save_run(home, run)
     try:
         status, _, body = env.call(port, "POST", plan["route"], plan["body"], timeout=60)
     except env.Stop as error:
+        if isinstance(error.__cause__, ConnectionRefusedError):
+            # Axcess refused the connection, so the request never reached it.
+            _forget_sending(home, run)
+            raise env.Stop(
+                error.code,
+                "%s Nothing reached Axcess, so no scan started. Start Axcess, then run "
+                "start again." % error.payload.get("message"),
+            ) from error
         raise env.Stop(error.code, "%s %s" % (error.payload.get("message"), UNANSWERED)) from error
     if status == 409 and isinstance(body, dict) and body.get("running_scan_id"):
-        # The running scan may be this plan's own, from an earlier start whose
-        # answer was lost and that Axcess handled late. So the record of
-        # sending is kept: the next start looks for this plan's report first.
+        # Axcess refused this start because another scan runs, so it made no
+        # report. No earlier start of this plan is in doubt (that case stops
+        # above), so the plan may be sent again once that scan ends.
+        _forget_sending(home, run)
         raise env.Stop(
             env.EXIT_REFUSED,
             "A scan is already running (report #%s). Axcess runs one scan at a time. "

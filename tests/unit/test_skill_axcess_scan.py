@@ -27,6 +27,7 @@ import ast
 import http.client
 import json
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -453,7 +454,8 @@ def lose_the_answer_to_one_start(monkeypatch: pytest.MonkeyPatch, *, arrived: bo
     """The next start request gets no answer, as when a connection drops.
 
     With ``arrived`` the stand-in API gets the request first, so Axcess has
-    made the report; without it, the request never reached Axcess.
+    made the report; without it, the request never reached Axcess, though
+    nothing tells the skill so.
     """
     real: Callable[..., tuple[Any, ...]] = axcess_env.call
     lost: list[bool] = []
@@ -466,6 +468,29 @@ def lose_the_answer_to_one_start(monkeypatch: pytest.MonkeyPatch, *, arrived: bo
             if arrived:
                 real(port, method, path, body, timeout)
             raise axcess_env.Stop(axcess_env.EXIT_UNREACHABLE, "Axcess did not answer: timed out")
+        return real(port, method, path, body, timeout)
+
+    monkeypatch.setattr(axcess_env, "call", call)
+
+
+def refuse_the_connection_of_one_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The next start request's connection is refused, as when Axcess is not running.
+
+    The request goes through the real ``call`` to a port where nothing
+    listens, so it fails the way a stopped Axcess makes it fail.
+    """
+    real: Callable[..., tuple[Any, ...]] = axcess_env.call
+    refused: list[bool] = []
+
+    def call(
+        port: int, method: str, path: str, body: Any = None, timeout: float = 30.0
+    ) -> tuple[Any, ...]:
+        if method == "POST" and path == "/api/scans" and not refused:
+            refused.append(True)
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                closed = int(probe.getsockname()[1])
+            return real(closed, method, path, body, timeout)
         return real(port, method, path, body, timeout)
 
     monkeypatch.setattr(axcess_env, "call", call)
@@ -562,11 +587,12 @@ def test_a_lost_start_never_takes_a_sign_in_scan_of_the_same_address(
     api: FakeApi,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The start never reached Axcess. Meanwhile someone started a sign-in scan
-    # of the same address from the app: it is not this plan's report, so the
-    # plan is sent, and that report's evidence keeps its own question.
+    # Meanwhile someone started a sign-in scan of the same address from the
+    # app. It is not this plan's report, so it is not taken, and that
+    # report's evidence keeps its own question. The plan is not sent either.
     api.on("POST", "/api/scans", 201, {"scan_id": 8})
     plan_id = public_plan(capsys, tmp_path)
+    record = tmp_path / "run" / "runs" / f"{plan_id}.json"
     lose_the_answer_to_one_start(monkeypatch, arrived=False)
     run(capsys, tmp_path, "start", "--plan-id", plan_id)
     api.on(
@@ -577,32 +603,82 @@ def test_a_lost_start_never_takes_a_sign_in_scan_of_the_same_address(
     )
     stored_as(api, 7, "login", plan_body(tmp_path, plan_id))
 
-    code, started = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    code, asked = run(capsys, tmp_path, "start", "--plan-id", plan_id)
 
-    assert code == axcess_env.EXIT_DONE
-    assert started["report"] == 8
-    assert len(api.sent("POST", "/api/scans")) == 1
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert "shows no report from it" in asked["message"]
+    assert "report" not in asked
+    assert "report" not in json.loads(record.read_text())
+    assert api.sent("POST", "/api/scans") == []
 
 
 @pytest.mark.usefixtures("instance", "form")
-def test_a_start_that_never_reached_axcess_is_sent_once_more(
+def test_a_lost_start_never_sends_the_plan_again(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     api: FakeApi,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # A start with no answer may still be on its way, or waiting in Axcess,
+    # and begin a scan later. So a retry that finds no report sends nothing
+    # and asks the person, and a report that appears later is still found.
     api.on("POST", "/api/scans", 201, {"scan_id": 8})
     api.on("GET", "/api/scans", 200, [])
     plan_id = public_plan(capsys, tmp_path)
+    record = tmp_path / "run" / "runs" / f"{plan_id}.json"
     lose_the_answer_to_one_start(monkeypatch, arrived=False)
 
-    code, _ = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    code, lost = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    first = json.loads(record.read_text())["sent_at"]
+    code_again, asked = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    kept = json.loads(record.read_text())["sent_at"]
+    # Axcess handles the first request late, and makes report 7.
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [{"id": 7, "seed_url": "https://example.test/", "started_at": utc_now()}],
+    )
+    stored_as(api, 7, "public", plan_body(tmp_path, plan_id))
+    code_late, found = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_UNREACHABLE
+    assert "never sends the plan again" in lost["message"]
+    assert code_again == axcess_env.EXIT_NEEDS_PERSON
+    assert "shows no report from it" in asked["message"]
+    assert kept == first
+    assert code_late == axcess_env.EXIT_DONE
+    assert found["already_started"] is True
+    assert found["report"] == 7
+    assert api.sent("POST", "/api/scans") == []
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_start_whose_connection_was_refused_can_be_sent_again(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A refused connection, as when Axcess is not running, shows that nothing
+    # reached Axcess. Unlike a start with no answer, it cannot begin a scan
+    # later, so the plan may be sent again, without looking for a report.
+    api.on("POST", "/api/scans", 201, {"scan_id": 8})
+    plan_id = public_plan(capsys, tmp_path)
+    record = tmp_path / "run" / "runs" / f"{plan_id}.json"
+    refuse_the_connection_of_one_start(monkeypatch)
+
+    code, refused = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    forgotten = "sent_at" not in json.loads(record.read_text())
     code_again, started = run(capsys, tmp_path, "start", "--plan-id", plan_id)
 
     assert code == axcess_env.EXIT_UNREACHABLE
+    assert "Nothing reached Axcess" in refused["message"]
+    assert forgotten
     assert code_again == axcess_env.EXIT_DONE
     assert started["report"] == 8
     assert len(api.sent("POST", "/api/scans")) == 1
+    assert api.sent("GET", "/api/scans") == []
 
 
 @pytest.mark.usefixtures("instance", "form")
@@ -636,14 +712,15 @@ def test_a_lost_start_asks_when_a_report_agrees_on_only_its_settings(
 
 
 @pytest.mark.usefixtures("instance", "form")
-def test_a_lost_start_sends_again_past_another_sites_scan(
+def test_a_lost_start_never_takes_another_sites_scan(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     api: FakeApi,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A scan of another address with other settings started meanwhile, from
-    # the app: it cannot be this plan's report, and the plan never arrived.
+    # the app. It cannot be this plan's report, so it is not taken, and the
+    # plan is not sent again either.
     api.on("POST", "/api/scans", 201, {"scan_id": 8})
     plan_id = public_plan(capsys, tmp_path)
     lose_the_answer_to_one_start(monkeypatch, arrived=False)
@@ -657,62 +734,36 @@ def test_a_lost_start_sends_again_past_another_sites_scan(
     other = dict(plan_body(tmp_path, plan_id), url="https://other.test/", max_pages=3)
     stored_as(api, 7, "public", other)
 
-    code, started = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    code, asked = run(capsys, tmp_path, "start", "--plan-id", plan_id)
 
-    assert code == axcess_env.EXIT_DONE
-    assert started["report"] == 8
-    assert len(api.sent("POST", "/api/scans")) == 1
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert "shows no report from it" in asked["message"]
+    assert "report" not in asked
+    assert api.sent("POST", "/api/scans") == []
 
 
 @pytest.mark.usefixtures("instance", "form")
-def test_a_start_refused_while_a_scan_runs_still_looks_for_its_report(
+def test_a_start_refused_while_a_scan_runs_can_be_sent_once_it_ends(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
 ) -> None:
-    # The running scan may be this plan's own: an earlier start whose answer
-    # was lost, handled late by Axcess. A later start must find it, not send
-    # the plan again once that scan has ended.
+    # Axcess answered with a refusal, so it made no report from this start.
+    # No earlier start of this plan is in doubt: after a start with no
+    # answer, a later start never sends. So the plan may be sent again.
     running = {"error": "A crawl is already running.", "running_scan_id": 7}
     api.on("POST", "/api/scans", 409, running)
     plan_id = public_plan(capsys, tmp_path)
     code, refused = run(capsys, tmp_path, "start", "--plan-id", plan_id)
-    api.on(
-        "GET",
-        "/api/scans",
-        200,
-        [{"id": 7, "seed_url": "https://example.test/", "started_at": utc_now()}],
-    )
-    stored_as(api, 7, "public", plan_body(tmp_path, plan_id))
+    # Report 7 ends, so Axcess accepts the next start.
+    api.on("POST", "/api/scans", 201, {"scan_id": 8})
 
-    code_again, found = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    code_again, started = run(capsys, tmp_path, "start", "--plan-id", plan_id)
 
     assert code == axcess_env.EXIT_REFUSED
     assert refused["running_report"] == 7
     assert code_again == axcess_env.EXIT_DONE
-    assert found["report"] == 7
-    assert len(api.sent("POST", "/api/scans")) == 1
-
-
-@pytest.mark.usefixtures("instance", "form")
-def test_a_retry_keeps_the_time_of_the_first_unanswered_start(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    api: FakeApi,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Two starts in a row get no answer. The record keeps the first one's
-    # time, so a report the first one makes late is still looked for.
-    api.on("GET", "/api/scans", 200, [])
-    plan_id = public_plan(capsys, tmp_path)
-    record = tmp_path / "run" / "runs" / f"{plan_id}.json"
-    lose_the_answer_to_one_start(monkeypatch, arrived=False)
-    lose_the_answer_to_one_start(monkeypatch, arrived=False)
-
-    run(capsys, tmp_path, "start", "--plan-id", plan_id)
-    first = json.loads(record.read_text())["sent_at"]
-    code, _ = run(capsys, tmp_path, "start", "--plan-id", plan_id)
-
-    assert code == axcess_env.EXIT_UNREACHABLE
-    assert json.loads(record.read_text())["sent_at"] == first
+    assert started["report"] == 8
+    assert len(api.sent("POST", "/api/scans")) == 2
+    assert api.sent("GET", "/api/scans") == []
 
 
 @pytest.mark.usefixtures("instance", "form")
