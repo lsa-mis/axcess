@@ -219,11 +219,20 @@ async def test_the_page_code_view_lets_a_keyboard_reach_the_flagged_code(
         said = page.locator("[role=status]:not([role=group] [role=status])").filter(
             has_text="lagged element"
         )
-        await playwright_async.expect(said).to_have_text("Flagged element 1 of 3")
+        # The element Previous / Next are on (drawn in blue) is said to be it.
+        on_first = "Flagged element 1 of 3, the one you are on"
+        await playwright_async.expect(said).to_have_text(on_first)
         # The line above the element is not flagged.
         await page.keyboard.press("ArrowUp")
         await playwright_async.expect(said).to_have_text("Out of flagged element 1 of 3")
         assert "field-1" not in await editor.evaluate(CURSOR_LINE)
+        await page.keyboard.press("ArrowDown")
+        await playwright_async.expect(said).to_have_text(on_first)
+        # Another flagged element (drawn in yellow) gets its number only.
+        for _ in range(3):
+            await page.keyboard.press("ArrowDown")
+        assert 'id="field-2"' in await editor.evaluate(CURSOR_LINE)
+        await playwright_async.expect(said).to_have_text("Flagged element 2 of 3")
 
         # Nothing typed changes the code.
         await page.keyboard.type("x")
@@ -239,7 +248,9 @@ async def test_the_page_code_view_lets_a_keyboard_reach_the_flagged_code(
         await page.get_by_role("button", name="Copy page code").focus()
         await page.keyboard.press("Tab")
         assert 'id="field-2"' in await editor.evaluate(CURSOR_LINE)
-        await playwright_async.expect(said).to_have_text("Flagged element 2 of 3")
+        await playwright_async.expect(said).to_have_text(
+            "Flagged element 2 of 3, the one you are on"
+        )
         # The view outlines the cursor's line.
         await playwright_async.expect(page.locator("[data-caret]")).to_contain_text('id="field-2"')
 

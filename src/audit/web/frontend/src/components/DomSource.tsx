@@ -217,6 +217,12 @@ function lastAtOrBefore(values: number[], value: number): number {
  *   instead: moving into a flagged element is announced ("Flagged element 2
  *   of 3") and moving out of one too, in a polite status, much as VS Code
  *   announces a line with an error. The field's description says so.
+ *   The element Previous / Next are on, drawn in blue, adds ", the one you
+ *   are on" (the Inspector's own words for it), so the blue / yellow
+ *   difference is not colour alone (SC 1.4.1 Use of Color, Level A). The
+ *   developer chose this (2026-12-02) over a key that says where the cursor
+ *   is, which would be one more key to learn and could clash with screen
+ *   reader keys.
  * - The text field is the code's one Tab stop, kept in the scrolling box at
  *   the cursor's line, so focus and magnifiers land where the outline is
  *   (SC 2.4.7 Focus Visible, Level AA; SC 2.4.11 Focus Not Obscured
@@ -308,11 +314,11 @@ export default function DomSource({
     if (block === blockRef.current) return;
     setSaid(
       block >= 0
-        ? `Flagged element ${block + 1} of ${markStarts.length}`
+        ? `Flagged element ${block + 1} of ${markStarts.length}${block === current ? ", the one you are on" : ""}`
         : `Out of flagged element ${blockRef.current + 1} of ${markStarts.length}`,
     );
     blockRef.current = block;
-  }, [blockOf, markStarts.length, starts, virtualizer]);
+  }, [blockOf, current, markStarts.length, starts, virtualizer]);
 
   // Arrow keys fire selectionchange (on the field in Firefox, on the
   // document in Chromium); key and mouse events cover the rest.
