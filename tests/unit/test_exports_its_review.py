@@ -141,8 +141,13 @@ def test_keeps_the_templates_sheets_and_reference_tables(tmp_db: sqlite3.Connect
     wb = _render(tmp_db, scan_id)
     template = _template()
 
-    # The template's sheets, in order, then the auto-fill's two tables.
-    assert wb.sheetnames == [*template.sheetnames, "Info links", "Criterion lists"]
+    # The template's sheets, in order, then the drop-down lists' and auto-fill's tables.
+    assert wb.sheetnames == [
+        *template.sheetnames,
+        "Info links",
+        "Criterion lists",
+        "Verified choices",
+    ]
     for name in ("Reference", "Reference Impact"):
         got = [[c.value for c in row] for row in wb[name].iter_rows()]
         want = [[c.value for c in row] for row in template[name].iter_rows()]
@@ -472,13 +477,20 @@ def test_template_structure_is_kept(tmp_db: sqlite3.Connection) -> None:
     }
     for name in template.sheetnames:
         got, want = wb[name], template[name]
+        # Criterion gets one list per row; Verified reads its choices from cells.
         kept = [
-            (str(v.sqref), v.type, v.formula1)
+            (str(v.sqref), v.type, "verified" if str(v.sqref) == "K2:K49" else v.formula1)
             for v in want.data_validations.dataValidation
             if not (name == "Findings Issues" and str(v.sqref) == "E2")
         ]
         assert [
-            (str(v.sqref), v.type, v.formula1)
+            (
+                str(v.sqref),
+                v.type,
+                "verified"
+                if v.formula1 == "'Verified choices'!$A$2:$A$4" and str(v.sqref) == "K2:K49"
+                else v.formula1,
+            )
             for v in got.data_validations.dataValidation
             if not (name == "Findings Issues" and str(v.sqref).startswith("E"))
         ] == kept, name
@@ -571,9 +583,11 @@ def test_verified_status_is_coloured_by_choice(tmp_db: sqlite3.Connection) -> No
         '"Not fixed, tested by UM A11y team"': ("FF8A0101", "FFFFCFC9"),
         '"Fixed, tested by UM A11y team"': ("FF0A5234", "FFD4EDBC"),
     }
-    # Every choice in the template's dropdown has a colour, spelled exactly.
+    # Every choice has a colour, spelled exactly. The dropdown reads the
+    # choices from cells: the template's inline list split each at its comma.
     choices_listed = [rule.strip('"') for rule in rules]
-    assert verified.formula1 == '"' + ",".join(choices_listed) + '"'
+    assert verified.formula1 == "'Verified choices'!$A$2:$A$4"
+    assert [c.value for c in wb["Verified choices"]["A"][1:]] == choices_listed
 
     def luminance(rgb: str) -> float:
         channels = [int(rgb[i : i + 2], 16) / 255 for i in (2, 4, 6)]
@@ -714,4 +728,5 @@ def test_cli_writes_the_its_review(
         *_template().sheetnames,
         "Info links",
         "Criterion lists",
+        "Verified choices",
     ]

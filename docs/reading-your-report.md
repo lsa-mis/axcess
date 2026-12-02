@@ -518,6 +518,7 @@ out. Axcess fills in:
 | Reference, Reference Impact | Nothing. They stay as the team wrote them. |
 | Info links | A sheet Axcess adds at the end: each WCAG criterion's number and its page on the W3C website. The Info column gets its links from here. |
 | Criterion lists | A sheet Axcess adds at the end: for each row of Findings Issues, the criteria in that row's Category. The Criterion drop-down list gets its choices from here. |
+| Verified choices | A sheet Axcess adds at the end: the three choices for Verified by a11y team. That drop-down list gets its choices from here. The team's form wrote them in one line separated by commas, which split "Not fixed, tested by UM A11y team" into two choices. |
 
 If nothing has been reported yet, Findings Issues is empty and the summary
 says how to report elements.
@@ -554,6 +555,11 @@ Criterion, the row updates. Some limits:
 - In Excel, the Criterion list may end with a few empty lines. They are
   the unused places in that row of Criterion lists.
 - If you type over a formula cell, that cell stops filling itself in.
+- Verified by a11y team is colored by its choice: gray for not tested,
+  red for not fixed, green for fixed. The whole cell is colored, not a
+  rounded label as in the team's Google Sheet, because an Excel file can't
+  store those labels. In Google Sheets you can turn them back on: Data,
+  then Data validation, open the rule, and set Display style to Chip.
 - A file preview, such as one in an email, may show these cells empty.
   Open the file in a spreadsheet app to see them.
 

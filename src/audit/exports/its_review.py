@@ -86,7 +86,9 @@ What each sheet receives:
   Summary counts match.
 * **Reference**, **Reference Impact**: unchanged.
 * **Info links**: added after them, read by the Info column's formula.
-* **Criterion lists**: added last, read by the Criterion dropdowns.
+* **Criterion lists**: added after Info links, read by the Criterion dropdowns.
+* **Verified choices**: added last, the Verified by a11y team dropdown's
+  three choices. The template listed them inline, split at their commas.
 
 Severity is a first estimate. The template's scale judges access to core
 and secondary tasks, which a crawl cannot know, so the automated impact
@@ -152,6 +154,7 @@ _LAST_CRITERION_ROW = 16
 _CRITERIA_PER_CATEGORY = _LAST_CRITERION_ROW - _FIRST_CRITERION_ROW + 1
 # Added by the export, last: each Findings Issues row's Criterion choices.
 _CRITERION_LISTS = "Criterion lists"
+_VERIFIED_CHOICES = "Verified choices"
 
 # Findings Issues: the template ships 48 numbered blank rows (2-49), and its
 # Summary formulas and dropdowns cover only those. The export keeps at least
@@ -853,6 +856,34 @@ def _color_verified_status(ws: Worksheet, last: int) -> None:
         )
 
 
+def _fill_verified_choices(wb: Workbook) -> None:
+    """Add the Verified choices sheet and point the Verified by a11y team dropdown at it.
+
+    The template's dropdown lists its choices inline, separated by commas:
+    ``"Not tested by UM A11y team,Not fixed, tested by UM A11y team,..."``.
+    Excel and Google Sheets split an inline list at every comma, so two of
+    the three choices broke in half: the list offered "Not fixed" and
+    "Fixed", which match no colour rule and are not the team's words. A
+    range keeps each choice whole. The dropdown keeps the template's cells
+    (K2:K49) and its other settings; only its list changes.
+    """
+    ref = wb[_REFERENCE]
+    ws = wb.create_sheet(_VERIFIED_CHOICES)
+    ws["A1"].value = (
+        "Choices for Verified by a11y team. That drop-down list on Findings Issues "
+        "reads them from here. Do not edit."
+    )
+    ws["A1"].font = copy(ref["A4"].font)
+    ws["A1"].fill = copy(ref["A4"].fill)
+    for r, value in enumerate(_VERIFIED_COLORS, start=2):
+        ws[f"A{r}"].value = value
+    ws.column_dimensions["A"].width = 40
+    last = 1 + len(_VERIFIED_COLORS)
+    for validation in wb[_FINDINGS].data_validations.dataValidation:
+        if all(r.min_col == r.max_col == 11 for r in validation.sqref.ranges):
+            validation.formula1 = f"'{_VERIFIED_CHOICES}'!$A$2:$A${last}"
+
+
 def _info_formula(r: int, last_link_row: int) -> str:
     """Info: "<number> Info", linked to the criterion's page in Info links."""
     number = f'LEFT($E{r},FIND(" ",$E{r}&" ")-1)'
@@ -1026,6 +1057,7 @@ def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection) -> bytes:
         last_impact_row=impact.max_row,
     )
     _fill_criterion_lists(wb, _last_issue_row(rows))
+    _fill_verified_choices(wb)
     _fill_summary(wb[_SUMMARY], scan, rows, scan_date)
 
     buf = io.BytesIO()
