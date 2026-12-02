@@ -194,6 +194,9 @@ def form(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any], str
                 body.update(
                     {"seed_url": "https://example.test/", "authorization_acknowledged": True}
                 )
+            if changes.get("static_only") == "on":
+                # "Load pages without running scripts": a fast scan.
+                body["static_only"] = True
             else:
                 body.update({"url": "https://example.test/", "user_agent": ""})
             built: dict[str, Any] = {
@@ -984,10 +987,12 @@ def test_a_sign_in_that_has_ended_is_reported_not_retried(
 SIGN_IN_START = "/api/local-sign-ins/abc123/start"
 
 
-def opened_sign_in(capsys: pytest.CaptureFixture[str], home: Path, api: FakeApi) -> str:
+def opened_sign_in(
+    capsys: pytest.CaptureFixture[str], home: Path, api: FakeApi, *extra: str
+) -> str:
     """A sign-in plan whose sign-in window this plan opened."""
     api.on("POST", "/api/local-login-scans", 201, waiting())
-    plan_id = sign_in_plan(capsys, home)
+    plan_id = sign_in_plan(capsys, home, *extra)
     code, _ = run(capsys, home, "sign-in", "open", "--plan-id", plan_id)
     assert code == axcess_env.EXIT_DONE
     return plan_id
@@ -1061,6 +1066,38 @@ def test_a_lost_sign_in_start_is_never_sent_again(
     assert code_late == axcess_env.EXIT_DONE
     assert found["report"] == 21
     assert api.sent("POST", SIGN_IN_START) == []
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_lost_fast_sign_in_start_finds_its_report_that_reads_back_as_public(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Axcess calls a scan "login" only when it loads every page in the
+    # signed-in browser (_mode in audit/web/scan_settings.py), so a sign-in
+    # scan that loads pages without running scripts reads back as "public".
+    api.on("POST", SIGN_IN_START, 201, {"scan_id": 21})
+    plan_id = opened_sign_in(capsys, tmp_path, api, "--set", "static_only=on")
+    lose_the_answer_to_one_start(monkeypatch, arrived=True, route=SIGN_IN_START)
+
+    run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [{"id": 21, "seed_url": "https://example.test/", "started_at": utc_now()}],
+    )
+    body = plan_body(tmp_path, plan_id)
+    stored_as(api, 21, "public", body)
+    code, found = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+
+    assert body["static_only"] is True
+    assert code == axcess_env.EXIT_DONE, found
+    assert found["already_started"] is True
+    assert found["report"] == 21
+    assert len(api.sent("POST", SIGN_IN_START)) == 1
 
 
 @pytest.mark.usefixtures("instance", "form")

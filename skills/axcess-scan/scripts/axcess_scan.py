@@ -592,6 +592,20 @@ def _utc_seconds(value: object) -> float | None:
         return None
 
 
+def _stored_kind(plan: dict) -> str:
+    """The kind Axcess shows for a scan of this plan: "login" or "public".
+
+    Mirrors: ``_mode`` in audit/web/scan_settings.py, which calls a scan
+    "login" only when it loads every page in the signed-in browser and
+    cannot be continued, and the sign-in scan's ``browser_only=not
+    body.static_only`` in audit/web/server.py. So a sign-in scan that loads
+    pages without running scripts (static_only) reads back as "public".
+    """
+    if plan.get("pathway") == "sign-in" and not plan["body"].get("static_only"):
+        return "login"
+    return "public"
+
+
 def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
     """The report that a start of this plan made when its answer was lost, or None.
 
@@ -602,11 +616,14 @@ def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
     (``_canonical_scan_seed`` in audit/web/server.py), so the address alone
     can miss the report.
 
-    A report is this plan's when it is a scan of the plan's kind (public, or
-    sign-in, which Axcess reads back as "login") with the plan's address and
-    settings. One that agrees on only one of the two, or whose settings Axcess
-    does not show, could be: then nothing is sent and the person decides, so
-    a retry never starts a second scan on a guess. None means
+    A report is this plan's when it is a scan of the kind Axcess shows for
+    this plan (``_stored_kind``) with the plan's address and settings. One
+    that agrees on only one of the two, or whose settings Axcess does not
+    show, could be: then nothing is sent and the person decides, so a retry
+    never starts a second scan on a guess. A sign-in scan that loads pages
+    without running scripts reads back as "public", so for one of those the
+    kind cannot tell it from a public scan, and its address and settings
+    decide. None means
     Axcess shows no report that could be this plan's. That does not show the
     plan never started: a request can arrive late and still begin a scan.
     """
@@ -620,7 +637,7 @@ def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
             status=status,
         )
     url = str(plan["body"].get("url") or plan["body"].get("seed_url") or "")
-    kind = "login" if plan.get("pathway") == "sign-in" else "public"
+    kind = _stored_kind(plan)
     addresses = {url}
     status, _, preview = env.call(port, "GET", "/api/scope-preview?" + urlencode({"url": url}))
     if status == 200 and isinstance(preview, dict) and preview.get("normalized_url"):
