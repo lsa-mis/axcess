@@ -753,6 +753,11 @@ def _fill_test_plan(
             f"After clicking {where.click_chain}\n{where.url}" if where.click_chain else where.url
         )
         _put_link(ws, f"B{row}", text, where.url)
+        # The template fixes every Test Plan row at one line (17.25 points),
+        # so a long page name or a click path was cut off. With no height
+        # set, the app sizes the row to its wrapped text, as Findings Issues
+        # rows already are. Empty rows keep the template's height.
+        ws.row_dimensions[row].height = None
 
 
 def _fill_info_links(wb: Workbook, links: dict[str, str]) -> int:
