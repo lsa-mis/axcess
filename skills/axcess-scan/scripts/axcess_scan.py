@@ -1240,6 +1240,28 @@ def cmd_stop(args: argparse.Namespace) -> int:
         raise env.Stop(env.EXIT_BAD_INPUT, "There is no report #%d in this Axcess." % args.report)
     if status != 200:
         raise env.Stop(env.EXIT_REFUSED, refusal_text(body), status=status)
+    # Axcess answers "ok" to a stop for any report, and changes only one that
+    # is still running (``api_cancel_scan`` in audit/web/server.py). A scan
+    # that ended by itself between the look above and the stop keeps its own
+    # end, so the report is read again: only "interrupted" means it stopped.
+    after = _scan(port, args.report)
+    if after.get("status") != "interrupted":
+        words = form_policy(instance["source"], "report", {"scan": after})
+        return env.emit(
+            {
+                "ok": True,
+                "report": args.report,
+                "stopped": False,
+                "status": words["status"],
+                "message": (
+                    "Axcess still shows report #%d as running after the stop. See how it ends "
+                    "with: watch --report %d" % (args.report, args.report)
+                    if after.get("status") == "running"
+                    else "Report #%d ended by itself before the stop reached it, so nothing "
+                    "was stopped. Its status is: %s." % (args.report, words["status"])
+                ),
+            }
+        )
     return env.emit(
         {
             "ok": True,

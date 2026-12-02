@@ -129,6 +129,8 @@ def api() -> Iterator[FakeApi]:
             status, body, headers = fake.routes.get(
                 (method, path), (404, {"detail": "Not Found"}, {})
             )
+            if callable(body):
+                body = body()  # an answer that depends on what was sent before
             text = isinstance(body, str)
             payload = body.encode() if text else json.dumps(body).encode()
             self.send_response(status)
@@ -1251,6 +1253,11 @@ def test_a_sign_in_start_refused_while_a_scan_runs_can_be_sent_once_it_ends(
 # --- progress and results ---------------------------------------------------
 
 
+def ended_after_a_stop(api: FakeApi, ended: str) -> str:
+    """A scan that runs until a stop is sent for it, then shows ``ended``."""
+    return ended if api.sent("POST", "/api/scans/7/cancel") else "running"
+
+
 def scan_detail(status: str) -> dict[str, Any]:
     return {
         "id": 7,
@@ -1304,13 +1311,32 @@ def test_watch_exits_3_while_a_scan_runs_and_0_when_it_has_ended(
 def test_stop_stops_a_running_scan(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
 ) -> None:
-    api.on("GET", "/api/scans/7", 200, scan_detail("running"))
+    # As Axcess does: a stop marks a running scan "interrupted".
+    api.on("GET", "/api/scans/7", 200, lambda: scan_detail(ended_after_a_stop(api, "interrupted")))
     api.on("POST", "/api/scans/7/cancel", 200, {"ok": True})
 
     code, stopped = run(capsys, tmp_path, "stop", "--report", "7")
 
     assert code == axcess_env.EXIT_DONE
     assert stopped["stopped"] is True
+    assert len(api.sent("POST", "/api/scans/7/cancel")) == 1
+
+
+@pytest.mark.usefixtures("instance", "form")
+@pytest.mark.parametrize("ended", ["completed", "failed"])
+def test_stop_never_calls_a_scan_that_ended_meanwhile_stopped(
+    ended: str, tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    # The scan ended by itself between the look and the stop. Axcess still
+    # answers "ok", and leaves the scan's own end in place.
+    api.on("GET", "/api/scans/7", 200, lambda: scan_detail(ended_after_a_stop(api, ended)))
+    api.on("POST", "/api/scans/7/cancel", 200, {"ok": True})
+
+    code, answer = run(capsys, tmp_path, "stop", "--report", "7")
+
+    assert code == axcess_env.EXIT_DONE
+    assert answer["stopped"] is False
+    assert "ended by itself before the stop reached it" in answer["message"]
     assert len(api.sent("POST", "/api/scans/7/cancel")) == 1
 
 
