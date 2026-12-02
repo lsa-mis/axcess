@@ -2503,6 +2503,7 @@ def test_the_evidence_folders_are_kept_to_their_owner(tmp_path: Path) -> None:
         (tmp_path / name).mkdir()
         os.chmod(tmp_path / name, 0o755)  # noqa: S103 - as an older install left it
     os.chmod(tmp_path, 0o755)  # noqa: S103 - a home folder others may read
+    axcess_env.write_json(tmp_path / "run" / "install.json", {"source": str(tmp_path / "app")})
 
     home = axcess_env.home_from(str(tmp_path))
 
@@ -2510,6 +2511,19 @@ def test_the_evidence_folders_are_kept_to_their_owner(tmp_path: Path) -> None:
     assert home.run.stat().st_mode & 0o777 == 0o700
     # The home folder itself is left alone: AXCESS_HOME may name a shared one.
     assert tmp_path.stat().st_mode & 0o777 == 0o755
+
+
+def test_folders_outside_a_skill_home_are_left_as_they_are(tmp_path: Path) -> None:
+    # A home this skill did not install, such as a checkout named with
+    # --home, may keep data that another Axcess or a service account reads.
+    for name in ("data", "run"):
+        (tmp_path / name).mkdir()
+        os.chmod(tmp_path / name, 0o755)  # noqa: S103 - another Axcess's folders
+
+    axcess_env.home_from(str(tmp_path))
+
+    assert (tmp_path / "data").stat().st_mode & 0o777 == 0o755
+    assert (tmp_path / "run").stat().st_mode & 0o777 == 0o755
 
 
 def test_install_makes_its_folders_for_their_owner_only(
