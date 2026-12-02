@@ -136,6 +136,12 @@ other Asana project on behalf of this repo.
 - `src/audit/exports/` renders snapshots for download only.
 - `tests/unit/`, `tests/integration/`, and `tests/ui/` respectively cover
   pure/domain behavior, crawl pipelines, and server/UI routes.
+- `skills/` holds agent skills that work a local Axcess from chat, and is
+  itself the installable plugin (`skills/.claude-plugin/plugin.json`).
+  `skills/axcess-scan/` starts scans. Its `scripts/form_policy.mjs` runs the
+  New scan form's own code, so a change to what `scanPolicy.ts`, `copy.ts`,
+  `userAgents.ts`, `lib/terms.ts`, `lib/labels.ts` or `lib/scanProgress.ts`
+  export can break it. See `skills/README.md` and "Agent skills" below.
 
 Existing product constraints are load-bearing:
 
@@ -243,6 +249,46 @@ The chat UI should announce streaming progress with a polite live region,
 preserve focus after sending, give errors a visible text alternative, and not
 rely on color alone for tool/evidence status. Add axe coverage for the new
 route and an end-to-end test for keyboard-only use.
+
+## Agent skills
+
+`skills/` holds skills that let a person's own chat-based coding agent work a
+local Axcess. They are a different surface from the per-report conversation
+above: the agent runs on the person's computer, at their request, and uses
+the app's existing routes. These rules hold for every skill.
+
+1. **A yes in chat starts a scan** (the developer's decision, 2026-12-01).
+   Rule 5 of the conversation design says a model may propose a scan but not
+   start one because it was asked. For skills, the person's confirmation is
+   their yes, in chat, to the exact settings shown ("What this scan will do").
+   The start commands take only the id of the plan that was shown, so a yes
+   cannot be reused for other settings. This is a rule the agent follows, not
+   a lock: the local API has no sign-in of its own.
+2. **A skill never takes a password or a code.** The person signs in in the
+   browser window Axcess opens. No skill asks for, accepts, repeats or types
+   a credential.
+3. **Authorization comes from the person.** A sign-in scan's authorization is
+   sent only after the person confirms the form's sentence in their own
+   message.
+4. **Evidence reaches chat only as the redacted fix brief.** Summaries hold
+   counts, issue type names and page addresses. For a report from a sign-in
+   scan, or one the skill did not start, the skill asks the person first, for
+   that report (the developer's decision, 2026-12-01). Chat goes to the AI
+   service that runs the agent, so this is the skills' form of "Context
+   construction and privacy" above.
+5. **This computer only.** A skill talks to 127.0.0.1 and starts Axcess
+   through `audit.desktop_server`, with its own data folder. It never exposes
+   a listener and never shares a data folder with another Axcess.
+6. **The scan skill sends what the form sends.** `form_policy.mjs` runs the
+   form's own code and mirrors a few component rules, each marked "Mirrors:".
+   When you change the New scan form, the sign-in card or the report summary,
+   update those mirrors and keep `tests/ui/test_skill_form_parity.py` true.
+   Do not give a skill its own defaults, limits or labels.
+7. **Skills use the interface's words** (`docs/plain-language.md`) and never
+   claim that a scan shows a site meets WCAG.
+
+`skills/README.md` lists the skills, the tests that guard them, and the
+pinned Axcess version an install downloads.
 
 ## Implementation rules
 
