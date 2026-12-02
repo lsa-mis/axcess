@@ -1657,6 +1657,58 @@ def test_start_refuses_while_a_settings_file_is_in_the_data_folder(
     assert started == []
 
 
+@pytest.mark.parametrize("port", ["0", "80", "65536", "70000", "-5"])
+def test_start_refuses_a_port_outside_1024_to_65535(
+    port: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[Any] = []
+    monkeypatch.setattr(
+        axcess_env.subprocess, "Popen", lambda *args, **kwargs: started.append(args)
+    )
+
+    code = axcess_env.main(["--home", str(tmp_path / "axcess"), "start", "--port", port])
+    refused = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_BAD_INPUT
+    assert "from 1024 to 65535" in refused["message"]
+    assert started == []
+    assert not (tmp_path / "axcess").exists()
+
+
+def test_the_ports_start_tries_end_at_65535(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Python refuses a port past 65535 with OverflowError, which is not an
+    # OSError, so trying one would end start with a traceback.
+    tried: list[int] = []
+
+    class TakenPort:
+        def __init__(self, *args: object) -> None:
+            pass
+
+        def __enter__(self) -> TakenPort:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def bind(self, address: tuple[str, int]) -> None:
+            tried.append(address[1])
+            if not 0 <= address[1] <= 65535:
+                raise OverflowError("bind(): port must be 0-65535.")
+            raise OSError("Address already in use")
+
+    monkeypatch.setattr(axcess_env.socket, "socket", TakenPort)
+
+    with pytest.raises(axcess_env.Stop) as stopped:
+        axcess_env._free_port(65530)
+
+    assert tried == list(range(65530, 65536))
+    assert stopped.value.code == axcess_env.EXIT_FAILED
+    assert stopped.value.payload["message"] == "No free port was found from 65530 to 65535."
+
+
 def test_stop_refuses_while_a_scan_runs(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

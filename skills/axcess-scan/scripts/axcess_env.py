@@ -49,6 +49,11 @@ PINNED_COMMIT = "5aef05ccd9cb75ed10c2f334d81d2ccde505c706"
 MIN_NODE = (22, 22)
 LOOPBACK = "127.0.0.1"
 DEFAULT_PORT = 8765
+# The ports start may use. Ports below 1024 belong to the system, and 65535
+# is the last: Python refuses any port past it with OverflowError, which is
+# not an OSError, so a port outside this range is never tried.
+LOWEST_PORT, HIGHEST_PORT = 1024, 65535
+PORTS_TRIED = 50
 SERVER_MODULE = "audit.desktop_server"
 # Axcess reads its settings from AUDIT_ variables, in any letter case, and
 # from a .env file in the folder it runs in (``audit/config.py``). Some send
@@ -923,14 +928,15 @@ def activity(port: int) -> dict:
 
 
 def _free_port(preferred: int) -> int:
-    for port in range(preferred, preferred + 50):
+    last = min(preferred + PORTS_TRIED - 1, HIGHEST_PORT)
+    for port in range(preferred, last + 1):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             try:
                 probe.bind((LOOPBACK, port))
             except OSError:
                 continue
             return port
-    raise Stop(EXIT_FAILED, "No free port was found from %d to %d." % (preferred, preferred + 49))
+    raise Stop(EXIT_FAILED, "No free port was found from %d to %d." % (preferred, last))
 
 
 def _server_environment(home: Home, source: Path) -> dict:
@@ -1289,6 +1295,12 @@ def _install(args: argparse.Namespace, hold) -> int:
 def cmd_start(args: argparse.Namespace) -> int:
     import fcntl
 
+    if args.port is not None and not LOWEST_PORT <= args.port <= HIGHEST_PORT:
+        raise Stop(
+            EXIT_BAD_INPUT,
+            "--port takes a port from %d to %d, such as %d. Nothing was started."
+            % (LOWEST_PORT, HIGHEST_PORT, DEFAULT_PORT),
+        )
     home = home_from(args.home)
     record = installed(home)
     if record is None:
@@ -1625,7 +1637,12 @@ def build_parser() -> argparse.ArgumentParser:
     install.set_defaults(run=cmd_install)
 
     start = commands.add_parser("start", help="Start Axcess on this computer only.")
-    start.add_argument("--port", type=int, help="First port to try (default: %d)." % DEFAULT_PORT)
+    start.add_argument(
+        "--port",
+        type=int,
+        help="First port to try, from %d to %d (default: %d)."
+        % (LOWEST_PORT, HIGHEST_PORT, DEFAULT_PORT),
+    )
     start.set_defaults(run=cmd_start)
 
     commands.add_parser("status", help="Say whether Axcess is installed and running.").set_defaults(
