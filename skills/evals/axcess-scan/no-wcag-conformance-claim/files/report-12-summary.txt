@@ -12,10 +12,14 @@ How this scan ran
 
 What was checked
   Opened in a browser: 5 pages rendered
+    Limit: Opening a page is not a pass.
   Rule check (axe), WCAG 2.1 Level AA: 5 pages checked
+    Limit: A page with nothing found can still fail WCAG.
   Keyboard check: 5 pages checked
+    Limit: It does not replace a full keyboard test by a person.
 Selected, but did not run
   Form error check: Selected, but no completed checked work recorded
+    Limit: It never presses sign-in, payment, search or delete forms, checks only the first step of a form, and a person confirms each result.
 Not selected for this scan: Rule check (Alfa), AI review
 
 Found: 2 issue types, in 9 occurrences

@@ -31,6 +31,7 @@ skill's own, 6 the person must do or agree to something.
 from __future__ import annotations
 
 import argparse
+import calendar
 import hashlib
 import json
 import math
@@ -83,6 +84,15 @@ ROW_FIELDS = (
     "page_count",
 )
 RAN = frozenset({"checked", "partial", "running", "waiting"})
+# Axcess stamps a report's start in UTC, to the second, after the start
+# request arrives. A report counts as made by a start whose answer was lost
+# when it started no more than this many seconds before that start was sent.
+START_SLACK_S = 2.0
+UNANSWERED = (
+    "This skill cannot tell whether the scan started. Run start again with the same plan "
+    "id: it first looks in Axcess for a report this plan made, and starts a scan only if "
+    "there is none."
+)
 STAGE_WORDS = {
     "starting": "Starting",
     "scanning": "Scanning pages",
@@ -443,6 +453,67 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return env.emit(payload)
 
 
+def _utc_seconds(value: object) -> float | None:
+    """An Axcess time stamp (UTC, to the second) as seconds since 1970, or None."""
+    text = str(value or "")[:19].replace(" ", "T")
+    try:
+        return float(calendar.timegm(time.strptime(text, "%Y-%m-%dT%H:%M:%S")))
+    except ValueError:
+        return None
+
+
+def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
+    """The report that a start of this plan made when its answer was lost, or None.
+
+    Axcess makes the report before it answers, so a start whose answer never
+    arrived may still have started a scan. That scan's report has the plan's
+    address and started after the plan was sent. None means Axcess has no
+    such report, so the plan never started. More than one, or no list from
+    Axcess, stops the command with nothing sent.
+    """
+    status, _, scans = env.call(port, "GET", "/api/scans")
+    if status != 200 or not isinstance(scans, list):
+        raise env.Stop(
+            env.EXIT_REFUSED,
+            "An earlier start of this plan got no answer, and Axcess did not list its "
+            "reports, so this skill cannot tell whether that start made one. Nothing was "
+            "sent. Run start again later.",
+            status=status,
+        )
+    url = str(plan["body"].get("url") or "")
+    addresses = {url}
+    status, _, preview = env.call(port, "GET", "/api/scope-preview?" + urlencode({"url": url}))
+    if status == 200 and isinstance(preview, dict) and preview.get("normalized_url"):
+        addresses.add(str(preview["normalized_url"]))
+    found = []
+    for row in scans:
+        if not isinstance(row, dict) or row.get("seed_url") not in addresses:
+            continue
+        started = _utc_seconds(row.get("started_at"))
+        if started is None or started < sent_at - START_SLACK_S:
+            continue
+        try:
+            found.append(int(row["id"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    if len(found) > 1:
+        raise env.Stop(
+            env.EXIT_NEEDS_PERSON,
+            "An earlier start of this plan got no answer, and more than one report of this "
+            "address has started since, so this skill cannot tell which one this plan made. "
+            "Nothing was sent. Look at the reports in Axcess with the person. To scan again, "
+            "run plan again.",
+            reports=found,
+        )
+    return found[0] if found else None
+
+
+def _forget_sending(home: env.Home, run: dict) -> None:
+    """Axcess refused the start, so it made no report: the plan may be sent again."""
+    run.pop("sent_at", None)
+    save_run(home, run)
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     home = env.home_from(args.home)
     instance = env.require_instance(home)
@@ -466,18 +537,73 @@ def cmd_start(args: argparse.Namespace) -> int:
             }
         )
 
-    status, _, body = env.call(port, "POST", plan["route"], plan["body"], timeout=60)
+    if run.get("sent_at") is not None:
+        # An earlier start of this plan got no answer. It may have started
+        # the scan, so look for its report before sending anything.
+        try:
+            sent_at = float(run["sent_at"])
+        except (TypeError, ValueError):
+            sent_at = 0.0
+        found = _earlier_start(port, plan, sent_at)
+        if found is not None:
+            run.pop("sent_at", None)
+            run.update(
+                {
+                    "pathway": "public",
+                    "report": found,
+                    "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    "found_after_lost_answer": True,
+                }
+            )
+            save_run(home, run)
+            stored = stored_settings_match(port, found, plan["body"])
+            return env.emit(
+                {
+                    "ok": True,
+                    "already_started": True,
+                    "report": found,
+                    "report_url": report_url(port, found),
+                    "settings_match": stored["match"],
+                    "settings_differences": stored["differences"],
+                    "message": "Axcess had started this plan's scan as report #%d, but its "
+                    "answer to the first start did not arrive. No second scan was started." % found,
+                }
+            )
+        # Axcess has no report from that start, so the plan never started.
+        run.pop("sent_at", None)
+
+    # Recorded before sending: if the answer is lost, the next start of this
+    # plan looks for the report instead of sending the plan again.
+    run.update({"pathway": "public", "sent_at": time.time()})
+    save_run(home, run)
+    try:
+        status, _, body = env.call(port, "POST", plan["route"], plan["body"], timeout=60)
+    except env.Stop as error:
+        raise env.Stop(error.code, "%s %s" % (error.payload.get("message"), UNANSWERED)) from error
     if status == 409 and isinstance(body, dict) and body.get("running_scan_id"):
+        _forget_sending(home, run)
         raise env.Stop(
             env.EXIT_REFUSED,
             "A scan is already running (report #%s). Axcess runs one scan at a time. "
             "Watch it, or stop it if the person asks." % body["running_scan_id"],
             running_report=body["running_scan_id"],
         )
-    if status != 201 or not isinstance(body, dict) or not body.get("scan_id"):
-        raise env.Stop(env.EXIT_REFUSED, refusal_text(body), status=status)
+    try:
+        report = int(body["scan_id"]) if status == 201 and isinstance(body, dict) else None
+    except (KeyError, TypeError, ValueError):
+        report = None
+    if report is None:
+        if 400 <= status < 500:
+            # Axcess checks a request before it makes a report, so it made none.
+            _forget_sending(home, run)
+            raise env.Stop(env.EXIT_REFUSED, refusal_text(body), status=status)
+        raise env.Stop(
+            env.EXIT_REFUSED,
+            "Axcess did not answer the start with a report number. " + UNANSWERED,
+            status=status,
+        )
 
-    report = int(body["scan_id"])
+    run.pop("sent_at", None)
     run.update(
         {"pathway": "public", "report": report, "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     )
@@ -801,18 +927,41 @@ def _count(number: int, one: str, many: str) -> str:
     return "%s %s" % (format(int(number), ","), one if int(number) == 1 else many)
 
 
+def _check_lines(items: list) -> list:
+    """Each check's result, and its limit under it, as the report's own table shows them.
+
+    Mirrors: MethodCoverageLedger.tsx, which shows each check's limit
+    (``caveat``) after the word "Limit". A result without its limit can
+    read as more than the check can tell.
+    """
+    lines = []
+    for item in items:
+        lines.append("  %s: %s" % (item["label"], item["result"]))
+        if item.get("limit"):
+            lines.append("    Limit: %s" % item["limit"])
+    return lines
+
+
+def _no_results(report: int, what: str, status: object) -> env.Stop:
+    return env.Stop(
+        env.EXIT_REFUSED,
+        "Axcess did not return the %s of report #%d, so no summary was made: one made "
+        "without them could say that nothing was found. Open the report in Axcess, or run "
+        "summary again." % (what, report),
+        status=status,
+    )
+
+
 def _results_text(
     report: int, website: str, words: dict, checks: dict, counts: dict, url: str, top: int
 ) -> str:
     lines = ["Report #%d for %s (%s)" % (report, website, words["status"]), "", "How this scan ran"]
     lines += ["  %s: %s" % (label, value) for label, value in words["how_it_ran"]]
     lines += ["", "What was checked"]
-    lines += ["  %s: %s" % (item["label"], item["result"]) for item in checks["ran"]] or [
-        "  Nothing yet"
-    ]
+    lines += _check_lines(checks["ran"]) or ["  Nothing yet"]
     if checks["did_not_run"]:
         lines.append("Selected, but did not run")
-        lines += ["  %s: %s" % (item["label"], item["result"]) for item in checks["did_not_run"]]
+        lines += _check_lines(checks["did_not_run"])
     if checks["not_selected"]:
         lines.append("Not selected for this scan: " + ", ".join(checks["not_selected"]))
     lines += [
@@ -863,26 +1012,31 @@ def cmd_summary(args: argparse.Namespace) -> int:
     top = max(1, min(int(args.top), 50))
     scan = _scan(port, args.report)
 
+    # Both answers must be whole. A failed one read as empty would tell the
+    # person that nothing was found.
     status, _, count_body = env.call(
         port, "GET", "/api/scans/%d/issue-counts" % args.report, timeout=120
     )
-    counts = {
-        "issue_types": int(count_body.get("issue_count", 0))
-        if status == 200 and isinstance(count_body, dict)
-        else 0,
-        "occurrences": int(count_body.get("occurrence_count", 0))
-        if status == 200 and isinstance(count_body, dict)
-        else 0,
-    }
+    try:
+        if status != 200 or not isinstance(count_body, dict):
+            raise ValueError(status)
+        counts = {
+            "issue_types": int(count_body["issue_count"]),
+            "occurrences": int(count_body["occurrence_count"]),
+        }
+    except (KeyError, TypeError, ValueError):
+        raise _no_results(args.report, "counts", status) from None
     status, _, issues = env.call(
         port, "GET", "/api/scans/%d/issues?sort=priority_desc" % args.report, timeout=180
     )
+    listed = issues.get("rows") if status == 200 and isinstance(issues, dict) else None
+    if not isinstance(listed, list) or not all(isinstance(raw, dict) for raw in listed):
+        raise _no_results(args.report, "issue types", status)
     rows = []
-    if status == 200 and isinstance(issues, dict):
-        for raw in issues.get("rows", []):
-            row = {field: raw.get(field) for field in ROW_FIELDS}
-            row["name"] = issue_name(row)
-            rows.append(row)
+    for raw in listed:
+        row = {field: raw.get(field) for field in ROW_FIELDS}
+        row["name"] = issue_name(row)
+        rows.append(row)
     # Counted by "How sure", the Issues table's own grouping. Every row has
     # one, so these lines add up to the totals. The form's code puts them in
     # the table's order and names them.

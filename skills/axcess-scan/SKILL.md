@@ -100,6 +100,7 @@ Public scan:
 
 1. After a yes, run `axcess_scan.py start --plan-id <id>`.
 2. Tell the person the report number and `report_url`. If `settings_match` is false, tell them which settings Axcess stored differently.
+3. If `start` says it cannot tell whether the scan started, run the same `start` again. It first looks in Axcess for a report this plan made, and starts a scan only if there is none.
 
 Sign-in scan:
 

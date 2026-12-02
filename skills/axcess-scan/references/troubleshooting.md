@@ -34,6 +34,8 @@ Three rules hold in every case:
 | The rule check tool "Alfa" or "Both" is not available, and the reason says to run `make alfa-install` | The second rule check tool (Siteimprove Alfa) is not installed. The reason is Axcess's own and names a developer command | Tell the person it is one more download. After a yes, run `axcess_env.py install --agree --with-alfa`, then `settings` again. If it is still not available, stop and start Axcess |
 | `start` exits 2, "does not match its id" | The saved plan was changed after the person saw it | Plan again and show the new summary |
 | `start` says `already_started` | That plan has already started a report. Each plan starts one scan | Give the person that report. To scan again, run `plan` again and ask the person again |
+| `start` says it "cannot tell whether the scan started" | The start request got no answer. Axcess may have made the report anyway | Run the same `start` again. It looks for the report this plan made, and sends the plan only if there is none |
+| `start` exits 6 with `reports` | A start got no answer, and more than one report of that address started since | Show the person those reports. Do not start again from that plan; plan again if they want another scan |
 | `start` exits 4, "A scan is already running" | Axcess runs one scan at a time | Say which report is running. Watch it, or stop it only if the person asks |
 | `start` exits 4 with another message | Axcess refused the request | Relay the message as it is |
 | `settings_match` is false | Axcess stored different settings from the plan | Tell the person each entry in `settings_differences`. The scan is running with what Axcess stored |
@@ -59,6 +61,7 @@ Three rules hold in every case:
 | The status is "Stopped" or "Not finished" | Someone stopped it, or Axcess closed while it ran | It is still a report. Say how many pages were visited. "Not finished" can be carried on from the report page in Axcess |
 | The report address does not open | Axcess is not running | Run `axcess_env.py start`, then open the address again. The port can change; use the new `report_url` from `summary` |
 | `summary` shows no issue types | Nothing was found by the checks that ran | Say which checks ran and which did not. Never say the site has no problems |
+| `summary` exits 4, "no summary was made" | Axcess did not return the report's results | Do not tell the person anything was or was not found. Open the report in Axcess, or run `summary` again later |
 | `evidence` exits 6 | The report needs the person's yes first | Ask, for this report, then pass `--agree` |
 | `evidence` exits 4, "did not mark this fix brief as redacted" | Axcess returned a brief without its redaction mark | Nothing was saved. Tell the person, and point them to the report in Axcess |
 

@@ -30,7 +30,8 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -448,6 +449,114 @@ def test_planning_the_same_settings_again_starts_a_new_scan(
     assert sent[0]["body"] == sent[1]["body"]
 
 
+def lose_the_answer_to_one_start(monkeypatch: pytest.MonkeyPatch, *, arrived: bool) -> None:
+    """The next start request gets no answer, as when a connection drops.
+
+    With ``arrived`` the stand-in API gets the request first, so Axcess has
+    made the report; without it, the request never reached Axcess.
+    """
+    real: Callable[..., tuple[Any, ...]] = axcess_env.call
+    lost: list[bool] = []
+
+    def call(
+        port: int, method: str, path: str, body: Any = None, timeout: float = 30.0
+    ) -> tuple[Any, ...]:
+        if method == "POST" and path == "/api/scans" and not lost:
+            lost.append(True)
+            if arrived:
+                real(port, method, path, body, timeout)
+            raise axcess_env.Stop(axcess_env.EXIT_UNREACHABLE, "Axcess did not answer: timed out")
+        return real(port, method, path, body, timeout)
+
+    monkeypatch.setattr(axcess_env, "call", call)
+
+
+def utc_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_start_whose_answer_was_lost_finds_its_report_and_sends_nothing(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api.on("POST", "/api/scans", 201, {"scan_id": 7})
+    plan_id = public_plan(capsys, tmp_path)
+    lose_the_answer_to_one_start(monkeypatch, arrived=True)
+
+    code, lost = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    # Axcess made report 7 before its answer was lost. Report 6, of the same
+    # address, is older than this plan's start.
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [
+            {"id": 7, "seed_url": "https://example.test/", "started_at": utc_now()},
+            {"id": 6, "seed_url": "https://example.test/", "started_at": "2026-01-05T10:00:00"},
+        ],
+    )
+    code_again, found = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_UNREACHABLE
+    assert "cannot tell whether the scan started" in lost["message"]
+    assert code_again == axcess_env.EXIT_DONE
+    assert found["already_started"] is True
+    assert found["report"] == 7
+    assert len(api.sent("POST", "/api/scans")) == 1
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_start_that_never_reached_axcess_is_sent_once_more(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api.on("POST", "/api/scans", 201, {"scan_id": 8})
+    api.on("GET", "/api/scans", 200, [])
+    plan_id = public_plan(capsys, tmp_path)
+    lose_the_answer_to_one_start(monkeypatch, arrived=False)
+
+    code, _ = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    code_again, started = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_UNREACHABLE
+    assert code_again == axcess_env.EXIT_DONE
+    assert started["report"] == 8
+    assert len(api.sent("POST", "/api/scans")) == 1
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_lost_start_with_two_possible_reports_asks_the_person(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api.on("POST", "/api/scans", 201, {"scan_id": 7})
+    plan_id = public_plan(capsys, tmp_path)
+    lose_the_answer_to_one_start(monkeypatch, arrived=True)
+    run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [
+            {"id": 8, "seed_url": "https://example.test/", "started_at": utc_now()},
+            {"id": 7, "seed_url": "https://example.test/", "started_at": utc_now()},
+        ],
+    )
+
+    code, asked = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert asked["reports"] == [8, 7]
+    assert len(api.sent("POST", "/api/scans")) == 1
+
+
 @pytest.mark.usefixtures("instance", "form")
 def test_a_running_scan_is_reported_in_the_interfaces_words(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
@@ -764,6 +873,9 @@ def test_summary_passes_on_no_element_code_and_no_text_a_page_wrote(
     assert ALFA_QUOTE not in everything
     assert "Name, Role, Value, a person must decide (Alfa sia-r12)" in summary["text"]
     assert summary["what_was_checked"]["not_selected"] == ["Rule check (Alfa)"]
+    # Each check's limit is under its result, as the report's own table
+    # shows it: the text is shown to the person as printed.
+    assert "  Rule check (axe): 5 pages checked\n    Limit: c\n" in summary["text"]
     # The groups under "Found" are the Issues table's "How sure" groups, and
     # they add up to the totals: every issue type is in exactly one.
     groups = summary["by_how_sure"]
@@ -784,6 +896,37 @@ def test_summary_passes_on_no_element_code_and_no_text_a_page_wrote(
     for row in report_call["rows"]:
         assert set(row) <= {*axcess_scan.ROW_FIELDS, "name"}
         assert row["title"] is None
+
+
+@pytest.mark.parametrize(
+    ("path", "status", "body"),
+    [
+        ("/api/scans/7/issue-counts", 500, {"detail": "Internal Server Error"}),
+        ("/api/scans/7/issue-counts", 200, {"issue_count": "many"}),
+        ("/api/scans/7/issues", 500, {"detail": "Internal Server Error"}),
+        ("/api/scans/7/issues", 200, {"rows": None}),
+    ],
+)
+@pytest.mark.usefixtures("instance", "form")
+def test_no_summary_is_made_when_axcess_does_not_return_the_results(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    path: str,
+    status: int,
+    body: Any,
+) -> None:
+    # A failed answer read as empty would tell the person nothing was found.
+    api.on("GET", "/api/scans/7", 200, scan_detail("completed"))
+    api.on("GET", "/api/scans/7/issue-counts", 200, {"issue_count": 1, "occurrence_count": 2})
+    api.on("GET", "/api/scans/7/issues", 200, {"rows": []})
+    api.on("GET", path, status, body)
+
+    code, refused = run(capsys, tmp_path, "summary", "--report", "7")
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert "no summary was made" in refused["message"]
+    assert "text" not in refused
 
 
 @pytest.mark.parametrize(
