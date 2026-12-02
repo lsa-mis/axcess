@@ -540,10 +540,11 @@ def test_test_plan_note_keeps_its_formatting_and_both_tutorial_links(
     runs = {p.text: p.font for p in note if isinstance(p, TextBlock)}
     assert runs["Sections testing:"].b and runs["Functions testing:"].b
     for phrase in (
-        "See tutorial on how to choose sections",
-        "See tutorial on how to choose functions",
+        "See tutorial above on how to choose sections",
+        "See tutorial above on how to choose functions",
     ):
-        # Still bold, no longer styled as a link: the links are in row 2.
+        # Still bold, no longer styled as a link: the links are in row 2,
+        # which the phrase now says.
         assert runs[phrase].b and not runs[phrase].u, phrase
     assert plan.row_dimensions[3].height == 150
     # Google Sheets gives the cell's font to text that sets none of its own.

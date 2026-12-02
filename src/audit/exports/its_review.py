@@ -692,7 +692,11 @@ def _fix_test_plan_note(ws: Worksheet) -> None:
     recognizable, https://www.w3.org/TR/coga-usable/). The developer chose
     this over matching the Google Sheet's look exactly (December 2026). The
     cell's own link (to the sections tutorial only) is removed, so clicking
-    the note opens nothing; the real links are directly above it.
+    the note opens nothing; the real links are directly above it, so each
+    phrase says so ("See tutorial above on how to choose sections"), at the
+    developer's request. The phrase still names its tutorial, which the
+    link above says in the same words, so it does not rely on position
+    alone (WCAG 2.2 SC 1.3.3 Sensory Characteristics, Level A).
     """
     note = ws["A3"]
     note.hyperlink = None
@@ -711,7 +715,8 @@ def _fix_test_plan_note(ws: Worksheet) -> None:
                 font = copy(part.font)
                 font.u = None
                 font.color = None
-                part = TextBlock(font, part.text)
+                text = part.text.replace("See tutorial on", "See tutorial above on")
+                part = TextBlock(font, text)
             parts.append(part)
         note.value = CellRichText(parts)
     ws.row_dimensions[3].height = _PLAN_NOTE_HEIGHT
