@@ -1366,7 +1366,6 @@ def test_summary_passes_on_no_element_code_and_no_text_a_page_wrote(
     form: list[tuple[str, dict[str, Any], str | None]],
 ) -> None:
     api.on("GET", "/api/scans/7", 200, scan_detail("completed"))
-    api.on("GET", "/api/scans/7/issue-counts", 200, {"issue_count": 3, "occurrence_count": 36})
     api.on(
         "GET",
         "/api/scans/7/issues",
@@ -1465,7 +1464,6 @@ def test_only_a_check_that_ran_counts_as_ran(
         {"label": "AI review", "state": "not_selected", "result": "Not selected"},
     ]
     api.on("GET", "/api/scans/7", 200, scan)
-    api.on("GET", "/api/scans/7/issue-counts", 200, {"issue_count": 0, "occurrence_count": 0})
     api.on("GET", "/api/scans/7/issues", 200, {"rows": []})
 
     code, summary = run(capsys, tmp_path, "summary", "--report", "7")
@@ -1479,13 +1477,61 @@ def test_only_a_check_that_ran_counts_as_ran(
     assert "Not selected for this scan: AI review" in summary["text"]
 
 
+@pytest.mark.usefixtures("instance", "form")
+def test_summary_totals_and_groups_come_from_one_answer(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    # A second request for the totals could see another list: a scan still
+    # running, or a person changing an occurrence's status in Axcess. Then
+    # the groups by "How sure" would not add up to the totals.
+    api.on("GET", "/api/scans/7", 200, scan_detail("running"))
+    api.on("GET", "/api/scans/7/issue-counts", 200, {"issue_count": 9, "occurrence_count": 99})
+    api.on(
+        "GET",
+        "/api/scans/7/issues",
+        200,
+        {
+            "rows": [
+                {
+                    "pipeline": "axe",
+                    "issue_key": "axe:image-alt",
+                    "title": "Images must have alternative text",
+                    "review_lane": "likely_barrier",
+                    "occurrence_count": 4,
+                    "page_count": 2,
+                },
+                {
+                    "pipeline": "axe",
+                    "issue_key": "axe:label",
+                    "title": "Form elements must have labels",
+                    "review_lane": "expert_review",
+                    "occurrence_count": 3,
+                    "page_count": 1,
+                },
+            ]
+        },
+    )
+
+    code, summary = run(capsys, tmp_path, "summary", "--report", "7")
+
+    assert code == axcess_env.EXIT_DONE, summary
+    assert (summary["issue_types"], summary["occurrences"]) == (2, 7)
+    groups = summary["by_how_sure"]
+    assert sum(group["issue_types"] for group in groups) == 2
+    assert sum(group["occurrences"] for group in groups) == 7
+    assert api.sent("GET", "/api/scans/7/issue-counts") == []
+
+
 @pytest.mark.parametrize(
     ("path", "status", "body"),
     [
-        ("/api/scans/7/issue-counts", 500, {"detail": "Internal Server Error"}),
-        ("/api/scans/7/issue-counts", 200, {"issue_count": "many"}),
         ("/api/scans/7/issues", 500, {"detail": "Internal Server Error"}),
         ("/api/scans/7/issues", 200, {"rows": None}),
+        (
+            "/api/scans/7/issues",
+            200,
+            {"rows": [{"issue_key": "axe:x", "occurrence_count": "many"}]},
+        ),
     ],
 )
 @pytest.mark.usefixtures("instance", "form")
@@ -1499,7 +1545,6 @@ def test_no_summary_is_made_when_axcess_does_not_return_the_results(
 ) -> None:
     # A failed answer read as empty would tell the person nothing was found.
     api.on("GET", "/api/scans/7", 200, scan_detail("completed"))
-    api.on("GET", "/api/scans/7/issue-counts", 200, {"issue_count": 1, "occurrence_count": 2})
     api.on("GET", "/api/scans/7/issues", 200, {"rows": []})
     api.on("GET", path, status, body)
 
@@ -3062,7 +3107,6 @@ def test_summary_and_evidence_never_pass_on_a_password_in_an_address(
     # A report started elsewhere, for example from the app, may carry one.
     with_userinfo = "https://someone:not-a-real-secret@example.test/"
     api.on("GET", "/api/scans/7", 200, dict(scan_detail("completed"), seed_url=with_userinfo))
-    api.on("GET", "/api/scans/7/issue-counts", 200, {"issue_count": 0, "occurrence_count": 0})
     api.on("GET", "/api/scans/7/issues", 200, {"rows": []})
     brief = (
         f"# Fix brief for {with_userinfo}\n"
@@ -3231,7 +3275,6 @@ def test_a_report_reaches_chat_without_the_values_in_its_addresses(
     reason = f'Page.goto: net::ERR_ABORTED at {address}\nCall log:\n  - navigating to "{address}"'
     failed = dict(scan_detail("failed"), seed_url=address, failure_reason=reason)
     api.on("GET", "/api/scans/7", 200, failed)
-    api.on("GET", "/api/scans/7/issue-counts", 200, {"issue_count": 0, "occurrence_count": 0})
     api.on("GET", "/api/scans/7/issues", 200, {"rows": []})
 
     code, summary = run(capsys, tmp_path, "summary", "--report", "7")

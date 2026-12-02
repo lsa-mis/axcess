@@ -1362,20 +1362,13 @@ def cmd_summary(args: argparse.Namespace) -> int:
     top = max(1, min(int(args.top), 50))
     scan = _scan(port, args.report)
 
-    # Both answers must be whole. A failed one read as empty would tell the
-    # person that nothing was found.
-    status, _, count_body = env.call(
-        port, "GET", "/api/scans/%d/issue-counts" % args.report, timeout=120
-    )
-    try:
-        if status != 200 or not isinstance(count_body, dict):
-            raise ValueError(status)
-        counts = {
-            "issue_types": int(count_body["issue_count"]),
-            "occurrences": int(count_body["occurrence_count"]),
-        }
-    except (KeyError, TypeError, ValueError):
-        raise _no_results(args.report, "counts", status) from None
+    # Every count comes from this one answer: the whole issue list, as the
+    # Issues page lists it (``list_issues`` in audit/web/issues.py, which
+    # Axcess's own totals count too). A second request for the totals could
+    # see another list, while a scan runs or a person changes an occurrence's
+    # status, and the groups below would not add up to them. The answer must
+    # be whole: a failed one read as empty would tell the person that nothing
+    # was found.
     status, _, issues = env.call(
         port, "GET", "/api/scans/%d/issues?sort=priority_desc" % args.report, timeout=180
     )
@@ -1383,10 +1376,18 @@ def cmd_summary(args: argparse.Namespace) -> int:
     if not isinstance(listed, list) or not all(isinstance(raw, dict) for raw in listed):
         raise _no_results(args.report, "issue types", status)
     rows = []
-    for raw in listed:
-        row = {field: raw.get(field) for field in ROW_FIELDS}
-        row["name"] = issue_name(row)
-        rows.append(row)
+    try:
+        for raw in listed:
+            row = {field: raw.get(field) for field in ROW_FIELDS}
+            row["occurrence_count"] = int(row.get("occurrence_count") or 0)
+            row["name"] = issue_name(row)
+            rows.append(row)
+    except (TypeError, ValueError):
+        raise _no_results(args.report, "issue types", status) from None
+    counts = {
+        "issue_types": len(rows),
+        "occurrences": sum(row["occurrence_count"] for row in rows),
+    }
     # Counted by "How sure", the Issues table's own grouping. Every row has
     # one, so these lines add up to the totals. The form's code puts them in
     # the table's order and names them.
@@ -1397,7 +1398,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
             {
                 "lane": lane,
                 "issue_types": len(matching),
-                "occurrences": sum(int(row.get("occurrence_count") or 0) for row in matching),
+                "occurrences": sum(row["occurrence_count"] for row in matching),
             }
         )
 
