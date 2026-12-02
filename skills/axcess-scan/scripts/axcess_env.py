@@ -1241,9 +1241,17 @@ def cmd_stop(args: argparse.Namespace) -> int:
                 port=instance["port"],
                 not_answering=True,
             )
-    else:
-        busy = activity(instance["port"])
-        if not args.force and not busy["activity_known"]:
+    elif not args.force:
+        # Only an ordinary stop asks what would be lost. With --force the
+        # person has agreed to end it whatever runs, and a server that answers
+        # /health but not these questions (a timeout, a dropped connection)
+        # could otherwise never be stopped. A question with no answer counts
+        # as not knowing.
+        try:
+            busy = activity(instance["port"])
+        except Stop:
+            busy = {"activity_known": False}
+        if not busy["activity_known"]:
             raise Stop(
                 EXIT_REFUSED,
                 "Axcess did not say clearly whether a scan is running or a sign-in is "
@@ -1251,9 +1259,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
                 "then run stop again with --force.",
                 **busy,
             )
-        if not args.force and (
-            busy["running_reports"] or busy["sign_in_waiting"] or busy["google_sign_in_waiting"]
-        ):
+        if busy["running_reports"] or busy["sign_in_waiting"] or busy["google_sign_in_waiting"]:
             raise Stop(
                 EXIT_REFUSED,
                 "A scan is running or a sign-in is waiting. Stopping Axcess now would end it. "

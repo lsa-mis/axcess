@@ -1755,6 +1755,44 @@ def test_stop_ends_the_server_when_axcess_says_nothing_would_be_lost(
     assert killed == [4242]
 
 
+def test_stop_force_never_waits_on_a_question_axcess_does_not_answer(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # /health answers, but the questions about scans and sign-ins time out.
+    # An ordinary stop refuses, since nobody can say what would be lost.
+    # --force does not ask, so it still stops the server.
+    asked: list[str] = []
+
+    def no_answer(_port: int, _method: str, path: str, *_args: Any, **_kwargs: Any) -> Any:
+        asked.append(path)
+        raise axcess_env.Stop(axcess_env.EXIT_UNREACHABLE, "Axcess did not answer: timed out")
+
+    monkeypatch.setattr(axcess_env, "call", no_answer)
+    monkeypatch.setattr(
+        axcess_env,
+        "load_instance",
+        lambda _home: {"pid": 4242, "port": 9, "process_started": "then"},
+    )
+    killed: list[int] = []
+    monkeypatch.setattr(axcess_env.os, "kill", lambda pid, _signal: killed.append(pid))
+    # The server has ended by the time stop looks again.
+    monkeypatch.setattr(axcess_env, "_is_our_server", lambda *_args: False)
+
+    code = axcess_env.main(["--home", str(tmp_path), "stop"])
+    refused = json.loads(capsys.readouterr().out)
+    asked_without_force = list(asked)
+    force_code = axcess_env.main(["--home", str(tmp_path), "stop", "--force"])
+    stopped = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert refused["activity_known"] is False
+    assert "--force" in refused["message"]
+    assert asked_without_force == ["/api/scans"]
+    assert force_code == axcess_env.EXIT_DONE, stopped
+    assert killed == [4242]
+    assert asked == asked_without_force
+
+
 def test_stop_waits_longer_than_axcess_may_take_to_shut_down() -> None:
     source = (REPO / "src" / "audit" / "desktop_server.py").read_text(encoding="utf-8")
     (deadline,) = [
