@@ -268,12 +268,26 @@ def write_json(path: Path, value: dict) -> None:
     os.replace(partial, path)
 
 
+# The most of a log that a failure report reads. The install and server logs
+# gain a part with every install and start and are never cut down, so a
+# report reads their end only, never the whole file.
+TAIL_BYTES = 32 * 1024
+
+
 def tail(path: Path, lines: int = 25) -> list[str]:
+    """The last ``lines`` lines of a log, read from its last TAIL_BYTES."""
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        with open(path, "rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            start = max(0, size - TAIL_BYTES)
+            handle.seek(start)
+            chunk = handle.read(size - start)
     except OSError:
         return []
-    return text.splitlines()[-lines:]
+    found = chunk.decode("utf-8", errors="replace").splitlines()
+    if start > 0 and len(found) > 1:
+        found = found[1:]  # the read began part-way through this line
+    return found[-lines:]
 
 
 # --- what this computer has -------------------------------------------------

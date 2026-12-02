@@ -1821,6 +1821,56 @@ def test_the_ports_start_tries_end_at_65535(monkeypatch: pytest.MonkeyPatch) -> 
     assert stopped.value.payload["message"] == "No free port was found from 65530 to 65535."
 
 
+def test_a_failure_report_reads_only_the_end_of_a_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The install and server logs gain a part with every install and start,
+    # so reading a whole log to report its last lines would grow with it.
+    log = tmp_path / "install.log"
+    log.write_text("".join(f"line {n}\n" for n in range(200_000)), encoding="utf-8")
+    sizes: list[int] = []
+
+    class CountedReads:
+        def __init__(self, handle: Any) -> None:
+            self.handle = handle
+
+        def __enter__(self) -> CountedReads:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            self.handle.close()
+
+        def seek(self, *args: int) -> int:
+            return int(self.handle.seek(*args))
+
+        def read(self, size: int = -1) -> bytes:
+            data = self.handle.read(size)
+            sizes.append(len(data))
+            return bytes(data)
+
+    monkeypatch.setattr(
+        axcess_env,
+        "open",
+        # CountedReads closes the file it wraps.
+        lambda *args, **kwargs: CountedReads(open(*args, **kwargs)),  # noqa: SIM115
+        raising=False,
+    )
+
+    found = axcess_env.tail(log)
+
+    assert found == [f"line {n}" for n in range(199_975, 200_000)]
+    assert sizes
+    assert sum(sizes) <= axcess_env.TAIL_BYTES
+
+
+def test_a_short_log_is_reported_from_its_first_line(tmp_path: Path) -> None:
+    log = tmp_path / "server.log"
+    log.write_text("first\nsecond\nthird\n", encoding="utf-8")
+
+    assert axcess_env.tail(log) == ["first", "second", "third"]
+    assert axcess_env.tail(tmp_path / "missing.log") == []
+
+
 def test_stop_refuses_while_a_scan_runs(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
