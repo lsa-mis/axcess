@@ -399,7 +399,12 @@ def test_a_plan_with_other_settings_cannot_take_over_the_waiting_sign_in(
     # No second sign-in browser, and the other plan has no sign-in to start:
     # the waiting one keeps the settings the person saw for it.
     assert len(fake_sign_in.instances) == 1
-    assert not skill.run_record(other_plan).exists()
+    # Every open is recorded before it is sent, so a lost answer can be found
+    # again. This one was answered with another plan's sign-in, so the record
+    # holds no sign-in and no open still waiting for an answer.
+    record = json.loads(skill.run_record(other_plan).read_text(encoding="utf-8"))
+    assert "sign_in_id" not in record
+    assert "open_sent_at" not in record
     code, _ = skill.run("sign-in", "start", "--plan-id", other_plan)
     assert code == BAD_INPUT
     assert not [path for _, path in skill.requests if path.endswith("/start")]
