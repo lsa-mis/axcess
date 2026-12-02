@@ -982,7 +982,7 @@ def test_a_lost_sign_in_open_never_takes_a_window_with_other_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     plan_id = sign_in_plan(capsys, tmp_path)
-    other = dict(plan_body(tmp_path, plan_id), url="https://example.test/", **differs)
+    other = {**plan_body(tmp_path, plan_id), "url": "https://example.test/", **differs}
     api.on("POST", "/api/local-login-scans", 201, waiting("lost123"))
     lose_the_answer_to_one_start(monkeypatch, arrived=False, route="/api/local-login-scans")
     run(capsys, tmp_path, "sign-in", "open", "--plan-id", plan_id)

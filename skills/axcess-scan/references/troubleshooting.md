@@ -41,7 +41,7 @@ Three rules hold in every case:
 | `stop` exits 1, "did not stop within 40 seconds" | Axcess did not finish shutting down | Ask the person, then run `stop --force`: it ends Axcess at once, with the browser and Alfa processes it started |
 | Exit 5, "no longer has ... in its form code" | This version of Axcess changed the form's code, and the skill has not caught up | Do not guess the settings. Tell the person the skill needs an update, and that the New scan form in Axcess still works |
 | `plan` exits 2 with `errors` | The form's own checks refused a setting | Each message says what to change. Fix it with the person and plan again |
-| The rule check tool "Alfa" or "Both" is not available, and the reason says to run `make alfa-install` | The second rule check tool (Siteimprove Alfa) is not installed. The reason is Axcess's own and names a developer command | Tell the person it is one more download. After a yes, run `axcess_env.py install --agree --with-alfa`, then `settings` again. If it is still not available, stop and start Axcess |
+| The rule check tool "Alfa" or "Both" is not available, and the reason says to run `make alfa-install` | The second rule check tool (Siteimprove Alfa) is not installed. The reason is Axcess's own and names a developer command | Tell the person it is one more download. After a yes, run `axcess_env.py stop`, then `install --agree --with-alfa`, then `start`, then `settings` again. An install refuses while Axcess runs, and `stop` refuses while a scan runs or a sign-in waits |
 | `install` says Alfa "was set up for another version, so it was removed" | A new Axcess version came in without `--with-alfa`. Alfa's packages from the old version would otherwise have run with it | Tell the person. If they want Alfa, after a yes run `axcess_env.py install --agree --with-alfa` |
 | `start` exits 2, "does not match its id" | The saved plan was changed after the person saw it | Plan again and show the new summary |
 | `start` says `already_started` | That plan has already started a report. Each plan starts one scan | Give the person that report. To scan again, run `plan` again and ask the person again |
@@ -59,7 +59,7 @@ Three rules hold in every case:
 | What you see | What it means | What to do |
 |---|---|---|
 | `sign-in open` exits 6 | This session is not on the computer Axcess runs on, or has no screen | A sign-in scan cannot run from here. Say so |
-| State `failed` | The window could not open | Check the website address. If Chromium is missing, run `axcess_env.py install --agree` again |
+| State `failed` | The window could not open | Check the website address. If Chromium is missing, run `axcess_env.py stop`, then `install --agree` (it puts Chromium back), then `start`, then `sign-in open` again. An install refuses while Axcess runs. The plan is still saved |
 | State `expired` or `gone` | The kept sign-in was forgotten, or Axcess was restarted | Run `sign-in open` again. The plan is still saved |
 | `sign-in open` exits 4 and names another sign-in | One sign-in waits at a time, and this one is not this plan's. After a lost answer, it does not show exactly this plan's address and settings | Ask whether to cancel the other one. Never start it from this plan |
 | `sign-in open` says it "cannot tell whether the sign-in window opened" | The open request got no answer. Axcess may have opened the window anyway | Run the same `sign-in open` again. Axcess never opens a second window, and this plan takes the waiting one only when Axcess shows it with exactly this plan's address and settings |
