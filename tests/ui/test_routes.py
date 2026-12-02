@@ -1644,6 +1644,10 @@ def test_export_its_route(client: TestClient, seeded_db: tuple[object, object, i
         "Findings Issues",
         "Reference",
         "Reference Impact",
+        # Added for the auto-fill and the Verified drop-down list.
+        "Info links",
+        "Criterion lists",
+        "Verified choices",
     ]
 
 

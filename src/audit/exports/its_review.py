@@ -6,18 +6,50 @@ byte-for-byte as the team supplied it). This module opens that template and
 fills it from one completed scan, so the team receives its own format rather
 than a second workbook to transcribe.
 
-The template stays exactly as the team supplied it: its formulas, dropdowns,
-named ranges, styles, example values and reference tables are not changed,
-even where they have known faults. Only data cells are written. This is the
-team's decision for now (October 2026). Two consequences follow, and the
-tests pin both:
+The template file is kept byte-for-byte, and the export keeps its formulas,
+dropdowns, named ranges, styles, example values and reference tables, even
+where they have known faults. This is the developer's requirement; the ITS
+team did not ask for it. The one exception is the auto-fill on Findings
+Issues (below), which the developer asked for. Two consequences follow, and
+the tests pin both:
 
 * The Summary formulas count rows 2-49 only, so they miss any row past the
   48th. Their ``DIVIDE()`` is a Google Sheets function, so Excel shows
   ``#NAME?`` for the percentages.
 * Rows past the template's own (Findings Issues row 49, Test Plan row 138)
-  are written as plain cells, with no dropdown or styling. Every reported
+  are written without the template's dropdowns or styling. Every reported
   element is still listed rather than dropped.
+
+Auto-fill on Findings Issues. In the team's Google Sheet an Apps Script
+fills in a row: choosing a Category narrows the Criterion dropdown to that
+category's criteria, and choosing a Criterion fills in Info, Impact and
+"Most affects". A script is stored with the Google file, not in an .xlsx,
+so the downloaded template lost it: its only Criterion dropdown is on row 2,
+frozen on the Text Alternatives list. The export puts the behaviour back
+with spreadsheet features that are part of the file, on every row from 2
+to the last one written:
+
+* Criterion: a dropdown on each row listing the criteria of the row's
+  Category. It reads a fixed range, that row of an added last sheet,
+  **Criterion lists**, whose formulas (``INDEX`` and ``MATCH``) copy the
+  Category's column from Reference (row 4 names the categories, the
+  criteria sit below). It replaces the frozen row-2 one. Typed values are
+  still accepted, as before, for criteria Reference does not list. A
+  dropdown whose list is itself a formula was tried first: Google Sheets
+  showed it empty, because a Sheets dropdown takes only a range.
+* Info: a link to W3C's Understanding page for the criterion, looked up by
+  its number in an added last sheet, **Info links** (one row per criterion
+  in the coverage matrix).
+* Impact and "Most affects": looked up from Reference Impact by the exact
+  Criterion text.
+
+Exported rows use the same formulas where the lookup gives the answer the
+export would write, so changing a row's Criterion updates the row. Where it
+cannot (a criterion Reference Impact does not list, or no criterion), the
+export writes its own text as plain values, as before. openpyxl cannot
+calculate, so formulas are saved without a result; Excel, LibreOffice and
+Google Sheets calculate them on opening, but a file preview may show those
+cells empty, as it already does for the Summary counts.
 
 Only what a person confirmed is listed. In the page inspector, the auditor
 reviews each flagged element and chooses "Checked: a problem to report",
@@ -53,11 +85,18 @@ What each sheet receives:
   wherever the criterion is listed there, so the team's dropdowns and
   Summary counts match.
 * **Reference**, **Reference Impact**: unchanged.
+* **Info links**: added after them, read by the Info column's formula.
+* **Criterion lists**: added after Info links, read by the Criterion dropdowns.
+* **Verified choices**: added last, the Verified by a11y team dropdown's
+  three choices. The template listed them inline, split at their commas.
 
-Severity is a first estimate. The template's scale judges access to core
-and secondary tasks, which a crawl cannot know, so the automated impact
-rating is mapped onto it conservatively and nothing is ever marked Blocker.
-The Summary narrative says so.
+Severity comes from the issue type, by the team's own definitions of
+Blocker, Critical and Major (some people cannot use it; some cannot tell
+what it is; people can, with difficulty), listed in
+``rules/its_severity.yaml``. A best-practice rule (no WCAG criterion) is
+Best practice. Any other issue type not listed there is left empty for a
+person to choose, rather than guessed from the automated impact rating.
+The Summary narrative asks a person to confirm each one.
 
 Every value written from the scan (page titles, URLs, element locators) is
 stored as text, never as a formula: a page titled ``=HYPERLINK(...)`` must
@@ -70,15 +109,23 @@ import io
 import json
 import re
 import sqlite3
+from copy import copy
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
 from importlib import resources
 from typing import Any
 from urllib.parse import urlsplit
 
+import yaml
 from openpyxl import load_workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.cell.rich_text import CellRichText, TextBlock
+from openpyxl.formatting.rule import CellIsRule
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from openpyxl.workbook.workbook import Workbook
+from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.worksheet import Worksheet
 
 from audit import coverage_matrix, evaluation
@@ -99,6 +146,20 @@ _SUMMARY = "Summary"
 _FINDINGS = "Findings Issues"
 _REFERENCE = "Reference"
 _IMPACT = "Reference Impact"
+# Added by the export, after the template's sheets: the Info column's links.
+_INFO_LINKS = "Info links"
+_FIRST_LINK_ROW = 4
+
+# Reference: row 4 names each category in B4:K4, and each category's
+# criteria sit below it, from row 5, with no gaps. Row 16 is the last row
+# they may use; the Severity table starts at row 18.
+_CATEGORY_ROW = 4
+_FIRST_CRITERION_ROW = 5
+_LAST_CRITERION_ROW = 16
+_CRITERIA_PER_CATEGORY = _LAST_CRITERION_ROW - _FIRST_CRITERION_ROW + 1
+# Added by the export, last: each Findings Issues row's Criterion choices.
+_CRITERION_LISTS = "Criterion lists"
+_VERIFIED_CHOICES = "Verified choices"
 
 # Findings Issues: the template ships 48 numbered blank rows (2-49), and its
 # Summary formulas and dropdowns cover only those. The export keeps at least
@@ -111,27 +172,63 @@ _TEMPLATE_LAST_ISSUE_ROW = 49
 _FIRST_PLAN_ROW = 5
 _TEMPLATE_LAST_PLAN_ROW = 138
 
+# Test Plan's note (A3) links two tutorials. In the team's Google Sheet each
+# "See tutorial" phrase is its own link, but an .xlsx cell holds one link,
+# so Google's download kept only the first, on the whole note. The export
+# gives each its own cell in the empty row above the note (the developer's
+# choice, December 2026), with the note's own words for them.
+_TUTORIALS = (
+    (
+        "A2",
+        "A2:B2",
+        "See tutorial on how to choose sections",
+        "https://www.mivideo.it.umich.edu/media/t/1_qy9qpl37?st=128&ed=251",
+    ),
+    (
+        "C2",
+        None,
+        "See tutorial on how to choose functions",
+        "https://www.mivideo.it.umich.edu/media/t/1_qy9qpl37?st=255&ed=311",
+    ),
+)
+# The template's link colour (its tutorial phrases, and Findings Issues F2).
+_LINK_COLOR = "FF1155CC"
+# Excel and LibreOffice do not size a merged cell's row to its text, so the
+# note (A3:C3) is given a height in points. Sized for Google Sheets, which the
+# team uses, with the template's font (Nunito): the note's text takes about
+# 133, so 150 leaves about one line below it. At 210 the developer found the
+# space under the note too big (December 2026). An app without Nunito uses a
+# wider font and may cut off the note's last lines: LibreOffice with a
+# fallback font needed about 200.
+_PLAN_NOTE_HEIGHT = 150.0
+# Text colour of the note once it is no longer a link: black, as in the
+# team's Google Sheet.
+_TEXT_COLOR = "FF000000"
+
 
 # The template's severity scale, exactly as Reference!A19:A23 spells it
 # (two spaces after the digit). The Summary counts match on this text.
+_SEV_BLOCKER = "5  Blocker"
 _SEV_CRITICAL = "4  Critical"
 _SEV_MAJOR = "3  Major"
-_SEV_MINOR = "2  Minor"
 _SEV_BEST_PRACTICE = "1  Best practice"
-# Automated impact -> the template's scale. Conservative on purpose: the
-# template's levels judge access to core and secondary tasks, which a scan
-# cannot know, so no impact maps to "5  Blocker" and a person raises it.
-_SEVERITY_FROM_IMPACT = {
-    "critical": _SEV_CRITICAL,
-    "serious": _SEV_MAJOR,
-    "major": _SEV_MAJOR,
-    "moderate": _SEV_MINOR,
-    "minor": _SEV_MINOR,
-    "info": _SEV_MINOR,
-}
 
 # The template's starting value for Verified by a11y team (column K).
 _NOT_TESTED_BY_TEAM = "Not tested by UM A11y team"
+_NOT_FIXED_BY_TEAM = "Not fixed, tested by UM A11y team"
+_FIXED_BY_TEAM = "Fixed, tested by UM A11y team"
+# Each Verified by a11y team choice's colours: (text, background). The
+# backgrounds are the chip colours in the team's Google Sheet (grey, light
+# red, light green). The red and green text is darker than Google's (B10202,
+# 11734B, which reach 5.2:1 and 4.7:1) so every choice reaches 7:1 (WCAG 2.2
+# SC 1.4.6 Contrast (Enhanced), Level AAA, which this repo meets): 8.7:1,
+# 7.2:1 and 7.3:1. The words name the status, so colour is never the only
+# sign of it (SC 1.4.1 Use of Color, Level A).
+_VERIFIED_COLORS = {
+    _NOT_TESTED_BY_TEAM: ("3C4043", "E8EAED"),
+    _NOT_FIXED_BY_TEAM: ("8A0101", "FFCFC9"),
+    _FIXED_BY_TEAM: ("0A5234", "D4EDBC"),
+}
 
 # Criteria the ITS Reference sheet does not list (it predates WCAG 2.2 and
 # covers A/AA only), placed in the category of the listed criterion they
@@ -301,10 +398,10 @@ def _read_reference(wb: Workbook) -> _Reference:
     ref = wb[_REFERENCE]
     # Row 4 names each category (B4:K4); the criteria sit below it.
     for col in range(2, 12):
-        name = ref.cell(row=4, column=col).value
+        name = ref.cell(row=_CATEGORY_ROW, column=col).value
         if not name:
             continue
-        for row in range(5, 17):
+        for row in range(_FIRST_CRITERION_ROW, _LAST_CRITERION_ROW + 1):
             text = ref.cell(row=row, column=col).value
             sc = _sc_of(text)
             if sc:
@@ -510,24 +607,61 @@ def _criterion_text(row: issues.IssueRow, ref: _Reference) -> str:
     return row.wcag_sc
 
 
-def _info_link(row: issues.IssueRow, criterion_names: dict[str, str]) -> tuple[str, str] | None:
-    """The template's Info column: W3C's page on the criterion, else the rule's page.
+def _understanding_links() -> dict[str, str]:
+    """SC number -> W3C's Understanding page for it, for every criterion in the matrix.
 
     W3C names each Understanding page after the criterion's official name, so
-    the link is built only from the coverage matrix's official names.
+    the link is built only from the coverage matrix's official names (the
+    template spells some differently: "Pre-recorded" for "Prerecorded").
     """
-    if row.wcag_sc and row.wcag_sc in criterion_names:
-        slug = re.sub(r"[^a-z0-9]+", "-", criterion_names[row.wcag_sc].lower()).strip("-")
-        return f"{row.wcag_sc} Info", _UNDERSTANDING_URL.format(slug=slug)
-    if row.help_url:
-        return "Rule info", row.help_url
-    return None
+    return {
+        c.sc: _UNDERSTANDING_URL.format(slug=re.sub(r"[^a-z0-9]+", "-", c.name.lower()).strip("-"))
+        for c in coverage_matrix.load_matrix()
+    }
 
 
-def _severity(row: issues.IssueRow) -> str:
+def _rule_link(row: issues.IssueRow) -> tuple[str, str] | None:
+    """The Info column for a row the Info links sheet cannot serve: the rule's page."""
+    return ("Rule info", row.help_url) if row.help_url else None
+
+
+_SEVERITY_FILE = ("rules", "its_severity.yaml")
+_SEVERITY_LEVELS = {"blocker": _SEV_BLOCKER, "critical": _SEV_CRITICAL, "major": _SEV_MAJOR}
+
+
+@cache
+def _severity_by_issue_type() -> dict[str, str]:
+    """``rules/its_severity.yaml``: issue key -> the template's severity text."""
+    source = resources.files("audit").joinpath(*_SEVERITY_FILE)
+    data = yaml.safe_load(source.read_text(encoding="utf-8"))
+    return {key: _SEVERITY_LEVELS[level] for level, keys in data.items() for key in keys}
+
+
+def _issue_type(issue_key: str) -> str:
+    """The issue key without its outcome: ``alfa:sia-r14:cant_tell`` -> ``alfa:sia-r14``.
+
+    A person confirmed every exported row, so a rule's "can't tell" result
+    gets the same severity as its failure.
+    """
+    if issue_key.startswith("alfa:"):
+        return ":".join(issue_key.split(":")[:2])
+    return issue_key.removesuffix(issues.AXE_CANT_TELL_SUFFIX)
+
+
+def _severity(row: issues.IssueRow) -> str | None:
+    """The row's level from rules/its_severity.yaml; empty when the list does not say.
+
+    A best-practice rule (no WCAG criterion) is "1  Best practice". Any
+    other issue type not on the list is left empty for a person to choose:
+    the developer asked that the export not guess (December 2026), so the
+    automated impact rating no longer stands in for a level.
+    """
+    listed = _severity_by_issue_type().get(_issue_type(row.issue_key))
+    if listed:
+        return listed
     if row.conformance == "BP" or not row.wcag_sc:
         return _SEV_BEST_PRACTICE
-    return _SEVERITY_FROM_IMPACT.get((row.impact or "").lower(), _SEV_MINOR)
+    return None
 
 
 def _fill_coversheet(
@@ -574,6 +708,57 @@ def _places(rows: list[_Row]) -> list[_Place]:
     return sorted(seen.values(), key=lambda where: (where.page_id, where.state_key or ""))
 
 
+def _fix_test_plan_note(ws: Worksheet) -> None:
+    """Give each tutorial its own link cell, and let the note show in full.
+
+    The note keeps its words and bold headings, as in the team's Google
+    Sheet. Its two "See tutorial" phrases stay bold but lose the link
+    styling (blue, underlined): they cannot be links here, and words styled
+    as links that do nothing when clicked would mislead (W3C COGA, "Making
+    Content Usable", objective 3, paraphrased: make controls clear and
+    recognizable, https://www.w3.org/TR/coga-usable/). The developer chose
+    this over matching the Google Sheet's look exactly (December 2026). The
+    cell's own link (to the sections tutorial only) is removed, so clicking
+    the note opens nothing; the real links are directly above it, so each
+    phrase says so ("See tutorial above on how to choose sections"), at the
+    developer's request. The phrase still names its tutorial, which the
+    link above says in the same words, so it does not rely on position
+    alone (WCAG 2.2 SC 1.3.3 Sensory Characteristics, Level A).
+    """
+    note = ws["A3"]
+    note.hyperlink = None
+    # The cell's own font is still the link's (blue, underlined). Google
+    # Sheets gives it to every part of the note that does not set its own
+    # colour and underline, so the whole note looked like a link; Excel and
+    # LibreOffice ignore it there.
+    cell_font = copy(note.font)
+    cell_font.u = None
+    cell_font.color = _TEXT_COLOR
+    note.font = cell_font
+    if isinstance(note.value, CellRichText):
+        parts: list[str | TextBlock] = []
+        for part in note.value:
+            if isinstance(part, TextBlock) and part.font.u:
+                font = copy(part.font)
+                font.u = None
+                font.color = None
+                text = part.text.replace("See tutorial on", "See tutorial above on")
+                part = TextBlock(font, text)
+            parts.append(part)
+        note.value = CellRichText(parts)
+    ws.row_dimensions[3].height = _PLAN_NOTE_HEIGHT
+
+    ws.row_dimensions[2].height = None
+    for coordinate, merged, text, url in _TUTORIALS:
+        if merged:
+            ws.merge_cells(merged)
+        cell = ws[coordinate]
+        cell.value = text
+        cell.hyperlink = url
+        cell.font = Font(name=cell.font.name, bold=True, underline="single", color=_LINK_COLOR)
+        cell.alignment = Alignment(wrap_text=True, vertical="top")
+
+
 def _fill_test_plan(
     ws: Worksheet,
     places: list[_Place],
@@ -595,6 +780,186 @@ def _fill_test_plan(
             f"After clicking {where.click_chain}\n{where.url}" if where.click_chain else where.url
         )
         _put_link(ws, f"B{row}", text, where.url)
+        # The template fixes every Test Plan row at one line (17.25 points),
+        # so a long page name or a click path was cut off. With no height
+        # set, the app sizes the row to its wrapped text, as Findings Issues
+        # rows already are. Empty rows keep the template's height.
+        ws.row_dimensions[row].height = None
+        # Two of the template's Test cells (A6 among them) are not set to wrap,
+        # unlike the rest of the column, so a long page name ran off the cell.
+        name_cell = ws[f"A{row}"]
+        alignment = copy(name_cell.alignment)
+        alignment.wrap_text = True
+        name_cell.alignment = alignment
+
+
+def _fill_info_links(wb: Workbook, links: dict[str, str]) -> int:
+    """Add the Info links sheet after the template's own; return its last row.
+
+    It is laid out like the template's Reference sheets (a title, a line
+    asking people not to edit it, a header row) and borrows their styles,
+    so it reads as one more reference table rather than something foreign.
+    """
+    ref = wb[_REFERENCE]
+    ws = wb.create_sheet(_INFO_LINKS)
+    ws["A1"].value = _INFO_LINKS
+    ws["A1"].font = copy(ref["A1"].font)
+    ws[
+        "A2"
+    ].value = "The Info column on Findings Issues gets its links from this list. Do not edit it."
+    for coordinate, text in (("A3", "Criterion number"), ("B3", "W3C page about it")):
+        ws[coordinate].value = text
+        ws[coordinate].font = copy(ref["A4"].font)
+        ws[coordinate].fill = copy(ref["A4"].fill)
+    row = _FIRST_LINK_ROW - 1
+    for row, (sc, url) in enumerate(links.items(), start=_FIRST_LINK_ROW):
+        ws[f"A{row}"].value = sc
+        ws[f"B{row}"].value = url
+    ws.column_dimensions["A"].width = 18
+    ws.column_dimensions["B"].width = 80
+    return row
+
+
+def _criterion_list_formula(r: int, k: int) -> str:
+    """The ``k``-th criterion under Findings Issues row ``r``'s Category, else "".
+
+    ``MATCH`` finds the Category's column in Reference row 4 and ``INDEX``
+    takes the ``k``-th cell below it. ``&""`` turns an empty cell into ""
+    (Excel would show 0), and ``IFERROR`` gives "" when the row has no
+    Category or one Reference does not name.
+    """
+    criteria = f"{_REFERENCE}!$B${_FIRST_CRITERION_ROW}:$K${_LAST_CRITERION_ROW}"
+    categories = f"{_REFERENCE}!$B${_CATEGORY_ROW}:$K${_CATEGORY_ROW}"
+    pick = f"MATCH('{_FINDINGS}'!$D{r},{categories},0)"
+    return f'=IFERROR(INDEX({criteria},{k},{pick})&"","")'
+
+
+def _fill_criterion_lists(wb: Workbook, last: int) -> None:
+    """Add the Criterion lists sheet: one row per Findings Issues row, same row number.
+
+    Each row holds the criteria of that row's Category, as formulas, and
+    the row's Criterion dropdown reads that fixed range. A dropdown whose
+    list is itself a formula (``OFFSET``) works in Excel but shows an empty
+    list in Google Sheets, which the team uses: Sheets only takes a range
+    as a dropdown's list. A range of formulas works in both.
+    """
+    ref = wb[_REFERENCE]
+    ws = wb.create_sheet(_CRITERION_LISTS)
+    for coordinate, text in (
+        ("A1", "Findings Issues row"),
+        (
+            "B1",
+            "Criteria in that row's Category. The Criterion drop-down list on "
+            "Findings Issues reads them from here. Do not edit.",
+        ),
+    ):
+        ws[coordinate].value = text
+        ws[coordinate].font = copy(ref["A4"].font)
+        ws[coordinate].fill = copy(ref["A4"].fill)
+    for r in range(_FIRST_ISSUE_ROW, last + 1):
+        ws[f"A{r}"].value = r
+        for k in range(1, _CRITERIA_PER_CATEGORY + 1):
+            ws.cell(row=r, column=1 + k).value = _criterion_list_formula(r, k)
+    ws.column_dimensions["A"].width = 18
+
+
+def _set_criterion_dropdowns(ws: Worksheet, last: int) -> None:
+    """Replace the template's frozen row-2 Criterion dropdown with one per row.
+
+    Each row's list is its own row of the Criterion lists sheet, a fixed
+    range, so each row needs its own dropdown. No error message, as in the
+    template: a criterion Reference does not list (a WCAG 2.2 one) can still
+    be typed.
+    """
+    ws.data_validations.dataValidation = [
+        v
+        for v in ws.data_validations.dataValidation
+        if not all(r.min_col == r.max_col == 5 for r in v.sqref.ranges)
+    ]
+    end = get_column_letter(1 + _CRITERIA_PER_CATEGORY)
+    for r in range(_FIRST_ISSUE_ROW, last + 1):
+        ws.add_data_validation(
+            DataValidation(
+                type="list",
+                formula1=f"'{_CRITERION_LISTS}'!$B${r}:${end}${r}",
+                allow_blank=True,
+                sqref=f"E{r}",
+            )
+        )
+
+
+def _color_verified_status(ws: Worksheet, last: int) -> None:
+    """Colour each Verified by a11y team cell by its choice, as the team's sheet does.
+
+    The Google Sheet shows these choices as coloured, rounded chips. An
+    .xlsx cannot hold chips or a dropdown choice's colour, so conditional
+    formatting colours the whole cell instead, which Excel, LibreOffice and
+    Google Sheets all show. In Google Sheets a person can still turn the
+    rounded chips on (the dropdown rule's Display style, "Chip").
+    """
+    for value, (text, background) in _VERIFIED_COLORS.items():
+        ws.conditional_formatting.add(
+            f"K{_FIRST_ISSUE_ROW}:K{last}",
+            CellIsRule(
+                operator="equal",
+                formula=[f'"{value}"'],
+                # "FF": opaque. openpyxl would write "00", which an app may
+                # read as transparent.
+                font=Font(color=f"FF{text}"),
+                fill=PatternFill(
+                    fill_type="solid", start_color=f"FF{background}", end_color=f"FF{background}"
+                ),
+            ),
+        )
+
+
+def _fill_verified_choices(wb: Workbook) -> None:
+    """Add the Verified choices sheet and point the Verified by a11y team dropdown at it.
+
+    The template's dropdown lists its choices inline, separated by commas:
+    ``"Not tested by UM A11y team,Not fixed, tested by UM A11y team,..."``.
+    Excel and Google Sheets split an inline list at every comma, so two of
+    the three choices broke in half: the list offered "Not fixed" and
+    "Fixed", which match no colour rule and are not the team's words. A
+    range keeps each choice whole. The dropdown keeps the template's cells
+    (K2:K49) and its other settings; only its list changes.
+    """
+    ref = wb[_REFERENCE]
+    ws = wb.create_sheet(_VERIFIED_CHOICES)
+    ws["A1"].value = (
+        "Choices for Verified by a11y team. That drop-down list on Findings Issues "
+        "reads them from here. Do not edit."
+    )
+    ws["A1"].font = copy(ref["A4"].font)
+    ws["A1"].fill = copy(ref["A4"].fill)
+    for r, value in enumerate(_VERIFIED_COLORS, start=2):
+        ws[f"A{r}"].value = value
+    ws.column_dimensions["A"].width = 40
+    last = 1 + len(_VERIFIED_COLORS)
+    for validation in wb[_FINDINGS].data_validations.dataValidation:
+        if all(r.min_col == r.max_col == 11 for r in validation.sqref.ranges):
+            validation.formula1 = f"'{_VERIFIED_CHOICES}'!$A$2:$A${last}"
+
+
+def _info_formula(r: int, last_link_row: int) -> str:
+    """Info: "<number> Info", linked to the criterion's page in Info links."""
+    number = f'LEFT($E{r},FIND(" ",$E{r}&" ")-1)'
+    table = f"'{_INFO_LINKS}'!$A${_FIRST_LINK_ROW}:$B${last_link_row}"
+    return f'=IFERROR(HYPERLINK(VLOOKUP({number},{table},2,FALSE),{number}&" Info"),"")'
+
+
+def _impact_formula(r: int, column: int, last_impact_row: int) -> str:
+    """Reference Impact's text for the row's Criterion: column 2 Most affects, 3 Impact.
+
+    ``&""`` keeps an empty reference cell from showing as 0 in Excel.
+    """
+    table = f"'{_IMPACT}'!$A$1:$C${last_impact_row}"
+    return f'=IF($E{r}="","",IFERROR(VLOOKUP($E{r},{table},{column},FALSE)&"",""))'
+
+
+def _last_issue_row(rows: list[_Row]) -> int:
+    """The last Findings Issues row: the template's own, or further for more rows."""
+    return max(_TEMPLATE_LAST_ISSUE_ROW, _FIRST_ISSUE_ROW + len(rows) - 1)
 
 
 def _fill_findings(
@@ -602,17 +967,37 @@ def _fill_findings(
     rows: list[_Row],
     ref: _Reference,
     names: dict[tuple[int, str | None], str],
+    *,
+    links: dict[str, str],
+    last_link_row: int,
+    impact_keys: set[str],
+    last_impact_row: int,
 ) -> None:
-    """Write one row per reported element, starting at row 2."""
-    last = max(_TEMPLATE_LAST_ISSUE_ROW, _FIRST_ISSUE_ROW + len(rows) - 1)
-    criterion_names = {c.sc: c.name for c in coverage_matrix.load_matrix()}
+    """Write one row per reported element, starting at row 2, with the auto-fill.
+
+    Every row gets the Info, Impact and "Most affects" formulas, so a row
+    fills in when a person picks its Criterion. A written row keeps them
+    wherever they give what the export would write, so changing its
+    Criterion updates it. Where they cannot (a criterion missing from Info
+    links or Reference Impact, or none), the export's own text is written.
+    """
+    last = _last_issue_row(rows)
+    # Info is a link on every row, so it looks like one on every row; the
+    # template styles only F2 as a link.
+    link_font = copy(ws[f"F{_FIRST_ISSUE_ROW}"].font)
     for row_number in range(_FIRST_ISSUE_ROW, last + 1):
         for col in "BCDEFGHI":
             ws[f"{col}{row_number}"].value = None
             ws[f"{col}{row_number}"].hyperlink = None
         ws[f"A{row_number}"].value = row_number - _FIRST_ISSUE_ROW + 1
+        ws[f"F{row_number}"].value = _info_formula(row_number, last_link_row)
+        ws[f"F{row_number}"].font = copy(link_font)
+        ws[f"H{row_number}"].value = _impact_formula(row_number, 3, last_impact_row)
+        ws[f"I{row_number}"].value = _impact_formula(row_number, 2, last_impact_row)
         ws[f"J{row_number}"].value = False
         ws[f"K{row_number}"].value = _NOT_TESTED_BY_TEAM
+    _set_criterion_dropdowns(ws, last)
+    _color_verified_status(ws, last)
 
     for r, item in enumerate(rows, start=_FIRST_ISSUE_ROW):
         row = item.issue
@@ -621,17 +1006,22 @@ def _fill_findings(
         # The auditor's own notes, as saved; with none, what the problem is.
         _put_text(ws, f"C{r}", item.notes.strip() or plain_text(row.title))
         _put_text(ws, f"D{r}", ref.category.get(sc) or _EXTRA_CATEGORY.get(sc))
-        _put_text(ws, f"E{r}", _criterion_text(row, ref))
-        info = _info_link(row, criterion_names)
-        if info:
-            _put_link(ws, f"F{r}", *info)
+        criterion = _criterion_text(row, ref)
+        _put_text(ws, f"E{r}", criterion)
+        if not (row.wcag_sc and row.wcag_sc in links):
+            rule = _rule_link(row)
+            if rule:
+                _put_link(ws, f"F{r}", *rule)
+            else:
+                _put_text(ws, f"F{r}", None)
         ws[f"G{r}"].value = _severity(row)
-        why = ref.impact.get(sc) or (plain_text(row.why_matters) if row.why_matters else None)
-        _put_text(ws, f"H{r}", why)
-        who = ref.affects.get(sc) or ", ".join(
-            _ABILITY_GROUPS[a] for a in row.abilities_affected if a in _ABILITY_GROUPS
-        )
-        _put_text(ws, f"I{r}", who or None)
+        if criterion not in impact_keys:
+            why = plain_text(row.why_matters) if row.why_matters else None
+            _put_text(ws, f"H{r}", why)
+            who = ", ".join(
+                _ABILITY_GROUPS[a] for a in row.abilities_affected if a in _ABILITY_GROUPS
+            )
+            _put_text(ws, f"I{r}", who or None)
 
 
 def _fill_summary(
@@ -675,9 +1065,11 @@ def _fill_summary(
         "each, with the person's issue notes. Results not checked yet, and repeats of a "
         "problem already reported, are left out. Automated checks find only some "
         "accessibility problems, so test by hand as well.\n"
-        "Severity is a first estimate from the automated impact rating. No issue is marked "
-        "Blocker, because that depends on which tasks are core to the site, which a person "
-        "must judge. Confirm each severity before you share this report." + counted,
+        "Severity comes from the kind of problem: Blocker when some people cannot use "
+        "something at all, Critical when some people cannot tell what it is or what it "
+        "means, Major when people can still use it, with difficulty. Where Axcess cannot "
+        "tell which, Severity is left empty for you to choose. Confirm each severity "
+        "before you share this report." + counted,
     )
 
 
@@ -689,7 +1081,9 @@ def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection) -> bytes:
     projection the app's Issues table shows.
     """
     source = resources.files(_TEMPLATE_PACKAGE).joinpath(*_TEMPLATE_PATH)
-    wb = load_workbook(io.BytesIO(source.read_bytes()))
+    # rich_text keeps the template's formatted words (the bold headings and
+    # tutorial links in Test Plan's notes); without it openpyxl saves them plain.
+    wb = load_workbook(io.BytesIO(source.read_bytes()), rich_text=True)
     ref = _read_reference(wb)
 
     scan_day = _scan_date(scan)
@@ -699,8 +1093,30 @@ def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection) -> bytes:
     names = _test_names(places)
 
     _fill_coversheet(wb[_COVER], scan, scan_day, evaluation.get_evaluation(conn, scan.id), rows)
+    _fix_test_plan_note(wb[_PLAN])
     _fill_test_plan(wb[_PLAN], places, names)
-    _fill_findings(wb[_FINDINGS], rows, ref, names)
+    links = _understanding_links()
+    last_link_row = _fill_info_links(wb, links)
+    impact = wb[_IMPACT]
+    # The criteria the Impact and "Most affects" formulas can fill: listed
+    # with both texts, spelled exactly as the Criterion cell will hold them.
+    impact_keys = {
+        str(text)
+        for text, who, why in impact.iter_rows(min_col=1, max_col=3, values_only=True)
+        if text and who and why
+    }
+    _fill_findings(
+        wb[_FINDINGS],
+        rows,
+        ref,
+        names,
+        links=links,
+        last_link_row=last_link_row,
+        impact_keys=impact_keys,
+        last_impact_row=impact.max_row,
+    )
+    _fill_criterion_lists(wb, _last_issue_row(rows))
+    _fill_verified_choices(wb)
     _fill_summary(wb[_SUMMARY], scan, rows, scan_date)
 
     buf = io.BytesIO()

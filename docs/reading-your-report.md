@@ -500,9 +500,10 @@ Instance.
 
 ### ITS technical review
 
-The ITS technical review is the ITS Accessibility Team's own form, kept
-exactly as the team wrote it: its sheets, formulas, lists, styles and
-reference tables are not changed. It lists only what a person reported: the
+The ITS technical review is the ITS Accessibility Team's own form. Its
+sheets, formulas, lists, styles and reference tables are kept as the team
+wrote them. The one change is that rows on Findings Issues fill themselves
+in (described below the table). It lists only what a person reported: the
 elements reviewed in the page inspector as **Checked: a problem to report**
 (see [Record your review of an element](#record-your-review-of-an-element)).
 Elements not checked yet, and repeats of a problem already reported, are left
@@ -511,25 +512,72 @@ out. Axcess fills in:
 | Sheet | What Axcess fills in |
 | --- | --- |
 | Coversheet | Scan date, site name and main web address, and the checks used. If an expert review records a purpose, it goes in Background. Tester(s), Login info and the other prompts are left for a person to answer. |
-| Test Plan | Each place a reported element is, one row each: a page, or a page state reached by clicking (such as "Home, after clicking “Menu”"). URL or location gives the clicks, then the web address. The Description column is left empty for you. These rows are the choices in the Test column. |
+| Test Plan | Each place a reported element is, one row each: a page, or a page state reached by clicking (such as "Home, after clicking “Menu”"). URL or location gives the clicks, then the web address. The Description column is left empty for you. These rows are the choices in the Test column. The links to the team's two tutorials (how to choose sections, how to choose functions) are in their own cells above the instructions, because an Excel cell can hold only one link. |
 | Summary | A short summary of the scan, in the Narrative Summary box. The form's own counts are left as they are. |
 | Findings Issues | One row for each reported element. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
 | Reference, Reference Impact | Nothing. They stay as the team wrote them. |
+| Info links | A sheet Axcess adds at the end: each WCAG criterion's number and its page on the W3C website. The Info column gets its links from here. |
+| Criterion lists | A sheet Axcess adds at the end: for each row of Findings Issues, the criteria in that row's Category. The Criterion drop-down list gets its choices from here. |
+| Verified choices | A sheet Axcess adds at the end: the three choices for Verified by a11y team. That drop-down list gets its choices from here. The team's form wrote them in one line separated by commas, which split "Not fixed, tested by UM A11y team" into two choices. |
 
 If nothing has been reported yet, Findings Issues is empty and the summary
 says how to report elements.
 
 The form has room for 48 rows. If more elements are reported, Axcess still
-lists them all, but the rows after row 49 have no drop-down lists or formatting, and the
-Summary counts leave them out. The summary text says when this happens.
+lists them all, but the rows after row 49 have none of the form's own drop-down lists or
+formatting, and the Summary counts leave them out. The summary text says when this happens.
+Those rows still fill themselves in.
 In Excel, the Summary's percentages show `#NAME?`, because the form uses a
 Google Sheets function (`DIVIDE`). They work in Google Sheets.
 
-Severity is a first estimate. Axcess turns each issue's automated impact into
-the form's scale: Critical becomes 4 Critical, Serious becomes 3 Major, and
-Moderate or Minor becomes 2 Minor. An issue with no WCAG criterion becomes
-1 Best practice. Nothing is marked 5 Blocker, because that depends on which
-tasks matter most on the site, and only a person can judge that. Check each
+**Rows that fill themselves in.** On Findings Issues, each row fills itself
+in, as in the team's Google Sheet:
+
+- Choose a Category, and the Criterion drop-down list shows only the
+  criteria in that category. For example, Navigation and Consistency shows
+  2.4.5, 2.4.6, 3.2.3 and 3.2.4.
+- Choose a Criterion, and Info, Impact and "Most affects people who
+  are/have" fill in. Info is a link to the criterion's page on the W3C
+  website.
+
+The team's Google Sheet does this with a script. An Excel file can't keep a
+script, so Axcess uses formulas and drop-down lists instead, which are saved
+in the file, of a kind both Excel and Google Sheets support. Rows Axcess wrote use them too, so if you change a row's
+Criterion, the row updates. Some limits:
+
+- A criterion that the Reference Impact sheet doesn't list, such as the
+  criteria new in WCAG 2.2, has no Impact or "Most affects" text to fill
+  in. On a row Axcess wrote, that text comes from Axcess instead, and
+  doesn't change if you change the Criterion. On a row you add, those
+  cells stay empty.
+- An issue with no WCAG criterion keeps its link to the rule's page in
+  Info.
+- In Excel, the Criterion list may end with a few empty lines. They are
+  the unused places in that row of Criterion lists.
+- If you type over a formula cell, that cell stops filling itself in.
+- Verified by a11y team is colored by its choice: gray for not tested,
+  red for not fixed, green for fixed. The whole cell is colored, not a
+  rounded label as in the team's Google Sheet, because an Excel file can't
+  store those labels. In Google Sheets you can turn them back on: Data,
+  then Data validation, open the rule, and set Display style to Chip.
+- A file preview, such as one in an email, may show these cells empty.
+  Open the file in a spreadsheet app to see them.
+
+Severity comes from the kind of problem, using the team's definitions:
+
+| Severity | What it means for people | Examples |
+| --- | --- | --- |
+| 5 Blocker | Some people cannot use it at all. | Keyboard focus gets stuck. A control the keyboard cannot reach. Sound that plays by itself and drowns out a screen reader. |
+| 4 Critical | Some people can reach it but cannot tell what it is or what it means. | A button with no name, so a screen reader says only "button". A button whose visible words are not in its name. Link text such as "Read more" that does not say where the link goes. An image whose words are missing from its alt text. A form error that is not described in words. A page with no main heading (h1), or no page title. A table cell with no header. A page with the wrong language setting. Links that stand out by color alone. |
+| 3 Major | People can still see it and use it, but with difficulty. | Text with low contrast. This is the only kind of problem marked Major. |
+
+The full list of problem types and their severity is in
+`src/audit/rules/its_severity.yaml`. A best-practice problem, one with no
+WCAG criterion, becomes 1 Best practice unless the list places it. Any
+other problem type not on the list is left empty, for you to choose:
+Axcess does not guess. Some are left empty on purpose, such as list
+structure, text spacing, small targets, moving content, and alt text that
+only partly matches. Check each
 issue and its severity before you share the form.
 
 Written report sections:

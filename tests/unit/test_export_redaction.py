@@ -8,6 +8,8 @@ import json
 
 import pytest
 from openpyxl import Workbook, load_workbook
+from openpyxl.cell.rich_text import CellRichText, TextBlock
+from openpyxl.cell.text import InlineFont
 
 from audit.exports.redaction import (
     REDACTED,
@@ -294,6 +296,32 @@ def test_the_its_technical_review_is_redacted_like_the_issue_workbook() -> None:
     result = load_workbook(io.BytesIO(redacted))
     assert result.sheetnames == ["REDACTION NOTICE", "Technical Review"]
     assert result["Technical Review"]["A2"].value == '<input value="[redacted]">'
+
+
+def test_formatted_text_keeps_its_formatting_and_is_still_redacted() -> None:
+    """Rich text (the ITS template's bold headings) stays formatted, each run redacted.
+
+    Loading without rich text would save it plain and, worse, a rich-text
+    cell is not a ``str``, so it would skip redaction.
+    """
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet["A1"] = CellRichText(
+        [TextBlock(InlineFont(b=True), "Contact:"), ' <input value="jane@example.com">']
+    )
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+
+    redacted = redact_export(buffer.getvalue(), export_format="its")
+
+    assert isinstance(redacted, bytes)
+    cell = load_workbook(io.BytesIO(redacted), rich_text=True).worksheets[1]["A1"].value
+    assert isinstance(cell, CellRichText)
+    (heading,) = [part for part in cell if isinstance(part, TextBlock)]
+    assert heading.text == "Contact:" and heading.font.b
+    assert "jane@example.com" not in str(cell)
+    assert "[redacted]" in str(cell)
 
 
 def test_an_unknown_format_is_refused_rather_than_served_unredacted() -> None:

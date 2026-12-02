@@ -60,6 +60,7 @@ from typing import Any
 from urllib.parse import unquote_plus
 
 from openpyxl import load_workbook
+from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from audit.protected.redaction import is_sensitive_key
@@ -756,7 +757,9 @@ def _redact_workbook(rendered: bytes, redactor: _Redactor) -> bytes:
     is the second line of defence.
     """
 
-    workbook = load_workbook(io.BytesIO(rendered))
+    # rich_text keeps formatted words (the ITS template's bold headings and
+    # links) formatted; each run of text is redacted on its own below.
+    workbook = load_workbook(io.BytesIO(rendered), rich_text=True)
     for sheet in workbook.worksheets:
         # openpyxl has no public API for removing a sheet's pictures.
         sheet._images = []
@@ -766,6 +769,15 @@ def _redact_workbook(rendered: bytes, redactor: _Redactor) -> bytes:
                     cell.value = redactor.field(cell.value)
                 elif isinstance(cell.value, str):
                     cell.value = _redact_formula(cell.value, redactor)
+                elif isinstance(cell.value, CellRichText):
+                    cell.value = CellRichText(
+                        [
+                            TextBlock(part.font, redactor.field(part.text))
+                            if isinstance(part, TextBlock)
+                            else redactor.field(str(part))
+                            for part in cell.value
+                        ]
+                    )
                 if cell.hyperlink is not None and cell.hyperlink.target:
                     cell.hyperlink.target = redact_url(cell.hyperlink.target)
     notice = workbook.create_sheet("REDACTION NOTICE", 0)
