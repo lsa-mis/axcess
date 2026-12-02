@@ -61,6 +61,9 @@ SETTINGS_FILE = ".env"
 # take up to SHUTDOWN_DEADLINE_S (25 seconds, ``audit/desktop_server.py``),
 # and stopping a running scan is part of it, so the wait is longer.
 STOP_WAIT_S = 40
+# How long the skill waits for Axcess to answer before it says the server is
+# not answering. A busy server can take a moment; it is still this skill's.
+HEALTH_WAIT_S = 5.0
 
 EXIT_DONE = 0
 EXIT_FAILED = 1
@@ -458,12 +461,13 @@ def _is_our_server(pid: int, port: int, started: object) -> bool:
     return _ps(pid, "lstart") == started
 
 
-def load_instance(home: Home) -> dict | None:
-    """The running Axcess this skill started from this home, or None.
+def _recorded_server(home: Home) -> dict | None:
+    """This home's record, while its process is still the server launched then.
 
     The record must be this home's (it names this home's data folder), and
-    its process must be the one launched then (``_is_our_server``). Only
-    then is the server used, or stopped.
+    its process must be the one launched then (``_is_our_server``). Whether
+    that server answers is a separate question (``load_instance``): a busy
+    server is still this skill's, so its record is kept.
     """
     record = read_json(home.instance_record)
     if not record:
@@ -476,7 +480,49 @@ def load_instance(home: Home) -> dict | None:
         return None
     if not _is_our_server(pid, port, record.get("process_started")):
         return None
-    answer = health(port)
+    return dict(record, pid=pid, port=port)
+
+
+def _not_answering(record: dict) -> Stop:
+    return Stop(
+        EXIT_UNREACHABLE,
+        "The Axcess this skill started is running (process %d) but did not answer within "
+        "%d seconds. It was left as it is. Wait a moment and try again."
+        % (record["pid"], HEALTH_WAIT_S),
+        pid=record["pid"],
+        port=record["port"],
+        not_answering=True,
+    )
+
+
+def _lock_held(home: Home) -> bool:
+    """True while a process holds this home's instance lock, as a running server does."""
+    import fcntl
+
+    try:
+        handle = open(home.lock, "rb")  # noqa: SIM115 - closed below
+    except OSError:
+        return False
+    with handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    return False
+
+
+def load_instance(home: Home) -> dict | None:
+    """The running Axcess this skill started from this home, when it answers, or None.
+
+    Only then is the server used. See ``_recorded_server`` for one that is
+    running but does not answer.
+    """
+    record = _recorded_server(home)
+    if record is None:
+        return None
+    pid, port = record["pid"], record["port"]
+    answer = health(port, timeout=HEALTH_WAIT_S)
     if answer is None:
         return None
     return {
@@ -493,6 +539,9 @@ def load_instance(home: Home) -> dict | None:
 def require_instance(home: Home) -> dict:
     instance = load_instance(home)
     if instance is None:
+        busy = _recorded_server(home)
+        if busy is not None:
+            raise _not_answering(busy)
         raise Stop(
             EXIT_UNREACHABLE,
             "Axcess is not running. Start it with: axcess_env.py start",
@@ -634,6 +683,16 @@ def _shared_data(home: Home, source: Path) -> str | None:
     return None
 
 
+def _refuse_while_running(home: Home) -> None:
+    """An install changes the code and packages a running server uses, so wait for a stop."""
+    if _lock_held(home):
+        raise Stop(
+            EXIT_REFUSED,
+            "Axcess is running from %s. Installing now would change what it runs while it "
+            "runs. Stop it first with: axcess_env.py stop. Then install again." % home.root,
+        )
+
+
 def _refuse_shared_data(home: Home, source: Path) -> None:
     reason = _shared_data(home, source)
     if reason:
@@ -713,6 +772,7 @@ def cmd_install(args: argparse.Namespace) -> int:
                 state=state,
             )
         _refuse_shared_data(home, source)
+        _refuse_while_running(home)
         if not args.agree:
             raise Stop(
                 EXIT_NEEDS_PERSON,
@@ -746,6 +806,7 @@ def cmd_install(args: argparse.Namespace) -> int:
             tools=[tool for tool in tools if tool["name"] in missing],
         )
     _refuse_shared_data(home, home.app)
+    _refuse_while_running(home)
     if not args.agree:
         raise Stop(
             EXIT_NEEDS_PERSON,
@@ -829,6 +890,9 @@ def cmd_start(args: argparse.Namespace) -> int:
     if running is not None:
         running.update({"ok": True, "reused": True})
         return emit(running)
+    busy = _recorded_server(home)
+    if busy is not None:
+        raise _not_answering(busy)
 
     source = Path(str(record["source"]))
     _refuse_shared_data(home, source)
@@ -961,6 +1025,18 @@ def cmd_status(args: argparse.Namespace) -> int:
     if instance is not None:
         payload.update(instance)
         payload.update(activity(instance["port"]))
+    else:
+        busy = _recorded_server(home)
+        if busy is not None:
+            payload.update(
+                {
+                    "not_answering": True,
+                    "pid": busy["pid"],
+                    "port": busy["port"],
+                    "message": "The Axcess this skill started is running but did not answer "
+                    "within %d seconds. Wait a moment and run status again." % HEALTH_WAIT_S,
+                }
+            )
     return emit(payload)
 
 
@@ -968,27 +1044,43 @@ def cmd_stop(args: argparse.Namespace) -> int:
     home = home_from(args.home)
     instance = load_instance(home)
     if instance is None:
-        with contextlib.suppress(OSError):
-            home.instance_record.unlink()
-        return emit({"ok": True, "running": False, "message": "Axcess was not running."})
-    busy = activity(instance["port"])
-    if not args.force and not busy["activity_known"]:
-        raise Stop(
-            EXIT_REFUSED,
-            "Axcess did not say clearly whether a scan is running or a sign-in is waiting, "
-            "so it was not stopped: stopping now could end one. Ask the person, then run stop "
-            "again with --force.",
-            **busy,
-        )
-    if not args.force and (
-        busy["running_reports"] or busy["sign_in_waiting"] or busy["google_sign_in_waiting"]
-    ):
-        raise Stop(
-            EXIT_REFUSED,
-            "A scan is running or a sign-in is waiting. Stopping Axcess now would end it. "
-            "Ask the person, then run stop again with --force.",
-            **busy,
-        )
+        instance = _recorded_server(home)
+        if instance is None:
+            with contextlib.suppress(OSError):
+                home.instance_record.unlink()
+            return emit({"ok": True, "running": False, "message": "Axcess was not running."})
+        # This skill's server, but it does not answer, so nobody can say what
+        # stopping it would end. Its record is kept either way.
+        if not args.force:
+            raise Stop(
+                EXIT_REFUSED,
+                "The Axcess this skill started is running but did not answer, so this skill "
+                "cannot tell whether a scan is running or a sign-in is waiting. It was not "
+                "stopped. Wait a moment and run status, or ask the person, then run stop "
+                "again with --force.",
+                pid=instance["pid"],
+                port=instance["port"],
+                not_answering=True,
+            )
+    else:
+        busy = activity(instance["port"])
+        if not args.force and not busy["activity_known"]:
+            raise Stop(
+                EXIT_REFUSED,
+                "Axcess did not say clearly whether a scan is running or a sign-in is "
+                "waiting, so it was not stopped: stopping now could end one. Ask the person, "
+                "then run stop again with --force.",
+                **busy,
+            )
+        if not args.force and (
+            busy["running_reports"] or busy["sign_in_waiting"] or busy["google_sign_in_waiting"]
+        ):
+            raise Stop(
+                EXIT_REFUSED,
+                "A scan is running or a sign-in is waiting. Stopping Axcess now would end it. "
+                "Ask the person, then run stop again with --force.",
+                **busy,
+            )
     pid, port, started = instance["pid"], instance["port"], instance.get("process_started")
     os.kill(pid, signal.SIGTERM)
     deadline = time.time() + STOP_WAIT_S

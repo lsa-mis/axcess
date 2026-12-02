@@ -885,10 +885,11 @@ def test_summary_passes_on_no_element_code_and_no_text_a_page_wrote(
     assert sum(group["occurrences"] for group in groups) == summary["occurrences"] == 36
     assert "  For information: 1 issue type, 1 occurrence" in summary["text"]
     # An impact is printed only where the interface has a name for it.
+    # The numbered rows only: the check lines above them use " | " too.
     lines = {
         line.split(". ", 1)[1].split(" | ")[0]: line
         for line in summary["text"].splitlines()
-        if " | " in line
+        if re.match(r"\s+\d+\. ", line)
     }
     assert "| Impact: Critical |" in lines["Images must have alternative text"]
     assert "Impact:" not in lines["Image with words has matching alt text"]
@@ -1397,6 +1398,72 @@ def test_only_the_process_launched_then_counts_as_this_skills_server(
     # The same program, given another port, is not the recorded server.
     assert axcess_env._is_our_server(pid, 8765, started) is False
     assert axcess_env._is_our_server(0, 9, started) is False
+
+
+def test_a_server_that_does_not_answer_keeps_its_record_and_runs_on(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    stand_in_server: subprocess.Popen[bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A busy server is still this skill's. Forgetting it would leave it
+    # running with nothing that can find it again.
+    monkeypatch.setattr(axcess_env, "health", lambda _port, timeout=2.0: None)
+    monkeypatch.setattr(axcess_env, "source_state", built_checkout)
+    home = axcess_env.home_from(str(tmp_path))
+    pid = stand_in_server.pid
+    axcess_env.write_json(home.install_record, {"source": str(tmp_path / "app")})
+    record = {
+        "pid": pid,
+        "port": 9,
+        "process_started": axcess_env._ps(pid, "lstart"),
+        "data": str(home.data),
+    }
+    axcess_env.write_json(home.instance_record, record)
+
+    status_code = axcess_env.main(["--home", str(tmp_path), "status"])
+    status = json.loads(capsys.readouterr().out)
+    stop_code = axcess_env.main(["--home", str(tmp_path), "stop"])
+    refused = json.loads(capsys.readouterr().out)
+    start_code = axcess_env.main(["--home", str(tmp_path), "start"])
+    busy = json.loads(capsys.readouterr().out)
+
+    assert status_code == axcess_env.EXIT_DONE
+    assert status["running"] is False
+    assert status["not_answering"] is True
+    assert stop_code == axcess_env.EXIT_REFUSED
+    assert refused["not_answering"] is True
+    assert start_code == axcess_env.EXIT_UNREACHABLE
+    assert busy["not_answering"] is True
+    assert home.instance_record.exists()
+    assert stand_in_server.poll() is None
+
+    # With the person's --force, stop ends it and forgets it.
+    forced_code = axcess_env.main(["--home", str(tmp_path), "stop", "--force"])
+    forced = json.loads(capsys.readouterr().out)
+
+    assert forced_code == axcess_env.EXIT_DONE, forced
+    assert stand_in_server.wait(timeout=10) is not None
+    assert not home.instance_record.exists()
+
+
+def test_install_refuses_while_axcess_runs_from_that_home(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+
+    monkeypatch.setattr(axcess_env, "find_tools", all_tools_found)
+    home = axcess_env.home_from(str(tmp_path / "axcess"))
+    home.run.mkdir(parents=True)
+    # A running server holds this lock for as long as it runs.
+    with open(home.lock, "a+b") as held:
+        fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        code = axcess_env.main(["--home", str(home.root), "install", "--agree"])
+    refused = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert "axcess_env.py stop" in refused["message"]
+    assert not home.app.exists()
 
 
 def test_a_record_from_another_home_is_never_used(
