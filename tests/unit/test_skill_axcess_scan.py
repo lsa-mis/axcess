@@ -29,6 +29,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -2537,3 +2538,96 @@ def test_install_makes_its_folders_for_their_owner_only(
     assert code == axcess_env.EXIT_DONE
     assert home.data.stat().st_mode & 0o777 == 0o700
     assert home.run.stat().st_mode & 0o777 == 0o700
+
+
+# --- an install that was stopped part-way ------------------------------------
+
+GIT = shutil.which("git")
+
+
+def _git_here(cwd: Path, *args: str) -> str:
+    """One of this test's own git commands, on a temporary repository."""
+    assert GIT is not None
+    done = subprocess.run(  # noqa: S603 - fixed commands on a temporary repository
+        [GIT, *args], cwd=cwd, capture_output=True, text=True, check=True
+    )
+    return done.stdout.strip()
+
+
+@pytest.fixture
+def local_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+    """A stand-in for Axcess's repository: two versions, fetched by commit id."""
+    if GIT is None:
+        pytest.skip("git is not installed")
+    work = tmp_path / "work"
+    work.mkdir()
+    _git_here(work, "init", "-q")
+    _git_here(work, "config", "user.email", "tests@example.test")
+    _git_here(work, "config", "user.name", "Tests")
+    (work / "a.txt").write_text("one\n")
+    _git_here(work, "add", ".")
+    _git_here(work, "commit", "-qm", "one")
+    first = _git_here(work, "rev-parse", "HEAD")
+    (work / "a.txt").write_text("two\n")
+    _git_here(work, "commit", "-qam", "two")
+    second = _git_here(work, "rev-parse", "HEAD")
+    bare = tmp_path / "origin.git"
+    _git_here(tmp_path, "clone", "-q", "--bare", str(work), str(bare))
+    _git_here(bare, "config", "uploadpack.allowAnySHA1InWant", "true")
+    monkeypatch.setattr(axcess_env, "REPO_URL", "file://" + str(bare))
+    monkeypatch.setattr(axcess_env, "say", lambda _text: None)
+    return first, second
+
+
+def test_an_install_stopped_after_making_its_folder_continues(
+    tmp_path: Path, local_origin: tuple[str, str]
+) -> None:
+    first, _second = local_origin
+    home = axcess_env.home_from(str(tmp_path / "axcess"))
+    home.app.mkdir(parents=True)
+    _git_here(home.app, "init", "-q")
+
+    # Without an unfinished install, it could be someone else's repository.
+    with pytest.raises(axcess_env.Stop):
+        axcess_env._fetch_code(home, first)
+    axcess_env._fetch_code(home, first, resuming=True)
+
+    assert _git_here(home.app, "rev-parse", "HEAD") == first
+
+
+def test_an_install_stopped_while_switching_versions_puts_the_files_back(
+    tmp_path: Path, local_origin: tuple[str, str]
+) -> None:
+    first, second = local_origin
+    home = axcess_env.home_from(str(tmp_path / "axcess"))
+    axcess_env._fetch_code(home, first)
+    (home.app / "a.txt").write_text("tw")  # half-written by the stopped switch
+
+    with pytest.raises(axcess_env.Stop) as refused:
+        axcess_env._fetch_code(home, second)
+    axcess_env._fetch_code(home, second, resuming=True)
+
+    # Without an unfinished install, the change could be someone's own work.
+    assert "changed by hand" in refused.value.payload["message"]
+    assert _git_here(home.app, "rev-parse", "HEAD") == second
+    assert (home.app / "a.txt").read_text() == "two\n"
+
+
+def test_a_stopped_installs_git_lock_is_cleared_once_it_is_old(
+    tmp_path: Path, local_origin: tuple[str, str]
+) -> None:
+    first, second = local_origin
+    home = axcess_env.home_from(str(tmp_path / "axcess"))
+    axcess_env._fetch_code(home, first)
+    lock = home.app / ".git" / "index.lock"
+    lock.write_text("")
+
+    # A young lock may belong to a git command still at work.
+    with pytest.raises(axcess_env.Stop) as waiting:
+        axcess_env._fetch_code(home, second, resuming=True)
+    old = time.time() - axcess_env.GIT_LOCK_STALE_S - 60
+    os.utime(lock, (old, old))
+    axcess_env._fetch_code(home, second, resuming=True)
+
+    assert "may still be working" in waiting.value.payload["message"]
+    assert _git_here(home.app, "rev-parse", "HEAD") == second

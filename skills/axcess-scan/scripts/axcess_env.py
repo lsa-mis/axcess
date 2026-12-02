@@ -393,8 +393,38 @@ def _step(home: Home, name: str, command: list[str], cwd: Path, env: dict | None
     return {"step": name, "seconds": round(time.time() - started, 1)}
 
 
-def _fetch_code(home: Home, commit: str) -> list[dict]:
-    """Put exactly ``commit`` in the app folder. One commit, not the history."""
+# A git lock file younger than this may belong to a git command still at
+# work, so a resumed install waits rather than remove it.
+GIT_LOCK_STALE_S = 120
+
+
+def _clear_stale_git_lock(app: Path) -> None:
+    """Remove the index lock a git command left when a stopped install ended it."""
+    lock = app / ".git" / "index.lock"
+    try:
+        age = time.time() - lock.stat().st_mtime
+    except OSError:
+        return
+    if age < GIT_LOCK_STALE_S:
+        raise Stop(
+            EXIT_REFUSED,
+            "A git command may still be working in %s. Wait two minutes, then run install "
+            "again." % app,
+        )
+    with contextlib.suppress(OSError):
+        lock.unlink()
+
+
+def _fetch_code(home: Home, commit: str, resuming: bool = False) -> list[dict]:
+    """Put exactly ``commit`` in the app folder. One commit, not the history.
+
+    ``resuming`` is True when the last install of this home did not finish.
+    The folder may then hold what that install left part-way: a repository
+    not yet linked to its source, a version switch with some files written,
+    or the lock file of a git command that was stopped. Those are put right
+    rather than taken for changes made by hand, so running install again
+    continues, as its messages say.
+    """
     app = home.app
     done: list[dict] = []
     if not (app / ".git").is_dir():
@@ -409,15 +439,24 @@ def _fetch_code(home: Home, commit: str) -> list[dict]:
             _step(home, "Name the source", ["git", "remote", "add", "origin", REPO_URL], app)
         )
     else:
-        if _git(app, "remote", "get-url", "origin") != REPO_URL:
+        remote = _git(app, "remote", "get-url", "origin")
+        if remote is None and resuming and _git(app, "rev-parse", "--verify", "HEAD") is None:
+            # Stopped after the folder was made, before its source was named.
+            done.append(
+                _step(home, "Name the source", ["git", "remote", "add", "origin", REPO_URL], app)
+            )
+        elif remote != REPO_URL:
             raise Stop(
                 EXIT_REFUSED, "%s is not a download of %s, so it was left alone." % (app, REPO_URL)
             )
-        if _git(app, "status", "--porcelain", "--untracked-files=no"):
+        if resuming:
+            _clear_stale_git_lock(app)
+        elif _git(app, "status", "--porcelain", "--untracked-files=no"):
             raise Stop(
                 EXIT_REFUSED, "The code in %s has been changed by hand, so it was left alone." % app
             )
-    if _git(app, "rev-parse", "HEAD") == commit:
+    half_written = resuming and bool(_git(app, "status", "--porcelain", "--untracked-files=no"))
+    if _git(app, "rev-parse", "HEAD") == commit and not half_written:
         return done
     if _git(app, "cat-file", "-e", commit + "^{commit}") is None:
         done.append(
@@ -428,14 +467,10 @@ def _fetch_code(home: Home, commit: str) -> list[dict]:
                 app,
             )
         )
-    done.append(
-        _step(
-            home,
-            "Switch to the pinned version",
-            ["git", "checkout", "--quiet", "--detach", commit],
-            app,
-        )
-    )
+    # After a stopped install, --force puts back the files it left half-written.
+    force = ["--force"] if resuming else []
+    checkout = ["git", "checkout", "--quiet", *force, "--detach", commit]
+    done.append(_step(home, "Switch to the pinned version", checkout, app))
     if _git(app, "rev-parse", "HEAD") != commit:
         raise Stop(EXIT_FAILED, "The downloaded code is not the pinned version %s." % commit)
     return done
@@ -1008,6 +1043,8 @@ def _install(args: argparse.Namespace, hold) -> int:
     frontend = app / FRONTEND
     env = _install_environment(app)
     previous = read_json(home.install_record) or {}
+    # The last install of this home stopped part-way: its download carries on.
+    resuming = previous.get("state") == "installing" and previous.get("own_download") is True
     # The version whose Alfa packages are in the app folder, if any.
     alfa_for = _alfa_for(previous)
     # Steps are skipped only for a finished install of this same version.
@@ -1029,7 +1066,7 @@ def _install(args: argparse.Namespace, hold) -> int:
         ),
     )
     try:
-        steps = _fetch_code(home, commit)
+        steps = _fetch_code(home, commit, resuming=resuming)
     except Stop as stop:
         if stop.code == EXIT_REFUSED:
             # Refused before any change, so the previous install stands as it was.

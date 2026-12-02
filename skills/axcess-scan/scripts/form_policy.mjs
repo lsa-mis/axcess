@@ -213,6 +213,8 @@ function catalog(form, policy, capabilities) {
       group: "coverage",
       label: copy.NUMBERS.max_pages.label,
       hint: copy.NUMBERS.max_pages.hint(caps.max_pages),
+      // The form shows this in place of the hint while "Scan every page it finds" is on.
+      all_pages_note: copy.ALL_PAGES.maxPagesOff,
       default: defaults.max_pages,
       min: form.policy.LIMIT_MIN,
       max: caps.max_pages,
@@ -240,7 +242,10 @@ function catalog(form, policy, capabilities) {
     toggle("whole_host", "coverage", login ? copy.SWITCHES.whole_host_login : copy.SWITCHES.whole_host),
     toggle("include_subdomain", "coverage", copy.SWITCHES.include_subdomain),
     toggle("ignore_robots", "coverage", copy.SWITCHES.ignore_robots),
-    toggle("skip_rendered_storage", "coverage", copy.SWITCHES.skip_rendered_storage),
+    toggle("skip_rendered_storage", "coverage", copy.SWITCHES.skip_rendered_storage, {
+      // Mirrors: CoverageGroup.tsx, the hint it shows during a fast scan, when the switch is off.
+      fast_scan_note: "A fast scan has no saved copies to keep.",
+    }),
     {
       key: "axe_level",
       kind: "choice",

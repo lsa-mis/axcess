@@ -380,3 +380,17 @@ def test_the_plan_card_names_alfas_memory_use_whenever_alfa_runs() -> None:
     assert note in alfa["summary"]["notes"]
     assert note in both["summary"]["notes"]
     assert note not in axe["summary"]["notes"]
+
+
+def test_the_coverage_notes_are_the_forms_own_words() -> None:
+    """Hints the form shows in place of another, passed on in the form's words."""
+    settings = {
+        setting["key"]: setting for setting in _form_policy("describe", "public")["settings"]
+    }
+    coverage = (_FRONTEND / "src" / "components" / "newScan" / "CoverageGroup.tsx").read_text(
+        encoding="utf-8"
+    )
+
+    assert settings["max_pages"]["all_pages_note"]
+    # Mirrored from CoverageGroup.tsx, so a change there must change the script too.
+    assert settings["skip_rendered_storage"]["fast_scan_note"] in coverage
