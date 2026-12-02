@@ -181,10 +181,11 @@ _HOST_END = re.compile(r"[/\\?#]")
 # An address inside other text, such as a fix brief or a message: a scheme
 # and slashes, one of the schemes above, or bare slashes ("//host" keeps the
 # page's scheme). Then the host part, up to the path, query or fragment, or
-# a character that ends an address in text (a space, a quote, a bracket).
+# a space, a double quote or an angle bracket. A password can hold "(", ")"
+# and "'" as they are, so those do not end it. Only what comes before the
+# last "@" is taken out, so a bracket after the host stays.
 _ADDRESS_IN_TEXT = re.compile(
-    r"(?i)((?:https?|wss?|ftp):[/\\]*|[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2,})"
-    r"([^\s/\\?#\"'<>(){}`]*)"
+    r"(?i)((?:https?|wss?|ftp):[/\\]*|[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2,})([^\s/\\?#\"<>]*)"
 )
 
 

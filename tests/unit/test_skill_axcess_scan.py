@@ -2793,6 +2793,8 @@ def test_summary_and_evidence_never_pass_on_a_password_in_an_address(
         ("https://someone:not-a-real-secret@example.test/", True, "https://example.test/"),
         ("someone:not-a-real-secret@example.test", True, "example.test"),
         ("https://someone@example.test/", True, "https://example.test/"),
+        # A password can hold "(", ")" and "'" as they are.
+        ("https://someone:it's(not-a-real-secret)@example.test/", True, "https://example.test/"),
         ("//someone:not-a-real-secret@example.test/", True, "//example.test/"),
         ("https:/someone:not-a-real-secret@example.test/", True, "https:/example.test/"),
         ("https:\\\\someone:not-a-real-secret@example.test\\", True, "https:\\\\example.test\\"),
@@ -2819,6 +2821,7 @@ def test_addresses_in_text_lose_their_user_name_and_password() -> None:
         "Page: [Home](https://someone:not-a-real-secret@example.test/a)\n"
         '<a href="//someone:not-a-real-secret@example.test/">Home</a> '
         "_https://someone:not@a-real-secret@example.test_ "
+        "(https://someone:it's(not-a-real-secret)@example.test) "
         "Write to someone@example.test."
     )
 
@@ -2826,6 +2829,7 @@ def test_addresses_in_text_lose_their_user_name_and_password() -> None:
         "Page: [Home](https://example.test/a)\n"
         '<a href="//example.test/">Home</a> '
         "_https://example.test_ "
+        "(https://example.test) "
         "Write to someone@example.test."
     )
 
@@ -2871,12 +2875,51 @@ def test_nothing_printed_repeats_a_password_in_an_address(
         ("https://example.test/?q=&page=", "https://example.test/?q=&page="),
         ("https://example.test/a/b.html", "https://example.test/a/b.html"),
         ("Why? Step #2 failed.", "Why? Step #2 failed."),
+        # A query or fragment can hold brackets and quotes as they are. Only
+        # the brackets and punctuation that close the sentence stay outside.
+        (
+            "https://example.test/#/account?session=(not-a-real-secret)",
+            "https://example.test/#[redacted]",
+        ),
+        (
+            "(see https://example.test/?a=(not-a-real-secret)).",
+            "(see https://example.test/?a=[redacted]).",
+        ),
+        (
+            "ConnectError('https://example.test/?sid=not-a-real-secret')",
+            "ConnectError('https://example.test/?sid=[redacted]')",
+        ),
+        (
+            "https://example.test/a(b)?token=not-a-real-secret",
+            "https://example.test/a(b)?token=[redacted]",
+        ),
     ],
 )
 def test_values_after_a_question_mark_or_hash_in_an_address_are_hidden(
     text: str, hidden: str
 ) -> None:
     assert axcess_scan.without_query_values(text) == hidden
+
+
+@pytest.mark.parametrize(
+    ("address", "hidden"),
+    [
+        (
+            "https://example.test/#/account?session=(not-a-real-secret)",
+            "https://example.test/#[redacted]",
+        ),
+        (
+            "https://example.test/a?token=it's (not-a-real-secret)&page=2#top",
+            "https://example.test/a?token=[redacted]&page=[redacted]#[redacted]",
+        ),
+        ("https://example.test/a/b.html", "https://example.test/a/b.html"),
+        ("", ""),
+    ],
+)
+def test_a_whole_address_hides_every_query_value_and_its_fragment(
+    address: str, hidden: str
+) -> None:
+    assert axcess_scan.address_without_query_values(address) == hidden
 
 
 @pytest.mark.usefixtures("instance")
@@ -2888,7 +2931,7 @@ def test_a_report_reaches_chat_without_the_values_in_its_addresses(
 ) -> None:
     # A summary is shown with no question first, so a sign-in token in a
     # page address must reach neither it nor the words built from it.
-    address = "https://example.test/start?token=not-a-real-secret#access_token=not-a-real-secret"
+    address = "https://example.test/start?token=not-a-real-secret#/account?s=(not-a-real-secret)"
     reason = f'Page.goto: net::ERR_ABORTED at {address}\nCall log:\n  - navigating to "{address}"'
     failed = dict(scan_detail("failed"), seed_url=address, failure_reason=reason)
     api.on("GET", "/api/scans/7", 200, failed)
