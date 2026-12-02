@@ -37,6 +37,7 @@ import functools
 import hashlib
 import json
 import math
+import os
 import re
 import secrets
 import shutil
@@ -1351,6 +1352,8 @@ def cmd_evidence(args: argparse.Namespace) -> int:
     saved = home.evidence / ("report-%d.fix-brief.md" % args.report)
     saved.parent.mkdir(parents=True, exist_ok=True)
     saved.write_text(body, encoding="utf-8")
+    # For its owner only: a sign-in scan's brief describes pages behind the sign-in.
+    os.chmod(saved, 0o600)
     return env.emit(
         {
             "ok": True,

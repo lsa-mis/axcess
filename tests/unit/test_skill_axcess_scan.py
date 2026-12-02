@@ -27,6 +27,7 @@ import ast
 import contextlib
 import http.client
 import json
+import os
 import re
 import signal
 import socket
@@ -1431,6 +1432,8 @@ def test_evidence_for_a_report_this_skill_did_not_start_needs_the_persons_yes(
     code, saved = run(capsys, tmp_path, "evidence", "--report", "7", "--agree")
     assert code == axcess_env.EXIT_DONE
     assert Path(saved["saved_to"]).read_text() == "# Fix brief\n"
+    # Only its owner can read it.
+    assert Path(saved["saved_to"]).stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.usefixtures("instance", "form")
@@ -2487,3 +2490,36 @@ def test_installing_the_same_version_again_keeps_its_alfa(
     assert record["alfa"] is True
     assert record["alfa_commit"] == "a" * 40
     assert "Download the second rule check tool" not in quiet_install
+
+
+# --- evidence stays with its owner -------------------------------------------
+
+
+def test_the_evidence_folders_are_kept_to_their_owner(tmp_path: Path) -> None:
+    # The database, screenshots and saved fix briefs can show pages from
+    # behind a sign-in. Other accounts on this computer must not read them,
+    # including in folders made before this was kept.
+    for name in ("data", "run"):
+        (tmp_path / name).mkdir()
+        os.chmod(tmp_path / name, 0o755)  # noqa: S103 - as an older install left it
+    os.chmod(tmp_path, 0o755)  # noqa: S103 - a home folder others may read
+
+    home = axcess_env.home_from(str(tmp_path))
+
+    assert home.data.stat().st_mode & 0o777 == 0o700
+    assert home.run.stat().st_mode & 0o777 == 0o700
+    # The home folder itself is left alone: AXCESS_HOME may name a shared one.
+    assert tmp_path.stat().st_mode & 0o777 == 0o755
+
+
+def test_install_makes_its_folders_for_their_owner_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], quiet_install: list[str]
+) -> None:
+    home = axcess_env.home_from(str(tmp_path / "axcess"))
+
+    code = axcess_env.main(["--home", str(home.root), "install", "--agree"])
+    capsys.readouterr()
+
+    assert code == axcess_env.EXIT_DONE
+    assert home.data.stat().st_mode & 0o777 == 0o700
+    assert home.run.stat().st_mode & 0o777 == 0o700

@@ -108,9 +108,40 @@ class Home:
         self.evidence = self.run / "evidence"
 
 
+# The folders that hold scan evidence: the database, screenshots and saved
+# page states in data, and saved fix briefs, plans and logs in run. Evidence
+# from a sign-in scan shows pages behind the sign-in, so only the owner of
+# these folders may open them.
+PRIVATE_MODE = 0o700
+
+
+def _private_dir(path: Path) -> None:
+    """Create ``path`` for its owner only, or make an existing one so."""
+    path.mkdir(parents=True, exist_ok=True, mode=PRIVATE_MODE)
+    with contextlib.suppress(OSError):
+        if path.stat().st_mode & 0o077:
+            os.chmod(path, PRIVATE_MODE)
+
+
+def _keep_private(home: Home) -> None:
+    """Keep this home's evidence folders to their owner, on every command.
+
+    Other accounts on this computer could otherwise read them, and folders
+    made before this was kept are fixed too. Only the skill's own data and
+    run folders change, never the home folder itself, which AXCESS_HOME
+    may point at a shared folder.
+    """
+    for folder in (home.data, home.run):
+        with contextlib.suppress(OSError):
+            if folder.is_dir() and folder.stat().st_mode & 0o077:
+                os.chmod(folder, PRIVATE_MODE)
+
+
 def home_from(value: str | None) -> Home:
     chosen = value or os.environ.get("AXCESS_HOME") or str(Path.home() / ".axcess")
-    return Home(Path(chosen).expanduser().resolve())
+    home = Home(Path(chosen).expanduser().resolve())
+    _keep_private(home)
+    return home
 
 
 def emit(payload: dict, code: int = EXIT_DONE) -> int:
@@ -312,7 +343,7 @@ def _git(app: Path, *args: str) -> str | None:
 def _step(home: Home, name: str, command: list[str], cwd: Path, env: dict | None = None) -> dict:
     say(name + "...")
     started = time.time()
-    home.run.mkdir(parents=True, exist_ok=True)
+    _private_dir(home.run)
     with open(home.install_log, "a", encoding="utf-8") as log:
         log.write("\n=== %s: %s (in %s) ===\n" % (name, " ".join(command), cwd))
         log.flush()
@@ -777,7 +808,7 @@ def _holding_the_lock(home: Home):
     """
     import fcntl
 
-    home.run.mkdir(parents=True, exist_ok=True)
+    _private_dir(home.run)
     with open(home.lock, "a+b") as handle:
         try:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -919,7 +950,7 @@ def _install(args: argparse.Namespace, hold) -> int:
                 ],
             )
         hold(home)
-        home.data.mkdir(parents=True, exist_ok=True)
+        _private_dir(home.data)
         write_json(
             home.install_record,
             {
@@ -952,7 +983,7 @@ def _install(args: argparse.Namespace, hold) -> int:
         )
 
     hold(home)
-    home.data.mkdir(parents=True, exist_ok=True)
+    _private_dir(home.data)
     app = home.app
     frontend = app / FRONTEND
     env = _install_environment(app)
@@ -1102,8 +1133,8 @@ def cmd_start(args: argparse.Namespace) -> int:
             "out of the folder, then start again." % settings_file,
             settings_file=str(settings_file),
         )
-    home.run.mkdir(parents=True, exist_ok=True)
-    home.data.mkdir(parents=True, exist_ok=True)
+    _private_dir(home.run)
+    _private_dir(home.data)
     # The server inherits this lock and holds it for as long as it runs, so
     # two starts can never put two servers on one data folder.
     lock = open(home.lock, "a+b")  # noqa: SIM115 - handed to the server process
