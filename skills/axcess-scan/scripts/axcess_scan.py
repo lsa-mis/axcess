@@ -143,6 +143,49 @@ def plain(text: object) -> str:
     return words
 
 
+# The marker Axcess's own downloads use when private details are removed.
+REDACTED = "[redacted]"
+# A web address in text, then its query and its fragment. Each ends at a
+# character that ends an address in text: a space, a quote or a bracket.
+_ADDRESS_QUERY = re.compile(
+    r"(?i)((?:[a-z][a-z0-9+.-]*:)?//[^\s?#\"'<>(){}`]*)"
+    r"(\?[^\s#\"'<>(){}`]*)?(#[^\s\"'<>(){}`]*)?"
+)
+
+
+def _hidden_value(part: str) -> str:
+    name, equals, value = part.partition("=")
+    if not equals:
+        return REDACTED if name else ""
+    return name + equals + (REDACTED if value else "")
+
+
+def without_query_values(text: object) -> str:
+    """``text`` with the values in its web addresses' queries and fragments hidden.
+
+    A page address can carry a sign-in token or a session in its query
+    (``?token=``) or fragment (``#access_token=``). The names stay, so the
+    address is still recognizable: ``?page=[redacted]``.
+    """
+
+    def hide(found: re.Match) -> str:
+        address, query, fragment = found.group(1), found.group(2) or "", found.group(3) or ""
+        # A full stop or comma after the address belongs to the sentence.
+        last = fragment or query
+        kept = last.rstrip(".,;:!")
+        if fragment:
+            fragment = kept
+        else:
+            query = kept
+        if len(query) > 1:
+            query = "?" + "&".join(_hidden_value(part) for part in query[1:].split("&"))
+        if len(fragment) > 1:
+            fragment = "#" + REDACTED
+        return address + query + fragment + last[len(kept) :]
+
+    return _ADDRESS_QUERY.sub(hide, str(text or ""))
+
+
 def refusal_text(body: object) -> str:
     if isinstance(body, dict):
         detail = body.get("error") or body.get("detail")
@@ -1059,6 +1102,13 @@ def _scan(port: int, report: int) -> dict:
         raise env.Stop(env.EXIT_BAD_INPUT, "There is no report #%d in this Axcess." % report)
     if status != 200 or not isinstance(scan, dict):
         raise env.Stop(env.EXIT_REFUSED, refusal_text(scan), status=status)
+    # A report reaches chat from here (watch, stop, summary), with no
+    # question first. Its address, and Axcess's words that can quote a page
+    # address (why the scan failed, its note), keep no user name, password
+    # or query values.
+    for field in ("seed_url", "failure_reason", "scan_note"):
+        if isinstance(scan.get(field), str):
+            scan[field] = without_query_values(env.without_credentials(scan[field]))
     return scan
 
 
@@ -1104,7 +1154,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
         if status == 200 and isinstance(state, dict):
             payload["sign_in_scan_state"] = state.get("status")
             if state.get("error"):
-                payload["sign_in_scan_error"] = plain(state["error"])
+                payload["sign_in_scan_error"] = without_query_values(plain(state["error"]))
     if running:
         payload["message"] = (
             "Still scanning. The scan carries on by itself; run watch again later, or open "
@@ -1312,7 +1362,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
     payload = {
         "ok": True,
         "report": args.report,
-        "website": env.without_credentials(scan.get("seed_url")) or None,
+        "website": scan.get("seed_url") or None,
         "status": words["status"],
         "running": scan.get("status") == "running",
         "how_it_ran": words["how_it_ran"],
@@ -1325,7 +1375,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
         "issues_url": url + "/issues",
         "text": _results_text(
             args.report,
-            env.without_credentials(scan.get("seed_url")),
+            scan.get("seed_url"),
             words,
             checks,
             counts,

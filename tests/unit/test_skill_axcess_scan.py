@@ -2846,3 +2846,64 @@ def test_nothing_printed_repeats_a_password_in_an_address(
     assert "not-a-real-secret" not in printed.out + printed.err
     assert json.loads(printed.out)["message"] == "Could not open https://example.test/."
     assert "https://example.test/" in printed.err
+
+
+@pytest.mark.parametrize(
+    ("text", "hidden"),
+    [
+        (
+            "https://example.test/a?token=not-a-real-secret&page=2",
+            "https://example.test/a?token=[redacted]&page=[redacted]",
+        ),
+        (
+            "https://example.test/#access_token=not-a-real-secret",
+            "https://example.test/#[redacted]",
+        ),
+        (
+            "Could not open https://example.test/?sid=not-a-real-secret.",
+            "Could not open https://example.test/?sid=[redacted].",
+        ),
+        (
+            'navigating to "//example.test/?code=not-a-real-secret", waiting',
+            'navigating to "//example.test/?code=[redacted]", waiting',
+        ),
+        ("https://example.test/?not-a-real-secret", "https://example.test/?[redacted]"),
+        ("https://example.test/?q=&page=", "https://example.test/?q=&page="),
+        ("https://example.test/a/b.html", "https://example.test/a/b.html"),
+        ("Why? Step #2 failed.", "Why? Step #2 failed."),
+    ],
+)
+def test_values_after_a_question_mark_or_hash_in_an_address_are_hidden(
+    text: str, hidden: str
+) -> None:
+    assert axcess_scan.without_query_values(text) == hidden
+
+
+@pytest.mark.usefixtures("instance")
+def test_a_report_reaches_chat_without_the_values_in_its_addresses(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    form: list[tuple[str, dict[str, Any], str | None]],
+) -> None:
+    # A summary is shown with no question first, so a sign-in token in a
+    # page address must reach neither it nor the words built from it.
+    address = "https://example.test/start?token=not-a-real-secret#access_token=not-a-real-secret"
+    reason = f'Page.goto: net::ERR_ABORTED at {address}\nCall log:\n  - navigating to "{address}"'
+    failed = dict(scan_detail("failed"), seed_url=address, failure_reason=reason)
+    api.on("GET", "/api/scans/7", 200, failed)
+    api.on("GET", "/api/scans/7/issue-counts", 200, {"issue_count": 0, "occurrence_count": 0})
+    api.on("GET", "/api/scans/7/issues", 200, {"rows": []})
+
+    code, summary = run(capsys, tmp_path, "summary", "--report", "7")
+    watch_code, watched = run(capsys, tmp_path, "watch", "--report", "7", "--for", "0")
+
+    assert code == axcess_env.EXIT_DONE, summary
+    assert watch_code == axcess_env.EXIT_DONE, watched
+    hidden = "https://example.test/start?token=[redacted]#[redacted]"
+    assert summary["website"] == hidden
+    assert summary["text"].startswith("Report #7 for " + hidden)
+    told = [request["scan"] for command, request, _ in form if command == "report"]
+    assert len(told) == 2
+    assert all(scan["failure_reason"].count(hidden) == 2 for scan in told)
+    assert "not-a-real-secret" not in json.dumps([summary, watched, told])

@@ -8,7 +8,7 @@ One skill is built: `axcess-scan`. The rest are planned and listed below.
 
 Read these four facts first. They do not change from skill to skill.
 
-- **Chat is not local.** Axcess's own AI runs on your computer and uploads nothing. An agent's AI does not: whatever a skill shows in chat goes to the AI service that runs your agent. The scan skill keeps chat to counts, issue type names and page addresses. It reads evidence into chat only when you ask, only as the redacted fix brief, and for a report from a sign-in scan it asks you first, for that report.
+- **Chat is not local.** Axcess's own AI runs on your computer and uploads nothing. An agent's AI does not: whatever a skill shows in chat goes to the AI service that runs your agent. The scan skill keeps chat to counts, issue type names and page addresses, with any value after "?" or "#" in an address shown as "[redacted]". It reads evidence into chat only when you ask, only as the redacted fix brief, and for a report from a sign-in scan it asks you first, for that report.
 - **You sign in yourself.** A skill never asks for a password or a code and never types one. For a sign-in scan, Axcess opens a browser window on your computer and you sign in to the website there.
 - **Nothing starts without your yes.** The scan skill shows you "What this scan will do", the same card the New scan form shows, and starts only after you say yes. That is a rule the agent follows, not a lock: Axcess on your own computer has no sign-in of its own. Keep your agent's permission prompts on if you want a second check.
 - **A scan cannot show that a site meets WCAG.** Automated checks find only about a third of accessibility problems. A report says what was checked and what a person still needs to check.
