@@ -386,6 +386,8 @@ def test_test_plan_lists_where_reported_elements_are(tmp_db: sqlite3.Connection)
     assert all(plan[f"C{r}"].value is None for r in range(5, plan.max_row + 1))
     # Filled rows grow to fit their text; the template held each to one line.
     assert [plan.row_dimensions[r].height for r in (5, 6, 7)] == [None, None, 17.25]
+    # ...and wrap: the template leaves A6 unwrapped.
+    assert plan["A5"].alignment.wrap_text and plan["A6"].alignment.wrap_text
     rows = {r["notes"]: r["test"] for r in _issue_rows(wb)}
     assert rows == {
         "Grey text in the opened panel.": "About us, after clicking “Account” → “Show more”",

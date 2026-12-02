@@ -785,6 +785,12 @@ def _fill_test_plan(
         # set, the app sizes the row to its wrapped text, as Findings Issues
         # rows already are. Empty rows keep the template's height.
         ws.row_dimensions[row].height = None
+        # Two of the template's Test cells (A6 among them) are not set to wrap,
+        # unlike the rest of the column, so a long page name ran off the cell.
+        name_cell = ws[f"A{row}"]
+        alignment = copy(name_cell.alignment)
+        alignment.wrap_text = True
+        name_cell.alignment = alignment
 
 
 def _fill_info_links(wb: Workbook, links: dict[str, str]) -> int:
