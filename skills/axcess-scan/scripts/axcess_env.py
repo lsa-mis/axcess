@@ -625,11 +625,21 @@ def _lock_held(home: Home) -> bool:
     return False
 
 
-def _listening_pids(port: int) -> set | None:
-    """The processes listening on ``port`` here, or None when lsof cannot say."""
+def _lsof() -> str | None:
+    """lsof, found on PATH or where macOS and Linux keep it, or None."""
+    for candidate in (shutil.which("lsof"), "/usr/sbin/lsof", "/usr/bin/lsof"):
+        if candidate and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def _listening_pids_lsof(port: int) -> set | None:
+    lsof = _lsof()
+    if lsof is None:
+        return None
     try:
         done = subprocess.run(
-            ["lsof", "-nP", "-iTCP:%d" % port, "-sTCP:LISTEN", "-t"],
+            [lsof, "-nP", "-iTCP:%d" % port, "-sTCP:LISTEN", "-t"],
             capture_output=True,
             text=True,
             timeout=20,
@@ -642,17 +652,62 @@ def _listening_pids(port: int) -> set | None:
     return {int(word) for word in (done.stdout or "").split() if word.isdigit()}
 
 
+def _listening_pids_proc(port: int) -> set | None:
+    """The same, read from /proc on Linux, or None where there is no /proc."""
+    inodes: set = set()
+    tables = 0
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            rows = Path(table).read_text(encoding="ascii").splitlines()[1:]
+        except OSError:
+            continue
+        tables += 1
+        for row in rows:
+            fields = row.split()
+            # Local address, as hex address:port; state 0A is LISTEN; then the inode.
+            if len(fields) > 9 and fields[3] == "0A":
+                with contextlib.suppress(ValueError):
+                    if int(fields[1].rsplit(":", 1)[1], 16) == port:
+                        inodes.add(fields[9])
+    if not tables:
+        return None
+    pids: set = set()
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        with contextlib.suppress(OSError):
+            for handle in (entry / "fd").iterdir():
+                link = os.readlink(handle)
+                if link.startswith("socket:[") and link[8:-1] in inodes:
+                    pids.add(int(entry.name))
+                    break
+    return pids
+
+
+def _listening_pids(port: int) -> set | None:
+    """The processes listening on ``port`` here, or None when that cannot be read.
+
+    From lsof, or from /proc on a Linux computer without lsof. Either shows
+    only this account's processes, which is enough: the server this skill
+    starts runs as this account.
+    """
+    pids = _listening_pids_lsof(port)
+    return pids if pids is not None else _listening_pids_proc(port)
+
+
 def _answers_on(pid: int, port: int) -> bool:
-    """False when another process is the one listening on ``port``.
+    """True only when ``pid`` is seen listening on ``port``.
 
     ``start`` picks a free port, but the server binds it only seconds later,
     after its migrations. A program that takes the port in between, such as
-    another home's Axcess, answers /health in the server's place, and its
-    database would get this home's requests. When lsof cannot say who
-    listens, the answer counts as the server's, as before.
+    another installation's Axcess, answers /health in the server's place,
+    and its database would get this home's scans. The server runs as this
+    account, so its own listener is always visible: when none can be seen,
+    or listeners cannot be read at all, the answer is not taken as the
+    server's, and no scan is sent to it.
     """
     owners = _listening_pids(port)
-    return not owners or pid in owners
+    return bool(owners) and pid in owners
 
 
 def _forget_instance_record(home: Home) -> bool:

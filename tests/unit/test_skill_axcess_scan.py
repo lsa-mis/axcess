@@ -1847,9 +1847,25 @@ def test_another_program_on_the_port_is_not_taken_for_this_skills_axcess(
     assert found["other"] is None
     assert found["ours"] is not None
     assert found["ours"]["pid"] == pid
-    # When lsof cannot say who listens, the answer counts as the server's.
-    assert found["unknown"] is not None
-    assert found["none"] is not None
+    # The server runs as this account, so its own listener is always seen.
+    # When none can be seen, or none can be read, it may be another
+    # installation's, and no scan is sent to it.
+    assert found["unknown"] is None
+    assert found["none"] is None
+
+
+def test_this_process_is_seen_listening_on_its_own_port() -> None:
+    # With lsof, or from /proc on Linux without it.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        seen = axcess_env._listening_pids(port)
+        from_proc = axcess_env._listening_pids_proc(port)
+
+    assert os.getpid() in (seen or set())
+    # /proc exists only on Linux; elsewhere it gives no answer.
+    assert from_proc is None or os.getpid() in from_proc
 
 
 def test_stop_waits_longer_than_axcess_may_take_to_shut_down() -> None:
@@ -2295,6 +2311,8 @@ def test_a_record_from_another_home_is_never_used(
         axcess_env, "health", lambda _port, timeout=2.0: {"status": "ok", "version": "test"}
     )
     pid = stand_in_server.pid
+    # The stand-in is the process listening on its port.
+    monkeypatch.setattr(axcess_env, "_listening_pids", lambda _port: {pid})
     this = axcess_env.home_from(str(tmp_path / "this"))
     other = axcess_env.home_from(str(tmp_path / "other"))
     record = {"pid": pid, "port": 9, "process_started": axcess_env._ps(pid, "lstart")}
