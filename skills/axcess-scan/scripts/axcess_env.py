@@ -1,0 +1,904 @@
+#!/usr/bin/env python3
+"""The local Axcess instance the axcess-scan skill drives.
+
+Commands: check, install, start, status, stop. Each prints one JSON object.
+
+Why this file uses only the standard library and old syntax: it runs before
+Axcess is installed, on whatever ``python3`` the computer has (Python 3.9 on
+a Mac with no other Python). It must be able to say "uv is missing" without
+needing uv.
+
+What it will and will not do:
+
+* It installs nothing without ``--agree``, and it never installs a system
+  tool (git, uv, Node.js, Tesseract). It names what is missing and where
+  that tool's own install page is.
+* It starts Axcess through ``audit.desktop_server``, the product's own
+  entry point that binds to this computer only, applies database updates
+  and never reloads (a reload would wipe a kept sign-in).
+* It keeps its own data folder. Nothing stops two Axcess processes from
+  sharing a data folder, and each start marks running scans as stopped, so
+  this instance never shares one with the desktop app or a checkout.
+* It reuses and stops only the server it started itself.
+
+Exit codes: 0 done, 1 failed, 2 bad input, 3 still in progress, 4 Axcess
+refused, 5 the instance is not reachable or not this skill's own, 6 the
+person must do or agree to something.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import http.client
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO_URL = "https://github.com/lsa-mis/axcess.git"
+# The commit of ``main`` this skill was checked against. Release tags are not
+# used: the release workflow deletes all but the newest ten.
+PINNED_COMMIT = "5aef05ccd9cb75ed10c2f334d81d2ccde505c706"
+MIN_NODE = (22, 22)
+LOOPBACK = "127.0.0.1"
+DEFAULT_PORT = 8765
+SERVER_MODULE = "audit.desktop_server"
+
+EXIT_DONE = 0
+EXIT_FAILED = 1
+EXIT_BAD_INPUT = 2
+EXIT_IN_PROGRESS = 3
+EXIT_REFUSED = 4
+EXIT_UNREACHABLE = 5
+EXIT_NEEDS_PERSON = 6
+
+FRONTEND = Path("src") / "audit" / "web" / "frontend"
+ALFA_RUNNER = Path("src") / "audit" / "alfa_runner"
+
+
+class Stop(Exception):  # noqa: N818 - an outcome to report, not only an error
+    """End the command with this exit code and JSON payload."""
+
+    def __init__(self, code: int, message: str, **details: object) -> None:
+        super().__init__(message)
+        self.code = code
+        self.payload = {"ok": False, "message": message}
+        self.payload.update(details)
+
+
+class Home:
+    """Where this instance lives: the code, its data, and the skill's records."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.app = root / "app"
+        self.data = root / "data"
+        self.run = root / "run"
+        self.install_record = self.run / "install.json"
+        self.instance_record = self.run / "instance.json"
+        self.lock = self.run / "instance.lock"
+        self.server_log = self.run / "server.log"
+        self.install_log = self.run / "install.log"
+        self.plans = self.run / "plans"
+        self.runs = self.run / "runs"
+        self.evidence = self.run / "evidence"
+
+
+def home_from(value: str | None) -> Home:
+    chosen = value or os.environ.get("AXCESS_HOME") or str(Path.home() / ".axcess")
+    return Home(Path(chosen).expanduser().resolve())
+
+
+def emit(payload: dict, code: int = EXIT_DONE) -> int:
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+    return code
+
+
+def say(text: str) -> None:
+    """Progress for a long step. Standard output stays one JSON object."""
+    print("[axcess] " + text, file=sys.stderr, flush=True)
+
+
+def read_json(path: Path) -> dict | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def write_json(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + ".partial")
+    partial.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(partial, path)
+
+
+def tail(path: Path, lines: int = 25) -> list[str]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return text.splitlines()[-lines:]
+
+
+# --- what this computer has -------------------------------------------------
+
+
+def _first_line(command: list[str]) -> str | None:
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = (done.stdout or "").strip() or (done.stderr or "").strip()
+    return text.splitlines()[0].strip() if text else None
+
+
+def _numbers(text: str | None) -> tuple[int, ...]:
+    digits: list[int] = []
+    current = ""
+    started = False
+    for char in text or "":
+        if char.isdigit():
+            current += char
+            started = True
+        elif char == "." and current:
+            digits.append(int(current))
+            current = ""
+        elif started:
+            break
+    if current:
+        digits.append(int(current))
+    return tuple(digits)
+
+
+def find_tools() -> list[dict]:
+    """The tools an install needs, and Tesseract, which one check needs."""
+    specs = [
+        (
+            "git",
+            ["git", "--version"],
+            True,
+            "Downloading the Axcess code.",
+            "https://git-scm.com/downloads",
+        ),
+        (
+            "uv",
+            ["uv", "--version"],
+            True,
+            "Installing Axcess's Python packages.",
+            "https://docs.astral.sh/uv/getting-started/installation/",
+        ),
+        (
+            "node",
+            ["node", "--version"],
+            True,
+            "Building the web interface and reading the New scan form's settings.",
+            "https://nodejs.org/en/download",
+        ),
+        (
+            "npm",
+            ["npm", "--version"],
+            True,
+            "Installing the web interface's packages.",
+            "https://nodejs.org/en/download",
+        ),
+        (
+            "tesseract",
+            ["tesseract", "--version"],
+            False,
+            "Reading text inside images. Without it, a scan cannot run the image text check.",
+            "https://tesseract-ocr.github.io/tessdoc/Installation.html",
+        ),
+    ]
+    tools = []
+    for name, command, required, needed_for, page in specs:
+        found = shutil.which(command[0]) is not None
+        version = _first_line(command) if found else None
+        ok = found
+        note = None
+        if name == "node" and found:
+            numbers = _numbers(version)
+            if numbers[:2] < MIN_NODE:
+                ok = False
+                note = "Axcess needs Node.js %d.%d or newer." % MIN_NODE
+        tools.append(
+            {
+                "name": name,
+                "found": found,
+                "version": version,
+                "ok": ok,
+                "required": required,
+                "needed_for": needed_for,
+                "install_page": page,
+                "note": note,
+            }
+        )
+    return tools
+
+
+def screen() -> dict:
+    """Whether a browser window opened here would be in front of the person."""
+    if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
+        return {
+            "available": False,
+            "reason": "This session runs on another computer (SSH), so a sign-in window "
+            "would open there.",
+        }
+    if sys.platform == "darwin":
+        return {"available": True, "reason": None}
+    if sys.platform.startswith("linux"):
+        if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+            return {"available": True, "reason": None}
+        return {"available": False, "reason": "This session has no screen to open a window on."}
+    return {"available": False, "reason": "This skill does not support this system yet."}
+
+
+def supported_platform() -> bool:
+    return sys.platform == "darwin" or sys.platform.startswith("linux")
+
+
+# --- the code ---------------------------------------------------------------
+
+
+def venv_python(source: Path) -> Path:
+    return source / ".venv" / "bin" / "python"
+
+
+def source_state(source: Path) -> dict:
+    frontend = source / FRONTEND
+    return {
+        "code": (source / "src" / "audit" / "desktop_server.py").is_file()
+        and (frontend / "package.json").is_file(),
+        "web_packages": (frontend / "node_modules" / "esbuild" / "package.json").is_file(),
+        "web_interface": (frontend / "dist" / "index.html").is_file(),
+        "python_environment": venv_python(source).is_file(),
+    }
+
+
+def installed(home: Home) -> dict | None:
+    """The install record, when the code it names is still usable."""
+    record = read_json(home.install_record)
+    if not record or not record.get("source"):
+        return None
+    state = source_state(Path(str(record["source"])))
+    if not all(state.values()):
+        return None
+    return record
+
+
+def _git(app: Path, *args: str) -> str | None:
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(app), *args], capture_output=True, text=True, timeout=120, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def _step(home: Home, name: str, command: list[str], cwd: Path, env: dict | None = None) -> dict:
+    say(name + "...")
+    started = time.time()
+    home.run.mkdir(parents=True, exist_ok=True)
+    with open(home.install_log, "a", encoding="utf-8") as log:
+        log.write("\n=== %s: %s (in %s) ===\n" % (name, " ".join(command), cwd))
+        log.flush()
+        try:
+            done = subprocess.run(
+                command,
+                cwd=str(cwd),
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=3600,
+                check=False,
+            )
+            code = done.returncode
+        except (OSError, subprocess.SubprocessError) as error:
+            log.write("%s\n" % error)
+            code = -1
+    if code != 0:
+        raise Stop(
+            EXIT_FAILED,
+            'The step "%s" did not finish. Nothing later was run. Running install again '
+            "continues from this step." % name,
+            step=name,
+            log=str(home.install_log),
+            log_tail=tail(home.install_log),
+        )
+    return {"step": name, "seconds": round(time.time() - started, 1)}
+
+
+def _fetch_code(home: Home, commit: str) -> list[dict]:
+    """Put exactly ``commit`` in the app folder. One commit, not the history."""
+    app = home.app
+    done: list[dict] = []
+    if not (app / ".git").is_dir():
+        if app.exists() and any(app.iterdir()):
+            raise Stop(
+                EXIT_REFUSED,
+                "%s exists and is not an Axcess download, so it was left alone." % app,
+            )
+        app.mkdir(parents=True, exist_ok=True)
+        done.append(_step(home, "Create the code folder", ["git", "init", "--quiet"], app))
+        done.append(
+            _step(home, "Name the source", ["git", "remote", "add", "origin", REPO_URL], app)
+        )
+    else:
+        if _git(app, "remote", "get-url", "origin") != REPO_URL:
+            raise Stop(
+                EXIT_REFUSED, "%s is not a download of %s, so it was left alone." % (app, REPO_URL)
+            )
+        if _git(app, "status", "--porcelain", "--untracked-files=no"):
+            raise Stop(
+                EXIT_REFUSED, "The code in %s has been changed by hand, so it was left alone." % app
+            )
+    if _git(app, "rev-parse", "HEAD") == commit:
+        return done
+    if _git(app, "cat-file", "-e", commit + "^{commit}") is None:
+        done.append(
+            _step(
+                home,
+                "Download the Axcess code",
+                ["git", "fetch", "--quiet", "--depth", "1", "origin", commit],
+                app,
+            )
+        )
+    done.append(
+        _step(
+            home,
+            "Switch to the pinned version",
+            ["git", "checkout", "--quiet", "--detach", commit],
+            app,
+        )
+    )
+    if _git(app, "rev-parse", "HEAD") != commit:
+        raise Stop(EXIT_FAILED, "The downloaded code is not the pinned version %s." % commit)
+    return done
+
+
+def install_plan(home: Home, commit: str, with_alfa: bool) -> list[str]:
+    plan = [
+        "Create the folder %s for Axcess's code, its data and this skill's records." % home.root,
+        "Download the Axcess code from %s (version %s)." % (REPO_URL, commit[:8]),
+        "Download the web interface's JavaScript packages (npm ci) and build it.",
+        "Download Axcess's Python packages (uv sync). uv also downloads Python 3.11 or newer "
+        "if this computer has none.",
+        "Download the Chromium browser that Axcess drives (Playwright), unless it is already "
+        "on this computer.",
+    ]
+    if with_alfa:
+        plan.append("Download the second rule check tool's packages (Siteimprove Alfa, npm ci).")
+    plan.append("Download sizes are not known until each download starts.")
+    plan.append("Nothing is started. Starting the local Axcess service is a separate step.")
+    return plan
+
+
+# --- the running server -----------------------------------------------------
+
+
+def health(port: int, timeout: float = 2.0) -> dict | None:
+    connection = http.client.HTTPConnection(LOOPBACK, port, timeout=timeout)
+    try:
+        connection.request("GET", "/health")
+        response = connection.getresponse()
+        body = response.read()
+        if response.status != 200:
+            return None
+        value = json.loads(body)
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    finally:
+        connection.close()
+    return value if isinstance(value, dict) and value.get("status") == "ok" else None
+
+
+def _is_our_server(pid: int) -> bool:
+    """True when ``pid`` is still the server this skill started, not a reused number."""
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    command = _first_line(["ps", "-p", str(pid), "-o", "command="])
+    return bool(command and SERVER_MODULE in command)
+
+
+def load_instance(home: Home) -> dict | None:
+    """The running instance this skill started, or None."""
+    record = read_json(home.instance_record)
+    if not record:
+        return None
+    try:
+        pid, port = int(record["pid"]), int(record["port"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not _is_our_server(pid):
+        return None
+    answer = health(port)
+    if answer is None:
+        return None
+    return {
+        "pid": pid,
+        "port": port,
+        "source": str(record.get("source") or ""),
+        "version": str(answer.get("version") or ""),
+        "started_at": record.get("started_at"),
+        "app_url": "http://%s:%d/app/" % (LOOPBACK, port),
+    }
+
+
+def require_instance(home: Home) -> dict:
+    instance = load_instance(home)
+    if instance is None:
+        raise Stop(
+            EXIT_UNREACHABLE,
+            "Axcess is not running. Start it with: axcess_env.py start",
+        )
+    return instance
+
+
+def call(
+    port: int, method: str, path: str, body: dict | None = None, timeout: float = 30.0
+) -> tuple:
+    """One request to this computer's Axcess. Returns (status, headers, body).
+
+    The address is fixed to this computer on purpose: these scripts take a
+    port, never a host, so they cannot be pointed at another machine. A POST
+    carries the app's own Origin, which the sign-in routes require
+    (``_require_local_login_request`` in ``audit/web/server.py``).
+    """
+    connection = http.client.HTTPConnection(LOOPBACK, port, timeout=timeout)
+    headers = {"Accept": "application/json"}
+    payload = None
+    if method != "GET":
+        headers["Origin"] = "http://%s:%d" % (LOOPBACK, port)
+        headers["Content-Type"] = "application/json"
+        payload = json.dumps(body if body is not None else {}).encode("utf-8")
+    try:
+        connection.request(method, path, body=payload, headers=headers)
+        response = connection.getresponse()
+        raw = response.read()
+        status = response.status
+        response_headers = {key.lower(): value for key, value in response.getheaders()}
+    except (OSError, http.client.HTTPException) as error:
+        raise Stop(EXIT_UNREACHABLE, "Axcess did not answer: %s" % error) from error
+    finally:
+        connection.close()
+    kind = response_headers.get("content-type", "")
+    if "json" in kind:
+        try:
+            return status, response_headers, json.loads(raw)
+        except ValueError:
+            return status, response_headers, None
+    return status, response_headers, raw.decode("utf-8", errors="replace")
+
+
+def activity(port: int) -> dict:
+    """What would be lost if the server stopped now."""
+    status, _, scans = call(port, "GET", "/api/scans")
+    running = (
+        [int(row["id"]) for row in scans if row.get("status") == "running"] if status == 200 else []
+    )
+    status, _, current = call(port, "GET", "/api/local-sign-ins/current")
+    waiting = current.get("sign_in") if status == 200 and isinstance(current, dict) else None
+    return {
+        "running_reports": running,
+        "sign_in_waiting": bool(waiting),
+        "sign_in_site": waiting.get("site") if isinstance(waiting, dict) else None,
+    }
+
+
+def _free_port(preferred: int) -> int:
+    for port in range(preferred, preferred + 50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            try:
+                probe.bind((LOOPBACK, port))
+            except OSError:
+                continue
+            return port
+    raise Stop(EXIT_FAILED, "No free port was found from %d to %d." % (preferred, preferred + 49))
+
+
+def _server_environment(home: Home, source: Path) -> dict:
+    env = dict(os.environ)
+    env.update(
+        {
+            "AUDIT_DATA_DIR": str(home.data),
+            "AUDIT_DB_PATH": str(home.data / "audit.db"),
+            "AUDIT_BLOB_DIR": str(home.data / "blobs"),
+            "AUDIT_LOG_DIR": str(home.data / "logs"),
+            # A local instance on this computer only. The token gate is for
+            # hosted use (docs/hosting.md).
+            "AUDIT_ACCESS_TOKEN": "",
+            "PYTHONPATH": str(source / "src"),
+        }
+    )
+    env.pop("VIRTUAL_ENV", None)
+    return env
+
+
+# --- commands ---------------------------------------------------------------
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    home = home_from(args.home)
+    tools = find_tools()
+    missing = [tool["name"] for tool in tools if tool["required"] and not tool["ok"]]
+    record = installed(home)
+    payload = {
+        "ok": supported_platform() and not missing,
+        "supported_system": supported_platform(),
+        "tools": tools,
+        "missing": missing,
+        "screen": screen(),
+        "home": str(home.root),
+        "installed": bool(record),
+        "installed_version": (record or {}).get("commit"),
+        "pinned_version": PINNED_COMMIT,
+        "running": load_instance(home) is not None,
+        "install_would": [] if record else install_plan(home, PINNED_COMMIT, False),
+    }
+    if not supported_platform():
+        payload["message"] = (
+            "This skill runs on macOS and Linux. It does not support this system yet."
+        )
+        return emit(payload, EXIT_NEEDS_PERSON)
+    if missing:
+        payload["message"] = (
+            "Install these first, each from its own install page, then run check again: %s."
+            % ", ".join(missing)
+        )
+        return emit(payload, EXIT_NEEDS_PERSON)
+    payload["message"] = (
+        "Axcess is installed."
+        if record
+        else "Ready to install. Ask the person before running install --agree."
+    )
+    return emit(payload)
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    home = home_from(args.home)
+    if not supported_platform():
+        raise Stop(
+            EXIT_NEEDS_PERSON,
+            "This skill runs on macOS and Linux. It does not support this system yet.",
+        )
+    commit = args.commit or PINNED_COMMIT
+    if len(commit) != 40 or any(char not in "0123456789abcdef" for char in commit):
+        raise Stop(EXIT_BAD_INPUT, "--commit takes a full 40-character commit id.")
+
+    if args.source:
+        source = Path(args.source).expanduser().resolve()
+        state = source_state(source)
+        if not state["code"]:
+            raise Stop(EXIT_BAD_INPUT, "%s is not an Axcess checkout." % source)
+        if not all(state.values()):
+            # A person's own checkout is never changed from here: a sync
+            # without the development tools would remove their test tools.
+            raise Stop(
+                EXIT_NEEDS_PERSON,
+                "That checkout is not built yet. In it, run: make frontend-build, then make "
+                "setup. Then run install again.",
+                source=str(source),
+                state=state,
+            )
+        if not args.agree:
+            raise Stop(
+                EXIT_NEEDS_PERSON,
+                "Ask the person first, then run install again with --agree.",
+                install_would=[
+                    "Create the folder %s for Axcess's data and this skill's records." % home.root,
+                    "Use the Axcess code in %s as it is. Nothing in it is changed or downloaded."
+                    % source,
+                ],
+            )
+        home.data.mkdir(parents=True, exist_ok=True)
+        write_json(
+            home.install_record,
+            {
+                "source": str(source),
+                "commit": _git(source, "rev-parse", "HEAD"),
+                "own_download": False,
+                "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            },
+        )
+        return emit(
+            {"ok": True, "source": str(source), "own_download": False, "home": str(home.root)}
+        )
+
+    tools = find_tools()
+    missing = [tool["name"] for tool in tools if tool["required"] and not tool["ok"]]
+    if missing:
+        raise Stop(
+            EXIT_NEEDS_PERSON,
+            "Install these first, each from its own install page: %s." % ", ".join(missing),
+            tools=[tool for tool in tools if tool["name"] in missing],
+        )
+    if not args.agree:
+        raise Stop(
+            EXIT_NEEDS_PERSON,
+            "Ask the person first, then run install again with --agree.",
+            install_would=install_plan(home, commit, args.with_alfa),
+        )
+
+    home.data.mkdir(parents=True, exist_ok=True)
+    steps = _fetch_code(home, commit)
+    app = home.app
+    frontend = app / FRONTEND
+    env = {key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"}
+    previous = read_json(home.install_record) or {}
+    same_version = previous.get("commit") == commit and previous.get("own_download") is True
+    state = source_state(app)
+
+    if not (same_version and state["web_packages"]):
+        steps.append(
+            _step(home, "Download the web interface's packages", ["npm", "ci"], frontend, env)
+        )
+    if not (same_version and state["web_interface"]):
+        steps.append(_step(home, "Build the web interface", ["npm", "run", "build"], frontend, env))
+    if not (same_version and state["python_environment"]):
+        steps.append(
+            _step(
+                home,
+                "Download Axcess's Python packages",
+                ["uv", "sync", "--frozen", "--no-dev"],
+                app,
+                env,
+            )
+        )
+    steps.append(
+        _step(
+            home,
+            "Make sure the Chromium browser is here",
+            [str(venv_python(app)), "-m", "playwright", "install", "chromium"],
+            app,
+            env,
+        )
+    )
+    alfa = bool(previous.get("alfa")) and same_version
+    if args.with_alfa and not alfa:
+        steps.append(
+            _step(
+                home, "Download the second rule check tool", ["npm", "ci"], app / ALFA_RUNNER, env
+            )
+        )
+        alfa = True
+
+    write_json(
+        home.install_record,
+        {
+            "source": str(app),
+            "commit": commit,
+            "own_download": True,
+            "alfa": alfa,
+            "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        },
+    )
+    return emit(
+        {
+            "ok": True,
+            "source": str(app),
+            "version": commit,
+            "home": str(home.root),
+            "steps": steps,
+            "message": "Axcess is installed. Start it with: axcess_env.py start",
+        }
+    )
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    import fcntl
+
+    home = home_from(args.home)
+    record = installed(home)
+    if record is None:
+        raise Stop(EXIT_NEEDS_PERSON, "Axcess is not installed yet. Run check, then install.")
+    running = load_instance(home)
+    if running is not None:
+        running.update({"ok": True, "reused": True})
+        return emit(running)
+
+    source = Path(str(record["source"]))
+    home.run.mkdir(parents=True, exist_ok=True)
+    home.data.mkdir(parents=True, exist_ok=True)
+    # The server inherits this lock and holds it for as long as it runs, so
+    # two starts can never put two servers on one data folder.
+    lock = open(home.lock, "a+b")  # noqa: SIM115 - handed to the server process
+    try:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        lock.close()
+        raise Stop(
+            EXIT_UNREACHABLE,
+            "Another Axcess process is using %s but does not answer. Wait a moment and run status."
+            % home.data,
+        ) from error
+
+    port = _free_port(args.port or DEFAULT_PORT)
+    command = [
+        str(venv_python(source)),
+        "-m",
+        SERVER_MODULE,
+        "--host",
+        LOOPBACK,
+        "--port",
+        str(port),
+    ]
+    with open(home.server_log, "ab") as log:
+        log.write(("\n=== start %s ===\n" % time.strftime("%Y-%m-%dT%H:%M:%S%z")).encode("utf-8"))
+        log.flush()
+        try:
+            server = subprocess.Popen(
+                command,
+                # The data folder, so a stray .env where the agent happens to
+                # be working is never read as Axcess settings.
+                cwd=str(home.data),
+                env=_server_environment(home, source),
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                pass_fds=(lock.fileno(),),
+            )
+        except OSError as error:
+            lock.close()
+            raise Stop(EXIT_FAILED, "Axcess could not be started: %s" % error) from error
+    lock.close()
+
+    deadline = time.time() + 120
+    answer = None
+    while time.time() < deadline:
+        if server.poll() is not None:
+            raise Stop(
+                EXIT_FAILED,
+                "Axcess stopped while it was starting.",
+                log=str(home.server_log),
+                log_tail=tail(home.server_log),
+            )
+        answer = health(port, timeout=1.0)
+        if answer is not None:
+            break
+        time.sleep(0.5)
+    if answer is None:
+        with contextlib.suppress(OSError):
+            os.kill(server.pid, signal.SIGTERM)
+        raise Stop(
+            EXIT_FAILED,
+            "Axcess did not answer within two minutes, so it was stopped.",
+            log=str(home.server_log),
+            log_tail=tail(home.server_log),
+        )
+
+    write_json(
+        home.instance_record,
+        {
+            "pid": server.pid,
+            "port": port,
+            "source": str(source),
+            "data": str(home.data),
+            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        },
+    )
+    return emit(
+        {
+            "ok": True,
+            "reused": False,
+            "pid": server.pid,
+            "port": port,
+            "version": str(answer.get("version") or ""),
+            "app_url": "http://%s:%d/app/" % (LOOPBACK, port),
+            "data": str(home.data),
+            "message": "Axcess is running on this computer only.",
+        }
+    )
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    home = home_from(args.home)
+    record = installed(home)
+    instance = load_instance(home)
+    payload = {
+        "ok": True,
+        "home": str(home.root),
+        "installed": bool(record),
+        "installed_version": (record or {}).get("commit"),
+        "running": instance is not None,
+    }
+    if instance is not None:
+        payload.update(instance)
+        payload.update(activity(instance["port"]))
+    return emit(payload)
+
+
+def cmd_stop(args: argparse.Namespace) -> int:
+    home = home_from(args.home)
+    instance = load_instance(home)
+    if instance is None:
+        with contextlib.suppress(OSError):
+            home.instance_record.unlink()
+        return emit({"ok": True, "running": False, "message": "Axcess was not running."})
+    busy = activity(instance["port"])
+    if not args.force and (busy["running_reports"] or busy["sign_in_waiting"]):
+        raise Stop(
+            EXIT_REFUSED,
+            "A scan is running or a sign-in is waiting. Stopping Axcess now would end it. "
+            "Ask the person, then run stop again with --force.",
+            **busy,
+        )
+    os.kill(instance["pid"], signal.SIGTERM)
+    deadline = time.time() + 15
+    while time.time() < deadline and _is_our_server(instance["pid"]):
+        time.sleep(0.3)
+    if _is_our_server(instance["pid"]):
+        raise Stop(EXIT_FAILED, "Axcess did not stop within 15 seconds.", pid=instance["pid"])
+    with contextlib.suppress(OSError):
+        home.instance_record.unlink()
+    return emit(
+        {
+            "ok": True,
+            "running": False,
+            "message": "Axcess has stopped. Reports stay in %s." % home.data,
+        }
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="The local Axcess instance the axcess-scan skill drives."
+    )
+    parser.add_argument(
+        "--home", help="Folder for the instance (default: ~/.axcess, or AXCESS_HOME)."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    commands.add_parser(
+        "check", help="Say what this computer has and what an install would do."
+    ).set_defaults(run=cmd_check)
+
+    install = commands.add_parser("install", help="Download and build Axcess. Needs --agree.")
+    install.add_argument(
+        "--agree", action="store_true", help="The person agreed to the listed downloads."
+    )
+    install.add_argument("--commit", help="A full commit id to install instead of the pinned one.")
+    install.add_argument(
+        "--source", help="Use this existing Axcess checkout instead of downloading."
+    )
+    install.add_argument(
+        "--with-alfa", action="store_true", help="Also install the second rule check tool."
+    )
+    install.set_defaults(run=cmd_install)
+
+    start = commands.add_parser("start", help="Start Axcess on this computer only.")
+    start.add_argument("--port", type=int, help="First port to try (default: %d)." % DEFAULT_PORT)
+    start.set_defaults(run=cmd_start)
+
+    commands.add_parser("status", help="Say whether Axcess is installed and running.").set_defaults(
+        run=cmd_status
+    )
+
+    stop = commands.add_parser("stop", help="Stop the Axcess this skill started.")
+    stop.add_argument(
+        "--force", action="store_true", help="Stop even if a scan runs or a sign-in waits."
+    )
+    stop.set_defaults(run=cmd_stop)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return int(args.run(args))
+    except Stop as stop:
+        return emit(stop.payload, stop.code)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

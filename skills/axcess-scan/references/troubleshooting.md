@@ -1,0 +1,77 @@
+# When a step does not work
+
+Read this when a script exits with 1, 4 or 5, or an install step fails. Every script prints one JSON object. Start with its `message`: it says what happened, in plain words.
+
+Three rules hold in every case:
+
+- Do not work around a refusal. Exit 6 means the person must do or agree to something. Ask them.
+- Do not switch to another way of starting a scan. `audit crawl` and requests sent by hand run a different scan from the one the form runs.
+- Do not delete anything under the Axcess folder (`home` in `status`, by default `~/.axcess`) unless the person asks. Their reports are in its `data` folder.
+
+## Getting Axcess ready
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `check` exits 6 with `missing` | A tool that an install needs is not on this computer | Give the person each tool's `needed_for` and `install_page`. They install it. Then run `check` again |
+| `check` says Node.js is too old | Axcess needs Node.js 22.22 or newer | The person updates Node.js |
+| `tesseract` is not found | Optional. Without it, a scan cannot read text inside images | Say so. The scan can still run; the image text check will not |
+| `install` exits 6 | It was run without `--agree` | Ask the person first, with the `install_would` list |
+| `install` exits 1 with `step` and `log_tail` | That step failed and nothing later ran | Read `log_tail`. The usual causes are no network, a full disk, or a tool that is too old. After a fix, run `install --agree` again: it continues from the failed step |
+| `install` exits 4, "was left alone" | The code folder has something in it that this skill did not put there | Tell the person. Do not empty the folder |
+| `start` exits 6 | Axcess is not installed yet | Run `check`, then `install` |
+| `start` exits 1, "stopped while it was starting" | The server ended at once | Read `log_tail`. A message about the database being updated by another process means another Axcess is using the same data folder |
+| `start` exits 5, "Another Axcess process is using" | A server holds the data folder but does not answer | Wait a few seconds and run `status`. If it stays that way, tell the person; do not end processes yourself |
+
+## Planning and starting
+
+| What you see | What it means | What to do |
+|---|---|---|
+| Any command exits 5, "Axcess is not running" | The server this skill started is not there | Run `axcess_env.py start`. Reports are kept: nothing is lost by a restart, except a scan that was running, which Axcess marks as stopped |
+| Exit 5, "no longer has ... in its form code" | This version of Axcess changed the form's code, and the skill has not caught up | Do not guess the settings. Tell the person the skill needs an update, and that the New scan form in Axcess still works |
+| `plan` exits 2 with `errors` | The form's own checks refused a setting | Each message says what to change. Fix it with the person and plan again |
+| The rule check tool "Alfa" or "Both" is not available, and the reason says to run `make alfa-install` | The second rule check tool (Siteimprove Alfa) is not installed. The reason is Axcess's own and names a developer command | Tell the person it is one more download. After a yes, run `axcess_env.py install --agree --with-alfa`, then `settings` again. If it is still not available, stop and start Axcess |
+| `start` exits 2, "does not match its id" | The saved plan was changed after the person saw it | Plan again and show the new summary |
+| `start` exits 4, "A scan is already running" | Axcess runs one scan at a time | Say which report is running. Watch it, or stop it only if the person asks |
+| `start` exits 4 with another message | Axcess refused the request | Relay the message as it is |
+| `settings_match` is false | Axcess stored different settings from the plan | Tell the person each entry in `settings_differences`. The scan is running with what Axcess stored |
+
+## Sign-in scans
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `sign-in open` exits 6 | This session is not on the computer Axcess runs on, or has no screen | A sign-in scan cannot run from here. Say so |
+| State `failed` | The window could not open | Check the website address. If Chromium is missing, run `axcess_env.py install --agree` again |
+| State `expired` or `gone` | The kept sign-in was forgotten, or Axcess was restarted | Run `sign-in open` again. The plan is still saved |
+| `sign-in open` exits 4 and names another sign-in | One sign-in waits at a time | Ask whether to cancel the other one. Never start it from this plan |
+| `sign-in start` exits 4, "A scan is already running" | Axcess has kept the sign-in | Wait for the running scan, then run `sign-in start` again within the time left |
+| The scan ends as Failed, every page was a sign-in page | The sign-in did not carry into the scan | See "After the scan starts" in `sign-in-scans.md` |
+
+## While a scan runs, and after
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `watch` exits 3 again and again | The scan is still running. Large sites take hours | Tell the person it carries on by itself. Check less often |
+| `stop` says `stopped` is false | The scan had already ended, so there was nothing to stop | Tell the person its `status`. Nothing was changed |
+| The status is "Failed" | The scan ended early | `summary` still works. Read "Why it failed" in "How this scan ran" and relay it |
+| The status is "Stopped" or "Not finished" | Someone stopped it, or Axcess closed while it ran | It is still a report. Say how many pages were visited. "Not finished" can be carried on from the report page in Axcess |
+| The report address does not open | Axcess is not running | Run `axcess_env.py start`, then open the address again. The port can change; use the new `report_url` from `summary` |
+| `summary` shows no issue types | Nothing was found by the checks that ran | Say which checks ran and which did not. Never say the site has no problems |
+| `evidence` exits 6 | The report needs the person's yes first | Ask, for this report, then pass `--agree` |
+| `evidence` exits 4, "did not mark this fix brief as redacted" | Axcess returned a brief without its redaction mark | Nothing was saved. Tell the person, and point them to the report in Axcess |
+
+## Stopping and removing
+
+- `axcess_env.py stop` stops the server. It exits 4 while a scan runs or a sign-in waits. Ask the person before you pass `--force`: a running scan would be marked as stopped, and a waiting sign-in would be forgotten.
+- To remove Axcess, the person deletes the Axcess folder themselves. Tell them that `data` inside it holds every report, and that deleting it cannot be undone.
+
+## Where to look
+
+| File | What is in it |
+|---|---|
+| `run/install.log` | The output of every install step |
+| `run/server.log` | What the server printed when it started |
+| `data/logs/axcess.log` | Axcess's own log while it runs |
+| `run/plans/`, `run/runs/` | The plans this skill saved, and which report each one started |
+| `run/evidence/` | Fix briefs saved by `evidence` |
+
+All paths are inside the Axcess folder. These logs can hold page addresses from the person's scans. Read only the lines you need, and do not paste a log into chat.
