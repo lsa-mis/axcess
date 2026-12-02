@@ -382,6 +382,39 @@ def test_the_plan_card_names_alfas_memory_use_whenever_alfa_runs() -> None:
     assert note not in axe["summary"]["notes"]
 
 
+def test_a_criterion_the_standard_does_not_require_says_best_practice() -> None:
+    """The Issues table shows a criterion's level, or "Best practice" when the
+    scan's standard does not require it, such as a WCAG 2.2 criterion in a
+    WCAG 2.1 scan. Without that word the summary would read as a requirement."""
+    scan = {
+        "status": "completed",
+        "coverage": {"ended": "all_found", "pages_visited": 1},
+        "methods_used": [],
+        "error_count": 0,
+        "dom_state_count": 0,
+    }
+    rows = [
+        {
+            "name": "Focus is hidden",
+            "wcag_sc": "2.4.11",
+            "wcag_name": "Focus Not Obscured (Minimum)",
+            "conformance": "BP",
+        },
+        {"name": "Images", "wcag_sc": "1.1.1", "wcag_name": "Non-text Content", "conformance": "A"},
+        {"name": "Region", "wcag_sc": None, "conformance": "BP"},
+    ]
+    words = _form_policy("report", "public", scan=scan, rows=rows, by_how_sure=[])
+    badge = (_FRONTEND / "src" / "components" / "ConformanceBadge.tsx").read_text(encoding="utf-8")
+
+    # Mirrored from ConformanceBadge.tsx, so a change there must change the script too.
+    assert '"BP" ? "Best practice"' in badge
+    assert [row["criterion"] for row in words["rows"]] == [
+        "WCAG 2.4.11 Focus Not Obscured (Minimum), Best practice",
+        "WCAG 1.1.1 Non-text Content, Level A",
+        "Best practice",
+    ]
+
+
 def test_the_coverage_notes_are_the_forms_own_words() -> None:
     """Hints the form shows in place of another, passed on in the form's words."""
     settings = {

@@ -713,12 +713,19 @@ function report(form, request) {
   if (scan.scan_note) facts.push(["Note from Axcess", String(scan.scan_note)]);
 
   // Mirrors: the Issues table's "WCAG criterion" cell (IssueTableRow in
-  // routes/Issues.tsx), worded as audit/exports/fix_brief.py words it: the
-  // criterion with its level, or "Best practice" when the rule has none.
+  // routes/Issues.tsx) and its ConformanceBadge.tsx: the criterion with its
+  // level, or with "Best practice" when the scan's standard does not require
+  // it (Axcess's "BP", such as a WCAG 2.2 criterion in a WCAG 2.1 scan), or
+  // "Best practice" alone when the rule has no criterion. Without that word
+  // a criterion reads as one the standard requires.
   const criterion = (row) => {
     if (!row.wcag_sc) return "Best practice";
     const name = row.wcag_name ? ` ${row.wcag_name}` : "";
-    const level = ["A", "AA", "AAA"].includes(row.conformance) ? `, Level ${row.conformance}` : "";
+    const level = ["A", "AA", "AAA"].includes(row.conformance)
+      ? `, Level ${row.conformance}`
+      : row.conformance === "BP"
+        ? ", Best practice"
+        : "";
     return `WCAG ${row.wcag_sc}${name}${level}`;
   };
   const rows = (request.rows ?? []).map((row) => ({
