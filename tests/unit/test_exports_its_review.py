@@ -460,11 +460,33 @@ def test_severity_list_names_real_issue_types_once() -> None:
         ("axe:color-contrast:cant_tell", "3  Major"),
         ("keyboard:keyboard-trap-stuck", "5  Blocker"),
         ("semantic:2.4.4", "4  Critical"),
+        ("axe:page-has-heading-one", "4  Critical"),  # best practice, listed
+        ("axe:region", "4  Critical"),  # best practice, listed
+        ("alfa:sia-r77:failed", "4  Critical"),  # tables
+        ("axe:html-has-lang", "4  Critical"),  # language
+        ("axe:link-in-text-block", "4  Critical"),
+        ("alfa:sia-r69:failed", "3  Major"),  # contrast, the only Major type
     ],
 )
 def test_a_rules_outcome_does_not_change_its_severity(issue_key: str, expected: str) -> None:
     """A person confirmed each row, so "can't tell" gets the failure's level."""
     assert _severity_by_issue_type()[_issue_type(issue_key)] == expected
+
+
+@pytest.mark.parametrize(
+    "issue_key",
+    [
+        "axe:list",
+        "alfa:sia-r68",
+        "markup:markup-styled-as-heading",
+        "axe:target-size",
+        "visual:visual-motion-no-pause",
+        "image:essential_partial",
+    ],
+)
+def test_types_the_developer_left_empty_are_in_no_list(issue_key: str) -> None:
+    """Lists and containers, and seeing, pressing, motion and partial alt text: a person's call."""
+    assert issue_key not in _severity_by_issue_type()
 
 
 def test_scan_text_never_becomes_a_formula(tmp_db: sqlite3.Connection) -> None:

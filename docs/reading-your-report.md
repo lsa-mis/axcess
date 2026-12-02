@@ -568,13 +568,16 @@ Severity comes from the kind of problem, using the team's definitions:
 | Severity | What it means for people | Examples |
 | --- | --- | --- |
 | 5 Blocker | Some people cannot use it at all. | Keyboard focus gets stuck. A control the keyboard cannot reach. Sound that plays by itself and drowns out a screen reader. |
-| 4 Critical | Some people can reach it but cannot tell what it is or what it means. | A button with no name, so a screen reader says only "button". A button whose visible words are not in its name. Link text such as "Read more" that does not say where the link goes. An image whose words are missing from its alt text. A form error that is not described in words. |
-| 3 Major | People can still see it and use it, but with difficulty. | Text with low contrast. A page with the wrong language setting. A list or table whose structure is not in the page code. |
+| 4 Critical | Some people can reach it but cannot tell what it is or what it means. | A button with no name, so a screen reader says only "button". A button whose visible words are not in its name. Link text such as "Read more" that does not say where the link goes. An image whose words are missing from its alt text. A form error that is not described in words. A page with no main heading (h1), or no page title. A table cell with no header. A page with the wrong language setting. Links that stand out by color alone. |
+| 3 Major | People can still see it and use it, but with difficulty. | Text with low contrast. This is the only kind of problem marked Major. |
 
 The full list of problem types and their severity is in
 `src/audit/rules/its_severity.yaml`. A best-practice problem, one with no
-WCAG criterion, becomes 1 Best practice. Any other problem type not on the
-list is left empty, for you to choose: Axcess does not guess. Check each
+WCAG criterion, becomes 1 Best practice unless the list places it. Any
+other problem type not on the list is left empty, for you to choose:
+Axcess does not guess. Some are left empty on purpose, such as list
+structure, text spacing, small targets, moving content, and alt text that
+only partly matches. Check each
 issue and its severity before you share the form.
 
 Written report sections:

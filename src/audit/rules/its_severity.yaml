@@ -1,8 +1,9 @@
 # Severity on the U-M ITS Technical Review export, by issue type.
 #
 # Read by audit/exports/its_review.py to fill the Severity column on
-# Findings Issues. Each issue type in a list gets that level. A
-# best-practice rule (no WCAG criterion) is "1  Best practice". Any other
+# Findings Issues. Each issue type in a list gets that level, even a
+# best-practice rule. A best-practice rule (no WCAG criterion) in no list
+# is "1  Best practice". Any other
 # issue type in no list is left empty for a person to choose: list only the
 # types whose level is certain.
 #
@@ -18,15 +19,16 @@
 #             "button" and nothing more), an image whose words are missing
 #             from its alt text, a form error not given in words, text cut
 #             off so it cannot be read.
-#   major     People can still see it and use it, with difficulty: low
-#             contrast, a wrong language setting, list or table structure
-#             the code does not show.
+#   major     People can still see it and use it, with difficulty: text
+#             contrast. The developer placed every other type at Critical or
+#             left it empty (December 2026); see the end of this file.
 #
 # Keys are issue keys as the Issues table builds them (audit/web/issues.py):
 #   axe:<rule>, alfa:<rule> (any outcome), image:<classification>_<adequacy>,
 #   semantic:<criterion> (the AI review), and <check>:<rule> for the
 #   browser checks (keyboard, focus, forms, responsive, visual, markup).
-# Level AAA and best-practice rules are left out on purpose. So are image groups
+# Level AAA and best-practice rules are left out on purpose, except where the
+# developer placed one (headings and page regions). So are image groups
 # whose alt text matches, or whose image needs no text (decorative and
 # no-meaningful-text groups other than "missing"): they are leads, not
 # failures, and a person who reports one sets its level.
@@ -132,36 +134,19 @@ critical:
   - alfa:sia-r35                       # Silent video has no text or audio version
   - alfa:sia-r37                       # Video has no audio description
   - alfa:sia-r38                       # Video has no audio description or text version
-
-major:
-  # Hard to see
-  - axe:color-contrast                 # Text does not stand out enough from its background
-  - alfa:sia-r69                       # Text does not stand out enough from its background
-  - axe:link-in-text-block             # Links in text stand out by color alone
-  - alfa:sia-r62                       # Links in text stand out by color alone
-  - axe:avoid-inline-spacing           # Text spacing is locked too tight to change
-  - alfa:sia-r91                       # Letter spacing is locked
-  - alfa:sia-r92                       # Word spacing is locked
-  - alfa:sia-r93                       # Line spacing is locked
-  - responsive:responsive-reflow-overflow  # Page scrolls sideways on a narrow screen
-  - semantic:1.4.10                    # Page scrolls sideways on a narrow screen
-  - alfa:sia-r44                       # Page is locked to one screen orientation
-  # Hard to press
-  - axe:target-size                    # Buttons or links are too small and too close together
-  - alfa:sia-r113                      # Buttons or links are too small and too close together
-  # Read in the wrong voice
-  - axe:html-has-lang                  # The page does not say what language it is in
-  - alfa:sia-r4                        # The page does not say what language it is in
-  - axe:html-lang-valid                # The page's language code is not a valid code
-  - alfa:sia-r5                        # The page's language code is not a valid code
-  - axe:html-xml-lang-mismatch         # The page's two language settings differ
-  - axe:valid-lang                     # A passage has a language code that is not valid
-  - alfa:sia-r7                        # A passage has a language code that is not valid
-  # Harder to find the way
+  # Headings and page regions: screen reader users find their way by them.
+  # Best-practice rules among them are placed here by the developer.
+  - axe:page-has-heading-one           # The page has no main heading (h1)
+  - axe:heading-order                  # Heading levels skip a step
+  - axe:empty-heading                  # Headings have no text
+  - alfa:sia-r64                       # Headings have no text
+  - axe:landmark-one-main              # The page has no main content region
+  - axe:region                         # Some content sits outside any page region
+  # Placed here by the developer (December 2026):
+  # Finding the way
   - axe:document-title                 # The page has no title
   - alfa:sia-r1                        # The page has no title
   - axe:bypass                         # No way to skip past repeated menus
-  - alfa:sia-r64                       # Headings have no text
   - semantic:2.4.6                     # Heading may not describe the section below it
   - alfa:sia-r81                       # Same-named links go to different places
   - axe:frame-title-unique             # Two or more embedded frames share the same title
@@ -170,47 +155,73 @@ major:
   - semantic:2.4.3                     # Tab order set by hand with a positive tabindex
   - visual:visual-meaningful-sequence  # Screen order may not match the order read aloud
   - semantic:1.3.2                     # Screen order may not match the order read aloud
-  # Structure the code does not show
-  - axe:list                           # A list holds items that are not list items
-  - axe:listitem                       # A list item is not inside a list
-  - axe:definition-list                # A list of terms and descriptions is built wrongly
-  - axe:dlitem                         # A term or description is not inside its list
-  - axe:aria-required-children         # Container role has missing or wrong items inside
-  - alfa:sia-r68                       # Container role has missing or wrong items inside
-  - axe:aria-required-parent           # Item role is not inside its required container
-  - alfa:sia-r42                       # Item role is not inside its required container
+  # Tables: a value read without what it means
   - axe:td-headers-attr                # A table cell's headers list points to the wrong cells
   - alfa:sia-r45                       # A table cell's headers list points to the wrong cells
   - axe:th-has-data-cells              # A table header is not linked to any data cells
   - alfa:sia-r46                       # A table header is not linked to any data cells
   - alfa:sia-r76                       # A header cell is not marked as one
   - alfa:sia-r77                       # A data cell has no header
-  - markup:markup-styled-as-heading    # Text may look like a heading but is not marked as one
-  # ARIA that is ignored or partly wrong
+  # Forms: labels, instructions and input purpose
+  - semantic:3.3.2                     # Form field may lack a clear label or instructions
+  - markup:markup-placeholder-only     # Field is named only by its placeholder text
+  - markup:markup-label-for-missing    # Label is tied to no field
+  - axe:form-field-multiple-labels     # A form field has more than one label
+  - axe:autocomplete-valid             # A field has an autocomplete value browsers do not know
+  - alfa:sia-r10                       # A field has an autocomplete value browsers do not know
+  # ARIA: what the code tells screen readers about an element
+  - axe:aria-valid-attr-value          # ARIA attribute has a value that is not valid
   - axe:aria-allowed-attr              # Element has an ARIA attribute its role does not support
   - axe:aria-prohibited-attr           # Element has an ARIA attribute its role forbids
   - axe:aria-conditional-attr          # ARIA state does not fit this element
   - axe:aria-valid-attr                # Page code uses ARIA attributes that do not exist
-  - axe:aria-valid-attr-value          # ARIA attribute has a value that is not valid
   - axe:aria-deprecated-role           # Elements use an out-of-date ARIA role
   - axe:aria-braille-equivalent        # Braille text is set without a matching name
   - alfa:sia-r67                       # Image is marked both "skip" and "read"
-  # Labels and forms that work, but poorly
-  - axe:form-field-multiple-labels     # A form field has more than one label
-  - markup:markup-placeholder-only     # Field is named only by its placeholder text
-  - markup:markup-label-for-missing    # Label is tied to no field
-  - semantic:3.3.2                     # Form field may lack a clear label or instructions
-  - axe:autocomplete-valid             # A field has an autocomplete value browsers do not know
-  - alfa:sia-r10                       # A field has an autocomplete value browsers do not know
-  # Moving content that can be ignored with effort
-  - axe:blink                          # The page uses the old blink tag
-  - axe:marquee                        # Scrolling text made with the old marquee element
-  - visual:visual-motion-no-pause      # Moving content may have no way to pause it
-  - semantic:2.2.2                     # Moving content may have no way to pause it
-  # Alt text that is only partly right, or decoration read aloud
-  - image:essential_partial            # Alt text only partly matches the image's text
-  - image:informational_partial        # Alt text covers only part of these images' information
-  - image:logo_partial                 # Logo alt text only partly matches the logo
-  - image:unclassified_partial         # Image with words has partly matching alt text
-  - image:decorative_missing           # Decorative images are not marked to be skipped
-  - image:no_meaningful_text_missing   # Image without meaningful text has no alt text
+  # Language: read in the wrong voice
+  - axe:html-has-lang                  # The page does not say what language it is in
+  - alfa:sia-r4                        # The page does not say what language it is in
+  - axe:html-lang-valid                # The page's language code is not a valid code
+  - alfa:sia-r5                        # The page's language code is not a valid code
+  - axe:html-xml-lang-mismatch         # The page's two language settings differ
+  - axe:valid-lang                     # A passage has a language code that is not valid
+  - alfa:sia-r7                        # A passage has a language code that is not valid
+  # Links that stand out by colour alone
+  - axe:link-in-text-block             # Links in text stand out by color alone
+  - alfa:sia-r62                       # Links in text stand out by color alone
+
+major:
+  # Text contrast: people can still read it, with difficulty.
+  - axe:color-contrast                 # Text does not stand out enough from its background
+  - alfa:sia-r69                       # Text does not stand out enough from its background
+
+# Left empty on purpose, for a person to choose (the developer, December
+# 2026): these are in no list, so their Severity cell stays empty.
+# - axe:avoid-inline-spacing           # Text spacing is locked too tight to change
+# - alfa:sia-r91                       # Letter spacing is locked
+# - alfa:sia-r92                       # Word spacing is locked
+# - alfa:sia-r93                       # Line spacing is locked
+# - responsive:responsive-reflow-overflow  # Page scrolls sideways on a narrow screen
+# - semantic:1.4.10                    # Page scrolls sideways on a narrow screen
+# - alfa:sia-r44                       # Page is locked to one screen orientation
+# - axe:target-size                    # Buttons or links are too small and too close together
+# - alfa:sia-r113                      # Buttons or links are too small and too close together
+# - axe:list                           # A list holds items that are not list items
+# - axe:listitem                       # A list item is not inside a list
+# - axe:definition-list                # A list of terms and descriptions is built wrongly
+# - axe:dlitem                         # A term or description is not inside its list
+# - axe:aria-required-children         # Container role has missing or wrong items inside
+# - alfa:sia-r68                       # Container role has missing or wrong items inside
+# - axe:aria-required-parent           # Item role is not inside its required container
+# - alfa:sia-r42                       # Item role is not inside its required container
+# - markup:markup-styled-as-heading    # Text may look like a heading but is not marked as one
+# - axe:blink                          # The page uses the old blink tag
+# - axe:marquee                        # Scrolling text made with the old marquee element
+# - visual:visual-motion-no-pause      # Moving content may have no way to pause it
+# - semantic:2.2.2                     # Moving content may have no way to pause it
+# - image:essential_partial            # Alt text only partly matches the image's text
+# - image:informational_partial        # Alt text covers only part of these images' information
+# - image:logo_partial                 # Logo alt text only partly matches the logo
+# - image:unclassified_partial         # Image with words has partly matching alt text
+# - image:decorative_missing           # Decorative images are not marked to be skipped
+# - image:no_meaningful_text_missing   # Image without meaningful text has no alt text
