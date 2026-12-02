@@ -24,6 +24,7 @@ Three rules hold in every case:
 | `start` exits 6, "The last install did not finish" | An install stopped partway, an upgrade included, so the code, packages and web interface may not match | Run `install --agree` again. It redoes the steps for this version |
 | `start` exits 6 with `settings_file` | A settings file (`.env`) in the data folder would change how Axcess runs, for example where its AI checks send pages | Ask the person to move it out of the folder. The skill runs Axcess with its own settings only |
 | `start` exits 1, "stopped while it was starting" | The server ended at once | Read `log_tail`. A message about the database being updated by another process means another Axcess is using the same data folder |
+| `start` was cut off before it finished, for example by a time limit | The server it launched keeps running. Its record was written at launch, so the skill can still find it | Run `status`. It shows the server running, or `not_answering` while it is still starting. Wait until `status` says it is running |
 | `start` exits 5, "Another process is using" | An install is under way, or a server holds the data folder but does not answer | Wait for the install to finish, or a few seconds, and run `status`. If it stays that way, tell the person; do not end processes yourself |
 
 ## Planning and starting
@@ -31,7 +32,7 @@ Three rules hold in every case:
 | What you see | What it means | What to do |
 |---|---|---|
 | Any command exits 5, "Axcess is not running" | The server this skill started is not there | Run `axcess_env.py start`. Reports are kept: nothing is lost by a restart, except a scan that was running, which Axcess marks as stopped |
-| Any command exits 5 with `not_answering` | The server this skill started is running but did not answer within 5 seconds, usually because it is busy | Wait a moment and try again. Its record is kept. If it stays that way, tell the person: `stop` refuses without `--force`, because nobody can tell what stopping it would end |
+| Any command exits 5 with `not_answering` | The server this skill started is running but did not answer within 5 seconds: it may still be starting, for example after a `start` that was cut off, or it is busy | Wait a moment and try again. Its record is kept. If it stays that way, tell the person: `stop` refuses without `--force`, because nobody can tell what stopping it would end |
 | Exit 5, "no longer has ... in its form code" | This version of Axcess changed the form's code, and the skill has not caught up | Do not guess the settings. Tell the person the skill needs an update, and that the New scan form in Axcess still works |
 | `plan` exits 2 with `errors` | The form's own checks refused a setting | Each message says what to change. Fix it with the person and plan again |
 | The rule check tool "Alfa" or "Both" is not available, and the reason says to run `make alfa-install` | The second rule check tool (Siteimprove Alfa) is not installed. The reason is Axcess's own and names a developer command | Tell the person it is one more download. After a yes, run `axcess_env.py install --agree --with-alfa`, then `settings` again. If it is still not available, stop and start Axcess |
@@ -55,6 +56,9 @@ Three rules hold in every case:
 | State `expired` or `gone` | The kept sign-in was forgotten, or Axcess was restarted | Run `sign-in open` again. The plan is still saved |
 | `sign-in open` exits 4 and names another sign-in | One sign-in waits at a time | Ask whether to cancel the other one. Never start it from this plan |
 | `sign-in start` exits 4, "A scan is already running" | Axcess has kept the sign-in | Wait for the running scan, then run `sign-in start` again within the time left |
+| `sign-in start` says it "cannot tell whether the sign-in scan started" | The start request got no answer. Axcess may have started the scan anyway | Run the same `sign-in start` again. It looks for this sign-in's report and never sends the start again |
+| `sign-in start` exits 6, "Axcess shows no report from it" | A start got no answer, and no report from it has appeared. It may still begin a scan, so it is not sent again | Check the reports in Axcess and run `sign-in status` with the person. If no scan from it appears, cancel the sign-in and run `plan` again |
+| `sign-in start` says "Axcess had started this sign-in scan" | The report was found after a lost answer | Give the person that report, and watch it |
 | The scan ends as Failed, every page was a sign-in page | The sign-in did not carry into the scan | See "After the scan starts" in `sign-in-scans.md` |
 
 ## While a scan runs, and after

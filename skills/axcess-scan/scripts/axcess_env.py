@@ -495,8 +495,8 @@ def _not_answering(record: dict) -> Stop:
     return Stop(
         EXIT_UNREACHABLE,
         "The Axcess this skill started is running (process %d) but did not answer within "
-        "%d seconds. It was left as it is. Wait a moment and try again."
-        % (record["pid"], HEALTH_WAIT_S),
+        "%d seconds. It may still be starting. It was left as it is. Wait a moment and "
+        "try again." % (record["pid"], HEALTH_WAIT_S),
         pid=record["pid"],
         port=record["port"],
         not_answering=True,
@@ -1039,12 +1039,45 @@ def cmd_start(args: argparse.Namespace) -> int:
         except OSError as error:
             lock.close()
             raise Stop(EXIT_FAILED, "Axcess could not be started: %s" % error) from error
-    lock.close()
+
+    # The record is written now, before the wait for an answer. The server
+    # runs in its own session and holds the lock, so if this command is cut
+    # off while it waits (a tool's time limit, Ctrl-C), status, stop and the
+    # next start still find the server through its record. Until the record
+    # is written nothing could find it, so any failure before then stops it.
+    try:
+        lock.close()
+        # The launch's own mark: ``load_instance`` matches the record only to
+        # this very process (``_is_our_server``).
+        process_started = _ps(server.pid, "lstart")
+        if process_started is None:
+            raise Stop(
+                EXIT_FAILED,
+                "The start time of the new Axcess process could not be read, so this skill "
+                "could not recognize it later. It was stopped.",
+            )
+        write_json(
+            home.instance_record,
+            {
+                "pid": server.pid,
+                "process_started": process_started,
+                "port": port,
+                "source": str(source),
+                "data": str(home.data),
+                "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            },
+        )
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.kill(server.pid, signal.SIGTERM)
+        raise
 
     deadline = time.time() + 120
     answer = None
     while time.time() < deadline:
         if server.poll() is not None:
+            with contextlib.suppress(OSError):
+                home.instance_record.unlink()
             raise Stop(
                 EXIT_FAILED,
                 "Axcess stopped while it was starting.",
@@ -1056,6 +1089,8 @@ def cmd_start(args: argparse.Namespace) -> int:
             break
         time.sleep(0.5)
     if answer is None:
+        # Its record stays until it has ended, so status and stop can still
+        # find it if it does not end.
         with contextlib.suppress(OSError):
             os.kill(server.pid, signal.SIGTERM)
         raise Stop(
@@ -1065,28 +1100,6 @@ def cmd_start(args: argparse.Namespace) -> int:
             log_tail=tail(home.server_log),
         )
 
-    # The launch's own mark: ``load_instance`` matches the record only to
-    # this very process (``_is_our_server``).
-    process_started = _ps(server.pid, "lstart")
-    if process_started is None:
-        with contextlib.suppress(OSError):
-            os.kill(server.pid, signal.SIGTERM)
-        raise Stop(
-            EXIT_FAILED,
-            "The start time of the new Axcess process could not be read, so this skill could "
-            "not recognize it later. It was stopped.",
-        )
-    write_json(
-        home.instance_record,
-        {
-            "pid": server.pid,
-            "process_started": process_started,
-            "port": port,
-            "source": str(source),
-            "data": str(home.data),
-            "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        },
-    )
     return emit(
         {
             "ok": True,
@@ -1125,7 +1138,8 @@ def cmd_status(args: argparse.Namespace) -> int:
                     "pid": busy["pid"],
                     "port": busy["port"],
                     "message": "The Axcess this skill started is running but did not answer "
-                    "within %d seconds. Wait a moment and run status again." % HEALTH_WAIT_S,
+                    "within %d seconds. It may still be starting. Wait a moment and run status "
+                    "again." % HEALTH_WAIT_S,
                 }
             )
     return emit(payload)

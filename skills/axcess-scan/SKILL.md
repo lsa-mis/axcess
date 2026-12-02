@@ -63,7 +63,7 @@ Run the scripts with `python3` and their full path, from any folder. Each prints
 ### Phase 1: Get Axcess ready
 
 1. Run `axcess_env.py status`. If `running` is true, go to Phase 2.
-2. If `installed` is true, tell the person you are starting Axcess on their computer, then run `axcess_env.py start`.
+2. If `installed` is true, tell the person you are starting Axcess on their computer, then run `axcess_env.py start` with the timeout in step 5.
 3. Otherwise run `axcess_env.py check`.
    - Exit 6 with `missing`: tell the person which tools are missing, what each is needed for, and its `install_page`. They install them. Never install a system tool yourself.
    - Otherwise ask one question that covers all of this, using the list in `install_would`:
@@ -71,7 +71,7 @@ Run the scripts with `python3` and their full path, from any folder. Each prints
      - that Axcess will then run as a local service on this computer only;
      - that Axcess's own AI stays on this computer, but anything shown in this chat goes to the AI service that runs this agent.
 4. After a yes, run `axcess_env.py install --agree`. It can take several minutes: use a long timeout, or run it in the background if your tools allow. If it stops partway, running it again continues.
-5. Run `axcess_env.py start`. Tell the person the address in `app_url`: the same reports are there, with screenshots and the page inspector.
+5. Run `axcess_env.py start`. It can take up to two minutes, so give it a timeout of at least three minutes. If it is cut off anyway, run `axcess_env.py status`: it finds the Axcess that `start` launched. Tell the person the address in `app_url`: the same reports are there, with screenshots and the page inspector.
 
 ### Phase 2: Ask for the settings
 
@@ -108,6 +108,7 @@ Sign-in scan:
 2. Tell them what `sign_in.says`, and add: "Type your password in that window, never here."
 3. Wait for the person to say they are signed in. Do not start the scan on a timer or a guess. If they ask how long they have, run `axcess_scan.py sign-in status --plan-id <id>`.
 4. Then run `axcess_scan.py sign-in start --plan-id <id>`, and tell them the report number and `report_url`.
+5. If `sign-in start` says it cannot tell whether the scan started, run the same `sign-in start` again. It looks in Axcess for the report this sign-in made, and never sends the start again. If it finds none, check the reports in Axcess and run `sign-in status` with the person.
 
 ### Phase 5: Progress
 

@@ -111,6 +111,11 @@ UNANSWERED = (
     "This skill cannot tell whether the scan started. Run start again with the same plan "
     "id: it looks in Axcess for a report this plan made, and never sends the plan again."
 )
+SIGN_IN_UNANSWERED = (
+    "This skill cannot tell whether the sign-in scan started. Run sign-in start again with "
+    "the same plan id: it looks in Axcess for the report this sign-in made, and never sends "
+    "the start again."
+)
 STAGE_WORDS = {
     "starting": "Starting",
     "scanning": "Scanning pages",
@@ -500,10 +505,11 @@ def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
     (``_canonical_scan_seed`` in audit/web/server.py), so the address alone
     can miss the report.
 
-    A report is this plan's when it is a public scan with the plan's address
-    and settings. One that agrees on only one of the two, or whose settings
-    Axcess does not show, could be: then nothing is sent and the person
-    decides, so a retry never starts a second scan on a guess. None means
+    A report is this plan's when it is a scan of the plan's kind (public, or
+    sign-in, which Axcess reads back as "login") with the plan's address and
+    settings. One that agrees on only one of the two, or whose settings Axcess
+    does not show, could be: then nothing is sent and the person decides, so
+    a retry never starts a second scan on a guess. None means
     Axcess shows no report that could be this plan's. That does not show the
     plan never started: a request can arrive late and still begin a scan.
     """
@@ -516,7 +522,8 @@ def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
             "sent. Run start again later.",
             status=status,
         )
-    url = str(plan["body"].get("url") or "")
+    url = str(plan["body"].get("url") or plan["body"].get("seed_url") or "")
+    kind = "login" if plan.get("pathway") == "sign-in" else "public"
     addresses = {url}
     status, _, preview = env.call(port, "GET", "/api/scope-preview?" + urlencode({"url": url}))
     if status == 200 and isinstance(preview, dict) and preview.get("normalized_url"):
@@ -537,8 +544,8 @@ def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
         stored = stored_settings_match(port, report, plan["body"])
         if not stored["checked"]:
             unknown.append(report)
-        elif stored["mode"] != "public":
-            continue  # a sign-in scan, such as one started from the app
+        elif stored["mode"] != kind:
+            continue  # another kind of scan, such as one started from the app
         elif same_address and stored["match"]:
             matches.append(report)
         elif same_address or stored["match"]:
@@ -601,14 +608,14 @@ def _one_at_a_time(command):
     return run
 
 
-def _forget_sending(home: env.Home, run: dict) -> None:
+def _forget_sending(home: env.Home, run: dict, key: str = "sent_at") -> None:
     """Axcess made no report from this start, so the plan may be sent again.
 
     Only for a start Axcess answered with a refusal, or a connection it
     refused, so nothing of it reached Axcess. Never after a start with no
     answer: that one may still begin a scan.
     """
-    run.pop("sent_at", None)
+    run.pop(key, None)
     save_run(home, run)
 
 
@@ -911,18 +918,91 @@ def cmd_sign_in_start(args: argparse.Namespace) -> int:
             env.EXIT_BAD_INPUT, "This plan has not opened a sign-in window yet. Use: sign-in open"
         )
 
-    status, _, body = env.call(
-        port, "POST", "/api/local-sign-ins/%s/start" % run["sign_in_id"], timeout=120
-    )
+    if run.get("start_sent_at") is not None:
+        # An earlier start of this sign-in got no answer. Axcess makes the
+        # report before it answers, so look for it first. That start may
+        # still be on its way, or under way in Axcess, so it is never sent
+        # again from here: Axcess could otherwise start a second scan.
+        try:
+            sent_at = float(run["start_sent_at"])
+        except (TypeError, ValueError):
+            sent_at = 0.0
+        found = _earlier_start(port, plan, sent_at)
+        if found is None:
+            raise env.Stop(
+                env.EXIT_NEEDS_PERSON,
+                "An earlier start of this sign-in got no answer, and Axcess shows no report "
+                "from it. Nothing was sent: that start may still begin a scan, and sending it "
+                "again could start a second one. Check the reports in Axcess with the person, "
+                "and run sign-in status. If no scan from it appears, cancel the sign-in and "
+                "run plan again.",
+            )
+        run.pop("start_sent_at", None)
+        run.update(
+            {
+                "pathway": "sign-in",
+                "report": found,
+                "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "found_after_lost_answer": True,
+            }
+        )
+        save_run(home, run)
+        stored = stored_settings_match(port, found, plan["body"])
+        return env.emit(
+            {
+                "ok": True,
+                "already_started": True,
+                "report": found,
+                "report_url": report_url(port, found),
+                "settings_match": stored["match"],
+                "settings_differences": stored["differences"],
+                "message": "Axcess had started this sign-in scan as report #%d, but its answer "
+                "to the first start did not arrive. No second scan was started. Watch it: "
+                "watch --report %d" % (found, found),
+            }
+        )
+
+    # Recorded before sending: if the answer is lost, the next sign-in start
+    # of this plan looks for the report instead of sending the start again.
+    run.update({"pathway": "sign-in", "start_sent_at": time.time()})
+    save_run(home, run)
+    try:
+        status, _, body = env.call(
+            port, "POST", "/api/local-sign-ins/%s/start" % run["sign_in_id"], timeout=120
+        )
+    except env.Stop as error:
+        if isinstance(error.__cause__, ConnectionRefusedError):
+            # Axcess refused the connection, so the request never reached it.
+            _forget_sending(home, run, "start_sent_at")
+            raise env.Stop(
+                error.code,
+                "%s Nothing reached Axcess, so no scan started. Start Axcess, then run "
+                "sign-in start again." % error.payload.get("message"),
+            ) from error
+        raise env.Stop(
+            error.code, "%s %s" % (error.payload.get("message"), SIGN_IN_UNANSWERED)
+        ) from error
     if status == 404:
+        # The sign-in has ended, so this start began no scan.
+        _forget_sending(home, run, "start_sent_at")
         raise env.Stop(env.EXIT_REFUSED, " ".join(_ended(source)["says"]), sign_in=_ended(source))
     if status != 201 or not isinstance(body, dict) or not body.get("scan_id"):
         details = {"status": status}
         if isinstance(body, dict) and body.get("running_scan_id"):
             details["running_report"] = body["running_scan_id"]
-        raise env.Stop(env.EXIT_REFUSED, refusal_text(body), **details)
+        if 400 <= status < 500:
+            # Axcess refused this start, for example while another scan runs,
+            # so it made no report, and the sign-in keeps waiting.
+            _forget_sending(home, run, "start_sent_at")
+            raise env.Stop(env.EXIT_REFUSED, refusal_text(body), **details)
+        raise env.Stop(
+            env.EXIT_REFUSED,
+            "Axcess did not answer the start with a report number. " + SIGN_IN_UNANSWERED,
+            **details,
+        )
 
     report = int(body["scan_id"])
+    run.pop("start_sent_at", None)
     run.update(
         {"pathway": "sign-in", "report": report, "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     )

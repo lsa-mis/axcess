@@ -450,7 +450,9 @@ def test_planning_the_same_settings_again_starts_a_new_scan(
     assert sent[0]["body"] == sent[1]["body"]
 
 
-def lose_the_answer_to_one_start(monkeypatch: pytest.MonkeyPatch, *, arrived: bool) -> None:
+def lose_the_answer_to_one_start(
+    monkeypatch: pytest.MonkeyPatch, *, arrived: bool, route: str = "/api/scans"
+) -> None:
     """The next start request gets no answer, as when a connection drops.
 
     With ``arrived`` the stand-in API gets the request first, so Axcess has
@@ -463,7 +465,7 @@ def lose_the_answer_to_one_start(monkeypatch: pytest.MonkeyPatch, *, arrived: bo
     def call(
         port: int, method: str, path: str, body: Any = None, timeout: float = 30.0
     ) -> tuple[Any, ...]:
-        if method == "POST" and path == "/api/scans" and not lost:
+        if method == "POST" and path == route and not lost:
             lost.append(True)
             if arrived:
                 real(port, method, path, body, timeout)
@@ -473,7 +475,9 @@ def lose_the_answer_to_one_start(monkeypatch: pytest.MonkeyPatch, *, arrived: bo
     monkeypatch.setattr(axcess_env, "call", call)
 
 
-def refuse_the_connection_of_one_start(monkeypatch: pytest.MonkeyPatch) -> None:
+def refuse_the_connection_of_one_start(
+    monkeypatch: pytest.MonkeyPatch, route: str = "/api/scans"
+) -> None:
     """The next start request's connection is refused, as when Axcess is not running.
 
     The request goes through the real ``call`` to a port where nothing
@@ -485,7 +489,7 @@ def refuse_the_connection_of_one_start(monkeypatch: pytest.MonkeyPatch) -> None:
     def call(
         port: int, method: str, path: str, body: Any = None, timeout: float = 30.0
     ) -> tuple[Any, ...]:
-        if method == "POST" and path == "/api/scans" and not refused:
+        if method == "POST" and path == route and not refused:
             refused.append(True)
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
@@ -965,6 +969,161 @@ def test_a_sign_in_that_has_ended_is_reported_not_retried(
 
     assert code == axcess_env.EXIT_REFUSED
     assert len(api.sent("POST", "/api/local-sign-ins/abc123/start")) == 1
+
+
+SIGN_IN_START = "/api/local-sign-ins/abc123/start"
+
+
+def opened_sign_in(capsys: pytest.CaptureFixture[str], home: Path, api: FakeApi) -> str:
+    """A sign-in plan whose sign-in window this plan opened."""
+    api.on("POST", "/api/local-login-scans", 201, waiting())
+    plan_id = sign_in_plan(capsys, home)
+    code, _ = run(capsys, home, "sign-in", "open", "--plan-id", plan_id)
+    assert code == axcess_env.EXIT_DONE
+    return plan_id
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_sign_in_start_whose_answer_was_lost_finds_its_report_and_sends_nothing(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Axcess started the scan, but its answer was lost. A retry that sent the
+    # start again would get "sign-in ended", and the person might start over.
+    api.on("POST", SIGN_IN_START, 201, {"scan_id": 21})
+    plan_id = opened_sign_in(capsys, tmp_path, api)
+    lose_the_answer_to_one_start(monkeypatch, arrived=True, route=SIGN_IN_START)
+
+    code, lost = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [{"id": 21, "seed_url": "https://example.test/", "started_at": utc_now()}],
+    )
+    stored_as(api, 21, "login", plan_body(tmp_path, plan_id))
+    code_again, found = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_UNREACHABLE
+    assert "cannot tell whether the sign-in scan started" in lost["message"]
+    assert code_again == axcess_env.EXIT_DONE
+    assert found["already_started"] is True
+    assert found["report"] == 21
+    assert len(api.sent("POST", SIGN_IN_START)) == 1
+    # This skill cannot be sure it started report 21.
+    assert axcess_scan.pathway_of_report(axcess_env.home_from(str(tmp_path)), 21) is None
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_lost_sign_in_start_is_never_sent_again(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The start may still be on its way, or under way in Axcess. A retry that
+    # finds no report sends nothing and asks; a report that appears later is
+    # still found.
+    api.on("POST", SIGN_IN_START, 201, {"scan_id": 21})
+    api.on("GET", "/api/scans", 200, [])
+    plan_id = opened_sign_in(capsys, tmp_path, api)
+    record = tmp_path / "run" / "runs" / f"{plan_id}.json"
+    lose_the_answer_to_one_start(monkeypatch, arrived=False, route=SIGN_IN_START)
+
+    run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+    first = json.loads(record.read_text())["start_sent_at"]
+    code, asked = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+    kept = json.loads(record.read_text())["start_sent_at"]
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [{"id": 21, "seed_url": "https://example.test/", "started_at": utc_now()}],
+    )
+    stored_as(api, 21, "login", plan_body(tmp_path, plan_id))
+    code_late, found = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert "shows no report from it" in asked["message"]
+    assert kept == first
+    assert code_late == axcess_env.EXIT_DONE
+    assert found["report"] == 21
+    assert api.sent("POST", SIGN_IN_START) == []
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_lost_sign_in_start_never_takes_a_public_scan_of_the_same_address(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api.on("POST", SIGN_IN_START, 201, {"scan_id": 21})
+    plan_id = opened_sign_in(capsys, tmp_path, api)
+    lose_the_answer_to_one_start(monkeypatch, arrived=False, route=SIGN_IN_START)
+    run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [{"id": 7, "seed_url": "https://example.test/", "started_at": utc_now()}],
+    )
+    stored_as(api, 7, "public", plan_body(tmp_path, plan_id))
+
+    code, asked = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert "report" not in asked
+    assert api.sent("POST", SIGN_IN_START) == []
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_sign_in_start_whose_connection_was_refused_can_be_sent_again(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api.on("POST", SIGN_IN_START, 201, {"scan_id": 21})
+    plan_id = opened_sign_in(capsys, tmp_path, api)
+    record = tmp_path / "run" / "runs" / f"{plan_id}.json"
+    refuse_the_connection_of_one_start(monkeypatch, route=SIGN_IN_START)
+
+    code, refused = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+    forgotten = "start_sent_at" not in json.loads(record.read_text())
+    code_again, started = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_UNREACHABLE
+    assert "Nothing reached Axcess" in refused["message"]
+    assert forgotten
+    assert code_again == axcess_env.EXIT_DONE
+    assert started["report"] == 21
+    assert len(api.sent("POST", SIGN_IN_START)) == 1
+    assert api.sent("GET", "/api/scans") == []
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_sign_in_start_refused_while_a_scan_runs_can_be_sent_once_it_ends(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    # Axcess answered with a refusal and kept the sign-in waiting, so it
+    # made no report from this start.
+    running = {"error": "A scan is already running.", "running_scan_id": 7}
+    api.on("POST", SIGN_IN_START, 409, running)
+    plan_id = opened_sign_in(capsys, tmp_path, api)
+
+    code, refused = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+    api.on("POST", SIGN_IN_START, 201, {"scan_id": 21})
+    code_again, started = run(capsys, tmp_path, "sign-in", "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert refused["running_report"] == 7
+    assert code_again == axcess_env.EXIT_DONE
+    assert started["report"] == 21
+    assert len(api.sent("POST", SIGN_IN_START)) == 2
+    assert api.sent("GET", "/api/scans") == []
 
 
 # --- progress and results ---------------------------------------------------
@@ -1684,6 +1843,124 @@ def test_a_server_that_does_not_answer_keeps_its_record_and_runs_on(
     assert forced_code == axcess_env.EXIT_DONE, forced
     assert stand_in_server.wait(timeout=10) is not None
     assert not home.instance_record.exists()
+
+
+def launch_stand_ins(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen[bytes]]:
+    """Make start launch a stand-in for the Axcess server, on its port and with its lock.
+
+    Every other process starts as usual (``_ps`` runs ``ps``). Returns the
+    stand-ins launched, so the test can end them.
+    """
+    real: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen
+    launched: list[subprocess.Popen[bytes]] = []
+
+    def launch(command: list[str], *args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
+        if axcess_env.SERVER_MODULE not in command:
+            return real(command, *args, **kwargs)
+        port = command[command.index("--port") + 1]
+        stand_in = [
+            sys.executable,
+            "-c",
+            "import time; time.sleep(60)",
+            axcess_env.SERVER_MODULE,
+            "--port",
+            port,
+        ]
+        process = real(stand_in, *args, **kwargs)
+        launched.append(process)
+        return process
+
+    monkeypatch.setattr(axcess_env.subprocess, "Popen", launch)
+    return launched
+
+
+def end_stand_ins(launched: list[subprocess.Popen[bytes]]) -> None:
+    for process in launched:
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=10)
+
+
+def test_a_start_cut_off_while_it_waits_leaves_a_server_status_and_stop_can_find(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The server runs in its own session and holds the instance lock. If the
+    # start command is cut off while it waits for the first answer (a tool's
+    # time limit, Ctrl-C), the record written at launch is how status, stop
+    # and the next start find it.
+    launched = launch_stand_ins(monkeypatch)
+    monkeypatch.setattr(axcess_env, "source_state", built_checkout)
+    home = axcess_env.home_from(str(tmp_path))
+    axcess_env.write_json(home.install_record, {"source": str(tmp_path / "app")})
+
+    def cut_off(_port: int, timeout: float = 2.0) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(axcess_env, "health", cut_off)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            axcess_env.main(["--home", str(tmp_path), "start"])
+        capsys.readouterr()
+        (server,) = launched
+        record = axcess_env.read_json(home.instance_record)
+
+        assert record is not None
+        assert record["pid"] == server.pid
+        assert server.poll() is None
+        assert axcess_env._lock_held(home) is True
+
+        monkeypatch.setattr(axcess_env, "health", lambda _port, timeout=2.0: None)
+        status_code = axcess_env.main(["--home", str(tmp_path), "status"])
+        status = json.loads(capsys.readouterr().out)
+        start_code = axcess_env.main(["--home", str(tmp_path), "start"])
+        busy = json.loads(capsys.readouterr().out)
+
+        assert status_code == axcess_env.EXIT_DONE
+        assert status["not_answering"] is True
+        assert status["pid"] == server.pid
+        assert "may still be starting" in status["message"]
+        assert start_code == axcess_env.EXIT_UNREACHABLE
+        assert busy["pid"] == server.pid
+        assert len(launched) == 1
+
+        forced_code = axcess_env.main(["--home", str(tmp_path), "stop", "--force"])
+        forced = json.loads(capsys.readouterr().out)
+
+        assert forced_code == axcess_env.EXIT_DONE, forced
+        assert server.wait(timeout=10) is not None
+        assert not home.instance_record.exists()
+    finally:
+        end_stand_ins(launched)
+
+
+def test_a_start_that_cannot_record_its_server_stops_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Until its record is written, nothing could find the server again, so a
+    # failure before then stops it rather than leaving it holding the lock.
+    launched = launch_stand_ins(monkeypatch)
+    monkeypatch.setattr(axcess_env, "source_state", built_checkout)
+    home = axcess_env.home_from(str(tmp_path))
+    axcess_env.write_json(home.install_record, {"source": str(tmp_path / "app")})
+    real_ps = axcess_env._ps
+
+    def cut_off_reading_the_start_time(pid: int, field: str) -> str | None:
+        if field == "lstart":
+            raise KeyboardInterrupt
+        return real_ps(pid, field)
+
+    monkeypatch.setattr(axcess_env, "_ps", cut_off_reading_the_start_time)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            axcess_env.main(["--home", str(tmp_path), "start"])
+        capsys.readouterr()
+        (server,) = launched
+
+        assert server.wait(timeout=10) is not None
+        assert not home.instance_record.exists()
+        assert axcess_env._lock_held(home) is False
+    finally:
+        end_stand_ins(launched)
 
 
 def test_install_refuses_while_axcess_runs_from_that_home(
