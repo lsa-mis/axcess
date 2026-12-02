@@ -683,6 +683,33 @@ def _shared_data(home: Home, source: Path) -> str | None:
     return None
 
 
+@contextlib.contextmanager
+def _holding_the_lock(home: Home):
+    """Hold this home's instance lock while an install changes it.
+
+    The server holds the same lock for as long as it runs. Holding it for a
+    whole install means a start cannot launch a server on half-installed
+    code, and two installs cannot change one home at once.
+    """
+    import fcntl
+
+    home.run.mkdir(parents=True, exist_ok=True)
+    with open(home.lock, "a+b") as handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Stop(
+                EXIT_REFUSED,
+                "Axcess is running from %s, or another install is under way. Nothing was "
+                "changed. Wait for it, or stop Axcess first with: axcess_env.py stop. Then "
+                "install again." % home.root,
+            ) from None
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 def _refuse_while_running(home: Home) -> None:
     """An install changes the code and packages a running server uses, so wait for a stop."""
     if _lock_held(home):
@@ -746,6 +773,11 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_install(args: argparse.Namespace) -> int:
+    with contextlib.ExitStack() as stack:
+        return _install(args, lambda home: stack.enter_context(_holding_the_lock(home)))
+
+
+def _install(args: argparse.Namespace, hold) -> int:
     home = home_from(args.home)
     if not supported_platform():
         raise Stop(
@@ -783,6 +815,7 @@ def cmd_install(args: argparse.Namespace) -> int:
                     % source,
                 ],
             )
+        hold(home)
         home.data.mkdir(parents=True, exist_ok=True)
         write_json(
             home.install_record,
@@ -814,6 +847,7 @@ def cmd_install(args: argparse.Namespace) -> int:
             install_would=install_plan(home, commit, args.with_alfa),
         )
 
+    hold(home)
     home.data.mkdir(parents=True, exist_ok=True)
     steps = _fetch_code(home, commit)
     app = home.app
@@ -916,8 +950,8 @@ def cmd_start(args: argparse.Namespace) -> int:
         lock.close()
         raise Stop(
             EXIT_UNREACHABLE,
-            "Another Axcess process is using %s but does not answer. Wait a moment and run status."
-            % home.data,
+            "Another process is using %s: an install that is under way, or an Axcess that "
+            "does not answer. Wait for it to finish, then run status." % home.data,
         ) from error
 
     port = _free_port(args.port or DEFAULT_PORT)

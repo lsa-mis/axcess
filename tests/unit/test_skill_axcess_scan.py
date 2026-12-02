@@ -1603,6 +1603,45 @@ def test_install_refuses_while_axcess_runs_from_that_home(
     assert not home.app.exists()
 
 
+def test_install_holds_the_instance_lock_while_it_works(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A start during an install would launch a server on half-installed code.
+    monkeypatch.setattr(axcess_env, "find_tools", all_tools_found)
+    home = axcess_env.home_from(str(tmp_path / "axcess"))
+    held_while_working: list[bool] = []
+
+    def first_step(_home: Any, _commit: str) -> list[dict[str, Any]]:
+        held_while_working.append(axcess_env._lock_held(home))
+        raise axcess_env.Stop(axcess_env.EXIT_FAILED, "Stopped here for this test.")
+
+    monkeypatch.setattr(axcess_env, "_fetch_code", first_step)
+
+    code = axcess_env.main(["--home", str(home.root), "install", "--agree"])
+    capsys.readouterr()
+
+    assert code == axcess_env.EXIT_FAILED
+    assert held_while_working == [True]
+    assert axcess_env._lock_held(home) is False
+
+
+def test_start_waits_for_an_install_under_way(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(axcess_env, "source_state", built_checkout)
+    monkeypatch.setattr(axcess_env, "load_instance", lambda _home: None)
+    home = axcess_env.home_from(str(tmp_path))
+    axcess_env.write_json(home.install_record, {"source": str(tmp_path / "app")})
+
+    with axcess_env._holding_the_lock(home):
+        code = axcess_env.main(["--home", str(tmp_path), "start"])
+    refused = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_UNREACHABLE
+    assert "an install that is under way" in refused["message"]
+    assert not home.instance_record.exists()
+
+
 def test_a_record_from_another_home_is_never_used(
     tmp_path: Path, stand_in_server: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch
 ) -> None:

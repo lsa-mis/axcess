@@ -18,12 +18,12 @@ Three rules hold in every case:
 | `install` exits 6 | It was run without `--agree` | Ask the person first, with the `install_would` list |
 | `install` exits 1 with `step` and `log_tail` | That step failed and nothing later ran | Read `log_tail`. The usual causes are no network, a full disk, or a tool that is too old. After a fix, run `install --agree` again: it continues from the failed step |
 | `install` exits 4, "was left alone" | The code folder has something in it that this skill did not put there | Tell the person. Do not empty the folder |
-| `install` exits 4, "Axcess is running from" | Installing would change the code and packages of the running server | Run `axcess_env.py stop` (it refuses while a scan runs or a sign-in waits), then `install --agree` again |
+| `install` exits 4, "Axcess is running from" | Axcess is running from this home, or another install is under way. Installing would change the code and packages under it | Wait for the other install, or run `axcess_env.py stop` (it refuses while a scan runs or a sign-in waits), then `install --agree` again |
 | `install` or `start` exits 4, "Two Axcess servers on one data folder" | The home folder's `data` folder belongs to another Axcess: it is the data folder of the code the skill runs, or it already holds a database this skill did not set up | Choose another home folder with `--home`, or leave it out to use `~/.axcess`. Never point the skill at another Axcess's data |
 | `start` exits 6, "not installed yet" | Axcess is not installed yet | Run `check`, then `install` |
 | `start` exits 6 with `settings_file` | A settings file (`.env`) in the data folder would change how Axcess runs, for example where its AI checks send pages | Ask the person to move it out of the folder. The skill runs Axcess with its own settings only |
 | `start` exits 1, "stopped while it was starting" | The server ended at once | Read `log_tail`. A message about the database being updated by another process means another Axcess is using the same data folder |
-| `start` exits 5, "Another Axcess process is using" | A server holds the data folder but does not answer | Wait a few seconds and run `status`. If it stays that way, tell the person; do not end processes yourself |
+| `start` exits 5, "Another process is using" | An install is under way, or a server holds the data folder but does not answer | Wait for the install to finish, or a few seconds, and run `status`. If it stays that way, tell the person; do not end processes yourself |
 
 ## Planning and starting
 
