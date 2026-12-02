@@ -2226,6 +2226,51 @@ def test_install_steps_use_axcess_own_environment(
     assert (axcess_env.read_json(home.install_record) or {}).get("state") == "installed"
 
 
+def test_start_launches_nothing_when_an_install_changed_axcess_meanwhile(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # start reads the install record before it takes the lock that an
+    # install holds while it changes the code. An install that stopped
+    # part-way in between would have the server start mismatched code and
+    # packages, so the record is read again under the lock.
+    home = axcess_env.home_from(str(tmp_path))
+    before = {"source": str(tmp_path / "app"), "commit": "a" * 40, "state": "installed"}
+    reads: list[dict[str, Any] | None] = [before, None]
+    monkeypatch.setattr(axcess_env, "installed", lambda _home: reads.pop(0))
+    monkeypatch.setattr(axcess_env, "load_instance", lambda _home: None)
+    monkeypatch.setattr(axcess_env, "_refuse_shared_data", lambda _home, _source: None)
+    launched: list[Any] = []
+    monkeypatch.setattr(
+        axcess_env.subprocess, "Popen", lambda *args, **_kwargs: launched.append(args)
+    )
+
+    code = axcess_env.main(["--home", str(tmp_path), "start"])
+    refused = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert "Run start again" in refused["message"]
+    assert launched == []
+    assert reads == []
+    assert not axcess_env._lock_held(home)
+
+
+def test_start_says_to_wait_while_an_install_is_running(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # "The last install did not finish" would be wrong while it still runs.
+    home = axcess_env.home_from(str(tmp_path))
+    axcess_env.write_json(
+        home.install_record, {"source": str(tmp_path / "app"), "state": "installing"}
+    )
+
+    with axcess_env._holding_the_lock(home):
+        code = axcess_env.main(["--home", str(tmp_path), "start"])
+    waiting = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_IN_PROGRESS
+    assert "being installed right now" in waiting["message"]
+
+
 def test_start_waits_for_an_install_under_way(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

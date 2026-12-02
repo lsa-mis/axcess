@@ -1164,6 +1164,13 @@ def cmd_start(args: argparse.Namespace) -> int:
     record = installed(home)
     if record is None:
         if (read_json(home.install_record) or {}).get("state") == "installing":
+            if _lock_held(home):
+                # An install holds the lock while it runs: it has not stopped.
+                raise Stop(
+                    EXIT_IN_PROGRESS,
+                    "Axcess is being installed right now, so it was not started. Wait for the "
+                    "install to finish, then start again.",
+                )
             raise Stop(
                 EXIT_NEEDS_PERSON,
                 "The last install did not finish, so Axcess was not started: its code, "
@@ -1204,6 +1211,18 @@ def cmd_start(args: argparse.Namespace) -> int:
             "Another process is using %s: an install that is under way, or an Axcess that "
             "does not answer. Wait for it to finish, then run status." % home.data,
         ) from error
+    # The install record is read again now that this command holds the lock.
+    # An install holds the same lock while it changes the code, so only now
+    # can the record be trusted: an install that ran, or stopped part-way,
+    # since the first read would otherwise have this server start code and
+    # packages from different versions.
+    if installed(home) != record:
+        lock.close()
+        raise Stop(
+            EXIT_REFUSED,
+            "An install changed Axcess while this start was getting ready, so Axcess was not "
+            "started. Run start again.",
+        )
 
     port = _free_port(args.port or DEFAULT_PORT)
     command = [
