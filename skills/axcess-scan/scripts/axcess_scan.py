@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import argparse
 import calendar
+import contextlib
+import functools
 import hashlib
 import json
 import math
@@ -102,6 +104,9 @@ RAN = frozenset({"checked", "partial"})
 # request arrives. A report counts as made by a start whose answer was lost
 # when it started no more than this many seconds before that start was sent.
 START_SLACK_S = 2.0
+# How long a command waits for another command of the same plan to finish
+# (``_plan_lock``). Longer than the longest request a command makes.
+PLAN_LOCK_WAIT_S = 150.0
 UNANSWERED = (
     "This skill cannot tell whether the scan started. Run start again with the same plan "
     "id: it first looks in Axcess for a report this plan made, and starts a scan only if "
@@ -541,12 +546,60 @@ def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
     return matches[0] if matches else None
 
 
+@contextlib.contextmanager
+def _plan_lock(home: env.Home, plan_id: str):
+    """Hold the plan's lock: one command at a time for one plan.
+
+    ``start``, ``sign-in open`` and ``sign-in start`` read the plan's run
+    record, ask Axcess, then write the record. Two at once could both send
+    the plan, and the later write could erase the report the other one
+    recorded, so that a later start sends the plan again. With the lock, a
+    second command waits, then sees what the first recorded.
+    """
+    import fcntl
+
+    home.runs.mkdir(parents=True, exist_ok=True)
+    with open(home.runs / (plan_id + ".lock"), "a+b") as handle:
+        deadline = time.time() + PLAN_LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    raise env.Stop(
+                        env.EXIT_IN_PROGRESS,
+                        "Another command for this plan is still running. Wait for it to "
+                        "finish, then run this one again.",
+                    ) from None
+                time.sleep(0.2)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _one_at_a_time(command):
+    """Run ``command`` while holding its plan's lock (``_plan_lock``)."""
+
+    @functools.wraps(command)
+    def run(args: argparse.Namespace) -> int:
+        plan_id = getattr(args, "plan_id", None) or ""
+        if not PLAN_ID.match(plan_id):
+            return command(args)  # ``load_plan`` refuses it with its own message
+        with _plan_lock(env.home_from(args.home), plan_id):
+            return command(args)
+
+    return run
+
+
 def _forget_sending(home: env.Home, run: dict) -> None:
     """Axcess refused the start, so it made no report: the plan may be sent again."""
     run.pop("sent_at", None)
     save_run(home, run)
 
 
+@_one_at_a_time
 def cmd_start(args: argparse.Namespace) -> int:
     home = env.home_from(args.home)
     instance = env.require_instance(home)
@@ -687,6 +740,7 @@ def _ended(source: str) -> dict:
     return sign_in_view(source, {"status": "gone"})
 
 
+@_one_at_a_time
 def cmd_sign_in_open(args: argparse.Namespace) -> int:
     home = env.home_from(args.home)
     instance = env.require_instance(home)
@@ -801,6 +855,7 @@ def cmd_sign_in_cancel(args: argparse.Namespace) -> int:
     return _sign_in_action(args, "cancel")
 
 
+@_one_at_a_time
 def cmd_sign_in_start(args: argparse.Namespace) -> int:
     home = env.home_from(args.home)
     instance = env.require_instance(home)

@@ -486,6 +486,34 @@ def plan_body(home: Path, plan_id: str) -> dict[str, Any]:
 
 
 @pytest.mark.usefixtures("instance", "form")
+def test_a_start_waits_for_another_command_of_the_same_plan(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two starts of one plan at once could both send it, and the refused one
+    # could write over the report the other recorded. One waits instead.
+    api.on("POST", "/api/scans", 201, {"scan_id": 7})
+    plan_id = public_plan(capsys, tmp_path)
+    monkeypatch.setattr(axcess_scan, "PLAN_LOCK_WAIT_S", 0.5)
+    home = axcess_env.home_from(str(tmp_path))
+
+    with axcess_scan._plan_lock(home, plan_id):
+        code, waited = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+        # The other command finishes, having started report 7.
+        axcess_scan.save_run(home, {"plan_id": plan_id, "pathway": "public", "report": 7})
+    code_after, after = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_IN_PROGRESS
+    assert "Another command for this plan" in waited["message"]
+    assert code_after == axcess_env.EXIT_DONE
+    assert after["already_started"] is True
+    assert after["report"] == 7
+    assert api.sent("POST", "/api/scans") == []
+
+
+@pytest.mark.usefixtures("instance", "form")
 def test_a_start_whose_answer_was_lost_finds_its_report_and_sends_nothing(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
