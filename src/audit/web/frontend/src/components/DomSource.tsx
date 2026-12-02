@@ -246,6 +246,11 @@ export default function DomSource({
               line.marked &&
               item.index >= (markStarts[current] ?? -1) &&
               item.index < (markStarts[current + 1] ?? Number.POSITIVE_INFINITY);
+            const tokens = line.tokens.map((token, index) => (
+              <span key={index} className={`tok-${token.kind}`}>
+                {token.text}
+              </span>
+            ));
             return (
               <div
                 key={item.key}
@@ -277,11 +282,47 @@ export default function DomSource({
                   className="min-w-0 flex-1 whitespace-pre-wrap break-all pr-3"
                   style={{ paddingLeft: `${line.depth * 1.5}ch` }}
                 >
-                  {line.tokens.map((token, index) => (
-                    <span key={index} className={`tok-${token.kind}`}>
-                      {token.text}
-                    </span>
-                  ))}
+                  {line.marked ? (
+                    // A flagged line's code sits in a native <mark>, so a
+                    // screen reader says where flagged code starts and ends
+                    // as it reads ("highlight" in Orca and NVDA, "mark" in
+                    // JAWS), which the tint alone never told it (SC 1.3.1
+                    // Info and Relationships, Level A). Native HTML, not
+                    // hidden text or ARIA (https://www.w3.org/TR/using-aria/#rule1).
+                    // The row already draws the tint, so the mark adds no
+                    // colour of its own. Measured support, by screen reader:
+                    // https://adrianroselli.com/2025/04/tweaking-text-level-styles-reprised.html
+                    // (Narrator and iPadOS read-all say nothing).
+                    //
+                    // The mark on the first line of the flagged element the
+                    // reader is on is the one Tab stop inside the code,
+                    // straight after the box itself, so a keyboard or screen
+                    // reader user reaches the flagged code in one key and
+                    // reads on from there. Orca 50 with Firefox reads it as
+                    // "highlight start. <button id=…> highlight end"
+                    // (checked 2026-12-02). The stop is the mark, not the row
+                    // or the code span around it: Orca said nothing on
+                    // either, since neither holds the text itself (the row's
+                    // own text is the hidden line number; the span's is the
+                    // mark). Previous and Next keep focus on themselves (see
+                    // FlaggedStepper), so this stop follows them; that is
+                    // also how the Page view works, where Tab into the copy
+                    // lands on the element. Rejected: moving focus when Show
+                    // element is pressed, which would undo the stepper's
+                    // recorded "keep focus on the button" decision; and
+                    // hidden "Flagged element starts" text, which the mark
+                    // already says in each screen reader's own words.
+                    // SC 2.1.1 Keyboard and SC 2.4.3 Focus Order (Level A);
+                    // the outline is SC 2.4.7 Focus Visible (Level AA).
+                    <mark
+                      tabIndex={item.index === markStarts[current] ? 0 : undefined}
+                      className="bg-transparent text-inherit focus:outline-none focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-umich-blue"
+                    >
+                      {tokens}
+                    </mark>
+                  ) : (
+                    tokens
+                  )}
                 </span>
               </div>
             );

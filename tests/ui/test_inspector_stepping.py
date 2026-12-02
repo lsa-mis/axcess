@@ -171,6 +171,55 @@ async def test_the_page_code_view_sets_the_current_element_apart(
         await page.context.close()
 
 
+async def test_the_page_code_view_lets_a_keyboard_reach_the_flagged_code(
+    seeded_db: tuple[Path, Path, int],
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """Tab from the code box lands on the flagged element you are on.
+
+    Flagged code was told apart by its tint alone, and a keyboard or screen
+    reader user had no way to reach it but scrolling. It now sits in a
+    <mark>, and the current element's first line is the Tab stop after the
+    box, following Next.
+    """
+    db_path, _, _ = seeded_db
+    base, scan_id = live_server
+    page_id = _seed(db_path, scan_id)
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    try:
+        await page.goto(
+            f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue={ISSUE_KEY}",
+            wait_until="networkidle",
+        )
+        await page.get_by_role("link", name="HTML view", exact=True).click()
+        code = page.get_by_role("region", name="Scrollable page code (DOM)")
+        await playwright_async.expect(code.locator("mark").first).to_contain_text('id="field-1"')
+        # Only flagged lines carry a mark.
+        plain_with_mark = await page.evaluate(
+            """() => [...document.querySelectorAll('[data-index]')]
+                .filter(line => !/field-\\d/.test(line.textContent) && line.querySelector('mark'))
+                .length"""
+        )
+        assert plain_with_mark == 0
+
+        await code.focus()
+        await page.keyboard.press("Tab")
+        focused = page.locator("mark:focus")
+        await playwright_async.expect(focused).to_contain_text('id="field-1"')
+
+        group = page.get_by_role("group", name="Flagged elements", exact=True)
+        await group.get_by_role("button", name="Next element").click()
+        await code.focus()
+        await page.keyboard.press("Tab")
+        await playwright_async.expect(focused).to_contain_text('id="field-2"')
+
+        violations = await _run_axe(page)
+        assert not violations, _render_violations(violations)
+    finally:
+        await page.context.close()
+
+
 async def test_the_stepper_fits_a_phone(
     seeded_db: tuple[Path, Path, int],
     live_server: tuple[str, int],
