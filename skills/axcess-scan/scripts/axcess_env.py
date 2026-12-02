@@ -278,9 +278,17 @@ def source_state(source: Path) -> dict:
 
 
 def installed(home: Home) -> dict | None:
-    """The install record, when the code it names is still usable."""
+    """The install record, when that install finished and its code is still usable.
+
+    An install marks its record unfinished (``state`` "installing") before
+    its first change, and finished only after its last step. An install that
+    stopped partway, an upgrade included, can hold code, packages and a web
+    interface from different versions, so it is never started.
+    """
     record = read_json(home.install_record)
     if not record or not record.get("source"):
+        return None
+    if record.get("state") == "installing":
         return None
     state = source_state(Path(str(record["source"])))
     if not all(state.values()):
@@ -777,6 +785,25 @@ def cmd_install(args: argparse.Namespace) -> int:
         return _install(args, lambda home: stack.enter_context(_holding_the_lock(home)))
 
 
+def _install_environment(app: Path) -> dict:
+    """The environment for the install steps: they change Axcess's own folder only.
+
+    ``uv sync`` installs into the environment UV_PROJECT_ENVIRONMENT names
+    and removes every package the lock does not list. UV_PROJECT and
+    UV_WORKING_DIR change which project it finds, and VIRTUAL_ENV names some
+    other environment. One of these set for another project would sync, and
+    empty, that project's environment, so they are left out and the steps get
+    Axcess's own ``.venv``.
+    """
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"VIRTUAL_ENV", "UV_PROJECT", "UV_WORKING_DIR"}
+    }
+    env["UV_PROJECT_ENVIRONMENT"] = str(app / ".venv")
+    return env
+
+
 def _install(args: argparse.Namespace, hold) -> int:
     home = home_from(args.home)
     if not supported_platform():
@@ -823,6 +850,7 @@ def _install(args: argparse.Namespace, hold) -> int:
                 "source": str(source),
                 "commit": _git(source, "rev-parse", "HEAD"),
                 "own_download": False,
+                "state": "installed",
                 "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             },
         )
@@ -849,12 +877,32 @@ def _install(args: argparse.Namespace, hold) -> int:
 
     hold(home)
     home.data.mkdir(parents=True, exist_ok=True)
-    steps = _fetch_code(home, commit)
     app = home.app
     frontend = app / FRONTEND
-    env = {key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"}
+    env = _install_environment(app)
     previous = read_json(home.install_record) or {}
-    same_version = previous.get("commit") == commit and previous.get("own_download") is True
+    # Steps are skipped only for a finished install of this same version.
+    same_version = (
+        previous.get("commit") == commit
+        and previous.get("own_download") is True
+        and previous.get("state", "installed") == "installed"
+    )
+    # Unfinished from here until the last step has run (see ``installed``).
+    write_json(
+        home.install_record,
+        dict(previous, source=str(app), commit=commit, own_download=True, state="installing"),
+    )
+    try:
+        steps = _fetch_code(home, commit)
+    except Stop as stop:
+        if stop.code == EXIT_REFUSED:
+            # Refused before any change, so the previous install stands as it was.
+            if previous:
+                write_json(home.install_record, previous)
+            else:
+                with contextlib.suppress(OSError):
+                    home.install_record.unlink()
+        raise
     state = source_state(app)
 
     if not (same_version and state["web_packages"]):
@@ -898,6 +946,7 @@ def _install(args: argparse.Namespace, hold) -> int:
             "commit": commit,
             "own_download": True,
             "alfa": alfa,
+            "state": "installed",
             "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         },
     )
@@ -919,6 +968,13 @@ def cmd_start(args: argparse.Namespace) -> int:
     home = home_from(args.home)
     record = installed(home)
     if record is None:
+        if (read_json(home.install_record) or {}).get("state") == "installing":
+            raise Stop(
+                EXIT_NEEDS_PERSON,
+                "The last install did not finish, so Axcess was not started: its code, "
+                "packages and interface may not match. Run install --agree again; it redoes "
+                "the steps for this version.",
+            )
         raise Stop(EXIT_NEEDS_PERSON, "Axcess is not installed yet. Run check, then install.")
     running = load_instance(home)
     if running is not None:
@@ -1054,6 +1110,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "home": str(home.root),
         "installed": bool(record),
         "installed_version": (record or {}).get("commit"),
+        "install_unfinished": (read_json(home.install_record) or {}).get("state") == "installing",
         "running": instance is not None,
     }
     if instance is not None:

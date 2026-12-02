@@ -1676,6 +1676,129 @@ def test_install_holds_the_instance_lock_while_it_works(
     assert axcess_env._lock_held(home) is False
 
 
+def test_an_unfinished_install_is_never_started(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An install that stopped partway, an upgrade included, can hold code,
+    # packages and a web interface from different versions.
+    monkeypatch.setattr(axcess_env, "source_state", built_checkout)
+    monkeypatch.setattr(axcess_env, "load_instance", lambda _home: None)
+    home = axcess_env.home_from(str(tmp_path))
+    axcess_env.write_json(
+        home.install_record,
+        {
+            "source": str(tmp_path / "app"),
+            "commit": "c" * 40,
+            "own_download": True,
+            "state": "installing",
+        },
+    )
+
+    code = axcess_env.main(["--home", str(tmp_path), "start"])
+    refused = json.loads(capsys.readouterr().out)
+    status_code = axcess_env.main(["--home", str(tmp_path), "status"])
+    status = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert "did not finish" in refused["message"]
+    assert not home.instance_record.exists()
+    assert axcess_env.installed(home) is None
+    assert status_code == axcess_env.EXIT_DONE
+    assert status["installed"] is False
+    assert status["install_unfinished"] is True
+
+
+def test_install_marks_itself_unfinished_until_its_last_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(axcess_env, "find_tools", all_tools_found)
+    monkeypatch.setattr(axcess_env, "source_state", built_checkout)
+    home = axcess_env.home_from(str(tmp_path / "axcess"))
+    seen: list[Any] = []
+
+    def first_step_fails(_home: Any, _commit: str) -> list[dict[str, Any]]:
+        seen.append((axcess_env.read_json(home.install_record) or {}).get("state"))
+        raise axcess_env.Stop(axcess_env.EXIT_FAILED, "The download stopped.")
+
+    monkeypatch.setattr(axcess_env, "_fetch_code", first_step_fails)
+
+    code = axcess_env.main(["--home", str(home.root), "install", "--agree"])
+    capsys.readouterr()
+
+    assert code == axcess_env.EXIT_FAILED
+    assert seen == ["installing"]
+    assert (axcess_env.read_json(home.install_record) or {}).get("state") == "installing"
+    assert axcess_env.installed(home) is None
+
+
+def test_a_refused_install_leaves_the_previous_install_as_it_was(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(axcess_env, "find_tools", all_tools_found)
+    home = axcess_env.home_from(str(tmp_path / "axcess"))
+    previous = {
+        "source": str(home.app),
+        "commit": "a" * 40,
+        "own_download": True,
+        "state": "installed",
+    }
+    axcess_env.write_json(home.install_record, previous)
+
+    def refused(_home: Any, _commit: str) -> list[dict[str, Any]]:
+        raise axcess_env.Stop(axcess_env.EXIT_REFUSED, "The code folder was left alone.")
+
+    monkeypatch.setattr(axcess_env, "_fetch_code", refused)
+
+    code = axcess_env.main(["--home", str(home.root), "install", "--agree"])
+    capsys.readouterr()
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert axcess_env.read_json(home.install_record) == previous
+
+
+def test_install_steps_use_axcess_own_environment(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # uv sync installs into the environment these name, and removes every
+    # package that Axcess's lock does not list.
+    other = tmp_path / "other"
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(other / ".venv"))
+    monkeypatch.setenv("VIRTUAL_ENV", str(other / ".venv"))
+    monkeypatch.setenv("UV_PROJECT", str(other))
+    monkeypatch.setattr(axcess_env, "find_tools", all_tools_found)
+    monkeypatch.setattr(axcess_env, "_fetch_code", lambda _home, _commit: [])
+    monkeypatch.setattr(
+        axcess_env,
+        "source_state",
+        lambda _source: {
+            "code": True,
+            "web_packages": False,
+            "web_interface": False,
+            "python_environment": False,
+        },
+    )
+    steps: list[tuple[list[str], dict[str, str]]] = []
+
+    def step(
+        _home: Any, name: str, command: list[str], _cwd: Path, env: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        steps.append((command, dict(env or {})))
+        return {"step": name, "seconds": 0.0}
+
+    monkeypatch.setattr(axcess_env, "_step", step)
+    home = axcess_env.home_from(str(tmp_path / "axcess"))
+
+    code = axcess_env.main(["--home", str(home.root), "install", "--agree"])
+    capsys.readouterr()
+
+    (uv_env,) = [env for command, env in steps if command[:2] == ["uv", "sync"]]
+    assert code == axcess_env.EXIT_DONE
+    assert uv_env["UV_PROJECT_ENVIRONMENT"] == str(home.app / ".venv")
+    assert "VIRTUAL_ENV" not in uv_env
+    assert "UV_PROJECT" not in uv_env
+    assert (axcess_env.read_json(home.install_record) or {}).get("state") == "installed"
+
+
 def test_start_waits_for_an_install_under_way(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
