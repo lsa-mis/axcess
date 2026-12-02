@@ -260,6 +260,12 @@ def form(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any], str
     return calls
 
 
+@pytest.fixture(autouse=True)
+def no_wait_for_a_late_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A start retried after a lost answer looks once, not for EARLIER_START_WAIT_S."""
+    monkeypatch.setattr(axcess_scan, "EARLIER_START_WAIT_S", 0.0)
+
+
 @pytest.fixture
 def instance(api: FakeApi, monkeypatch: pytest.MonkeyPatch) -> None:
     """Point the scripts at the stand-in API, as if this skill had started it."""
@@ -2694,3 +2700,86 @@ def test_a_stopped_installs_git_lock_is_cleared_once_it_is_old(
 
     assert "may still be working" in waiting.value.payload["message"]
     assert _git_here(home.app, "rev-parse", "HEAD") == second
+
+
+# --- a quick retry, and passwords in web addresses ---------------------------
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_quick_retry_keeps_looking_for_a_report_on_its_way(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Axcess makes the report while it handles the start, which a quick
+    # retry can get to first. The retry looks again before saying none.
+    api.on("POST", "/api/scans", 201, {"scan_id": 7})
+    plan_id = public_plan(capsys, tmp_path)
+    lose_the_answer_to_one_start(monkeypatch, arrived=False)
+    run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    looks: list[int | None] = [None, None, 7]
+    monkeypatch.setattr(axcess_scan, "_earlier_start", lambda _port, _plan, _sent: looks.pop(0))
+    monkeypatch.setattr(axcess_scan, "EARLIER_START_WAIT_S", 60.0)
+    monkeypatch.setattr(axcess_scan.time, "sleep", lambda _seconds: None)
+    stored_as(api, 7, "public", plan_body(tmp_path, plan_id))
+
+    code, found = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_DONE, found
+    assert found["report"] == 7
+    assert looks == []
+    assert api.sent("POST", "/api/scans") == []
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_an_address_with_a_password_is_never_planned_saved_or_sent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    address = "https://someone:not-a-real-secret@example.test/"
+
+    code, refused = run(capsys, tmp_path, "plan", "--pathway", "public", "--url", address)
+
+    assert code == axcess_env.EXIT_BAD_INPUT
+    assert "not-a-real-secret" not in json.dumps(refused)
+    assert api.requests == []
+    assert not (tmp_path / "run" / "plans").exists() or not any(
+        (tmp_path / "run" / "plans").iterdir()
+    )
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_summary_and_evidence_never_pass_on_a_password_in_an_address(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    # A report started elsewhere, for example from the app, may carry one.
+    with_userinfo = "https://someone:not-a-real-secret@example.test/"
+    api.on("GET", "/api/scans/7", 200, dict(scan_detail("completed"), seed_url=with_userinfo))
+    api.on("GET", "/api/scans/7/issue-counts", 200, {"issue_count": 0, "occurrence_count": 0})
+    api.on("GET", "/api/scans/7/issues", 200, {"rows": []})
+    brief = f"# Fix brief for {with_userinfo}\n"
+    api.on("GET", "/api/scans/7/export/brief", 200, brief, REDACTED)
+
+    code, summary = run(capsys, tmp_path, "summary", "--report", "7")
+    evidence_code, saved = run(capsys, tmp_path, "evidence", "--report", "7", "--agree")
+
+    assert code == axcess_env.EXIT_DONE, summary
+    assert "not-a-real-secret" not in json.dumps(summary)
+    assert "https://example.test/" in summary["text"]
+    assert evidence_code == axcess_env.EXIT_DONE, saved
+    assert "not-a-real-secret" not in Path(saved["saved_to"]).read_text()
+
+
+@pytest.mark.parametrize(
+    ("address", "carries"),
+    [
+        ("https://someone:not-a-real-secret@example.test/", True),
+        ("someone:not-a-real-secret@example.test", True),
+        ("https://someone@example.test/", True),
+        ("https://example.test/a@b", False),
+        ("example.test/path", False),
+    ],
+)
+def test_a_user_name_or_password_in_an_address_is_recognized(address: str, carries: bool) -> None:
+    assert axcess_scan.has_credentials(address) is carries
+    assert "not-a-real-secret" not in axcess_scan.without_credentials(address)

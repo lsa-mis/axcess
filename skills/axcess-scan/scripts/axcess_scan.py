@@ -108,6 +108,11 @@ START_SLACK_S = 2.0
 # How long a command waits for another command of the same plan to finish
 # (``_plan_lock``). Longer than the longest request a command makes.
 PLAN_LOCK_WAIT_S = 150.0
+# How long a start retried after a lost answer keeps looking for the report
+# before it says none has appeared yet. Axcess makes the report while it
+# handles the start, which can take a while for a sign-in scan, and a quick
+# retry can get there first.
+EARLIER_START_WAIT_S = 15.0
 UNANSWERED = (
     "This skill cannot tell whether the scan started. Run start again with the same plan "
     "id: it looks in Axcess for a report this plan made, and never sends the plan again."
@@ -136,6 +141,21 @@ def plain(text: object) -> str:
     ):
         words = words.replace(old, new)
     return words
+
+
+# A user name and password written into a web address: scheme://user:pass@host.
+_URL_CREDENTIALS = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@:]+(?::[^/\s@]*)?@")
+
+
+def has_credentials(address: object) -> bool:
+    """True when a web address carries a user name or a password (user:pass@host)."""
+    text = str(address or "").strip()
+    return bool(_URL_CREDENTIALS.match(text if "://" in text else "https://" + text))
+
+
+def without_credentials(text: object) -> str:
+    """``text`` with any user name and password taken out of the web addresses in it."""
+    return _URL_CREDENTIALS.sub(r"\1", str(text or ""))
 
 
 def refusal_text(body: object) -> str:
@@ -410,6 +430,16 @@ def _changes(pairs: list[str] | None) -> list[list[str]]:
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
+    if has_credentials(args.url):
+        # Checked before anything is saved or sent, and never repeated back.
+        raise env.Stop(
+            env.EXIT_BAD_INPUT,
+            "That address has a user name or a password in it, so nothing was planned, saved "
+            "or sent. Axcess never takes a password: ask the person for the address without "
+            "it, and suggest they change that password, since it has left this computer. For "
+            "pages behind a sign-in, plan a sign-in scan: the person signs in in the browser "
+            "window.",
+        )
     home = env.home_from(args.home)
     instance = env.require_instance(home)
     port, source = instance["port"], instance["source"]
@@ -562,6 +592,16 @@ def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
     return matches[0] if matches else None
 
 
+def _earlier_start_after_a_wait(port: int, plan: dict, sent_at: float) -> int | None:
+    """``_earlier_start``, looked at again for up to EARLIER_START_WAIT_S while it finds none."""
+    deadline = time.time() + EARLIER_START_WAIT_S
+    while True:
+        found = _earlier_start(port, plan, sent_at)
+        if found is not None or time.time() >= deadline:
+            return found
+        time.sleep(3)
+
+
 @contextlib.contextmanager
 def _plan_lock(home: env.Home, plan_id: str):
     """Hold the plan's lock: one command at a time for one plan.
@@ -651,7 +691,7 @@ def cmd_start(args: argparse.Namespace) -> int:
             sent_at = float(run["sent_at"])
         except (TypeError, ValueError):
             sent_at = 0.0
-        found = _earlier_start(port, plan, sent_at)
+        found = _earlier_start_after_a_wait(port, plan, sent_at)
         if found is not None:
             run.pop("sent_at", None)
             run.update(
@@ -685,9 +725,10 @@ def cmd_start(args: argparse.Namespace) -> int:
         raise env.Stop(
             env.EXIT_NEEDS_PERSON,
             "An earlier start of this plan got no answer, and Axcess shows no report from "
-            "it. Nothing was sent: that start may still begin a scan, and sending the plan "
-            "again could start a second one. Check the reports in Axcess with the person. "
-            "If no scan from it appears, run plan again and ask the person again.",
+            "it yet. Nothing was sent: that start may still begin a scan, and sending the "
+            "plan again could start a second one. Run start again in a minute: it only looks. "
+            "If still no report appears, check the reports in Axcess with the person, then "
+            "run plan again and ask the person again.",
         )
 
     # Recorded before sending: if the answer is lost, the next start of this
@@ -928,15 +969,15 @@ def cmd_sign_in_start(args: argparse.Namespace) -> int:
             sent_at = float(run["start_sent_at"])
         except (TypeError, ValueError):
             sent_at = 0.0
-        found = _earlier_start(port, plan, sent_at)
+        found = _earlier_start_after_a_wait(port, plan, sent_at)
         if found is None:
             raise env.Stop(
                 env.EXIT_NEEDS_PERSON,
                 "An earlier start of this sign-in got no answer, and Axcess shows no report "
-                "from it. Nothing was sent: that start may still begin a scan, and sending it "
-                "again could start a second one. Check the reports in Axcess with the person, "
-                "and run sign-in status. If no scan from it appears, cancel the sign-in and "
-                "run plan again.",
+                "from it yet. Nothing was sent: that start may still begin a scan, and sending "
+                "it again could start a second one. Run sign-in start again in a minute: it "
+                "only looks. If still no report appears, check the reports in Axcess with the "
+                "person, and run sign-in status, before you cancel the sign-in and plan again.",
             )
         run.pop("start_sent_at", None)
         run.update(
@@ -1286,7 +1327,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
     payload = {
         "ok": True,
         "report": args.report,
-        "website": scan.get("seed_url"),
+        "website": without_credentials(scan.get("seed_url")) or None,
         "status": words["status"],
         "running": scan.get("status") == "running",
         "how_it_ran": words["how_it_ran"],
@@ -1298,7 +1339,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
         "report_url": url,
         "issues_url": url + "/issues",
         "text": _results_text(
-            args.report, str(scan.get("seed_url")), words, checks, counts, url, top
+            args.report, without_credentials(scan.get("seed_url")), words, checks, counts, url, top
         ),
         "evidence": (
             "This summary holds counts, names and addresses only. Element code and image "
@@ -1351,7 +1392,8 @@ def cmd_evidence(args: argparse.Namespace) -> int:
         )
     saved = home.evidence / ("report-%d.fix-brief.md" % args.report)
     saved.parent.mkdir(parents=True, exist_ok=True)
-    saved.write_text(body, encoding="utf-8")
+    # A report started elsewhere may carry a password in an address.
+    saved.write_text(without_credentials(body), encoding="utf-8")
     # For its owner only: a sign-in scan's brief describes pages behind the sign-in.
     os.chmod(saved, 0o600)
     return env.emit(
