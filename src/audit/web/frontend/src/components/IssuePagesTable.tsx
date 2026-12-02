@@ -17,7 +17,7 @@ import {
   TableStatus,
 } from "./table/Table";
 import { compareText, sortWords, type Sort, type SortKind } from "./table/sort";
-import { CheckedChip, withReturnTrail } from "./ui";
+import { CheckedChip, withReturnTrail, StatusMessage } from "./ui";
 import type { IssuePage, IssueRow } from "../api/types";
 import { STATUS_LABEL } from "../lib/terms";
 
@@ -216,9 +216,9 @@ export default function IssuePagesTable({
             region, which stays in the page (SC 4.1.3 Status Messages, Level
             AA). A search's match count still shows, because nothing else
             says how many rows a search left. */}
-        <p role="status" className="sr-only">
+        <StatusMessage className="sr-only">
           Sorted by {describeSort(sort)}.
-        </p>
+        </StatusMessage>
         {needle && (
           <TableStatus>
             {visible.length} of {pages.length} page{pages.length === 1 ? "" : "s"} match.

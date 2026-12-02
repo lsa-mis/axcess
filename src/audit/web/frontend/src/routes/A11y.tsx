@@ -13,8 +13,7 @@ import {
   PageLink,
   pageEvidencePath,
   Select,
-  StatCard,
-} from "../components/ui";
+  StatCard, StatusMessage } from "../components/ui";
 import { withoutUserinfo } from "../components/ReportCrumb";
 import type {
   A11ySCGroup,
@@ -556,9 +555,9 @@ function StatusCell({
           Status not saved. Try again.
         </span>
       ) : mutation.isSuccess ? (
-        <span className="text-2xs text-fg-muted" role="status">
+        <StatusMessage as="span" className="text-2xs text-fg-muted">
           Status saved
-        </span>
+        </StatusMessage>
       ) : null}
     </div>
   );

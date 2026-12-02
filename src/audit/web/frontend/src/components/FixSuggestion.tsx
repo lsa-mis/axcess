@@ -24,7 +24,7 @@ import { useAiSetup } from "../hooks/useAiSetup";
 import { parseServerTime } from "../lib/serverTime";
 import { AiStatus } from "./AiStatus";
 import Tabs from "./Tabs";
-import { Button, Card, ExternalLinkButton, LinkButton, relativeTime } from "./ui";
+import { Button, Card, ExternalLinkButton, LinkButton, relativeTime, StatusMessage } from "./ui";
 
 /**
  * "Suggest a fix (AI)" for one occurrence, and the suggestion it produces.
@@ -359,14 +359,13 @@ export default function FixSuggestion({
       {/* One live region for every status. Visible while waiting or after a
           failure; read to screen readers only once ready, where the answer
           below shows it. */}
-      <p
-        role="status"
+      <StatusMessage
         aria-live="polite"
         aria-atomic="true"
         className={record.status === "ready" ? "sr-only" : "mt-2 text-sm text-fg"}
       >
         {statusSentence(record, availability)}
-      </p>
+      </StatusMessage>
 
       {waiting && <TimeSoFar since={record.created_at} />}
       {/* "Stop this suggestion", not a bare "Stop": a button says what it
@@ -416,9 +415,9 @@ export default function FixSuggestion({
         </div>
       )}
       {record.status === "failed" && aiSetup && (
-        <p role="status" aria-live="polite" className={startMessage ? "mt-2 text-sm text-fg" : "sr-only"}>
+        <StatusMessage aria-live="polite" className={startMessage ? "mt-2 text-sm text-fg" : "sr-only"}>
           {startMessage}
-        </p>
+        </StatusMessage>
       )}
       {record.status === "failed" && startService.data?.state === "model_missing" && (
         <p className="mt-2">
@@ -775,13 +774,13 @@ function CopyButton({ value, name }: { value: string; name: string }) {
         <Copy className="h-3.5 w-3.5" aria-hidden />
         Copy<span className="sr-only"> {name}</span>
       </Button>
-      <span role="status" className="text-xs text-fg-muted">
+      <StatusMessage as="span" className="text-xs text-fg-muted">
         {result && (
           <span key={result.attempt}>
             {result.ok ? "Copied" : "Your browser blocked copying. Select the text and copy it."}
           </span>
         )}
-      </span>
+      </StatusMessage>
     </div>
   );
 }

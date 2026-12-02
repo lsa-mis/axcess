@@ -20,7 +20,7 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { parseSortParam, sortParam, sortWords, type Sort, type SortKind } from "../components/table/sort";
-import { Card, EmptyState, LinkButton, PageActionLinks, PageLink } from "../components/ui";
+import { Card, EmptyState, LinkButton, PageActionLinks, PageLink, StatusMessage } from "../components/ui";
 import { useTablePageSize } from "../hooks/usePreferences";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { CLICK_THROUGH_STATES_LABEL } from "../lib/labels";
@@ -198,9 +198,9 @@ export default function PagesVisitedRoute() {
   }
   if (!scanQuery.data || !pagesQuery.data) {
     return (
-      <p className="text-sm text-fg-muted" role="status">
+      <StatusMessage className="text-sm text-fg-muted">
         Loading pages visited…
-      </p>
+      </StatusMessage>
     );
   }
 

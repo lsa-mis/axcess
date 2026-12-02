@@ -3,7 +3,7 @@ import { useModalDialog } from "../hooks/useModalDialog";
 import { useQuery } from "@tanstack/react-query";
 import { AlertOctagon, AlertTriangle, ExternalLink, Info, Ruler, X, type LucideIcon } from "lucide-react";
 import { api } from "../api/client";
-import { Button, Card } from "./ui";
+import { Button, Card, StatusMessage } from "./ui";
 import IssuePagesTable from "./IssuePagesTable";
 import ScreenReaderSteps from "./ScreenReaderSteps";
 import type { AbilityLabel, IssueDetail, IssueRow } from "../api/types";
@@ -51,7 +51,7 @@ export default function IssueEvidence({
     );
   }
   if (!data || isLoading) {
-    return <p className="px-4 py-6 text-sm text-fg-muted" role="status">Loading pages…</p>;
+    return <StatusMessage className="px-4 py-6 text-sm text-fg-muted">Loading pages…</StatusMessage>;
   }
 
   const { row, pages } = data;

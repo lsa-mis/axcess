@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Download } from "lucide-react";
 import type { DownloadedFile } from "../api/client";
 import { cn } from "../lib/cn";
-import { Button } from "./ui";
+import { Button, StatusMessage } from "./ui";
 
 /**
  * One view's download button, with what it is doing in words: the
@@ -69,13 +69,12 @@ export default function FileDownload({
         <Download className="h-4 w-4" aria-hidden />
         {state.busy ? busyLabel : label}
       </Button>
-      <p
-        role="status"
+      <StatusMessage
         aria-live="polite"
         className={cn("max-w-xs text-right text-xs", state.error ? "text-sev-critical" : "text-fg-muted")}
       >
         {state.message}
-      </p>
+      </StatusMessage>
     </div>
   );
 }

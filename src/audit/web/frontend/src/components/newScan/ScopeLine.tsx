@@ -2,6 +2,7 @@ import { AlertOctagon, Check, Loader2 } from "lucide-react";
 import type { ScopePreview } from "../../api/types";
 import { SUMMARY } from "./copy";
 import type { ScopePreviewState } from "./useScopePreview";
+import { StatusMessage } from "../ui";
 
 /**
  * What the crawler will actually do with the address, in a sentence.
@@ -27,36 +28,36 @@ export default function ScopeLine({
   // render, so the status region has nothing to announce until it changes.
   if (state === "idle") {
     return (
-      <p id={id} role="status" className="text-sm font-semibold text-umich-blue">
+      <StatusMessage id={id} className="text-sm font-semibold text-umich-blue">
         {SUMMARY.siteEmpty}
-      </p>
+      </StatusMessage>
     );
   }
 
   if (state === "checking") {
     return (
-      <p id={id} role="status" className="flex items-start gap-2 text-sm text-fg-muted">
+      <StatusMessage id={id} className="text-sm text-fg-muted" innerClassName="flex items-start gap-2">
         <Loader2
           className="mt-0.5 h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none"
           aria-hidden
         />
         <span>Checking the address…</span>
-      </p>
+      </StatusMessage>
     );
   }
 
   if (state === "error" || !data) {
     return (
-      <p id={id} role="status" className="flex items-start gap-2 text-sm text-sev-critical">
+      <StatusMessage id={id} className="text-sm text-sev-critical" innerClassName="flex items-start gap-2">
         <AlertOctagon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
         <span>{data?.error ?? "Axcess could not tell what to scan from this address. Check the address and try again."}</span>
-      </p>
+      </StatusMessage>
     );
   }
 
   const tail = afterSignIn ? ", after you sign in." : ".";
   return (
-    <p id={id} role="status" className="flex items-start gap-2 text-sm text-fg">
+    <StatusMessage id={id} className="text-sm text-fg" innerClassName="flex items-start gap-2">
       <Check className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue" aria-hidden />
       <span>
         <strong>Will scan</strong>{" "}
@@ -81,6 +82,6 @@ export default function ScopeLine({
           </>
         )}
       </span>
-    </p>
+    </StatusMessage>
   );
 }

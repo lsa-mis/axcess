@@ -48,8 +48,7 @@ import {
   Button,
   Card,
   LinkButton,
-  PageHeader,
-} from "../components/ui";
+  PageHeader, StatusMessage } from "../components/ui";
 import ProtectedScanSteps, {
   type ProtectedScanStage,
 } from "../components/ProtectedScanSteps";
@@ -544,9 +543,9 @@ export default function ProtectedCompanionRoute() {
             </p>
           </div>
           {protectedScan.isFetching && (
-            <span className="text-xs text-fg-muted" role="status">
+            <StatusMessage as="span" className="text-xs text-fg-muted">
               Refreshing counts…
-            </span>
+            </StatusMessage>
           )}
         </div>
         <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

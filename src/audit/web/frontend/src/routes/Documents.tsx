@@ -58,7 +58,7 @@ import {
   type Sort,
   type SortKind,
 } from "../components/table/sort";
-import { Card, EmptyState, LinkButton, withReturnTrail } from "../components/ui";
+import { Card, EmptyState, LinkButton, withReturnTrail, StatusMessage } from "../components/ui";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { dayKey } from "../lib/days";
 import { dateRangeValue, parseDateRange } from "../components/table/FilterDate";
@@ -495,9 +495,9 @@ export default function DocumentsRoute() {
   }
   if (!scanQuery.data || !filesQuery.data) {
     return (
-      <p className="text-sm text-fg-muted" role="status">
+      <StatusMessage className="text-sm text-fg-muted">
         Loading documents…
-      </p>
+      </StatusMessage>
     );
   }
 
@@ -553,9 +553,9 @@ export default function DocumentsRoute() {
       )}
 
       {/* The order, said to a screen reader on every change, as on Issues. */}
-      <p role="status" className="sr-only">
+      <StatusMessage className="sr-only">
         {describeSort(sort)}.
-      </p>
+      </StatusMessage>
 
       {/* No overflow-hidden: it would clip the Filter menu's panel, as on Issues. */}
       <Card>

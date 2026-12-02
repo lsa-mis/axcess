@@ -7,7 +7,7 @@ import type { CoverageFound } from "../../api/types";
 import { cn } from "../../lib/cn";
 import { AXE_CATEGORY_LABEL, FOUND_LAYER_LABEL } from "../../lib/terms";
 import Loading from "../Loading";
-import { Button, Card, EmptyState, LinkButton, Select } from "../ui";
+import { Button, Card, EmptyState, LinkButton, Select, StatusMessage } from "../ui";
 import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion } from "../table/Table";
 import { ExternalTextLink, compareSc, formatCount, percent } from "./coverageParts";
 
@@ -115,11 +115,11 @@ export default function FoundView() {
             })),
           ]}
         />
-        <p role="status" className="max-w-measure text-sm leading-6 text-fg-muted">
+        <StatusMessage className="max-w-measure text-sm leading-6 text-fg-muted">
           Counting {data.scans_included === 1 ? "1 report" : `${data.scans_included} completed reports`}:{" "}
           {formatCount(total)} occurrences. Left out: {formatCount(data.layers.excluded_not_a_problem)} marked “Not a
           problem” and {formatCount(data.layers.excluded_records)} kept only as records.
-        </p>
+        </StatusMessage>
       </Card>
 
       <ByCheck data={data} />

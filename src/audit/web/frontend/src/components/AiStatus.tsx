@@ -11,7 +11,7 @@ import {
   AI_TIER_LABEL,
   type AiStateKind,
 } from "../lib/terms";
-import { Button } from "./ui";
+import { Button, StatusMessage } from "./ui";
 
 /** A setup is saved and every file it needs is on this computer. */
 export function aiIsSetUp(plan: AiPlan): boolean {
@@ -175,6 +175,6 @@ export function AiStatus({ heading = false }: { heading?: boolean }) {
       onClick={() => { if (!start.isPending) start.mutate(); }}>
       Start AI again
     </Button>}
-    <p role="status" className={message ? "" : "sr-only"}>{message}</p>
+    <StatusMessage className={message ? "" : "sr-only"}>{message}</StatusMessage>
   </div>;
 }

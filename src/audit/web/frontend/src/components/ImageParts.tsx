@@ -8,7 +8,7 @@ import { useModalDialog } from "../hooks/useModalDialog";
 import { cn } from "../lib/cn";
 import { copyText } from "../lib/clipboard";
 import { ALT_VERDICT_LABEL, ALT_VERDICT_SOURCE_LABEL } from "../lib/terms";
-import { AltTag, Button, LinkButton } from "./ui";
+import { AltTag, Button, LinkButton, StatusMessage } from "./ui";
 
 /**
  * The parts the Images tab (routes/Images.tsx) and one image's page
@@ -338,9 +338,9 @@ export function ImageViewer({ image, onClose }: { image: ReportImage | null; onC
                 <ZoomIn className="h-4 w-4" aria-hidden />
                 Zoom in<span className="sr-only"> on the image</span>
               </Button>
-              <p role="status" aria-live="polite" className="text-sm text-fg-muted tabular-nums">
+              <StatusMessage aria-live="polite" className="text-sm text-fg-muted tabular-nums">
                 Shown at {Math.round(zoom * 100)}%
-              </p>
+              </StatusMessage>
             </div>
             <div
               ref={view}

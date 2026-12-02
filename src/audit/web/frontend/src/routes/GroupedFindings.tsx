@@ -13,8 +13,7 @@ import {
   Select,
   SeverityChip,
   StatCard,
-  StatusChip,
-} from "../components/ui";
+  StatusChip, StatusMessage } from "../components/ui";
 import { withoutUserinfo } from "../components/ReportCrumb";
 import type {
   FindingStatus,
@@ -370,9 +369,9 @@ function BulkStatusBar({
           : `Change status of all ${findingIds.length}`}
       </Button>
       {mutation.isSuccess && (
-        <span className="text-xs text-fg-subtle" role="status">
+        <StatusMessage as="span" className="text-xs text-fg-subtle">
           Status changed for {mutation.data?.updated ?? 0}
-        </span>
+        </StatusMessage>
       )}
       {mutation.isError && (
         <span className="text-xs text-sev-critical" role="alert">

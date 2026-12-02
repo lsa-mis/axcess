@@ -23,7 +23,7 @@ import {
   FIX_BRIEF_SCOPE_NOTE,
   REDACTION_LIMITS,
 } from "../lib/terms";
-import { Button, Checkbox } from "./ui";
+import { Button, Checkbox, StatusMessage } from "./ui";
 
 /**
  * The report's downloads, behind one control.
@@ -455,9 +455,9 @@ export default function ExportMenu({
       {/* Outside the panel, so a download that finishes after the panel is
           closed is still announced; a live region inside a hidden element
           says nothing. */}
-      <p role="status" className="sr-only">
+      <StatusMessage className="sr-only">
         {announcement}
-      </p>
+      </StatusMessage>
 
       <div
         ref={panelRef}

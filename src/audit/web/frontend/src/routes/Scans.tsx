@@ -16,8 +16,7 @@ import {
   ScanStatusBadge,
   ScanTag,
   buttonClasses,
-  relativeTime,
-} from "../components/ui";
+  relativeTime, StatusMessage } from "../components/ui";
 import { withoutUserinfo } from "../components/ReportCrumb";
 import { cn } from "../lib/cn";
 import { RULE_CHECK_HELP } from "../lib/labels";
@@ -509,7 +508,7 @@ export default function ScansRoute() {
           Could not load reports. Refresh the page to try again.
         </p>
       ) : isLoading ? (
-        <p role="status">Loading reports…</p>
+        <StatusMessage>Loading reports…</StatusMessage>
       ) : sites.length === 0 && protectedScans.length === 0 ? (
         <EmptyState
           title="No reports yet"
@@ -532,18 +531,18 @@ export default function ScansRoute() {
                 <TableSearch label="Search sites" id="site-search" value={search} onChange={setSearch} />
                 {/* Always mounted, so the count is announced when it changes;
                     empty, and so invisible, while there is no search. */}
-                <p role="status" className="text-xs text-fg-muted">
+                <StatusMessage className="text-xs text-fg-muted">
                   {query &&
                     `${matchingSites.length} of ${sites.length} ${sites.length === 1 ? "site matches" : "sites match"} “${search.trim()}”.`}
-                </p>
+                </StatusMessage>
               </TableBar>
             )}
           >
             {/* The order, for screen readers only: the sorted header's chip
                 shows it (SC 4.1.3, see the comment on this route). */}
-            <p role="status" className="sr-only">
+            <StatusMessage className="sr-only">
               Sorted by {SORT_LABELS[sort.column]}, {sortWords(SORT_KINDS[sort.column], sort.direction)}.
-            </p>
+            </StatusMessage>
             <TableRegion label="Public reports table">
               <Table
                 ruled

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { api } from "../api/client";
-import { Button, Card, PageHeader } from "../components/ui";
+import { Button, Card, PageHeader, StatusMessage } from "../components/ui";
 
 /**
  * First launch offers two named actions with no preselected download consent.
@@ -55,7 +55,7 @@ export default function AiWelcome() {
           Continue without AI
         </Button>
       </div>
-      {choice.isPending && <p role="status">Saving your choice…</p>}
+      {choice.isPending && <StatusMessage>Saving your choice…</StatusMessage>}
       {choice.error && <p role="alert">
         {choice.error instanceof Error ? choice.error.message : "Your choice could not be saved."}
       </p>}

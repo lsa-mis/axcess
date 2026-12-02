@@ -1,4 +1,5 @@
 import { cn } from "../lib/cn";
+import { StatusMessage } from "./ui";
 
 /**
  * The Axcess mark with its crawl ring split away from the inner 'a'.
@@ -58,16 +59,14 @@ export default function Loading({
   className?: string;
 }) {
   return (
-    <div
-      role="status"
+    <StatusMessage
+      as="div"
       aria-live="polite"
-      className={cn(
-        "flex flex-col items-center justify-center gap-4 p-8 text-center",
-        className,
-      )}
+      className={cn("flex flex-col items-center justify-center p-8 text-center", className)}
+      innerClassName="flex flex-col items-center gap-4"
     >
       <SpinningMark className="h-20 w-20 text-umich-blue" />
       <p className="text-base font-medium text-fg-muted">{label}</p>
-    </div>
+    </StatusMessage>
   );
 }

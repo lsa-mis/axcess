@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { NewScanPayload } from "../api/types";
-import { Checkbox, PageHeader } from "../components/ui";
+import { Checkbox, PageHeader, StatusMessage } from "../components/ui";
 import { LocalSignInCard, type SignInEnd } from "../components/LocalLoginScan";
 import { GoogleSignInCard } from "../components/GoogleSignInCard";
 import { AUTHORIZATION, GOOGLE_SIGN_IN, IMAGE_ACK, RECOVERY, SIGN_IN } from "../components/newScan/copy";
@@ -534,8 +534,7 @@ export default function NewScanRoute() {
 
       {fromScanId !== null && !inCard && !inGoogleCard && (
         // Mounted before the fetch settles, so the result is announced.
-        <p
-          role="status"
+        <StatusMessage
           className="mb-5 rounded-xs border border-umich-blue/30 bg-umich-blue/[0.04] px-4 py-3 text-sm text-fg"
         >
           {previousSettings.isError ? (
@@ -551,14 +550,13 @@ export default function NewScanRoute() {
           ) : (
             RECOVERY.loading(fromScanId)
           )}
-        </p>
+        </StatusMessage>
       )}
 
       {endNotice && !inCard && !inGoogleCard && (
-        <p
+        <StatusMessage
           ref={endNoticeRef}
           tabIndex={-1}
-          role="status"
           className="mb-5 rounded-xs border border-umich-blue/30 bg-umich-blue/[0.04] px-4 py-3 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue"
         >
           {endNotice.google
@@ -572,7 +570,7 @@ export default function NewScanRoute() {
             (endNotice.reason === "cancelled" || endNotice.reason === "expired") && (
               <> {SIGN_IN.endedGoogle}</>
             )}
-        </p>
+        </StatusMessage>
       )}
 
       {inGoogleCard ? (

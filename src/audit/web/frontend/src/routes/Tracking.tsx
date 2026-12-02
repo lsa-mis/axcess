@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
-import { Card, EmptyState, PageHeader } from "../components/ui";
+import { Card, EmptyState, PageHeader, StatusMessage } from "../components/ui";
 import {
   Cell,
   ColumnHeader,
@@ -218,11 +218,11 @@ export default function TrackingRoute() {
           >
             <TableStatus
               actions={
-                <p role="status">
+                <StatusMessage>
                   {isLoading
                     ? "Loading the roadmap…"
                     : `Showing ${rows.length} of ${allRows.length} rows${filterSummary ? ` · ${filterSummary}` : ""}`}
-                </p>
+                </StatusMessage>
               }
             >
               Sorted by {SORT_LABELS[sort]}, {sortWords(SORT_KINDS[sort], dir)}.

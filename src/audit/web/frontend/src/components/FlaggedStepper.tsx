@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { Button } from "./ui";
+import { Button, StatusMessage } from "./ui";
 import { cn } from "../lib/cn";
 
 /**
@@ -116,7 +116,7 @@ export default function FlaggedStepper({
   // again every time (SC 4.1.3 Status Messages, Level AA): unchanged text
   // is not announced, and replacing the whole element (a new React key)
   // reached Orca only as a new child of the status, which it skips (see
-  // below; checked with AT-SPI events, 2026-12-02). Focus stays on the
+  // StatusMessage; checked with AT-SPI events, 2026-12-02). Focus stays on the
   // button, as above. Rejected: moving focus to the element on Show element, which
   // would undo the recorded "keep focus on the button" decision.
   const [shown, setShown] = useState(0);
@@ -133,20 +133,10 @@ export default function FlaggedStepper({
       aria-label={noun.many}
       className={cn("inline-flex flex-wrap items-center gap-x-3 gap-y-2", className)}
     >
-      <span role="status" aria-atomic="true" className="text-2xs font-semibold text-fg-muted">
-        {/* The text sits in its own block, not straight in the status:
-            Firefox gives role="status" the Linux "status bar" role, and
-            Orca 50 skips text added straight into a status bar as browser
-            noise before it checks for a live region. Show element was
-            silent in Orca's log, and by Orca's code Previous and Next were
-            too (2026-12-02). Text in a child block reaches Orca as a live
-            region update (checked with AT-SPI events), and changes nothing
-            for other screen readers or on screen. */}
-        <span className="block">
-          {blank ? "" : many || shown > 0 ? `${noun.one} ${index + 1} of ${count}` : `1 ${noun.count}`}
-          {detail && !blank && <span className="sr-only">: {detail}</span>}
-        </span>
-      </span>
+      <StatusMessage as="span" aria-atomic="true" className="text-2xs font-semibold text-fg-muted">
+        {blank ? "" : many || shown > 0 ? `${noun.one} ${index + 1} of ${count}` : `1 ${noun.count}`}
+        {detail && !blank && <span className="sr-only">: {detail}</span>}
+      </StatusMessage>
       <span className="inline-flex flex-wrap items-center gap-2">
         {many ? (
           <>

@@ -112,10 +112,10 @@ async def test_a_skip_link_is_shown_where_it_appears_with_focus(
         group = page.get_by_role("group", name="Flagged elements", exact=True)
         status = group.get_by_role("status")
         await playwright_async.expect(status).to_contain_text("Flagged element 1 of 1")
-        await playwright_async.expect(status.locator(":scope > .block")).to_have_count(1)
+        await playwright_async.expect(status.locator(":scope > span")).to_have_count(1)
         await page.evaluate(
             """() => {
-              const block = document.querySelector('[role=group] [role=status] > .block');
+              const block = document.querySelector('[role=group] [role=status] > span');
               window.__statusTexts = [];
               new MutationObserver(() => window.__statusTexts.push(block.textContent))
                 .observe(block, { childList: true, characterData: true, subtree: true });

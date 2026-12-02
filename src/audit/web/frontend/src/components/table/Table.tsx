@@ -15,6 +15,7 @@ import {
 import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, Search } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ariaSort, nextSort, sortChip, type Sort, type SortKind } from "./sort";
+import { StatusMessage } from "../ui";
 
 /*
  * The one table design, laid out top to bottom the way every table reads:
@@ -217,9 +218,9 @@ export function TableStatus({
       )}
     >
       {announce ? (
-        <p role="status" aria-live="polite">
+        <StatusMessage aria-live="polite">
           {children}
-        </p>
+        </StatusMessage>
       ) : (
         <p>{children}</p>
       )}

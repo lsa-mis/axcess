@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { Button } from "./ui";
+import { Button, StatusMessage } from "./ui";
 import { TableBar, TableFoot } from "./table/Table";
 import { useTablePageSize } from "../hooks/usePreferences";
 
@@ -258,9 +258,9 @@ export function TablePagination({
       {end ? (
         <p className="text-sm text-fg-muted">{where}</p>
       ) : (
-        <p role="status" aria-live="polite" aria-atomic="true" className="text-sm text-fg-muted">
+        <StatusMessage aria-live="polite" aria-atomic="true" className="text-sm text-fg-muted">
           {where}
-        </p>
+        </StatusMessage>
       )}
       <ul className="flex flex-wrap items-center gap-2">
         <li>

@@ -1674,3 +1674,56 @@ export function ElementCode({ snippet, className }: { snippet: string | null | u
     </pre>
   );
 }
+
+type StatusMessageProps = ComponentPropsWithoutRef<"p"> & {
+  /** The element the message is: a paragraph unless it sits inside a line
+   * of text (span) or holds blocks (div). */
+  as?: "p" | "span" | "div";
+  /** Classes for the inner element, in place of the default ("block" in
+   * a div, "inline-block" in a paragraph or span), when the
+   * message lays out its own parts (an icon beside text: "flex
+   * items-center gap-2"). Give it a block-level display (flex, grid,
+   * block), or Orca cannot hear it (see below). */
+  innerClassName?: string;
+};
+
+/**
+ * A status message: text that changes and that a screen reader reads out
+ * without moving focus (role="status", a polite live region; SC 4.1.3
+ * Status Messages, Level AA; WCAG technique ARIA22). Use it for every
+ * status message instead of writing role="status" (`make lint` checks).
+ *
+ * The message sits in an inline block inside the status, never straight
+ * in it. Firefox gives role="status" the Linux "status bar" role, and Orca
+ * (checked with Orca 50, 2026-12-02) skips text added straight into a
+ * status bar as browser noise before it checks for a live region, so
+ * every status message in the app was silent in Orca with Firefox. Text
+ * in a child block or inline block reaches Orca as a live region update
+ * (checked with AT-SPI events; a plain inline span does not, because it
+ * has no accessible object of its own). Inline block in a paragraph or
+ * span, so a message inside a line of text stays on that line; block in a
+ * div, which holds blocks. Other screen readers read it the same either
+ * way.
+ *
+ * The inner element is always there, even with no message, so the first
+ * message is a change to its text, which is what gets announced: adding
+ * the inner element with the text would reach Orca as a new child of the
+ * status bar and be skipped. A message that hides itself when empty uses
+ * `has-[>:empty]:sr-only`, not `empty:sr-only`, since the status itself
+ * is never empty.
+ *
+ * New rather than extended: no shared status component existed. Loading
+ * is a whole waiting screen with a spinner (it now uses this one), and
+ * StatusChip is an occurrence's workflow label, not a live message.
+ *
+ * Rejected: a fix inside each screen (73 places), and dropping the role
+ * for aria-live alone, which would lose the status semantics other screen
+ * readers and the WCAG technique rely on.
+ */
+export const StatusMessage = forwardRef<HTMLElement, StatusMessageProps>(function StatusMessage(
+  { as = "p", innerClassName, children, ...rest },
+  ref,
+) {
+  const inner = createElement(as === "div" ? "div" : "span", { className: innerClassName ?? (as === "div" ? "block" : "inline-block") }, children);
+  return createElement(as, { ...rest, ref, role: "status" }, inner);
+});
