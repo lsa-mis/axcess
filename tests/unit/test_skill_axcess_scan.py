@@ -7,7 +7,10 @@ which this lane does not have):
 
 * a person's yes is tied to the exact settings they saw (the plan id);
 * a plan that was never confirmed, or was changed afterwards, starts nothing;
-* a repeated command never starts a second scan;
+* a repeated command never starts a second scan, and a new plan is a new
+  scan;
+* the Axcess the skill starts takes no settings from the agent's
+  environment, and never shares another Axcess's data folder;
 * requests go to this computer only, with the app's own Origin;
 * nothing that can quote a scanned page reaches the output, and evidence
   for a sign-in scan report needs the person's yes.
@@ -297,7 +300,7 @@ def sign_in_plan(capsys: pytest.CaptureFixture[str], home: Path, *extra: str) ->
 
 
 @pytest.mark.usefixtures("instance", "form")
-def test_plan_is_saved_under_a_hash_of_its_body(
+def test_plan_is_saved_under_a_hash_of_its_body_and_a_random_part(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     code, plan = run(capsys, tmp_path, "plan", "--pathway", "public", "--url", "example.test")
@@ -305,7 +308,10 @@ def test_plan_is_saved_under_a_hash_of_its_body(
     assert code == axcess_env.EXIT_DONE
     saved = json.loads((tmp_path / "run" / "plans" / f"{plan['plan_id']}.json").read_text())
     assert saved["body"] == plan["body"]
-    assert plan["plan_id"] == axcess_scan.plan_id_for("public", "/api/scans", plan["body"])
+    assert re.fullmatch(r"[0-9a-f]{16}", saved["nonce"])
+    assert plan["plan_id"] == axcess_scan.plan_id_for(
+        "public", "/api/scans", plan["body"], saved["nonce"]
+    )
     assert plan["text"].startswith("What this scan will do")
 
 
@@ -412,6 +418,31 @@ def test_a_repeated_start_never_starts_a_second_scan(
     assert again["already_started"] is True
     assert again["report"] == 7
     assert len(api.sent("POST", "/api/scans")) == 1
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_planning_the_same_settings_again_starts_a_new_scan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    # "Scan again later" (SKILL.md, Phase 6): a new plan is a new scan, even
+    # with the same settings, while one plan started twice is still one.
+    api.on("POST", "/api/scans", 201, {"scan_id": 7})
+    first = public_plan(capsys, tmp_path)
+    run(capsys, tmp_path, "start", "--plan-id", first)
+    api.on("POST", "/api/scans", 201, {"scan_id": 8})
+    second = public_plan(capsys, tmp_path)
+
+    code, started = run(capsys, tmp_path, "start", "--plan-id", second)
+    code_again, again = run(capsys, tmp_path, "start", "--plan-id", second)
+
+    assert second != first
+    assert code == code_again == axcess_env.EXIT_DONE
+    assert started["report"] == 8
+    assert again["already_started"] is True
+    assert again["report"] == 8
+    sent = api.sent("POST", "/api/scans")
+    assert len(sent) == 2
+    assert sent[0]["body"] == sent[1]["body"]
 
 
 @pytest.mark.usefixtures("instance", "form")
@@ -916,6 +947,10 @@ def all_tools_found() -> list[dict[str, Any]]:
     return [{"name": name, "required": True, "ok": True} for name in ("git", "uv", "node", "npm")]
 
 
+def built_checkout(_source: Path) -> dict[str, bool]:
+    return {"code": True, "web_packages": True, "web_interface": True, "python_environment": True}
+
+
 def test_install_without_the_persons_yes_changes_nothing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -943,6 +978,92 @@ def test_install_names_a_missing_tool_and_never_installs_it(
     assert code == axcess_env.EXIT_NEEDS_PERSON
     assert "uv" in asked["message"]
     assert not (tmp_path / "axcess").exists()
+
+
+def test_install_refuses_the_data_folder_of_the_code_it_would_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # With --home and --source naming one checkout, the skill's data folder
+    # would be the checkout's own, which `make run` there also uses.
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    monkeypatch.setattr(axcess_env, "source_state", built_checkout)
+
+    code = axcess_env.main(
+        ["--home", str(checkout), "install", "--source", str(checkout), "--agree"]
+    )
+    refused = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert "Two Axcess servers on one data folder" in refused["message"]
+    assert not (checkout / "run").exists()
+
+
+def test_install_refuses_a_database_this_skill_did_not_set_up(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    monkeypatch.setattr(axcess_env, "source_state", built_checkout)
+    monkeypatch.setattr(axcess_env, "find_tools", all_tools_found)
+    home = tmp_path / "home"
+    (home / "data").mkdir(parents=True)
+    (home / "data" / "audit.db").write_bytes(b"")
+
+    for argv in (["install", "--source", str(checkout), "--agree"], ["install", "--agree"]):
+        code = axcess_env.main(["--home", str(home), *argv])
+        refused = json.loads(capsys.readouterr().out)
+
+        assert code == axcess_env.EXIT_REFUSED, argv
+        assert "did not set up" in refused["message"], argv
+    assert not (home / "run").exists()
+
+
+def test_the_axcess_the_skill_starts_takes_no_settings_from_the_agents_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each of these would send scan content off this computer if Axcess read
+    # it. Axcess reads its settings in any letter case.
+    monkeypatch.setenv("AUDIT_OLLAMA_BASE_URL", "https://models.example.test")
+    monkeypatch.setenv("AUDIT_LLAMA_CPP_ROUTES", '{"vision": "https://models.example.test"}')
+    monkeypatch.setenv("audit_webhook_url", "https://hooks.example.test/")
+    monkeypatch.setenv("SKILL_TEST_KEPT", "kept")
+    home = axcess_env.home_from(str(tmp_path))
+
+    environment = axcess_env._server_environment(home, tmp_path / "app")
+
+    settings = {key for key in environment if key.upper().startswith("AUDIT_")}
+    assert settings == {
+        "AUDIT_DATA_DIR",
+        "AUDIT_DB_PATH",
+        "AUDIT_BLOB_DIR",
+        "AUDIT_LOG_DIR",
+        "AUDIT_ACCESS_TOKEN",
+    }
+    assert environment["AUDIT_DATA_DIR"] == str(home.data)
+    assert environment["SKILL_TEST_KEPT"] == "kept"
+
+
+def test_start_refuses_while_a_settings_file_is_in_the_data_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = axcess_env.home_from(str(tmp_path))
+    axcess_env.write_json(home.install_record, {"source": str(tmp_path / "app")})
+    home.data.mkdir(parents=True)
+    (home.data / ".env").write_text("AUDIT_OLLAMA_BASE_URL=https://models.example.test\n")
+    monkeypatch.setattr(axcess_env, "source_state", built_checkout)
+    monkeypatch.setattr(axcess_env, "load_instance", lambda _home: None)
+    started: list[Any] = []
+    monkeypatch.setattr(
+        axcess_env.subprocess, "Popen", lambda *args, **kwargs: started.append(args)
+    )
+
+    code = axcess_env.main(["--home", str(tmp_path), "start"])
+    refused = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert refused["settings_file"] == str(home.data / ".env")
+    assert started == []
 
 
 def test_stop_refuses_while_a_scan_runs(

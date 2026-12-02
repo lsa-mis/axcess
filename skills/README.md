@@ -22,7 +22,9 @@ The first time, and only after you agree, the skill:
 3. downloads its JavaScript and Python packages, and the Chromium browser that Axcess drives;
 4. starts Axcess as a service on your computer only. No other computer can reach it.
 
-Your reports are kept in `~/.axcess/data`. That folder is separate from the Axcess desktop app's data and from any checkout of this repository.
+Your reports are kept in `~/.axcess/data`. That folder is separate from the Axcess desktop app's data and from any checkout of this repository. The skill refuses a home folder whose data belongs to another Axcess.
+
+The Axcess the skill starts ignores Axcess settings in your environment (variables that start with `AUDIT_`), and it does not start while a settings file (`.env`) is in its data folder. So it runs with Axcess's own defaults, which keep the AI checks on this computer.
 
 You need macOS or Linux, with git, [uv](https://docs.astral.sh/uv/) and Node.js 22.22 or newer. Tesseract is optional: without it a scan cannot read text inside images. The skill tells you what is missing. It never installs these for you.
 

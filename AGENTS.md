@@ -278,7 +278,9 @@ the app's existing routes. These rules hold for every skill.
    construction and privacy" above.
 5. **This computer only.** A skill talks to 127.0.0.1 and starts Axcess
    through `audit.desktop_server`, with its own data folder. It never exposes
-   a listener and never shares a data folder with another Axcess.
+   a listener, never shares a data folder with another Axcess, and passes on
+   none of the agent's Axcess settings (`AUDIT_` variables), so a model
+   service or webhook set there cannot receive scan content.
 6. **The scan skill sends what the form sends.** `form_policy.mjs` runs the
    form's own code and mirrors a few component rules, each marked "Mirrors:".
    When you change the New scan form, the sign-in card or the report summary,

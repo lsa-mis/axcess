@@ -296,9 +296,16 @@ function catalog(form, policy, capabilities) {
       ],
     },
     toggle("responsive", "checks", copy.SWITCHES.responsive),
+    // Mirrors: ChecksGroup.tsx, which adds the Google Drive note to the
+    // public hint while the scan follows robots.txt. Here the settings are
+    // the tab's defaults, so the note is added when the default follows it.
     toggle("documents", "checks", {
       label: copy.SWITCHES.documents.label,
-      hint: login ? copy.SWITCHES.documents.hintSignedIn : copy.SWITCHES.documents.hint,
+      hint: login
+        ? copy.SWITCHES.documents.hintSignedIn
+        : defaults.ignore_robots
+          ? copy.SWITCHES.documents.hint
+          : `${copy.SWITCHES.documents.hint} ${copy.SWITCHES.documents.driveRobotsNote}`,
     }),
     toggle("ocr", "localAi", copy.SWITCHES.ocr, unavailable(can.ocr)),
     toggle("vision", "localAi", copy.SWITCHES.vision, { needs: "ocr", ...unavailable(can.vision) }),

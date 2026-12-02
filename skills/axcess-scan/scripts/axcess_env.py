@@ -49,6 +49,14 @@ MIN_NODE = (22, 22)
 LOOPBACK = "127.0.0.1"
 DEFAULT_PORT = 8765
 SERVER_MODULE = "audit.desktop_server"
+# Axcess reads its settings from AUDIT_ variables, in any letter case, and
+# from a .env file in the folder it runs in (``audit/config.py``). Some send
+# data off this computer when set: the AI model service
+# (AUDIT_OLLAMA_BASE_URL, AUDIT_MODEL_BACKEND, AUDIT_LLAMA_CPP_URL,
+# AUDIT_LLAMA_CPP_ROUTES) and the export webhook (AUDIT_WEBHOOK_URL). The
+# Axcess this skill starts takes none of them: see _server_environment.
+SETTINGS_PREFIX = "AUDIT_"
+SETTINGS_FILE = ".env"
 
 EXIT_DONE = 0
 EXIT_FAILED = 1
@@ -507,7 +515,18 @@ def _free_port(preferred: int) -> int:
 
 
 def _server_environment(home: Home, source: Path) -> dict:
-    env = dict(os.environ)
+    """The environment of the Axcess this skill starts.
+
+    No Axcess setting is passed on from the agent's environment, so the
+    server runs with Axcess's defaults, which keep its AI model service on
+    this computer, and with the five settings below. The rest, such as
+    PATH, is passed on: Axcess starts Chromium, Node.js and Tesseract.
+    """
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.upper().startswith(SETTINGS_PREFIX)
+    }
     env.update(
         {
             "AUDIT_DATA_DIR": str(home.data),
@@ -522,6 +541,38 @@ def _server_environment(home: Home, source: Path) -> dict:
     )
     env.pop("VIRTUAL_ENV", None)
     return env
+
+
+def _shared_data(home: Home, source: Path) -> str | None:
+    """Why the home's data folder may be another Axcess's, or None.
+
+    Two Axcess servers on one data folder share one database, and each one
+    marks the other's running scans as stopped when it starts. Axcess does
+    not prevent that, so the skill's data folder must be its own: not the
+    data folder of the code it runs, which that code uses when it runs by
+    itself (``make run``), and not a folder that already holds a database
+    this skill did not set up.
+    """
+    if home.data.resolve() == (source / "data").resolve():
+        return (
+            "%s is the data folder of the Axcess code in %s, which that code also uses when "
+            "it runs by itself." % (home.data, source)
+        )
+    if (home.data / "audit.db").exists() and read_json(home.install_record) is None:
+        return "%s already holds an Axcess database that this skill did not set up." % home.data
+    return None
+
+
+def _refuse_shared_data(home: Home, source: Path) -> None:
+    reason = _shared_data(home, source)
+    if reason:
+        raise Stop(
+            EXIT_REFUSED,
+            reason + " Two Axcess servers on one data folder share their reports, and each "
+            "start marks the other's running scans as stopped. Choose another home folder "
+            "(--home), or leave it out to use %s." % (Path.home() / ".axcess"),
+            data=str(home.data),
+        )
 
 
 # --- commands ---------------------------------------------------------------
@@ -590,6 +641,7 @@ def cmd_install(args: argparse.Namespace) -> int:
                 source=str(source),
                 state=state,
             )
+        _refuse_shared_data(home, source)
         if not args.agree:
             raise Stop(
                 EXIT_NEEDS_PERSON,
@@ -622,6 +674,7 @@ def cmd_install(args: argparse.Namespace) -> int:
             "Install these first, each from its own install page: %s." % ", ".join(missing),
             tools=[tool for tool in tools if tool["name"] in missing],
         )
+    _refuse_shared_data(home, home.app)
     if not args.agree:
         raise Stop(
             EXIT_NEEDS_PERSON,
@@ -707,6 +760,16 @@ def cmd_start(args: argparse.Namespace) -> int:
         return emit(running)
 
     source = Path(str(record["source"]))
+    _refuse_shared_data(home, source)
+    settings_file = home.data / SETTINGS_FILE
+    if settings_file.exists():
+        raise Stop(
+            EXIT_NEEDS_PERSON,
+            "Axcess would read its settings from %s, so this skill did not start it. The "
+            "skill runs Axcess with its own settings only. Ask the person to move that file "
+            "out of the folder, then start again." % settings_file,
+            settings_file=str(settings_file),
+        )
     home.run.mkdir(parents=True, exist_ok=True)
     home.data.mkdir(parents=True, exist_ok=True)
     # The server inherits this lock and holds it for as long as it runs, so

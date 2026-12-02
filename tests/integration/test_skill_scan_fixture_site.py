@@ -18,9 +18,11 @@ interface's packages this module is skipped.
 from __future__ import annotations
 
 import contextlib
+import http.server
 import io
 import json
 import shutil
+import socketserver
 import sqlite3
 import sys
 import threading
@@ -35,8 +37,6 @@ import uvicorn
 from audit.db.schema import connect
 from audit.exports.fix_brief import DATA_FENCE_LABEL
 from audit.web.server import create_app
-
-from .test_saved_copy_styles_crawl import _serve
 
 pytest.importorskip("playwright.async_api")
 pytestmark = [pytest.mark.integration, pytest.mark.browser]
@@ -85,12 +85,74 @@ SETTINGS = (
 )
 # How long the scan may take before the test gives up on it.
 SCAN_TIME_LIMIT_S = 180
+FIXTURE_SITE = REPO / "tests" / "fixtures" / "site"
+# The longest the fixture site holds an answer (see ``_SiteHold``): less than
+# the 30 seconds the crawler waits for a page, so a held page is late, not
+# lost.
+HOLD_LIMIT_S = 20
+
+
+class _SiteHold:
+    """Holds the fixture site's answers, so the scan cannot end until released.
+
+    Step 3 needs the first scan still running when a second plan is sent. A
+    scan of three small pages can end within a second, so checking its
+    status and then sending was a race. Starting a scan asks nothing of the
+    site before Axcess answers (``api_create_scan`` in audit/web/server.py
+    makes the report and the scan task, then returns), so while the site
+    holds its answers the scan is running, however fast this computer is.
+    The hold ends after ``HOLD_LIMIT_S`` by itself, so a failed test never
+    leaves the site waiting.
+    """
+
+    def __init__(self) -> None:
+        self._released = threading.Event()
+
+    def wait(self) -> None:
+        self._released.wait(timeout=HOLD_LIMIT_S)
+
+    def release(self) -> None:
+        self._released.set()
+
+
+@contextlib.contextmanager
+def _serve(hold: _SiteHold) -> Iterator[str]:
+    """Serve the fixture site on a free port of this computer, one request at a time."""
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, directory=str(FIXTURE_SITE), **kwargs)
+
+        def log_message(self, *args: Any) -> None:
+            return
+
+        def send_head(self) -> Any:  # answers both GET and HEAD
+            hold.wait()
+            return super().send_head()
+
+    with socketserver.TCPServer((axcess_env.LOOPBACK, 0), Handler) as httpd:
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://{axcess_env.LOOPBACK}:{httpd.server_address[1]}"
+        finally:
+            hold.release()
+            httpd.shutdown()
+            thread.join(timeout=5)
 
 
 @pytest.fixture
-def fixture_site() -> Iterator[str]:
-    """The address of ``tests/fixtures/site``, served on this computer. The only site scanned."""
-    with _serve() as base:
+def site_hold() -> _SiteHold:
+    return _SiteHold()
+
+
+@pytest.fixture
+def fixture_site(site_hold: _SiteHold) -> Iterator[str]:
+    """The address of ``tests/fixtures/site``, served on this computer. The only site scanned.
+
+    It holds every answer until the test releases ``site_hold``.
+    """
+    with _serve(site_hold) as base:
         yield f"{base}/"
 
 
@@ -206,6 +268,7 @@ def _plan(home: Path, url: str, *settings: str) -> tuple[int, dict[str, Any]]:
 
 def test_a_public_scan_runs_from_plan_to_evidence(
     fixture_site: str,
+    site_hold: _SiteHold,
     instance: int,
     tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
@@ -241,16 +304,18 @@ def test_a_public_scan_runs_from_plan_to_evidence(
     status, _, scans = axcess_env.call(port, "GET", "/api/scans")
     assert status == 200, scans
     assert [scan["id"] for scan in scans] == [report], scans
+    # The fixture site is holding its answers (``site_hold``), so the scan
+    # is still running here.
+    assert scans[0]["status"] == "running", scans
 
     # 3. Axcess runs one scan at a time: a different plan is refused while
-    # the first scan runs, and the refusal names the running report. This is
-    # checked only while that scan is still running. A scan this small may
-    # have ended already, and then Axcess would rightly start the second one.
-    if scans[0]["status"] == "running":
-        code, second = _run(home, "start", "--plan-id", other["plan_id"])
-        assert code == axcess_env.EXIT_REFUSED, second
-        assert second["running_report"] == report, second
-        assert f"report #{report}" in second["message"], second
+    # the first scan runs, and the refusal names the running report.
+    code, second = _run(home, "start", "--plan-id", other["plan_id"])
+    assert code == axcess_env.EXIT_REFUSED, second
+    assert second["running_report"] == report, second
+    assert f"report #{report}" in second["message"], second
+    # From here the site answers, so the scan can end.
+    site_hold.release()
 
     # watch: exit code 3 while the scan runs, 0 once it has ended.
     deadline = time.monotonic() + SCAN_TIME_LIMIT_S

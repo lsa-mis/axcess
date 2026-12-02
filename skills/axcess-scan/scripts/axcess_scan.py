@@ -9,9 +9,10 @@ How the steps stay the same every time:
 * The request body is built by the form's own code (``form_policy.mjs``
   runs ``scanPolicy.ts`` from the installed Axcess). Nothing here decides a
   default, a limit or a label.
-* ``plan`` saves the body and prints a plan id, a hash of that body.
-  ``start`` and ``sign-in open`` take only a plan id, so the person's yes is
-  tied to the exact settings they were shown.
+* ``plan`` saves the body and prints a plan id, a hash of that body and of
+  a random part. ``start`` and ``sign-in open`` take only a plan id, so the
+  person's yes is tied to the exact settings they were shown, and each plan
+  starts one scan.
 * After a start, the settings Axcess stored are read back and compared.
 * A run record keeps the step reached, so a repeated command returns the
   same report instead of starting a second scan.
@@ -34,6 +35,7 @@ import hashlib
 import json
 import math
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -170,10 +172,20 @@ def capabilities(port: int) -> dict:
 # --- plans and run records --------------------------------------------------
 
 
-def plan_id_for(pathway: str, route: str, body: dict) -> str:
-    text = json.dumps(
-        {"pathway": pathway, "route": route, "body": body}, sort_keys=True, separators=(",", ":")
-    )
+def plan_id_for(pathway: str, route: str, body: dict, nonce: str = "") -> str:
+    """A plan's id: a hash of what the plan sends, and of a random part.
+
+    The hash ties the id to the settings the person saw, so a plan file
+    changed afterwards is refused. The random part (``nonce``) makes each
+    plan one scan: planning the same settings again later gives a new id,
+    and so a new report, while starting one plan twice still starts one
+    scan. A plan saved before the random part existed has none and keeps
+    its id.
+    """
+    value: dict = {"pathway": pathway, "route": route, "body": body}
+    if nonce:
+        value["nonce"] = nonce
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
@@ -186,7 +198,8 @@ def load_plan(home: env.Home, plan_id: str) -> dict:
     if not plan:
         raise env.Stop(env.EXIT_BAD_INPUT, "There is no plan with that id. Run plan again.")
     try:
-        same = plan_id_for(plan["pathway"], plan["route"], plan["body"]) == plan_id
+        nonce = str(plan.get("nonce") or "")
+        same = plan_id_for(plan["pathway"], plan["route"], plan["body"], nonce) == plan_id
     except (KeyError, TypeError):
         same = False
     if not same:
@@ -406,7 +419,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
         payload["message"] = "Fix these, then run plan again. No plan was saved."
         return env.emit(payload, env.EXIT_BAD_INPUT)
 
-    plan_id = plan_id_for(args.pathway, built["route"], built["body"])
+    nonce = secrets.token_hex(8)
+    plan_id = plan_id_for(args.pathway, built["route"], built["body"], nonce)
     env.write_json(
         home.plans / (plan_id + ".json"),
         {
@@ -414,6 +428,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
             "pathway": args.pathway,
             "route": built["route"],
             "body": built["body"],
+            "nonce": nonce,
             "text": payload["text"],
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         },

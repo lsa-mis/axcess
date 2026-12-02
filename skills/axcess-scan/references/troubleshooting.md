@@ -18,7 +18,9 @@ Three rules hold in every case:
 | `install` exits 6 | It was run without `--agree` | Ask the person first, with the `install_would` list |
 | `install` exits 1 with `step` and `log_tail` | That step failed and nothing later ran | Read `log_tail`. The usual causes are no network, a full disk, or a tool that is too old. After a fix, run `install --agree` again: it continues from the failed step |
 | `install` exits 4, "was left alone" | The code folder has something in it that this skill did not put there | Tell the person. Do not empty the folder |
-| `start` exits 6 | Axcess is not installed yet | Run `check`, then `install` |
+| `install` or `start` exits 4, "Two Axcess servers on one data folder" | The home folder's `data` folder belongs to another Axcess: it is the data folder of the code the skill runs, or it already holds a database this skill did not set up | Choose another home folder with `--home`, or leave it out to use `~/.axcess`. Never point the skill at another Axcess's data |
+| `start` exits 6, "not installed yet" | Axcess is not installed yet | Run `check`, then `install` |
+| `start` exits 6 with `settings_file` | A settings file (`.env`) in the data folder would change how Axcess runs, for example where its AI checks send pages | Ask the person to move it out of the folder. The skill runs Axcess with its own settings only |
 | `start` exits 1, "stopped while it was starting" | The server ended at once | Read `log_tail`. A message about the database being updated by another process means another Axcess is using the same data folder |
 | `start` exits 5, "Another Axcess process is using" | A server holds the data folder but does not answer | Wait a few seconds and run `status`. If it stays that way, tell the person; do not end processes yourself |
 
@@ -31,6 +33,7 @@ Three rules hold in every case:
 | `plan` exits 2 with `errors` | The form's own checks refused a setting | Each message says what to change. Fix it with the person and plan again |
 | The rule check tool "Alfa" or "Both" is not available, and the reason says to run `make alfa-install` | The second rule check tool (Siteimprove Alfa) is not installed. The reason is Axcess's own and names a developer command | Tell the person it is one more download. After a yes, run `axcess_env.py install --agree --with-alfa`, then `settings` again. If it is still not available, stop and start Axcess |
 | `start` exits 2, "does not match its id" | The saved plan was changed after the person saw it | Plan again and show the new summary |
+| `start` says `already_started` | That plan has already started a report. Each plan starts one scan | Give the person that report. To scan again, run `plan` again and ask the person again |
 | `start` exits 4, "A scan is already running" | Axcess runs one scan at a time | Say which report is running. Watch it, or stop it only if the person asks |
 | `start` exits 4 with another message | Axcess refused the request | Relay the message as it is |
 | `settings_match` is false | Axcess stored different settings from the plan | Tell the person each entry in `settings_differences`. The scan is running with what Axcess stored |

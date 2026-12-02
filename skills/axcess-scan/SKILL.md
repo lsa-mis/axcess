@@ -82,7 +82,7 @@ Run the scripts with `python3` and their full path, from any folder. Each prints
    - whether the pages need a sign-in, if that is not clear yet;
    - how much to scan: Maximum pages and Maximum link depth, and whether to scan the whole website;
    - anything else they want to change. Name the four groups and say the defaults are the form's.
-4. When the person changes a setting, tell them that setting's `hint`, and its `sign_in_note` if it has one, in the form's words. This matters most for the settings that act on the site: sending empty forms, ignoring robots.txt, and requests per second.
+4. When the person changes a setting, tell them that setting's `hint`, and its `sign_in_note` if it has one, in the form's words. For a setting with `choices`, also tell them the `hint` and `sign_in_note` of the choice they picked: the warnings about sending empty forms to a site are there. This matters most for the settings that act on the site: sending empty forms, ignoring robots.txt, and requests per second.
 5. A setting marked `available: false` cannot run on this computer. Say why, using `unavailable_reason`. Do not offer to install models. One reason names a developer command, `make alfa-install`, for the second rule check tool (Alfa). With this skill that tool is added another way: see `references/troubleshooting.md`.
 
 ### Phase 3: Plan and confirm
@@ -120,7 +120,7 @@ Sign-in scan:
 1. Run `axcess_scan.py summary --report <N>`.
 2. Show the person the `text` exactly as printed. It has the fixed sections: how this scan ran, what was checked, what was found, the issue types with the highest priority, where to open the report, and the limits.
 3. Add nothing that the summary does not support. If the person asks whether the site is accessible or meets WCAG, say what was checked and what was not, and that a scan cannot show conformance.
-4. Say what they can do next: open the report, scan again later to compare, or ask for the evidence behind an issue type.
+4. Say what they can do next: open the report, scan again later to compare, or ask for the evidence behind an issue type. To scan again, run `plan` again and ask again. Each plan starts one scan: a new plan with the same settings starts a new report, and `start` with an old plan id only returns the report it started.
 
 ### Phase 7: Evidence, only when asked
 
