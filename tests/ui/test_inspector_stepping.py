@@ -10,6 +10,7 @@ range.
 from __future__ import annotations
 
 import gzip
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,9 @@ CAPTURE = (
     + "</body></html>"
 )
 ISSUE_KEY = "axe:aria-input-field-name"
+# The whole line the page code field's text cursor is on.
+CURSOR_LINE = """e => e.value.split('\\n')[
+    e.value.slice(0, e.selectionStart).split('\\n').length - 1]"""
 
 
 def _seed(db_path: Path, scan_id: int) -> int:
@@ -149,8 +153,8 @@ async def test_the_page_code_view_sets_the_current_element_apart(
         group = page.get_by_role("group", name="Flagged elements", exact=True)
         status = group.get_by_role("status")
         await playwright_async.expect(status).to_have_text("Flagged element 1 of 3")
-        code = page.get_by_role("region", name="Scrollable page code (DOM)")
-        current = code.locator("[data-current]")
+        code = page.locator("[data-index]")
+        current = page.locator("[data-current]")
         await playwright_async.expect(current.first).to_contain_text('id="field-1"')
 
         await group.get_by_role("button", name="Next element").click()
@@ -176,12 +180,13 @@ async def test_the_page_code_view_lets_a_keyboard_reach_the_flagged_code(
     live_server: tuple[str, int],
     new_page: Any,
 ) -> None:
-    """Tab from the code box lands on the flagged element you are on.
+    """Tab from Copy page code lands in a text field on the flagged element.
 
-    Flagged code was told apart by its tint alone, and a keyboard or screen
-    reader user had no way to reach it but scrolling. It now sits in a
-    <mark>, and the current element's first line is the Tab stop after the
-    box, following Next.
+    The coloured rows are drawn only near the scroll position, so a screen
+    reader reading them ran out of code. It now reads a text field holding
+    every line, as VS Code does, with its cursor on the flagged element
+    Previous / Next are on. Moving into or out of flagged code is said in a
+    status, since a text field cannot hold a <mark>.
     """
     db_path, _, _ = seeded_db
     base, scan_id = live_server
@@ -193,26 +198,50 @@ async def test_the_page_code_view_lets_a_keyboard_reach_the_flagged_code(
             wait_until="networkidle",
         )
         await page.get_by_role("link", name="HTML view", exact=True).click()
-        code = page.get_by_role("region", name="Scrollable page code (DOM)")
-        await playwright_async.expect(code.locator("mark").first).to_contain_text('id="field-1"')
-        # Only flagged lines carry a mark.
-        plain_with_mark = await page.evaluate(
-            """() => [...document.querySelectorAll('[data-index]')]
-                .filter(line => !/field-\\d/.test(line.textContent) && line.querySelector('mark'))
-                .length"""
+        editor = page.get_by_label("Page code (DOM)", exact=True)
+        await playwright_async.expect(editor).to_have_accessible_description(
+            re.compile(r"^You can read this code but not change it\.")
         )
-        assert plain_with_mark == 0
 
-        await code.focus()
+        # Every line is in the field, not only the rows drawn near the
+        # scroll position, and the drawn rows are hidden from screen readers.
+        count = await page.get_by_text(re.compile(r"^[\d,]+ lines$")).inner_text()
+        lines = int(count.split()[0].replace(",", ""))
+        text = await editor.input_value()
+        assert len(text.split("\n")) == lines
+        assert await page.locator("[data-index]:not([aria-hidden=true])").count() == 0
+
+        await page.get_by_role("button", name="Copy page code").focus()
         await page.keyboard.press("Tab")
-        focused = page.locator("mark:focus")
-        await playwright_async.expect(focused).to_contain_text('id="field-1"')
+        await playwright_async.expect(editor).to_be_focused()
+        assert 'id="field-1"' in await editor.evaluate(CURSOR_LINE)
+        # The code's own status, not the stepper's count in the group.
+        said = page.locator("[role=status]:not([role=group] [role=status])").filter(
+            has_text="lagged element"
+        )
+        await playwright_async.expect(said).to_have_text("Flagged element 1 of 3")
+        # The line above the element is not flagged.
+        await page.keyboard.press("ArrowUp")
+        await playwright_async.expect(said).to_have_text("Out of flagged element 1 of 3")
+        assert "field-1" not in await editor.evaluate(CURSOR_LINE)
 
+        # Nothing typed changes the code.
+        await page.keyboard.type("x")
+        await page.keyboard.press("Backspace")
+        await page.keyboard.press("Enter")
+        assert await editor.input_value() == text
+
+        # Next puts the cursor on the next element and keeps focus on itself.
         group = page.get_by_role("group", name="Flagged elements", exact=True)
-        await group.get_by_role("button", name="Next element").click()
-        await code.focus()
+        following = group.get_by_role("button", name="Next element")
+        await following.click()
+        await playwright_async.expect(following).to_be_focused()
+        await page.get_by_role("button", name="Copy page code").focus()
         await page.keyboard.press("Tab")
-        await playwright_async.expect(focused).to_contain_text('id="field-2"')
+        assert 'id="field-2"' in await editor.evaluate(CURSOR_LINE)
+        await playwright_async.expect(said).to_have_text("Flagged element 2 of 3")
+        # The view outlines the cursor's line.
+        await playwright_async.expect(page.locator("[data-caret]")).to_contain_text('id="field-2"')
 
         violations = await _run_axe(page)
         assert not violations, _render_violations(violations)
