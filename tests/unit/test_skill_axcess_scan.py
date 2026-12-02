@@ -873,9 +873,11 @@ def test_summary_passes_on_no_element_code_and_no_text_a_page_wrote(
     assert ALFA_QUOTE not in everything
     assert "Name, Role, Value, a person must decide (Alfa sia-r12)" in summary["text"]
     assert summary["what_was_checked"]["not_selected"] == ["Rule check (Alfa)"]
-    # Each check's limit is under its result, as the report's own table
-    # shows it: the text is shown to the person as printed.
-    assert "  Rule check (axe): 5 pages checked\n    Limit: c\n" in summary["text"]
+    # Each check with its status and result, and its limit under them, as
+    # the report's own table shows it: the text is shown as printed.
+    assert "What was checked: 1 of 3 checks ran\n" in summary["text"]
+    assert "  Rule check (axe) | Ran | 5 pages checked\n    Limit: c\n" in summary["text"]
+    assert "  Form error check | Did not run | Selected, but did not run\n" in summary["text"]
     # The groups under "Found" are the Issues table's "How sure" groups, and
     # they add up to the totals: every issue type is in exactly one.
     groups = summary["by_how_sure"]
@@ -896,6 +898,38 @@ def test_summary_passes_on_no_element_code_and_no_text_a_page_wrote(
     for row in report_call["rows"]:
         assert set(row) <= {*axcess_scan.ROW_FIELDS, "name"}
         assert row["title"] is None
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_only_a_check_that_ran_counts_as_ran(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    # Mirrors the report's table: waiting or still checking is not "ran",
+    # and "Not recorded" (an older report) is not "did not run".
+    scan = scan_detail("running")
+    scan["methods_used"] = [
+        {"label": "Opened in a browser", "state": "running", "result": "2 pages rendered so far"},
+        {"label": "Keyboard check", "state": "waiting", "result": "Selected; waiting to run"},
+        {
+            "label": "Page code check",
+            "state": "coverage_unknown",
+            "result": "Coverage not recorded for this older scan",
+        },
+        {"label": "AI review", "state": "not_selected", "result": "Not selected"},
+    ]
+    api.on("GET", "/api/scans/7", 200, scan)
+    api.on("GET", "/api/scans/7/issue-counts", 200, {"issue_count": 0, "occurrence_count": 0})
+    api.on("GET", "/api/scans/7/issues", 200, {"rows": []})
+
+    code, summary = run(capsys, tmp_path, "summary", "--report", "7")
+
+    assert code == axcess_env.EXIT_DONE
+    assert summary["what_was_checked"]["checks_ran"] == 0
+    assert "What was checked: 0 of 4 checks ran\n" in summary["text"]
+    assert "  Opened in a browser | Checking | 2 pages rendered so far\n" in summary["text"]
+    assert "  Keyboard check | Waiting | Selected; waiting to run\n" in summary["text"]
+    assert "  Page code check | Not recorded |" in summary["text"]
+    assert "Not selected for this scan: AI review" in summary["text"]
 
 
 @pytest.mark.parametrize(

@@ -83,7 +83,21 @@ ROW_FIELDS = (
     "occurrence_count",
     "page_count",
 )
-RAN = frozenset({"checked", "partial", "running", "waiting"})
+# Mirrors: MethodCoverageLedger.tsx, the report's "What was checked" table:
+# each check's status in its words (METHOD_STATE_LABEL), and a check counted
+# as ran only when it ran fully or in part (methodsRan). A check that is
+# waiting or still checking has not run yet, and "Not recorded" (an older
+# report) does not mean it did not run.
+CHECK_STATUS = {
+    "not_selected": "Not selected",
+    "waiting": "Waiting",
+    "running": "Checking",
+    "checked": "Ran",
+    "partial": "Partly ran",
+    "not_run": "Did not run",
+    "coverage_unknown": "Not recorded",
+}
+RAN = frozenset({"checked", "partial"})
 # Axcess stamps a report's start in UTC, to the second, after the start
 # request arrives. A report counts as made by a start whose answer was lost
 # when it started no more than this many seconds before that start was sent.
@@ -928,7 +942,7 @@ def _count(number: int, one: str, many: str) -> str:
 
 
 def _check_lines(items: list) -> list:
-    """Each check's result, and its limit under it, as the report's own table shows them.
+    """Each check, its status and result, and its limit under them.
 
     Mirrors: MethodCoverageLedger.tsx, which shows each check's limit
     (``caveat``) after the word "Limit". A result without its limit can
@@ -936,7 +950,7 @@ def _check_lines(items: list) -> list:
     """
     lines = []
     for item in items:
-        lines.append("  %s: %s" % (item["label"], item["result"]))
+        lines.append("  %s | %s | %s" % (item["label"], item["status"], item["result"]))
         if item.get("limit"):
             lines.append("    Limit: %s" % item["limit"])
     return lines
@@ -957,11 +971,11 @@ def _results_text(
 ) -> str:
     lines = ["Report #%d for %s (%s)" % (report, website, words["status"]), "", "How this scan ran"]
     lines += ["  %s: %s" % (label, value) for label, value in words["how_it_ran"]]
-    lines += ["", "What was checked"]
-    lines += _check_lines(checks["ran"]) or ["  Nothing yet"]
-    if checks["did_not_run"]:
-        lines.append("Selected, but did not run")
-        lines += _check_lines(checks["did_not_run"])
+    lines += [
+        "",
+        "What was checked: %d of %d checks ran" % (checks["checks_ran"], checks["checks"]),
+    ]
+    lines += _check_lines(checks["selected"])
     if checks["not_selected"]:
         lines.append("Not selected for this scan: " + ", ".join(checks["not_selected"]))
     lines += [
@@ -1061,16 +1075,19 @@ def cmd_summary(args: argparse.Namespace) -> int:
         },
     )
     methods = [item for item in scan.get("methods_used", []) if isinstance(item, dict)]
+    selected = [m for m in methods if m.get("state") != "not_selected"]
     checks = {
-        "ran": [
-            {"label": m.get("label"), "result": m.get("result"), "limit": m.get("caveat")}
-            for m in methods
-            if m.get("state") in RAN
-        ],
-        "did_not_run": [
-            {"label": m.get("label"), "result": m.get("result"), "limit": m.get("caveat")}
-            for m in methods
-            if m.get("state") not in RAN and m.get("state") != "not_selected"
+        "checks_ran": sum(1 for m in methods if m.get("state") in RAN),
+        "checks": len(methods),
+        # What ran leads, as in the report's table; the rest keep their order.
+        "selected": [
+            {
+                "label": m.get("label"),
+                "status": CHECK_STATUS.get(str(m.get("state")), str(m.get("state"))),
+                "result": m.get("result"),
+                "limit": m.get("caveat"),
+            }
+            for m in sorted(selected, key=lambda m: m.get("state") not in RAN)
         ],
         "not_selected": [str(m.get("label")) for m in methods if m.get("state") == "not_selected"],
     }

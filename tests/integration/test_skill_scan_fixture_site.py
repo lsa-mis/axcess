@@ -340,7 +340,11 @@ def test_a_public_scan_runs_from_plan_to_evidence(
     for section in ("How this scan ran", "What was checked", "Open the report", "Limits"):
         assert section in summary["text"], summary["text"]
     checked = summary["what_was_checked"]
-    assert any(check["label"].startswith("Rule check (axe)") for check in checked["ran"]), checked
+    assert checked["checks_ran"] >= 1, checked
+    assert any(
+        check["label"].startswith("Rule check (axe)") and check["status"] == "Ran"
+        for check in checked["selected"]
+    ), checked
     assert isinstance(summary["issue_types"], int), summary
     assert isinstance(summary["top_issue_types"], list), summary
     # No element code reaches chat: not the field Axcess keeps it in, and not

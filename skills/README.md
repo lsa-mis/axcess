@@ -94,7 +94,7 @@ It runs on macOS and Linux. It has been checked on macOS only. Windows is not su
 
 If you rename or remove something those files export, the skill stops with a message that names it. `REQUIRED` in `form_policy.mjs` lists every name it uses.
 
-**A few rules are copied, because they live in screen components.** Each copy is marked `Mirrors:` in the scripts, with the file it comes from: `ChecksGroup.tsx`, `LocalAiGroup.tsx`, `SpeedGroup.tsx`, `ScanSummaryCard.tsx`, `LocalLoginScan.tsx`, `ReportSummary.tsx`, `ScanProgress.tsx`, the WCAG criterion cell in `routes/Issues.tsx`, and `_heading` in `src/audit/exports/fix_brief.py`. Change one of those and you change the copy too.
+**A few rules are copied, because they live in screen components.** Each copy is marked `Mirrors:` in the scripts, with the file it comes from: `ChecksGroup.tsx`, `LocalAiGroup.tsx`, `SpeedGroup.tsx`, `ScanSummaryCard.tsx`, `LocalLoginScan.tsx`, `ReportSummary.tsx`, `ScanProgress.tsx`, `MethodCoverageLedger.tsx`, the WCAG criterion cell in `routes/Issues.tsx`, and `_heading` in `src/audit/exports/fix_brief.py`. Change one of those and you change the copy too.
 
 **The tests that keep the two in step:**
 
