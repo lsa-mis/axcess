@@ -11,6 +11,8 @@ which this lane does not have):
   scan;
 * the Axcess the skill starts takes no settings from the agent's
   environment, and never shares another Axcess's data folder;
+* ``stop`` ends only the server this skill launched, and only when Axcess
+  says clearly that no scan or sign-in would be lost;
 * requests go to this computer only, with the app's own Origin;
 * nothing that can quote a scanned page reaches the output, and evidence
   for a sign-in scan report needs the person's yes.
@@ -25,6 +27,7 @@ import ast
 import http.client
 import json
 import re
+import subprocess
 import sys
 import threading
 from collections.abc import Iterator
@@ -1072,8 +1075,8 @@ def test_stop_refuses_while_a_scan_runs(
     api: FakeApi,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    quiet_axcess(api)
     api.on("GET", "/api/scans", 200, [{"id": 4, "status": "running"}])
-    api.on("GET", "/api/local-sign-ins/current", 200, {"sign_in": None})
     monkeypatch.setattr(axcess_env, "load_instance", lambda _home: {"pid": 0, "port": api.port})
     killed: list[int] = []
     monkeypatch.setattr(axcess_env.os, "kill", lambda pid, _signal: killed.append(pid))
@@ -1084,6 +1087,160 @@ def test_stop_refuses_while_a_scan_runs(
     assert code == axcess_env.EXIT_REFUSED
     assert refused["running_reports"] == [4]
     assert killed == []
+
+
+def quiet_axcess(api: FakeApi) -> None:
+    """Axcess saying clearly that nothing would be lost: no scan runs, no sign-in waits."""
+    api.on("GET", "/api/scans", 200, [{"id": 3, "status": "completed"}])
+    api.on("GET", "/api/local-sign-ins/current", 200, {"sign_in": None})
+    api.on("GET", "/api/google-sign-ins/current", 200, {"sign_in": None})
+
+
+def test_stop_refuses_while_a_google_sign_in_waits(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # "Sign in to Google for Google files", opened from the New scan form of
+    # this Axcess, waits in its own window until the person starts the scan.
+    quiet_axcess(api)
+    waiting = {"sign_in_id": "g1", "status": "awaiting_authentication", "window_open": True}
+    api.on("GET", "/api/google-sign-ins/current", 200, {"sign_in": waiting})
+    monkeypatch.setattr(axcess_env, "load_instance", lambda _home: {"pid": 0, "port": api.port})
+    killed: list[int] = []
+    monkeypatch.setattr(axcess_env.os, "kill", lambda pid, _signal: killed.append(pid))
+
+    code = axcess_env.main(["--home", str(tmp_path), "stop"])
+    refused = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert refused["google_sign_in_waiting"] is True
+    assert killed == []
+
+
+@pytest.mark.parametrize(
+    ("path", "status", "body"),
+    [
+        ("/api/scans", 500, {"detail": "Internal Server Error"}),
+        ("/api/scans", 200, {"rows": []}),
+        ("/api/local-sign-ins/current", 503, {"detail": "Service Unavailable"}),
+        ("/api/google-sign-ins/current", 200, ["not", "an", "answer"]),
+    ],
+)
+def test_stop_refuses_when_axcess_does_not_say_what_would_be_lost(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    status: int,
+    body: Any,
+) -> None:
+    quiet_axcess(api)
+    api.on("GET", path, status, body)
+    monkeypatch.setattr(axcess_env, "load_instance", lambda _home: {"pid": 0, "port": api.port})
+    killed: list[int] = []
+    monkeypatch.setattr(axcess_env.os, "kill", lambda pid, _signal: killed.append(pid))
+
+    code = axcess_env.main(["--home", str(tmp_path), "stop"])
+    refused = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert refused["activity_known"] is False
+    assert "did not say clearly" in refused["message"]
+    assert killed == []
+
+
+def test_stop_ends_the_server_when_axcess_says_nothing_would_be_lost(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    quiet_axcess(api)
+    monkeypatch.setattr(
+        axcess_env,
+        "load_instance",
+        lambda _home: {"pid": 4242, "port": api.port, "process_started": "then"},
+    )
+    killed: list[int] = []
+    monkeypatch.setattr(axcess_env.os, "kill", lambda pid, _signal: killed.append(pid))
+    # The server has ended by the time stop looks again.
+    monkeypatch.setattr(axcess_env, "_is_our_server", lambda *_args: False)
+
+    code = axcess_env.main(["--home", str(tmp_path), "stop"])
+    stopped = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_DONE
+    assert stopped["running"] is False
+    assert killed == [4242]
+
+
+def test_stop_waits_longer_than_axcess_may_take_to_shut_down() -> None:
+    source = (REPO / "src" / "audit" / "desktop_server.py").read_text(encoding="utf-8")
+    (deadline,) = [
+        node.value.value
+        for node in ast.parse(source).body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Constant)
+        and any(
+            isinstance(target, ast.Name) and target.id == "SHUTDOWN_DEADLINE_S"
+            for target in node.targets
+        )
+    ]
+    assert deadline < axcess_env.STOP_WAIT_S
+
+
+@pytest.fixture
+def stand_in_server() -> Iterator[subprocess.Popen[bytes]]:
+    """A process whose command line reads like the Axcess this skill starts, on port 9."""
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)", "audit.desktop_server", "--port", "9"]
+    )
+    try:
+        yield process
+    finally:
+        process.kill()
+        process.wait(timeout=10)
+
+
+def test_only_the_process_launched_then_counts_as_this_skills_server(
+    stand_in_server: subprocess.Popen[bytes],
+) -> None:
+    pid = stand_in_server.pid
+    started = axcess_env._ps(pid, "lstart")
+
+    assert started
+    assert axcess_env._is_our_server(pid, 9, started) is True
+    # A record from before launches were marked, or of an earlier process
+    # that had this id: the start time does not match.
+    assert axcess_env._is_our_server(pid, 9, None) is False
+    assert axcess_env._is_our_server(pid, 9, "Thu Jan 1 00:00:00 1970") is False
+    # The same program, given another port, is not the recorded server.
+    assert axcess_env._is_our_server(pid, 8765, started) is False
+    assert axcess_env._is_our_server(0, 9, started) is False
+
+
+def test_a_record_from_another_home_is_never_used(
+    tmp_path: Path, stand_in_server: subprocess.Popen[bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        axcess_env, "health", lambda _port, timeout=2.0: {"status": "ok", "version": "test"}
+    )
+    pid = stand_in_server.pid
+    this = axcess_env.home_from(str(tmp_path / "this"))
+    other = axcess_env.home_from(str(tmp_path / "other"))
+    record = {"pid": pid, "port": 9, "process_started": axcess_env._ps(pid, "lstart")}
+    axcess_env.write_json(this.instance_record, dict(record, data=str(this.data)))
+    # The same record copied to another home still names this home's data.
+    axcess_env.write_json(other.instance_record, dict(record, data=str(this.data)))
+
+    found = axcess_env.load_instance(this)
+
+    assert found is not None
+    assert found["pid"] == pid
+    assert axcess_env.load_instance(other) is None
 
 
 def test_a_session_on_another_computer_has_no_screen(monkeypatch: pytest.MonkeyPatch) -> None:

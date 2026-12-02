@@ -57,6 +57,10 @@ SERVER_MODULE = "audit.desktop_server"
 # Axcess this skill starts takes none of them: see _server_environment.
 SETTINGS_PREFIX = "AUDIT_"
 SETTINGS_FILE = ".env"
+# How long ``stop`` waits for the server to end. Axcess's own shutdown may
+# take up to SHUTDOWN_DEADLINE_S (25 seconds, ``audit/desktop_server.py``),
+# and stopping a running scan is part of it, so the wait is longer.
+STOP_WAIT_S = 40
 
 EXIT_DONE = 0
 EXIT_FAILED = 1
@@ -408,18 +412,59 @@ def health(port: int, timeout: float = 2.0) -> dict | None:
     return value if isinstance(value, dict) and value.get("status") == "ok" else None
 
 
-def _is_our_server(pid: int) -> bool:
-    """True when ``pid`` is still the server this skill started, not a reused number."""
+def _ps(pid: int, field: str) -> str | None:
+    """One field ``ps`` shows for process ``pid``, or None when there is no such process.
+
+    Read in one fixed time zone and language, so a start time reads the same
+    on every call, and at full width, so a command is never cut short.
+    """
+    try:
+        done = subprocess.run(
+            ["ps", "-ww", "-p", str(pid), "-o", field + "="],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+            env=dict(os.environ, TZ="UTC", LC_ALL="C"),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    value = " ".join((done.stdout or "").split())
+    return value if done.returncode == 0 and value else None
+
+
+def _is_our_server(pid: int, port: int, started: object) -> bool:
+    """True only for the server this skill launched: the same process, on the same port.
+
+    A process id passes to a new process once the old one ends, and every
+    Axcess runs the same server program. So a process counts only while it
+    is still the one launched then (its start time matches the record) and
+    was given the recorded port. A record of a server that has ended never
+    matches a later process, such as another home's Axcess that happens to
+    get the same id.
+    """
+    if pid <= 0 or not isinstance(started, str) or not started:
+        return False
     try:
         os.kill(pid, 0)
     except OSError:
         return False
-    command = _first_line(["ps", "-p", str(pid), "-o", "command="])
-    return bool(command and SERVER_MODULE in command)
+    command = (_ps(pid, "command") or "").split()
+    if SERVER_MODULE not in command or "--port" not in command:
+        return False
+    at = command.index("--port")
+    if command[at + 1 : at + 2] != [str(port)]:
+        return False
+    return _ps(pid, "lstart") == started
 
 
 def load_instance(home: Home) -> dict | None:
-    """The running instance this skill started, or None."""
+    """The running Axcess this skill started from this home, or None.
+
+    The record must be this home's (it names this home's data folder), and
+    its process must be the one launched then (``_is_our_server``). Only
+    then is the server used, or stopped.
+    """
     record = read_json(home.instance_record)
     if not record:
         return None
@@ -427,7 +472,9 @@ def load_instance(home: Home) -> dict | None:
         pid, port = int(record["pid"]), int(record["port"])
     except (KeyError, TypeError, ValueError):
         return None
-    if not _is_our_server(pid):
+    if record.get("data") != str(home.data):
+        return None
+    if not _is_our_server(pid, port, record.get("process_started")):
         return None
     answer = health(port)
     if answer is None:
@@ -435,6 +482,7 @@ def load_instance(home: Home) -> dict | None:
     return {
         "pid": pid,
         "port": port,
+        "process_started": record.get("process_started"),
         "source": str(record.get("source") or ""),
         "version": str(answer.get("version") or ""),
         "started_at": record.get("started_at"),
@@ -489,17 +537,40 @@ def call(
 
 
 def activity(port: int) -> dict:
-    """What would be lost if the server stopped now."""
+    """What would be lost if the server stopped now.
+
+    A running scan, a waiting sign-in to the site, and a waiting Google
+    sign-in, which the New scan form opens for "Sign in to Google for Google
+    files". ``activity_known`` is False when Axcess did not answer each
+    question clearly. Nobody can then say that stopping is safe, so ``stop``
+    refuses without --force rather than guess.
+    """
+    known = True
+    running: list = []
     status, _, scans = call(port, "GET", "/api/scans")
-    running = (
-        [int(row["id"]) for row in scans if row.get("status") == "running"] if status == 200 else []
-    )
-    status, _, current = call(port, "GET", "/api/local-sign-ins/current")
-    waiting = current.get("sign_in") if status == 200 and isinstance(current, dict) else None
+    try:
+        if status != 200 or not isinstance(scans, list):
+            raise ValueError(status)
+        running = [int(row["id"]) for row in scans if row.get("status") == "running"]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        known = False
+    waiting: dict = {}
+    for kind, path in (
+        ("site", "/api/local-sign-ins/current"),
+        ("google", "/api/google-sign-ins/current"),
+    ):
+        status, _, current = call(port, "GET", path)
+        if status == 200 and isinstance(current, dict) and "sign_in" in current:
+            waiting[kind] = current["sign_in"]
+        else:
+            known = False
+    site = waiting.get("site")
     return {
         "running_reports": running,
-        "sign_in_waiting": bool(waiting),
-        "sign_in_site": waiting.get("site") if isinstance(waiting, dict) else None,
+        "sign_in_waiting": bool(site),
+        "sign_in_site": site.get("site") if isinstance(site, dict) else None,
+        "google_sign_in_waiting": bool(waiting.get("google")),
+        "activity_known": known,
     }
 
 
@@ -840,10 +911,22 @@ def cmd_start(args: argparse.Namespace) -> int:
             log_tail=tail(home.server_log),
         )
 
+    # The launch's own mark: ``load_instance`` matches the record only to
+    # this very process (``_is_our_server``).
+    process_started = _ps(server.pid, "lstart")
+    if process_started is None:
+        with contextlib.suppress(OSError):
+            os.kill(server.pid, signal.SIGTERM)
+        raise Stop(
+            EXIT_FAILED,
+            "The start time of the new Axcess process could not be read, so this skill could "
+            "not recognize it later. It was stopped.",
+        )
     write_json(
         home.instance_record,
         {
             "pid": server.pid,
+            "process_started": process_started,
             "port": port,
             "source": str(source),
             "data": str(home.data),
@@ -889,19 +972,30 @@ def cmd_stop(args: argparse.Namespace) -> int:
             home.instance_record.unlink()
         return emit({"ok": True, "running": False, "message": "Axcess was not running."})
     busy = activity(instance["port"])
-    if not args.force and (busy["running_reports"] or busy["sign_in_waiting"]):
+    if not args.force and not busy["activity_known"]:
+        raise Stop(
+            EXIT_REFUSED,
+            "Axcess did not say clearly whether a scan is running or a sign-in is waiting, "
+            "so it was not stopped: stopping now could end one. Ask the person, then run stop "
+            "again with --force.",
+            **busy,
+        )
+    if not args.force and (
+        busy["running_reports"] or busy["sign_in_waiting"] or busy["google_sign_in_waiting"]
+    ):
         raise Stop(
             EXIT_REFUSED,
             "A scan is running or a sign-in is waiting. Stopping Axcess now would end it. "
             "Ask the person, then run stop again with --force.",
             **busy,
         )
-    os.kill(instance["pid"], signal.SIGTERM)
-    deadline = time.time() + 15
-    while time.time() < deadline and _is_our_server(instance["pid"]):
+    pid, port, started = instance["pid"], instance["port"], instance.get("process_started")
+    os.kill(pid, signal.SIGTERM)
+    deadline = time.time() + STOP_WAIT_S
+    while time.time() < deadline and _is_our_server(pid, port, started):
         time.sleep(0.3)
-    if _is_our_server(instance["pid"]):
-        raise Stop(EXIT_FAILED, "Axcess did not stop within 15 seconds.", pid=instance["pid"])
+    if _is_our_server(pid, port, started):
+        raise Stop(EXIT_FAILED, "Axcess did not stop within %d seconds." % STOP_WAIT_S, pid=pid)
     with contextlib.suppress(OSError):
         home.instance_record.unlink()
     return emit(

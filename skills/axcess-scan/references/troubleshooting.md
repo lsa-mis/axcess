@@ -64,7 +64,8 @@ Three rules hold in every case:
 
 ## Stopping and removing
 
-- `axcess_env.py stop` stops the server. It exits 4 while a scan runs or a sign-in waits. Ask the person before you pass `--force`: a running scan would be marked as stopped, and a waiting sign-in would be forgotten.
+- `axcess_env.py stop` stops the server. It exits 4 while a scan runs or a sign-in waits, including a Google sign-in opened from the New scan form, and when Axcess does not say clearly whether one does (`activity_known` is false). Ask the person before you pass `--force`: a running scan would be marked as stopped, and a waiting sign-in would be forgotten.
+- `stop` and `status` use only the Axcess this skill launched from this home folder. If the process that was launched has ended, they say Axcess is not running, even when another Axcess answers on the same port.
 - To remove Axcess, the person deletes the Axcess folder themselves. Tell them that `data` inside it holds every report, and that deleting it cannot be undone.
 
 ## Where to look
