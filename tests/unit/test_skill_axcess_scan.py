@@ -2733,11 +2733,22 @@ def test_a_quick_retry_keeps_looking_for_a_report_on_its_way(
 
 
 @pytest.mark.usefixtures("instance", "form")
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://someone:not-a-real-secret@example.test/",
+        "someone:not-a-real-secret@example.test",
+        # The form completes "//host" to "https://host", and a browser reads
+        # "https:/host" and "https:\\host" as "https://host".
+        "//someone:not-a-real-secret@example.test/",
+        "https:/someone:not-a-real-secret@example.test/",
+        "https:\\someone:not-a-real-secret@example.test/",
+        "https://someone:not-a-real-secret\t@example.test/",
+    ],
+)
 def test_an_address_with_a_password_is_never_planned_saved_or_sent(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+    address: str, tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
 ) -> None:
-    address = "https://someone:not-a-real-secret@example.test/"
-
     code, refused = run(capsys, tmp_path, "plan", "--pathway", "public", "--url", address)
 
     assert code == axcess_env.EXIT_BAD_INPUT
@@ -2757,7 +2768,11 @@ def test_summary_and_evidence_never_pass_on_a_password_in_an_address(
     api.on("GET", "/api/scans/7", 200, dict(scan_detail("completed"), seed_url=with_userinfo))
     api.on("GET", "/api/scans/7/issue-counts", 200, {"issue_count": 0, "occurrence_count": 0})
     api.on("GET", "/api/scans/7/issues", 200, {"rows": []})
-    brief = f"# Fix brief for {with_userinfo}\n"
+    brief = (
+        f"# Fix brief for {with_userinfo}\n"
+        '<a href="//someone:not-a-real-secret@example.test/a">A</a>\n'
+        "Also: _https://someone:not@a-real-secret@example.test/b_\n"
+    )
     api.on("GET", "/api/scans/7/export/brief", 200, brief, REDACTED)
 
     code, summary = run(capsys, tmp_path, "summary", "--report", "7")
@@ -2767,19 +2782,67 @@ def test_summary_and_evidence_never_pass_on_a_password_in_an_address(
     assert "not-a-real-secret" not in json.dumps(summary)
     assert "https://example.test/" in summary["text"]
     assert evidence_code == axcess_env.EXIT_DONE, saved
-    assert "not-a-real-secret" not in Path(saved["saved_to"]).read_text()
+    saved_text = Path(saved["saved_to"]).read_text()
+    assert "real-secret" not in saved_text
+    assert '<a href="//example.test/a">A</a>' in saved_text
 
 
 @pytest.mark.parametrize(
-    ("address", "carries"),
+    ("address", "carries", "without"),
     [
-        ("https://someone:not-a-real-secret@example.test/", True),
-        ("someone:not-a-real-secret@example.test", True),
-        ("https://someone@example.test/", True),
-        ("https://example.test/a@b", False),
-        ("example.test/path", False),
+        ("https://someone:not-a-real-secret@example.test/", True, "https://example.test/"),
+        ("someone:not-a-real-secret@example.test", True, "example.test"),
+        ("https://someone@example.test/", True, "https://example.test/"),
+        ("//someone:not-a-real-secret@example.test/", True, "//example.test/"),
+        ("https:/someone:not-a-real-secret@example.test/", True, "https:/example.test/"),
+        ("https:\\\\someone:not-a-real-secret@example.test\\", True, "https:\\\\example.test\\"),
+        ("https:someone:not-a-real-secret@example.test", True, "https:example.test"),
+        # The last "@" ends the password, as a browser reads it.
+        ("HTTPS://someone:not@a-real-secret@example.test/", True, "HTTPS://example.test/"),
+        # A browser drops a tab or line break anywhere in an address.
+        ("https://some\tone:not-a-real-secret@example.test/", True, "https://example.test/"),
+        ("https://example.test/a@b", False, "https://example.test/a@b"),
+        ("https://example.test/?next=a@b", False, "https://example.test/?next=a@b"),
+        ("example.test/path", False, "example.test/path"),
+        ("localhost:8000/a@b", False, "localhost:8000/a@b"),
     ],
 )
-def test_a_user_name_or_password_in_an_address_is_recognized(address: str, carries: bool) -> None:
-    assert axcess_scan.has_credentials(address) is carries
-    assert "not-a-real-secret" not in axcess_scan.without_credentials(address)
+def test_a_user_name_or_password_in_an_address_is_recognized(
+    address: str, carries: bool, without: str
+) -> None:
+    assert axcess_env.has_credentials(address) is carries
+    assert axcess_env.without_credentials(address) == without
+
+
+def test_addresses_in_text_lose_their_user_name_and_password() -> None:
+    text = (
+        "Page: [Home](https://someone:not-a-real-secret@example.test/a)\n"
+        '<a href="//someone:not-a-real-secret@example.test/">Home</a> '
+        "_https://someone:not@a-real-secret@example.test_ "
+        "Write to someone@example.test."
+    )
+
+    assert axcess_env.without_credentials(text) == (
+        "Page: [Home](https://example.test/a)\n"
+        '<a href="//example.test/">Home</a> '
+        "_https://example.test_ "
+        "Write to someone@example.test."
+    )
+
+
+def test_nothing_printed_repeats_a_password_in_an_address(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Whatever a result holds, from Axcess or a scanned page, passes here.
+    axcess_env.emit(
+        {
+            "message": "Could not open https://someone:not-a-real-secret@example.test/.",
+            "pages": ["//someone:not-a-real-secret@example.test/a"],
+        }
+    )
+    axcess_env.say("Fetching https://someone:not-a-real-secret@example.test/")
+
+    printed = capsys.readouterr()
+    assert "not-a-real-secret" not in printed.out + printed.err
+    assert json.loads(printed.out)["message"] == "Could not open https://example.test/."
+    assert "https://example.test/" in printed.err

@@ -33,6 +33,7 @@ import contextlib
 import http.client
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -164,14 +165,86 @@ def home_from(value: str | None) -> Home:
     return home
 
 
+# A user name or password written into a web address (user:password@host).
+# One that reached chat has left the person's computer, so no script prints
+# one, wherever the address came from: the person, Axcess or a scanned page.
+# Addresses are read the way a browser reads them (the WHATWG URL Standard,
+# https://url.spec.whatwg.org/): tabs and line breaks anywhere are dropped,
+# "\" counts as "/", "https:host" and "https:/host" still name a host, and
+# the last "@" before the path ends the user name and password, so a
+# password may itself hold "@".
+_TAB_OR_NEWLINE = re.compile(r"[\t\n\r]")
+_SCHEME = re.compile(r"(?i)^[a-z][a-z0-9+.-]*:")
+# Schemes a browser reads a host after even with no slashes.
+_HOST_WITHOUT_SLASHES = ("http:", "https:", "ws:", "wss:", "ftp:")
+_HOST_END = re.compile(r"[/\\?#]")
+# An address inside other text, such as a fix brief or a message: a scheme
+# and slashes, one of the schemes above, or bare slashes ("//host" keeps the
+# page's scheme). Then the host part, up to the path, query or fragment, or
+# a character that ends an address in text (a space, a quote, a bracket).
+_ADDRESS_IN_TEXT = re.compile(
+    r"(?i)((?:https?|wss?|ftp):[/\\]*|[a-z][a-z0-9+.-]*:[/\\]+|[/\\]{2,})"
+    r"([^\s/\\?#\"'<>(){}`]*)"
+)
+
+
+def _address_parts(address: object) -> tuple[str, str, str]:
+    """One address as (scheme and slashes, host part, the rest)."""
+    text = _TAB_OR_NEWLINE.sub("", str(address or "")).strip()
+    start = ""
+    scheme = _SCHEME.match(text)
+    if scheme and (
+        text[scheme.end() : scheme.end() + 1] in ("/", "\\")
+        or scheme.group(0).lower() in _HOST_WITHOUT_SLASHES
+    ):
+        start, text = scheme.group(0), text[scheme.end() :]
+    # Otherwise "name:" begins "user:password@host" typed without a scheme,
+    # or is a scheme such as "mailto:", which the form refuses anyway.
+    slashes = len(text) - len(text.lstrip("/\\"))
+    start, text = start + text[:slashes], text[slashes:]
+    end = _HOST_END.search(text)
+    cut = end.start() if end else len(text)
+    return start, text[:cut], text[cut:]
+
+
+def has_credentials(address: object) -> bool:
+    """True when a web address carries a user name or a password (user:password@host)."""
+    return "@" in _address_parts(address)[1]
+
+
+def without_credentials(text: object) -> str:
+    """``text`` with any user name and password taken out of the web addresses in it."""
+    result = _ADDRESS_IN_TEXT.sub(
+        lambda found: found.group(1) + found.group(2).rpartition("@")[2], str(text or "")
+    )
+    one_word = not any(c.isspace() for c in _TAB_OR_NEWLINE.sub("", result).strip())
+    if one_word and has_credentials(result):
+        # A single address typed without slashes: "user:password@example.edu".
+        start, host, rest = _address_parts(result)
+        result = start + host.rpartition("@")[2] + rest
+    return result
+
+
+def _scrubbed(value: object) -> object:
+    if isinstance(value, str):
+        return without_credentials(value)
+    if isinstance(value, dict):
+        return {_scrubbed(key): _scrubbed(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_scrubbed(item) for item in value]
+    return value
+
+
 def emit(payload: dict, code: int = EXIT_DONE) -> int:
-    print(json.dumps(payload, indent=2, ensure_ascii=False))
+    # Every result of both scripts is printed here, so this is where a
+    # password in an address is taken out (see without_credentials).
+    print(json.dumps(_scrubbed(payload), indent=2, ensure_ascii=False))
     return code
 
 
 def say(text: str) -> None:
     """Progress for a long step. Standard output stays one JSON object."""
-    print("[axcess] " + text, file=sys.stderr, flush=True)
+    print("[axcess] " + without_credentials(text), file=sys.stderr, flush=True)
 
 
 def read_json(path: Path) -> dict | None:

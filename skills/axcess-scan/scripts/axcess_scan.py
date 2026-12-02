@@ -143,21 +143,6 @@ def plain(text: object) -> str:
     return words
 
 
-# A user name and password written into a web address: scheme://user:pass@host.
-_URL_CREDENTIALS = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@:]+(?::[^/\s@]*)?@")
-
-
-def has_credentials(address: object) -> bool:
-    """True when a web address carries a user name or a password (user:pass@host)."""
-    text = str(address or "").strip()
-    return bool(_URL_CREDENTIALS.match(text if "://" in text else "https://" + text))
-
-
-def without_credentials(text: object) -> str:
-    """``text`` with any user name and password taken out of the web addresses in it."""
-    return _URL_CREDENTIALS.sub(r"\1", str(text or ""))
-
-
 def refusal_text(body: object) -> str:
     if isinstance(body, dict):
         detail = body.get("error") or body.get("detail")
@@ -430,7 +415,7 @@ def _changes(pairs: list[str] | None) -> list[list[str]]:
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
-    if has_credentials(args.url):
+    if env.has_credentials(args.url):
         # Checked before anything is saved or sent, and never repeated back.
         raise env.Stop(
             env.EXIT_BAD_INPUT,
@@ -1327,7 +1312,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
     payload = {
         "ok": True,
         "report": args.report,
-        "website": without_credentials(scan.get("seed_url")) or None,
+        "website": env.without_credentials(scan.get("seed_url")) or None,
         "status": words["status"],
         "running": scan.get("status") == "running",
         "how_it_ran": words["how_it_ran"],
@@ -1339,7 +1324,13 @@ def cmd_summary(args: argparse.Namespace) -> int:
         "report_url": url,
         "issues_url": url + "/issues",
         "text": _results_text(
-            args.report, without_credentials(scan.get("seed_url")), words, checks, counts, url, top
+            args.report,
+            env.without_credentials(scan.get("seed_url")),
+            words,
+            checks,
+            counts,
+            url,
+            top,
         ),
         "evidence": (
             "This summary holds counts, names and addresses only. Element code and image "
@@ -1393,7 +1384,7 @@ def cmd_evidence(args: argparse.Namespace) -> int:
     saved = home.evidence / ("report-%d.fix-brief.md" % args.report)
     saved.parent.mkdir(parents=True, exist_ok=True)
     # A report started elsewhere may carry a password in an address.
-    saved.write_text(without_credentials(body), encoding="utf-8")
+    saved.write_text(env.without_credentials(body), encoding="utf-8")
     # For its owner only: a sign-in scan's brief describes pages behind the sign-in.
     os.chmod(saved, 0o600)
     return env.emit(
