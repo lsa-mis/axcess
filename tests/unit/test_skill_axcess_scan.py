@@ -1871,6 +1871,62 @@ def test_a_short_log_is_reported_from_its_first_line(tmp_path: Path) -> None:
     assert axcess_env.tail(tmp_path / "missing.log") == []
 
 
+def test_a_log_tail_after_a_mark_holds_only_what_came_after_it(tmp_path: Path) -> None:
+    log = tmp_path / "server.log"
+    log.write_text(
+        "=== start earlier ===\n"
+        "scanned https://example.test/account?session=not-a-real-secret#top\n"
+        "=== start now ===\n"
+        "Could not open https://example.test/?code=not-a-real-secret.\n",
+        encoding="utf-8",
+    )
+
+    assert axcess_env.tail(log, since="=== start ") == [
+        "Could not open https://example.test/?code=[redacted]."
+    ]
+    # Every line a failure report shows has its values hidden.
+    assert (
+        axcess_env.tail(log)[1]
+        == "scanned https://example.test/account?session=[redacted]#[redacted]"
+    )
+
+
+def test_a_failed_start_shows_only_its_own_log_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The server log keeps the output of every start, with the page addresses
+    # of earlier scans. A failed start shows what this start wrote, and the
+    # values in an address never reach chat.
+    monkeypatch.setattr(axcess_env, "source_state", built_checkout)
+    home = axcess_env.home_from(str(tmp_path))
+    axcess_env.write_json(home.install_record, {"source": str(tmp_path / "app")})
+    home.server_log.parent.mkdir(parents=True, exist_ok=True)
+    home.server_log.write_text(
+        "\n=== start earlier ===\nscanned https://example.test/account?session=earlier-secret\n",
+        encoding="utf-8",
+    )
+    real: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen
+
+    def launch(command: list[str], *args: Any, **kwargs: Any) -> subprocess.Popen[bytes]:
+        if axcess_env.SERVER_MODULE not in command:
+            return real(command, *args, **kwargs)
+        fails = (
+            "print('Could not open https://example.test/?code=this-start-secret'); "
+            "raise SystemExit(1)"
+        )
+        return real([sys.executable, "-c", fails], *args, **kwargs)
+
+    monkeypatch.setattr(axcess_env.subprocess, "Popen", launch)
+
+    code = axcess_env.main(["--home", str(tmp_path), "start"])
+    failed = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_FAILED
+    assert failed["message"] == "Axcess stopped while it was starting."
+    assert failed["log_tail"] == ["Could not open https://example.test/?code=[redacted]"]
+    assert "secret" not in json.dumps(failed)
+
+
 def test_stop_refuses_while_a_scan_runs(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -3112,7 +3168,7 @@ def test_nothing_printed_repeats_a_password_in_an_address(
 def test_values_after_a_question_mark_or_hash_in_an_address_are_hidden(
     text: str, hidden: str
 ) -> None:
-    assert axcess_scan.without_query_values(text) == hidden
+    assert axcess_env.without_query_values(text) == hidden
 
 
 @pytest.mark.parametrize(
@@ -3133,7 +3189,7 @@ def test_values_after_a_question_mark_or_hash_in_an_address_are_hidden(
 def test_a_whole_address_hides_every_query_value_and_its_fragment(
     address: str, hidden: str
 ) -> None:
-    assert axcess_scan.address_without_query_values(address) == hidden
+    assert axcess_env.address_without_query_values(address) == hidden
 
 
 @pytest.mark.usefixtures("instance")

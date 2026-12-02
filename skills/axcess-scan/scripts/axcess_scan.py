@@ -148,87 +148,6 @@ def plain(text: object) -> str:
     return words
 
 
-# The marker Axcess's own downloads use when private details are removed.
-REDACTED = "[redacted]"
-# A web address in text, then its query and its fragment. These can hold
-# "(", ")", "'" and brackets as they are (WHATWG URL Standard), so only a
-# space, a double quote or an angle bracket ends one: an address always
-# writes those as %20, %22, %3C and %3E.
-_ADDRESS_QUERY = re.compile(
-    r"(?i)((?:[a-z][a-z0-9+.-]*:)?//[^\s?#\"<>]*)(\?[^\s#\"<>]*)?(#[^\s\"<>]*)?"
-)
-# One whole address: everything after the first "?" is the query, and
-# everything after the first "#" is the fragment.
-_ADDRESS_PARTS = re.compile(r"([^?#]*)(\?[^#]*)?(#.*)?\Z", re.DOTALL)
-_OPENER = {")": "(", "]": "[", "}": "{"}
-
-
-def _hidden_value(part: str) -> str:
-    name, equals, value = part.partition("=")
-    if not equals:
-        return REDACTED if name else ""
-    return name + equals + (REDACTED if value else "")
-
-
-def _hidden(query: str, fragment: str) -> str:
-    """A query with each value hidden, then a fragment hidden whole."""
-    if len(query) > 1:
-        query = "?" + "&".join(_hidden_value(part) for part in query[1:].split("&"))
-    if len(fragment) > 1:
-        fragment = "#" + REDACTED
-    return query + fragment
-
-
-def _sentence_end(part: str) -> int:
-    """Where a query or fragment found in text ends, before the sentence's punctuation.
-
-    "(see https://example.edu/?a=1)." keeps ")." outside the address: a
-    closing bracket belongs to the address only when the address opened it.
-    """
-    end = len(part)
-    while end > 1:
-        last = part[end - 1]
-        if last not in ".,;:!'`" and (
-            last not in _OPENER or part.count(last, 0, end) <= part.count(_OPENER[last], 0, end)
-        ):
-            break
-        end -= 1
-    return end
-
-
-def without_query_values(text: object) -> str:
-    """``text`` with the values in its web addresses' queries and fragments hidden.
-
-    A page address can carry a sign-in token or a session in its query
-    (``?token=``) or fragment (``#access_token=``, or a page route such as
-    ``#/account?session=``). Query names stay, so the address is still
-    recognizable (``?page=[redacted]``). A fragment is hidden whole.
-    """
-
-    def hide(found: re.Match) -> str:
-        address, query, fragment = found.group(1), found.group(2) or "", found.group(3) or ""
-        last = fragment or query
-        end = _sentence_end(last)
-        if fragment:
-            fragment = fragment[:end]
-        else:
-            query = query[:end]
-        return address + _hidden(query, fragment) + last[end:]
-
-    return _ADDRESS_QUERY.sub(hide, str(text or ""))
-
-
-def address_without_query_values(address: object) -> str:
-    """One whole address, such as a report's own, with its query values and fragment hidden.
-
-    Nothing in its query or fragment can end it early, as text around an
-    address can (see without_query_values).
-    """
-    found = _ADDRESS_PARTS.match(str(address or ""))
-    head, query, fragment = found.groups() if found else ("", "", "")
-    return head + _hidden(query or "", fragment or "")
-
-
 def refusal_text(body: object) -> str:
     if isinstance(body, dict):
         detail = body.get("error") or body.get("detail")
@@ -1232,10 +1151,12 @@ def _scan(port: int, report: int) -> dict:
     # address (why the scan failed, its note), keep no user name, password
     # or query values.
     if isinstance(scan.get("seed_url"), str):
-        scan["seed_url"] = address_without_query_values(env.without_credentials(scan["seed_url"]))
+        scan["seed_url"] = env.address_without_query_values(
+            env.without_credentials(scan["seed_url"])
+        )
     for field in ("failure_reason", "scan_note"):
         if isinstance(scan.get(field), str):
-            scan[field] = without_query_values(env.without_credentials(scan[field]))
+            scan[field] = env.without_query_values(env.without_credentials(scan[field]))
     return scan
 
 
@@ -1281,7 +1202,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
         if status == 200 and isinstance(state, dict):
             payload["sign_in_scan_state"] = state.get("status")
             if state.get("error"):
-                payload["sign_in_scan_error"] = without_query_values(plain(state["error"]))
+                payload["sign_in_scan_error"] = env.without_query_values(plain(state["error"]))
     if running:
         payload["message"] = (
             "Still scanning. The scan carries on by itself; run watch again later, or open "

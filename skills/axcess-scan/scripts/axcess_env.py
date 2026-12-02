@@ -231,6 +231,87 @@ def without_credentials(text: object) -> str:
     return result
 
 
+# The marker Axcess's own downloads use when private details are removed.
+REDACTED = "[redacted]"
+# A web address in text, then its query and its fragment. These can hold
+# "(", ")", "'" and brackets as they are (WHATWG URL Standard), so only a
+# space, a double quote or an angle bracket ends one: an address always
+# writes those as %20, %22, %3C and %3E.
+_ADDRESS_QUERY = re.compile(
+    r"(?i)((?:[a-z][a-z0-9+.-]*:)?//[^\s?#\"<>]*)(\?[^\s#\"<>]*)?(#[^\s\"<>]*)?"
+)
+# One whole address: everything after the first "?" is the query, and
+# everything after the first "#" is the fragment.
+_ADDRESS_PARTS = re.compile(r"([^?#]*)(\?[^#]*)?(#.*)?\Z", re.DOTALL)
+_OPENER = {")": "(", "]": "[", "}": "{"}
+
+
+def _hidden_value(part: str) -> str:
+    name, equals, value = part.partition("=")
+    if not equals:
+        return REDACTED if name else ""
+    return name + equals + (REDACTED if value else "")
+
+
+def _hidden(query: str, fragment: str) -> str:
+    """A query with each value hidden, then a fragment hidden whole."""
+    if len(query) > 1:
+        query = "?" + "&".join(_hidden_value(part) for part in query[1:].split("&"))
+    if len(fragment) > 1:
+        fragment = "#" + REDACTED
+    return query + fragment
+
+
+def _sentence_end(part: str) -> int:
+    """Where a query or fragment found in text ends, before the sentence's punctuation.
+
+    "(see https://example.edu/?a=1)." keeps ")." outside the address: a
+    closing bracket belongs to the address only when the address opened it.
+    """
+    end = len(part)
+    while end > 1:
+        last = part[end - 1]
+        if last not in ".,;:!'`" and (
+            last not in _OPENER or part.count(last, 0, end) <= part.count(_OPENER[last], 0, end)
+        ):
+            break
+        end -= 1
+    return end
+
+
+def without_query_values(text: object) -> str:
+    """``text`` with the values in its web addresses' queries and fragments hidden.
+
+    A page address can carry a sign-in token or a session in its query
+    (``?token=``) or fragment (``#access_token=``, or a page route such as
+    ``#/account?session=``). Query names stay, so the address is still
+    recognizable (``?page=[redacted]``). A fragment is hidden whole.
+    """
+
+    def hide(found: re.Match) -> str:
+        address, query, fragment = found.group(1), found.group(2) or "", found.group(3) or ""
+        last = fragment or query
+        end = _sentence_end(last)
+        if fragment:
+            fragment = fragment[:end]
+        else:
+            query = query[:end]
+        return address + _hidden(query, fragment) + last[end:]
+
+    return _ADDRESS_QUERY.sub(hide, str(text or ""))
+
+
+def address_without_query_values(address: object) -> str:
+    """One whole address, such as a report's own, with its query values and fragment hidden.
+
+    Nothing in its query or fragment can end it early, as text around an
+    address can (see without_query_values).
+    """
+    found = _ADDRESS_PARTS.match(str(address or ""))
+    head, query, fragment = found.groups() if found else ("", "", "")
+    return head + _hidden(query or "", fragment or "")
+
+
 def _scrubbed(value: object) -> object:
     if isinstance(value, str):
         return without_credentials(value)
@@ -272,10 +353,18 @@ def write_json(path: Path, value: dict) -> None:
 # gain a part with every install and start and are never cut down, so a
 # report reads their end only, never the whole file.
 TAIL_BYTES = 32 * 1024
+# The line each start writes into the server log before Axcess's own output.
+SERVER_LOG_MARK = "=== start "
 
 
-def tail(path: Path, lines: int = 25) -> list[str]:
-    """The last ``lines`` lines of a log, read from its last TAIL_BYTES."""
+def tail(path: Path, lines: int = 25, since: str | None = None) -> list[str]:
+    """The last ``lines`` lines of a log, for a failure report, which goes to chat.
+
+    Read from the log's last TAIL_BYTES only. With ``since``, only the lines
+    after the last line that starts with it: what this start or this install
+    step wrote, never an earlier scan's page addresses. Each value after "?"
+    or "#" in an address is hidden (without_query_values).
+    """
     try:
         with open(path, "rb") as handle:
             size = handle.seek(0, os.SEEK_END)
@@ -287,7 +376,12 @@ def tail(path: Path, lines: int = 25) -> list[str]:
     found = chunk.decode("utf-8", errors="replace").splitlines()
     if start > 0 and len(found) > 1:
         found = found[1:]  # the read began part-way through this line
-    return found[-lines:]
+    if since is not None:
+        marks = [at for at, line in enumerate(found) if line.startswith(since)]
+        # With no mark in the part read, this run wrote all of it.
+        if marks:
+            found = found[marks[-1] + 1 :]
+    return [without_query_values(line) for line in found[-lines:]]
 
 
 # --- what this computer has -------------------------------------------------
@@ -481,7 +575,7 @@ def _step(home: Home, name: str, command: list[str], cwd: Path, env: dict | None
             "continues from this step." % name,
             step=name,
             log=str(home.install_log),
-            log_tail=tail(home.install_log),
+            log_tail=tail(home.install_log, since="=== "),
         )
     return {"step": name, "seconds": round(time.time() - started, 1)}
 
@@ -1390,7 +1484,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         str(port),
     ]
     with open(home.server_log, "ab") as log:
-        log.write(("\n=== start %s ===\n" % time.strftime("%Y-%m-%dT%H:%M:%S%z")).encode("utf-8"))
+        log.write(
+            ("\n%s%s ===\n" % (SERVER_LOG_MARK, time.strftime("%Y-%m-%dT%H:%M:%S%z"))).encode(
+                "utf-8"
+            )
+        )
         log.flush()
         try:
             server = subprocess.Popen(
@@ -1454,7 +1552,7 @@ def cmd_start(args: argparse.Namespace) -> int:
                 if other_answered
                 else "Axcess stopped while it was starting.",
                 log=str(home.server_log),
-                log_tail=tail(home.server_log),
+                log_tail=tail(home.server_log, since=SERVER_LOG_MARK),
             )
         answer = health(port, timeout=1.0)
         if answer is not None and _answers_on(server.pid, port):
@@ -1472,7 +1570,7 @@ def cmd_start(args: argparse.Namespace) -> int:
             EXIT_FAILED,
             "Axcess did not answer within two minutes, so it was stopped.",
             log=str(home.server_log),
-            log_tail=tail(home.server_log),
+            log_tail=tail(home.server_log, since=SERVER_LOG_MARK),
         )
 
     return emit(
