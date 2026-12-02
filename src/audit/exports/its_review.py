@@ -90,10 +90,13 @@ What each sheet receives:
 * **Verified choices**: added last, the Verified by a11y team dropdown's
   three choices. The template listed them inline, split at their commas.
 
-Severity is a first estimate. The template's scale judges access to core
-and secondary tasks, which a crawl cannot know, so the automated impact
-rating is mapped onto it conservatively and nothing is ever marked Blocker.
-The Summary narrative says so.
+Severity comes from the issue type, by the team's own definitions of
+Blocker, Critical and Major (some people cannot use it; some cannot tell
+what it is; people can, with difficulty), listed in
+``rules/its_severity.yaml``. A best-practice rule (no WCAG criterion) is
+Best practice. Any other issue type not listed there is left empty for a
+person to choose, rather than guessed from the automated impact rating.
+The Summary narrative asks a person to confirm each one.
 
 Every value written from the scan (page titles, URLs, element locators) is
 stored as text, never as a formula: a page titled ``=HYPERLINK(...)`` must
@@ -109,10 +112,12 @@ import sqlite3
 from copy import copy
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
 from importlib import resources
 from typing import Any
 from urllib.parse import urlsplit
 
+import yaml
 from openpyxl import load_workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.cell.rich_text import CellRichText, TextBlock
@@ -203,21 +208,10 @@ _TEXT_COLOR = "FF000000"
 
 # The template's severity scale, exactly as Reference!A19:A23 spells it
 # (two spaces after the digit). The Summary counts match on this text.
+_SEV_BLOCKER = "5  Blocker"
 _SEV_CRITICAL = "4  Critical"
 _SEV_MAJOR = "3  Major"
-_SEV_MINOR = "2  Minor"
 _SEV_BEST_PRACTICE = "1  Best practice"
-# Automated impact -> the template's scale. Conservative on purpose: the
-# template's levels judge access to core and secondary tasks, which a scan
-# cannot know, so no impact maps to "5  Blocker" and a person raises it.
-_SEVERITY_FROM_IMPACT = {
-    "critical": _SEV_CRITICAL,
-    "serious": _SEV_MAJOR,
-    "major": _SEV_MAJOR,
-    "moderate": _SEV_MINOR,
-    "minor": _SEV_MINOR,
-    "info": _SEV_MINOR,
-}
 
 # The template's starting value for Verified by a11y team (column K).
 _NOT_TESTED_BY_TEAM = "Not tested by UM A11y team"
@@ -631,10 +625,43 @@ def _rule_link(row: issues.IssueRow) -> tuple[str, str] | None:
     return ("Rule info", row.help_url) if row.help_url else None
 
 
-def _severity(row: issues.IssueRow) -> str:
+_SEVERITY_FILE = ("rules", "its_severity.yaml")
+_SEVERITY_LEVELS = {"blocker": _SEV_BLOCKER, "critical": _SEV_CRITICAL, "major": _SEV_MAJOR}
+
+
+@cache
+def _severity_by_issue_type() -> dict[str, str]:
+    """``rules/its_severity.yaml``: issue key -> the template's severity text."""
+    source = resources.files("audit").joinpath(*_SEVERITY_FILE)
+    data = yaml.safe_load(source.read_text(encoding="utf-8"))
+    return {key: _SEVERITY_LEVELS[level] for level, keys in data.items() for key in keys}
+
+
+def _issue_type(issue_key: str) -> str:
+    """The issue key without its outcome: ``alfa:sia-r14:cant_tell`` -> ``alfa:sia-r14``.
+
+    A person confirmed every exported row, so a rule's "can't tell" result
+    gets the same severity as its failure.
+    """
+    if issue_key.startswith("alfa:"):
+        return ":".join(issue_key.split(":")[:2])
+    return issue_key.removesuffix(issues.AXE_CANT_TELL_SUFFIX)
+
+
+def _severity(row: issues.IssueRow) -> str | None:
+    """The row's level from rules/its_severity.yaml; empty when the list does not say.
+
+    A best-practice rule (no WCAG criterion) is "1  Best practice". Any
+    other issue type not on the list is left empty for a person to choose:
+    the developer asked that the export not guess (December 2026), so the
+    automated impact rating no longer stands in for a level.
+    """
+    listed = _severity_by_issue_type().get(_issue_type(row.issue_key))
+    if listed:
+        return listed
     if row.conformance == "BP" or not row.wcag_sc:
         return _SEV_BEST_PRACTICE
-    return _SEVERITY_FROM_IMPACT.get((row.impact or "").lower(), _SEV_MINOR)
+    return None
 
 
 def _fill_coversheet(
@@ -1032,9 +1059,11 @@ def _fill_summary(
         "each, with the person's issue notes. Results not checked yet, and repeats of a "
         "problem already reported, are left out. Automated checks find only some "
         "accessibility problems, so test by hand as well.\n"
-        "Severity is a first estimate from the automated impact rating. No issue is marked "
-        "Blocker, because that depends on which tasks are core to the site, which a person "
-        "must judge. Confirm each severity before you share this report." + counted,
+        "Severity comes from the kind of problem: Blocker when some people cannot use "
+        "something at all, Critical when some people cannot tell what it is or what it "
+        "means, Major when people can still use it, with difficulty. Where Axcess cannot "
+        "tell which, Severity is left empty for you to choose. Confirm each severity "
+        "before you share this report." + counted,
     )
 
 

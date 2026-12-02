@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from openpyxl import load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.workbook.workbook import Workbook
@@ -18,6 +19,11 @@ from test_audit_report import _scan_with_real_findings  # tests/unit on sys.path
 from typer.testing import CliRunner
 
 from audit import cli
+from audit.analyzer.focus import base as focus_base
+from audit.analyzer.forms import base as forms_base
+from audit.analyzer.keyboard import base as keyboard_base
+from audit.analyzer.responsive import base as responsive_base
+from audit.analyzer.visual import base as visual_base
 from audit.config import Settings
 from audit.db import repo
 from audit.exports.collector import collect_scan
@@ -25,6 +31,8 @@ from audit.exports.its_review import (
     _criterion_list_formula,
     _impact_formula,
     _info_formula,
+    _issue_type,
+    _severity_by_issue_type,
     render_its_review,
 )
 from audit.occurrence_reviews import Decision, save_review
@@ -43,7 +51,7 @@ _HEADERS = {
     "J": "vendor_ready",
     "K": "verified",
 }
-_SEVERITIES = {"4  Critical", "3  Major", "2  Minor", "1  Best practice"}
+_SEVERITIES = {"5  Blocker", "4  Critical", "3  Major", "1  Best practice", None}
 
 
 def _template() -> Workbook:
@@ -207,7 +215,7 @@ def test_an_issue_row_uses_the_templates_own_words(tmp_db: sqlite3.Connection) -
         row = {key: ws[f"{col}{r}"].value for col, key in _HEADERS.items()}
         assert row["test"] == "Home"
         assert row["category"] == "Contrast"
-        assert row["severity"] == "3  Major"  # axe "serious"
+        assert row["severity"] == "3  Major"  # rules/its_severity.yaml
         assert row["info"] == _info_formula(r, links)
         assert row["impact"] == _impact_formula(r, 3, impact_rows)
         assert row["affects"] == _impact_formula(r, 2, impact_rows)
@@ -386,12 +394,77 @@ def test_test_plan_lists_where_reported_elements_are(tmp_db: sqlite3.Connection)
     assert wb.defined_names["GenericTestList"].attr_text == "'Test Plan'!$A$5:$A$138"
 
 
-def test_severity_is_conservative(tmp_db: sqlite3.Connection) -> None:
+def test_severity_comes_from_the_issue_type(tmp_db: sqlite3.Connection) -> None:
+    """The team's levels: hard to see is Major; no name to tell what it is is Critical."""
     scan_id = _rich(tmp_db)
     rows = _issue_rows(_render(tmp_db, scan_id))
 
-    # Blocker needs a person's judgement of which tasks are core.
     assert rows and {r["severity"] for r in rows} <= _SEVERITIES
+    severity = {r["notes"]: r["severity"] for r in rows}
+    # axe rates both "serious"; the issue type decides.
+    assert severity["Muted grey text on white fails contrast."] == "3  Major"
+    assert severity["The first menu link has no name."] == "4  Critical"
+    assert severity["The banner's words are not in its alt text."] == "4  Critical"
+
+
+def test_severity_is_left_empty_when_the_list_does_not_say(tmp_db: sqlite3.Connection) -> None:
+    """No guess from the impact rating: an unlisted type is the person's to choose."""
+    scan_id = seed_rich_scan(tmp_db)
+    # Level AAA and not on the list; axe rates it "serious".
+    _review(tmp_db, scan_id, [_finding_id(tmp_db, scan_id, "p.subtle")], notes="AAA contrast.")
+    _review(tmp_db, scan_id, [_finding_id(tmp_db, scan_id, "footer small")], notes="AA contrast.")
+
+    severity = {r["notes"]: r["severity"] for r in _issue_rows(_render(tmp_db, scan_id))}
+    assert severity == {"AAA contrast.": None, "AA contrast.": "3  Major"}
+
+
+def test_severity_list_names_real_issue_types_once() -> None:
+    """Every key in rules/its_severity.yaml is an issue type Axcess reports, in one level."""
+    text = resources.files("audit").joinpath("rules", "its_severity.yaml").read_text()
+    levels = yaml.safe_load(text)
+    assert set(levels) == {"blocker", "critical", "major"}
+    keys = [key for level in levels.values() for key in level]
+    assert len(keys) == len(set(keys)), "an issue type is listed under two levels"
+
+    catalogue = yaml.safe_load(
+        resources.files("audit").joinpath("rules", "audit_report.yaml").read_text()
+    )
+    sections = {
+        "axe": "axe_rules",
+        "alfa": "alfa_rules",
+        "markup": "markup_rules",
+        "image": "image_findings",
+        "semantic": "semantic_criteria",
+    }
+    browser_checks = {
+        "keyboard": vars(keyboard_base),
+        "forms": vars(forms_base),
+        "focus": vars(focus_base),
+        "responsive": vars(responsive_base),
+        "visual": vars(visual_base),
+    }
+    for key in keys:
+        check, rule = key.split(":", 1)
+        if check in sections:
+            assert rule in {str(k) for k in catalogue[sections[check]]}, key
+        else:
+            rules = {v for n, v in browser_checks[check].items() if n.startswith("RULE_")}
+            assert rule in rules, key
+
+
+@pytest.mark.parametrize(
+    ("issue_key", "expected"),
+    [
+        ("alfa:sia-r14:failed", "4  Critical"),
+        ("alfa:sia-r14:cant_tell", "4  Critical"),
+        ("axe:color-contrast:cant_tell", "3  Major"),
+        ("keyboard:keyboard-trap-stuck", "5  Blocker"),
+        ("semantic:2.4.4", "4  Critical"),
+    ],
+)
+def test_a_rules_outcome_does_not_change_its_severity(issue_key: str, expected: str) -> None:
+    """A person confirmed each row, so "can't tell" gets the failure's level."""
+    assert _severity_by_issue_type()[_issue_type(issue_key)] == expected
 
 
 def test_scan_text_never_becomes_a_formula(tmp_db: sqlite3.Connection) -> None:
@@ -647,7 +720,7 @@ def test_summary_says_when_its_counts_miss_rows(tmp_db: sqlite3.Connection) -> N
     assert "reported 50 elements with 1 problem" in narrative
     assert "The counts below include the first 48 rows only." in narrative
     assert "2 more rows are listed" in narrative
-    assert "Blocker" in narrative
+    assert "Blocker when some people cannot use something at all" in narrative
 
 
 def test_coversheet_says_only_what_the_scan_knows(tmp_db: sqlite3.Connection) -> None:
