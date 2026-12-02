@@ -495,10 +495,17 @@ def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
     """The report that a start of this plan made when its answer was lost, or None.
 
     Axcess makes the report before it answers, so a start whose answer never
-    arrived may still have started a scan. That scan's report has the plan's
-    address and started after the plan was sent. None means Axcess has no
-    such report, so the plan never started. More than one, or no list from
-    Axcess, stops the command with nothing sent.
+    arrived may still have started a scan. Every report that started since
+    the plan was sent is looked at, whatever its address: Axcess stores an
+    address after one more normalization than the scope preview gives
+    (``_canonical_scan_seed`` in audit/web/server.py), so the address alone
+    can miss the report.
+
+    A report is this plan's when it is a public scan with the plan's address
+    and settings. One that agrees on only one of the two, or whose settings
+    Axcess does not show, could be: then nothing is sent and the person
+    decides, so a retry never starts a second scan on a guess. None means no
+    report could be this plan's, so the plan never started.
     """
     status, _, scans = env.call(port, "GET", "/api/scans")
     if status != 200 or not isinstance(scans, list):
@@ -514,27 +521,28 @@ def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
     status, _, preview = env.call(port, "GET", "/api/scope-preview?" + urlencode({"url": url}))
     if status == 200 and isinstance(preview, dict) and preview.get("normalized_url"):
         addresses.add(str(preview["normalized_url"]))
-    found = []
+    since = []
     for row in scans:
-        if not isinstance(row, dict) or row.get("seed_url") not in addresses:
+        if not isinstance(row, dict):
             continue
         started = _utc_seconds(row.get("started_at"))
-        if started is None or started < sent_at - START_SLACK_S:
-            continue
+        if started is not None and started < sent_at - START_SLACK_S:
+            continue  # it started before the plan was sent
         try:
-            found.append(int(row["id"]))
+            since.append((int(row["id"]), row.get("seed_url") in addresses))
         except (KeyError, TypeError, ValueError):
             continue
-    # Only a public scan with this plan's exact settings can be its report.
-    # Another scan of the same address, such as a sign-in scan started from
-    # the app, is not; one whose settings Axcess does not show could be.
     matches, unknown = [], []
-    for report in found:
+    for report, same_address in since:
         stored = stored_settings_match(port, report, plan["body"])
         if not stored["checked"]:
             unknown.append(report)
-        elif stored["mode"] == "public" and stored["match"]:
+        elif stored["mode"] != "public":
+            continue  # a sign-in scan, such as one started from the app
+        elif same_address and stored["match"]:
             matches.append(report)
+        elif same_address or stored["match"]:
+            unknown.append(report)
     if unknown or len(matches) > 1:
         raise env.Stop(
             env.EXIT_NEEDS_PERSON,

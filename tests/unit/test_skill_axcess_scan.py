@@ -606,6 +606,65 @@ def test_a_start_that_never_reached_axcess_is_sent_once_more(
 
 
 @pytest.mark.usefixtures("instance", "form")
+def test_a_lost_start_asks_when_a_report_agrees_on_only_its_settings(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Axcess stores an address after one more normalization than the scope
+    # preview gives, so this plan's own report can show another spelling of
+    # its address. Sending again could start a second scan, so the person
+    # decides.
+    api.on("POST", "/api/scans", 201, {"scan_id": 7})
+    plan_id = public_plan(capsys, tmp_path)
+    lose_the_answer_to_one_start(monkeypatch, arrived=True)
+    run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [{"id": 7, "seed_url": "https://EXAMPLE.test/", "started_at": utc_now()}],
+    )
+    stored_as(api, 7, "public", plan_body(tmp_path, plan_id))
+
+    code, asked = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert asked["reports"] == [7]
+    assert len(api.sent("POST", "/api/scans")) == 1
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_lost_start_sends_again_past_another_sites_scan(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A scan of another address with other settings started meanwhile, from
+    # the app: it cannot be this plan's report, and the plan never arrived.
+    api.on("POST", "/api/scans", 201, {"scan_id": 8})
+    plan_id = public_plan(capsys, tmp_path)
+    lose_the_answer_to_one_start(monkeypatch, arrived=False)
+    run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [{"id": 7, "seed_url": "https://other.test/", "started_at": utc_now()}],
+    )
+    other = dict(plan_body(tmp_path, plan_id), url="https://other.test/", max_pages=3)
+    stored_as(api, 7, "public", other)
+
+    code, started = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_DONE
+    assert started["report"] == 8
+    assert len(api.sent("POST", "/api/scans")) == 1
+
+
+@pytest.mark.usefixtures("instance", "form")
 def test_a_lost_start_with_two_possible_reports_asks_the_person(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
