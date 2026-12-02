@@ -28,7 +28,21 @@ You need macOS or Linux, with git, [uv](https://docs.astral.sh/uv/) and Node.js 
 
 ## How to load the skills
 
-**Claude Code, from a checkout of this repository:**
+**Claude Code, from a checkout of this repository.** This works in the Claude desktop app and in a terminal. Run both commands in the top folder of your checkout:
+
+```bash
+claude plugin marketplace add "$(pwd)" --scope local
+```
+
+```bash
+claude plugin install axcess@lsa-mis-axcess --scope local
+```
+
+`--scope local` installs the skill for this folder only. Claude Code keeps that setting in `.claude/settings.local.json`, which this repository's `.gitignore` keeps out of git. The skill then shows up as `axcess:axcess-scan` in sessions in this folder. If a session that is already open does not list it, start a new one.
+
+Claude Code reads the skill from the checkout's `skills/` folder, so keep the checkout on a branch that has that folder.
+
+**Claude Code in a terminal, for one session only:**
 
 ```bash
 claude --plugin-dir skills
