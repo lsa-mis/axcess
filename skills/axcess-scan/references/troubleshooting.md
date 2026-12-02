@@ -33,9 +33,11 @@ Three rules hold in every case:
 |---|---|---|
 | Any command exits 5, "Axcess is not running" | The server this skill started is not there | Run `axcess_env.py start`. Reports are kept: nothing is lost by a restart, except a scan that was running, which Axcess marks as stopped |
 | Any command exits 5 with `not_answering` | The server this skill started is running but did not answer within 5 seconds: it may still be starting, for example after a `start` that was cut off, or it is busy | Wait a moment and try again. Its record is kept. If it stays that way, tell the person: `stop` refuses without `--force`, because nobody can tell what stopping it would end |
+| `stop` exits 1, "did not stop within 40 seconds" | Axcess did not finish shutting down | Ask the person, then run `stop --force`: it ends Axcess at once, with the browser and Alfa processes it started |
 | Exit 5, "no longer has ... in its form code" | This version of Axcess changed the form's code, and the skill has not caught up | Do not guess the settings. Tell the person the skill needs an update, and that the New scan form in Axcess still works |
 | `plan` exits 2 with `errors` | The form's own checks refused a setting | Each message says what to change. Fix it with the person and plan again |
 | The rule check tool "Alfa" or "Both" is not available, and the reason says to run `make alfa-install` | The second rule check tool (Siteimprove Alfa) is not installed. The reason is Axcess's own and names a developer command | Tell the person it is one more download. After a yes, run `axcess_env.py install --agree --with-alfa`, then `settings` again. If it is still not available, stop and start Axcess |
+| `install` says Alfa "was set up for another version, so it was removed" | A new Axcess version came in without `--with-alfa`. Alfa's packages from the old version would otherwise have run with it | Tell the person. If they want Alfa, after a yes run `axcess_env.py install --agree --with-alfa` |
 | `start` exits 2, "does not match its id" | The saved plan was changed after the person saw it | Plan again and show the new summary |
 | `start` says `already_started` | That plan has already started a report. Each plan starts one scan | Give the person that report. To scan again, run `plan` again and ask the person again |
 | `start`, `sign-in open` or `sign-in start` exits 3, "Another command for this plan is still running" | One command for a plan runs at a time, and another one waited more than two and a half minutes | Wait for the other command to finish, then run this one again. It will see what the other one did |
@@ -77,7 +79,7 @@ Three rules hold in every case:
 
 ## Stopping and removing
 
-- `axcess_env.py stop` stops the server. It exits 4 while a scan runs or a sign-in waits, including a Google sign-in opened from the New scan form, and when Axcess does not say clearly whether one does (`activity_known` is false). Ask the person before you pass `--force`: a running scan would be marked as stopped, and a waiting sign-in would be forgotten.
+- `axcess_env.py stop` stops the server. It exits 4 while a scan runs or a sign-in waits, including a Google sign-in opened from the New scan form, and when Axcess does not say clearly whether one does (`activity_known` is false). Ask the person before you pass `--force`: a running scan would be marked as stopped, and a waiting sign-in would be forgotten. With `--force`, an Axcess that does not stop within 40 seconds is ended at once.
 - `stop` and `status` use only the Axcess this skill launched from this home folder. If the process that was launched has ended, they say Axcess is not running, even when another Axcess answers on the same port.
 - To remove Axcess, the person deletes the Axcess folder themselves. Tell them that `data` inside it holds every report, and that deleting it cannot be undone.
 

@@ -540,6 +540,9 @@ function summarize(form, policy, settings, capabilities, preview) {
       `${terms.CHECK_LABEL.alfa} is not available, so this scan uses ${terms.CHECK_LABEL.axe}. Reason: ${capabilities?.alfa?.reason ?? "not installed"}.`,
     );
   }
+  // The form adds this to the Workers hint while Alfa is chosen (SpeedGroup.tsx,
+  // copy.ts workers_alfa); a summary read in chat needs it too.
+  if (!can.alfa.off && settings.scan_engine !== "axe") notes.push(copy.NUMBERS.workers_alfa.note);
   // The form shows this in the switch's hint; a summary read in chat needs it too.
   if (can.ocr.off && switchOn(settings, "ocr")) notes.push(can.ocr.reason);
   if (login) notes.push(copy.SUMMARY.loginPrivacy);

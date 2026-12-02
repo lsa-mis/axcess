@@ -363,3 +363,20 @@ async def test_every_label_the_script_describes_is_on_the_form(
         await page.get_by_role("switch", name=re.compile(r"^Read text inside images")).check()
         confirmation = described["image_confirmation"]["label"]
         await expect(form.get_by_text(confirmation, exact=True)).to_be_visible()
+
+
+def test_the_plan_card_names_alfas_memory_use_whenever_alfa_runs() -> None:
+    """The form gives Alfa's memory note in the Workers hint; chat has no hint, so the card does."""
+    (workers,) = [
+        setting
+        for setting in _form_policy("describe", "public")["settings"]
+        if setting["key"] == "workers"
+    ]
+    note = workers["alfa_note"]
+    alfa = _form_policy("build", "public", url=_PUBLIC_ADDRESS, changes=[["scan_engine", "alfa"]])
+    both = _form_policy("build", "public", url=_PUBLIC_ADDRESS, changes=[["scan_engine", "both"]])
+    axe = _form_policy("build", "public", url=_PUBLIC_ADDRESS)
+
+    assert note in alfa["summary"]["notes"]
+    assert note in both["summary"]["notes"]
+    assert note not in axe["summary"]["notes"]

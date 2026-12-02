@@ -61,6 +61,9 @@ SETTINGS_FILE = ".env"
 # take up to SHUTDOWN_DEADLINE_S (25 seconds, ``audit/desktop_server.py``),
 # and stopping a running scan is part of it, so the wait is longer.
 STOP_WAIT_S = 40
+# After STOP_WAIT_S, ``stop --force`` ends the server at once (SIGKILL) and
+# waits this long for it to go.
+KILL_WAIT_S = 10
 # How long the skill waits for Axcess to answer before it says the server is
 # not answering. A busy server can take a moment; it is still this skill's.
 HEALTH_WAIT_S = 5.0
@@ -387,6 +390,15 @@ def _fetch_code(home: Home, commit: str) -> list[dict]:
     return done
 
 
+def _alfa_for(record: dict) -> str | None:
+    """The version whose Alfa packages an install record says are in the app folder.
+
+    A record from before ``alfa_commit`` was kept names its install's own commit.
+    """
+    value = record.get("alfa_commit") or (record.get("commit") if record.get("alfa") else None)
+    return str(value) if value else None
+
+
 def install_plan(home: Home, commit: str, with_alfa: bool) -> list[str]:
     plan = [
         "Create the folder %s for Axcess's code, its data and this skill's records." % home.root,
@@ -399,6 +411,13 @@ def install_plan(home: Home, commit: str, with_alfa: bool) -> list[str]:
     ]
     if with_alfa:
         plan.append("Download the second rule check tool's packages (Siteimprove Alfa, npm ci).")
+    elif (home.app / ALFA_RUNNER / "node_modules").is_dir() and _alfa_for(
+        read_json(home.install_record) or {}
+    ) != commit:
+        plan.append(
+            "Remove the second rule check tool's packages (Siteimprove Alfa): they are not "
+            "for this version. Add --with-alfa to set it up again for this version."
+        )
     plan.append("Download sizes are not known until each download starts.")
     plan.append("Nothing is started. Starting the local Axcess service is a separate step.")
     return plan
@@ -881,6 +900,8 @@ def _install(args: argparse.Namespace, hold) -> int:
     frontend = app / FRONTEND
     env = _install_environment(app)
     previous = read_json(home.install_record) or {}
+    # The version whose Alfa packages are in the app folder, if any.
+    alfa_for = _alfa_for(previous)
     # Steps are skipped only for a finished install of this same version.
     same_version = (
         previous.get("commit") == commit
@@ -890,7 +911,14 @@ def _install(args: argparse.Namespace, hold) -> int:
     # Unfinished from here until the last step has run (see ``installed``).
     write_json(
         home.install_record,
-        dict(previous, source=str(app), commit=commit, own_download=True, state="installing"),
+        dict(
+            previous,
+            source=str(app),
+            commit=commit,
+            own_download=True,
+            state="installing",
+            alfa_commit=alfa_for,
+        ),
     )
     try:
         steps = _fetch_code(home, commit)
@@ -930,7 +958,13 @@ def _install(args: argparse.Namespace, hold) -> int:
             env,
         )
     )
-    alfa = bool(previous.get("alfa")) and same_version
+    # Alfa's packages sit in the app folder outside git, so a version change
+    # leaves the previous version's in place, and Axcess offers Alfa whenever
+    # they are there (``availability`` in audit/analyzer/alfa.py). They count
+    # only for the version they were installed for; any others are removed.
+    alfa_packages = app / ALFA_RUNNER / "node_modules"
+    alfa = alfa_for == commit and alfa_packages.is_dir()
+    alfa_removed = False
     if args.with_alfa and not alfa:
         steps.append(
             _step(
@@ -938,6 +972,15 @@ def _install(args: argparse.Namespace, hold) -> int:
             )
         )
         alfa = True
+    elif not alfa and alfa_packages.exists():
+        shutil.rmtree(alfa_packages)
+        steps.append(
+            {
+                "step": "Remove the second rule check tool, set up for another version",
+                "seconds": 0.0,
+            }
+        )
+        alfa_removed = True
 
     write_json(
         home.install_record,
@@ -946,6 +989,7 @@ def _install(args: argparse.Namespace, hold) -> int:
             "commit": commit,
             "own_download": True,
             "alfa": alfa,
+            "alfa_commit": commit if alfa else None,
             "state": "installed",
             "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         },
@@ -957,7 +1001,13 @@ def _install(args: argparse.Namespace, hold) -> int:
             "version": commit,
             "home": str(home.root),
             "steps": steps,
-            "message": "Axcess is installed. Start it with: axcess_env.py start",
+            "message": "Axcess is installed. Start it with: axcess_env.py start"
+            + (
+                " The second rule check tool (Alfa) was set up for another version, so it "
+                "was removed. To use it with this version, run install --agree --with-alfa."
+                if alfa_removed
+                else ""
+            ),
         }
     )
 
@@ -1145,6 +1195,30 @@ def cmd_status(args: argparse.Namespace) -> int:
     return emit(payload)
 
 
+def _wait_until_ended(pid: int, port: int, started: object, seconds: float) -> bool:
+    """True once the launched server has ended, waiting up to ``seconds``."""
+    deadline = time.time() + seconds
+    while _is_our_server(pid, port, started):
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.3)
+    return True
+
+
+def _end_at_once(pid: int) -> None:
+    """End the server and the processes it started, without waiting for it (SIGKILL).
+
+    ``start`` launches the server in a session of its own, so it leads its
+    own process group: a browser or Alfa process it started ends with it
+    rather than running on. Any other process gets the signal alone.
+    """
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        if os.getpgid(pid) == pid:
+            os.killpg(pid, signal.SIGKILL)
+        else:
+            os.kill(pid, signal.SIGKILL)
+
+
 def cmd_stop(args: argparse.Namespace) -> int:
     home = home_from(args.home)
     instance = load_instance(home)
@@ -1187,19 +1261,36 @@ def cmd_stop(args: argparse.Namespace) -> int:
                 **busy,
             )
     pid, port, started = instance["pid"], instance["port"], instance.get("process_started")
-    os.kill(pid, signal.SIGTERM)
-    deadline = time.time() + STOP_WAIT_S
-    while time.time() < deadline and _is_our_server(pid, port, started):
-        time.sleep(0.3)
-    if _is_our_server(pid, port, started):
-        raise Stop(EXIT_FAILED, "Axcess did not stop within %d seconds." % STOP_WAIT_S, pid=pid)
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGTERM)
+    ended_at_once = False
+    if not _wait_until_ended(pid, port, started, STOP_WAIT_S):
+        if not args.force:
+            raise Stop(
+                EXIT_FAILED,
+                "Axcess did not stop within %d seconds. Ask the person, then run stop again "
+                "with --force: it ends Axcess at once." % STOP_WAIT_S,
+                pid=pid,
+            )
+        # The person agreed to stop it whatever it is doing. A server that
+        # ignores the request to stop is ended at once, with what it started.
+        _end_at_once(pid)
+        ended_at_once = True
+        if not _wait_until_ended(pid, port, started, KILL_WAIT_S):
+            raise Stop(EXIT_FAILED, "Axcess did not stop, even when ended at once.", pid=pid)
     with contextlib.suppress(OSError):
         home.instance_record.unlink()
     return emit(
         {
             "ok": True,
             "running": False,
-            "message": "Axcess has stopped. Reports stay in %s." % home.data,
+            "ended_at_once": ended_at_once,
+            "message": (
+                "Axcess did not stop within %d seconds, so it was ended at once. " % STOP_WAIT_S
+                if ended_at_once
+                else ""
+            )
+            + "Axcess has stopped. Reports stay in %s." % home.data,
         }
     )
 
@@ -1240,7 +1331,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     stop = commands.add_parser("stop", help="Stop the Axcess this skill started.")
     stop.add_argument(
-        "--force", action="store_true", help="Stop even if a scan runs or a sign-in waits."
+        "--force",
+        action="store_true",
+        help="Stop even if a scan runs or a sign-in waits. If Axcess does not stop within "
+        "%d seconds, end it at once." % STOP_WAIT_S,
     )
     stop.set_defaults(run=cmd_stop)
     return parser

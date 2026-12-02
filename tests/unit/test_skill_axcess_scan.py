@@ -24,9 +24,11 @@ The form itself is compared with the scripts in
 from __future__ import annotations
 
 import ast
+import contextlib
 import http.client
 import json
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -2249,3 +2251,146 @@ def test_the_plugin_manifest_loads_every_skill_folder() -> None:
     (entry,) = marketplace["plugins"]
     assert entry["source"] == "./skills"
     assert entry["name"] == manifest["name"]
+
+
+# --- a stop that has to be forced --------------------------------------------
+
+
+@pytest.fixture
+def stubborn_server() -> Iterator[subprocess.Popen[bytes]]:
+    """A stand-in server that ignores the request to stop (SIGTERM), as a hung Axcess can.
+
+    Started in a session of its own, as ``start`` launches the real one, so
+    it leads its own process group.
+    """
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "print('ready', flush=True); time.sleep(60)",
+            "audit.desktop_server",
+            "--port",
+            "9",
+        ],
+        stdout=subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        assert process.stdout is not None
+        assert process.stdout.readline().strip() == b"ready"
+        yield process
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        process.wait(timeout=10)
+
+
+def test_stop_force_ends_an_axcess_that_ignores_the_request_to_stop(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    stubborn_server: subprocess.Popen[bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # --force is for a server that does not answer, and such a server may
+    # ignore SIGTERM too. After the wait, it is ended at once (SIGKILL).
+    monkeypatch.setattr(axcess_env, "STOP_WAIT_S", 1)
+    monkeypatch.setattr(axcess_env, "health", lambda _port, timeout=2.0: None)
+    home = axcess_env.home_from(str(tmp_path))
+    pid = stubborn_server.pid
+    axcess_env.write_json(
+        home.instance_record,
+        {
+            "pid": pid,
+            "port": 9,
+            "process_started": axcess_env._ps(pid, "lstart"),
+            "data": str(home.data),
+        },
+    )
+
+    code = axcess_env.main(["--home", str(tmp_path), "stop", "--force"])
+    stopped = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_DONE, stopped
+    assert stopped["ended_at_once"] is True
+    assert stubborn_server.wait(timeout=10) == -signal.SIGKILL
+    assert not home.instance_record.exists()
+
+
+# --- Alfa packages and the version they belong to ----------------------------
+
+
+@pytest.fixture
+def quiet_install(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Install with every download stood in for. Returns the names of the steps run."""
+    names: list[str] = []
+    monkeypatch.setattr(axcess_env, "find_tools", all_tools_found)
+    monkeypatch.setattr(axcess_env, "_fetch_code", lambda _home, _commit: [])
+    monkeypatch.setattr(axcess_env, "source_state", built_checkout)
+
+    def step(
+        _home: Any, name: str, _command: list[str], _cwd: Path, env: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        names.append(name)
+        return {"step": name, "seconds": 0.0}
+
+    monkeypatch.setattr(axcess_env, "_step", step)
+    return names
+
+
+def old_alfa_install(home: axcess_env.Home, commit: str) -> Path:
+    """A finished install of ``commit`` that set up Alfa: its record, and its packages."""
+    packages = home.app / axcess_env.ALFA_RUNNER / "node_modules"
+    (packages / "@siteimprove" / "alfa-act").mkdir(parents=True)
+    axcess_env.write_json(
+        home.install_record,
+        {
+            "source": str(home.app),
+            "commit": commit,
+            "own_download": True,
+            "alfa": True,
+            "state": "installed",
+        },
+    )
+    return packages
+
+
+def test_installing_another_version_removes_the_old_versions_alfa(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], quiet_install: list[str]
+) -> None:
+    # Alfa's packages sit outside git, so a new version would otherwise run
+    # with the old version's: Axcess offers Alfa whenever they are there.
+    home = axcess_env.home_from(str(tmp_path / "axcess"))
+    packages = old_alfa_install(home, "a" * 40)
+
+    asked_code = axcess_env.main(["--home", str(home.root), "install", "--commit", "b" * 40])
+    asked = json.loads(capsys.readouterr().out)
+    code = axcess_env.main(["--home", str(home.root), "install", "--agree", "--commit", "b" * 40])
+    done = json.loads(capsys.readouterr().out)
+
+    assert asked_code == axcess_env.EXIT_NEEDS_PERSON
+    assert any("Remove the second rule check tool" in line for line in asked["install_would"])
+    assert code == axcess_env.EXIT_DONE, done
+    assert not packages.exists()
+    assert "--with-alfa" in done["message"]
+    record = axcess_env.read_json(home.install_record) or {}
+    assert record["alfa"] is False
+    assert record["alfa_commit"] is None
+    assert "Download the second rule check tool" not in quiet_install
+
+
+def test_installing_the_same_version_again_keeps_its_alfa(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], quiet_install: list[str]
+) -> None:
+    home = axcess_env.home_from(str(tmp_path / "axcess"))
+    packages = old_alfa_install(home, "a" * 40)
+
+    code = axcess_env.main(["--home", str(home.root), "install", "--agree", "--commit", "a" * 40])
+    done = json.loads(capsys.readouterr().out)
+
+    assert code == axcess_env.EXIT_DONE, done
+    assert packages.is_dir()
+    record = axcess_env.read_json(home.install_record) or {}
+    assert record["alfa"] is True
+    assert record["alfa_commit"] == "a" * 40
+    assert "Download the second rule check tool" not in quiet_install
