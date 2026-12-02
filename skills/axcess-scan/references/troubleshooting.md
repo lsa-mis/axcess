@@ -40,7 +40,7 @@ Three rules hold in every case:
 | `start` says it "cannot tell whether the scan started" | The start request got no answer. Axcess may have made the report anyway | Run the same `start` again. It looks at every report that started since, takes a public report with this plan's address and settings, and sends the plan only if no report could be this plan's |
 | `start` says "Axcess had started this plan's scan" | The report was found after a lost answer | Give the person that report. Treat it as one this skill did not start: `evidence` asks for the person's yes first |
 | `start` exits 6 with `reports` | A start got no answer, and those reports could be this plan's: more than one matches, one agrees on only its address or only its settings, or Axcess did not show one's settings | Show the person those reports. Do not start again from that plan; plan again if they want another scan |
-| `start` exits 4, "A scan is already running" | Axcess runs one scan at a time | Say which report is running. Watch it, or stop it only if the person asks |
+| `start` exits 4, "A scan is already running" | Axcess runs one scan at a time | Say which report is running. Watch it, or stop it only if the person asks. Running `start` again later first checks whether that report is this plan's own |
 | `start` exits 4 with another message | Axcess refused the request | Relay the message as it is |
 | `settings_match` is false | Axcess stored different settings from the plan | Tell the person each entry in `settings_differences`. The scan is running with what Axcess stored |
 

@@ -631,6 +631,7 @@ def cmd_start(args: argparse.Namespace) -> int:
             }
         )
 
+    first_sent = time.time()
     if run.get("sent_at") is not None:
         # An earlier start of this plan got no answer. It may have started
         # the scan, so look for its report before sending anything.
@@ -665,19 +666,22 @@ def cmd_start(args: argparse.Namespace) -> int:
                     "reading its evidence into chat." % found,
                 }
             )
-        # Axcess has no report from that start, so the plan never started.
-        run.pop("sent_at", None)
+        # Axcess has no report from that start yet. The first attempt's time
+        # is kept: if Axcess makes that report late, the next start finds it.
+        first_sent = sent_at
 
     # Recorded before sending: if the answer is lost, the next start of this
     # plan looks for the report instead of sending the plan again.
-    run.update({"pathway": "public", "sent_at": time.time()})
+    run.update({"pathway": "public", "sent_at": first_sent})
     save_run(home, run)
     try:
         status, _, body = env.call(port, "POST", plan["route"], plan["body"], timeout=60)
     except env.Stop as error:
         raise env.Stop(error.code, "%s %s" % (error.payload.get("message"), UNANSWERED)) from error
     if status == 409 and isinstance(body, dict) and body.get("running_scan_id"):
-        _forget_sending(home, run)
+        # The running scan may be this plan's own, from an earlier start whose
+        # answer was lost and that Axcess handled late. So the record of
+        # sending is kept: the next start looks for this plan's report first.
         raise env.Stop(
             env.EXIT_REFUSED,
             "A scan is already running (report #%s). Axcess runs one scan at a time. "

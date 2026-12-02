@@ -665,6 +665,57 @@ def test_a_lost_start_sends_again_past_another_sites_scan(
 
 
 @pytest.mark.usefixtures("instance", "form")
+def test_a_start_refused_while_a_scan_runs_still_looks_for_its_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    # The running scan may be this plan's own: an earlier start whose answer
+    # was lost, handled late by Axcess. A later start must find it, not send
+    # the plan again once that scan has ended.
+    running = {"error": "A crawl is already running.", "running_scan_id": 7}
+    api.on("POST", "/api/scans", 409, running)
+    plan_id = public_plan(capsys, tmp_path)
+    code, refused = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [{"id": 7, "seed_url": "https://example.test/", "started_at": utc_now()}],
+    )
+    stored_as(api, 7, "public", plan_body(tmp_path, plan_id))
+
+    code_again, found = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert refused["running_report"] == 7
+    assert code_again == axcess_env.EXIT_DONE
+    assert found["report"] == 7
+    assert len(api.sent("POST", "/api/scans")) == 1
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_retry_keeps_the_time_of_the_first_unanswered_start(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two starts in a row get no answer. The record keeps the first one's
+    # time, so a report the first one makes late is still looked for.
+    api.on("GET", "/api/scans", 200, [])
+    plan_id = public_plan(capsys, tmp_path)
+    record = tmp_path / "run" / "runs" / f"{plan_id}.json"
+    lose_the_answer_to_one_start(monkeypatch, arrived=False)
+    lose_the_answer_to_one_start(monkeypatch, arrived=False)
+
+    run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    first = json.loads(record.read_text())["sent_at"]
+    code, _ = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_UNREACHABLE
+    assert json.loads(record.read_text())["sent_at"] == first
+
+
+@pytest.mark.usefixtures("instance", "form")
 def test_a_lost_start_with_two_possible_reports_asks_the_person(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
