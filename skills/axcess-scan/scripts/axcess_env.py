@@ -539,6 +539,63 @@ def _lock_held(home: Home) -> bool:
     return False
 
 
+def _listening_pids(port: int) -> set | None:
+    """The processes listening on ``port`` here, or None when lsof cannot say."""
+    try:
+        done = subprocess.run(
+            ["lsof", "-nP", "-iTCP:%d" % port, "-sTCP:LISTEN", "-t"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode not in (0, 1):
+        return None
+    return {int(word) for word in (done.stdout or "").split() if word.isdigit()}
+
+
+def _answers_on(pid: int, port: int) -> bool:
+    """False when another process is the one listening on ``port``.
+
+    ``start`` picks a free port, but the server binds it only seconds later,
+    after its migrations. A program that takes the port in between, such as
+    another home's Axcess, answers /health in the server's place, and its
+    database would get this home's requests. When lsof cannot say who
+    listens, the answer counts as the server's, as before.
+    """
+    owners = _listening_pids(port)
+    return not owners or pid in owners
+
+
+def _forget_instance_record(home: Home) -> bool:
+    """Remove the instance record, only while no server or start holds the instance lock.
+
+    The server holds the lock while it runs, and start takes it before it
+    launches one. Without the lock, the record removed could be a newer
+    server's, written by a start that ran meanwhile, and that server would
+    run on with nothing that can find it. True when the record was removed.
+    """
+    import fcntl
+
+    try:
+        handle = open(home.lock, "a+b")  # noqa: SIM115 - closed below
+    except OSError:
+        return False
+    with handle:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        try:
+            with contextlib.suppress(OSError):
+                home.instance_record.unlink()
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    return True
+
+
 def load_instance(home: Home) -> dict | None:
     """The running Axcess this skill started from this home, when it answers, or None.
 
@@ -550,7 +607,7 @@ def load_instance(home: Home) -> dict | None:
         return None
     pid, port = record["pid"], record["port"]
     answer = health(port, timeout=HEALTH_WAIT_S)
-    if answer is None:
+    if answer is None or not _answers_on(pid, port):
         return None
     return {
         "pid": pid,
@@ -1124,19 +1181,25 @@ def cmd_start(args: argparse.Namespace) -> int:
 
     deadline = time.time() + 120
     answer = None
+    other_answered = False
     while time.time() < deadline:
         if server.poll() is not None:
-            with contextlib.suppress(OSError):
-                home.instance_record.unlink()
+            _forget_instance_record(home)
             raise Stop(
                 EXIT_FAILED,
-                "Axcess stopped while it was starting.",
+                "Another program took port %d while Axcess was starting, so Axcess could not "
+                "use it. Run start again: it picks a free port." % port
+                if other_answered
+                else "Axcess stopped while it was starting.",
                 log=str(home.server_log),
                 log_tail=tail(home.server_log),
             )
         answer = health(port, timeout=1.0)
-        if answer is not None:
+        if answer is not None and _answers_on(server.pid, port):
             break
+        # An answer from another program on this port is not this server's.
+        other_answered = other_answered or answer is not None
+        answer = None
         time.sleep(0.5)
     if answer is None:
         # Its record stays until it has ended, so status and stop can still
@@ -1225,8 +1288,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
     if instance is None:
         instance = _recorded_server(home)
         if instance is None:
-            with contextlib.suppress(OSError):
-                home.instance_record.unlink()
+            _forget_instance_record(home)
             return emit({"ok": True, "running": False, "message": "Axcess was not running."})
         # This skill's server, but it does not answer, so nobody can say what
         # stopping it would end. Its record is kept either way.
@@ -1284,8 +1346,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
         ended_at_once = True
         if not _wait_until_ended(pid, port, started, KILL_WAIT_S):
             raise Stop(EXIT_FAILED, "Axcess did not stop, even when ended at once.", pid=pid)
-    with contextlib.suppress(OSError):
-        home.instance_record.unlink()
+    _forget_instance_record(home)
     return emit(
         {
             "ok": True,

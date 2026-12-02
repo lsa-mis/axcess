@@ -1793,6 +1793,61 @@ def test_stop_force_never_waits_on_a_question_axcess_does_not_answer(
     assert asked == asked_without_force
 
 
+def test_a_record_is_removed_only_while_no_server_holds_the_lock(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A start that ran meanwhile holds the lock, and the record may now be
+    # its new server's. Removing it then would leave that server with
+    # nothing that can find it.
+    home = axcess_env.home_from(str(tmp_path))
+    axcess_env.write_json(home.instance_record, {"pid": 0, "port": 9, "data": str(home.data)})
+
+    with axcess_env._holding_the_lock(home):
+        held_code = axcess_env.main(["--home", str(tmp_path), "stop"])
+        capsys.readouterr()
+        kept = home.instance_record.exists()
+    free_code = axcess_env.main(["--home", str(tmp_path), "stop"])
+    capsys.readouterr()
+
+    assert held_code == free_code == axcess_env.EXIT_DONE
+    assert kept is True
+    assert not home.instance_record.exists()
+
+
+def test_another_program_on_the_port_is_not_taken_for_this_skills_axcess(
+    tmp_path: Path,
+    stand_in_server: subprocess.Popen[bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The port is free when start picks it, but the server binds it seconds
+    # later. A program that took it meanwhile answers /health in its place.
+    monkeypatch.setattr(
+        axcess_env, "health", lambda _port, timeout=2.0: {"status": "ok", "version": "other"}
+    )
+    home = axcess_env.home_from(str(tmp_path))
+    pid = stand_in_server.pid
+    axcess_env.write_json(
+        home.instance_record,
+        {
+            "pid": pid,
+            "port": 9,
+            "process_started": axcess_env._ps(pid, "lstart"),
+            "data": str(home.data),
+        },
+    )
+    found: dict[str, Any] = {}
+    for name, owners in (("other", {pid + 1}), ("ours", {pid}), ("unknown", None), ("none", set())):
+        monkeypatch.setattr(axcess_env, "_listening_pids", lambda _port, owners=owners: owners)
+        found[name] = axcess_env.load_instance(home)
+
+    assert found["other"] is None
+    assert found["ours"] is not None
+    assert found["ours"]["pid"] == pid
+    # When lsof cannot say who listens, the answer counts as the server's.
+    assert found["unknown"] is not None
+    assert found["none"] is not None
+
+
 def test_stop_waits_longer_than_axcess_may_take_to_shut_down() -> None:
     source = (REPO / "src" / "audit" / "desktop_server.py").read_text(encoding="utf-8")
     (deadline,) = [
