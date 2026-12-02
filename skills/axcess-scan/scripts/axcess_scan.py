@@ -252,6 +252,11 @@ def pathway_of_report(home: env.Home, report: int) -> str | None:
     for path in records:
         run = env.read_json(path)
         if run and run.get("report") == report:
+            # A report found after a lost answer (``_earlier_start``) matched
+            # this plan, but this skill cannot be sure it started it, so its
+            # evidence needs the person's yes like any report it did not start.
+            if run.get("found_after_lost_answer"):
+                return None
             return str(run.get("pathway"))
     return None
 
@@ -268,7 +273,7 @@ def stored_settings_match(port: int, report: int, body: dict) -> dict:
         or not isinstance(snapshot, dict)
         or not isinstance(snapshot.get("settings"), dict)
     ):
-        return {"checked": False, "match": None, "differences": []}
+        return {"checked": False, "match": None, "differences": [], "mode": None}
     stored = snapshot["settings"]
     differences = []
     for key, sent in body.items():
@@ -284,7 +289,12 @@ def stored_settings_match(port: int, report: int, body: dict) -> dict:
         same = math.isclose(float(sent), float(kept)) if numbers else sent == kept
         if not same:
             differences.append({"setting": key, "sent": sent, "stored": kept})
-    return {"checked": True, "match": not differences, "differences": differences}
+    return {
+        "checked": True,
+        "match": not differences,
+        "differences": differences,
+        "mode": snapshot.get("mode"),
+    }
 
 
 # --- words ------------------------------------------------------------------
@@ -510,16 +520,25 @@ def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
             found.append(int(row["id"]))
         except (KeyError, TypeError, ValueError):
             continue
-    if len(found) > 1:
+    # Only a public scan with this plan's exact settings can be its report.
+    # Another scan of the same address, such as a sign-in scan started from
+    # the app, is not; one whose settings Axcess does not show could be.
+    matches, unknown = [], []
+    for report in found:
+        stored = stored_settings_match(port, report, plan["body"])
+        if not stored["checked"]:
+            unknown.append(report)
+        elif stored["mode"] == "public" and stored["match"]:
+            matches.append(report)
+    if unknown or len(matches) > 1:
         raise env.Stop(
             env.EXIT_NEEDS_PERSON,
-            "An earlier start of this plan got no answer, and more than one report of this "
-            "address has started since, so this skill cannot tell which one this plan made. "
-            "Nothing was sent. Look at the reports in Axcess with the person. To scan again, "
-            "run plan again.",
-            reports=found,
+            "An earlier start of this plan got no answer, and this skill cannot tell which "
+            "report, if any, it made. Nothing was sent. Look at these reports in Axcess with "
+            "the person. To scan again, run plan again.",
+            reports=matches + unknown,
         )
-    return found[0] if found else None
+    return matches[0] if matches else None
 
 
 def _forget_sending(home: env.Home, run: dict) -> None:
@@ -580,7 +599,9 @@ def cmd_start(args: argparse.Namespace) -> int:
                     "settings_match": stored["match"],
                     "settings_differences": stored["differences"],
                     "message": "Axcess had started this plan's scan as report #%d, but its "
-                    "answer to the first start did not arrive. No second scan was started." % found,
+                    "answer to the first start did not arrive. No second scan was started. "
+                    "Treat it as a report this skill did not start: ask the person before "
+                    "reading its evidence into chat." % found,
                 }
             )
         # Axcess has no report from that start, so the plan never started.

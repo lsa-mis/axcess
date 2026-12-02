@@ -475,6 +475,16 @@ def utc_now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
 
 
+def stored_as(api: FakeApi, report: int, mode: str, body: dict[str, Any]) -> None:
+    """Axcess's read-back of a report's settings: its kind (``mode``) and settings."""
+    api.on("GET", f"/api/scans/{report}/settings", 200, {"mode": mode, "settings": body})
+
+
+def plan_body(home: Path, plan_id: str) -> dict[str, Any]:
+    saved = json.loads((home / "run" / "plans" / f"{plan_id}.json").read_text())
+    return dict(saved["body"])
+
+
 @pytest.mark.usefixtures("instance", "form")
 def test_a_start_whose_answer_was_lost_finds_its_report_and_sends_nothing(
     tmp_path: Path,
@@ -487,8 +497,8 @@ def test_a_start_whose_answer_was_lost_finds_its_report_and_sends_nothing(
     lose_the_answer_to_one_start(monkeypatch, arrived=True)
 
     code, lost = run(capsys, tmp_path, "start", "--plan-id", plan_id)
-    # Axcess made report 7 before its answer was lost. Report 6, of the same
-    # address, is older than this plan's start.
+    # Axcess made report 7, with this plan's settings, before its answer was
+    # lost. Report 6, of the same address, is older than this plan's start.
     api.on(
         "GET",
         "/api/scans",
@@ -498,6 +508,7 @@ def test_a_start_whose_answer_was_lost_finds_its_report_and_sends_nothing(
             {"id": 6, "seed_url": "https://example.test/", "started_at": "2026-01-05T10:00:00"},
         ],
     )
+    stored_as(api, 7, "public", plan_body(tmp_path, plan_id))
     code_again, found = run(capsys, tmp_path, "start", "--plan-id", plan_id)
 
     assert code == axcess_env.EXIT_UNREACHABLE
@@ -505,6 +516,43 @@ def test_a_start_whose_answer_was_lost_finds_its_report_and_sends_nothing(
     assert code_again == axcess_env.EXIT_DONE
     assert found["already_started"] is True
     assert found["report"] == 7
+    assert len(api.sent("POST", "/api/scans")) == 1
+
+    # This skill cannot be sure it started report 7, so its evidence needs
+    # the person's yes, as for any report it did not start.
+    api.on("GET", "/api/scans/7", 200, scan_detail("completed"))
+    evidence_code, asked = run(capsys, tmp_path, "evidence", "--report", "7")
+
+    assert evidence_code == axcess_env.EXIT_NEEDS_PERSON, asked
+    assert not api.sent("GET", "/api/scans/7/export/brief")
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_lost_start_never_takes_a_sign_in_scan_of_the_same_address(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The start never reached Axcess. Meanwhile someone started a sign-in scan
+    # of the same address from the app: it is not this plan's report, so the
+    # plan is sent, and that report's evidence keeps its own question.
+    api.on("POST", "/api/scans", 201, {"scan_id": 8})
+    plan_id = public_plan(capsys, tmp_path)
+    lose_the_answer_to_one_start(monkeypatch, arrived=False)
+    run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [{"id": 7, "seed_url": "https://example.test/", "started_at": utc_now()}],
+    )
+    stored_as(api, 7, "login", plan_body(tmp_path, plan_id))
+
+    code, started = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_DONE
+    assert started["report"] == 8
     assert len(api.sent("POST", "/api/scans")) == 1
 
 
@@ -549,6 +597,8 @@ def test_a_lost_start_with_two_possible_reports_asks_the_person(
             {"id": 7, "seed_url": "https://example.test/", "started_at": utc_now()},
         ],
     )
+    stored_as(api, 8, "public", plan_body(tmp_path, plan_id))
+    stored_as(api, 7, "public", plan_body(tmp_path, plan_id))
 
     code, asked = run(capsys, tmp_path, "start", "--plan-id", plan_id)
 
