@@ -2,6 +2,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -532,6 +533,25 @@ export function SortHeader<K extends string>({
   const active = sort?.column === column;
   const right = (align ?? (kind === "number" ? "right" : "left")) === "right";
   const button = useRef<HTMLButtonElement>(null);
+  // What the button does, as its description: "Sorts the table by this
+  // column.", then the column's hint. Orca read a sort button as "Page
+  // title, button", which does not say it sorts (the developer's report,
+  // 2026-12-02); aria-sort says how a column is sorted, and only once it is.
+  // A description, not words in the button: the button's text is part of
+  // the column header's name, which a screen reader repeats as the reader
+  // moves along a row, so "Sort by Page title" would be heard with every
+  // cell. W3C's sortable table example keeps sort words out of the button for
+  // that reason ("could interfere with understanding of the column titles",
+  // https://www.w3.org/WAI/ARIA/apg/patterns/table/examples/sortable-table/)
+  // and says it once in the caption instead; a description is heard on the
+  // button itself, where the reader meets it (the developer's choice over a
+  // caption note, 2026-12-02). The text sits in a hidden element, so it
+  // stays out of the header's name. The hint (the title, below) was the
+  // description until now; aria-describedby replaces a title as the
+  // description, so the hint is repeated here. SC 4.1.2 Name, Role, Value
+  // (Level A); aria-describedby for a description is ARIA's own job
+  // (https://www.w3.org/TR/wai-aria-1.2/#aria-describedby).
+  const descriptionId = useId();
   useFitToLines(button, help != null, `${active}-${sort?.direction}-${typeof children === "string" ? children : column}`);
   const Arrow = !sort || !active ? ArrowUpDown : sort.direction === "asc" ? ArrowUp : ArrowDown;
   const words = wrap === "words";
@@ -587,6 +607,9 @@ export function SortHeader<K extends string>({
       ) : (
         sortButton()
       )}
+      <span id={descriptionId} hidden>
+        {`Sorts the table by this column.${hint ? ` ${hint}` : ""}`}
+      </span>
     </th>
   );
 
@@ -596,6 +619,7 @@ export function SortHeader<K extends string>({
         ref={button}
         type="button"
         title={hint}
+        aria-describedby={descriptionId}
         onClick={() => onSort(nextSort(sort, column, kind))}
         className={cn(
           // -mx-1: its padding (the hover fill and focus ring's room) sits
