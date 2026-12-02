@@ -916,14 +916,89 @@ def test_sign_in_open_records_the_sign_in_and_never_shows_its_settings(
 def test_a_sign_in_another_plan_opened_is_never_adopted(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
 ) -> None:
-    api.on("POST", "/api/local-login-scans", 200, waiting("other999", already_waiting=True))
+    # Even with exactly this plan's settings: this plan opened no window.
     plan_id = sign_in_plan(capsys, tmp_path)
+    same = dict(plan_body(tmp_path, plan_id), url="https://example.test/")
+    api.on(
+        "POST",
+        "/api/local-login-scans",
+        200,
+        waiting("other999", already_waiting=True, settings=same),
+    )
 
     code, refused = run(capsys, tmp_path, "sign-in", "open", "--plan-id", plan_id)
 
     assert code == axcess_env.EXIT_REFUSED
     assert "other999" in refused["message"]
-    assert not (tmp_path / "run" / "runs" / f"{plan_id}.json").exists()
+    assert "It was not opened by this plan" in refused["message"]
+    record = json.loads((tmp_path / "run" / "runs" / f"{plan_id}.json").read_text())
+    assert "sign_in_id" not in record
+    assert "open_sent_at" not in record
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_sign_in_open_whose_answer_was_lost_finds_its_window(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Axcess opened the window, but its answer was lost. The next open gets
+    # that window back as "already waiting". It is this plan's own: this
+    # plan's last open got no answer, and Axcess shows the window with
+    # exactly this plan's address and settings.
+    plan_id = sign_in_plan(capsys, tmp_path)
+    same = dict(plan_body(tmp_path, plan_id), url="https://example.test/")
+    api.on("POST", "/api/local-login-scans", 201, waiting("lost123", settings=same))
+    lose_the_answer_to_one_start(monkeypatch, arrived=True, route="/api/local-login-scans")
+
+    code, lost = run(capsys, tmp_path, "sign-in", "open", "--plan-id", plan_id)
+    api.on(
+        "POST",
+        "/api/local-login-scans",
+        200,
+        waiting("lost123", already_waiting=True, settings=same),
+    )
+    code_again, found = run(capsys, tmp_path, "sign-in", "open", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_UNREACHABLE
+    assert "cannot tell whether the sign-in window opened" in lost["message"]
+    assert code_again == axcess_env.EXIT_DONE, found
+    assert "did not arrive" in found["message"]
+    record = json.loads((tmp_path / "run" / "runs" / f"{plan_id}.json").read_text())
+    assert record["sign_in_id"] == "lost123"
+    assert "open_sent_at" not in record
+
+
+@pytest.mark.usefixtures("instance", "form")
+@pytest.mark.parametrize(
+    "differs", [{"max_pages": 6}, {"url": "https://example.test/another-section/"}]
+)
+def test_a_lost_sign_in_open_never_takes_a_window_with_other_settings(
+    differs: dict[str, Any],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan_id = sign_in_plan(capsys, tmp_path)
+    other = dict(plan_body(tmp_path, plan_id), url="https://example.test/", **differs)
+    api.on("POST", "/api/local-login-scans", 201, waiting("lost123"))
+    lose_the_answer_to_one_start(monkeypatch, arrived=False, route="/api/local-login-scans")
+    run(capsys, tmp_path, "sign-in", "open", "--plan-id", plan_id)
+    api.on(
+        "POST",
+        "/api/local-login-scans",
+        200,
+        waiting("other999", already_waiting=True, settings=other),
+    )
+
+    code, refused = run(capsys, tmp_path, "sign-in", "open", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_REFUSED
+    assert "does not show exactly this plan's address and settings" in refused["message"]
+    record = json.loads((tmp_path / "run" / "runs" / f"{plan_id}.json").read_text())
+    assert "sign_in_id" not in record
 
 
 @pytest.mark.usefixtures("instance", "form")

@@ -117,6 +117,11 @@ UNANSWERED = (
     "This skill cannot tell whether the scan started. Run start again with the same plan "
     "id: it looks in Axcess for a report this plan made, and never sends the plan again."
 )
+OPEN_UNANSWERED = (
+    "This skill cannot tell whether the sign-in window opened. Run sign-in open again with "
+    "the same plan id: Axcess never opens a second window, and this plan takes a waiting one "
+    "only when Axcess shows it with exactly this plan's address and settings."
+)
 SIGN_IN_UNANSWERED = (
     "This skill cannot tell whether the sign-in scan started. Run sign-in start again with "
     "the same plan id: it looks in Axcess for the report this sign-in made, and never sends "
@@ -361,16 +366,13 @@ def report_url(port: int, report: int) -> str:
     return "http://%s:%d/app/scans/%d" % (env.LOOPBACK, port, report)
 
 
-def stored_settings_match(port: int, report: int, body: dict) -> dict:
-    """Compare what Axcess stored with what the plan sent."""
-    status, _, snapshot = env.call(port, "GET", "/api/scans/%d/settings" % report)
-    if (
-        status != 200
-        or not isinstance(snapshot, dict)
-        or not isinstance(snapshot.get("settings"), dict)
-    ):
-        return {"checked": False, "match": None, "differences": [], "mode": None}
-    stored = snapshot["settings"]
+def _settings_differences(body: dict, stored: dict) -> list:
+    """The settings Axcess shows differently from the plan's body.
+
+    ``stored`` is the New scan form's own fields, as Axcess shows them for a
+    report (``/api/scans/{id}/settings``) and for a waiting sign-in: both
+    come from ``snapshot_from_config`` in audit/web/scan_settings.py.
+    """
     differences = []
     for key, sent in body.items():
         if key in NOT_COMPARED or key not in stored:
@@ -385,6 +387,19 @@ def stored_settings_match(port: int, report: int, body: dict) -> dict:
         same = math.isclose(float(sent), float(kept)) if numbers else sent == kept
         if not same:
             differences.append({"setting": key, "sent": sent, "stored": kept})
+    return differences
+
+
+def stored_settings_match(port: int, report: int, body: dict) -> dict:
+    """Compare what Axcess stored with what the plan sent."""
+    status, _, snapshot = env.call(port, "GET", "/api/scans/%d/settings" % report)
+    if (
+        status != 200
+        or not isinstance(snapshot, dict)
+        or not isinstance(snapshot.get("settings"), dict)
+    ):
+        return {"checked": False, "match": None, "differences": [], "mode": None}
+    differences = _settings_differences(body, snapshot["settings"])
     return {
         "checked": True,
         "match": not differences,
@@ -606,6 +621,16 @@ def _stored_kind(plan: dict) -> str:
     return "public"
 
 
+def _plan_addresses(port: int, plan: dict) -> set:
+    """The plan's address as sent, and as the scope preview normalizes it."""
+    url = str(plan["body"].get("url") or plan["body"].get("seed_url") or "")
+    addresses = {url}
+    status, _, preview = env.call(port, "GET", "/api/scope-preview?" + urlencode({"url": url}))
+    if status == 200 and isinstance(preview, dict) and preview.get("normalized_url"):
+        addresses.add(str(preview["normalized_url"]))
+    return addresses
+
+
 def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
     """The report that a start of this plan made when its answer was lost, or None.
 
@@ -636,12 +661,8 @@ def _earlier_start(port: int, plan: dict, sent_at: float) -> int | None:
             "sent. Run start again later.",
             status=status,
         )
-    url = str(plan["body"].get("url") or plan["body"].get("seed_url") or "")
     kind = _stored_kind(plan)
-    addresses = {url}
-    status, _, preview = env.call(port, "GET", "/api/scope-preview?" + urlencode({"url": url}))
-    if status == 200 and isinstance(preview, dict) and preview.get("normalized_url"):
-        addresses.add(str(preview["normalized_url"]))
+    addresses = _plan_addresses(port, plan)
     since = []
     for row in scans:
         if not isinstance(row, dict):
@@ -901,6 +922,14 @@ def _sign_in_target(home: env.Home, args: argparse.Namespace) -> tuple:
     return str(run["sign_in_id"]), run
 
 
+def _waiting_sign_in_is_this_plans(port: int, plan: dict, waiting: dict) -> bool:
+    """True when Axcess shows a waiting sign-in with exactly this plan's address and settings."""
+    settings = waiting.get("settings")
+    if not isinstance(settings, dict) or _settings_differences(plan["body"], settings):
+        return False
+    return settings.get("url") in _plan_addresses(port, plan)
+
+
 def _ended(source: str) -> dict:
     return sign_in_view(source, {"status": "gone"})
 
@@ -937,22 +966,57 @@ def cmd_sign_in_open(args: argparse.Namespace) -> int:
             }
         )
 
-    status, _, body = env.call(port, "POST", plan["route"], plan["body"], timeout=90)
+    # Recorded before sending. If the answer is lost, Axcess may still have
+    # opened the window, and the next open of this plan finds it waiting.
+    earlier_open_lost = run.get("open_sent_at") is not None
+    run.update({"pathway": "sign-in", "open_sent_at": time.time()})
+    save_run(home, run)
+    try:
+        status, _, body = env.call(port, "POST", plan["route"], plan["body"], timeout=90)
+    except env.Stop as error:
+        if isinstance(error.__cause__, ConnectionRefusedError):
+            # Axcess refused the connection, so the request never reached it.
+            _forget_sending(home, run, "open_sent_at")
+            raise env.Stop(
+                error.code,
+                "%s Nothing reached Axcess, so no window opened. Start Axcess, then run "
+                "sign-in open again." % error.payload.get("message"),
+            ) from error
+        raise env.Stop(
+            error.code, "%s %s" % (error.payload.get("message"), OPEN_UNANSWERED)
+        ) from error
+    run.pop("open_sent_at", None)  # an answer came, so this open's outcome is known
     if status not in (200, 201) or not isinstance(body, dict) or not body.get("sign_in_id"):
+        save_run(home, run)
         raise env.Stop(env.EXIT_REFUSED, refusal_text(body), status=status)
     view = sign_in_view(source, body)
+    found_after_lost_answer = False
     if body.get("already_waiting") and body.get("sign_in_id") != run.get("sign_in_id"):
-        # Another sign-in waits, with its own settings. Axcess shows that one
-        # rather than opening a second window; so does this skill, and it
-        # never starts a scan with settings the person did not see.
-        other = form_policy(source, "words", {"state": "already_waiting", "site": body.get("site")})
-        raise env.Stop(
-            env.EXIT_REFUSED,
-            "%s It was not opened by this plan, so this plan cannot start it. Cancel it with: "
-            "sign-in cancel --sign-in-id %s. Or finish it where it was opened."
-            % (other.get("detail"), body["sign_in_id"]),
-            sign_in=view,
+        # A sign-in waits that this plan has no record of. Axcess shows that
+        # one rather than opening a second window, and so does this skill.
+        # It is this plan's own only when this plan's last open got no answer
+        # and Axcess shows it with exactly this plan's address and settings:
+        # a scan never starts with settings the person did not see.
+        found_after_lost_answer = earlier_open_lost and _waiting_sign_in_is_this_plans(
+            port, plan, body
         )
+        if not found_after_lost_answer:
+            save_run(home, run)
+            other = form_policy(
+                source, "words", {"state": "already_waiting", "site": body.get("site")}
+            )
+            why = (
+                "This plan's last open got no answer, and this sign-in does not show exactly "
+                "this plan's address and settings, so this plan cannot start it."
+                if earlier_open_lost
+                else "It was not opened by this plan, so this plan cannot start it."
+            )
+            raise env.Stop(
+                env.EXIT_REFUSED,
+                "%s %s Cancel it with: sign-in cancel --sign-in-id %s. Or finish it where it "
+                "was opened." % (other.get("detail"), why, body["sign_in_id"]),
+                sign_in=view,
+            )
     run.update(
         {
             "pathway": "sign-in",
@@ -966,7 +1030,13 @@ def cmd_sign_in_open(args: argparse.Namespace) -> int:
             "ok": True,
             "sign_in": view,
             "message": (
-                "Tell the person what sign_in.says. They sign in themselves, in that window. "
+                (
+                    "Axcess had opened this plan's sign-in window, but its answer did not "
+                    "arrive. This is that window. "
+                    if found_after_lost_answer
+                    else ""
+                )
+                + "Tell the person what sign_in.says. They sign in themselves, in that window. "
                 "Never ask for a password or a code. When they say they are signed in, run: "
                 "sign-in start --plan-id %s" % args.plan_id
             ),
