@@ -575,9 +575,11 @@ The full list of problem types and their severity is in
 `src/audit/rules/its_severity.yaml`. A best-practice problem, one with no
 WCAG criterion, becomes 1 Best practice unless the list places it. Any
 other problem type not on the list is left empty, for you to choose:
-Axcess does not guess. Some are left empty on purpose, such as list
-structure, text spacing, small targets, moving content, and alt text that
-only partly matches. Check each
+Axcess does not guess. Some are left empty on purpose: text spacing,
+sideways scrolling, a page locked to one orientation, small targets, and
+moving content. Anything that changes what a screen reader says is
+Critical, including list structure and alt text that only partly matches.
+Check each
 issue and its severity before you share the form.
 
 Written report sections:

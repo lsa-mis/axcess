@@ -23,6 +23,9 @@
 #             contrast. The developer placed every other type at Critical or
 #             left it empty (December 2026); see the end of this file.
 #
+# Anything that changes what a screen reader says is Critical (the
+# developer, December 2026).
+#
 # Keys are issue keys as the Issues table builds them (audit/web/issues.py):
 #   axe:<rule>, alfa:<rule> (any outcome), image:<classification>_<adequacy>,
 #   semantic:<criterion> (the AI review), and <check>:<rule> for the
@@ -189,6 +192,27 @@ critical:
   # Links that stand out by colour alone
   - axe:link-in-text-block             # Links in text stand out by color alone
   - alfa:sia-r62                       # Links in text stand out by color alone
+  # Screen reader users: everything that changes what a screen reader
+  # says is Critical (the developer, December 2026). These were left
+  # empty before.
+  # Lists and containers
+  - axe:list                           # A list holds items that are not list items
+  - axe:listitem                       # A list item is not inside a list
+  - axe:definition-list                # A list of terms and descriptions is built wrongly
+  - axe:dlitem                         # A term or description is not inside its list
+  - axe:aria-required-children         # Container role has missing or wrong items inside
+  - alfa:sia-r68                       # Container role has missing or wrong items inside
+  - axe:aria-required-parent           # Item role is not inside its required container
+  - alfa:sia-r42                       # Item role is not inside its required container
+  # Text that looks like a heading but is not one
+  - markup:markup-styled-as-heading    # Text may look like a heading but is not marked as one
+  # Alt text that is only partly right, or decoration read aloud
+  - image:essential_partial            # Alt text only partly matches the image's text
+  - image:informational_partial        # Alt text covers only part of these images' information
+  - image:logo_partial                 # Logo alt text only partly matches the logo
+  - image:unclassified_partial         # Image with words has partly matching alt text
+  - image:decorative_missing           # Decorative images are not marked to be skipped
+  - image:no_meaningful_text_missing   # Image without meaningful text has no alt text
 
 major:
   # Text contrast: people can still read it, with difficulty.
@@ -206,22 +230,7 @@ major:
 # - alfa:sia-r44                       # Page is locked to one screen orientation
 # - axe:target-size                    # Buttons or links are too small and too close together
 # - alfa:sia-r113                      # Buttons or links are too small and too close together
-# - axe:list                           # A list holds items that are not list items
-# - axe:listitem                       # A list item is not inside a list
-# - axe:definition-list                # A list of terms and descriptions is built wrongly
-# - axe:dlitem                         # A term or description is not inside its list
-# - axe:aria-required-children         # Container role has missing or wrong items inside
-# - alfa:sia-r68                       # Container role has missing or wrong items inside
-# - axe:aria-required-parent           # Item role is not inside its required container
-# - alfa:sia-r42                       # Item role is not inside its required container
-# - markup:markup-styled-as-heading    # Text may look like a heading but is not marked as one
 # - axe:blink                          # The page uses the old blink tag
 # - axe:marquee                        # Scrolling text made with the old marquee element
 # - visual:visual-motion-no-pause      # Moving content may have no way to pause it
 # - semantic:2.2.2                     # Moving content may have no way to pause it
-# - image:essential_partial            # Alt text only partly matches the image's text
-# - image:informational_partial        # Alt text covers only part of these images' information
-# - image:logo_partial                 # Logo alt text only partly matches the logo
-# - image:unclassified_partial         # Image with words has partly matching alt text
-# - image:decorative_missing           # Decorative images are not marked to be skipped
-# - image:no_meaningful_text_missing   # Image without meaningful text has no alt text
