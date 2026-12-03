@@ -229,3 +229,56 @@ async def test_a_link_whose_focused_look_cannot_be_read_is_said_to_be_off_screen
         assert await page.evaluate(_FOCUS) == [False, False]
     finally:
         await page.context.close()
+
+
+# Every load of the saved copy in the app's page, and whether that copy was
+# already outlined. A load event does not bubble, so it is caught on the way
+# down. Only in the app's own window: the copy runs no scripts.
+_COUNT_COPY_LOADS = """
+if (window.top === window) {
+  window.__copyLoads = [];
+  document.addEventListener("load", (event) => {
+    const frame = event.target;
+    if (!(frame instanceof HTMLIFrameElement)) return;
+    window.__copyLoads.push(
+      Boolean(frame.contentDocument?.querySelector(".axcess-inspect-highlight"))
+    );
+  }, true);
+}
+"""
+
+
+async def test_the_saved_copy_loads_once_already_outlined(
+    seeded_db: tuple[Path, Path, int], live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The copy waits for its outline and loads once, so the note that says
+    where the highlight is does not wait for a second load (2026-12-03)."""
+    db_path, _, _ = seeded_db
+    base, scan_id = live_server
+    page_id = seed(
+        db_path,
+        scan_id,
+        UNREAD,
+        "skip-link",
+        [
+            (
+                "#skip",
+                '<a id="skip" href="#main" style="position:absolute;left:-9999px">'
+                "Skip to content</a>",
+            )
+        ],
+    )
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.add_init_script(script=_COUNT_COPY_LOADS)
+    await page.goto(
+        f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:skip-link",
+        wait_until="networkidle",
+    )
+    try:
+        await playwright_async.expect(box_note(page)).to_contain_text(
+            "Where the highlight is: Not highlighted."
+        )
+        await settled(page)
+        assert await page.evaluate("window.__copyLoads") == [True]
+    finally:
+        await page.context.close()

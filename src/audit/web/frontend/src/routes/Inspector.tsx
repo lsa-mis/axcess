@@ -665,9 +665,14 @@ export default function InspectorRoute() {
   // contentDocument: the sandbox can make that document opaque, which is exactly
   // why the outline never showed. The captured HTML can be several megabytes,
   // though, so parsing + locating + re-serializing it must not stall the page:
-  // the iframe paints the raw capture immediately, and the outlined version is
-  // computed when the browser is idle, then swapped in (the swap re-triggers
-  // onLoad, so the auto-scroll re-runs for the highlighted markup).
+  // the outlined version is computed when the browser is idle. The frame
+  // waits for it (``highlightPending``) and loads once, already outlined.
+  // Until 2026-12-03 the frame showed the raw capture first and then loaded
+  // the outlined one in its place, so the saved copy loaded twice, its
+  // images and fonts from the live site each time, and "Where the highlight
+  // is" waited for the second load (the developer's request to load it once).
+  // If outlining fails, ``buildHighlightedHtml`` returns the raw capture, so
+  // the frame never waits forever.
   const [highlight, setHighlight] = useState<HighlightResult | null>(null);
   const highlightRequest = useRef(0);
 
@@ -681,7 +686,7 @@ export default function InspectorRoute() {
       setHighlight(null);
       return;
     }
-    setHighlight(null); // the raw capture shows while the outline is baked
+    setHighlight(null); // the frame waits while the outline is baked
     scheduleIdle(() => {
       if (request !== highlightRequest.current) return; // superseded
       setHighlight(buildHighlightedHtml(html, scopedTargets));
@@ -2081,22 +2086,41 @@ export default function InspectorRoute() {
                   (the developer's decision, 2026-11-14). A sighted keyboard
                   user sees where focus landed: the focus ring is on the
                   element inside the numbered box. */}
-              {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
-              <iframe
-                ref={frameRef}
-                srcDoc={srcDoc}
-                onLoad={onFrameLoad}
-                title={`${copyName}: ${displayTitle}. ${
-                  landsOnElement ? "Tab into it goes to the flagged element. " : ""
-                }Press Escape to go back to where you were.`}
-                sandbox="allow-same-origin"
-                referrerPolicy="no-referrer"
-                className={cn(
-                  "border-0 bg-white",
-                  layout?.width ? "shrink-0 shadow-card ring-1 ring-border" : "h-[75vh] w-full",
-                )}
-                style={layout?.width ? { width: layout.width, height: layout.height ?? undefined } : undefined}
-              />
+              {/* While the outline is being added (``highlightPending``), an
+                  empty area the frame's size stands in for it, so the copy
+                  loads once, already outlined, and nothing below moves when
+                  it arrives (see the comment on ``highlight``). The band
+                  above says "Highlighting the flagged element…" meanwhile,
+                  in a polite live region (SC 4.1.3 Status Messages, Level
+                  AA), so the empty area needs no words of its own.
+                  Rejected: the raw copy first, as before 2026-12-03, which
+                  loaded the page twice. */}
+              {highlightPending ? (
+                <div
+                  className={cn(
+                    "bg-white",
+                    layout?.width ? "shrink-0 shadow-card ring-1 ring-border" : "h-[75vh] w-full",
+                  )}
+                  style={layout?.width ? { width: layout.width, height: layout.height ?? undefined } : undefined}
+                />
+              ) : (
+                // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+                <iframe
+                  ref={frameRef}
+                  srcDoc={srcDoc}
+                  onLoad={onFrameLoad}
+                  title={`${copyName}: ${displayTitle}. ${
+                    landsOnElement ? "Tab into it goes to the flagged element. " : ""
+                  }Press Escape to go back to where you were.`}
+                  sandbox="allow-same-origin"
+                  referrerPolicy="no-referrer"
+                  className={cn(
+                    "border-0 bg-white",
+                    layout?.width ? "shrink-0 shadow-card ring-1 ring-border" : "h-[75vh] w-full",
+                  )}
+                  style={layout?.width ? { width: layout.width, height: layout.height ?? undefined } : undefined}
+                />
+              )}
             </div>
           </div>
         ) : (
