@@ -731,6 +731,35 @@ def test_a_lost_start_asks_when_a_report_agrees_on_only_its_settings(
 
 
 @pytest.mark.usefixtures("instance", "form")
+def test_a_lost_start_never_takes_a_scan_that_uses_the_search_box(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    api: FakeApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Same address, same settings, but the site's search box on: a scan
+    # started from the app, never one of this skill's plans.
+    api.on("POST", "/api/scans", 201, {"scan_id": 7})
+    plan_id = public_plan(capsys, tmp_path)
+    lose_the_answer_to_one_start(monkeypatch, arrived=False)
+    run(capsys, tmp_path, "start", "--plan-id", plan_id)
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [{"id": 7, "seed_url": "https://example.test/", "started_at": utc_now()}],
+    )
+    searched = dict(plan_body(tmp_path, plan_id), search={"terms": ["admissions"]})
+    stored_as(api, 7, "public", searched)
+
+    code, asked = run(capsys, tmp_path, "start", "--plan-id", plan_id)
+
+    assert code == axcess_env.EXIT_NEEDS_PERSON
+    assert asked["reports"] == [7]
+    assert api.sent("POST", "/api/scans") == []
+
+
+@pytest.mark.usefixtures("instance", "form")
 def test_a_lost_start_never_takes_another_sites_scan(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -974,7 +1003,13 @@ def test_a_sign_in_open_whose_answer_was_lost_finds_its_window(
 
 @pytest.mark.usefixtures("instance", "form")
 @pytest.mark.parametrize(
-    "differs", [{"max_pages": 6}, {"url": "https://example.test/another-section/"}]
+    "differs",
+    [
+        {"max_pages": 6},
+        {"url": "https://example.test/another-section/"},
+        # A plan never uses the site's search box.
+        {"search": {"terms": ["admissions"]}},
+    ],
 )
 def test_a_lost_sign_in_open_never_takes_a_window_with_other_settings(
     differs: dict[str, Any],

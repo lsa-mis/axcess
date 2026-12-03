@@ -57,8 +57,9 @@ PLAN_ID = re.compile(r"^[0-9a-f]{12}$")
 SIGN_IN_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 ALFA_RULE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$")
 # Left out of the settings read-back: the address (Axcess stores it
-# normalized), text the snapshot never holds, and the confirmations, which
-# stay with the person.
+# normalized), text the snapshot never holds, the search box (a plan never
+# has one, so _settings_differences checks it on its own), and the
+# confirmations, which stay with the person.
 NOT_COMPARED = frozenset(
     {
         "url",
@@ -306,6 +307,11 @@ def _settings_differences(body: dict, stored: dict) -> list:
         same = math.isclose(float(sent), float(kept)) if numbers else sent == kept
         if not same:
             differences.append({"setting": key, "sent": sent, "stored": kept})
+    # This skill never plans a scan that uses the site's search box (the
+    # form_policy.mjs refusal), and a public plan has no "search" key to
+    # compare. A report or sign-in that uses one is another scan.
+    if stored.get("search") and not body.get("search"):
+        differences.append({"setting": "search", "sent": "off", "stored": "on"})
     return differences
 
 

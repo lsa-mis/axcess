@@ -51,7 +51,10 @@ from audit.web.local_sign_in import SIGN_IN_KEEP_MINUTES
 
 from ._fake_sign_in import SIGN_IN_BODY, FakeSignInSession
 
-pytestmark = pytest.mark.ui
+# In the browser lane, though no test here opens a browser: the form's code
+# needs the web interface's packages (esbuild), and only CI's browser job
+# installs them. In the "not browser" job this module would skip every test.
+pytestmark = [pytest.mark.ui, pytest.mark.browser]
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "skills" / "axcess-scan" / "scripts"
