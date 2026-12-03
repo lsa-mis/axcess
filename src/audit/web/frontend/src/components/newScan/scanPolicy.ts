@@ -89,11 +89,12 @@ const SETTING_KEYS = [
 
 export const PUBLIC_DEFAULTS: ScanSettings = {
   url: "",
-  // 10,000 pages unless the person chooses otherwise (2026-11-16, the
-  // developer's decision). It was 5,000 from 2026-11-14, and 2,500 before
+  // 2,500 pages unless the person chooses otherwise (2026-12-03, the
+  // developer's decision: keeps a scan's saved data from growing too big).
+  // It was 10,000 from 2026-11-16, 5,000 from 2026-11-14, and 2,500 before
   // that. A scan that reaches the limit says so in its report, with the
   // pages it found, so the limit is never hidden.
-  max_pages: 10000,
+  max_pages: 2500,
   all_pages: false,
   max_depth: 10,
   rps: 2.0,
@@ -151,10 +152,10 @@ export const PUBLIC_DEFAULTS: ScanSettings = {
 /** The login form's own defaults, on the shared shape. */
 export const LOGIN_DEFAULTS: ScanSettings = {
   ...PUBLIC_DEFAULTS,
-  // 10,000 pages, the same default as a public scan (2026-11-16, the
-  // developer's decision; it was 2,500). It is also the sign-in scan's
-  // maximum (LOGIN_POLICY.caps below), which stays under the public one.
-  max_pages: 10000,
+  // 2,500 pages, the same default as a public scan (2026-12-03, the
+  // developer's decision; it was 10,000 from 2026-11-16). The sign-in
+  // scan's maximum (LOGIN_POLICY.caps below) stays at 10,000.
+  max_pages: 2500,
   rps: 1,
   // One signed-in tab per worker; a tab the site signs out sends the scan
   // back to one tab (audit.crawler.tab_pool), so 4 costs speed at worst.

@@ -3648,7 +3648,7 @@
             "maximum": 10000.0,
             "minimum": 1.0,
             "title": "Max Pages",
-            "default": 10000
+            "default": 2500
           },
           "all_pages": {"type": "boolean", "title": "All Pages", "default": false},
           "max_depth": {"type": "integer", "maximum": 20.0, "minimum": 1.0, "title": "Max Depth", "default": 10},
