@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, CircleHelp, Info, X } from "lucide-react";
 import { api } from "../api/client";
 import type { ComparisonChange, ComparisonCoverageState, ComparisonReport, DetectionPipeline } from "../api/types";
-import { Button, Card } from "../components/ui";
+import { Button, Card, StatusMessage } from "../components/ui";
 import ReportHeader from "../components/ReportHeader";
 import ChangeTag, { CHANGE_HELP, CHANGES } from "../components/compare/ChangeTag";
 import ComparedIssuesTable, {
@@ -160,7 +160,7 @@ export default function CompareRoute() {
           <Link className="report-link" to={`/scans/${id}/issues`}>Return to issues</Link>
         </Card>
       )}
-      {!data && !error && <p role="status" className="text-sm text-fg-muted">Loading comparison…</p>}
+      {!data && !error && <StatusMessage className="text-sm text-fg-muted">Loading comparison…</StatusMessage>}
 
       {data && !error && (
         <>
@@ -175,7 +175,7 @@ export default function CompareRoute() {
             ) : !history ? (
               <>
                 <h2 id="trend-heading" className="text-base font-semibold">Trend over time</h2>
-                <p className="mt-1 text-sm text-fg-muted" role="status">Loading trend…</p>
+                <StatusMessage className="mt-1 text-sm text-fg-muted">Loading trend…</StatusMessage>
               </>
             ) : history.scans.length < 2 ? (
               <>

@@ -4,7 +4,7 @@ import { ExternalLink } from "lucide-react";
 import { api, blobUrl } from "../api/client";
 import ConformanceBadge from "../components/ConformanceBadge";
 import ReportHeader from "../components/ReportHeader";
-import { Card, EmptyState, LinkButton, pageEvidencePath } from "../components/ui";
+import { Card, EmptyState, LinkButton, pageEvidencePath, StatusMessage } from "../components/ui";
 import { issueInspectorPath } from "./IssuePages";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { OPENS_NEW_WINDOW } from "../lib/terms";
@@ -67,7 +67,7 @@ export default function IssuePageScreenshotsRoute() {
     );
   }
   if (!scanQuery.data || !detailQuery.data || !found) {
-    return <p className="text-sm text-fg-muted" role="status">Loading screenshots…</p>;
+    return <StatusMessage className="text-sm text-fg-muted">Loading screenshots…</StatusMessage>;
   }
 
   const scan = scanQuery.data;

@@ -25,6 +25,7 @@ import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import AppShell from "./components/AppShell";
 import ProtectedReportGate from "./components/ProtectedReportGate";
 import AiWelcomeGate from "./components/AiWelcomeGate";
+import { StatusMessage } from "./components/ui";
 
 const A11yRoute = lazy(() => import("./routes/A11y"));
 const A11yByRuleRoute = lazy(() => import("./routes/A11yByRule"));
@@ -67,7 +68,7 @@ export default function App() {
   return (
     <AppShell>
       <AiWelcomeGate>
-      <Suspense fallback={<p className="py-8 text-sm text-fg-muted" role="status">Loading page…</p>}>
+      <Suspense fallback={<StatusMessage className="py-8 text-sm text-fg-muted">Loading page…</StatusMessage>}>
         <Routes>
         {/* The Dashboard (routes/Dashboard.tsx) is hidden for now: Reports
             is the landing page and leads with the most recent scan. */}

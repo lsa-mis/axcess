@@ -2,7 +2,7 @@ import { Fragment, memo, useMemo, useRef, type ReactNode, type Ref } from "react
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { Card, withReturnTrail } from "../components/ui";
+import { Card, withReturnTrail, StatusMessage } from "../components/ui";
 import SharedColumnHelp from "../components/table/ColumnHelp";
 // The same helper the topbar trail uses.
 import { siteLabel } from "../components/ReportCrumb";
@@ -230,7 +230,7 @@ export default function IssuesRoute() {
     );
   }
   if (!scanQuery.data || !issuesQuery.data) {
-    return <p className="text-sm text-fg-muted" role="status">Loading issues…</p>;
+    return <StatusMessage className="text-sm text-fg-muted">Loading issues…</StatusMessage>;
   }
 
   const scan = scanQuery.data;
@@ -289,7 +289,7 @@ export default function IssuesRoute() {
           4.1.3). Visually hidden because the status line under the bar
           already shows the filtered count — this is the same fact, routed
           to the people the visual update skips. */}
-      <p role="status" className="sr-only">
+      <StatusMessage className="sr-only">
         {issuesQuery.isFetching
           ? "Updating issues…"
           : `${rows.length} of ${data.total_unfiltered} ${data.total_unfiltered === 1 ? "issue type" : "issue types"} shown` +
@@ -297,7 +297,7 @@ export default function IssuesRoute() {
             // By "How sure" value too, so a reader hears how many are Mostly
             // sure without walking the How sure column.
             (rows.length > 0 ? `: ${laneSummary(rows)}` : "")}
-      </p>
+      </StatusMessage>
 
       {/* No ``overflow-hidden``: it would clip the Filter menu's panel on a
           short, filtered table. The table scrolls in its own region. */}
@@ -345,9 +345,9 @@ export default function IssuesRoute() {
               region (`announce={false}`), so nothing is read twice (SC 4.1.3
               Status Messages, Level AA). The table's caption says the order
               too. */}
-          <p role="status" className="sr-only">
+          <StatusMessage className="sr-only">
             {describeSort(sort)}.
-          </p>
+          </StatusMessage>
           {(sort || hasFilter) && (
             <TableStatus
               announce={false}

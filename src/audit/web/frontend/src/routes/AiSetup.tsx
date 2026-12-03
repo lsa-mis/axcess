@@ -9,7 +9,7 @@ import type {
   AiTierPlan,
   MyModelFile,
 } from "../api/types";
-import { Button, Card, Checkbox, LinkButton, PageHeader } from "../components/ui";
+import { Button, Card, Checkbox, LinkButton, PageHeader, StatusMessage } from "../components/ui";
 import { AiStatus, aiIsSetUp } from "../components/AiStatus";
 import { cn } from "../lib/cn";
 import {
@@ -121,7 +121,7 @@ export default function AiSetupRoute() {
   }, [queryClient, status]);
 
   if (plan.isLoading) {
-    return <p role="status">Loading AI settings…</p>;
+    return <StatusMessage>Loading AI settings…</StatusMessage>;
   }
   if (plan.isError || !plan.data) {
     const notHere = plan.error instanceof ApiError && plan.error.status === 404;
@@ -499,9 +499,9 @@ function AiSetupPage({
               )
             )}
           </div>
-          <p role="status" className={modelsMessage ? "mt-2 text-sm font-semibold text-fg" : "sr-only"}>
+          <StatusMessage className={modelsMessage ? "mt-2 text-sm font-semibold text-fg" : "sr-only"}>
             {modelsMessage}
-          </p>
+          </StatusMessage>
         </>
       )}
 
@@ -580,9 +580,9 @@ function AiSetupPage({
                 memory included (developer, 2026-11-17: "the error ... should
                 appear right above or under the button"; SC 3.3.1 Error
                 Identification, Level A; SC 4.1.3 Status Messages, Level AA). */}
-            <p role="status" className={message ? "mt-2 font-semibold" : "sr-only"}>
+            <StatusMessage className={message ? "mt-2 font-semibold" : "sr-only"}>
               {message}
-            </p>
+            </StatusMessage>
             {/* How the models use the graphics card (developer, 2026-11-19).
                 By default llama.cpp puts what fits on the card and the rest
                 in the computer's memory; this box keeps everything on the
@@ -610,9 +610,9 @@ function AiSetupPage({
                   label={aiGpuOnlyLabel(plan.hardware.accelerator)}
                   hint={gpuOnlyHint(plan)}
                 />
-                <p role="status" className={gpuMessage ? "mt-1 font-semibold" : "sr-only"}>
+                <StatusMessage className={gpuMessage ? "mt-1 font-semibold" : "sr-only"}>
                   {gpuMessage}
-                </p>
+                </StatusMessage>
               </div>
             )}
           </Card>
@@ -1008,9 +1008,9 @@ function MyModelPanel({
         <Button type="submit" variant="primary" aria-disabled={busy || undefined}>
           Copy and use this model
         </Button>
-        <p role="status" className={message ? "font-semibold" : "sr-only"}>
+        <StatusMessage className={message ? "font-semibold" : "sr-only"}>
           {message}
-        </p>
+        </StatusMessage>
       </form>
 
       {models.length > 0 && (

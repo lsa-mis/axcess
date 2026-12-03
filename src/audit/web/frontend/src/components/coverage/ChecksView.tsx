@@ -13,7 +13,7 @@ import {
 } from "../../lib/terms";
 import { PUBLIC_DEFAULTS } from "../newScan/scanPolicy";
 import Loading from "../Loading";
-import { Button, Card, Disclosure, Select } from "../ui";
+import { Button, Card, Disclosure, Select, StatusMessage } from "../ui";
 import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion, TableSearch } from "../table/Table";
 import {
   ExternalTextLink,
@@ -182,11 +182,11 @@ function Checks({
 
           <div className="flex flex-wrap items-end justify-between gap-3 border-t border-border pt-4">
             <div className="flex flex-wrap items-center gap-3">
-              <p role="status" className="text-sm font-semibold text-fg">
+              <StatusMessage className="text-sm font-semibold text-fg">
                 {filtering
                   ? `Showing ${shown.length} of ${all.length}${type ? `: ${CHECK_METHOD_LABEL[type]}` : ""}`
                   : `Showing all ${all.length} criteria`}
-              </p>
+              </StatusMessage>
               {filtering && (
                 <Button type="button" onClick={() => set({ type: "", q: "", criterion: "" })}>
                   Show all criteria
@@ -306,9 +306,9 @@ function CriterionPanel({
   const study = c.study;
   return (
     <div className="flex min-w-0 flex-[1_1_22rem] flex-col gap-3.5 pt-6">
-      <p role="status" className="sr-only">
+      <StatusMessage className="sr-only">
         Showing {c.sc} {c.name}
-      </p>
+      </StatusMessage>
       <h3 className="text-lg font-semibold text-fg">
         {c.sc} {c.name}
       </h3>

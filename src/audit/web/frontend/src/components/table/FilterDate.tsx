@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { dayKey, formatDay } from "../../lib/days";
 import { cn } from "../../lib/cn";
-import { Button } from "../ui";
+import { Button, StatusMessage } from "../ui";
 
 /*
  * A date range group in a Filter menu (FilterMenu, a group with
@@ -320,9 +320,9 @@ export default function FilterDate({
           </Button>
         )}
       </div>
-      <p role="status" className="px-2 pt-1 text-sm text-fg-muted">
+      <StatusMessage className="px-2 pt-1 text-sm text-fg-muted">
         {shown ? `Applied: ${label.toLowerCase()} ${shown}.` : cleared ? "No dates are applied." : ""}
-      </p>
+      </StatusMessage>
     </form>
   );
 }

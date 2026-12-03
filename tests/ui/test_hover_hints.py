@@ -111,7 +111,17 @@ async def test_issue_tags_headers_and_bands_explain_themselves(
                 "button", name=name, exact=True
             )
             await playwright_async.expect(button).to_have_attribute("title", hint)
-            await playwright_async.expect(button).to_have_accessible_description(hint)
+            # The description says what the button does, then the hint: a
+            # sort button read only as "Page title, button" did not say it
+            # sorts (SortHeader, 2026-12-02).
+            await playwright_async.expect(button).to_have_accessible_description(
+                f"Sorts the table by this column. {hint}"
+            )
+            # The column header's name stays the column's own words.
+            header = table.get_by_role("columnheader", name=name, exact=False)
+            await playwright_async.expect(header).not_to_have_accessible_name(
+                re.compile("Sorts the table")
+            )
         await playwright_async.expect(
             table.get_by_role("columnheader", name="Priority", exact=False).get_by_role(
                 "button", name="Priority", exact=True
@@ -198,7 +208,9 @@ async def test_keyboard_focus_keeps_the_hint_as_the_description(
         await button.focus()
         await playwright_async.expect(page.get_by_text(hint, exact=True)).to_be_visible()
         await playwright_async.expect(button).to_have_attribute("title", hint)
-        await playwright_async.expect(button).to_have_accessible_description(hint)
+        await playwright_async.expect(button).to_have_accessible_description(
+            f"Sorts the table by this column. {hint}"
+        )
     finally:
         await page.context.close()
 
@@ -232,7 +244,9 @@ async def test_hovering_keeps_the_hint_as_the_description(
         await button.hover()
         await playwright_async.expect(page.get_by_text(hint, exact=True)).to_be_visible()
         await playwright_async.expect(button).not_to_have_attribute("title", hint)
-        await playwright_async.expect(button).to_have_accessible_description(hint)
+        await playwright_async.expect(button).to_have_accessible_description(
+            f"Sorts the table by this column. {hint}"
+        )
         # Moving away puts the title back and removes the description it added.
         await page.mouse.move(5, 5)
         await playwright_async.expect(button).to_have_attribute("title", hint)

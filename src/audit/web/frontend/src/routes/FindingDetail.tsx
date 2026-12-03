@@ -12,8 +12,7 @@ import {
   PageHeader,
   PageLink,
   Select,
-  SeverityChip,
-} from "../components/ui";
+  SeverityChip, StatusMessage } from "../components/ui";
 import type { FindingStatus } from "../api/types";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
 import {
@@ -256,13 +255,12 @@ export default function FindingDetailRoute() {
               <span>Status</span>
               {toast && (
                 <span className="flex items-center gap-1">
-                  <span
-                    role="status"
+                  <StatusMessage as="span"
                     aria-live="polite"
                     className="rounded-xs bg-umich-maize/60 px-2 py-0.5 text-2xs font-semibold text-[#00274C] dark:bg-umich-maize"
                   >
                     {toast}
-                  </span>
+                  </StatusMessage>
                   {toastMs === null && (
                     // eslint-disable-next-line react/forbid-elements -- Convert: a small ghost button, Button variant="ghost" size="sm"
                     <button

@@ -1,5 +1,6 @@
+import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { Button } from "./ui";
+import { Button, StatusMessage } from "./ui";
 import { cn } from "../lib/cn";
 
 /**
@@ -104,16 +105,38 @@ export default function FlaggedStepper({
   className?: string;
 }) {
   const many = count > 1;
+  // How many times "Show element" has been pressed for this one element.
+  // Previous and Next change the count, so a screen reader hears each step;
+  // "Show element" changed nothing a screen reader could hear, and Orca
+  // said nothing at all when it was pressed (checked in Orca 50 with
+  // Firefox, 2026-12-02). So once pressed, the count says what Previous
+  // and Next would ("Flagged element 1 of 1"), the same words for the same
+  // job (SC 3.2.4 Consistent Identification, Level AA). A press after the
+  // first empties the text for a moment and puts it back, so it is heard
+  // again every time (SC 4.1.3 Status Messages, Level AA): unchanged text
+  // is not announced, and replacing the whole element (a new React key)
+  // reached Orca only as a new child of the status, which it skips (see
+  // StatusMessage; checked with AT-SPI events, 2026-12-02). Focus stays on the
+  // button, as above. Rejected: moving focus to the element on Show element, which
+  // would undo the recorded "keep focus on the button" decision.
+  const [shown, setShown] = useState(0);
+  const [blank, setBlank] = useState(false);
+  useEffect(() => setShown(0), [count, noun.one]);
+  useEffect(() => {
+    if (!blank) return;
+    const timer = window.setTimeout(() => setBlank(false), 60);
+    return () => window.clearTimeout(timer);
+  }, [blank]);
   return (
     <span
       role="group"
       aria-label={noun.many}
       className={cn("inline-flex flex-wrap items-center gap-x-3 gap-y-2", className)}
     >
-      <span role="status" aria-atomic="true" className="text-2xs font-semibold text-fg-muted">
-        {many ? `${noun.one} ${index + 1} of ${count}` : `1 ${noun.count}`}
-        {detail && <span className="sr-only">: {detail}</span>}
-      </span>
+      <StatusMessage as="span" aria-atomic="true" className="text-2xs font-semibold text-fg-muted">
+        {blank ? "" : many || shown > 0 ? `${noun.one} ${index + 1} of ${count}` : `1 ${noun.count}`}
+        {detail && !blank && <span className="sr-only">: {detail}</span>}
+      </StatusMessage>
       <span className="inline-flex flex-wrap items-center gap-2">
         {many ? (
           <>
@@ -141,7 +164,17 @@ export default function FlaggedStepper({
             </Button>
           </>
         ) : (
-          <Button type="button" variant="secondary" size="sm" className="min-h-target" onClick={() => onGo(0)}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="min-h-target"
+            onClick={() => {
+              if (shown > 0) setBlank(true);
+              setShown((n) => n + 1);
+              onGo(0);
+            }}
+          >
             Show element
           </Button>
         )}

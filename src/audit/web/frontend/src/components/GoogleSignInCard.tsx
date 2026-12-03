@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ApiError, api } from "../api/client";
 import type { GoogleSignInState, NewScanPayload } from "../api/types";
-import { Button, Card } from "./ui";
+import { Button, Card, StatusMessage } from "./ui";
 import { GOOGLE_SIGN_IN } from "./newScan/copy";
 import type { SignInEnd } from "./LocalLoginScan";
 
@@ -137,9 +137,9 @@ export function GoogleSignInCard({
         {copy.title}
       </h2>
       {alreadyWaiting && <p className="mt-2 text-sm text-fg-muted">{GOOGLE_SIGN_IN.alreadyWaiting}</p>}
-      <p role="status" className="mt-2 text-sm text-fg-muted">
+      <StatusMessage className="mt-2 text-sm text-fg-muted">
         {copy.detail}
-      </p>
+      </StatusMessage>
 
       {status.error && !gone && (
         <p className={ERROR_BOX} role="alert">

@@ -29,8 +29,7 @@ import {
   HelpTip,
   LinkButton,
   pageEvidencePath,
-  Select,
-} from "../components/ui";
+  Select, StatusMessage } from "../components/ui";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { cn } from "../lib/cn";
 import { suggestIssueNotes } from "../lib/suggestedNotes";
@@ -1229,18 +1228,18 @@ export default function InspectorRoute() {
   }
   if (stateKey === undefined) {
     return (
-      <div className="flex items-center gap-2 py-8 text-sm text-fg-muted" role="status">
+      <StatusMessage as="div" className="py-8 text-sm text-fg-muted" innerClassName="flex items-center gap-2">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
         Finding the page state where these occurrences appear…
-      </div>
+      </StatusMessage>
     );
   }
   if (isLoading || !data) {
     return (
-      <div className="flex items-center gap-2 py-8 text-sm text-fg-muted" role="status">
+      <StatusMessage as="div" className="py-8 text-sm text-fg-muted" innerClassName="flex items-center gap-2">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
         Getting the page ready…
-      </div>
+      </StatusMessage>
     );
   }
 
@@ -1458,11 +1457,11 @@ export default function InspectorRoute() {
               only repeated the chosen option, which already reads "After
               clicking …". */}
           {isFetching && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-fg-muted" role="status">
+            <StatusMessage as="span" className="text-xs text-fg-muted" innerClassName="inline-flex items-center gap-1.5">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
               Loading this page state. The previous one stays on screen until it
               loads.
-            </span>
+            </StatusMessage>
           )}
         </div>
       )}
@@ -2007,7 +2006,7 @@ export default function InspectorRoute() {
                 whatever the check finds: it is a limitation of the evidence,
                 and the plain-language rules say never to drop one. Rejected:
                 a dismissible banner, which would hide that limitation. */}
-            <div role="status" className="empty:sr-only">
+            <StatusMessage as="div" className="has-[>:empty]:sr-only">
               {savedStyles && (!savedStyles.complete || stylesDiffer) && (
                 <p className="border-b border-sev-major/40 bg-sev-major-bg px-3 py-2 text-sm text-fg">
                   This saved copy may look different from the page Axcess checked.{" "}
@@ -2017,7 +2016,7 @@ export default function InspectorRoute() {
                   Open the link after <span className="font-semibold">Page URL</span> at the top to compare.
                 </p>
               )}
-            </div>
+            </StatusMessage>
             {layout && (
               <p className="border-b border-border bg-umich-blue/5 px-3 py-2 text-xs text-fg">
                 <span className="font-semibold">As the zoom and layout check saw it: </span>

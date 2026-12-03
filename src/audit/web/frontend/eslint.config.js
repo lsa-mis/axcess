@@ -99,12 +99,21 @@ export default tseslint.config(
           ],
         },
       ],
+      // A raw role="status" puts its text straight in the status, which
+      // Orca with Firefox skips (see StatusMessage in components/ui.tsx).
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXAttribute[name.name='role'][value.value='status']",
+          message: "use StatusMessage from components/ui.tsx: Orca with Firefox skips text put straight into role=\"status\"",
+        },
+      ],
     },
   },
   // The shared components are where the raw elements live.
   {
     files: ["src/components/ui.tsx", "src/components/table/**"],
-    rules: { "react/forbid-elements": "off" },
+    rules: { "react/forbid-elements": "off", "no-restricted-syntax": "off" },
   },
   // Test files have looser rules — they often need raw DOM access patterns
   // that look like a11y violations (e.g. clicking on non-interactive

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { cn } from "../../lib/cn";
 import { TAB_LOGIN, TAB_PUBLIC } from "./copy";
 import type { ScanMode } from "./scanPolicy";
+import { StatusMessage } from "../ui";
 
 export const SCAN_PANEL_ID = "scan-panel";
 export const scanTabId = (mode: ScanMode) => `scan-tab-${mode}`;
@@ -119,9 +120,9 @@ export default function ScanTypeTabs({
         })}
       </div>
       {disabledReason && (
-        <p role="status" className="mt-2 text-xs text-fg-muted">
+        <StatusMessage className="mt-2 text-xs text-fg-muted">
           {disabledReason}
-        </p>
+        </StatusMessage>
       )}
     </div>
   );

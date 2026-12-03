@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import FlaggedStepper from "./FlaggedStepper";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, Copy } from "lucide-react";
 import { cn } from "../lib/cn";
 import { copyText } from "../lib/clipboard";
-import { Button } from "./ui";
+import { Button, StatusMessage } from "./ui";
 
 type TokenKind = "punct" | "tag" | "attr" | "value" | "text" | "comment" | "doctype";
 type Token = { kind: TokenKind; text: string };
@@ -146,12 +146,103 @@ export function formatDom(
   return { lines, marked: firstMarkedCount, markStarts, truncated };
 }
 
+/** Spaces per nesting level in the text copy a screen reader reads. */
+const INDENT = "  ";
+/** Estimated row height in pixels, used before a row is measured. */
+const ROW = 22;
+
+/**
+ * Each row of the view as plain text, indented with spaces, so a screen
+ * reader set to speak indentation tells nesting as an editor would.
+ */
+function plainLines(lines: Line[]): string[] {
+  return lines.map((line) => INDENT.repeat(line.depth) + line.tokens.map((token) => token.text).join(""));
+}
+
+/** Lines the text field holds at a time, and how close to its edge the
+ * cursor may come before the window moves. */
+const WINDOW = 400;
+const MARGIN = 60;
+
+/** The last index whose value is at or before `value` (values ascending). */
+function lastAtOrBefore(values: number[], value: number): number {
+  let low = 0;
+  let high = values.length - 1;
+  let found = -1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (values[middle] <= value) {
+      found = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return found;
+}
+
 /**
  * The Loaded DOM tab's source view: pretty-printed, coloured by token,
  * numbered, and virtualized so a two-megabyte capture scrolls like a text
  * editor instead of freezing the page. Flagged elements are whole marked
- * blocks with a jump button, since the point of opening the source is to
+ * blocks with Previous / Next, since the point of opening the source is to
  * see the flagged markup in its context.
+ *
+ * Screen readers read a second, plain-text copy of the same lines, the way
+ * VS Code makes its editor readable: the coloured rows are a picture, hidden
+ * from screen readers (aria-hidden), and one native <textarea>, read-only,
+ * holds every line. A screen reader moves through it with its usual keys:
+ * the arrow keys read a line at a time, and it can search the whole page
+ * code, not only the rows drawn near the scroll position. The view follows
+ * the text cursor, scrolling to its line and outlining it, so a sighted
+ * keyboard user sees where they are too.
+ * - Why: the drawn rows are only those near the scroll position, so a
+ *   screen reader reading the rows ran out of code a few dozen lines past
+ *   the flagged element and could not search the rest (SC 1.3.1 Info and
+ *   Relationships and SC 2.1.1 Keyboard, Level A).
+ * - Rejected: drawing every row (one native <pre><code>). It was the most
+ *   native option and was built (2026-12-02), but on a 10,868-line page the
+ *   app crashed, so the developer had it reverted.
+ * - The field holds a window of 400 lines around the cursor, as VS Code's
+ *   does, and the window moves when the cursor comes within 60 lines of an
+ *   edge. Ctrl+Home, Ctrl+End, Page Up and Page Down are handled here, so
+ *   they reach the whole page code. The whole code in one field was built
+ *   first, and Orca 50 took 2.1 to 2.5 seconds to read each line in
+ *   Chromium on a 10,868-line page (1.4 million characters): Chromium's
+ *   line lookup grows with the text before the cursor (19 ms near the
+ *   start, 422 ms near the end) and Orca makes several per key. Firefox
+ *   stayed under 60 ms a lookup. Chosen by the developer (2026-12-02).
+ *   Lost, and accepted: a screen reader's "read all" and the browser's
+ *   Find stop at the window's edge; the hint says the field holds 400
+ *   lines at a time.
+ * - Lost, and accepted: the <mark> around flagged code ("highlight start"
+ *   in Orca and NVDA). A text field holds no markup, so the view says it
+ *   instead: moving into a flagged element is announced ("Flagged element 2
+ *   of 3") and moving out of one too, in a polite status, much as VS Code
+ *   announces a line with an error. The field's description says so.
+ *   The element Previous / Next are on, drawn in blue, adds ", the one you
+ *   are on" (the Inspector's own words for it), so the blue / yellow
+ *   difference is not colour alone (SC 1.4.1 Use of Color, Level A). The
+ *   developer chose this (2026-12-02) over a key that says where the cursor
+ *   is, which would be one more key to learn and could clash with screen
+ *   reader keys.
+ * - The text field is the code's one Tab stop, kept in the scrolling box at
+ *   the cursor's line, so focus and magnifiers land where the outline is
+ *   (SC 2.4.7 Focus Visible, Level AA; SC 2.4.11 Focus Not Obscured
+ *   (Minimum), Level AA). Previous / Next put the text cursor on the
+ *   element they move to and keep focus on themselves (see FlaggedStepper),
+ *   so the next Tab into the code starts on that element, as the Page view
+ *   does.
+ * - Checked with Orca 50 and Firefox, real key presses, on a 10,868-line
+ *   page (2026-12-02): Tab in says "Page code (DOM) entry", the line at the
+ *   cursor, then the hint; Up and Down read each line; leaving flagged code
+ *   reads the line, then "Out of flagged element 1 of 1"; Page Up and Page
+ *   Down, Ctrl+Home and Ctrl+End read the line they land on. Not checked:
+ *   Chromium with Orca, NVDA, JAWS, VoiceOver.
+ * - Native HTML before ARIA (https://www.w3.org/TR/using-aria/#rule1): a
+ *   <textarea> gives line reading, selection, search and copying
+ *   with no roles or key handling of our own, apart from Page Up and Page
+ *   Down, which in a one-row field would move only one line.
  */
 export default function DomSource({
   html,
@@ -167,6 +258,29 @@ export default function DomSource({
 }) {
   const formatted = useMemo(() => formatDom(html, locate), [html, locate]);
   const { lines, marked, markStarts, truncated } = formatted;
+  const lineTexts = useMemo(() => plainLines(lines), [lines]);
+  // The first line of the window the text field holds. The ref is ahead of
+  // the state while a move waits for its render.
+  const [windowStart, setWindowStart] = useState(0);
+  const windowRef = useRef(0);
+  const { text, starts } = useMemo(() => {
+    const end = Math.min(lineTexts.length, windowStart + WINDOW);
+    const lineStarts: number[] = [];
+    let at = 0;
+    for (let index = windowStart; index < end; index += 1) {
+      lineStarts.push(at);
+      at += lineTexts[index].length + 1;
+    }
+    return { text: lineTexts.slice(windowStart, end).join("\n"), starts: lineStarts };
+  }, [lineTexts, windowStart]);
+  // Where to put the cursor once a moved window has rendered.
+  const pendingRef = useRef<{ line: number; column: number } | null>(null);
+  // Where the cursor goes when the field next takes focus. Chromium does not
+  // keep a cursor set while the field is unfocused once it has had focus
+  // (reading it back gives 0, and focus brings back an older place), so
+  // Previous / Next record it here and focus applies it.
+  const desiredRef = useRef<{ line: number; column: number } | null>(null);
+  const followRef = useRef<() => void>(() => {});
   useEffect(() => onMarked?.(marked), [marked, onMarked]);
   // Which flagged element the reader is on, for Previous / Next. Starts on
   // the first and is reset when the capture changes.
@@ -174,27 +288,182 @@ export default function DomSource({
   useEffect(() => setCurrent(0), [html]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
   const virtualizer = useVirtualizer({
     count: lines.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 22,
+    estimateSize: () => ROW,
     overscan: 40,
   });
   const items = virtualizer.getVirtualItems();
   const firstMarked = markStarts[0] ?? -1;
   const gutter = String(lines.length).length;
 
+  // The text cursor's line, whether the text field has focus, and what the
+  // status last said about flagged code.
+  const [caretLine, setCaretLine] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [said, setSaid] = useState("");
+  const blockRef = useRef(-1);
+  const labelId = useId();
+  const hintId = useId();
+
+  /** The flagged element a line belongs to, or -1. */
+  const blockOf = useCallback(
+    (line: number) => (lines[line]?.marked ? lastAtOrBefore(markStarts, line) : -1),
+    [lines, markStarts],
+  );
+
+  /**
+   * Put the text cursor on a line of the whole page code (not of the
+   * window), at a column, moving the window first when the line is outside
+   * it or near an edge that has more code beyond it.
+   */
+  const moveCaret = useCallback(
+    (wanted: number, column: number) => {
+      const editor = editorRef.current;
+      if (!editor || lines.length === 0) return;
+      const line = Math.max(0, Math.min(lines.length - 1, wanted));
+      desiredRef.current = document.activeElement === editor ? null : { line, column };
+      const start = windowRef.current;
+      const tooHigh = line < start || (start > 0 && line < start + MARGIN);
+      const tooLow =
+        line >= start + WINDOW || (start + WINDOW < lines.length && line >= start + WINDOW - MARGIN);
+      if (tooHigh || tooLow) {
+        const next = Math.max(0, Math.min(Math.max(0, lines.length - WINDOW), line - WINDOW / 2));
+        if (next !== start) {
+          windowRef.current = next;
+          pendingRef.current = { line, column };
+          setWindowStart(next);
+          setCaretLine(line);
+          return;
+        }
+      }
+      const at = starts[line - start] + Math.min(column, lineTexts[line].length);
+      editor.setSelectionRange(at, at);
+      setCaretLine(line);
+    },
+    [lineTexts, lines.length, starts],
+  );
+
+  /** Put the text cursor at the start of a line's code, after its indent. */
+  const placeCaret = useCallback(
+    (line: number) => moveCaret(line, INDENT.length * (lines[line]?.depth ?? 0)),
+    [lines, moveCaret],
+  );
+
+  // A moved window has rendered: put the cursor back where it was asked to
+  // be, then follow it.
+  useLayoutEffect(() => {
+    const pending = pendingRef.current;
+    const editor = editorRef.current;
+    if (!pending || !editor) return;
+    pendingRef.current = null;
+    const at = starts[pending.line - windowStart] + Math.min(pending.column, lineTexts[pending.line].length);
+    editor.setSelectionRange(at, at);
+    followRef.current();
+  }, [lineTexts, starts, windowStart]);
+
+  /** Follow the text cursor: its line, the scroll, and the status. */
+  const follow = useCallback(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    if (pendingRef.current) return;
+    const offset = editor.selectionDirection === "backward" ? editor.selectionStart : editor.selectionEnd;
+    const local = Math.max(0, lastAtOrBefore(starts, offset));
+    const line = windowRef.current + local;
+    setCaretLine(line);
+    if (document.activeElement !== editor) return;
+    // Near an edge of the window with more code beyond it: move the window
+    // (only with no text selected, which a move would drop).
+    const start = windowRef.current;
+    if (
+      editor.selectionStart === editor.selectionEnd &&
+      ((start > 0 && line < start + MARGIN) || (start + WINDOW < lines.length && line >= start + WINDOW - MARGIN))
+    ) {
+      moveCaret(line, offset - starts[local]);
+      return;
+    }
+    virtualizer.scrollToIndex(line, { align: "auto" });
+    const block = blockOf(line);
+    if (block === blockRef.current) return;
+    setSaid(
+      block >= 0
+        ? `Flagged element ${block + 1} of ${markStarts.length}${block === current ? ", the one you are on" : ""}`
+        : `Out of flagged element ${blockRef.current + 1} of ${markStarts.length}`,
+    );
+    blockRef.current = block;
+  }, [blockOf, current, lines.length, markStarts.length, moveCaret, starts, virtualizer]);
+  followRef.current = follow;
+
+  // Every change to the text is cancelled at the browser's own beforeinput
+  // event, which covers typing, Enter, Backspace, Delete, cut, paste and
+  // drop. React's onBeforeInput is not that event and misses Enter and
+  // Backspace; React then put the text back and threw the cursor to the end.
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const block = (event: Event) => event.preventDefault();
+    editor.addEventListener("beforeinput", block);
+    return () => editor.removeEventListener("beforeinput", block);
+  }, []);
+
+  // Arrow keys fire selectionchange (on the field in Firefox, on the
+  // document in Chromium); key and mouse events cover the rest.
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.addEventListener("selectionchange", follow);
+    document.addEventListener("selectionchange", follow);
+    return () => {
+      editor.removeEventListener("selectionchange", follow);
+      document.removeEventListener("selectionchange", follow);
+    };
+  }, [follow]);
+
   const goTo = (index: number) => {
     const bounded = Math.max(0, Math.min(markStarts.length - 1, index));
     setCurrent(bounded);
+    placeCaret(markStarts[bounded]);
     virtualizer.scrollToIndex(markStarts[bounded], { align: "center" });
   };
   // Land on the flagged markup as soon as the source is shown: nobody should
-  // have to scroll a 40,000-line document to find one element.
+  // have to scroll a 40,000-line document to find one element. The text
+  // cursor starts there too.
   useEffect(() => {
-    if (firstMarked >= 0) virtualizer.scrollToIndex(firstMarked, { align: "center" });
+    if (firstMarked >= 0) {
+      placeCaret(firstMarked);
+      virtualizer.scrollToIndex(firstMarked, { align: "center" });
+    } else {
+      placeCaret(0);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firstMarked, html]);
+
+  // Page Up and Page Down move by the rows the box shows, keeping the
+  // column, as an editor does; left to the browser, a one-row field would
+  // move one line. Ctrl+Home and Ctrl+End go to the start and end of the
+  // whole page code, not of the window the field holds.
+  const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.altKey || event.metaKey || event.shiftKey) return;
+    const editor = event.currentTarget;
+    const local = Math.max(0, lastAtOrBefore(starts, editor.selectionStart));
+    const line = windowRef.current + local;
+    const column = editor.selectionStart - starts[local];
+    if (event.ctrlKey && (event.key === "Home" || event.key === "End")) {
+      event.preventDefault();
+      const last = lines.length - 1;
+      if (event.key === "Home") moveCaret(0, 0);
+      else moveCaret(last, lineTexts[last]?.length ?? 0);
+      if (!pendingRef.current) follow();
+      return;
+    }
+    if (event.ctrlKey || (event.key !== "PageDown" && event.key !== "PageUp")) return;
+    event.preventDefault();
+    const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? ROW) / ROW) - 1);
+    moveCaret(line + (event.key === "PageDown" ? page : -page), column);
+    if (!pendingRef.current) follow();
+  };
 
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -226,16 +495,66 @@ export default function DomSource({
           </Button>
         </span>
       </div>
+      <label id={labelId} htmlFor={`${labelId}-code`} className="sr-only">
+        Page code (DOM)
+      </label>
+      <span id={hintId} hidden>
+        You can read this code but not change it. Use the arrow keys to read it line by line. You hear when you move
+        into or out of a flagged element. The field holds {WINDOW} lines at a time, and they change as you move.
+      </span>
+      <StatusMessage className="sr-only">{said}</StatusMessage>
       <div
         ref={scrollRef}
-        role="region"
-        aria-label="Scrollable page code (DOM)"
-        // Keyboard users need focus on the overflow region to scroll it.
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-        tabIndex={0}
-        className="max-h-[70vh] overflow-auto rounded-2xs border border-border bg-surface-muted font-mono text-2xs leading-relaxed text-fg focus-visible:shadow-focus"
+        // Out of the Tab order: Firefox otherwise makes the scrolling box a
+        // Tab stop of its own, before the text field that drives it.
+        tabIndex={-1}
+        className="max-h-[70vh] overflow-auto rounded-2xs border border-border bg-surface-muted font-mono text-2xs leading-relaxed text-fg focus-within:shadow-focus"
       >
         <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+          <textarea
+            ref={editorRef}
+            id={`${labelId}-code`}
+            aria-describedby={hintId}
+            // Not the readonly attribute: Chromium gives a readonly field no
+            // text cursor, so the arrow keys scrolled the box instead of
+            // reading lines. The field is read-only by blocking every change
+            // instead, and says so with aria-readonly. Firefox does not pass
+            // aria-readonly on (Orca 50 says "entry", not "read only";
+            // checked 2026-12-02), so the hint says it in words too; in
+            // Chromium "read only" is then heard twice, which is accepted
+            // over a field that silently ignores typing. inputMode="none"
+            // keeps a phone's on-screen keyboard closed.
+            aria-readonly="true"
+            inputMode="none"
+            wrap="off"
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
+            value={text}
+            onChange={() => {}}
+            onFocus={() => {
+              blockRef.current = -1;
+              setEditing(true);
+              const desired = desiredRef.current;
+              if (desired) moveCaret(desired.line, desired.column);
+              if (!pendingRef.current) follow();
+            }}
+            onBlur={() => {
+              setEditing(false);
+              setSaid("");
+              blockRef.current = -1;
+            }}
+            onKeyDown={onKeyDown}
+            onKeyUp={follow}
+            onMouseUp={follow}
+            // Kept at the cursor's line, one row tall and see-through: the
+            // rows below are what a sighted reader sees.
+            className="absolute left-0 w-px resize-none overflow-hidden whitespace-pre border-0 bg-transparent p-0 text-transparent opacity-0"
+            style={{
+              top: virtualizer.measurementsCache[caretLine]?.start ?? caretLine * ROW,
+              height: ROW,
+            }}
+          />
           {items.map((item) => {
             const line = lines[item.index];
             // The flagged element Previous / Next is on: blue, like the
@@ -250,19 +569,22 @@ export default function DomSource({
               <div
                 key={item.key}
                 ref={virtualizer.measureElement}
+                aria-hidden
                 data-index={item.index}
                 data-current={isCurrent || undefined}
+                data-caret={(editing && item.index === caretLine) || undefined}
                 className={cn(
                   "absolute left-0 flex w-full items-start",
                   line.marked &&
                     !isCurrent &&
                     "bg-umich-maize/20 shadow-[inset_3px_0_0_theme(colors.umich.maize)]",
                   isCurrent && "bg-umich-blue/15 shadow-[inset_6px_0_0_theme(colors.umich.blue)]",
+                  // The text cursor's line, while the code has focus.
+                  editing && item.index === caretLine && "outline outline-2 -outline-offset-2 outline-umich-blue",
                 )}
                 style={{ transform: `translateY(${item.start}px)` }}
               >
                 <span
-                  aria-hidden
                   className={cn(
                     "shrink-0 select-none pr-3 text-right",
                     // A flagged line's tint would leave the pale default

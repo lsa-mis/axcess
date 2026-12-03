@@ -5,7 +5,7 @@ import { useModalDialog } from "../hooks/useModalDialog";
 import { REVIEW_DECISION_HELP, REVIEW_DECISION_LABEL } from "../lib/terms";
 import PillGroup from "./newScan/PillGroup";
 import { cn } from "../lib/cn";
-import { Button, ReviewDecisionChip } from "./ui";
+import { Button, ReviewDecisionChip, StatusMessage } from "./ui";
 
 /** What the review holds while it is being edited, before Save. */
 export type ReviewDraft = { decision: ReviewDecision | null; notes: string };
@@ -299,15 +299,14 @@ export default function ElementReview({
           <ReviewDecisionChip value={value.decision} />
           {dirty && <span className="font-semibold"> Not saved yet</span>}
         </span>{" "}
-        <p
-          role="status"
+        <StatusMessage
           className={cn(
-            "text-sm empty:sr-only",
+            "text-sm has-[>:empty]:sr-only",
             status.error ? "font-semibold text-sev-critical" : "text-fg",
           )}
         >
           {status.text}
-        </p>
+        </StatusMessage>
       </div>
       {/* Two lines at most, so the panel stays about as tall as the element
           facts beside it and the saved page below keeps its place; the

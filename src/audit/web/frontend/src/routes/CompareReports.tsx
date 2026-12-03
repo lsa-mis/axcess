@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CircleAlert, X } from "lucide-react";
 import { api } from "../api/client";
 import type { SiteHistoryPoint } from "../api/types";
-import { Button, Card, LinkButton, Select, type SelectOption } from "../components/ui";
+import { Button, Card, LinkButton, Select, type SelectOption, StatusMessage } from "../components/ui";
 import ReportHeader from "../components/ReportHeader";
 import { count, countKinds } from "../components/compare/format";
 import { scanQueryKey, useScanQuery } from "../hooks/useScanQuery";
@@ -412,7 +412,7 @@ function ReportPane({
             {history.failed ? (
               <p className="text-sm text-fg-muted">The list of reports could not load. Try again later.</p>
             ) : !history.points ? (
-              <p role="status" className="text-sm text-fg-muted">Loading the list of reports…</p>
+              <StatusMessage className="text-sm text-fg-muted">Loading the list of reports…</StatusMessage>
             ) : options.length > 1 ? (
               <form onSubmit={submit} className="flex min-w-0 flex-wrap items-end gap-2">
                 <Select
@@ -526,7 +526,7 @@ function EmptyPane({
         {history.failed ? (
           <p className="mt-1 text-sm text-fg-muted">The list of reports could not load. Try again later.</p>
         ) : !history.points ? (
-          <p role="status" className="mt-1 text-sm text-fg-muted">Loading the list of reports…</p>
+          <StatusMessage className="mt-1 text-sm text-fg-muted">Loading the list of reports…</StatusMessage>
         ) : others.length === 0 ? (
           <p className="mt-1 text-sm leading-relaxed text-fg-muted">
             This site has one report so far. Scan the site again after you fix issues, then compare the two

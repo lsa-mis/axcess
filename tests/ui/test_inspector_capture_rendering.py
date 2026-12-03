@@ -131,7 +131,7 @@ async def test_the_dom_source_view_still_shows_the_capture_as_stored(
     )
     # The source view prints one node per line from the capture; the
     # wording of the stored markup has to survive that unchanged.
-    source = await page.locator('[aria-label="Scrollable page code (DOM)"]').inner_text()
+    source = await page.get_by_label("Page code (DOM)", exact=True).input_value()
 
     assert "crossorigin" in source
     assert "noscript" in source
@@ -190,7 +190,7 @@ async def test_the_site_policy_integrity_and_relative_base_do_not_unstyle_the_ca
         f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?view=dom",
         wait_until="domcontentloaded",
     )
-    source = await page.locator('[aria-label="Scrollable page code (DOM)"]').inner_text()
+    source = await page.get_by_label("Page code (DOM)", exact=True).input_value()
     # The evidence keeps all three.
     assert "Content-Security-Policy" in source
     assert "integrity" in source
@@ -286,7 +286,7 @@ async def test_a_copy_with_saved_styles_uses_them_instead_of_the_sites(
         f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?view=dom",
         wait_until="domcontentloaded",
     )
-    source = await page.locator('[aria-label="Scrollable page code (DOM)"]').inner_text()
+    source = await page.get_by_label("Page code (DOM)", exact=True).input_value()
     assert "/assets/app.css" in source
     assert "saved-styles.css" not in source
 

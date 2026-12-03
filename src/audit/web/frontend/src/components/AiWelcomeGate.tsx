@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, useLocation } from "react-router";
 import { ApiError, api } from "../api/client";
+import { StatusMessage } from "./ui";
 
 /**
  * Only the desktop landing page offers the first-launch choice. Deep links
@@ -19,7 +20,7 @@ export default function AiWelcomeGate({ children }: { children: ReactNode }) {
     queryFn: api.getAiPreferences,
     retry: false,
   });
-  if (landing && preferences.isLoading) return <p role="status">Loading settings…</p>;
+  if (landing && preferences.isLoading) return <StatusMessage>Loading settings…</StatusMessage>;
   if (landing && preferences.data && !preferences.data.choice_recorded) {
     return <Navigate replace to="/welcome/ai" />;
   }

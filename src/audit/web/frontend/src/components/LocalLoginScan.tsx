@@ -5,7 +5,7 @@ import type {
   LocalSignInState,
   NewScanPayload,
 } from "../api/types";
-import { Button, Card } from "./ui";
+import { Button, Card, StatusMessage } from "./ui";
 import { SIGN_IN } from "./newScan/copy";
 
 /** Why a sign-in ended: the server's word for it, or "gone" when the server no longer knows it. */
@@ -229,9 +229,9 @@ export function LocalSignInCard({
           opened: Axcess keeps one sign-in at a time (W3C COGA, "Making
           Content Usable": tell people what happened and why). */}
       {alreadyWaiting && <p className="mt-2 text-sm text-fg-muted">{SIGN_IN.alreadyWaiting}</p>}
-      <p role="status" className="mt-2 text-sm text-fg-muted">
+      <StatusMessage className="mt-2 text-sm text-fg-muted">
         {copy.detail}
-      </p>
+      </StatusMessage>
 
       {status.error && !gone && (
         <p className={ERROR_BOX} role="alert">
@@ -433,9 +433,9 @@ export function SignInScanNote({ scanId }: { scanId: number }) {
   return (
     <Card className="mb-4 p-4">
       <h2 className="font-semibold text-fg">{SIGN_IN.scanEyebrow(scanId)}</h2>
-      <p className="mt-1 text-sm text-fg-muted" role="status">
+      <StatusMessage className="mt-1 text-sm text-fg-muted">
         {text}
-      </p>
+      </StatusMessage>
     </Card>
   );
 }

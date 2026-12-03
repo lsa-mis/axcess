@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowRight, X } from "lucide-react";
 import type { SiteHistoryPoint } from "../../api/types";
-import { Button, LinkButton, relativeTime } from "../ui";
+import { Button, LinkButton, relativeTime, StatusMessage } from "../ui";
 import { cn } from "../../lib/cn";
 import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead } from "../table/Table";
 import { agoLong, count, countKinds, plural } from "./format";
@@ -99,9 +99,9 @@ export default function TrendChart({
 
       {/* The panel is not itself live: this line says what was chosen, once,
           without reading out the panel's buttons as well. */}
-      <p role="status" className="sr-only">
+      <StatusMessage className="sr-only">
         {selected ? `Report #${selected.id} selected: ${totalsSentence(selected)}` : ""}
-      </p>
+      </StatusMessage>
       {selected && (
         <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xs border border-l-4 border-border border-l-umich-blue bg-surface-subtle px-4 py-3">
           <div className="min-w-0 flex-1">

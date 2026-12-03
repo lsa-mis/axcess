@@ -35,7 +35,7 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { compareText, sortWords, type Sort, type SortKind } from "../components/table/sort";
-import { Card, EmptyState, ExternalLinkButton, LinkButton } from "../components/ui";
+import { Card, EmptyState, ExternalLinkButton, LinkButton, StatusMessage } from "../components/ui";
 import { useScanQuery } from "../hooks/useScanQuery";
 import {
   LINKED_FILE_CHECK_NAME,
@@ -135,9 +135,9 @@ export default function DocumentDetailRoute() {
   }
   if (!scanQuery.data || !documentQuery.data) {
     return (
-      <p className="text-sm text-fg-muted" role="status">
+      <StatusMessage className="text-sm text-fg-muted">
         Loading this document…
-      </p>
+      </StatusMessage>
     );
   }
 

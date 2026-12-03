@@ -31,7 +31,7 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { compareText, sortWords, type Sort, type SortKind } from "../components/table/sort";
-import { AltTag, Button, Card, EmptyState, ExternalLinkButton, LinkButton } from "../components/ui";
+import { AltTag, Button, Card, EmptyState, ExternalLinkButton, LinkButton, StatusMessage } from "../components/ui";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { ALT_VERDICT_LABEL, OPENS_NEW_WINDOW } from "../lib/terms";
 
@@ -146,9 +146,9 @@ export default function ImageDetailRoute() {
   }
   if (!scanQuery.data || !imageQuery.data) {
     return (
-      <p className="text-sm text-fg-muted" role="status">
+      <StatusMessage className="text-sm text-fg-muted">
         Loading this image…
-      </p>
+      </StatusMessage>
     );
   }
 
@@ -184,9 +184,9 @@ export default function ImageDetailRoute() {
       />
 
       {/* Kept mounted, so its first message is read out. */}
-      <p role="status" aria-live="polite" className="sr-only">
+      <StatusMessage aria-live="polite" className="sr-only">
         {announcement}
-      </p>
+      </StatusMessage>
 
       <Card className="p-4 sm:p-5">
         <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">

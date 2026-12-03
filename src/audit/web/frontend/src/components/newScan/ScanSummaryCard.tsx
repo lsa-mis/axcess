@@ -16,6 +16,7 @@ import {
 } from "./scanPolicy";
 import type { ScopePreviewState } from "./useScopePreview";
 import { AXCESS_USER_AGENT_CHOICE, CUSTOM_USER_AGENT_CHOICE, presetFor } from "./userAgents";
+import { StatusMessage } from "../ui";
 
 function engineName(engine: ScanSettings["scan_engine"]): string {
   return engine === "both" ? "Rule checks (axe and Alfa)" : engine === "alfa" ? CHECK_LABEL.alfa : CHECK_LABEL.axe;
@@ -330,9 +331,9 @@ export default function ScanSummaryCard({
           {children}
         </div>
       )}
-      <p role="status" aria-atomic="true" className="sr-only">
+      <StatusMessage aria-atomic="true" className="sr-only">
         {spoken}
-      </p>
+      </StatusMessage>
     </div>
   );
 }

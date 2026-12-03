@@ -17,7 +17,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { cn } from "../lib/cn";
 import { FEEDBACK_FORM_URL } from "../lib/scanCopy";
 import { FRAMED, reportPaneLocation } from "../lib/framed";
-import { Button, LinkButton } from "./ui";
+import { Button, LinkButton, StatusMessage } from "./ui";
 import BrandMark from "./BrandMark";
 import CommandPalette from "./CommandPalette";
 import ReportCrumb, { reportRouteMatch, useReportTrail } from "./ReportCrumb";
@@ -259,9 +259,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <div className="sr-only" aria-live="polite">
             {routeLabel} page loaded
           </div>
-          <div className="sr-only" role="status">
+          <StatusMessage as="div" className="sr-only">
             {sidebarNote}
-          </div>
+          </StatusMessage>
           <main
             id="main"
             tabIndex={-1}

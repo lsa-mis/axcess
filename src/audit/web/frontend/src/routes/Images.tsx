@@ -32,7 +32,7 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { ActiveFilters, FilterMenu, activeFilterItems, type FilterGroup } from "../components/table/FilterMenu";
-import { Button, Card, HelpTip, withReturnTrail } from "../components/ui";
+import { Button, Card, HelpTip, withReturnTrail, StatusMessage } from "../components/ui";
 import { usePreferences } from "../hooks/usePreferences";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { ALT_VERDICT_COUNT_LABEL, ALT_VERDICT_LABEL, IMAGE_GROUP_LABEL } from "../lib/terms";
@@ -327,9 +327,9 @@ export default function ImagesRoute() {
       {/* One polite live region for the model's progress and answers, kept
           mounted so its first message is read out (a region added with its
           words already in it is not). */}
-      <p id="report-images-announcer" role="status" aria-live="polite" className="sr-only">
+      <StatusMessage id="report-images-announcer" aria-live="polite" className="sr-only">
         {announcement}
-      </p>
+      </StatusMessage>
 
       {/* Focusable from script only (tabIndex -1), for "Don't show again":
           the button goes, and focus lands on the table it was above. */}

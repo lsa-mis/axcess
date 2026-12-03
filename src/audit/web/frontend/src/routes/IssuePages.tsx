@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import ConformanceBadge from "../components/ConformanceBadge";
 import IssuePagesTable from "../components/IssuePagesTable";
 import ReportHeader from "../components/ReportHeader";
-import { Card, EmptyState, LinkButton } from "../components/ui";
+import { Card, EmptyState, LinkButton, StatusMessage } from "../components/ui";
 import { useScanQuery } from "../hooks/useScanQuery";
 
 export { ISSUE_PAGES_VIEW, issueInspectorPath } from "../components/IssuePagesTable";
@@ -58,7 +58,7 @@ export default function IssuePagesRoute() {
     );
   }
   if (!scanQuery.data || !detailQuery.data) {
-    return <p className="text-sm text-fg-muted" role="status">Loading pages…</p>;
+    return <StatusMessage className="text-sm text-fg-muted">Loading pages…</StatusMessage>;
   }
 
   const scan = scanQuery.data;

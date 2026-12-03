@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { Check, RotateCcw } from "lucide-react";
-import { Button, Card, LinkButton, PageHeader } from "../components/ui";
+import { Button, Card, LinkButton, PageHeader, StatusMessage } from "../components/ui";
 import { AiStatus, aiIsSetUp } from "../components/AiStatus";
 import { useAiSetup } from "../hooks/useAiSetup";
 import { cn } from "../lib/cn";
@@ -45,9 +45,9 @@ export default function SettingsRoute() {
         }
       />
       {/* Always in the DOM so the first message is announced, not just shown. */}
-      <p role="status" className={cn("text-sm font-semibold text-fg", message ? "mb-4" : "sr-only")}>
+      <StatusMessage className={cn("text-sm font-semibold text-fg", message ? "mb-4" : "sr-only")}>
         {message}
-      </p>
+      </StatusMessage>
 
       <div className="space-y-5">
         <Card className="border-l-4 border-l-umich-blue">

@@ -9,6 +9,7 @@ import { CHECK_LABEL, CHECK_METHOD_LABEL, scanStatusLabel } from "../lib/terms";
 import { ALL_SETTINGS } from "../lib/settingsCatalog";
 import type { Preferences } from "../lib/preferences";
 import { setPreference, usePreferences } from "../hooks/usePreferences";
+import { StatusMessage } from "./ui";
 
 type Item = {
   id: string;
@@ -322,9 +323,9 @@ export default function CommandPalette({
         </div>
 
         {/* Says what a setting result changed; Search stays open after it. */}
-        <p role="status" className={cn("text-sm font-semibold text-fg", message ? "border-b border-border bg-ok-bg px-4 py-2" : "sr-only")}>
+        <StatusMessage className={cn("text-sm font-semibold text-fg", message ? "border-b border-border bg-ok-bg px-4 py-2" : "sr-only")}>
           {message}
-        </p>
+        </StatusMessage>
 
         {/* A listbox of groups, one per kind of result, each named by its
             heading. The options are the group's only other children, so the

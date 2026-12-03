@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronUp, Copy } from "lucide-react";
 import type { ElementPlace } from "../api/types";
 import { cn } from "../lib/cn";
 import { readableLocator, type ElementDescription, type Target } from "../lib/highlightTargets";
-import { Button } from "./ui";
+import { Button, StatusMessage } from "./ui";
 
 /**
  * Element information: what the numbered box in the page inspector is on,
@@ -316,7 +316,7 @@ function LocatorValue({
           </Button>
         )}
       </div>
-      <p role="status" className="mt-1 max-w-measure text-xs text-fg empty:sr-only">
+      <StatusMessage className="mt-1 max-w-measure text-xs text-fg has-[>:empty]:sr-only">
         {copied &&
           (copied.ok ? (
             <span key={copied.attempt} className="inline-flex items-center gap-1">
@@ -329,7 +329,7 @@ function LocatorValue({
               Press Ctrl+C, or Command+C on a Mac, to copy it.
             </span>
           ))}
-      </p>
+      </StatusMessage>
     </div>
   );
 }
