@@ -34,8 +34,9 @@ import { Button, StatusMessage } from "./ui";
  * element is not highlighted at all (the developer's request), wherever the
  * inspector says it: in this table and in the note over the page copy, so
  * the same words look the same in both
- * (SC 3.2.4 Consistent Identification, Level AA). With it, the inspector
- * opens Element information by itself. "Hidden" is the one rule the
+ * (SC 3.2.4 Consistent Identification, Level AA). Element information no
+ * longer opens by itself for it (2026-12-03): the note over the copy says
+ * it already. "Hidden" is the one rule the
  * Documents tab uses too (``audit/rules/hidden_at_load.js``), and the
  * Documents tab's label has the same orange.
  *

@@ -894,12 +894,16 @@ export default function InspectorRoute() {
 
   // Which Analysis sections are open (see the Analysis bar's comment). Here,
   // not in each section, so a section that briefly has nothing to show while
-  // the reader steps comes back as they left it. All start closed, except
-  // Element information while the page hid the element the reader is on
-  // when it loaded (``hiddenOnPage``): it then opens by itself, so the
-  // reason is in view (the developer's call, 2026-12-01; see
-  // HIDDEN_NOTE_CLASS). Once the reader opens or closes it, their choice
-  // holds.
+  // the reader steps comes back as they left it. All start closed, and once
+  // the reader opens or closes one, their choice holds.
+  // From 2026-12-01 to 2026-12-03 Element information opened by itself when
+  // the page hid the element, because the reason sat only in that closed
+  // section and under the copy. Since the "Where the highlight is" note
+  // moved right under the copy line, the reason is in view without it, and
+  // opening the section showed the same words twice (the developer's call,
+  // 2026-12-03; W3C COGA, "Making Content Usable",
+  // https://www.w3.org/TR/coga-usable/, paraphrased: avoid repeating content
+  // the reader has to read again).
   const elementHidden = currentElement ? hiddenOnPage(currentElement) : false;
   const boxNote = currentElement ? boxNoteText(currentElement) : null;
   // The note is orange when the element is not highlighted at all, as well
@@ -908,7 +912,7 @@ export default function InspectorRoute() {
   const noteStandsOut = elementHidden || drawsNoBox(currentElement?.where ?? null);
   const [openCarets, setOpenCarets] = useState<Record<string, boolean>>({});
   const caret = (key: string) => ({
-    open: openCarets[key] ?? (key === "element" && elementHidden),
+    open: openCarets[key] ?? false,
     onOpenChange: (open: boolean) => setOpenCarets((current) => ({ ...current, [key]: open })),
   });
 

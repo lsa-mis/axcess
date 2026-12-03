@@ -92,17 +92,24 @@ async def test_hidden_content_is_opened_or_said(
             "none). "
             "Screen readers skip it too."
         )
-        # Hidden: Element information opens by itself, and the note is
-        # marked in orange (the developer's call) there and over the copy.
+        # Hidden: the note over the copy is orange, and Element information
+        # stays closed, so the same words are not shown twice (2026-12-03;
+        # it opened by itself from 2026-12-01).
         element_info = page.get_by_role("button", name="Element information", exact=True)
-        await playwright_async.expect(element_info).to_have_attribute("aria-expanded", "true")
+        await playwright_async.expect(element_info).to_have_attribute("aria-expanded", "false")
         hidden_words = (
             "Not highlighted. The page hides it when it loads (display: none). Screen readers "
             "skip it too."
         )
         marked = page.locator(".text-sev-major", has_text=hidden_words)
-        await playwright_async.expect(marked).to_have_count(2)
-        # Closed by the reader, it stays closed.
+        await playwright_async.expect(box_note(page).locator(".text-sev-major")).to_have_text(
+            hidden_words
+        )
+        await playwright_async.expect(marked.filter(visible=True)).to_have_count(1)
+        # Opened by the reader, it says the same in the same orange.
+        await element_info.click()
+        await playwright_async.expect(element_info).to_have_attribute("aria-expanded", "true")
+        await playwright_async.expect(marked.filter(visible=True)).to_have_count(2)
         await element_info.click()
         await playwright_async.expect(element_info).to_have_attribute("aria-expanded", "false")
         await settled(page)
