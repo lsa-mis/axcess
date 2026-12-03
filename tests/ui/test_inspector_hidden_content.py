@@ -78,7 +78,7 @@ async def test_hidden_content_is_opened_or_said(
         assert drawn["left"] <= link[0] and link[2] <= drawn["right"], (drawn, link)
         assert drawn["top"] <= link[1] and link[3] <= drawn["bottom"], (drawn, link)
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: "
+            "Where the highlight is: "
             "Around it. Axcess opened the closed section it is in (<details>) in this saved copy. "
             "Screen readers skip it too."
         )
@@ -88,15 +88,17 @@ async def test_hidden_content_is_opened_or_said(
         await group.get_by_role("button", name="Next element").click()
         await playwright_async.expect(box).to_have_text("2 of 3")
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: No box. The page hides it when it loads (display: none). "
+            "Where the highlight is: Not highlighted. The page hides it when it loads (display: "
+            "none). "
             "Screen readers skip it too."
         )
         # Hidden: Element information opens by itself, and the note is
-        # marked in orange (the developer's call) there and under the copy.
+        # marked in orange (the developer's call) there and over the copy.
         element_info = page.get_by_role("button", name="Element information", exact=True)
         await playwright_async.expect(element_info).to_have_attribute("aria-expanded", "true")
         hidden_words = (
-            "No box. The page hides it when it loads (display: none). Screen readers skip it too."
+            "Not highlighted. The page hides it when it loads (display: none). Screen readers "
+            "skip it too."
         )
         marked = page.locator(".text-sev-major", has_text=hidden_words)
         await playwright_async.expect(marked).to_have_count(2)
@@ -113,7 +115,7 @@ async def test_hidden_content_is_opened_or_said(
         await group.get_by_role("button", name="Next element").click()
         await playwright_async.expect(box).to_have_text("3 of 3")
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: No box. The page hides it when it loads "
+            "Where the highlight is: Not highlighted. The page hides it when it loads "
             "(visibility: hidden, overflow: hidden). Screen readers skip it too."
         )
     finally:

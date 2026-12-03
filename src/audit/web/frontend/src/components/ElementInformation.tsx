@@ -28,10 +28,12 @@ import { Button, StatusMessage } from "./ui";
  * Copy). No shared component fits: ElementCode shows code, not facts.
  */
 /**
- * The orange look of "Where the box is" when the page hid the element as it
- * loaded ("No box. The page hides it when it loads (display: none). Screen
- * readers skip it too."), wherever the inspector says it: in this table and
- * in the note under the page copy, so the same words look the same in both
+ * The orange look of "Where the highlight is" when the page hid the element
+ * as it loaded ("Not highlighted. The page hides it when it loads (display:
+ * none). Screen readers skip it too."), and since 2026-12-03 whenever the
+ * element is not highlighted at all (the developer's request), wherever the
+ * inspector says it: in this table and in the note over the page copy, so
+ * the same words look the same in both
  * (SC 3.2.4 Consistent Identification, Level AA). With it, the inspector
  * opens Element information by itself. "Hidden" is the one rule the
  * Documents tab uses too (``audit/rules/hidden_at_load.js``), and the
@@ -66,7 +68,7 @@ export default function ElementInformation({
   sharedCount: number;
   /** Where the box is, in words, when it is not simply around the element. */
   boxNote: string | null;
-  /** The element is hidden (display: none): ``boxNote`` gets HIDDEN_NOTE_CLASS. */
+  /** The page hid the element, or it is not highlighted: ``boxNote`` gets HIDDEN_NOTE_CLASS. */
   boxNoteHidden?: boolean;
 }) {
   // An image or an AI review finding is found by its place among elements of
@@ -107,7 +109,7 @@ export default function ElementInformation({
         )}
       </ElementFact>
       {boxNote && (
-        <ElementFact term="Where the box is">
+        <ElementFact term="Where the highlight is">
           <span className={cn(boxNoteHidden && HIDDEN_NOTE_CLASS)}>{boxNote}</span>
         </ElementFact>
       )}

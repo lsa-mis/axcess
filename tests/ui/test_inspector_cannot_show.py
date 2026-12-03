@@ -125,7 +125,7 @@ async def test_a_page_drawn_on_a_canvas_is_said(
         box = page.frame_locator("iframe[title^='Saved copy']").locator("#axcess-spotlight")
         await playwright_async.expect(box).to_have_text("1 of 2")
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: "
+            "Where the highlight is: "
             "Around a drawing area (canvas). The saved copy runs no scripts, so it shows the "
             "area's backup content, not the drawing."
         )
@@ -143,6 +143,6 @@ async def test_a_page_drawn_on_a_canvas_is_said(
         assert drawn is not None
         assert drawn["left"] <= button[0] and button[2] <= drawn["right"], (drawn, button)
         assert drawn["top"] <= button[1] and button[3] <= drawn["bottom"], (drawn, button)
-        await playwright_async.expect(box_note(page)).not_to_contain_text("Where the box is")
+        await playwright_async.expect(box_note(page)).not_to_contain_text("Where the highlight is")
     finally:
         await page.context.close()

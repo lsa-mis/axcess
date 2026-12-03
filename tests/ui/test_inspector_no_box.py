@@ -109,7 +109,8 @@ async def test_the_box_goes_on_what_shows_for_an_element_without_a_box(
         await settled(page)
         assert await page.evaluate(_around(_BUTTONS))
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: Around what it holds. It has no box of its own (display: contents)."
+            "Where the highlight is: Around what it holds. It has no box of its own (display: "
+            "contents)."
         )
 
         # An option: on its list box.
@@ -120,7 +121,7 @@ async def test_the_box_goes_on_what_shows_for_an_element_without_a_box(
         assert await page.evaluate(_around(rect_of("#pick")))
         await playwright_async.expect(element_status(page)).to_contain_text("<option> element")
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: On its list box. An option has no box of its own."
+            "Where the highlight is: On its list box. An option has no box of its own."
         )
         # Nothing on screen contradicts where the box is (the "no visible
         # size" hint went with the facts table).
@@ -134,7 +135,7 @@ async def test_the_box_goes_on_what_shows_for_an_element_without_a_box(
         await settled(page)
         assert await page.evaluate(_around(_AREA))
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: "
+            "Where the highlight is: "
             "On the part of its image it covers. An area of an image map (<area>) has no "
             "box of its own."
         )

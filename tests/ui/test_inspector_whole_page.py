@@ -73,7 +73,8 @@ async def test_the_whole_page_gets_no_box(
         # The frame was not scrolled to the middle of the page.
         assert await page.evaluate(f"{DOC}.defaultView.scrollY") == 0
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: No box, because it is the whole page. Nothing is dimmed."
+            "Where the highlight is: Not highlighted, because it is the whole page. Nothing is "
+            "dimmed."
         )
         # The key to the marks (the "?" beside Hide highlights since
         # 2026-11-27) does not describe a box that is not there.
@@ -81,6 +82,6 @@ async def test_the_whole_page_gets_no_box(
             page.get_by_text("A blue box with a yellow ring marks the flagged element.")
         ).to_have_count(0)
         key = await highlight_key(page)
-        await playwright_async.expect(key).to_have_text("No box marks the flagged element.")
+        await playwright_async.expect(key).to_have_text("The flagged element is not highlighted.")
     finally:
         await page.context.close()

@@ -93,7 +93,8 @@ async def test_the_box_covers_only_what_a_clipping_part_shows(
 
         # The third slide: hidden by the carousel, so no box.
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: No box. The page hides it when it loads (overflow: hidden). "
+            "Where the highlight is: Not highlighted. The page hides it when it loads (overflow: "
+            "hidden). "
             "Screen readers can still read it."
         )
         await settled(page)
@@ -105,7 +106,7 @@ async def test_the_box_covers_only_what_a_clipping_part_shows(
         await settled(page)
         assert await page.evaluate(_box_within(rect_of("#bar"), rect_of("#cut")))
         await playwright_async.expect(box_note(page)).to_contain_text(
-            "Where the box is: "
+            "Where the highlight is: "
             "Around the part that shows. The part of the page around it hides the rest "
             "(overflow: hidden)."
         )
@@ -115,6 +116,6 @@ async def test_the_box_covers_only_what_a_clipping_part_shows(
         await playwright_async.expect(box).to_have_text("3 of 3")
         await settled(page)
         assert await page.evaluate(_box_within(rect_of("#drop"), rect_of("#drop")))
-        await playwright_async.expect(box_note(page)).not_to_contain_text("Where the box is")
+        await playwright_async.expect(box_note(page)).not_to_contain_text("Where the highlight is")
     finally:
         await page.context.close()
