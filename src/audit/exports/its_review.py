@@ -131,6 +131,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from audit import coverage_matrix, evaluation
 from audit.exports.audit_report import plain_text
 from audit.exports.collector import ExportScan
+from audit.exports.dates import long_date
 from audit.logging import get_logger
 from audit.web import issues
 
@@ -384,7 +385,7 @@ def _scan_date(scan: ExportScan) -> datetime | None:
 
 
 def _human_date(when: datetime | None) -> str:
-    return when.strftime("%B %-d, %Y") if when else "an unknown date"
+    return long_date(when) if when else "an unknown date"
 
 
 def _plural(count: int, one: str, many: str) -> str:

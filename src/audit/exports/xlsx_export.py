@@ -74,6 +74,7 @@ from audit.exports.audit_report import (
     plain_text,
 )
 from audit.exports.collector import ExportScan
+from audit.exports.dates import long_date
 from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES_LABEL, REVIEW_LANE_LABELS
 from audit.logging import get_logger
 from audit.web import issues
@@ -227,7 +228,7 @@ def _fmt_date(raw: str | None) -> str:
     if not raw:
         return ""
     try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00")).strftime("%B %-d, %Y")
+        return long_date(datetime.fromisoformat(raw.replace("Z", "+00:00")))
     except (ValueError, TypeError):
         return raw
 
