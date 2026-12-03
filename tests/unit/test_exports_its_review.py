@@ -470,6 +470,12 @@ def test_severity_list_names_real_issue_types_once() -> None:
         ("axe:html-has-lang", "4  Critical"),  # language
         ("axe:link-in-text-block", "4  Critical"),
         ("alfa:sia-r69:failed", "3  Major"),  # contrast, the only Major type
+        # Anything that changes what a screen reader says is Critical.
+        ("axe:list", "4  Critical"),
+        ("alfa:sia-r68:failed", "4  Critical"),
+        ("markup:markup-styled-as-heading", "4  Critical"),
+        ("image:essential_partial", "4  Critical"),
+        ("image:decorative_missing", "4  Critical"),
     ],
 )
 def test_a_rules_outcome_does_not_change_its_severity(issue_key: str, expected: str) -> None:
@@ -480,16 +486,14 @@ def test_a_rules_outcome_does_not_change_its_severity(issue_key: str, expected: 
 @pytest.mark.parametrize(
     "issue_key",
     [
-        "axe:list",
-        "alfa:sia-r68",
-        "markup:markup-styled-as-heading",
         "axe:target-size",
         "visual:visual-motion-no-pause",
-        "image:essential_partial",
+        "axe:avoid-inline-spacing",
+        "responsive:responsive-reflow-overflow",
     ],
 )
 def test_types_the_developer_left_empty_are_in_no_list(issue_key: str) -> None:
-    """Lists and containers, and seeing, pressing, motion and partial alt text: a person's call."""
+    """Seeing, pressing and motion: a person's call."""
     assert issue_key not in _severity_by_issue_type()
 
 
