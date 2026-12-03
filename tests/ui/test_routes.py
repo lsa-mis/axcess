@@ -1074,6 +1074,72 @@ def test_api_cancel_endpoint(client: TestClient, seeded_db: tuple[object, object
     assert detail["status"] == "interrupted"
 
 
+def test_stopping_a_running_crawl_is_logged(
+    client: TestClient, seeded_db: tuple[object, object, int]
+) -> None:
+    """A Stop is logged, so a "cancelled" crawl.ended can be told from a quit.
+
+    Before (2026-12-03) a Stop left no line at all, and a 6-page scan's log
+    ended on ``crawl.unvisited`` with nothing to say why.
+    """
+    import sqlite3 as _sqlite3
+
+    from structlog.testing import capture_logs
+
+    db_path, _, _ = seeded_db
+    conn = _sqlite3.connect(str(db_path))
+    try:
+        running_id = int(
+            conn.execute(
+                "INSERT INTO scans (seed_url, status, page_count, finding_count, "
+                "config_json) VALUES ('http://stop-log.example/', 'running', 0, 0, '{}')"
+            ).lastrowid
+            or 0
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # The handler's captured crawl_state, matched by structure as in the
+    # delete-while-running test.
+    app = client.app  # type: ignore[attr-defined]
+    target: dict[str, object] | None = None
+    for route in app.routes:  # type: ignore[attr-defined]
+        endpoint = getattr(route, "endpoint", None)
+        if endpoint is None or endpoint.__name__ != "api_cancel_scan":
+            continue
+        for cell in endpoint.__closure__ or ():
+            val = cell.cell_contents
+            if isinstance(val, dict) and "task" in val and "scan_id" in val:
+                target = val
+                break
+        if target is not None:
+            break
+    assert target is not None, "could not locate crawl_state via closure"
+
+    async def _never() -> None:
+        await asyncio.sleep(60)
+
+    loop = asyncio.new_event_loop()
+    try:
+        task = loop.create_task(_never())
+        target["task"] = task
+        target["scan_id"] = running_id
+        try:
+            with capture_logs() as logs:
+                resp = client.post(f"/api/scans/{running_id}/cancel")
+        finally:
+            task.cancel()
+            loop.run_until_complete(asyncio.gather(task, return_exceptions=True))
+            target["task"] = None
+            target["scan_id"] = None
+    finally:
+        loop.close()
+
+    assert resp.status_code == 200
+    assert {"event": "web.scan_stop_requested", "log_level": "info", "scan_id": running_id} in logs
+
+
 def test_api_running_scan_includes_in_flight_and_recent(
     client: TestClient, seeded_db: tuple[object, object, int]
 ) -> None:

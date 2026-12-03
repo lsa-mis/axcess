@@ -2961,6 +2961,9 @@ def create_app(
         task = crawl_state.get("task")
         active_scan_id = crawl_state.get("scan_id")
         if isinstance(task, asyncio.Task) and not task.done() and active_scan_id == scan_id:
+            # Logged so a scan's "cancelled" end (crawl.ended) can be told
+            # from quitting the app (web.shutdown_stopping_crawl).
+            log.info("web.scan_stop_requested", scan_id=scan_id)
             task.cancel()
         with get_conn() as conn:
             protected = _get_protected_scan_compat(conn, scan_id=scan_id)
