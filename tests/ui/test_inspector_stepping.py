@@ -160,7 +160,7 @@ async def test_the_page_code_view_sets_the_current_element_apart(
         await group.get_by_role("button", name="Next element").click()
         await playwright_async.expect(status).to_have_text("Flagged element 2 of 3")
         await playwright_async.expect(current.first).to_contain_text('id="field-2"')
-        earlier = code.locator("div[data-index]").filter(has_text='id="field-1"')
+        earlier = code.filter(has_text='id="field-1"')
         await playwright_async.expect(earlier).not_to_have_attribute("data-current", "true")
         colours = await page.evaluate(
             """() => [...document.querySelectorAll('[data-index]')]
