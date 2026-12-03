@@ -203,8 +203,10 @@ async def test_the_page_code_view_lets_a_keyboard_reach_the_flagged_code(
             re.compile(r"^You can read this code but not change it\.")
         )
 
-        # Every line is in the field, not only the rows drawn near the
-        # scroll position, and the drawn rows are hidden from screen readers.
+        # Every line of this short page is in the field, not only the rows
+        # drawn near the scroll position (a long page's field holds a window
+        # of them: see the next test), and the drawn rows are hidden from
+        # screen readers.
         count = await page.get_by_text(re.compile(r"^[\d,]+ lines$")).inner_text()
         lines = int(count.split()[0].replace(",", ""))
         text = await editor.input_value()
@@ -256,6 +258,106 @@ async def test_the_page_code_view_lets_a_keyboard_reach_the_flagged_code(
 
         violations = await _run_axe(page)
         assert not violations, _render_violations(violations)
+    finally:
+        await page.context.close()
+
+
+# A page long enough that the page code field holds only a window of it.
+LONG = (
+    "<!doctype html><html><head><title>Long fixture</title></head><body>"
+    + "".join(f"<p>Paragraph {n}</p>" for n in range(1, 1201))
+    + '<input id="far" aria-label="">'
+    + "".join(f"<p>After {n}</p>" for n in range(1, 301))
+    + "</body></html>"
+)
+
+
+def _seed_long(db_path: Path, scan_id: int) -> int:
+    """Give a page the long capture and one finding far down it."""
+    conn = connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        page = conn.execute(
+            "SELECT id FROM pages WHERE scan_id = ? ORDER BY id LIMIT 1", (scan_id,)
+        ).fetchone()
+        conn.execute(
+            "UPDATE pages SET rendered_html = ? WHERE id = ?",
+            (gzip.compress(LONG.encode()), page["id"]),
+        )
+        conn.execute(
+            "INSERT INTO page_a11y_findings (page_id, scan_id, rule_id, wcag_sc, "
+            "wcag_level, impact, help, target_selector, failure_summary, "
+            "html_snippet, target_hash) "
+            "VALUES (?, ?, 'aria-input-field-name', '4.1.2', 'A', 'serious', "
+            "'ARIA input fields must have an accessible name', '#far', 'no name', "
+            "'<input id=\"far\" aria-label=\"\">', 'long-1')",
+            (page["id"], scan_id),
+        )
+        conn.commit()
+        return int(page["id"])
+    finally:
+        conn.close()
+
+
+async def test_a_long_page_code_field_holds_a_window_that_follows_the_cursor(
+    seeded_db: tuple[Path, Path, int],
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """The field holds 400 lines around the cursor, as VS Code's does.
+
+    With all of a 10,868-line page in it, Orca took over two seconds to read
+    each line in Chromium. The window moves as the cursor nears an edge,
+    one line per key, and Ctrl+Home and Ctrl+End reach the whole code.
+    """
+    db_path, _, _ = seeded_db
+    base, scan_id = live_server
+    page_id = _seed_long(db_path, scan_id)
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    try:
+        await page.goto(
+            f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue={ISSUE_KEY}",
+            wait_until="networkidle",
+        )
+        await page.get_by_role("link", name="HTML view", exact=True).click()
+        editor = page.get_by_label("Page code (DOM)", exact=True)
+        await playwright_async.expect(editor).to_have_accessible_description(
+            re.compile(r"The field holds 400 lines at a time")
+        )
+        assert len((await editor.input_value()).split("\n")) == 400
+
+        await page.get_by_role("button", name="Copy page code").focus()
+        await page.keyboard.press("Tab")
+        assert 'id="far"' in await editor.evaluate(CURSOR_LINE)
+        caret = page.locator("[data-caret]")
+        start = int(await caret.get_attribute("data-index") or "-1")
+        # Past the window's lower edge and back, one line per key.
+        for step in range(1, 251):
+            await page.keyboard.press("ArrowDown")
+            await playwright_async.expect(caret).to_have_attribute("data-index", str(start + step))
+        for _ in range(250):
+            await page.keyboard.press("ArrowUp")
+        assert 'id="far"' in await editor.evaluate(CURSOR_LINE)
+        assert len((await editor.input_value()).split("\n")) == 400
+
+        await page.keyboard.press("Control+End")
+        assert (await editor.evaluate(CURSOR_LINE)).strip() == "</html>"
+        await page.keyboard.press("Control+Home")
+        assert (await editor.evaluate(CURSOR_LINE)).strip() == "<!DOCTYPE html>"
+
+        # Show element from the top brings the cursor back to the element,
+        # applied when focus returns to the field.
+        await page.get_by_role("button", name="Show element").click()
+        await page.get_by_role("button", name="Copy page code").focus()
+        await page.keyboard.press("Tab")
+        assert 'id="far"' in await editor.evaluate(CURSOR_LINE)
+
+        # Nothing typed changes the code or moves the cursor.
+        text = await editor.input_value()
+        for key in ("x", "Enter", "Backspace", "Delete"):
+            await page.keyboard.press(key)
+        assert await editor.input_value() == text
+        assert 'id="far"' in await editor.evaluate(CURSOR_LINE)
     finally:
         await page.context.close()
 

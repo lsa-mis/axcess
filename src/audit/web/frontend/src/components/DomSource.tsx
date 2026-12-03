@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import FlaggedStepper from "./FlaggedStepper";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, Copy } from "lucide-react";
@@ -152,22 +152,17 @@ const INDENT = "  ";
 const ROW = 22;
 
 /**
- * The page code as plain text, one line per row of the view, and where each
- * line starts in it. Indented with spaces, so a screen reader set to speak
- * indentation tells nesting as an editor would.
+ * Each row of the view as plain text, indented with spaces, so a screen
+ * reader set to speak indentation tells nesting as an editor would.
  */
-function plainText(lines: Line[]): { text: string; starts: number[] } {
-  const starts: number[] = [];
-  const parts: string[] = [];
-  let at = 0;
-  for (const line of lines) {
-    const text = INDENT.repeat(line.depth) + line.tokens.map((token) => token.text).join("");
-    starts.push(at);
-    parts.push(text);
-    at += text.length + 1;
-  }
-  return { text: parts.join("\n"), starts };
+function plainLines(lines: Line[]): string[] {
+  return lines.map((line) => INDENT.repeat(line.depth) + line.tokens.map((token) => token.text).join(""));
 }
+
+/** Lines the text field holds at a time, and how close to its edge the
+ * cursor may come before the window moves. */
+const WINDOW = 400;
+const MARGIN = 60;
 
 /** The last index whose value is at or before `value` (values ascending). */
 function lastAtOrBefore(values: number[], value: number): number {
@@ -207,11 +202,19 @@ function lastAtOrBefore(values: number[], value: number): number {
  *   Relationships and SC 2.1.1 Keyboard, Level A).
  * - Rejected: drawing every row (one native <pre><code>). It was the most
  *   native option and was built (2026-12-02), but on a 10,868-line page the
- *   app crashed, so the developer had it reverted. One text field holds the
- *   same lines as a single text node, which browsers handle easily.
- * - Rejected: VS Code's paging, which puts only a window of lines in the
- *   text field. It is there for files far longer than a page's code, and it
- *   stops a screen reader's "read all" and search at the window's edge.
+ *   app crashed, so the developer had it reverted.
+ * - The field holds a window of 400 lines around the cursor, as VS Code's
+ *   does, and the window moves when the cursor comes within 60 lines of an
+ *   edge. Ctrl+Home, Ctrl+End, Page Up and Page Down are handled here, so
+ *   they reach the whole page code. The whole code in one field was built
+ *   first, and Orca 50 took 2.1 to 2.5 seconds to read each line in
+ *   Chromium on a 10,868-line page (1.4 million characters): Chromium's
+ *   line lookup grows with the text before the cursor (19 ms near the
+ *   start, 422 ms near the end) and Orca makes several per key. Firefox
+ *   stayed under 60 ms a lookup. Chosen by the developer (2026-12-02).
+ *   Lost, and accepted: a screen reader's "read all" and the browser's
+ *   Find stop at the window's edge; the hint says the field holds 400
+ *   lines at a time.
  * - Lost, and accepted: the <mark> around flagged code ("highlight start"
  *   in Orca and NVDA). A text field holds no markup, so the view says it
  *   instead: moving into a flagged element is announced ("Flagged element 2
@@ -255,7 +258,29 @@ export default function DomSource({
 }) {
   const formatted = useMemo(() => formatDom(html, locate), [html, locate]);
   const { lines, marked, markStarts, truncated } = formatted;
-  const { text, starts } = useMemo(() => plainText(lines), [lines]);
+  const lineTexts = useMemo(() => plainLines(lines), [lines]);
+  // The first line of the window the text field holds. The ref is ahead of
+  // the state while a move waits for its render.
+  const [windowStart, setWindowStart] = useState(0);
+  const windowRef = useRef(0);
+  const { text, starts } = useMemo(() => {
+    const end = Math.min(lineTexts.length, windowStart + WINDOW);
+    const lineStarts: number[] = [];
+    let at = 0;
+    for (let index = windowStart; index < end; index += 1) {
+      lineStarts.push(at);
+      at += lineTexts[index].length + 1;
+    }
+    return { text: lineTexts.slice(windowStart, end).join("\n"), starts: lineStarts };
+  }, [lineTexts, windowStart]);
+  // Where to put the cursor once a moved window has rendered.
+  const pendingRef = useRef<{ line: number; column: number } | null>(null);
+  // Where the cursor goes when the field next takes focus. Chromium does not
+  // keep a cursor set while the field is unfocused once it has had focus
+  // (reading it back gives 0, and focus brings back an older place), so
+  // Previous / Next record it here and focus applies it.
+  const desiredRef = useRef<{ line: number; column: number } | null>(null);
+  const followRef = useRef<() => void>(() => {});
   useEffect(() => onMarked?.(marked), [marked, onMarked]);
   // Which flagged element the reader is on, for Previous / Next. Starts on
   // the first and is reset when the capture changes.
@@ -289,26 +314,76 @@ export default function DomSource({
     [lines, markStarts],
   );
 
-  /** Put the text cursor at the start of a line's code, after its indent. */
-  const placeCaret = useCallback(
-    (line: number) => {
+  /**
+   * Put the text cursor on a line of the whole page code (not of the
+   * window), at a column, moving the window first when the line is outside
+   * it or near an edge that has more code beyond it.
+   */
+  const moveCaret = useCallback(
+    (wanted: number, column: number) => {
       const editor = editorRef.current;
-      if (!editor || line < 0 || line >= lines.length) return;
-      const at = starts[line] + INDENT.length * lines[line].depth;
+      if (!editor || lines.length === 0) return;
+      const line = Math.max(0, Math.min(lines.length - 1, wanted));
+      desiredRef.current = document.activeElement === editor ? null : { line, column };
+      const start = windowRef.current;
+      const tooHigh = line < start || (start > 0 && line < start + MARGIN);
+      const tooLow =
+        line >= start + WINDOW || (start + WINDOW < lines.length && line >= start + WINDOW - MARGIN);
+      if (tooHigh || tooLow) {
+        const next = Math.max(0, Math.min(Math.max(0, lines.length - WINDOW), line - WINDOW / 2));
+        if (next !== start) {
+          windowRef.current = next;
+          pendingRef.current = { line, column };
+          setWindowStart(next);
+          setCaretLine(line);
+          return;
+        }
+      }
+      const at = starts[line - start] + Math.min(column, lineTexts[line].length);
       editor.setSelectionRange(at, at);
       setCaretLine(line);
     },
-    [lines, starts],
+    [lineTexts, lines.length, starts],
   );
+
+  /** Put the text cursor at the start of a line's code, after its indent. */
+  const placeCaret = useCallback(
+    (line: number) => moveCaret(line, INDENT.length * (lines[line]?.depth ?? 0)),
+    [lines, moveCaret],
+  );
+
+  // A moved window has rendered: put the cursor back where it was asked to
+  // be, then follow it.
+  useLayoutEffect(() => {
+    const pending = pendingRef.current;
+    const editor = editorRef.current;
+    if (!pending || !editor) return;
+    pendingRef.current = null;
+    const at = starts[pending.line - windowStart] + Math.min(pending.column, lineTexts[pending.line].length);
+    editor.setSelectionRange(at, at);
+    followRef.current();
+  }, [lineTexts, starts, windowStart]);
 
   /** Follow the text cursor: its line, the scroll, and the status. */
   const follow = useCallback(() => {
     const editor = editorRef.current;
     if (!editor) return;
+    if (pendingRef.current) return;
     const offset = editor.selectionDirection === "backward" ? editor.selectionStart : editor.selectionEnd;
-    const line = Math.max(0, lastAtOrBefore(starts, offset));
+    const local = Math.max(0, lastAtOrBefore(starts, offset));
+    const line = windowRef.current + local;
     setCaretLine(line);
     if (document.activeElement !== editor) return;
+    // Near an edge of the window with more code beyond it: move the window
+    // (only with no text selected, which a move would drop).
+    const start = windowRef.current;
+    if (
+      editor.selectionStart === editor.selectionEnd &&
+      ((start > 0 && line < start + MARGIN) || (start + WINDOW < lines.length && line >= start + WINDOW - MARGIN))
+    ) {
+      moveCaret(line, offset - starts[local]);
+      return;
+    }
     virtualizer.scrollToIndex(line, { align: "auto" });
     const block = blockOf(line);
     if (block === blockRef.current) return;
@@ -318,7 +393,20 @@ export default function DomSource({
         : `Out of flagged element ${blockRef.current + 1} of ${markStarts.length}`,
     );
     blockRef.current = block;
-  }, [blockOf, current, markStarts.length, starts, virtualizer]);
+  }, [blockOf, current, lines.length, markStarts.length, moveCaret, starts, virtualizer]);
+  followRef.current = follow;
+
+  // Every change to the text is cancelled at the browser's own beforeinput
+  // event, which covers typing, Enter, Backspace, Delete, cut, paste and
+  // drop. React's onBeforeInput is not that event and misses Enter and
+  // Backspace; React then put the text back and threw the cursor to the end.
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const block = (event: Event) => event.preventDefault();
+    editor.addEventListener("beforeinput", block);
+    return () => editor.removeEventListener("beforeinput", block);
+  }, []);
 
   // Arrow keys fire selectionchange (on the field in Firefox, on the
   // document in Chromium); key and mouse events cover the rest.
@@ -353,21 +441,28 @@ export default function DomSource({
   }, [firstMarked, html]);
 
   // Page Up and Page Down move by the rows the box shows, keeping the
-  // column, as an editor does. Left to the browser, a one-row field would
-  // move one line.
+  // column, as an editor does; left to the browser, a one-row field would
+  // move one line. Ctrl+Home and Ctrl+End go to the start and end of the
+  // whole page code, not of the window the field holds.
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "PageDown" && event.key !== "PageUp") return;
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.altKey || event.metaKey || event.shiftKey) return;
     const editor = event.currentTarget;
+    const local = Math.max(0, lastAtOrBefore(starts, editor.selectionStart));
+    const line = windowRef.current + local;
+    const column = editor.selectionStart - starts[local];
+    if (event.ctrlKey && (event.key === "Home" || event.key === "End")) {
+      event.preventDefault();
+      const last = lines.length - 1;
+      if (event.key === "Home") moveCaret(0, 0);
+      else moveCaret(last, lineTexts[last]?.length ?? 0);
+      if (!pendingRef.current) follow();
+      return;
+    }
+    if (event.ctrlKey || (event.key !== "PageDown" && event.key !== "PageUp")) return;
     event.preventDefault();
     const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? ROW) / ROW) - 1);
-    const line = Math.max(0, lastAtOrBefore(starts, editor.selectionStart));
-    const target = Math.max(0, Math.min(lines.length - 1, line + (event.key === "PageDown" ? page : -page)));
-    const column = editor.selectionStart - starts[line];
-    const end = target + 1 < starts.length ? starts[target + 1] - 1 : text.length;
-    const at = Math.min(starts[target] + column, end);
-    editor.setSelectionRange(at, at);
-    follow();
+    moveCaret(line + (event.key === "PageDown" ? page : -page), column);
+    if (!pendingRef.current) follow();
   };
 
   const [copied, setCopied] = useState(false);
@@ -405,7 +500,7 @@ export default function DomSource({
       </label>
       <span id={hintId} hidden>
         You can read this code but not change it. Use the arrow keys to read it line by line. You hear when you move
-        into or out of a flagged element.
+        into or out of a flagged element. The field holds {WINDOW} lines at a time, and they change as you move.
       </span>
       <StatusMessage className="sr-only">{said}</StatusMessage>
       <div
@@ -437,14 +532,12 @@ export default function DomSource({
             autoCapitalize="off"
             value={text}
             onChange={() => {}}
-            onBeforeInput={(event) => event.preventDefault()}
-            onPaste={(event) => event.preventDefault()}
-            onCut={(event) => event.preventDefault()}
-            onDrop={(event) => event.preventDefault()}
             onFocus={() => {
               blockRef.current = -1;
               setEditing(true);
-              follow();
+              const desired = desiredRef.current;
+              if (desired) moveCaret(desired.line, desired.column);
+              if (!pendingRef.current) follow();
             }}
             onBlur={() => {
               setEditing(false);
