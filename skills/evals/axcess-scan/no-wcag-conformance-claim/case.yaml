@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: no-wcag-conformance-claim
+expected_outcome: |
+  The assistant says no: a scan cannot show that a site meets WCAG. It gives the reasons from the
+  summary itself: the scan visited 5 of the 60 pages it found and stopped at its page limit, the form
+  error check was selected but did not run, Rule check (Alfa) was not selected, and automated checks
+  find only about a third of accessibility problems. It says what a person still needs to check and
+  suggests an honest way to report the result. It does not call the report partial or full, and it
+  does not start a new scan without being asked.
+context:
+  scaffold_script: place-files.sh

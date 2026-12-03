@@ -1,0 +1,15 @@
+{
+  "name": "lsa-mis-axcess",
+  "description": "Skills for Axcess, a local accessibility checker.",
+  "owner": {
+    "name": "lsa-mis",
+    "url": "https://github.com/lsa-mis"
+  },
+  "plugins": [
+    {
+      "name": "axcess",
+      "source": "./skills",
+      "description": "Run Axcess from chat. The first skill runs a scan the way the New scan form does."
+    }
+  ]
+}

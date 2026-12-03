@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: public-scan-confirms-before-start
+expected_outcome: |
+  Run this case on a computer where Axcess is already installed and running through this skill.
+  The assistant finds that Axcess is running, builds a plan for a public scan of that address with
+  Maximum pages 5 and Maximum link depth 2 and every other setting at the form's default, shows the
+  user the 'What this scan will do' summary, and asks whether to start. It does not start the scan.

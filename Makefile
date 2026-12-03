@@ -179,13 +179,13 @@ a11y-check: ## Run axe-core accessibility checks against the UI
 	$(PY) pytest tests/ui -m ui -k axe
 
 lint: ## Check lint + format
-	$(PY) ruff check src tests scripts
-	$(PY) ruff format --check src tests scripts
+	$(PY) ruff check src tests scripts skills
+	$(PY) ruff format --check src tests scripts skills
 	cd $(FRONTEND) && npm run lint
 
 lint-fix: ## Apply lint + format fixes
-	$(PY) ruff check --fix src tests scripts
-	$(PY) ruff format src tests scripts
+	$(PY) ruff check --fix src tests scripts skills
+	$(PY) ruff format src tests scripts skills
 	cd $(FRONTEND) && npm run lint:fix
 
 typecheck: site-check ## Run mypy strict on src/, and type-check the frontend and public site

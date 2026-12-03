@@ -132,6 +132,19 @@ Two GitHub Actions workflows build the desktop app:
 
 The steps are in [Releases](./docs/internal/releases.md#ship-a-release).
 
+## Use Axcess from a coding agent
+
+The [`skills/`](./skills/README.md) folder holds skills for chat-based coding
+agents. The first one, `axcess-scan`, installs or starts Axcess on your
+computer, asks for the scan settings in conversation, and runs the same scan
+the New scan form would, for a public website or a site with a sign-in. You
+still sign in yourself, in a browser window, and nothing starts until you say
+yes.
+
+Read [Before you use a skill](./skills/README.md#before-you-use-a-skill)
+first. Axcess's own AI stays on your computer, but what a skill shows in chat
+goes to the AI service that runs your agent.
+
 ## License
 
 [MIT](./LICENSE). Built for evidence-led accessibility work at the University

@@ -22,6 +22,9 @@ ignore = []
 [lint.per-file-ignores]
 "tests/**" = ["S101", "S106", "S107"]
 "scripts/**" = ["S603", "S607"]
+# The skill scripts start programs, and they run before Axcess is installed, on
+# whatever python3 the computer has (3.9 on a Mac), so they keep older syntax.
+"skills/**" = ["S603", "S607", "UP"]
 "site/build.py" = ["E501", "S608"]
 "site/volume.py" = ["E501", "S608"]  # SQL text; constant fragments, no user input  # long lines are HTML page copy; S608 misfires on prose
 
