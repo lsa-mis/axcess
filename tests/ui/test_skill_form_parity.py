@@ -110,7 +110,7 @@ _REFUSAL = "This test stops the request here, before anything can start."
 def _form_policy(command: str, pathway: str, **request: Any) -> dict[str, Any]:
     """Run one ``form_policy.mjs`` command and return the JSON object it prints.
 
-    The request always carries the pinned capabilities. The script exits
+    The request carries the pinned capabilities unless it names its own. The script exits
     with 2 when the form would refuse the request and with 5 when it could
     not load the form's code. Either way it prints the reason, and the
     failure here shows it.
@@ -119,7 +119,7 @@ def _form_policy(command: str, pathway: str, **request: Any) -> dict[str, Any]:
     # Our own script and fixed requests, run by the Node found on PATH.
     result = subprocess.run(  # noqa: S603
         [_NODE, str(_FORM_POLICY), "--frontend", str(_FRONTEND), command, "--pathway", pathway],
-        input=json.dumps({**request, "capabilities": _CAPABILITIES}),
+        input=json.dumps({"capabilities": _CAPABILITIES, **request}),
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -413,6 +413,34 @@ def test_a_criterion_the_standard_does_not_require_says_best_practice() -> None:
         "WCAG 1.1.1 Non-text Content, Level A",
         "Best practice",
     ]
+
+
+def test_the_motion_hint_says_what_this_computer_will_run() -> None:
+    """LocalAiGroup.tsx ends the motion hint with what will run: its screenshot
+    review needs the vision model, and with AI off only the browser checks run."""
+
+    def motion_hint(local: dict[str, Any]) -> str:
+        described = _form_policy("describe", "public", capabilities={"alfa": _ALFA, "local": local})
+        (motion,) = [setting for setting in described["settings"] if setting["key"] == "motion"]
+        return str(motion["hint"])
+
+    group = (_FRONTEND / "src" / "components" / "newScan" / "LocalAiGroup.tsx").read_text(
+        encoding="utf-8"
+    )
+    no_vision = {**_LOCAL_ANALYSIS, "vision": {**_LOCAL_ANALYSIS["vision"], "available": False}}
+    endings = {
+        "AI is off; only the regular browser checks run.": motion_hint(
+            {**_LOCAL_ANALYSIS, "ai_enabled": False}
+        ),
+        "Adds one vision model review per page.": motion_hint(_LOCAL_ANALYSIS),
+        "The vision model review starts once the model is installed on this computer.": (
+            motion_hint(no_vision)
+        ),
+    }
+    for ending, hint in endings.items():
+        # Mirrored from LocalAiGroup.tsx, so a change there must change the script too.
+        assert ending in group
+        assert hint.endswith(ending), hint
 
 
 def test_the_coverage_notes_are_the_forms_own_words() -> None:

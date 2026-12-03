@@ -181,6 +181,17 @@ function availability(form, capabilities) {
   };
 }
 
+// Mirrors: LocalAiGroup.tsx, the motion switch's hint. Its screenshot
+// review needs the vision model, and with AI off only the browser checks
+// run, so the hint ends with which of these this computer will do. Without
+// that ending it promises layout checks that may not run.
+function motionHint(copy, local) {
+  const hint = copy.SWITCHES.motion.hint;
+  if (local?.ai_enabled === false) return `${hint} AI is off; only the regular browser checks run.`;
+  if (local?.vision?.available) return `${hint} Adds one vision model review per page.`;
+  return `${hint} The vision model review starts once the model is installed on this computer.`;
+}
+
 function formsChoice(settings) {
   // Mirrors: ChecksGroup.tsx, the form error check's three answers.
   return settings.skip_forms ? "off" : settings.send_empty_forms ? "send" : "page";
@@ -315,7 +326,10 @@ function catalog(form, policy, capabilities) {
     toggle("ocr", "localAi", copy.SWITCHES.ocr, unavailable(can.ocr)),
     toggle("vision", "localAi", copy.SWITCHES.vision, { needs: "ocr", ...unavailable(can.vision) }),
     toggle("semantic", "localAi", copy.SWITCHES.semantic, unavailable(can.semantic)),
-    toggle("motion", "localAi", copy.SWITCHES.motion),
+    toggle("motion", "localAi", {
+      label: copy.SWITCHES.motion.label,
+      hint: motionHint(copy, capabilities?.local ?? null),
+    }),
     toggle("static_only", "speed", copy.SWITCHES.static_only, login ? { sign_in_note: copy.SIGN_IN_NOTES.staticOnly } : {}),
     toggle("show_browser", "speed", copy.SWITCHES.show_browser),
     {
