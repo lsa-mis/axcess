@@ -1705,6 +1705,17 @@ type StatusMessageProps = ComponentPropsWithoutRef<"p"> & {
  * div, which holds blocks. Other screen readers read it the same either
  * way.
  *
+ * The inner element also carries role="paragraph". Chromium gives a plain
+ * span or div no accessible object even as a block, so its text still
+ * reached Orca as text in the status bar, and every status message was
+ * silent in Orca with Chromium (Orca 50 log of a developer's session,
+ * 2026-12-02: "Sorted by…", "Flagged element 1 of 2" and others went to
+ * the status bar; text in a <p> inside a status was spoken). With the
+ * role, Chromium reports the text on a paragraph inside the live region
+ * (checked with AT-SPI events, also when the status is visually hidden).
+ * Not a native <p>: a status that is itself a <p> or <span> cannot hold
+ * one. Orca does not say "paragraph", so nothing extra is heard.
+ *
  * The inner element is always there, even with no message, so the first
  * message is a change to its text, which is what gets announced: adding
  * the inner element with the text would reach Orca as a new child of the
@@ -1724,6 +1735,10 @@ export const StatusMessage = forwardRef<HTMLElement, StatusMessageProps>(functio
   { as = "p", innerClassName, children, ...rest },
   ref,
 ) {
-  const inner = createElement(as === "div" ? "div" : "span", { className: innerClassName ?? (as === "div" ? "block" : "inline-block") }, children);
+  const inner = createElement(
+    as === "div" ? "div" : "span",
+    { role: "paragraph", className: innerClassName ?? (as === "div" ? "block" : "inline-block") },
+    children,
+  );
   return createElement(as, { ...rest, ref, role: "status" }, inner);
 });

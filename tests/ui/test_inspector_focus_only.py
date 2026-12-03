@@ -107,12 +107,13 @@ async def test_a_skip_link_is_shown_where_it_appears_with_focus(
         await playwright_async.expect(jump).to_be_focused()
         assert await page.evaluate("window.__focusMoves") == 0
         # A screen reader hears the press: the count says what Previous and
-        # Next would, in a block inside the status (Orca skips text added
-        # straight into a status), and says it again on the next press.
+        # Next would, in a paragraph inside the status (Orca skips text added
+        # straight into a status, and Chromium gives a plain span no object
+        # of its own), and says it again on the next press.
         group = page.get_by_role("group", name="Flagged elements", exact=True)
         status = group.get_by_role("status")
         await playwright_async.expect(status).to_contain_text("Flagged element 1 of 1")
-        await playwright_async.expect(status.locator(":scope > span")).to_have_count(1)
+        await playwright_async.expect(status.locator(":scope > [role=paragraph]")).to_have_count(1)
         await page.evaluate(
             """() => {
               const block = document.querySelector('[role=group] [role=status] > span');
