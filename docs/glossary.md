@@ -177,7 +177,7 @@ field.
 
 An [element](#element) a person cannot see on the page as it first loads,
 for example a link inside a closed menu. The page inspector says it under
-"Where the box is", and a document's page says it under "How it appears",
+"Where the highlight is", and a document's page says it under "How it appears",
 such as "All 6 links are hidden when the page loads". Both use one rule, so
 they agree. The technical cause follows in brackets for developers:
 

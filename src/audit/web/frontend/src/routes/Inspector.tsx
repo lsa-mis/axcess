@@ -665,9 +665,14 @@ export default function InspectorRoute() {
   // contentDocument: the sandbox can make that document opaque, which is exactly
   // why the outline never showed. The captured HTML can be several megabytes,
   // though, so parsing + locating + re-serializing it must not stall the page:
-  // the iframe paints the raw capture immediately, and the outlined version is
-  // computed when the browser is idle, then swapped in (the swap re-triggers
-  // onLoad, so the auto-scroll re-runs for the highlighted markup).
+  // the outlined version is computed when the browser is idle. The frame
+  // waits for it (``highlightPending``) and loads once, already outlined.
+  // Until 2026-12-03 the frame showed the raw capture first and then loaded
+  // the outlined one in its place, so the saved copy loaded twice, its
+  // images and fonts from the live site each time, and "Where the highlight
+  // is" waited for the second load (the developer's request to load it once).
+  // If outlining fails, ``buildHighlightedHtml`` returns the raw capture, so
+  // the frame never waits forever.
   const [highlight, setHighlight] = useState<HighlightResult | null>(null);
   const highlightRequest = useRef(0);
 
@@ -681,7 +686,7 @@ export default function InspectorRoute() {
       setHighlight(null);
       return;
     }
-    setHighlight(null); // the raw capture shows while the outline is baked
+    setHighlight(null); // the frame waits while the outline is baked
     scheduleIdle(() => {
       if (request !== highlightRequest.current) return; // superseded
       setHighlight(buildHighlightedHtml(html, scopedTargets));
@@ -889,17 +894,25 @@ export default function InspectorRoute() {
 
   // Which Analysis sections are open (see the Analysis bar's comment). Here,
   // not in each section, so a section that briefly has nothing to show while
-  // the reader steps comes back as they left it. All start closed, except
-  // Element information while the page hid the element the reader is on
-  // when it loaded (``hiddenOnPage``): it then opens by itself, so the
-  // reason is in view (the developer's call, 2026-12-01; see
-  // HIDDEN_NOTE_CLASS). Once the reader opens or closes it, their choice
-  // holds.
+  // the reader steps comes back as they left it. All start closed, and once
+  // the reader opens or closes one, their choice holds.
+  // From 2026-12-01 to 2026-12-03 Element information opened by itself when
+  // the page hid the element, because the reason sat only in that closed
+  // section and under the copy. Since the "Where the highlight is" note
+  // moved right under the copy line, the reason is in view without it, and
+  // opening the section showed the same words twice (the developer's call,
+  // 2026-12-03; W3C COGA, "Making Content Usable",
+  // https://www.w3.org/TR/coga-usable/, paraphrased: avoid repeating content
+  // the reader has to read again).
   const elementHidden = currentElement ? hiddenOnPage(currentElement) : false;
   const boxNote = currentElement ? boxNoteText(currentElement) : null;
+  // The note is orange when the element is not highlighted at all, as well
+  // as when the page hid it (the developer's request, 2026-12-03; see the
+  // note's comment under the copy line).
+  const noteStandsOut = elementHidden || drawsNoBox(currentElement?.where ?? null);
   const [openCarets, setOpenCarets] = useState<Record<string, boolean>>({});
   const caret = (key: string) => ({
-    open: openCarets[key] ?? (key === "element" && elementHidden),
+    open: openCarets[key] ?? false,
     onOpenChange: (open: boolean) => setOpenCarets((current) => ({ ...current, [key]: open })),
   });
 
@@ -1609,7 +1622,7 @@ export default function InspectorRoute() {
                         ? `Dashed red outlines mark the ${highlightedCount} ${fileId != null ? `links to ${documentQuote}` : "flagged elements"} on this page. The one you are on has a numbered blue box with a yellow ring, and the rest of the page is dimmed.`
                         : // Never describe a box that is not drawn (see ``drawsNoBox``).
                           drawsNoBox(currentElement?.where ?? null)
-                          ? `No box marks the ${fileId != null ? `link to ${documentQuote}` : "flagged element"}.`
+                          ? `The ${fileId != null ? `link to ${documentQuote}` : "flagged element"} is not highlighted.`
                           : `A blue box with a yellow ring marks the ${fileId != null ? `link to ${documentQuote}` : "flagged element"}.`}
                     </p>
                   </HelpTip>
@@ -1649,6 +1662,46 @@ export default function InspectorRoute() {
                 ? "A copy the scan saved. It can look different from the live page."
                 : "A copy Axcess loaded from the live site just now. It can look different from how it looked during the scan."}
             </p>
+            {/* Where the highlight is, in words, whenever it is not simply
+                around the element: one that is not drawn ("Not highlighted.
+                It is off the screen in this saved copy."), or one drawn on a
+                list box or around what an element holds. The highlight's
+                place alone cannot say why (SC 1.3.3 Sensory
+                Characteristics, Level A).
+                Right under the line on what the copy is, not under the
+                copy, at the developer's request (2026-12-03): under a frame
+                three quarters of the screen tall, a reader who saw no
+                highlight had to scroll past the whole page to learn why,
+                and a screen reader reached it only after the page. The same
+                reason moved the band below up earlier (SC 1.3.2 Meaningful
+                Sequence, Level A; W3C COGA, "Making Content Usable",
+                https://www.w3.org/TR/coga-usable/, paraphrased: put what
+                people need where they look for it).
+                The label was "Where the box is" and a missing box "No box"
+                until 2026-12-03. The developer asked for "highlighted"
+                wording, which matches "Show highlights"; "Where the
+                highlight is" rather than "Where the highlighted element is",
+                since the notes say where the highlight sits ("On its list
+                box"), not the element.
+                The words are orange (HIDDEN_NOTE_CLASS) whenever nothing is
+                highlighted or the page hid the element, the developer's
+                request, so the reason stands out (see ``noteStandsOut``).
+                The words still carry the meaning, so colour is not the only
+                cue (SC 1.4.1 Use of Color, Level A).
+                The key to the marks is in the "?" beside Hide highlights
+                since 2026-11-27. Always in the page, empty (and taking no
+                room) when there is nothing to say, so tests and a reader
+                find it in one place. */}
+            <div id="inspect-box-note" className="empty:hidden">
+              {!highlightPending && showHighlights && highlightedCount > 0 && boxNote && (
+                <p className="border-b border-border px-3 py-2 text-xs text-fg-muted">
+                  <span className="block max-w-measure">
+                    Where the highlight is:{" "}
+                    <span className={cn(noteStandsOut && HIDDEN_NOTE_CLASS)}>{boxNote}</span>
+                  </span>
+                </p>
+              )}
+            </div>
             {/* Why a highlight is missing or partial ("Axcess could not find
                 the flagged element in this copy", "found 3 of 5"), and
                 other limits of what the copy shows, directly under the
@@ -1984,7 +2037,7 @@ export default function InspectorRoute() {
                       target={scopedTargets[highlight?.steps[pageMark]?.targets[0] ?? -1]}
                       sharedCount={highlight?.steps[pageMark]?.targets.length ?? 0}
                       boxNote={boxNote}
-                      boxNoteHidden={elementHidden}
+                      boxNoteHidden={noteStandsOut}
                     />
                   </Disclosure>
                 )}
@@ -2037,42 +2090,40 @@ export default function InspectorRoute() {
                   (the developer's decision, 2026-11-14). A sighted keyboard
                   user sees where focus landed: the focus ring is on the
                   element inside the numbered box. */}
-              {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
-              <iframe
-                ref={frameRef}
-                srcDoc={srcDoc}
-                onLoad={onFrameLoad}
-                title={`${copyName}: ${displayTitle}. ${
-                  landsOnElement ? "Tab into it goes to the flagged element. " : ""
-                }Press Escape to go back to where you were.`}
-                sandbox="allow-same-origin"
-                referrerPolicy="no-referrer"
-                className={cn(
-                  "border-0 bg-white",
-                  layout?.width ? "shrink-0 shadow-card ring-1 ring-border" : "h-[75vh] w-full",
-                )}
-                style={layout?.width ? { width: layout.width, height: layout.height ?? undefined } : undefined}
-              />
-            </div>
-            {/* Where the box is, in words, whenever it is not simply around
-                the element: a box that is not drawn, or one drawn on a list
-                box or around what an element holds. The box's place alone
-                cannot say why (SC 1.3.3 Sensory Characteristics, Level A),
-                so this stays in view under the copy. The key to the marks
-                that used to lead this line is in the "?" beside Hide
-                highlights since 2026-11-27, and the note on what the copy
-                is moved to the line over it and the "?" beside the views;
-                "Evidence from the scan" is the Scan evidence section above. */}
-            {/* Always in the page, empty (and taking no room) when there is
-                nothing to say, so tests and a reader find it in one place. */}
-            <div id="inspect-box-note" className="empty:hidden">
-              {!highlightPending && showHighlights && highlightedCount > 0 && boxNote && (
-                <p className="border-t border-border px-3 py-2 text-xs text-fg-muted">
-                  <span className="block max-w-measure">
-                    Where the box is:{" "}
-                    <span className={cn(elementHidden && HIDDEN_NOTE_CLASS)}>{boxNote}</span>
-                  </span>
-                </p>
+              {/* While the outline is being added (``highlightPending``), an
+                  empty area the frame's size stands in for it, so the copy
+                  loads once, already outlined, and nothing below moves when
+                  it arrives (see the comment on ``highlight``). The band
+                  above says "Highlighting the flagged element…" meanwhile,
+                  in a polite live region (SC 4.1.3 Status Messages, Level
+                  AA), so the empty area needs no words of its own.
+                  Rejected: the raw copy first, as before 2026-12-03, which
+                  loaded the page twice. */}
+              {highlightPending ? (
+                <div
+                  className={cn(
+                    "bg-white",
+                    layout?.width ? "shrink-0 shadow-card ring-1 ring-border" : "h-[75vh] w-full",
+                  )}
+                  style={layout?.width ? { width: layout.width, height: layout.height ?? undefined } : undefined}
+                />
+              ) : (
+                // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+                <iframe
+                  ref={frameRef}
+                  srcDoc={srcDoc}
+                  onLoad={onFrameLoad}
+                  title={`${copyName}: ${displayTitle}. ${
+                    landsOnElement ? "Tab into it goes to the flagged element. " : ""
+                  }Press Escape to go back to where you were.`}
+                  sandbox="allow-same-origin"
+                  referrerPolicy="no-referrer"
+                  className={cn(
+                    "border-0 bg-white",
+                    layout?.width ? "shrink-0 shadow-card ring-1 ring-border" : "h-[75vh] w-full",
+                  )}
+                  style={layout?.width ? { width: layout.width, height: layout.height ?? undefined } : undefined}
+                />
               )}
             </div>
           </div>
@@ -2595,15 +2646,15 @@ const BOX_NOTES: Record<BoxNote, string> = {
   contents: "Around what it holds. It has no box of its own (display: contents).",
   "list-box": "On its list box. An option has no box of its own.",
   "image-map": "On the part of its image it covers. An area of an image map (<area>) has no box of its own.",
-  "whole-page": "No box, because it is the whole page. Nothing is dimmed.",
+  "whole-page": "Not highlighted, because it is the whole page. Nothing is dimmed.",
   "focus-only": "It shows only when it has keyboard focus. The box is where it shows then.",
-  "off-screen": "No box. It is off the screen in this saved copy.",
+  "off-screen": "Not highlighted. It is off the screen in this saved copy.",
   "focus-unread":
-    "No box. It is off the screen in this saved copy. Pages often place a link there and show it only when it has keyboard focus.",
+    "Not highlighted. It is off the screen in this saved copy. Pages often place a link there and show it only when it has keyboard focus.",
   "part-clipped": "Around the part that shows. The part of the page around it hides the rest (overflow: hidden).",
-  clipped: "No box. The part of the page around it hides it (overflow: hidden).",
+  clipped: "Not highlighted. The part of the page around it hides it (overflow: hidden).",
   opened: "Around it. Axcess opened the closed section it is in (<details>) in this saved copy.",
-  hidden: "No box. It was hidden in this saved copy (display: none).",
+  hidden: "Not highlighted. It was hidden in this saved copy (display: none).",
   canvas:
     "Around a drawing area (canvas). The saved copy runs no scripts, so it shows the area's backup content, not the drawing.",
 };
@@ -2636,7 +2687,7 @@ function hiddenOnPage(element: ElementDescription): boolean {
 }
 
 /**
- * "Where the box is", in words: the rule's verdict when the page hid the
+ * "Where the highlight is", in words: the rule's verdict when the page hid the
  * element as it loaded, else the box note as before.
  *
  * Until 2026-12-01 the inspector judged "hidden" by its own narrower rule
@@ -2645,7 +2696,7 @@ function hiddenOnPage(element: ElementDescription): boolean {
  * inside a menu 1 pixel tall) was then described only as cut off by
  * ``overflow: hidden``, which did not say the page hid it, and the Documents
  * tab, judging by the same narrow rule, did not count it. Now:
- * - no box: "No box. The page hides it when it loads (visibility: hidden,
+ * - no box: "Not highlighted. The page hides it when it loads (visibility: hidden,
  *   overflow: hidden). Screen readers skip it too."
  * - a box, because Axcess shows it in the saved copy: "Around it. The page
  *   hides it when it loads (...), and Axcess shows it in this saved copy."
@@ -2664,7 +2715,7 @@ function boxNoteText(element: ElementDescription): string | null {
   if (where && KEEPS_ITS_NOTE.has(where)) return `${BOX_NOTES[where]} ${reader}`;
   const terms = atLoad.causes.map((cause) => HIDDEN_CAUSE_TERMS[cause]).join(", ");
   return drawsNoBox(where)
-    ? `No box. The page hides it when it loads (${terms}). ${reader}`
+    ? `Not highlighted. The page hides it when it loads (${terms}). ${reader}`
     : `Around it. The page hides it when it loads (${terms}), and Axcess shows it in this saved copy. ${reader}`;
 }
 

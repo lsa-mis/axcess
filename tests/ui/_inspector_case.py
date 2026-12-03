@@ -70,8 +70,10 @@ async def open_inspector(
 
 
 def box_note(page: Any) -> Any:
-    """The line under the saved copy that says where the box is when it is
-    not simply around the element ("Where the box is: ...").
+    """The line over the saved copy, right after the line on what the copy
+    is, that says where the highlight is when it is not simply around the
+    element ("Where the highlight is: ..."). It was under the copy until
+    2026-12-03.
 
     It followed the key to the marks until 2026-11-27, when the key moved
     into the "?" beside Hide highlights (see ``highlight_key``).
