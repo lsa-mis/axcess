@@ -244,7 +244,9 @@ async def test_hovering_keeps_the_hint_as_the_description(
         await button.hover()
         await playwright_async.expect(page.get_by_text(hint, exact=True)).to_be_visible()
         await playwright_async.expect(button).not_to_have_attribute("title", hint)
-        await playwright_async.expect(button).to_have_accessible_description(hint)
+        await playwright_async.expect(button).to_have_accessible_description(
+            f"Sorts the table by this column. {hint}"
+        )
         # Moving away puts the title back and removes the description it added.
         await page.mouse.move(5, 5)
         await playwright_async.expect(button).to_have_attribute("title", hint)
