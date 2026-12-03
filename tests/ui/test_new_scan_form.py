@@ -870,7 +870,7 @@ async def test_failed_scan_explains_both_retries(
     assert posted[-1]["skip_interaction"] is True
     assert posted[-1]["skip_forms"] is True
     assert posted[-1]["send_empty_forms"] is False
-    assert posted[-1]["max_pages"] == 10000
+    assert posted[-1]["max_pages"] == 2500
 
 
 async def test_the_form_error_check_is_on_for_public_websites_and_absent_when_signed_in(

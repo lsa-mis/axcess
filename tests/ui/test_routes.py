@@ -539,7 +539,7 @@ def test_a_sign_in_scan_keeps_its_defaults_when_nothing_new_is_sent(
     from audit.config import get_settings
 
     config, browser = _sign_in_config(seeded_db, monkeypatch, {})
-    assert config.max_pages == 10_000  # type: ignore[attr-defined]
+    assert config.max_pages == 2_500  # type: ignore[attr-defined]
     assert config.allow_subdomains is False  # type: ignore[attr-defined]
     assert config.ignore_robots is True  # type: ignore[attr-defined]
     assert config.browser_only is True and config.js_eager is True  # type: ignore[attr-defined]

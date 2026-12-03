@@ -259,7 +259,7 @@ class LocalLoginScanRequest(BaseModel):
     seed_url: str = Field(min_length=12, max_length=2048)
     approved_auth_origins: tuple[str, ...] = Field(default=(), max_length=32)
     authorization_acknowledged: bool
-    max_pages: int = Field(default=10_000, ge=1, le=10_000)
+    max_pages: int = Field(default=2_500, ge=1, le=10_000)
     # "Scan every page it finds": no page limit. ``max_pages`` then only
     # keeps the form's value. Offered in sign-in scans since 2026-11-16
     # (the developer's decision: the sign-in form offers every setting the
@@ -2828,7 +2828,7 @@ def create_app(
         form = {
             "url": url,
             "search": search,
-            "max_pages": None if all_pages else int(body.get("max_pages") or 10_000),
+            "max_pages": None if all_pages else int(body.get("max_pages") or 2_500),
             "max_depth": int(body.get("max_depth") or 10),
             "rps": float(body.get("rps") or 2.0),
             "workers": int(body.get("workers") or 8),
