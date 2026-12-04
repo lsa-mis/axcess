@@ -911,6 +911,14 @@ async def run_crawl(
                 log.warning("synthesize.failed", scan_id=scan_id, error=str(exc))
         _count_unvisited(ctx)
         _finalize_scan(conn, scan_id, summary)
+        _log_crawl_ended(
+            conn,
+            scan_id,
+            summary,
+            max_pages=config.max_pages,
+            cancelled=interrupted,
+            browser_closed=ctx.browser_closed,
+        )
         live_progress.forget(scan_id)
         if ocr_pool is not None:
             ocr_pool.shutdown()
@@ -3740,6 +3748,62 @@ def _previous_report_scan(
         if url_policy.compare_key(str(row["seed_url"])) == target:
             return int(row["id"])
     return None
+
+
+def _crawl_end_reason(
+    summary: CrawlSummary, *, max_pages: int | None, cancelled: bool, browser_closed: bool
+) -> str:
+    """Why the crawl stopped, in one word for the ``crawl.ended`` log line."""
+    if cancelled:
+        return "cancelled"
+    if browser_closed:
+        return "browser_closed"
+    if summary.status != "completed":
+        return summary.status
+    if max_pages is not None and summary.pages_fetched >= max_pages:
+        return "page_limit"
+    return "no_more_pages"
+
+
+def _log_crawl_ended(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    summary: CrawlSummary,
+    *,
+    max_pages: int | None,
+    cancelled: bool,
+    browser_closed: bool,
+) -> None:
+    """One log line saying how this scan ended. Never raises.
+
+    A scan that saved 6 of 18 pages could not be explained afterwards
+    (2026-12-03): a Stop, quitting the app and a closed browser all leave
+    the row "interrupted" with no reason, and the log ended on a
+    ``crawl.unvisited`` count. This line gives the reason with the numbers
+    that show coverage. "cancelled" covers both a Stop and quitting the app;
+    the line before it (``web.scan_stop_requested`` or
+    ``web.shutdown_stopping_crawl``) says which.
+    """
+    pages_visited: int | None = None
+    pages_found: int | None = None
+    with contextlib.suppress(sqlite3.Error):
+        row = conn.execute(
+            "SELECT page_count, pages_found FROM scans WHERE id = ?", (scan_id,)
+        ).fetchone()
+        if row is not None:
+            pages_visited, pages_found = row["page_count"], row["pages_found"]
+    log.info(
+        "crawl.ended",
+        scan_id=scan_id,
+        status=summary.status,
+        reason=_crawl_end_reason(
+            summary, max_pages=max_pages, cancelled=cancelled, browser_closed=browser_closed
+        ),
+        pages_visited=pages_visited,
+        pages_found=pages_found,
+        max_pages=max_pages,
+        errors=summary.errors,
+    )
 
 
 def _finalize_scan(conn: sqlite3.Connection, scan_id: int, summary: CrawlSummary) -> None:
