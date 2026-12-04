@@ -254,6 +254,31 @@ adding a second one:
    page address, so stripping only the stored start address would break
    those crawls and still leave the password in the database.
 
+### Step 3a in detail: start-address passwords in memory only (review M5)
+
+Decided by the developer, 2026-12-04.
+
+- **New scans.** The server takes `user:password@` out of the start
+  address when a scan starts (`scan_settings.build_crawl_config`) and
+  hands it to the crawler in memory only (`CrawlConfig`, never in
+  `config_json`). Stored and logged addresses carry none. The report's
+  config records only that the start address had a sign-in, so Continue
+  scan knows to ask.
+- **Where the password is sent.** Only to the start address's own origin
+  (scheme, host, port): the crawl's HTTP client (an `httpx.Auth` that
+  checks the origin) and its browser contexts (Playwright's
+  `http_credentials` with `origin`). Today the address carries it, so a
+  page's links keep it; `url_policy.normalize` stops keeping userinfo.
+- **Continue scan** asks for the sign-in again for such a report; without
+  it the request is refused with a message saying what to add.
+- **Old reports.** A migration strips `user:password@` from every stored
+  address and marks those reports as having had a sign-in. Where two page
+  addresses in one report become the same, the first is kept. One-way: the
+  rollback cannot restore the passwords.
+- **Inspector.** It does not re-load a password-protected page live. Where
+  it would, it says the page needs the site's password, which Axcess does
+  not keep after a scan.
+
 ### Who can drive the server, and how
 
 What the access gate (`src/audit/web/access.py`) allows, now (step 3) and
