@@ -880,8 +880,11 @@ def upsert_keyboard_finding(
             criterion_sc = excluded.criterion_sc,
             screenshot_hash = excluded.screenshot_hash,
             before_screenshot_hash = excluded.before_screenshot_hash,
-            -- First write wins, as for the rule check's revealed rows.
-            revealed_by = COALESCE(page_a11y_findings.revealed_by, excluded.revealed_by),
+            -- revealed_by is deliberately NOT updated, as in
+            -- upsert_axe_violation: the first write wins. An occurrence first
+            -- seen as the page loads keeps its NULL and is never relabelled as
+            -- click-only by a later state that merely still shows it. (Until
+            -- 2026-12-04 this was COALESCE, which filled the NULL.)
             updated_at = CURRENT_TIMESTAMP
         """,
         (
