@@ -1565,6 +1565,58 @@ def test_blob_returns_404_for_unknown_hash(client: TestClient) -> None:
     assert resp.status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("mime", "body", "served_as"),
+    [
+        # An SVG keeps its type, so <img> still draws it, but opened directly
+        # it is downloaded, never run on this origin (review H2).
+        (
+            "image/svg+xml",
+            b"<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>",
+            "image/svg+xml",
+        ),
+        # HTML a site sent as an "image" (stored by an older public scan).
+        ("text/html", b"<script>fetch('/api/scans')</script>", "application/octet-stream"),
+    ],
+)
+def test_a_blob_that_is_not_a_raster_image_is_a_sandboxed_download(
+    client: TestClient, seeded_db: tuple[Path, Path, int], mime: str, body: bytes, served_as: str
+) -> None:
+    db_path, blob_dir, _ = seeded_db
+    content_hash = hashlib.sha256(body).hexdigest()
+    rel = f"{content_hash[:2]}/{content_hash}.bin"
+    (blob_dir / content_hash[:2]).mkdir(parents=True, exist_ok=True)
+    (blob_dir / rel).write_bytes(body)
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO images (content_hash, src_url_canonical, mime, blob_path) "
+            "VALUES (?, 'https://example.com/x', ?, ?)",
+            (content_hash, mime, rel),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    resp = client.get(f"/blobs/{content_hash}")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith(served_as)
+    assert resp.headers["content-disposition"].startswith("attachment")
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert resp.headers["content-security-policy"] == "sandbox"
+
+
+def test_a_raster_blob_is_shown_inline_with_nosniff(
+    client: TestClient, seeded_db: tuple[object, object, int]
+) -> None:
+    _, _, scan_id = seeded_db
+    findings = client.get(f"/api/scans/{scan_id}/findings?page_size=10").json()["findings"]
+    content_hash = next(f["content_hash"] for f in findings if f["content_hash"])
+    resp = client.get(f"/blobs/{content_hash}")
+    assert "content-disposition" not in resp.headers
+    assert resp.headers["x-content-type-options"] == "nosniff"
+
+
 # ------------------------------------------------------------------- exports
 # Exports are served only under /api/* now (the React SPA downloads via a
 # plain <a download> to that URL). The legacy /scans/{id}/export alias is

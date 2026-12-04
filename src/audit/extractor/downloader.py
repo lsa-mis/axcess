@@ -4,6 +4,11 @@ Caps at :data:`MAX_IMAGE_BYTES` so a misbehaving origin can't exhaust disk.
 The declared MIME is taken from the response's Content-Type; we don't try to
 sniff from magic numbers here because later stages (OCR, VLM) need to decode
 the bytes anyway and will raise loudly on unexpected formats.
+
+A response not declared as an image is refused by both downloaders, with one
+check (:func:`image_type`). Until 2026-12-04 only the signed-in one refused
+it, so a public scan stored a site's HTML as an "image" blob, which
+``/blobs`` then served inline on Axcess's own origin (review H2).
 """
 
 from __future__ import annotations
@@ -45,6 +50,20 @@ class DownloadedImage:
     height: int | None
 
 
+def image_type(content_type: str | None, *, url: str | None = None) -> str:
+    """The declared image type of a response, or :class:`ImageDownloadError`
+    when it is not declared as an image.
+
+    ``url`` names the address in the error for a public scan; a signed-in
+    scan's error names none (its addresses stay out of messages and logs).
+    """
+    mime = (content_type or "application/octet-stream").split(";", 1)[0].strip().lower()
+    if not mime.startswith("image/"):
+        where = f"{url}: " if url else "Protected image response "
+        raise ImageDownloadError(f"{where}was not an image ({mime}).")
+    return mime
+
+
 class ImageDownloaderProtocol(Protocol):
     """Minimal downloader seam used by the extraction pipeline."""
 
@@ -78,12 +97,7 @@ class ImageDownloader:
         if len(data) > self._max_bytes:
             raise ImageDownloadError(f"{url}: {len(data)} bytes exceeds max {self._max_bytes}")
 
-        mime = (
-            (resp.headers.get("content-type") or "application/octet-stream")
-            .split(";", 1)[0]
-            .strip()
-            .lower()
-        )
+        mime = image_type(resp.headers.get("content-type"), url=url)
         content_hash, blob_path = self._blobs.store(data, mime)
         width, height = _dimensions(data, mime)
         return DownloadedImage(
@@ -165,14 +179,7 @@ class AuthenticatedImageDownloader:
                         raise ImageDownloadError(
                             "Protected image has an invalid size header."
                         ) from exc
-                mime = (
-                    (headers.get("content-type") or "application/octet-stream")
-                    .split(";", 1)[0]
-                    .strip()
-                    .lower()
-                )
-                if not mime.startswith("image/"):
-                    raise ImageDownloadError("Protected image response was not an image.")
+                mime = image_type(headers.get("content-type"))
                 data = await response.body()
                 if len(data) > self._max_bytes:
                     raise ImageDownloadError("Protected image exceeds the size limit.")

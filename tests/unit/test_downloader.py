@@ -206,3 +206,21 @@ async def test_authenticated_download_rejects_redirect_scope_escape(tmp_path: Pa
     with pytest.raises(ImageDownloadError, match="left the approved scope"):
         await downloader.download("https://app.example.test/media/start.png")
     assert redirect.disposed is True
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_response_not_declared_as_an_image_is_not_stored(tmp_path: Path) -> None:
+    """A public scan refuses it as a signed-in scan does (one check, review
+    H2): it used to be stored and served inline by ``/blobs``."""
+    respx.get("https://example.com/logo.png").mock(
+        return_value=httpx.Response(
+            200, content=b"<script>alert(1)</script>", headers={"content-type": "text/html"}
+        )
+    )
+    store = BlobStore(tmp_path)
+    async with httpx.AsyncClient() as client:
+        dl = ImageDownloader(client, store)
+        with pytest.raises(ImageDownloadError, match="was not an image"):
+            await dl.download("https://example.com/logo.png")
+    assert not any(tmp_path.rglob("*.*"))

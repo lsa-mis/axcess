@@ -385,7 +385,7 @@ Still the developer's decision, not started:
 | 3a | Start-address `user:password@` kept in memory only, never stored or logged (review M5) | Built, tests not run |
 | 3b | Per-launch key and fail closed, `server.json`, one-time codes and `/open`, a page to paste the hosted token into, `?token=` removed (M1), `make run` through `audit serve`; the desktop shell uses them | Not started |
 | 3c | Security headers and CSP in the server (review M2) | Not started |
-| 3d | Safe `/blobs` (review H2) | Not started |
+| 3d | Safe `/blobs` (review H2): `web/blob_response.py`, raster inline, SVG and the rest as sandboxed downloads; both image downloaders share `image_type` | Built, tests not run |
 | 3e | Export text forcing (review M3): `exports/cell_text.py` for every CSV and Excel export; redaction no longer revives a text cell as a formula | Built, tests not run |
 | 3f | Package upgrades and image decoding limits (review H5) | Not started |
 | 3g | Egress policy for public scans (review H3) | Not started |

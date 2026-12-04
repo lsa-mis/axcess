@@ -142,6 +142,7 @@ from audit.web.access import (
     is_loopback_host,
 )
 from audit.web.ai_api import build_ai_router
+from audit.web.blob_response import blob_serving
 from audit.web.comparison import (
     MAX_PAGE_SIZE,
     Category,
@@ -4542,7 +4543,10 @@ def create_app(
             raise HTTPException(status_code=400, detail="Path outside blob root") from exc
         if not full.exists():
             raise HTTPException(status_code=404, detail="Blob file missing")
-        return FileResponse(full, media_type=mime)
+        # Only raster images inline; SVG and anything else as a download,
+        # never run on this origin (``blob_response``, review H2).
+        serving = blob_serving(mime, content_hash)
+        return FileResponse(full, media_type=serving.media_type, headers=serving.headers)
 
     # Outermost layer: Starlette runs the middleware added last first.
     app.add_middleware(
