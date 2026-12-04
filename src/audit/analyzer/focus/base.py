@@ -7,9 +7,10 @@ per-pipeline branching elsewhere.
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
-from typing import Any
+from typing import ClassVar
+
+from audit.analyzer.browser_check_finding import BrowserCheckFinding
 
 # Rule ids, grep-able + prefixed so issues.py routes the pipeline the same
 # way it does for keyboard-trap-* / responsive-*.
@@ -24,13 +25,14 @@ HELP_URLS = {
 
 
 @dataclass(frozen=True)
-class FocusFinding:
+class FocusFinding(BrowserCheckFinding):
     """One focus-pipeline failure (SC 2.4.11 or 2.4.3) on one element.
 
     ``criterion_sc`` / ``wcag_level`` are per-finding because this pipeline
     now spans two criteria (2.4.11 Level AA, 2.4.3 Level A).
     """
 
+    pipeline: ClassVar[str] = "focus"
     rule_id: str
     target_selector: str
     failure_summary: str
@@ -43,33 +45,3 @@ class FocusFinding:
     @property
     def help_url(self) -> str:
         return HELP_URLS.get(self.criterion_sc, HELP_URLS["2.4.11"])
-
-    @property
-    def target_hash(self) -> str:
-        """Dedupe key, stable across rescans of the same page+element."""
-        h = hashlib.sha256()
-        h.update(self.rule_id.encode("utf-8", errors="replace"))
-        h.update(b"\x00")
-        h.update(self.target_selector.encode("utf-8", errors="replace"))
-        h.update(b"\x00")
-        h.update(self.html_snippet[:200].encode("utf-8", errors="replace"))
-        return h.hexdigest()
-
-    def to_repo_kwargs(self) -> dict[str, Any]:
-        """Kwargs for ``repo.upsert_focus_finding``, same row format as the
-        axe / semantic / keyboard / responsive pipelines."""
-        return {
-            "rule_id": self.rule_id,
-            "wcag_sc": self.criterion_sc,
-            "wcag_scs": self.criterion_sc,
-            "wcag_level": self.wcag_level,
-            "impact": self.impact,
-            "help": self.help,
-            "help_url": self.help_url,
-            "target_selector": self.target_selector,
-            "failure_summary": self.failure_summary,
-            "html_snippet": self.html_snippet,
-            "target_hash": self.target_hash,
-            "pipeline": "focus",
-            "criterion_sc": self.criterion_sc,
-        }
