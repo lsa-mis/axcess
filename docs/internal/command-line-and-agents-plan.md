@@ -168,6 +168,96 @@ server should own the defaults and the form should read them from it. Remove eac
 command once the server can be started without a window, so a terminal user
 without the app loses nothing.
 
+## Decisions, second round (the developer, 2026-12-04)
+
+Asked before building, as the developer requires for anything unclear.
+
+1. **The server makes the key, not the desktop shell.** One launcher step,
+   shared by `audit serve` and `desktop_server.main`, makes the per-launch
+   key and writes `server.json`. The shell only reads it.
+2. **Windows get the key through a one-time link.** The command or the
+   desktop shell sends the key in a header to get a single-use code, then
+   opens `/open?code=…&next=/app/…`. The server swaps the code for an
+   HttpOnly cookie and redirects, so the address never holds the key. One
+   path for the desktop window, a browser during `make run` (the launcher
+   prints one such link) and `axcess open`.
+3. **Fail closed.** The server refuses any request without the key unless
+   it was started with an explicit test setting. The test suite opts out
+   once, in its shared fixtures.
+4. **Packages approved:** upgrade the review's H5 list (Pillow, Starlette
+   with FastAPI, soupsieve, urllib3, python-multipart, h2, hpack) and add
+   `mcp`. Show the `uv.lock` change in each commit.
+5. **Running a server on 127.0.0.1 to show a bug before and after its fix
+   is approved.**
+6. **Continue in a fresh session from this file** (AGENTS.md session
+   hygiene).
+
+## Next session: start here
+
+Read this file, AGENTS.md, and the review ("Axcess OWASP security review",
+Don DuChateau, 2026-12-03; the developer has the PDF). Then work through
+the table below in order, one commit per row or smaller. Ask the developer
+about anything unclear before building it.
+
+### Step 3 in detail: one access gate (review H1, M6, M1, M5)
+
+The cleanest shape found so far, reusing the hosted token gate rather than
+adding a second one:
+
+- Move the `AUDIT_ACCESS_TOKEN` gate out of `create_app` in
+  `src/audit/web/server.py` (around line 957) into its own module,
+  `src/audit/web/access.py`, unit-testable without FastAPI routes.
+- **The per-launch key is the access token when none is configured.** One
+  gate checks both. A configured token (hosting) is never written to disk;
+  a generated key is written to `server.json`.
+- Checks, in order: `/health` open. `/api/protected-scans` and
+  `/api/agents` keep their own signed-proxy and mTLS checks, as today.
+  Host must be a loopback name when the key was generated (local mode).
+  A changing request (not GET, HEAD, OPTIONS) whose Origin is present and
+  not the server's own is refused (M6, all modes). Then the key: an
+  `X-Access-Token` or `Bearer` header, or the cookie.
+- `?token=` is no longer accepted (M1). `/open?code=` is the only way in
+  from an address. Compare keys as bytes (the review's non-ASCII 500).
+  Cookie: HttpOnly, SameSite=Lax, Secure when served over HTTPS.
+- Fail closed: `create_app` with no key refuses requests unless a test
+  setting allows it. Test clients are created in about 40 places, many
+  as `TestClient(create_app(db_path=…, blob_dir=…))`; route them through
+  shared fixtures (`tests/ui/conftest.py` has `client` at line 185) rather
+  than editing each.
+- `make serve` on 0.0.0.0 then has a key too, so it no longer fails open
+  (M1). Hosting docs: a TLS reverse proxy as the baseline.
+- M5 in the same step: data folders created owner-only (0700), and the
+  seed's `user:password@` stripped before it is stored or logged
+  (`scan_settings.strip_userinfo` exists).
+- Desktop shell (`desktop/src/main.cjs`): after `/health` answers, read
+  `server.json` from the data folder it already gives the server
+  (`runtime.cjs`), get a code, load `/open?code=…`. Today it loads
+  `${backendOrigin}/app/` at line 583.
+- Show it: run the server on 127.0.0.1 and show a foreign Host answered
+  before the change and refused after; a request without the key refused.
+
+### The review's other fixes, folded into this plan
+
+| Review | What | Where it goes |
+| --- | --- | --- |
+| M2 | One security-header and CSP middleware in the server; the policy moves from `runtime.cjs`; `/docs` and `/openapi.json` off outside development | Step 3c |
+| H2 | `/blobs`: raster allowlist, everything else (SVG too) as an attachment, `nosniff`, `CSP: sandbox`; the public image downloader rejects non-images with the signed-in path's check (one check, not two) | Step 3d |
+| M3 | The two existing text-forcing helpers (`pages_csv.py`, `its_review.py`) shared by every CSV and Excel export | Step 3e |
+| H5 | Package upgrades (approved); `Image.open` limited to the formats Axcess reports on; catch `DecompressionBombError`; stream image bodies with a byte cap as `linked_files/fetch.py` does; Dependabot and an audit job in CI | Step 3f |
+| H3 | Public scans reuse `protected/egress.py`; private addresses only when the seed is on that host | Step 3g, before MCP |
+| A09 | Security event log for scan starts, deletions, exports, status changes and failed keys, with the client mark | Step 7b |
+
+Still the developer's decision, not started:
+
+- **H4, the scan browsers' sandbox.** It needs user namespaces, which
+  Ubuntu 23.10 and later block; the AppImage already runs its window
+  without the sandbox there (commit 41b1efcb). Choose between failing
+  there, as the review asks, and running without it with a visible note.
+- **M4, signed releases.** Needs signing certificates and Apple and
+  Microsoft accounts: the developer's action.
+- **New scan's defaults in one place** (see "Overlaps to remove"). Needed
+  before `axcess scan start`.
+
 ## Steps
 
 | # | Step | Status |
@@ -175,11 +265,16 @@ without the app loses nothing.
 | 1 | This plan, and AGENTS.md's MCP section rewritten to the decisions above | Done |
 | 2 | One scan-settings builder for the app and `audit crawl` (ends the drift) | Done |
 | 3 | Security first: loopback Host and Origin guard on every route, per-launch key, owner-only data folders (review H1, M6, M5) | Not started |
-| 3b | `server.json`, and the command's way to find the server with its key | Not started |
+| 3b | `server.json`, one-time codes and `/open`; the desktop shell uses them | Not started |
+| 3c | Security headers and CSP in the server (review M2) | Not started |
+| 3d | Safe `/blobs` (review H2) | Not started |
+| 3e | Export text forcing (review M3) | Not started |
+| 3f | Package upgrades and image decoding limits (review H5) | Not started |
+| 3g | Egress policy for public scans (review H3) | Not started |
 | 4 | Action catalogue and generated subcommands, first actions | Not started |
 | 5 | Catalogue coverage test | Not started |
-| 6 | `axcess open`, and `--open` in the desktop shell | Not started |
-| 7 | MCP server over the catalogue (needs the `mcp` package: ask first; after the egress policy, review H3) | Not started |
+| 6 | `axcess open`, and `--open` in the desktop shell (both through `/open?code=`) | Not started |
+| 7 | MCP server over the catalogue (`mcp` package approved; after the egress policy, review H3) | Not started |
 | 7b | Security event log of command and MCP actions | Not started |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server | Not started |
 | 9 | Every server route in the catalogue, with plain-language output | Not started |
