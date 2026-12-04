@@ -119,7 +119,6 @@ from urllib.parse import urlsplit
 
 import yaml
 from openpyxl import load_workbook
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -130,6 +129,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from audit import coverage_matrix, evaluation
 from audit.exports.audit_report import plain_text
+from audit.exports.cell_text import put_text
 from audit.exports.collector import ExportScan
 from audit.exports.dates import long_date
 from audit.labels import CHECK_LABEL
@@ -337,11 +337,6 @@ def _sc_of(text: Any) -> str | None:
     return match.group(1) if match else None
 
 
-def _clean(value: str) -> str:
-    """Drop the control characters a worksheet cell cannot hold."""
-    return str(ILLEGAL_CHARACTERS_RE.sub("", value))
-
-
 def _put_text(ws: Worksheet, coordinate: str, value: str | None) -> None:
     """Write ``value`` as plain text, never as a formula.
 
@@ -349,10 +344,7 @@ def _put_text(ws: Worksheet, coordinate: str, value: str | None) -> None:
     text (a page title, a URL, an element locator) comes from the crawled
     site, so it is forced back to text.
     """
-    cell = ws[coordinate]
-    cell.value = _clean(value) if value is not None else None
-    if cell.data_type == "f":
-        cell.data_type = "s"
+    put_text(ws[coordinate], value)
 
 
 def _put_link(ws: Worksheet, coordinate: str, text: str, url: str) -> None:

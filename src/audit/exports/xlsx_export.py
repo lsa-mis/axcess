@@ -73,6 +73,7 @@ from audit.exports.audit_report import (
     load_report_rules,
     plain_text,
 )
+from audit.exports.cell_text import text_only
 from audit.exports.collector import ExportScan
 from audit.exports.dates import long_date
 from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES_LABEL, REVIEW_LANE_LABELS
@@ -1519,6 +1520,9 @@ def render_xlsx(
     _build_tracking_sheet(wb.create_sheet("Test Tracking"), manual_outcomes=manual_outcomes)
     _build_manual_review_evidence_sheet(wb.create_sheet("Manual Review Evidence"), manual_checks)
 
+    # This report writes no formulas, so no cell may hold one: every value
+    # from the scanned site stays text (``cell_text``, review M3).
+    text_only(wb)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

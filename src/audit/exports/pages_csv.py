@@ -31,10 +31,10 @@ correctly instead of guessing an older encoding.
 
 from __future__ import annotations
 
-import csv
 import io
 from collections.abc import Iterable
 
+from audit.exports.cell_text import TextCsvWriter
 from audit.web.pages_queries import LoadResult, ScanPageRow
 
 COLUMNS = (
@@ -49,8 +49,6 @@ COLUMNS = (
 )
 
 NOT_CHECKED = "Not checked"
-
-_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 
 
 def pages_csv_filename(scan_id: int) -> str:
@@ -94,7 +92,9 @@ def render_pages_csv(rows: Iterable[ScanPageRow], *, scan_id: int, app_base_url:
     """
     buf = io.StringIO(newline="")
     buf.write("\ufeff")
-    writer = csv.writer(buf, lineterminator="\r\n")
+    # Every cell through the shared guard (``cell_text``), not only the
+    # crawled title and address: one rule for every export.
+    writer = TextCsvWriter(buf, lineterminator="\r\n")
     writer.writerow(COLUMNS)
     base = app_base_url.rstrip("/")
     for row in rows:
@@ -105,8 +105,8 @@ def render_pages_csv(rows: Iterable[ScanPageRow], *, scan_id: int, app_base_url:
 
         writer.writerow(
             [
-                _text(row.title or ""),
-                _text(row.url),
+                row.title or "",
+                row.url,
                 load_result_label(row.load_result, row.status_code),
                 "" if row.status_code is None else str(row.status_code),
                 count(row.occurrence_count),
@@ -116,8 +116,3 @@ def render_pages_csv(rows: Iterable[ScanPageRow], *, scan_id: int, app_base_url:
             ]
         )
     return buf.getvalue()
-
-
-def _text(value: str) -> str:
-    """Crawled text, kept from being read as a formula."""
-    return f"'{value}" if value.startswith(_FORMULA_STARTS) else value

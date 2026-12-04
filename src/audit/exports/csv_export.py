@@ -19,9 +19,9 @@ both pipelines emit values from a known enum.
 
 from __future__ import annotations
 
-import csv
 import io
 
+from audit.exports.cell_text import TextCsvWriter
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 
 CSV_COLUMNS = (
@@ -73,7 +73,7 @@ def render_csv(scan: ExportScan) -> str:
     findings the reviewer triages second).
     """
     buf = io.StringIO(newline="")
-    writer = csv.writer(buf, lineterminator="\n")
+    writer = TextCsvWriter(buf, lineterminator="\n")
     writer.writerow(CSV_COLUMNS)
 
     for finding in scan.findings:
