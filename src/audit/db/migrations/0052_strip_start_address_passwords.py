@@ -326,6 +326,14 @@ def apply_step(conn):  # type: ignore[no-untyped-def]
         if pages_found is not None:
             # Each deleted duplicate was counted as a page found.
             pages_found = max(page_count, int(pages_found) - deleted)
+        if deleted:
+            # The image occurrences of deleted pages went with them; count
+            # what is left, as synthesis does (``_refresh_scan_finding_count``).
+            cur.execute(
+                "UPDATE scans SET finding_count = "
+                "(SELECT COUNT(*) FROM findings WHERE scan_id = ?) WHERE id = ?",
+                (scan_id, scan_id),
+            )
         cur.execute(
             "UPDATE scans SET seed_url = ?, config_json = ?, page_count = ?, pages_found = ? "
             "WHERE id = ?",

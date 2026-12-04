@@ -78,6 +78,25 @@ def _seed(conn: sqlite3.Connection) -> int:
         "INSERT INTO page_images (page_id, image_id, position) VALUES (?, ?, 0)",
         (ids[0], image_id),
     )
+    # An image only the 401 twin showed: its occurrence goes with the twin.
+    prompt_image = int(
+        conn.execute(
+            "INSERT INTO images (content_hash, src_url_canonical) VALUES ('h2', ?)",
+            (f"{PLAIN}/lock.png",),
+        ).lastrowid
+        or 0
+    )
+    conn.execute(
+        "INSERT INTO page_images (page_id, image_id, position) VALUES (?, ?, 0)",
+        (twin, prompt_image),
+    )
+    for image in (image_id, prompt_image):
+        conn.execute(
+            "INSERT INTO findings (image_id, scan_id, severity, priority_score) "
+            "VALUES (?, ?, 'major', 1.0)",
+            (image, scan_id),
+        )
+    conn.execute("UPDATE scans SET finding_count = 2 WHERE id = ?", (scan_id,))
     for url, status in ((f"{CRED}/report.pdf", 200), (f"{PLAIN}/report.pdf", 401)):
         file_id = conn.execute(
             "INSERT INTO linked_files (scan_id, url, file_type, found_by, http_status) "
@@ -129,12 +148,19 @@ def test_passwords_are_stripped_and_duplicate_pages_merged(tmp_db: sqlite3.Conne
 
     assert "s3cret" not in _dump(tmp_db)
 
-    seed, page_count, pages_found, config_json = tmp_db.execute(
-        "SELECT seed_url, page_count, pages_found, config_json FROM scans WHERE id = ?",
+    seed, page_count, pages_found, finding_count, config_json = tmp_db.execute(
+        "SELECT seed_url, page_count, pages_found, finding_count, config_json "
+        "FROM scans WHERE id = ?",
         (scan_id,),
     ).fetchone()
     assert seed == f"{PLAIN}/"
     assert (page_count, pages_found) == (3, 3)
+    # The twin's image occurrence is gone, and the report's count says so.
+    assert finding_count == 1
+    kept = tmp_db.execute(
+        "SELECT i.src_url_canonical FROM findings f JOIN images i ON i.id = f.image_id"
+    ).fetchall()
+    assert [row[0] for row in kept] == [f"{PLAIN}/logo.png"]
     config = json.loads(config_json)
     assert config["start_address_sign_in"] is True
     assert config["start_url"] == f"{PLAIN}/home"
