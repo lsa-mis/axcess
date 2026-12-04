@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from .test_accessibility_axe import _AXE_TAGS, _AXE_TEXT, _render_violations
+from .test_accessibility_axe import _AXE_TAGS, _render_violations, inject_axe
 
 pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 
@@ -76,7 +76,7 @@ async def test_panel_says_what_each_download_delivers(
     await expect(panel).to_contain_text("never prove")
 
     # Scoped to the panel: the rest of the page has its own axe coverage.
-    await page.add_script_tag(content=_AXE_TEXT)
+    await inject_axe(page)
     violations = await page.evaluate(
         """async (tags) => (await window.axe.run(
             document.querySelector('[role=group][aria-labelledby]'),
@@ -191,7 +191,7 @@ async def test_redacted_copy_by_keyboard_says_its_limits_and_names_the_file(
     await expect(workbook).to_be_focused()
 
     # Scoped to the panel, now showing the checked choice and its notice.
-    await page.add_script_tag(content=_AXE_TEXT)
+    await inject_axe(page)
     violations = await page.evaluate(
         """async (tags) => (await window.axe.run(
             document.querySelector('[role=group][aria-labelledby]'),

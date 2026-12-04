@@ -192,6 +192,7 @@ from audit.web.protected_auth import (
     require_same_origin,
 )
 from audit.web.scan_settings import ScanFormSettings, build_crawl_config, new_scan_form
+from audit.web.security_headers import API_DOCS_PATHS, SecurityHeaders
 
 log = get_logger(__name__)
 #: How long quitting waits for a running scan to stop and close its browser
@@ -933,7 +934,15 @@ def create_app(
     blob_store = BlobStore(resolved_blob)
     resolved_protected_vault = _resolve_protected_vault(settings, protected_vault)
 
-    app = FastAPI(title="Axcess", version=__version__)
+    # The API documentation pages and schema only in development (review
+    # M2): ``AUDIT_API_DOCS``, which ``make run`` sets.
+    app = FastAPI(
+        title="Axcess",
+        version=__version__,
+        docs_url="/docs" if settings.api_docs else None,
+        redoc_url="/redoc" if settings.api_docs else None,
+        openapi_url="/openapi.json" if settings.api_docs else None,
+    )
 
     @app.exception_handler(RequestValidationError)
     async def _protected_validation_error(
@@ -4548,6 +4557,12 @@ def create_app(
         serving = blob_serving(mime, content_hash)
         return FileResponse(full, media_type=serving.media_type, headers=serving.headers)
 
+    # Security headers and the Content-Security-Policy on every response
+    # (review M2), just inside the access gate.
+    app.add_middleware(
+        SecurityHeaders,
+        no_policy_paths=API_DOCS_PATHS if settings.api_docs else frozenset(),
+    )
     # Outermost layer: Starlette runs the middleware added last first.
     app.add_middleware(
         AccessGate,

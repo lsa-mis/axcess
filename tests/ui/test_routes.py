@@ -25,7 +25,8 @@ from openpyxl import load_workbook
 from audit import coverage_matrix, evaluation
 from audit.db import repo
 from audit.db.schema import connect
-from audit.web import issues
+from audit.web import issues, server
+from audit.web.security_headers import CONTENT_SECURITY_POLICY
 
 from ._fake_sign_in import (
     LOCAL_ORIGIN,
@@ -1615,6 +1616,42 @@ def test_a_raster_blob_is_shown_inline_with_nosniff(
     resp = client.get(f"/blobs/{content_hash}")
     assert "content-disposition" not in resp.headers
     assert resp.headers["x-content-type-options"] == "nosniff"
+
+
+# ------------------------------------------------------- security headers
+# Review M2 (step 3c): every response carries the app's policy and headers,
+# from the server, for the browser build as for the desktop window.
+
+
+@pytest.mark.parametrize("path", ["/api/scans", "/app/", "/health"])
+def test_every_response_carries_the_security_headers(client: TestClient, path: str) -> None:
+    resp = client.get(path)
+    assert resp.headers["content-security-policy"] == CONTENT_SECURITY_POLICY
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert resp.headers["referrer-policy"] == "same-origin"
+    assert resp.headers["x-frame-options"] == "SAMEORIGIN"
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_the_api_docs_are_off_by_default(client: TestClient, path: str) -> None:
+    assert client.get(path).status_code == 404
+
+
+def test_api_docs_setting_serves_the_docs(
+    seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AUDIT_API_DOCS", "1")
+    db_path, blob_dir, _ = seeded_db
+    docs_client = TestClient(server.create_app(db_path=db_path, blob_dir=blob_dir))
+    schema = docs_client.get("/openapi.json")
+    assert schema.status_code == 200
+    assert schema.headers["content-security-policy"] == CONTENT_SECURITY_POLICY
+    # Swagger UI loads from a CDN with inline scripts, which the policy
+    # refuses; its page gets the other headers only.
+    page = docs_client.get("/docs")
+    assert page.status_code == 200
+    assert "content-security-policy" not in page.headers
+    assert page.headers["x-content-type-options"] == "nosniff"
 
 
 # ------------------------------------------------------------------- exports

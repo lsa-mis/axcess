@@ -12,9 +12,9 @@ from typing import Any
 
 import pytest
 
-from .test_accessibility_axe import _AXE_TEXT, _render_violations
 from .test_accessibility_axe import _SCAN_GROUPS as _GROUPS
 from .test_accessibility_axe import _open_scan_groups as _open_groups
+from .test_accessibility_axe import _render_violations, inject_axe
 
 # One browser per module (tests/ui/conftest.py), so the tests run on the
 # module's event loop. Each ``new_page`` call still opens its own context.
@@ -87,7 +87,7 @@ _SMALL_TARGETS = """() => {
 
 async def _run_axe_aaa(page) -> list[dict]:  # type: ignore[no-untyped-def]
     """axe with the AAA rules it ships disabled switched on."""
-    await page.add_script_tag(content=_AXE_TEXT)
+    await inject_axe(page)
     return list(
         await page.evaluate(
             """async () => {

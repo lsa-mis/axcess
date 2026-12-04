@@ -151,7 +151,9 @@ inside the app; see [Desktop app](./desktop-app.md).
 
 **Compare reports** shows two reports side by side. Each side is one of
 Axcess's own pages in a frame (an `<iframe>`) from the same address. The
-server sends no header that limits framing. If you put Axcess behind a
+server sends `X-Frame-Options: SAMEORIGIN` and a Content-Security-Policy
+with `frame-ancestors 'self'` on every response, with its other security
+headers (`src/audit/web/security_headers.py`). If you put Axcess behind a
 reverse proxy, the proxy must let Axcess frame its own pages:
 
 * do not send `X-Frame-Options: DENY`; send `SAMEORIGIN`, or nothing;
@@ -160,8 +162,14 @@ reverse proxy, the proxy must let Axcess frame its own pages:
 
 With `DENY` or `'none'`, both sides of Compare reports stay blank. The
 rest of the app still works. `SAMEORIGIN` and `'self'` still stop other
-websites from framing Axcess. The desktop app sets its own policy, with
-`frame-ancestors 'self'`.
+websites from framing Axcess. The desktop app gets the same headers from
+the same server.
+
+A proxy that adds its own Content-Security-Policy adds a second policy, and
+the browser enforces both. Do not add one stricter than the server's, or
+the Page inspector and Compare reports stop working. The server does not
+serve its API documentation (`/docs`, `/redoc`, `/openapi.json`) unless
+`AUDIT_API_DOCS` is set, which only `make run` does, for development.
 
 ## Protected authenticated scans are a separate deployment
 

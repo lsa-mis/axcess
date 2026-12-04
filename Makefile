@@ -64,8 +64,8 @@ list-analyzer-models: ## Print the model recommendation matrix (per criterion)
 fixture-site: ## Serve tests/fixtures/site on :8000 for crawler tests
 	$(PY) python scripts/run_fixture_site.py
 
-run: ## Start the review UI on http://$(HOST):$(PORT) (local dev, auto-reload)
-	$(PY) uvicorn audit.web.server:app --host $(HOST) --port $(PORT) --reload
+run: ## Start the review UI on http://$(HOST):$(PORT) (local dev, auto-reload, API docs at /docs)
+	AUDIT_API_DOCS=1 $(PY) uvicorn audit.web.server:app --host $(HOST) --port $(PORT) --reload
 
 run-stable: ## Start the local review UI without reloads (safe for long login scans)
 	$(PY) uvicorn audit.web.server:app --host $(HOST) --port $(PORT)

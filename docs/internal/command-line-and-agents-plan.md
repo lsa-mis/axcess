@@ -384,7 +384,7 @@ Still the developer's decision, not started:
 | 3 | Security first: one access gate (`web/access.py`) with the loopback Host and Origin checks on every route, keys compared as bytes, owner-only data folders, `audit serve` refuses a LAN address without a token (review H1, M6, M5) | Built, tests not run |
 | 3a | Start-address `user:password@` kept in memory only, never stored or logged (review M5) | Built, tests not run |
 | 3b | Per-launch key and fail closed, `server.json`, one-time codes and `/open`, a page to paste the hosted token into, `?token=` removed (M1), `make run` through `audit serve`; the desktop shell uses them | Not started |
-| 3c | Security headers and CSP in the server (review M2) | Not started |
+| 3c | Security headers and CSP in the server (review M2): `web/security_headers.py` on every response, the policy moved out of the desktop shell, `/docs` and `/openapi.json` only with `AUDIT_API_DOCS` (`make run`) | Built, tests not run |
 | 3d | Safe `/blobs` (review H2): `web/blob_response.py`, raster inline, SVG and the rest as sandboxed downloads; both image downloaders share `image_type` | Built, tests not run |
 | 3e | Export text forcing (review M3): `exports/cell_text.py` for every CSV and Excel export; redaction no longer revives a text cell as a formula | Built, tests not run |
 | 3f | Package upgrades and image decoding limits (review H5) | Not started |

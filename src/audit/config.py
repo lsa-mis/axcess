@@ -114,6 +114,11 @@ class Settings(BaseSettings):
     # only: ``tests/conftest.py`` sets it once for every test, and the
     # gate's own tests turn it back on. Never set it for a real server.
     test_skip_access_checks: bool = False
+    # Serves the API's documentation pages (``/docs``, ``/redoc``) and
+    # ``/openapi.json``. For development only (``make run`` sets it): a
+    # desktop or hosted server does not publish its whole API surface
+    # (review M2, ``audit.web.security_headers``).
+    api_docs: bool = False
 
     # Protected (manually authenticated) scans deliberately sit behind a
     # stronger boundary than the optional shared LAN token above.  They are

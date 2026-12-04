@@ -7,7 +7,6 @@ const net = require("node:net");
 const path = require("node:path");
 const {
   OutputTail,
-  contentSecurityPolicy,
   desktopEnvironment,
   historyStepFor,
   isAxcessUrl,
@@ -251,18 +250,9 @@ function configureWindowSecurity(window) {
     callback(false);
   });
   session.defaultSession.setPermissionCheckHandler(() => false);
-  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    if (!backendOrigin || !isAxcessUrl(details.url, backendOrigin)) {
-      callback({ responseHeaders: details.responseHeaders });
-      return;
-    }
-    callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        "Content-Security-Policy": [contentSecurityPolicy()],
-      },
-    });
-  });
+  // The Content-Security-Policy and the other security headers come from
+  // the server itself (src/audit/web/security_headers.py, review M2), as
+  // they do for the browser build, so the window adds none of its own.
 
   window.webContents.on("will-navigate", (event, target) => {
     if (backendOrigin && isAxcessUrl(target, backendOrigin)) return;
