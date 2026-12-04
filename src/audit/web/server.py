@@ -3,7 +3,8 @@
 All UI is served by the React bundle under ``/app/``; every data route
 lives under ``/api/*``. The legacy Jinja/HTMX server-rendered pages have
 been removed, this module is now the JSON surface, the SPA shell, blob
-serving, exports, and the optional shared-token gate.
+serving, and exports. Every request first passes the access gate in
+``audit.web.access``.
 """
 
 from __future__ import annotations
@@ -11,11 +12,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import gzip
-import ipaddress
 import json
 import math
 import re
-import secrets
 import shutil
 import sqlite3
 import threading
@@ -34,7 +33,6 @@ from fastapi.responses import (
     FileResponse,
     HTMLResponse,
     JSONResponse,
-    PlainTextResponse,
     RedirectResponse,
     Response,
 )
@@ -69,7 +67,7 @@ from audit.analyzer.alfa import availability as alfa_availability
 from audit.analyzer.model_registry import get_pick
 from audit.analyzer.semantic.registry import supported_criteria
 from audit.blob_store import BlobStore
-from audit.config import Settings, get_settings
+from audit.config import Settings, get_settings, make_private_dir
 from audit.crawler import live_progress, url_policy
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.orchestrator import (
@@ -137,6 +135,12 @@ from audit.wcag_version import (
     stored_wcag_version,
 )
 from audit.web import image_inventory, linked_files_queries, local_sign_in, pages_queries
+from audit.web.access import (
+    AccessGate,
+    AccessPolicy,
+    authority_hostname,
+    is_loopback_host,
+)
 from audit.web.ai_api import build_ai_router
 from audit.web.comparison import (
     MAX_PAGE_SIZE,
@@ -954,50 +958,14 @@ def create_app(
             )
         return JSONResponse(_validation_error_body(exc), status_code=422)
 
-    # Optional shared-token gate. No-op when ``AUDIT_ACCESS_TOKEN`` is
-    # unset (the default) so local dev + the test suite are untouched.
-    # When set, every request must carry the token, as ``?token=…``,
-    # an ``X-Access-Token`` header, or a ``Bearer`` Authorization header.
-    # On success we drop a cookie so the browser doesn't need the query
-    # string on every navigation. This is intentionally simple: it's a
-    # "not wide open the moment it's on the LAN" guard, not a real
-    # multi-user auth system (that's Path B). ``/health`` stays open so
-    # uptime checks work without the token.
-    _access_token = settings.access_token.strip()
-    if _access_token:
-        _cookie_name = "aa_access"
+    # Owner-only data folders (review M5) for every way the server starts,
+    # including ``uvicorn audit.web.server:app``, which skips ensure_dirs.
+    make_private_dir(resolved_db.parent)
+    make_private_dir(resolved_blob)
 
-        @app.middleware("http")
-        async def _require_token(request: Request, call_next):  # type: ignore[no-untyped-def]
-            if request.url.path == "/health":
-                return await call_next(request)
-            # A shared ingress token is intentionally not an identity or
-            # companion credential.  Protected browser/agent APIs use their
-            # own signed-proxy and mTLS gates below; requiring the public
-            # token here would both blur that boundary and leak a second
-            # secret into the companion deployment.
-            if request.url.path.startswith(("/api/protected-scans", "/api/agents")):
-                return await call_next(request)
-            supplied = (
-                request.query_params.get("token")
-                or request.headers.get("x-access-token")
-                or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-                or request.cookies.get(_cookie_name)
-                or ""
-            )
-            if not secrets.compare_digest(supplied, _access_token):
-                return PlainTextResponse(
-                    "Access token required. Append ?token=… to the URL or set "
-                    "the X-Access-Token header.",
-                    status_code=401,
-                )
-            response = await call_next(request)
-            # Persist a correct token as a cookie so the operator only
-            # pastes ?token=… once. Session cookie (no Max-Age), clears
-            # on browser close; HttpOnly so page JS can't read it.
-            if request.query_params.get("token") == _access_token:
-                response.set_cookie(_cookie_name, _access_token, httponly=True, samesite="lax")
-            return response
+    # The access gate (``audit.web.access``: loopback Host, Origin, token)
+    # is added last, just before ``return app``, so it is the outermost
+    # layer and nothing else runs for a refused request.
 
     # React bundle lives under /app/. The asset paths (/app/assets/…) are
     # served by Vite's hashed output directly from dist/; the SPA shell
@@ -4564,6 +4532,14 @@ def create_app(
             raise HTTPException(status_code=404, detail="Blob file missing")
         return FileResponse(full, media_type=mime)
 
+    # Outermost layer: Starlette runs the middleware added last first.
+    app.add_middleware(
+        AccessGate,
+        policy=AccessPolicy(
+            token=settings.access_token.strip(),
+            checks_off=settings.test_skip_access_checks,
+        ),
+    )
     return app
 
 
@@ -5504,8 +5480,8 @@ def _require_local_login_request(request: Request, *, mutation: bool) -> None:
 
     client_host = request.client.host if request.client is not None else ""
     host_header = request.headers.get("host", "")
-    host_name = _authority_hostname(host_header)
-    if not (_is_loopback_host(client_host) and _is_loopback_host(host_name)):
+    host_name = authority_hostname(host_header)
+    if not (is_loopback_host(client_host) and is_loopback_host(host_name)):
         raise HTTPException(
             status_code=403,
             detail="Direct login scanning is restricted to this Axcess computer.",
@@ -5521,30 +5497,13 @@ def _require_local_login_request(request: Request, *, mutation: bool) -> None:
         raise HTTPException(status_code=403, detail="Local request origin is invalid.") from exc
     if (
         parsed_origin.scheme not in {"http", "https"}
-        or not _is_loopback_host(origin_host)
+        or not is_loopback_host(origin_host)
         or origin_authority != host_header.lower()
     ):
         raise HTTPException(
             status_code=403,
             detail="Direct login scanning requires the same local Axcess origin.",
         )
-
-
-def _authority_hostname(authority: str) -> str:
-    try:
-        return urlsplit(f"//{authority}").hostname or ""
-    except ValueError:
-        return ""
-
-
-def _is_loopback_host(host: str) -> bool:
-    candidate = host.strip().strip("[]").lower()
-    if candidate == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(candidate).is_loopback
-    except ValueError:
-        return False
 
 
 def _scan_progress(

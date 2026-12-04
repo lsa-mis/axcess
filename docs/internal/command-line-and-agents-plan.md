@@ -236,6 +236,24 @@ adding a second one:
 - Show it: run the server on 127.0.0.1 and show a foreign Host answered
   before the change and refused after; a request without the key refused.
 
+### Decisions, third round (the developer, 2026-12-04)
+
+1. **The per-launch key moves to 3b.** Step 3 adds no key, so the window
+   and `make run` keep working; the key, failing closed, `server.json`
+   and `/open` ship together in 3b.
+2. **Hosted browsers get in through a page to paste the token into**
+   (sent in the form body, never the address), with `/open` in 3b.
+   `?token=` keeps working until then.
+3. **`audit serve` refuses an address other than loopback without
+   `AUDIT_ACCESS_TOKEN`** (done in step 3; `make serve` now runs it).
+4. **Start-address credentials stay supported, in memory only** (step 3a,
+   the commit after step 3): the server takes `user:password@` out of the
+   address when a scan starts and hands it to the crawler in memory;
+   nothing stored or logged contains it; Continue scan asks again. Today
+   `url_policy.normalize` keeps the credentials in every queued and saved
+   page address, so stripping only the stored start address would break
+   those crawls and still leave the password in the database.
+
 ### The review's other fixes, folded into this plan
 
 | Review | What | Where it goes |
@@ -264,8 +282,9 @@ Still the developer's decision, not started:
 | --- | --- | --- |
 | 1 | This plan, and AGENTS.md's MCP section rewritten to the decisions above | Done |
 | 2 | One scan-settings builder for the app and `audit crawl` (ends the drift) | Done |
-| 3 | Security first: loopback Host and Origin guard on every route, per-launch key, owner-only data folders (review H1, M6, M5) | Not started |
-| 3b | `server.json`, one-time codes and `/open`; the desktop shell uses them | Not started |
+| 3 | Security first: one access gate (`web/access.py`) with the loopback Host and Origin checks on every route, keys compared as bytes, owner-only data folders, `audit serve` refuses a LAN address without a token (review H1, M6, M5) | Built, tests not run |
+| 3a | Start-address `user:password@` kept in memory only, never stored or logged (review M5) | Not started |
+| 3b | Per-launch key and fail closed, `server.json`, one-time codes and `/open`, a page to paste the hosted token into, `?token=` removed (M1), `make run` through `audit serve`; the desktop shell uses them | Not started |
 | 3c | Security headers and CSP in the server (review M2) | Not started |
 | 3d | Safe `/blobs` (review H2) | Not started |
 | 3e | Export text forcing (review M3) | Not started |

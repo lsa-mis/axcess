@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -103,13 +104,16 @@ class Settings(BaseSettings):
     # over the AI settings above by ``audit.ai.state.effective_settings``.
     desktop: bool = False
 
-    # Hosting / access control. Empty by default → the tool stays a
-    # zero-auth local app (binds to 127.0.0.1, no token needed). Set
-    # ``AUDIT_ACCESS_TOKEN`` before binding to a LAN/Tailscale address
-    # so the instance isn't wide open the moment it's reachable beyond
-    # localhost. The middleware that enforces this is a no-op when the
-    # token is empty, so local dev + the test suite are unaffected.
+    # Hosting / access control. Empty by default: the server answers only
+    # requests from this computer (loopback client and Host, see
+    # ``audit.web.access``). Set ``AUDIT_ACCESS_TOKEN`` to serve other
+    # devices (docs/hosting.md); every request must then carry it.
+    # ``audit serve`` refuses an address other than loopback without it.
     access_token: str = ""
+    # Turns the access gate off (``audit.web.access``). For the test suite
+    # only: ``tests/conftest.py`` sets it once for every test, and the
+    # gate's own tests turn it back on. Never set it for a real server.
+    test_skip_access_checks: bool = False
 
     # Protected (manually authenticated) scans deliberately sit behind a
     # stronger boundary than the optional shared LAN token above.  They are
@@ -167,9 +171,29 @@ class Settings(BaseSettings):
     protected_allow_local_kms: bool = False
 
     def ensure_dirs(self) -> None:
-        """Create runtime directories if missing."""
+        """Create runtime directories if missing, readable by their owner only."""
         for p in (self.data_dir, self.blob_dir, self.log_dir):
-            p.mkdir(parents=True, exist_ok=True)
+            make_private_dir(p)
+
+
+def make_private_dir(path: Path) -> None:
+    """Create ``path`` readable only by its owner (0700), or tighten it.
+
+    Security review 2026-12-03, M5: reports, screenshots and logs hold the
+    scanned sites' content, and step 3b writes the server's per-launch key
+    here, so other accounts on the computer must not read them. An existing
+    folder loses its group and other permissions too, so installs made
+    before this change are covered. Only ``path`` itself: parent folders
+    are the person's own choice. On Windows, permission bits do not apply;
+    the desktop app's data folder there is already in the person's profile.
+    """
+
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name == "nt":
+        return
+    mode = path.stat().st_mode & 0o777
+    if mode & 0o077:
+        path.chmod(mode & 0o700)
 
 
 def get_settings() -> Settings:

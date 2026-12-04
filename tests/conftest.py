@@ -50,6 +50,25 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         )
 
 
+@pytest.fixture(autouse=True)
+def _access_checks_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Build every test's app with the access gate off (``audit.web.access``).
+
+    The gate refuses a request whose Host is not this computer, and
+    ``TestClient`` sends Host "testserver" from client "testclient". Turning
+    the gate off here, once, keeps the suite's ``create_app`` calls as they
+    are (plan, step 3: "the test suite opts out once, in its shared
+    fixtures"). Tests of the gate itself ask for ``access_checks_on``.
+    """
+    monkeypatch.setenv("AUDIT_TEST_SKIP_ACCESS_CHECKS", "1")
+
+
+@pytest.fixture
+def access_checks_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Build apps made after this with the access gate on, as a real server has it."""
+    monkeypatch.setenv("AUDIT_TEST_SKIP_ACCESS_CHECKS", "0")
+
+
 # Both ``browser`` fixtures (the tests/integration and tests/ui conftests)
 # start Chromium on pytest-asyncio's module event loop, and Playwright objects
 # only answer on the loop that created them. A test that awaits one from

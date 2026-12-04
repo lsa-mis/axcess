@@ -52,6 +52,7 @@ echo "Your token: $AUDIT_ACCESS_TOKEN"   # share this with your team
 make frontend-build
 
 # 4. Host it. Binds 0.0.0.0 so other devices on the LAN can reach it.
+#    Without AUDIT_ACCESS_TOKEN it refuses to start.
 make serve
 ```
 
@@ -108,7 +109,9 @@ network is private, and even within it the token is required.
 
 | Layer | What it does | How |
 |---|---|---|
-| **Shared token** | Blocks every request without the token, except `/health` and the separate protected-scan APIs, which have their own checks. | `export AUDIT_ACCESS_TOKEN=...` before `make serve`. No-op when unset. |
+| **Shared token** | Blocks every request without the token, except `/health` and the separate protected-scan APIs, which have their own checks. | `export AUDIT_ACCESS_TOKEN=...` before `make serve`. Without it, `make serve` (`audit serve` on an address other than this computer's) refuses to start. |
+| **This computer only, without a token** | With no token set, the server answers only requests from this computer whose address names this computer (`localhost`, `127.0.0.1`, `::1`). Another device, or a web page using a look-alike name (DNS rebinding), is refused. | The default. |
+| **No changes from other websites** | A changing request (anything but GET, HEAD, OPTIONS) whose browser `Origin` is another site is refused, with or without the token. Programs that send no `Origin` (scripts, the command line) are not affected. | Always on. |
 | **Private network** | Keeps the port off the public internet. | LAN-only, or Tailscale. |
 
 The token can be supplied three ways (the middleware checks all):
@@ -117,9 +120,15 @@ The token can be supplied three ways (the middleware checks all):
 * an `X-Access-Token: ...` request header (for API/CLI clients),
 * an `Authorization: Bearer ...` header.
 
-The comparison is constant-time. The cookie is `HttpOnly` and
+The comparison is constant-time, and a token with non-ASCII characters is refused rather than causing an error. The cookie is `HttpOnly` and
 `SameSite=Lax`, and it is a session cookie (it clears when the browser
-closes).
+closes). Over HTTPS it is also `Secure`.
+
+Behind a reverse proxy, forward the browser's `Host` header unchanged
+(nginx: `proxy_set_header Host $host;`). The "no changes from other
+websites" check compares the browser's `Origin` with `Host`; a proxy that
+rewrites `Host` to `127.0.0.1:8765` makes every change look like it came
+from another site, and the server refuses it with a 403.
 
 **This is deliberately a simple gate, not a multi-user auth system.**
 It stops a network-reachable instance from being wide open. It does

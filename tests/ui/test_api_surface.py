@@ -7,8 +7,9 @@ handlers, startup/shutdown hooks, and the exact OpenAPI document. Splitting
 unchanged; a failure here is the refactor changing behavior, not noise.
 
 ``create_app()`` has two build-time branches, so the structure is recorded
-for each combination: the ``AUDIT_ACCESS_TOKEN`` gate adds a middleware, and
-a built frontend adds the ``/app/assets`` and ``/app/fonts`` static mounts.
+for each combination: the ``AUDIT_ACCESS_TOKEN`` setting (it changes the
+access gate's policy, not the middleware stack since step 3), and a built
+frontend adds the ``/app/assets`` and ``/app/fonts`` static mounts.
 Goldens live in ``golden/``; see ``_golden.py`` for how to regenerate them.
 """
 

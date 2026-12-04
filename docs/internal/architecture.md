@@ -398,9 +398,13 @@ TypeScript). Pages are in `src/routes/`, and the typed API client is in
 `src/api/client.ts` and `src/api/types.ts`. Keep those types in step with the
 API responses.
 
-When `AUDIT_ACCESS_TOKEN` is set, every request except `/health` and the
-protected APIs must carry the token. It is an ingress gate, not user identity;
-the [hosting guide](../hosting.md) covers shared use.
+Every request passes one access gate first (`src/audit/web/access.py`,
+outermost middleware). Without `AUDIT_ACCESS_TOKEN` it answers only this
+computer: a loopback client and a loopback `Host`. With the token set, every
+request must carry it. In both cases a changing request whose browser
+`Origin` is another site is refused. `/health` is always open, and the
+protected APIs keep their own checks. The token is an ingress gate, not user
+identity; the [hosting guide](../hosting.md) covers shared use.
 
 ## Exports
 

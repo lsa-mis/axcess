@@ -3,7 +3,7 @@
 Uses FastAPI's TestClient so no browser is needed. The legacy Jinja/HTMX
 server-rendered pages were removed — the UI is now the React SPA under
 ``/app/`` plus this ``/api/*`` surface, blob serving, exports, favicon,
-and the optional shared-token gate.
+and the access gate (its own tests: test_access_gate.py).
 """
 
 from __future__ import annotations
@@ -1951,69 +1951,6 @@ def test_legacy_jinja_export_alias_is_gone(client: TestClient) -> None:
     _ = client
     resp = client.get("/scans/1/export/csv")
     assert resp.status_code == 404
-
-
-# --------------------------------------------------------------------
-# Hosting: the optional shared-token gate (docs/hosting.md, Path A).
-# Routes are checked against /api/scans (a real gated route) now that the
-# Jinja /scans page is gone; /health stays open.
-# --------------------------------------------------------------------
-
-
-def test_access_token_unset_is_no_op(
-    seeded_db: tuple[object, object, int],
-    monkeypatch,  # type: ignore[no-untyped-def]
-) -> None:
-    """With no AUDIT_ACCESS_TOKEN, every route is open (the local default)."""
-    from pathlib import Path
-
-    from audit.web.server import create_app
-
-    monkeypatch.delenv("AUDIT_ACCESS_TOKEN", raising=False)
-    db_path, blob_dir, _ = seeded_db
-    app = create_app(db_path=Path(db_path), blob_dir=Path(blob_dir))
-    c = TestClient(app)
-    assert c.get("/api/scans").status_code == 200
-    assert c.get("/health").status_code == 200
-
-
-def test_access_token_gate_blocks_and_admits(
-    seeded_db: tuple[object, object, int],
-    monkeypatch,  # type: ignore[no-untyped-def]
-) -> None:
-    """When the token is set: 401 without it, 200 with it, /health always open."""
-    from pathlib import Path
-
-    from audit.web.server import create_app
-
-    monkeypatch.setenv("AUDIT_ACCESS_TOKEN", "s3cret-token")
-    db_path, blob_dir, _ = seeded_db
-    app = create_app(db_path=Path(db_path), blob_dir=Path(blob_dir))
-    c = TestClient(app)
-
-    # No token → 401.
-    assert c.get("/api/scans").status_code == 401
-
-    # Health stays open (uptime checks don't carry the token).
-    assert c.get("/health").status_code == 200
-
-    # Query-string token → 200, and a cookie is set for next time.
-    ok = c.get("/api/scans?token=s3cret-token")
-    assert ok.status_code == 200
-    assert "aa_access" in ok.cookies
-
-    # Header forms also work (API/CLI clients).
-    fresh = TestClient(app)
-    assert fresh.get("/api/scans", headers={"X-Access-Token": "s3cret-token"}).status_code == 200
-    fresh2 = TestClient(app)
-    assert (
-        fresh2.get("/api/scans", headers={"Authorization": "Bearer s3cret-token"}).status_code
-        == 200
-    )
-
-    # Wrong token → 401.
-    bad = TestClient(app)
-    assert bad.get("/api/scans?token=nope").status_code == 401
 
 
 @pytest.mark.parametrize("headless", [True, False])

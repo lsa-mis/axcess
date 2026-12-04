@@ -71,16 +71,11 @@ run-stable: ## Start the local review UI without reloads (safe for long login sc
 	$(PY) uvicorn audit.web.server:app --host $(HOST) --port $(PORT)
 
 # SERVE_HOST defaults to 0.0.0.0 so other devices on your LAN / Tailscale
-# net can reach it. Set AUDIT_ACCESS_TOKEN first — see docs/hosting.md.
+# net can reach it. `audit serve` refuses to start there unless
+# AUDIT_ACCESS_TOKEN is set — see docs/hosting.md.
 SERVE_HOST ?= 0.0.0.0
-serve: ## Host for LAN/Tailscale: no reload, binds 0.0.0.0 (set AUDIT_ACCESS_TOKEN!)
-	@if [ -z "$$AUDIT_ACCESS_TOKEN" ]; then \
-	  echo "WARNING: AUDIT_ACCESS_TOKEN is unset — the instance will be open to"; \
-	  echo "         anyone who can reach $(SERVE_HOST):$(PORT). See docs/hosting.md."; \
-	  echo "         Export a token, e.g.: export AUDIT_ACCESS_TOKEN=$$(openssl rand -hex 16)"; \
-	  echo ""; \
-	fi
-	$(PY) uvicorn audit.web.server:app --host $(SERVE_HOST) --port $(PORT)
+serve: ## Host for LAN/Tailscale: no reload, binds 0.0.0.0 (needs AUDIT_ACCESS_TOKEN)
+	$(PY) audit serve --host $(SERVE_HOST) --port $(PORT)
 
 protected-maintenance: ## Run required managed-KMS retention cleanup for protected reports
 	$(PY) audit protected-maintenance

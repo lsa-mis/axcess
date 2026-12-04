@@ -887,7 +887,20 @@ def serve(
     """Serve the local review UI at http://HOST:PORT."""
     import uvicorn
 
+    from audit.web.access import is_loopback_host
+
     settings = get_settings()
+    # Without a token the server answers only this computer (audit.web.access),
+    # so binding another address would serve nobody. Say why instead (review
+    # H1, M1; the developer's decision, 2026-12-04).
+    if not settings.access_token.strip() and not is_loopback_host(host):
+        console.print(
+            f"[red]Axcess did not start.[/red] To serve other devices at {host}, "
+            "set an access token first, for example:\n"
+            "  export AUDIT_ACCESS_TOKEN=$(openssl rand -hex 16)\n"
+            "See docs/hosting.md. To use Axcess on this computer only, leave out --host."
+        )
+        raise typer.Exit(code=2)
     settings.ensure_dirs()
     console.print(
         f"[cyan]Audit UI[/cyan] serving at http://{host}:{port}  (db: {settings.db_path})"

@@ -1027,11 +1027,11 @@
       }
     ],
     "middleware": [
+      ["AccessGate", null, ["policy"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],
-      ["BaseHTTPMiddleware", "_require_protected_scan_access", []],
-      ["BaseHTTPMiddleware", "_require_token", []]
+      ["BaseHTTPMiddleware", "_require_protected_scan_access", []]
     ],
     "exception_handlers": {
       "fastapi.exceptions.RequestValidationError": "_protected_validation_error",
@@ -2088,11 +2088,11 @@
       }
     ],
     "middleware": [
+      ["AccessGate", null, ["policy"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],
-      ["BaseHTTPMiddleware", "_require_protected_scan_access", []],
-      ["BaseHTTPMiddleware", "_require_token", []]
+      ["BaseHTTPMiddleware", "_require_protected_scan_access", []]
     ],
     "exception_handlers": {
       "fastapi.exceptions.RequestValidationError": "_protected_validation_error",
@@ -3135,6 +3135,7 @@
       }
     ],
     "middleware": [
+      ["AccessGate", null, ["policy"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],
@@ -4195,6 +4196,7 @@
       }
     ],
     "middleware": [
+      ["AccessGate", null, ["policy"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],

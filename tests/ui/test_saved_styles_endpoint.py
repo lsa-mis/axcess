@@ -211,7 +211,9 @@ def test_older_reports_without_the_table_still_inspect(
 
 
 def test_the_access_token_gate_covers_it(
-    seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+    seeded_db: tuple[Path, Path, int],
+    monkeypatch: pytest.MonkeyPatch,
+    access_checks_on: None,
 ) -> None:
     db_path, blob_dir, scan_id = seeded_db
     page_id = _seed_styles(db_path, blob_dir, scan_id, sheets=[("a{}", "")])
