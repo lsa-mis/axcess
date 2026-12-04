@@ -4,7 +4,7 @@ Until 2026-12-04 the sign-in scan wrote out every setting by hand, and the
 copy drifted: the AI review ignored the model chosen in AI setup, Click-Through
 stayed on with "Load pages without running scripts" (no browser to click in),
 and the local AI checks ran one at a time whatever the administrator set. Now
-``_sign_in_crawl_config`` builds on ``_build_crawl_config``.
+``_sign_in_crawl_config`` builds on ``build_crawl_config``.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def _both(**choices: Any) -> tuple[Any, Any]:
         seed_url="https://app.example.edu/", authorization_acknowledged=True, **choices
     )
     settings = Settings()
-    public = srv._build_crawl_config(
+    public = srv.build_crawl_config(
         {
             **body.model_dump(),
             "url": body.seed_url,

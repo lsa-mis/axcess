@@ -53,11 +53,12 @@ imports it yet.
 Every scan goes through `run_crawl` in `src/audit/crawler/orchestrator.py`.
 Three callers build its `CrawlConfig`:
 
-- **Command line.** `audit crawl` in `src/audit/cli.py` maps its flags onto a
-  `CrawlConfig`. The [developer guide](developer-guide.md#running-scans-from-the-command-line)
+- **Command line.** `audit crawl` in `src/audit/cli.py` turns its flags into
+  the same form the app sends and builds the `CrawlConfig` with
+  `scan_settings.build_crawl_config`, as the app does. The [developer guide](developer-guide.md#running-scans-from-the-command-line)
   lists the flags.
 - **Web form.** `POST /api/scans` in `src/audit/web/server.py` builds the
-  config in `_build_crawl_config` and runs the crawl as a background task in
+  config in `scan_settings.build_crawl_config` and runs the crawl as a background task in
   the server process.
 - **Login scan.** `POST /api/local-login-scans` builds a browser-only config
   and opens the sign-in browser, and the crawl starts once you confirm you are

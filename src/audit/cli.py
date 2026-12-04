@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+from dataclasses import replace
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
-from audit.ai.model_client import endpoint_from_settings
+from audit.ai.state import ai_enabled
+from audit.analyzer.alfa import availability as alfa_availability
 from audit.blob_store import BlobStore
 from audit.config import get_settings
 from audit.crawler import url_policy
-from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, run_crawl
+from audit.crawler.orchestrator import CrawlSummary, run_crawl
 from audit.db.schema import connect
 from audit.exports.collector import collect_scan
 from audit.exports.csv_export import render_csv
@@ -39,6 +41,7 @@ from audit.protected.vaults import (
 )
 from audit.synthesizer.findings import synthesize_findings
 from audit.wcag_version import DEFAULT_WCAG_VERSION, WCAG_VERSIONS, WcagVersion, is_wcag_version
+from audit.web.scan_settings import build_crawl_config, limit_refusal, new_scan_form
 
 app = typer.Typer(
     help=(
@@ -243,11 +246,23 @@ def _wcag_version_option(value: str) -> WcagVersion:
 def crawl(
     url: Annotated[str, typer.Argument(help="Seed URL to crawl.")],
     max_pages: Annotated[
-        int, typer.Option("--max-pages", "-n", min=1, help="Maximum pages to fetch.")
-    ] = 10_000,
+        int | None,
+        typer.Option(
+            "--max-pages",
+            "-n",
+            min=1,
+            help="Most pages to scan. The default is the app's (2,500).",
+        ),
+    ] = None,
     max_depth: Annotated[
-        int, typer.Option("--max-depth", "-d", min=1, help="Maximum crawl depth.")
-    ] = 10,
+        int | None,
+        typer.Option(
+            "--max-depth",
+            "-d",
+            min=1,
+            help="Most links to follow from the first page. The default is the app's (10).",
+        ),
+    ] = None,
     include_subdomain: Annotated[
         bool, typer.Option("--include-subdomain", help="Follow links on subdomains.")
     ] = False,
@@ -318,6 +333,41 @@ def crawl(
             help=(
                 "Skip the WCAG axe-core DOM scan. The scan adds ~50-150 ms "
                 "per Playwright-rendered page and is on by default."
+            ),
+        ),
+    ] = False,
+    engine: Annotated[
+        str,
+        typer.Option(
+            "--engine",
+            help=(
+                "Which rule check to run on each page: axe (the default), alfa, "
+                "or both. The same choice as New scan in the app."
+            ),
+        ),
+    ] = "axe",
+    workers: Annotated[
+        int | None,
+        typer.Option(
+            "--workers",
+            help="How many pages to scan at once. The default is the app's (8).",
+        ),
+    ] = None,
+    skip_documents: Annotated[
+        bool,
+        typer.Option(
+            "--skip-documents",
+            help="Skip the document check (the PDF and Office files pages link to).",
+        ),
+    ] = False,
+    check_forms: Annotated[
+        bool,
+        typer.Option(
+            "--check-forms",
+            help=(
+                "Run the form error check. It presses each form's submit button, "
+                "so the command line runs it only when asked. New scan in the app "
+                "runs it by default on public sites."
             ),
         ),
     ] = False,
@@ -519,54 +569,77 @@ def crawl(
     _ = keyboard_probe
     settings = get_settings()
     settings.ensure_dirs()
-    model_endpoint = endpoint_from_settings(settings)
+    engine = engine.strip().lower()
+    if engine not in {"axe", "alfa", "both"}:
+        raise typer.BadParameter("must be axe, alfa or both.", param_hint="--engine")
+    # The older --skip-axe: with both checks, Alfa alone; with axe alone, no
+    # rule check (applied after the settings are built, below).
+    if skip_axe and engine == "both":
+        engine = "alfa"
+    if engine in {"alfa", "both"}:
+        alfa_state = alfa_availability()
+        if not alfa_state.available:
+            console.print(f"[red]{alfa_state.reason or 'Alfa is not installed.'}[/red]")
+            raise typer.Exit(code=2)
+    # New scan's choices. Everything not chosen here gets the app's default
+    # (scan_settings.new_scan_form), so the same choices make the same scan
+    # in the app and here.
+    choices: dict[str, Any] = {
+        "max_pages": max_pages,
+        "max_depth": max_depth,
+        "rps": rps,
+        "workers": workers,
+        "include_subdomain": include_subdomain,
+        "whole_host": whole_host,
+        "ignore_robots": ignore_robots,
+        "skip_ocr": skip_ocr,
+        "skip_interaction": skip_interaction,
+        "skip_keyboard": skip_keyboard,
+        "skip_responsive": skip_responsive,
+        "skip_focus": skip_focus,
+        "skip_markup": skip_markup,
+        "skip_documents": skip_documents,
+        "skip_visual": skip_visual,
+        "skip_forms": not check_forms,
+        "skip_rendered_storage": skip_rendered_storage,
+        "axe_level": axe_level,
+    }
+    # Only when asked: left out, the desktop app's "AI features off" decides.
+    if skip_vlm:
+        choices["skip_vlm"] = True
+    if skip_semantic:
+        choices["skip_semantic"] = True
+    refusal = limit_refusal(choices)
+    if refusal is not None:
+        console.print(f"[red]{refusal[1]}[/red]")
+        raise typer.Exit(code=2)
+    form = new_scan_form(
+        choices,
+        url=url,
+        search=None,
+        static_only=static_only,
+        scan_engine=engine,
+        wcag_version=wcag_version,
+        ai_off=settings.desktop and not ai_enabled(settings),
+    )
     conn = connect(settings.db_path)
     try:
-        config = CrawlConfig(
-            seed_url=url,
-            max_pages=max_pages,
-            max_depth=max_depth,
-            allow_subdomains=include_subdomain,
-            whole_host=whole_host,
-            rps=rps,
-            ignore_robots=ignore_robots,
+        config = replace(
+            build_crawl_config(form, settings),
+            # What only the command line offers.
             blocked_url_patterns=(
                 ()
                 if allow_session_ending_urls
                 else url_policy.DEFAULT_BLOCKED_URL_PATTERNS + tuple(block or ())
             ),
             excluded_scopes=tuple(exclude or ()),
-            user_agent=settings.user_agent,
-            request_timeout_s=settings.request_timeout_s,
-            ocr_enabled=not skip_ocr,
-            ocr_language=settings.ocr_language,
-            ocr_min_confidence=settings.ocr_min_confidence,
-            ocr_min_word_count=settings.ocr_min_word_count,
-            vlm_enabled=not skip_vlm,
-            vlm_model=settings.vlm_model,
-            vlm_base_url=model_endpoint.base_url,
-            model_backend=model_endpoint.backend,
-            model_socket=model_endpoint.socket_path,
-            model_routes=dict(model_endpoint.routes) or None,
-            vlm_prompt_name=settings.vlm_prompt_name,
-            vlm_concurrency=settings.vlm_concurrency,
             synthesize_enabled=not skip_synthesize,
             compare_to=compare_to,
-            js_eager=not static_only,
-            axe_enabled=not skip_axe,
-            axe_level=axe_level.upper(),
-            wcag_version=_wcag_version_option(wcag_version),
-            semantic_enabled=not skip_semantic,
-            keyboard_probe_enabled=not skip_keyboard,
             keyboard_probe_max_focusable=keyboard_max_focusable,
-            responsive_checks_enabled=not skip_responsive,
-            focus_checks_enabled=not skip_focus,
-            markup_checks_enabled=not skip_markup,
-            visual_checks_enabled=not skip_visual,
-            interaction_checks_enabled=not skip_interaction,
             capture_screenshots=not skip_screenshots,
-            store_rendered_html=not skip_rendered_storage,
         )
+        if skip_axe and engine == "axe":
+            config = replace(config, axe_enabled=False)
         if static_only:
             console.print(
                 "[yellow]--static-only:[/yellow] pages are fetched without a "
@@ -579,15 +652,13 @@ def crawl(
         # so we rebuild it via `replace()`, the orchestrator validates
         # SC formatting and logs + drops any malformed entry.
         if semantic_criteria:
-            from dataclasses import replace as _dc_replace
-
-            config = _dc_replace(
+            config = replace(
                 config,
                 semantic_criteria=tuple(
                     s.strip() for s in semantic_criteria.split(",") if s.strip()
                 ),
             )
-        console.print(f"[cyan]Starting crawl[/cyan] of {url} (max_pages={max_pages})…")
+        console.print(f"[cyan]Starting crawl[/cyan] of {url} (max_pages={config.max_pages})…")
         try:
             summary = asyncio.run(run_crawl(conn, config))
         except KeyboardInterrupt:

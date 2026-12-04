@@ -76,7 +76,7 @@ def _round_trip(form: dict[str, Any]) -> dict[str, Any]:
     # What the form posts: the chosen browser's string rides along.
     if form.get("user_agent_choice", "axcess") != "axcess":
         form = {**form, "user_agent": _SAFARI}
-    config = server._build_crawl_config(form, Settings())
+    config = server.build_crawl_config(form, Settings())
     snapshot = snapshot_from_config(
         scan_id=7, seed_url=form["url"], config_json=config_json_for_scan(config)
     )
@@ -90,7 +90,7 @@ def test_every_public_form_setting_round_trips() -> None:
 
 
 def test_the_browser_name_is_stored_but_only_its_choice_comes_back() -> None:
-    config = server._build_crawl_config({**_CUSTOM_FORM, "user_agent": _SAFARI}, Settings())
+    config = server.build_crawl_config({**_CUSTOM_FORM, "user_agent": _SAFARI}, Settings())
     stored = json.loads(config_json_for_scan(config))
     assert (stored["user_agent"], stored["user_agent_choice"]) == (_SAFARI, "safari_mac")
     snapshot = snapshot_from_config(
@@ -139,7 +139,7 @@ def test_no_page_limit_round_trips_and_keeps_the_form_value() -> None:
     The server builds the form with no max_pages; the snapshot turns it back
     into the switch, with the form's default in the box it leaves off.
     """
-    config = server._build_crawl_config({**_CUSTOM_FORM, "max_pages": None}, Settings())
+    config = server.build_crawl_config({**_CUSTOM_FORM, "max_pages": None}, Settings())
     assert config.max_pages is None
     assert json.loads(config_json_for_scan(config))["max_pages"] is None
     settings = _round_trip({**_CUSTOM_FORM, "max_pages": None})
@@ -148,7 +148,7 @@ def test_no_page_limit_round_trips_and_keeps_the_form_value() -> None:
 
 def test_pages_at_once_is_also_the_per_site_fetch_limit() -> None:
     """32 workers fetch 32 pages at once; the host limit used to stay at 2."""
-    config = server._build_crawl_config({**_CUSTOM_FORM, "workers": 32}, Settings())
+    config = server.build_crawl_config({**_CUSTOM_FORM, "workers": 32}, Settings())
     assert (config.workers, config.concurrency_per_host) == (32, 32)
 
 
@@ -164,16 +164,16 @@ def test_a_request_without_the_form_setting_never_presses_submit() -> None:
     """The form error check presses submit buttons, so it runs only when a
     request asks for it; an older client that sends nothing leaves it off."""
     form = {k: v for k, v in _CUSTOM_FORM.items() if k not in {"skip_forms", "send_empty_forms"}}
-    assert server._build_crawl_config(form, Settings()).form_error_checks_enabled is False
-    assert server._build_crawl_config(_CUSTOM_FORM, Settings()).form_error_checks_enabled is True
+    assert server.build_crawl_config(form, Settings()).form_error_checks_enabled is False
+    assert server.build_crawl_config(_CUSTOM_FORM, Settings()).form_error_checks_enabled is True
     old = snapshot_from_config(scan_id=3, seed_url="https://old.example.test/", config_json="{}")
     assert old.settings.skip_forms is True
     # Nor does it ever send a form: that needs its own yes, and the check on.
-    assert server._build_crawl_config(form, Settings()).form_send_empty_forms is False
+    assert server.build_crawl_config(form, Settings()).form_send_empty_forms is False
     assert old.settings.send_empty_forms is False
-    assert server._build_crawl_config(_CUSTOM_FORM, Settings()).form_send_empty_forms is True
+    assert server.build_crawl_config(_CUSTOM_FORM, Settings()).form_send_empty_forms is True
     check_off = {**_CUSTOM_FORM, "skip_forms": True}
-    assert server._build_crawl_config(check_off, Settings()).form_send_empty_forms is False
+    assert server.build_crawl_config(check_off, Settings()).form_send_empty_forms is False
 
 
 def test_fast_crawl_with_alfa_round_trips() -> None:
@@ -322,9 +322,9 @@ def test_the_document_check_is_on_unless_turned_off() -> None:
     """A client that sends nothing gets the Documents tab, and a scan made
     before the switch existed runs it again when scanned again."""
     sent = {key: value for key, value in _CUSTOM_FORM.items() if key != "skip_documents"}
-    config = server._build_crawl_config(sent, Settings())
+    config = server.build_crawl_config(sent, Settings())
     assert config.linked_files_enabled is True
-    off = server._build_crawl_config({**sent, "skip_documents": True}, Settings())
+    off = server.build_crawl_config({**sent, "skip_documents": True}, Settings())
     assert off.linked_files_enabled is False
     stored = json.loads(config_json_for_scan(config))
     stored.pop("linked_files_enabled", None)

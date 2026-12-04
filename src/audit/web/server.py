@@ -185,7 +185,7 @@ from audit.web.protected_auth import (
     require_protected_report_owner,
     require_same_origin,
 )
-from audit.web.scan_settings import ScanFormSettings
+from audit.web.scan_settings import ScanFormSettings, build_crawl_config, new_scan_form
 
 log = get_logger(__name__)
 #: How long quitting waits for a running scan to stop and close its browser
@@ -2725,53 +2725,16 @@ def create_app(
             field, message = limit
             return JSONResponse({"error": message, "fields": [field]}, status_code=422)
 
-        form = {
-            "url": url,
-            "search": search,
-            "max_pages": None if all_pages else int(body.get("max_pages") or 2_500),
-            "max_depth": int(body.get("max_depth") or 10),
-            "rps": float(body.get("rps") or 2.0),
-            "workers": int(body.get("workers") or 8),
-            "include_subdomain": bool(body.get("include_subdomain")),
-            "whole_host": bool(body.get("whole_host")),
-            "ignore_robots": bool(body.get("ignore_robots")),
-            "skip_ocr": bool(body.get("skip_ocr")),
-            "skip_vlm": bool(body.get("skip_vlm", desktop_ai_off)),
-            # Render-every-page is the default; `static_only` is the
-            # opt-out fast path. (`js_eager` accepted for older callers.)
-            "static_only": static_only,
-            "show_browser": bool(body.get("show_browser")),
-            "skip_axe": bool(body.get("skip_axe")),
-            "scan_engine": requested_engine,
-            "skip_interaction": bool(body.get("skip_interaction")),
-            "skip_keyboard": bool(body.get("skip_keyboard")),
-            "skip_responsive": bool(body.get("skip_responsive")),
-            "skip_semantic": bool(body.get("skip_semantic", desktop_ai_off)),
-            "skip_focus": bool(body.get("skip_focus")),
-            # On unless asked off, like the other checks that only read.
-            "skip_markup": bool(body.get("skip_markup")),
-            # On unless asked off: the Documents tab lists the files the
-            # pages link to and checks each PDF.
-            "skip_documents": bool(body.get("skip_documents")),
-            # Off unless asked for (2026-11-26): it opens a Google window.
-            "google_sign_in": body.get("google_sign_in") is True,
-            "skip_visual": bool(body.get("skip_visual")),
-            # Off unless asked for: an older client that sends nothing never
-            # starts the form error check, which presses submit buttons.
-            "skip_forms": bool(body.get("skip_forms", True)),
-            # Off unless asked for, and never on its own: sending an empty
-            # form to the site needs the check itself on.
-            "send_empty_forms": bool(body.get("send_empty_forms", False)),
-            "skip_rendered_storage": bool(body.get("skip_rendered_storage")),
-            "axe_level": str(body.get("axe_level", "AA")),
-            "wcag_version": wcag_version,
-            # Chrome's name unless the request chose otherwise (2026-11-16):
-            # a request with no choice, such as one from an older New scan,
-            # gets the new default.
-            "user_agent_choice": body.get("user_agent_choice") or CHROME_CHOICE,
-            "user_agent": body.get("user_agent"),
-        }
-        config = _build_crawl_config(form, settings)
+        form = new_scan_form(
+            body,
+            url=url,
+            search=search,
+            static_only=static_only,
+            scan_engine=requested_engine,
+            wcag_version=wcag_version,
+            ai_off=desktop_ai_off,
+        )
+        config = build_crawl_config(form, settings)
         if config.google_sign_in:
             # No scan yet: the Google window opens first, and the scan starts
             # from "I'm signed in to Google, start scan".
@@ -2836,7 +2799,7 @@ def create_app(
             # it was for; a continued scan checks Google files without it.
             form["google_sign_in"] = False
             config = continuing.with_stored_user_agent(
-                _build_crawl_config(form, settings),
+                build_crawl_config(form, settings),
                 scan.get("config_json"),
                 server_user_agent=settings.user_agent,
             )
@@ -5047,96 +5010,6 @@ def _validate_seed_url(url: str) -> str | None:
     return None
 
 
-def _build_crawl_config(
-    form: Mapping[str, Any],
-    settings: Settings,
-    *,
-    model_endpoint: ModelEndpoint | None = None,
-) -> CrawlConfig:
-    """A scan's settings from New scan's choices: the one builder for a
-    public scan and a sign-in scan (``_sign_in_crawl_config`` adds what only
-    a sign-in scan has). ``model_endpoint`` is the AI service the scan may
-    use; a sign-in scan passes the one on this computer
-    (``_local_login_model_endpoint``)."""
-    scan_engine = str(form.get("scan_engine") or "").lower()
-    if scan_engine not in {"axe", "alfa", "both"}:
-        # Legacy non-browser callers retain the original axe-default behavior.
-        scan_engine = "axe"
-    if model_endpoint is None:
-        model_endpoint = endpoint_from_settings(settings)
-    # A browser name chosen on New scan (already checked by
-    # ``user_agent_refusal``); otherwise the server's own name. robots.txt
-    # is matched against the server's own name either way.
-    chosen = chosen_user_agent(form)
-    return CrawlConfig(
-        seed_url=str(form["url"]).strip(),
-        search=form.get("search"),
-        max_pages=None if form.get("max_pages") is None else int(form["max_pages"]),
-        max_depth=int(form["max_depth"]),
-        rps=float(form["rps"]),
-        # "Pages at once" means pages fetched at once too. Left at its
-        # default of 2, the per-host limit let every worker past 2 wait for
-        # the plain HTML fetch that comes before each render: 32 workers
-        # scanned a delayed fixture site in 12.3 s against 14.5 s for 8.
-        # `rps` still paces the requests themselves.
-        concurrency_per_host=int(form["workers"]),
-        workers=int(form["workers"]),
-        allow_subdomains=bool(form["include_subdomain"]),
-        whole_host=bool(form.get("whole_host")),
-        ignore_robots=bool(form["ignore_robots"]),
-        user_agent=chosen or settings.user_agent,
-        robots_user_agent=settings.user_agent if chosen else None,
-        user_agent_choice=str(form["user_agent_choice"]) if chosen else None,
-        request_timeout_s=settings.request_timeout_s,
-        ocr_enabled=not bool(form["skip_ocr"]),
-        ocr_language=settings.ocr_language,
-        ocr_min_confidence=settings.ocr_min_confidence,
-        ocr_min_word_count=settings.ocr_min_word_count,
-        vlm_enabled=not bool(form["skip_vlm"]) and ai_enabled(settings),
-        vlm_model=settings.vlm_model,
-        vlm_base_url=model_endpoint.base_url,
-        model_backend=model_endpoint.backend,
-        model_socket=model_endpoint.socket_path,
-        model_routes=dict(model_endpoint.routes) or None,
-        vlm_prompt_name=settings.vlm_prompt_name,
-        vlm_concurrency=settings.vlm_concurrency,
-        semantic_model=ai_semantic_model(settings),
-        # Render-every-page is the default (audit mode). `static_only`
-        # is the opt-out fast path, HTML checkboxes can't post
-        # "unchecked", so the form field is the inversion.
-        js_eager=not bool(form.get("static_only")),
-        browser_headless=not bool(form.get("show_browser")),
-        axe_enabled=scan_engine in {"axe", "both"},
-        axe_level=str(form.get("axe_level", "AA")).upper(),
-        wcag_version=form.get("wcag_version", DEFAULT_WCAG_VERSION),
-        alfa_enabled=scan_engine in {"alfa", "both"},
-        # DOM-state discovery operates controls in Axcess' browser and
-        # re-runs the rule check tools (axe, Alfa, or both, each in the
-        # crawler's own tab) after a control reveals new content. Keep the
-        # stored config honest when the browser is unavailable.
-        interaction_checks_enabled=(
-            not bool(form.get("skip_interaction")) and not bool(form.get("static_only"))
-        ),
-        # Per-criterion semantic analyzers (Phase 9+). Opt-out like axe;
-        # the wiring to the runner lands in Phase 9.1, for now this
-        # just plumbs the flag through so the web form has the same
-        # surface as the CLI's `--skip-semantic`.
-        semantic_enabled=not bool(form.get("skip_semantic")) and ai_enabled(settings),
-        keyboard_probe_enabled=not bool(form.get("skip_keyboard")),
-        responsive_checks_enabled=not bool(form.get("skip_responsive")),
-        focus_checks_enabled=not bool(form.get("skip_focus")),
-        markup_checks_enabled=not bool(form.get("skip_markup")),
-        linked_files_enabled=not bool(form.get("skip_documents")),
-        # Only with the document check, which alone uses it.
-        google_sign_in=bool(form.get("google_sign_in")) and not bool(form.get("skip_documents")),
-        visual_checks_enabled=not bool(form.get("skip_visual")),
-        form_error_checks_enabled=not bool(form.get("skip_forms", True)),
-        form_send_empty_forms=not bool(form.get("skip_forms", True))
-        and bool(form.get("send_empty_forms", False)),
-        store_rendered_html=not bool(form.get("skip_rendered_storage")),
-    )
-
-
 # The AI service a sign-in scan names when it uses none: Ollama on this
 # computer's loopback address, never another computer.
 _LOOPBACK_OLLAMA = ModelEndpoint(backend="ollama", base_url="http://127.0.0.1:11434")
@@ -5145,7 +5018,7 @@ _LOOPBACK_OLLAMA = ModelEndpoint(backend="ollama", base_url="http://127.0.0.1:11
 def _sign_in_crawl_config(
     body: LocalLoginScanRequest, settings: Settings, local_model: ModelEndpoint | None
 ) -> CrawlConfig:
-    """A sign-in scan's settings: a public scan's (``_build_crawl_config``),
+    """A sign-in scan's settings: a public scan's (``build_crawl_config``),
     plus only what a sign-in scan does differently.
 
     Until 2026-12-04 this was a second hand-written copy of every field. It
@@ -5162,7 +5035,7 @@ def _sign_in_crawl_config(
     }
     # The AI service on this computer only: signed-in content never goes to
     # another one (``_local_login_model_endpoint``).
-    config = _build_crawl_config(form, settings, model_endpoint=local_model or _LOOPBACK_OLLAMA)
+    config = build_crawl_config(form, settings, model_endpoint=local_model or _LOOPBACK_OLLAMA)
     return replace(
         config,
         # Every page renders in the signed-in browser, unless "Load pages

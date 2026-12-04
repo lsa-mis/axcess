@@ -22,7 +22,7 @@ from audit.ai.state import (
     save_preferences,
 )
 from audit.config import Settings
-from audit.web.server import _build_crawl_config
+from audit.web.scan_settings import build_crawl_config
 
 
 @pytest.fixture(autouse=True)
@@ -215,7 +215,7 @@ def test_failed_setup_stops_private_runtime_while_ai_is_off(tmp_path: Path) -> N
 def test_ai_off_preserves_regular_motion_checks(tmp_path: Path) -> None:
     settings = Settings(data_dir=tmp_path, desktop=True)
     save_preferences(settings, AIPreferences(enabled=False, choice_recorded=True))
-    config = _build_crawl_config(
+    config = build_crawl_config(
         {
             "url": "https://example.com",
             "skip_vlm": False,

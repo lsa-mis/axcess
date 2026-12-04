@@ -92,7 +92,7 @@ def with_stored_user_agent(
         config,
         user_agent=agent,
         # robots.txt is matched against Axcess's own name whatever is sent,
-        # as for a new scan (``_build_crawl_config``).
+        # as for a new scan (``scan_settings.build_crawl_config``).
         robots_user_agent=server_user_agent if chosen else None,
         user_agent_choice=choice if chosen else None,
     )

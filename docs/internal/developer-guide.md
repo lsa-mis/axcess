@@ -191,8 +191,12 @@ Useful `audit crawl` flags:
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `--max-pages`, `-n` | 500 | Stops after this many fetched pages |
+| `--max-pages`, `-n` | 2,500 | Stops after this many fetched pages |
 | `--max-depth`, `-d` | 10 | Limits how many links deep the crawl goes |
+| `--engine` | axe | The rule check: axe, alfa, or both |
+| `--workers` | 8 | How many pages to scan at once |
+| `--skip-documents` | Off | Skips the document check (linked PDF and Office files) |
+| `--check-forms` | Off | Runs the form error check, which presses each form's submit button |
 | `--whole-host` | Off | Crawls the whole host instead of the start URL's path |
 | `--include-subdomain` | Off | Follows links onto subdomains |
 | `--rps` | 2.0 | Maximum requests per second per host |
@@ -216,12 +220,16 @@ the AI language checks. Run `uv run audit crawl --help` for the full list.
 
 The command line differs from the app's New scan form in a few ways:
 
-- Every check is on by default, including the vision model, the AI language
-  checks, and the visual check, which the form leaves off. If Ollama is not
-  reachable, the model-based passes are skipped with a warning and the crawl
-  continues.
-- There is no option for Siteimprove Alfa. Choose it in the app instead.
-- It uses 4 workers where the form uses 8. Both default to a 10,000 page limit.
+- Both build the scan through the same code (`new_scan_form` and
+  `build_crawl_config` in `src/audit/web/scan_settings.py`), so the same
+  choices make the same scan. Their defaults still differ where the form
+  sets its own (`PUBLIC_DEFAULTS` in `scanPolicy.ts`):
+  - The vision model, the AI language checks and the visual check are on
+    here and off in the form. If the AI service is not reachable, the
+    model-based passes are skipped with a warning and the crawl continues.
+    In the desktop app with AI features off, they are off here too.
+  - The form error check is off here unless you pass `--check-forms`; the
+    form runs it on public sites.
 - Ctrl-C interrupts the crawl. Run the same command again to resume it.
 
 ## Common extension tasks

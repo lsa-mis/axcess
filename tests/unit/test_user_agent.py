@@ -65,24 +65,24 @@ def _form(**overrides: Any) -> dict[str, Any]:
 
 
 def test_a_chosen_name_is_sent_but_robots_txt_is_read_for_axcess() -> None:
-    from audit.web.server import _build_crawl_config
+    from audit.web.scan_settings import build_crawl_config
 
     settings = Settings(user_agent="axcess/0.1 (+local accessibility audit)")
-    config = _build_crawl_config(_form(user_agent_choice="safari_mac", user_agent=SAFARI), settings)
+    config = build_crawl_config(_form(user_agent_choice="safari_mac", user_agent=SAFARI), settings)
     assert config.user_agent == SAFARI
     assert config.robots_user_agent == settings.user_agent
     assert config.user_agent_choice == "safari_mac"
 
     # A stored scan with no choice (from before 2026-11-16) sent Axcess's
     # own name, and running it again keeps that.
-    default = _build_crawl_config(_form(), settings)
+    default = build_crawl_config(_form(), settings)
     assert default.user_agent == settings.user_agent
     assert default.robots_user_agent is None
     assert default.user_agent_choice is None
 
     # "Chrome on this computer", the default since 2026-11-16: the server
     # builds the name; robots.txt is still read for Axcess.
-    chrome = _build_crawl_config(_form(user_agent_choice="chrome", user_agent=""), settings)
+    chrome = build_crawl_config(_form(user_agent_choice="chrome", user_agent=""), settings)
     assert chrome.user_agent == chromium_user_agent()
     assert chrome.robots_user_agent == settings.user_agent
     assert chrome.user_agent_choice == "chrome"

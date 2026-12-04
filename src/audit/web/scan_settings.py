@@ -23,6 +23,10 @@ user agent. The form asks for it again.
 
 The limits the public create endpoint enforces live here too, next to the
 form fields they bound, so the form and the server agree on one range.
+
+So do New scan's defaults (``new_scan_form``) and the one builder that
+turns the form into a scan's settings (``build_crawl_config``), for the
+app, a sign-in scan, a continued scan and ``audit crawl`` alike.
 """
 
 from __future__ import annotations
@@ -36,9 +40,20 @@ from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from audit.ai.model_client import ModelEndpoint, endpoint_from_settings
+from audit.ai.state import ai_enabled
+from audit.ai.state import semantic_model as ai_semantic_model
+from audit.config import Settings
+from audit.crawler.orchestrator import CrawlConfig
 from audit.crawler.search import SearchConfig
-from audit.crawler.user_agent import CHROME_CHOICE, DEFAULT_CHOICE, is_choice, user_agent_problem
-from audit.wcag_version import WcagVersion, stored_wcag_version
+from audit.crawler.user_agent import (
+    CHROME_CHOICE,
+    DEFAULT_CHOICE,
+    chosen_user_agent,
+    is_choice,
+    user_agent_problem,
+)
+from audit.wcag_version import DEFAULT_WCAG_VERSION, WcagVersion, stored_wcag_version
 
 # Inclusive bounds for a public scan's two limits. The login endpoint's
 # request model carries its own (lower) page cap.
@@ -277,3 +292,171 @@ def user_agent_refusal(body: Mapping[str, Any]) -> tuple[str, str] | None:
         return "user_agent_choice", "Choose a browser name from the list."
     message = user_agent_problem(body.get("user_agent"))
     return None if message is None else ("user_agent", message)
+
+
+def new_scan_form(
+    body: Mapping[str, Any],
+    *,
+    url: str,
+    search: SearchConfig | None,
+    static_only: bool,
+    scan_engine: str,
+    wcag_version: str,
+    ai_off: bool,
+) -> dict[str, Any]:
+    """A scan's choices, with the server's default for each one left out.
+
+    The one place the server's defaults live, for a scan started in the app
+    (``api_create_scan``) and one started with ``audit crawl``, so the same
+    choices give the same scan. The command line used to keep its own: on
+    2026-12-04 it scanned 4 pages at once where the app scans 8, and sent
+    Axcess's own browser name where the app sends Chrome's.
+
+    The New scan form sends every choice, from its own defaults
+    (``PUBLIC_DEFAULTS`` in the frontend's ``scanPolicy.ts``). Those differ
+    from these in four places: the form turns the AI image check, the AI
+    review and the visual check off, and the form error check on. Making
+    one source for both is in ``docs/internal/command-line-and-agents-plan.md``.
+
+    ``body`` holds the choices made. The rest are already checked by the
+    caller: ``url``, ``search``, ``static_only``, ``scan_engine`` (axe, alfa
+    or both), ``wcag_version``, and ``ai_off`` (the desktop app with its AI
+    features off, which turns the AI checks off unless asked for).
+    """
+    all_pages = body.get("all_pages") is True
+    return {
+        "url": url,
+        "search": search,
+        "max_pages": None if all_pages else int(body.get("max_pages") or 2_500),
+        "max_depth": int(body.get("max_depth") or 10),
+        "rps": float(body.get("rps") or 2.0),
+        "workers": int(body.get("workers") or 8),
+        "include_subdomain": bool(body.get("include_subdomain")),
+        "whole_host": bool(body.get("whole_host")),
+        "ignore_robots": bool(body.get("ignore_robots")),
+        "skip_ocr": bool(body.get("skip_ocr")),
+        "skip_vlm": bool(body.get("skip_vlm", ai_off)),
+        # Render-every-page is the default; `static_only` is the
+        # opt-out fast path. (`js_eager` accepted for older callers.)
+        "static_only": static_only,
+        "show_browser": bool(body.get("show_browser")),
+        "skip_axe": bool(body.get("skip_axe")),
+        "scan_engine": scan_engine,
+        "skip_interaction": bool(body.get("skip_interaction")),
+        "skip_keyboard": bool(body.get("skip_keyboard")),
+        "skip_responsive": bool(body.get("skip_responsive")),
+        "skip_semantic": bool(body.get("skip_semantic", ai_off)),
+        "skip_focus": bool(body.get("skip_focus")),
+        # On unless asked off, like the other checks that only read.
+        "skip_markup": bool(body.get("skip_markup")),
+        # On unless asked off: the Documents tab lists the files the
+        # pages link to and checks each PDF.
+        "skip_documents": bool(body.get("skip_documents")),
+        # Off unless asked for (2026-11-26): it opens a Google window.
+        "google_sign_in": body.get("google_sign_in") is True,
+        "skip_visual": bool(body.get("skip_visual")),
+        # Off unless asked for: an older client that sends nothing never
+        # starts the form error check, which presses submit buttons.
+        "skip_forms": bool(body.get("skip_forms", True)),
+        # Off unless asked for, and never on its own: sending an empty
+        # form to the site needs the check itself on.
+        "send_empty_forms": bool(body.get("send_empty_forms", False)),
+        "skip_rendered_storage": bool(body.get("skip_rendered_storage")),
+        "axe_level": str(body.get("axe_level", "AA")),
+        "wcag_version": wcag_version,
+        # Chrome's name unless the request chose otherwise (2026-11-16):
+        # a request with no choice, such as one from an older New scan,
+        # gets the new default.
+        "user_agent_choice": body.get("user_agent_choice") or CHROME_CHOICE,
+        "user_agent": body.get("user_agent"),
+    }
+
+
+def build_crawl_config(
+    form: Mapping[str, Any],
+    settings: Settings,
+    *,
+    model_endpoint: ModelEndpoint | None = None,
+) -> CrawlConfig:
+    """A scan's settings from New scan's choices: the one builder for a
+    public scan and a sign-in scan (``_sign_in_crawl_config`` adds what only
+    a sign-in scan has). ``model_endpoint`` is the AI service the scan may
+    use; a sign-in scan passes the one on this computer
+    (``_local_login_model_endpoint``)."""
+    scan_engine = str(form.get("scan_engine") or "").lower()
+    if scan_engine not in {"axe", "alfa", "both"}:
+        # Legacy non-browser callers retain the original axe-default behavior.
+        scan_engine = "axe"
+    if model_endpoint is None:
+        model_endpoint = endpoint_from_settings(settings)
+    # A browser name chosen on New scan (already checked by
+    # ``user_agent_refusal``); otherwise the server's own name. robots.txt
+    # is matched against the server's own name either way.
+    chosen = chosen_user_agent(form)
+    return CrawlConfig(
+        seed_url=str(form["url"]).strip(),
+        search=form.get("search"),
+        max_pages=None if form.get("max_pages") is None else int(form["max_pages"]),
+        max_depth=int(form["max_depth"]),
+        rps=float(form["rps"]),
+        # "Pages at once" means pages fetched at once too. Left at its
+        # default of 2, the per-host limit let every worker past 2 wait for
+        # the plain HTML fetch that comes before each render: 32 workers
+        # scanned a delayed fixture site in 12.3 s against 14.5 s for 8.
+        # `rps` still paces the requests themselves.
+        concurrency_per_host=int(form["workers"]),
+        workers=int(form["workers"]),
+        allow_subdomains=bool(form["include_subdomain"]),
+        whole_host=bool(form.get("whole_host")),
+        ignore_robots=bool(form["ignore_robots"]),
+        user_agent=chosen or settings.user_agent,
+        robots_user_agent=settings.user_agent if chosen else None,
+        user_agent_choice=str(form["user_agent_choice"]) if chosen else None,
+        request_timeout_s=settings.request_timeout_s,
+        ocr_enabled=not bool(form["skip_ocr"]),
+        ocr_language=settings.ocr_language,
+        ocr_min_confidence=settings.ocr_min_confidence,
+        ocr_min_word_count=settings.ocr_min_word_count,
+        vlm_enabled=not bool(form["skip_vlm"]) and ai_enabled(settings),
+        vlm_model=settings.vlm_model,
+        vlm_base_url=model_endpoint.base_url,
+        model_backend=model_endpoint.backend,
+        model_socket=model_endpoint.socket_path,
+        model_routes=dict(model_endpoint.routes) or None,
+        vlm_prompt_name=settings.vlm_prompt_name,
+        vlm_concurrency=settings.vlm_concurrency,
+        semantic_model=ai_semantic_model(settings),
+        # Render-every-page is the default (audit mode). `static_only`
+        # is the opt-out fast path, HTML checkboxes can't post
+        # "unchecked", so the form field is the inversion.
+        js_eager=not bool(form.get("static_only")),
+        browser_headless=not bool(form.get("show_browser")),
+        axe_enabled=scan_engine in {"axe", "both"},
+        axe_level=str(form.get("axe_level", "AA")).upper(),
+        wcag_version=form.get("wcag_version", DEFAULT_WCAG_VERSION),
+        alfa_enabled=scan_engine in {"alfa", "both"},
+        # DOM-state discovery operates controls in Axcess' browser and
+        # re-runs the rule check tools (axe, Alfa, or both, each in the
+        # crawler's own tab) after a control reveals new content. Keep the
+        # stored config honest when the browser is unavailable.
+        interaction_checks_enabled=(
+            not bool(form.get("skip_interaction")) and not bool(form.get("static_only"))
+        ),
+        # Per-criterion semantic analyzers (Phase 9+). Opt-out like axe;
+        # the wiring to the runner lands in Phase 9.1, for now this
+        # just plumbs the flag through so the web form has the same
+        # surface as the CLI's `--skip-semantic`.
+        semantic_enabled=not bool(form.get("skip_semantic")) and ai_enabled(settings),
+        keyboard_probe_enabled=not bool(form.get("skip_keyboard")),
+        responsive_checks_enabled=not bool(form.get("skip_responsive")),
+        focus_checks_enabled=not bool(form.get("skip_focus")),
+        markup_checks_enabled=not bool(form.get("skip_markup")),
+        linked_files_enabled=not bool(form.get("skip_documents")),
+        # Only with the document check, which alone uses it.
+        google_sign_in=bool(form.get("google_sign_in")) and not bool(form.get("skip_documents")),
+        visual_checks_enabled=not bool(form.get("skip_visual")),
+        form_error_checks_enabled=not bool(form.get("skip_forms", True)),
+        form_send_empty_forms=not bool(form.get("skip_forms", True))
+        and bool(form.get("send_empty_forms", False)),
+        store_rendered_html=not bool(form.get("skip_rendered_storage")),
+    )

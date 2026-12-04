@@ -138,7 +138,7 @@ the focus probe is the example instead. Replace `x` with your pipeline name.
    - CLI: a `--skip-<x>` option in `src/audit/cli.py`, passed into
      `CrawlConfig`.
    - Server, in `src/audit/web/server.py`: the raw API body in
-     `api_create_scan`, `_build_crawl_config`, and the login scan request
+     `api_create_scan`, `scan_settings.build_crawl_config`, and the login scan request
      model `LocalLoginScanRequest` with the `CrawlConfig` built in
      `api_create_local_login_scan`.
    - Login scans hand `run_crawl` a ready-made fetcher, and `_LazyJs` uses an

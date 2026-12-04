@@ -154,8 +154,17 @@ they must not go out on top of it as it is.
 The older `audit` commands work on the database directly: `crawl`,
 `export`, `status`, `synthesize`. `axcess scan start`, `report export` and
 `scan status` do the same through the server. Two ways to do one thing is
-the drift AGENTS.md rule 9 warns about (`audit crawl` had already lost Alfa,
-the document check, the form check and the worker count). Remove each old
+the drift AGENTS.md rule 9 warns about: on 2026-12-04 `audit crawl` scanned
+4 pages at once where the app scans 8, sent Axcess's own browser name where
+the app sends Chrome's, and had no way to choose Alfa, the worker count or
+the form error check (fixed in step 2).
+
+One more copy remains: New scan's defaults are in the frontend
+(`PUBLIC_DEFAULTS`, `scanPolicy.ts`) and the server's fallbacks in
+`scan_settings.new_scan_form`, and they differ in four checks (AI image
+check, AI review, visual check, form error check). `axcess scan start`
+needs one answer to "what does a scan do when I choose nothing". The
+server should own the defaults and the form should read them from it. Remove each old
 command once the server can be started without a window, so a terminal user
 without the app loses nothing.
 
@@ -164,7 +173,7 @@ without the app loses nothing.
 | # | Step | Status |
 | --- | --- | --- |
 | 1 | This plan, and AGENTS.md's MCP section rewritten to the decisions above | Done |
-| 2 | One scan-settings builder for the app and `audit crawl` (ends the drift) | Not started |
+| 2 | One scan-settings builder for the app and `audit crawl` (ends the drift) | Done |
 | 3 | Security first: loopback Host and Origin guard on every route, per-launch key, owner-only data folders (review H1, M6, M5) | Not started |
 | 3b | `server.json`, and the command's way to find the server with its key | Not started |
 | 4 | Action catalogue and generated subcommands, first actions | Not started |
