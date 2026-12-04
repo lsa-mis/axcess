@@ -254,6 +254,35 @@ adding a second one:
    page address, so stripping only the stored start address would break
    those crawls and still leave the password in the database.
 
+### Who can drive the server, and how
+
+What the access gate (`src/audit/web/access.py`) allows, now (step 3) and
+once the per-launch key lands (3b). Asked by the developer, 2026-12-04.
+
+| Who | Now (step 3) | After 3b |
+| --- | --- | --- |
+| The app window, a browser on this computer (`make run`) | Open: a request from this computer to a local address passes. | Needs the key: the window gets it through `/open?code=…`, made by the launcher (it prints one link at start), the desktop shell or `axcess open`. The link sets an HttpOnly cookie; after that every click and form works as before. |
+| An agent driving a browser on this computer (Playwright, Claude in Chrome) | Same as a browser. | Same as a browser: it opens a one-time link (from the launcher's output, or made with the key in `server.json`, which the person's own account can read) and then has full control of the page. |
+| The `axcess` command, the MCP server, a script on this computer | Open. | Sends the key from `server.json` in a header. |
+| Another device or server, hosted mode (`AUDIT_ACCESS_TOKEN`) | Sends the token in `X-Access-Token` or `Authorization: Bearer`; a browser can still use `?token=` once. | Same headers; a browser pastes the token into a page (sent in the form body, never the address). `?token=` is gone (M1). |
+| Another device, no token set | Refused (403), and `audit serve` will not start on a LAN address. | Same. |
+| A page on another website, in any browser | Its changes (not GET, HEAD, OPTIONS) are refused (403) by the Origin check, token or not. A DNS-rebinding page is refused by the Host check. | Same, and it has no key. |
+
+The Origin check is about web pages, not programs. Browsers always send
+`Origin` with a change, naming the site the page came from, so the server
+can tell a change from its own window from one a foreign page sent. The
+command, MCP and scripts send no `Origin`; the Host check and the token (or,
+after 3b, the key) decide for them.
+
+Before step 3 the local server answered anything that reached its port. It
+listens on 127.0.0.1, but a website open in the person's browser is on the
+same computer: it could send a form POST to `http://127.0.0.1:8765/api/…`
+and change or delete reports, and through DNS rebinding read them (review
+H1, M6). `make serve` without a token only printed a warning and then let
+anyone on the network drive it. In hosted mode the token cookie's
+`SameSite=Lax` mostly stopped a foreign page's changes; the Origin check
+now stops them outright.
+
 ### The review's other fixes, folded into this plan
 
 | Review | What | Where it goes |
