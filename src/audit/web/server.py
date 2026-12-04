@@ -1969,94 +1969,7 @@ def create_app(
         # name throughout. robots.txt rules are still matched against
         # Axcess's own name, as in a public scan.
         login_user_agent = body.chosen_user_agent
-        config = CrawlConfig(
-            seed_url=body.seed_url,
-            search=body.search,
-            max_pages=None if body.all_pages else body.max_pages,
-            max_depth=body.max_depth,
-            rps=body.rps,
-            whole_host=body.whole_host,
-            allow_subdomains=body.include_subdomain,
-            # Login scans reuse an authenticated BrowserContext and a fixed
-            # pool of signed-in tabs, one per worker (each later tab holds a
-            # copy of a sessionStorage sign-in). The cap stays small so
-            # concurrent pages cannot overwhelm the shared session or the
-            # target application while still using modern laptop capacity.
-            concurrency_per_host=body.workers,
-            workers=body.workers,
-            browser_headless=not body.show_browser,
-            user_agent=login_user_agent or settings.user_agent,
-            robots_user_agent=settings.user_agent if login_user_agent else None,
-            user_agent_choice=body.user_agent_choice if login_user_agent else None,
-            request_timeout_s=settings.request_timeout_s,
-            # Optional protected-image analysis uses the same authenticated
-            # browser context and never falls back to anonymous downloads.
-            ocr_enabled=not body.skip_ocr,
-            ocr_language=settings.ocr_language,
-            ocr_min_confidence=settings.ocr_min_confidence,
-            ocr_min_word_count=settings.ocr_min_word_count,
-            vlm_enabled=not body.skip_vlm,
-            vlm_model=settings.vlm_model,
-            vlm_base_url=local_model.base_url if local_model else "http://127.0.0.1:11434",
-            model_backend=local_model.backend if local_model else "ollama",
-            model_socket=local_model.socket_path if local_model else None,
-            model_routes=dict(local_model.routes) or None if local_model else None,
-            vlm_prompt_name=settings.vlm_prompt_name,
-            vlm_concurrency=1,
-            semantic_enabled=not body.skip_semantic and ai_enabled(settings),
-            js_enabled=True,
-            # "Load pages without running scripts": each page's code comes
-            # from the signed-in browser's request client instead
-            # (_run_local_login_background), never an anonymous request. With
-            # it off, every page is rendered in the signed-in browser.
-            js_eager=not body.static_only,
-            browser_only=not body.static_only,
-            # The document check downloads through the signed-in browser
-            # only (file_fetcher in _run_local_login_background), also when
-            # pages load without scripts. Files on other sites are
-            # downloaded too, through that browser: its rules allow any
-            # public site (the developer's decision, 2026-11-30).
-            linked_files_enabled=not body.skip_documents,
-            documents_signed_in=True,
-            # Google files through a second, separate Google sign-in
-            # (2026-11-26): the document check alone uses it
-            # (``_LocalLoginRun.google``). The request refuses it without
-            # the document check.
-            google_sign_in=body.google_sign_in,
-            image_extraction_enabled=not body.skip_ocr,
-            axe_enabled=body.scan_engine in {"axe", "both"},
-            axe_level=body.axe_level,
-            wcag_version=body.wcag_version,
-            alfa_enabled=body.scan_engine in {"alfa", "both"},
-            # Click-Through runs whichever rule check tools the scan uses;
-            # both check the signed-in tab (2026-11-23).
-            interaction_checks_enabled=not body.skip_interaction,
-            keyboard_probe_enabled=not body.skip_keyboard,
-            responsive_checks_enabled=not body.skip_responsive,
-            focus_checks_enabled=not body.skip_focus,
-            markup_checks_enabled=not body.skip_markup,
-            visual_checks_enabled=not body.skip_visual,
-            form_error_checks_enabled=not body.skip_forms,
-            form_send_empty_forms=not body.skip_forms and body.send_empty_forms,
-            # A marked element screenshot is what makes a finding reviewable
-            # without re-running the sign-in, so an authenticated scan needs
-            # them at least as much as an anonymous one. It is also the same
-            # class of evidence as the rendered page it is cropped from: both
-            # are post-sign-in content. Capture by default and let the one
-            # "do not store rendered pages" opt-out govern both, the way the
-            # interaction probe's capture_states gate does below. The
-            # protected-agent pipeline is separate and stays off, see
-            # docs/protected-scans.md.
-            capture_screenshots=not body.skip_rendered_storage,
-            store_rendered_html=not body.skip_rendered_storage,
-            ignore_robots=body.ignore_robots,
-            # The signed-in context lives in this process's memory and dies
-            # with it, so nothing can continue this scan later. Say so on the
-            # row: an ordinary crawl of the same seed used to adopt it while
-            # it was still running, mixing signed-out pages into a signed-in
-            # report and rewriting the config that identified it as one.
-            resumable=False,
-        )
+        config = _sign_in_crawl_config(body, settings, local_model)
         session = ManualAuthenticationSession(
             seed_url=body.seed_url,
             approved_target_origins=(body.target_origin,),
@@ -5151,12 +5064,23 @@ def _validate_seed_url(url: str) -> str | None:
     return None
 
 
-def _build_crawl_config(form: dict[str, Any], settings: Settings) -> CrawlConfig:
+def _build_crawl_config(
+    form: Mapping[str, Any],
+    settings: Settings,
+    *,
+    model_endpoint: ModelEndpoint | None = None,
+) -> CrawlConfig:
+    """A scan's settings from New scan's choices: the one builder for a
+    public scan and a sign-in scan (``_sign_in_crawl_config`` adds what only
+    a sign-in scan has). ``model_endpoint`` is the AI service the scan may
+    use; a sign-in scan passes the one on this computer
+    (``_local_login_model_endpoint``)."""
     scan_engine = str(form.get("scan_engine") or "").lower()
     if scan_engine not in {"axe", "alfa", "both"}:
         # Legacy non-browser callers retain the original axe-default behavior.
         scan_engine = "axe"
-    model_endpoint = endpoint_from_settings(settings)
+    if model_endpoint is None:
+        model_endpoint = endpoint_from_settings(settings)
     # A browser name chosen on New scan (already checked by
     # ``user_agent_refusal``); otherwise the server's own name. robots.txt
     # is matched against the server's own name either way.
@@ -5227,6 +5151,62 @@ def _build_crawl_config(form: dict[str, Any], settings: Settings) -> CrawlConfig
         form_send_empty_forms=not bool(form.get("skip_forms", True))
         and bool(form.get("send_empty_forms", False)),
         store_rendered_html=not bool(form.get("skip_rendered_storage")),
+    )
+
+
+# The AI service a sign-in scan names when it uses none: Ollama on this
+# computer's loopback address, never another computer.
+_LOOPBACK_OLLAMA = ModelEndpoint(backend="ollama", base_url="http://127.0.0.1:11434")
+
+
+def _sign_in_crawl_config(
+    body: LocalLoginScanRequest, settings: Settings, local_model: ModelEndpoint | None
+) -> CrawlConfig:
+    """A sign-in scan's settings: a public scan's (``_build_crawl_config``),
+    plus only what a sign-in scan does differently.
+
+    Until 2026-12-04 this was a second hand-written copy of every field. It
+    had drifted: the AI review ignored the model chosen in AI setup; with
+    "Load pages without running scripts" on, Click-Through stayed on with no
+    browser to click in; and the local AI checks ran one at a time whatever
+    the administrator set. The differences that remain are on purpose.
+    """
+    form = {
+        **body.model_dump(),
+        "url": body.seed_url,
+        "search": body.search,
+        "max_pages": None if body.all_pages else body.max_pages,
+    }
+    # The AI service on this computer only: signed-in content never goes to
+    # another one (``_local_login_model_endpoint``).
+    config = _build_crawl_config(form, settings, model_endpoint=local_model or _LOOPBACK_OLLAMA)
+    return replace(
+        config,
+        # Every page renders in the signed-in browser, unless "Load pages
+        # without running scripts" is on: then each page's code comes from the
+        # signed-in browser's request client (_run_local_login_background),
+        # never an anonymous request.
+        browser_only=not body.static_only,
+        # The document check downloads through the signed-in browser only
+        # (file_fetcher in _run_local_login_background), also when pages load
+        # without scripts. Files on other sites are downloaded too, through
+        # that browser: its rules allow any public site (the developer's
+        # decision, 2026-11-30).
+        documents_signed_in=True,
+        # Images download through the signed-in browser, never anonymously,
+        # and only when the image text check runs.
+        image_extraction_enabled=not body.skip_ocr,
+        # A marked element screenshot is post-sign-in content, like the
+        # rendered page it is cropped from, so the one "do not store rendered
+        # pages" choice governs both, as the Click-Through states' capture
+        # does. A public scan keeps its screenshots either way.
+        capture_screenshots=not body.skip_rendered_storage,
+        # The signed-in context lives in this process's memory and dies with
+        # it, so nothing can continue this scan later. Say so on the row: an
+        # ordinary crawl of the same seed used to adopt it while it was still
+        # running, mixing signed-out pages into a signed-in report and
+        # rewriting the config that identified it as one.
+        resumable=False,
     )
 
 
