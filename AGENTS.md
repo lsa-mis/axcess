@@ -148,7 +148,39 @@ Existing product constraints are load-bearing:
 - Hosted/LAN use must remain private-network or access-gated. This crawler
   must never be exposed as an unrestricted public URL.
 
-## Per-report MCP conversation: target design
+## The `axcess` command and the agent (MCP) server
+
+Decided by the developer on 2026-12-04; the plan and its progress are in
+`docs/internal/command-line-and-agents-plan.md`.
+
+1. A person at a terminal and an outside AI agent can do **everything the
+   app window can do**, through the `axcess` command and the `axcess mcp`
+   server. That includes starting and stopping scans, changing statuses,
+   manual checks, deleting reports and exports.
+2. Both reach the app's server (`/api/*`) through the action catalogue in
+   `src/audit/actions/`. They never read or write the database themselves,
+   and neither copies the other: each action is described once and both
+   are generated from it. A new server route goes in the catalogue, or in
+   its list of routes left out with a reason, in the same change.
+3. The outside agent's MCP tools are **not** limited to read-only. The
+   person confirms tool calls in their own agent client, not in Axcess.
+   Do not put the in-app chat's limits below back on them.
+4. Reports made with a sign-in reach the command and MCP **only after the
+   person turns that on**. The server enforces it, not the client.
+5. Text from scanned pages in any result (page text, OCR text, page code,
+   selectors, addresses) is untrusted data and is marked as such, because
+   an agent may act on what it reads.
+6. `axcess open` opens the app window at Axcess's own addresses only,
+   never an outside URL, and there is no `axcess://` link scheme.
+7. The command and MCP prove their right to the server with its
+   per-launch key, never by being on the same computer (security review
+   2026-12-03, H1). Record what they change in the security event log.
+
+## Per-report chat inside the app: target design
+
+The in-app chat is a different feature from the outside agent's MCP server
+above. It keeps the read-only, report-scoped design below unless the person
+approves more (developer, 2026-12-04).
 
 The desired feature is a brief, evidence-grounded conversation attached to a
 single accessibility report. It is **not implemented yet**. Build it
@@ -177,9 +209,9 @@ an external model.
 ### MCP server boundary
 
 Add a dedicated transport/service (for example `src/audit/mcp_server.py`),
-not MCP endpoints scattered through `server.py`. Its default capability set
-is read-only and every tool takes a `scan_id` or receives one from a
-server-side session scope:
+not MCP endpoints scattered through `server.py`. The in-app chat's
+capability set is read-only and every tool takes a `scan_id` or receives
+one from a server-side session scope:
 
 | Tool | Purpose | Required guard |
 | --- | --- | --- |
@@ -190,12 +222,14 @@ server-side session scope:
 | `get_coverage_and_limitations` | Enabled/skipped methods and manual-review caveats. | Always include when discussing report completeness. |
 | `compare_reports` | Explicit opt-in diff between two reports of the same normalized scope. | Exact two IDs, no implicit comparison. |
 
-Do not expose raw SQL, arbitrary filesystem paths, arbitrary URLs, the
-access-token value, or a general HTTP-fetch tool through MCP. Do not make
-`set_status`, `create_scan`, deletion, or export MCP tools in the first
-release. If write tools are later added, require a dedicated authenticated
-application endpoint, an explicit confirmation token bound to the exact
-record IDs and requested transition, and an audit record with actor identity.
+Do not expose raw SQL, arbitrary filesystem paths, the access-token value,
+or a general HTTP-fetch tool through any MCP server; the only outside
+address an agent may give is a scan's starting address, as in New scan. Do
+not give the in-app chat `set_status`, `create_scan`, deletion, or export
+tools in its first release. If write tools are later added to it, require a
+dedicated authenticated application endpoint, an explicit confirmation
+token bound to the exact record IDs and requested transition, and an audit
+record with actor identity.
 
 The MCP layer must reuse repository/query functions rather than duplicate SQL
 where possible: `issues.list_issues`, `issues.get_issue_detail`,
