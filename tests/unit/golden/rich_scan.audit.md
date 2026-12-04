@@ -5,7 +5,7 @@ _Generated 2026-04-22 12:00 UTC by Axcess._
 **Seed URL:** https://example.org/
 **Audited against:** WCAG 2.2 Level AA
 **Pages crawled:** 5
-**Detection methods used:** axe-core (deterministic DOM rules), Siteimprove Alfa (ACT rules), dynamic keyboard-trap probe, per-criterion LLM analyzer, image-of-text VLM
+**Detection methods used:** Rule check (axe), Rule check (Alfa), Keyboard check, AI review, Image text check
 
 ## Executive summary
 
@@ -294,7 +294,7 @@ The same findings, re-sliced by who fixes them. Hand each team their pack.
 
 **WCAG:** SC 1.3.1, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -330,7 +330,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-12_
 
 **WCAG:** SC 1.3.1, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -366,7 +366,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-24_
 
 **WCAG:** SC 1.3.1, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -402,7 +402,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-36_
 
 **WCAG:** SC 1.3.1, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -437,7 +437,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-04_
 
 **WCAG:** SC 1.3.1, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -472,7 +472,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-08_
 
 **WCAG:** SC 1.3.1, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -507,7 +507,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-16_
 
 **WCAG:** SC 1.3.1, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -542,7 +542,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-20_
 
 **WCAG:** SC 1.3.1, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -577,7 +577,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-28_
 
 **WCAG:** SC 1.3.1, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -610,7 +610,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-32_
 
 **WCAG:** SC 1.1.1 Non-text Content, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -654,7 +654,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/image-alt_
 
 **WCAG:** SC 1.4.3 Contrast (Minimum), Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 3 finding(s) on **2** page(s).
 
@@ -702,7 +702,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/color-contrast_
 
 **WCAG:** SC 2.4.7, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -738,7 +738,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-09_
 
 **WCAG:** SC 2.4.7, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -774,7 +774,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-21_
 
 **WCAG:** SC 2.4.7, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -808,7 +808,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-33_
 
 **WCAG:** SC 2.4.4 Link Purpose (In Context), Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 12 finding(s) on **1** page(s).
 
@@ -875,7 +875,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/link-name_
 
 **WCAG:** SC 1.4.6 Contrast (Enhanced), Level AAA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -921,7 +921,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/color-contrast-enhanced_
 
 **WCAG:** SC 2.4.7, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -956,7 +956,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-01_
 
 **WCAG:** SC 2.4.7, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -991,7 +991,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-05_
 
 **WCAG:** SC 2.4.7, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1026,7 +1026,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-13_
 
 **WCAG:** SC 2.4.7, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1061,7 +1061,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-17_
 
 **WCAG:** SC 2.4.7, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1096,7 +1096,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-25_
 
 **WCAG:** SC 2.4.7, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1131,7 +1131,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-29_
 
 **WCAG:** SC 1.3.1, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -1165,7 +1165,7 @@ Users relying on assistive technology hit a barrier here.
 
 **WCAG:** SC 3.3.2, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -1201,7 +1201,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-06_
 
 **WCAG:** SC 3.3.2, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -1237,7 +1237,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-18_
 
 **WCAG:** SC 3.3.2, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -1273,7 +1273,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-30_
 
 **WCAG:** SC 3.3.2, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1308,7 +1308,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-02_
 
 **WCAG:** SC 3.3.2, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1343,7 +1343,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-10_
 
 **WCAG:** SC 3.3.2, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1378,7 +1378,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-14_
 
 **WCAG:** SC 3.3.2, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1413,7 +1413,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-22_
 
 **WCAG:** SC 3.3.2, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1448,7 +1448,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-26_
 
 **WCAG:** SC 3.3.2, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1483,7 +1483,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-34_
 
 **WCAG:** SC 1.1.1, Level A
 
-**Detected by:** Siteimprove Alfa (ACT rules).
+**Detected by:** Rule check (Alfa).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1527,7 +1527,7 @@ _Rule docs: https://alfa.siteimprove.com/rules/sia-r2_
 
 **WCAG:** SC 2.4.4 Link Purpose (In Context), Level A
 
-**Detected by:** per-criterion LLM analyzer.
+**Detected by:** AI review.
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1586,7 +1586,7 @@ _Rule docs: https://www.w3.org/WAI/WCAG22/Understanding/link-purpose-in-context.
 
 **WCAG:** SC 2.5.8, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -1622,7 +1622,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-03_
 
 **WCAG:** SC 2.5.8, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -1658,7 +1658,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-15_
 
 **WCAG:** SC 2.5.8, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 2 finding(s) on **2** page(s).
 
@@ -1694,7 +1694,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-27_
 
 **WCAG:** SC 2.5.8, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1729,7 +1729,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-07_
 
 **WCAG:** SC 2.5.8, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1764,7 +1764,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-11_
 
 **WCAG:** SC 2.5.8, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1799,7 +1799,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-19_
 
 **WCAG:** SC 2.5.8, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1834,7 +1834,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-23_
 
 **WCAG:** SC 2.5.8, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -1869,7 +1869,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/fixture-rule-31_
 
 **WCAG:** SC 2.5.8, Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 

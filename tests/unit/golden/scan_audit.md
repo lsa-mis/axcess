@@ -4,7 +4,7 @@
 **Seed URL:** http://example.com/
 **Audited against:** WCAG 2.2 Level AA
 **Pages crawled:** 2
-**Detection methods used:** axe-core (deterministic DOM rules), dynamic keyboard-trap probe, per-criterion LLM analyzer, image-of-text VLM
+**Detection methods used:** Rule check (axe), Keyboard check, AI review, Image text check
 
 ## Executive summary
 
@@ -183,7 +183,7 @@ The same findings, re-sliced by who fixes them. Hand each team their pack.
 
 **WCAG:** SC 1.1.1 Non-text Content, Level A
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -227,7 +227,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/image-alt_
 
 **WCAG:** SC 1.4.3 Contrast (Minimum), Level AA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 
@@ -273,7 +273,7 @@ _Rule docs: https://dequeuniversity.com/rules/axe/4.10/color-contrast_
 
 **WCAG:** SC 1.4.6, Level AAA
 
-**Detected by:** axe-core (deterministic DOM rules).
+**Detected by:** Rule check (axe).
 
 **Where:** 1 finding(s) on **1** page(s).
 

@@ -293,7 +293,7 @@ def test_audit_report_unifies_all_four_pipelines(
     # And the methods line in the header names them.
     methods_line = md.split("**Detection methods used:**", 1)[1].split("\n", 1)[0]
     assert "keyboard" in methods_line.lower()
-    assert "llm" in methods_line.lower()
+    assert "ai review" in methods_line.lower()
 
 
 def test_audit_report_has_holistic_rollups(tmp_db: sqlite3.Connection) -> None:

@@ -105,6 +105,7 @@ from audit.exports.markdown_report import render_markdown
 from audit.exports.redaction import redact_export, scan_locators
 from audit.exports.xlsx_export import render_xlsx
 from audit.labels import (
+    CHECK_LABEL,
     CLICK_THROUGH,
     CLICK_THROUGH_STATE,
     CLICK_THROUGH_STATES,
@@ -6223,7 +6224,7 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         {
             "key": "axe",
             "label": (
-                f"Rule check (axe), WCAG {stored_wcag_version(cfg)} "
+                f"{CHECK_LABEL['axe']}, WCAG {stored_wcag_version(cfg)} "
                 f"Level {cfg.get('axe_level', 'AA')}"
             ),
             "enabled": (flag("axe_enabled") and rendered) or axe_ran_counters,
@@ -6236,7 +6237,7 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         },
         {
             "key": "alfa",
-            "label": "Rule check (Alfa)",
+            "label": CHECK_LABEL["alfa"],
             "enabled": flag("alfa_enabled", default=False) or alfa_ran_counters,
             "checked_count": int(scan.get("alfa_pages_scanned") or 0),
             "total_count": page_count,
@@ -6253,7 +6254,7 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         },
         {
             "key": "markup",
-            "label": "Page code check",
+            "label": CHECK_LABEL["markup"],
             # Scans before migration 0038 never ran it and stored no setting.
             "enabled": (flag("markup_checks_enabled", default=False) and rendered)
             or markup_pages > 0,
@@ -6273,7 +6274,7 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         },
         {
             "key": "image",
-            "label": "Image text check",
+            "label": CHECK_LABEL["image"],
             "enabled": flag("ocr_enabled") and flag("vlm_enabled"),
             "checked_count": coverage["analyzed_images"],
             "total_count": coverage["discovered_images"],
@@ -6284,7 +6285,7 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         },
         {
             "key": "semantic",
-            "label": "AI review",
+            "label": CHECK_LABEL["semantic"],
             "enabled": flag("semantic_enabled"),
             "checked_count": int(scan.get("semantic_pages_analyzed") or 0),
             "total_count": page_count,
@@ -6298,7 +6299,7 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         },
         {
             "key": "keyboard",
-            "label": "Keyboard check",
+            "label": CHECK_LABEL["keyboard"],
             # Pre-flip scans never ran it (old default False).
             "enabled": flag("keyboard_probe_enabled", default=False) and rendered,
             "checked_count": int(scan.get("keyboard_pages_probed") or 0),
@@ -6311,7 +6312,7 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         },
         {
             "key": "responsive",
-            "label": "Zoom and layout check",
+            "label": CHECK_LABEL["responsive"],
             "enabled": flag("responsive_checks_enabled", default=False) and rendered,
             "checked_count": int(scan.get("responsive_pages_probed") or 0),
             "total_count": coverage["rendered_pages"],
@@ -6352,7 +6353,7 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         },
         {
             "key": "forms",
-            "label": "Form error check",
+            "label": CHECK_LABEL["forms"],
             # Off unless the scan turned it on (New scan does, by default, for
             # public websites); never in a sign-in scan.
             "enabled": flag("form_error_checks_enabled", default=False) and rendered,

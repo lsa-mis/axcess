@@ -52,6 +52,7 @@ from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import InteractionCoverage
 from audit.exports.redaction import redact_evidence
 from audit.labels import (
+    CHECK_LABEL,
     CHECK_TYPES,
     CLICK_THROUGH,
     CLICK_THROUGH_STATES_LABEL,
@@ -119,18 +120,8 @@ _PRINCIPLE = {
 
 # Human-readable label for the pipeline that produced an issue. Drives the
 # coverage section and the per-card method note.
-_PIPELINE_LABEL = {
-    "axe": "axe-core (deterministic DOM rules)",
-    "alfa": "Siteimprove Alfa (ACT rules)",
-    "image": "image-of-text VLM",
-    "semantic": "per-criterion LLM analyzer",
-    "keyboard": "dynamic keyboard-trap probe",
-    "responsive": "responsive & zoom probe",
-    "focus": "live-page focus probe",
-    "visual": "visual order and media playback probe",
-    "markup": "page code check (deterministic DOM questions axe-core does not ask)",
-    "forms": "form error check",
-}
+# Each check by its interface name, from the one table (``audit.labels``).
+_PIPELINE_LABEL: dict[str, str] = dict(CHECK_LABEL)
 
 # Static description of each detection pipeline for the coverage section.
 # Editorial, not derived, what each method can and can't see. The

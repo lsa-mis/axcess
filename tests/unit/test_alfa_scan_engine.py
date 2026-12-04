@@ -486,7 +486,7 @@ def test_alfa_only_exports_keep_review_outcomes_distinct(tmp_db: sqlite3.Connect
     scan = collect_scan(tmp_db, scan_id, ui_base_url="http://127.0.0.1:8765")
     markdown = render_markdown(scan)
     assert "## WCAG DOM-engine findings" in markdown
-    assert "**Source:** Siteimprove Alfa" in markdown
+    assert "**Source:** Rule check (Alfa)" in markdown
     assert "Not sure: a person must decide (Alfa could not tell)" in markdown
 
     structured_report = render_audit_report(scan, conn=tmp_db)

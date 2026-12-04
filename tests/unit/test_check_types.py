@@ -76,3 +76,18 @@ def test_every_page_check_is_a_check_type() -> None:
     assert set(PAGE_CHECK_TYPES) < set(CHECK_TYPES)
     assert "forms" in PAGE_CHECK_TYPES
     assert "image" not in PAGE_CHECK_TYPES
+
+
+def test_check_names_match_the_app() -> None:
+    """The exports name each check as the app does (lib/terms.ts)."""
+    import re
+    from pathlib import Path
+
+    from audit.labels import CHECK_LABEL
+
+    terms = Path(__file__).resolve().parents[2] / "src/audit/web/frontend/src/lib/terms.ts"
+    text = terms.read_text()
+    block = text[text.index("export const CHECK_LABEL") :]
+    block = block[: block.index("};")]
+    app = dict(re.findall(r'^\s*(\w+): "([^"]+)",', block, re.M))
+    assert app == CHECK_LABEL

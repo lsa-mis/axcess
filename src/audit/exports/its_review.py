@@ -132,6 +132,7 @@ from audit import coverage_matrix, evaluation
 from audit.exports.audit_report import plain_text
 from audit.exports.collector import ExportScan
 from audit.exports.dates import long_date
+from audit.labels import CHECK_LABEL
 from audit.logging import get_logger
 from audit.web import issues
 
@@ -285,21 +286,8 @@ _ABILITY_GROUPS = {
     "cognition": "Neurodivergent",
 }
 
-# Each check by its interface name. Mirrors CHECK_LABEL in
-# web/frontend/src/lib/terms.ts so the workbook names a check as the app does.
-_CHECK_LABEL = {
-    "axe": "Rule check (axe)",
-    "alfa": "Rule check (Alfa)",
-    "keyboard": "Keyboard check",
-    "responsive": "Zoom and layout check",
-    "focus": "Focus check",
-    "visual": "Motion and reading-order check",
-    "semantic": "AI review",
-    "image": "Image text check",
-    # The form error check (WCAG 3.3.1), as the app names it (lib/terms.ts).
-    "forms": "Form error check",
-    "markup": "Page code check",
-}
+# Each check by its interface name, from the one table (``audit.labels``).
+_CHECK_LABEL = CHECK_LABEL
 
 # The template writes each criterion as "<number> <en dash> <name>".
 _EN_DASH = "\u2013"

@@ -159,3 +159,24 @@ CHECK_TYPES: tuple[CheckType, ...] = (
 #: The check types whose occurrences are stored per page, in
 #: ``page_a11y_findings``: every type but the image text check.
 PAGE_CHECK_TYPES: tuple[CheckType, ...] = tuple(t for t in CHECK_TYPES if t != "image")
+
+#: Each check by its interface name, with the tool in parentheses where it
+#: helps (docs/plain-language.md). Mirrors ``CHECK_LABEL`` in
+#: ``web/frontend/src/lib/terms.ts`` (``tests/unit/test_check_types.py``
+#: keeps them in step), so the app, the exports and the hosted service's
+#: export name a check the same way. The exports used to keep their own
+#: names ("Semantic analyzer", "Keyboard probe", "per-criterion LLM
+#: analyzer") long after the app had changed them.
+CHECK_LABEL: dict[str, str] = {
+    "axe": "Rule check (axe)",
+    "alfa": "Rule check (Alfa)",
+    "keyboard": "Keyboard check",
+    "responsive": "Zoom and layout check",
+    "focus": "Focus check",
+    "visual": "Motion and reading-order check",
+    "forms": "Form error check",
+    "markup": "Page code check",
+    "semantic": "AI review",
+    "image": "Image text check",
+    "protected_image": "Image text check",
+}

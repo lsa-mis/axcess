@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from audit import coverage_matrix, evaluation
+from audit.labels import CHECK_LABEL
 from audit.protected.models import ProtectedScanRecord, ProtectedScanStatus
 
 
@@ -29,13 +30,11 @@ class ProtectedExportError(ValueError):
 _MAX_ISSUE_GROUPS: Final = 250
 _RULE_ID = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,127}$")
 _WCAG_SC = re.compile(r"^\d\.\d\.\d$")
+# The hosted service's checks, named as the app names them
+# (``audit.labels.CHECK_LABEL``). Only these sources are exported.
 _PIPELINE_LABELS: Final = {
-    "axe": "axe-core",
-    "alfa": "Alfa",
-    "keyboard": "Keyboard probe",
-    "responsive": "Responsive probe",
-    "focus": "Focus probe",
-    "protected_image": "Protected in-memory image lead",
+    key: CHECK_LABEL[key]
+    for key in ("axe", "alfa", "keyboard", "responsive", "focus", "protected_image")
 }
 _IMPACTS: Final = frozenset({"critical", "serious", "moderate", "minor"})
 _OUTCOMES: Final = frozenset({"failed", "cant_tell"})

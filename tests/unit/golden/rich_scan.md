@@ -99,7 +99,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 ### Top 30 DOM-engine findings
 
 ### [critical] fixture-rule-12, SC 1.3.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 12 synthetic check
 - **Page:** https://example.org/
@@ -110,7 +110,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-41
 
 ### [critical] fixture-rule-20, SC 1.3.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 20 synthetic check
 - **Page:** https://example.org/
@@ -121,7 +121,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-52
 
 ### [critical] fixture-rule-24, SC 1.3.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 24 synthetic check
 - **Page:** https://example.org/
@@ -132,7 +132,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-57
 
 ### [critical] fixture-rule-36, SC 1.3.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 36 synthetic check
 - **Page:** https://example.org/
@@ -143,7 +143,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-73
 
 ### [critical] image-alt, SC 1.1.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Images must have alternative text
 - **Page:** https://example.org/
@@ -154,7 +154,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-5
 
 ### [critical] keyboard-trap-stuck, SC 2.1.2 (Level A)
-- **Source:** Keyboard probe
+- **Source:** Keyboard check
 - **Outcome:** Not sure: a person must decide (a check that cannot be sure)
 - **Rule:** Keyboard users must be able to leave the component.
 - **Page:** https://example.org/
@@ -165,7 +165,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-78
 
 ### [critical] fixture-rule-12, SC 1.3.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 12 synthetic check
 - **Page:** https://example.org/about
@@ -176,7 +176,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/2#finding-42
 
 ### [critical] fixture-rule-16, SC 1.3.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 16 synthetic check
 - **Page:** https://example.org/about
@@ -187,7 +187,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/2#finding-47
 
 ### [critical] fixture-rule-24, SC 1.3.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 24 synthetic check
 - **Page:** https://example.org/about
@@ -198,7 +198,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/2#finding-58
 
 ### [critical] fixture-rule-36, SC 1.3.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 36 synthetic check
 - **Page:** https://example.org/about
@@ -209,7 +209,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/2#finding-74
 
 ### [critical] fixture-rule-04, SC 1.3.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 04 synthetic check
 - **Page:** https://example.org/blog
@@ -220,7 +220,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/5#finding-31
 
 ### [critical] fixture-rule-32, SC 1.3.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 32 synthetic check
 - **Page:** https://example.org/contact
@@ -231,7 +231,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/3#finding-68
 
 ### [critical] label, SC 4.1.2 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Confirmed as a problem, risk accepted
 - **Rule:** Form elements must have labels
 - **Page:** https://example.org/contact
@@ -242,7 +242,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/3#finding-18
 
 ### [critical] fixture-rule-08, SC 1.3.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 08 synthetic check
 - **Page:** https://example.org/products
@@ -253,7 +253,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/4#finding-36
 
 ### [critical] fixture-rule-28, SC 1.3.1 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 28 synthetic check
 - **Page:** https://example.org/products
@@ -264,7 +264,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/4#finding-63
 
 ### [serious] color-contrast, SC 1.4.3 (Level AA)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Elements must meet minimum color contrast
 - **Page:** https://example.org/
@@ -275,7 +275,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-1
 
 ### [serious] color-contrast, SC 1.4.3 (Level AA)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Elements must meet minimum color contrast
 - **Page:** https://example.org/
@@ -286,7 +286,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-2
 
 ### [serious] fixture-rule-05, SC 2.4.7 (Level AA)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 05 synthetic check
 - **Page:** https://example.org/
@@ -297,7 +297,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-32
 
 ### [serious] fixture-rule-09, SC 2.4.7 (Level AA)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 09 synthetic check
 - **Page:** https://example.org/
@@ -308,7 +308,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-37
 
 ### [serious] fixture-rule-21, SC 2.4.7 (Level AA)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 21 synthetic check
 - **Page:** https://example.org/
@@ -319,7 +319,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-53
 
 ### [serious] fixture-rule-25, SC 2.4.7 (Level AA)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 25 synthetic check
 - **Page:** https://example.org/
@@ -330,7 +330,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-59
 
 ### [serious] fixture-rule-33, SC 2.4.7 (Level AA)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Fixture rule 33 synthetic check
 - **Page:** https://example.org/
@@ -341,7 +341,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-69
 
 ### [serious] link-name, SC 4.1.2 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Links must have discernible text
 - **Page:** https://example.org/
@@ -352,7 +352,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-6
 
 ### [serious] link-name, SC 4.1.2 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Links must have discernible text
 - **Page:** https://example.org/
@@ -363,7 +363,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-7
 
 ### [serious] link-name, SC 4.1.2 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Links must have discernible text
 - **Page:** https://example.org/
@@ -374,7 +374,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-8
 
 ### [serious] link-name, SC 4.1.2 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Links must have discernible text
 - **Page:** https://example.org/
@@ -385,7 +385,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-9
 
 ### [serious] link-name, SC 4.1.2 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Links must have discernible text
 - **Page:** https://example.org/
@@ -396,7 +396,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-10
 
 ### [serious] link-name, SC 4.1.2 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Links must have discernible text
 - **Page:** https://example.org/
@@ -407,7 +407,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-11
 
 ### [serious] link-name, SC 4.1.2 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Links must have discernible text
 - **Page:** https://example.org/
@@ -418,7 +418,7 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 - **Review:** http://127.0.0.1:8765/app/scans/1/pages/1#finding-12
 
 ### [serious] link-name, SC 4.1.2 (Level A)
-- **Source:** axe-core
+- **Source:** Rule check (axe)
 - **Outcome:** Failed automated rule outcome
 - **Rule:** Links must have discernible text
 - **Page:** https://example.org/
@@ -432,83 +432,83 @@ axe-core found 74 violation(s) across 5 page(s); Siteimprove Alfa returned 1 fai
 
 | # | Source | Outcome | Impact | WCAG SC | Level | Rule | Page |
 | ---: | --- | --- | --- | --- | --- | --- | --- |
-| 41 | axe-core | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-12` | https://example.org/ |
-| 52 | axe-core | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-20` | https://example.org/ |
-| 57 | axe-core | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-24` | https://example.org/ |
-| 73 | axe-core | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-36` | https://example.org/ |
-| 5 | axe-core | Failed automated rule outcome | critical | 1.1.1 | A | `image-alt` | https://example.org/ |
-| 78 | Keyboard probe | Not sure: a person must decide (a check that cannot be sure) | critical | 2.1.2 | A | `keyboard-trap-stuck` | https://example.org/ |
-| 42 | axe-core | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-12` | https://example.org/about |
-| 47 | axe-core | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-16` | https://example.org/about |
-| 58 | axe-core | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-24` | https://example.org/about |
-| 74 | axe-core | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-36` | https://example.org/about |
-| 31 | axe-core | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-04` | https://example.org/blog |
-| 68 | axe-core | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-32` | https://example.org/contact |
-| 18 | axe-core | Confirmed as a problem, risk accepted | critical | 4.1.2 | A | `label` | https://example.org/contact |
-| 36 | axe-core | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-08` | https://example.org/products |
-| 63 | axe-core | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-28` | https://example.org/products |
-| 1 | axe-core | Failed automated rule outcome | serious | 1.4.3 | AA | `color-contrast` | https://example.org/ |
-| 2 | axe-core | Failed automated rule outcome | serious | 1.4.3 | AA | `color-contrast` | https://example.org/ |
-| 32 | axe-core | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-05` | https://example.org/ |
-| 37 | axe-core | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-09` | https://example.org/ |
-| 53 | axe-core | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-21` | https://example.org/ |
-| 59 | axe-core | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-25` | https://example.org/ |
-| 69 | axe-core | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-33` | https://example.org/ |
-| 6 | axe-core | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
-| 7 | axe-core | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
-| 8 | axe-core | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
-| 9 | axe-core | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
-| 10 | axe-core | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
-| 11 | axe-core | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
-| 12 | axe-core | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
-| 13 | axe-core | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
-| 14 | axe-core | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
-| 15 | axe-core | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
-| 16 | axe-core | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
-| 17 | axe-core | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
-| 3 | axe-core | Failed automated rule outcome | serious | 1.4.3 | AA | `color-contrast` | https://example.org/about |
-| 19 | axe-core | Failed automated rule outcome | serious | 1.4.6 | AAA | `color-contrast-enhanced` | https://example.org/about |
-| 27 | axe-core | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-01` | https://example.org/about |
-| 38 | axe-core | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-09` | https://example.org/about |
-| 54 | axe-core | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-21` | https://example.org/about |
-| 70 | axe-core | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-33` | https://example.org/about |
-| 64 | axe-core | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-29` | https://example.org/blog |
-| 4 | axe-core | Checked, not a problem | serious | 1.4.3 | AA | `color-contrast` | https://example.org/contact |
-| 48 | axe-core | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-17` | https://example.org/contact |
-| 43 | axe-core | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-13` | https://example.org/products |
-| 25 | axe-core | Failed automated rule outcome | moderate | 1.3.1 | A | `fixture-empty-help` | https://example.org/ |
-| 33 | axe-core | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-06` | https://example.org/ |
-| 39 | axe-core | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-10` | https://example.org/ |
-| 49 | axe-core | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-18` | https://example.org/ |
-| 65 | axe-core | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-30` | https://example.org/ |
-| 20 | axe-core | Failed automated rule outcome | moderate | n/a | n/a | `page-has-heading-one` | https://example.org/ |
-| 75 | Semantic analyzer | Not sure: a person must decide (a check that cannot be sure) | moderate | 2.4.4 | A | `semantic:2.4.4` | https://example.org/ |
-| 34 | axe-core | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-06` | https://example.org/about |
-| 50 | axe-core | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-18` | https://example.org/about |
-| 60 | axe-core | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-26` | https://example.org/about |
-| 66 | axe-core | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-30` | https://example.org/about |
-| 21 | axe-core | Failed automated rule outcome | moderate | n/a | n/a | `page-has-heading-one` | https://example.org/about |
-| 76 | Semantic analyzer | Not sure: a person must decide (a check that cannot be sure) | moderate | 2.4.4 | A | `semantic:2.4.4` | https://example.org/about |
-| 26 | axe-core | Failed automated rule outcome | moderate | 1.3.1 | A | `fixture-empty-help` | https://example.org/blog |
-| 44 | axe-core | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-14` | https://example.org/blog |
-| 71 | axe-core | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-34` | https://example.org/blog |
-| 24 | axe-core | Failed automated rule outcome | moderate | n/a | n/a | `region` | https://example.org/blog |
-| 28 | axe-core | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-02` | https://example.org/contact |
-| 55 | axe-core | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-22` | https://example.org/contact |
-| 77 | Semantic analyzer | Confirmed as a problem, fix planned | moderate | 2.4.4 | A | `semantic:2.4.4` | https://example.org/contact |
-| 22 | axe-core | Failed automated rule outcome | moderate | n/a | n/a | `page-has-heading-one` | https://example.org/products |
-| 23 | axe-core | Failed automated rule outcome | moderate | n/a | n/a | `region` | https://example.org/products |
-| 29 | axe-core | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-03` | https://example.org/ |
-| 45 | axe-core | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-15` | https://example.org/ |
-| 61 | axe-core | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-27` | https://example.org/ |
-| 72 | axe-core | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-35` | https://example.org/ |
-| 30 | axe-core | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-03` | https://example.org/about |
-| 40 | axe-core | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-11` | https://example.org/about |
-| 46 | axe-core | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-15` | https://example.org/about |
-| 62 | axe-core | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-27` | https://example.org/about |
-| 67 | axe-core | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-31` | https://example.org/about |
-| 51 | axe-core | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-19` | https://example.org/blog |
-| 35 | axe-core | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-07` | https://example.org/contact |
-| 56 | axe-core | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-23` | https://example.org/products |
-| 79 | Siteimprove Alfa | Failed automated rule outcome | n/a | 1.1.1 | A | `sia-r2` | https://example.org/ |
-| 80 | Siteimprove Alfa | Not sure: a person must decide (Alfa could not tell) | n/a | 2.5.8 | AA | `sia-r111` | https://example.org/about |
+| 41 | Rule check (axe) | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-12` | https://example.org/ |
+| 52 | Rule check (axe) | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-20` | https://example.org/ |
+| 57 | Rule check (axe) | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-24` | https://example.org/ |
+| 73 | Rule check (axe) | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-36` | https://example.org/ |
+| 5 | Rule check (axe) | Failed automated rule outcome | critical | 1.1.1 | A | `image-alt` | https://example.org/ |
+| 78 | Keyboard check | Not sure: a person must decide (a check that cannot be sure) | critical | 2.1.2 | A | `keyboard-trap-stuck` | https://example.org/ |
+| 42 | Rule check (axe) | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-12` | https://example.org/about |
+| 47 | Rule check (axe) | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-16` | https://example.org/about |
+| 58 | Rule check (axe) | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-24` | https://example.org/about |
+| 74 | Rule check (axe) | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-36` | https://example.org/about |
+| 31 | Rule check (axe) | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-04` | https://example.org/blog |
+| 68 | Rule check (axe) | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-32` | https://example.org/contact |
+| 18 | Rule check (axe) | Confirmed as a problem, risk accepted | critical | 4.1.2 | A | `label` | https://example.org/contact |
+| 36 | Rule check (axe) | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-08` | https://example.org/products |
+| 63 | Rule check (axe) | Failed automated rule outcome | critical | 1.3.1 | A | `fixture-rule-28` | https://example.org/products |
+| 1 | Rule check (axe) | Failed automated rule outcome | serious | 1.4.3 | AA | `color-contrast` | https://example.org/ |
+| 2 | Rule check (axe) | Failed automated rule outcome | serious | 1.4.3 | AA | `color-contrast` | https://example.org/ |
+| 32 | Rule check (axe) | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-05` | https://example.org/ |
+| 37 | Rule check (axe) | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-09` | https://example.org/ |
+| 53 | Rule check (axe) | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-21` | https://example.org/ |
+| 59 | Rule check (axe) | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-25` | https://example.org/ |
+| 69 | Rule check (axe) | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-33` | https://example.org/ |
+| 6 | Rule check (axe) | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
+| 7 | Rule check (axe) | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
+| 8 | Rule check (axe) | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
+| 9 | Rule check (axe) | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
+| 10 | Rule check (axe) | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
+| 11 | Rule check (axe) | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
+| 12 | Rule check (axe) | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
+| 13 | Rule check (axe) | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
+| 14 | Rule check (axe) | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
+| 15 | Rule check (axe) | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
+| 16 | Rule check (axe) | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
+| 17 | Rule check (axe) | Failed automated rule outcome | serious | 4.1.2 | A | `link-name` | https://example.org/ |
+| 3 | Rule check (axe) | Failed automated rule outcome | serious | 1.4.3 | AA | `color-contrast` | https://example.org/about |
+| 19 | Rule check (axe) | Failed automated rule outcome | serious | 1.4.6 | AAA | `color-contrast-enhanced` | https://example.org/about |
+| 27 | Rule check (axe) | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-01` | https://example.org/about |
+| 38 | Rule check (axe) | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-09` | https://example.org/about |
+| 54 | Rule check (axe) | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-21` | https://example.org/about |
+| 70 | Rule check (axe) | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-33` | https://example.org/about |
+| 64 | Rule check (axe) | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-29` | https://example.org/blog |
+| 4 | Rule check (axe) | Checked, not a problem | serious | 1.4.3 | AA | `color-contrast` | https://example.org/contact |
+| 48 | Rule check (axe) | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-17` | https://example.org/contact |
+| 43 | Rule check (axe) | Failed automated rule outcome | serious | 2.4.7 | AA | `fixture-rule-13` | https://example.org/products |
+| 25 | Rule check (axe) | Failed automated rule outcome | moderate | 1.3.1 | A | `fixture-empty-help` | https://example.org/ |
+| 33 | Rule check (axe) | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-06` | https://example.org/ |
+| 39 | Rule check (axe) | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-10` | https://example.org/ |
+| 49 | Rule check (axe) | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-18` | https://example.org/ |
+| 65 | Rule check (axe) | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-30` | https://example.org/ |
+| 20 | Rule check (axe) | Failed automated rule outcome | moderate | n/a | n/a | `page-has-heading-one` | https://example.org/ |
+| 75 | AI review | Not sure: a person must decide (a check that cannot be sure) | moderate | 2.4.4 | A | `semantic:2.4.4` | https://example.org/ |
+| 34 | Rule check (axe) | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-06` | https://example.org/about |
+| 50 | Rule check (axe) | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-18` | https://example.org/about |
+| 60 | Rule check (axe) | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-26` | https://example.org/about |
+| 66 | Rule check (axe) | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-30` | https://example.org/about |
+| 21 | Rule check (axe) | Failed automated rule outcome | moderate | n/a | n/a | `page-has-heading-one` | https://example.org/about |
+| 76 | AI review | Not sure: a person must decide (a check that cannot be sure) | moderate | 2.4.4 | A | `semantic:2.4.4` | https://example.org/about |
+| 26 | Rule check (axe) | Failed automated rule outcome | moderate | 1.3.1 | A | `fixture-empty-help` | https://example.org/blog |
+| 44 | Rule check (axe) | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-14` | https://example.org/blog |
+| 71 | Rule check (axe) | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-34` | https://example.org/blog |
+| 24 | Rule check (axe) | Failed automated rule outcome | moderate | n/a | n/a | `region` | https://example.org/blog |
+| 28 | Rule check (axe) | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-02` | https://example.org/contact |
+| 55 | Rule check (axe) | Failed automated rule outcome | moderate | 3.3.2 | A | `fixture-rule-22` | https://example.org/contact |
+| 77 | AI review | Confirmed as a problem, fix planned | moderate | 2.4.4 | A | `semantic:2.4.4` | https://example.org/contact |
+| 22 | Rule check (axe) | Failed automated rule outcome | moderate | n/a | n/a | `page-has-heading-one` | https://example.org/products |
+| 23 | Rule check (axe) | Failed automated rule outcome | moderate | n/a | n/a | `region` | https://example.org/products |
+| 29 | Rule check (axe) | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-03` | https://example.org/ |
+| 45 | Rule check (axe) | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-15` | https://example.org/ |
+| 61 | Rule check (axe) | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-27` | https://example.org/ |
+| 72 | Rule check (axe) | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-35` | https://example.org/ |
+| 30 | Rule check (axe) | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-03` | https://example.org/about |
+| 40 | Rule check (axe) | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-11` | https://example.org/about |
+| 46 | Rule check (axe) | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-15` | https://example.org/about |
+| 62 | Rule check (axe) | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-27` | https://example.org/about |
+| 67 | Rule check (axe) | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-31` | https://example.org/about |
+| 51 | Rule check (axe) | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-19` | https://example.org/blog |
+| 35 | Rule check (axe) | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-07` | https://example.org/contact |
+| 56 | Rule check (axe) | Failed automated rule outcome | minor | 2.5.8 | AA | `fixture-rule-23` | https://example.org/products |
+| 79 | Rule check (Alfa) | Failed automated rule outcome | n/a | 1.1.1 | A | `sia-r2` | https://example.org/ |
+| 80 | Rule check (Alfa) | Not sure: a person must decide (Alfa could not tell) | n/a | 2.5.8 | AA | `sia-r111` | https://example.org/about |

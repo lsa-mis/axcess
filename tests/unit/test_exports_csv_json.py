@@ -311,7 +311,7 @@ def test_axe_findings_propagate_to_all_exports(
     # Markdown report preserves the engine source in its WCAG section.
     md = render_markdown(scan)
     assert "## WCAG DOM-engine findings" in md
-    assert "**Source:** axe-core" in md
+    assert "**Source:** Rule check (axe)" in md
     assert "color-contrast" in md
     assert "SC 1.4.3" in md
 
@@ -363,11 +363,11 @@ def test_behavioral_and_ai_sources_are_not_mislabeled_as_axe(
     markdown = render_markdown(scan)
     jira = render_jira_csv(scan)
 
-    assert "**Source:** Semantic analyzer" in markdown
-    assert "**Source:** Semantic analyzer" in jira
+    assert "**Source:** AI review" in markdown
+    assert "**Source:** AI review" in jira
     assert "Not sure: a person must decide (a check that cannot be sure)" in markdown
     assert "Not sure: a person must decide (a check that cannot be sure" in jira
-    assert "**Source:** axe-core" not in jira
+    assert "**Source:** Rule check (axe)" not in jira
 
 
 def test_axe_version_reaches_every_axe_row(tmp_db: sqlite3.Connection, scan_fixture: int) -> None:

@@ -322,7 +322,7 @@ def test_page_references_summarizes_large_structured_engine_targets(
     alfa_rows = [
         row
         for row in range(5, references.max_row + 1)
-        if "Siteimprove Alfa" in str(references.cell(row=row, column=2).value or "")
+        if "Rule check (Alfa)" in str(references.cell(row=row, column=2).value or "")
     ]
     assert alfa_rows
     row = alfa_rows[0]
