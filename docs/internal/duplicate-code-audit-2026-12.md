@@ -61,3 +61,41 @@ views is the developer's call ("One control, one job" in AGENTS.md).
   windows); the start and reopen wording is already shared.
 - `protected/companion.py` has its own crawl loop. Part of that is
   deliberate (it keeps no page code). Revisit after 2 and 3.
+
+## Status, 2026-12-04 (branch `code-refactor`)
+
+Done, one commit each, each with its own test or before-and-after check:
+
+| # | Now |
+| --- | --- |
+| 1 | `audit.labels.CHECK_TYPES` and `PAGE_CHECK_TYPES`. The export bug is fixed. |
+| 2 | `run_crawl` builds the checks for both scans (`build_page_checks`, `PageChecks`); the sign-in scan passes only `signed_in_fetcher`. |
+| 3 | `_sign_in_crawl_config` starts from `_build_crawl_config`. |
+| 4 | `audit.analyzer.element_path.ELEMENT_PATH_JS`. |
+| 5 | `hooks/useDismiss.ts`. |
+| 6 | `audit.labels.CHECK_LABEL`, kept in step with `terms.ts` by a test. |
+| 7 | `audit.ai.model_client.loopback_url` and `is_literal_loopback_url`; the companion's copy was a third. |
+| 8 | Probe saves keep the first "revealed by", as axe does. |
+| 9, 10 | `audit.analyzer.browser_check_finding.BrowserCheckFinding`. |
+| 11 | `semantic/base.py`: `PromptedAnalyzer` and the answer helpers; the `.bak` file is gone. |
+| 12 | `components/AppearsOnPagesTable.tsx` for the image and document pages. |
+| 13 | `audit.db.reports.end_scan`, for six paths (there were six, not five). |
+| 14 | `write_batch(conn, immediate=True)`. |
+| 15 | Left as it is: `ALL_CHECKS` is already typed as `FailedCheck` values, so the type check enforces it. |
+
+Still to decide or do:
+
+- Section 3 (the two grouped views): left alone at the developer's request.
+- The hosted companion's own crawl loop and its smaller set of checks
+  (`protected/companion.py`). It never stores page code, so merging it
+  into `run_crawl` is a security design question, not a refactor.
+- The site sign-in session (`protected/session.py`) and the Google
+  sign-in session (`linked_files/google_session.py`) repeat one window
+  lifecycle (open, reopen, scan mode, hidden browser, close). Wait for the
+  window colour work, which changes both files.
+- The public scan endpoint checks its form by hand; the sign-in endpoint
+  uses a Pydantic model (AGENTS.md rule 4). One request model for both
+  would remove the last copy of the scan options.
+- The form error check's labelled set of real pages has not been rerun
+  after the locator change (item 4); it visits outside sites and runs on
+  request.
