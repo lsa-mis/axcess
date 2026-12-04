@@ -56,6 +56,7 @@ from audit.ai.model_client import (
     ModelEndpoint,
     ModelServiceError,
     endpoint_from_settings,
+    loopback_url,
     make_model_client,
     open_model_http_client,
 )
@@ -5599,48 +5600,15 @@ def _local_login_model_endpoint(settings: Settings) -> ModelEndpoint | None:
     if endpoint.routes:
         # Windows private service: every route is a launcher port on
         # 127.0.0.1 that accepts only this Axcess process.
-        if all(_local_login_ollama_url(url) for _, url in endpoint.routes):
+        if all(loopback_url(url) for _, url in endpoint.routes):
             return endpoint
         return None
     if endpoint.socket_path:
         return endpoint
-    url = _local_login_ollama_url(endpoint.base_url)
+    url = loopback_url(endpoint.base_url)
     if url is None:
         return None
     return ModelEndpoint(endpoint.backend, url)
-
-
-def _local_login_ollama_url(value: str) -> str | None:
-    """Return a literal loopback Ollama URL suitable for protected content."""
-
-    try:
-        parsed = urlsplit(value)
-        host = parsed.hostname
-        port = parsed.port
-    except ValueError:
-        return None
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not host
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-        or parsed.path not in {"", "/"}
-    ):
-        return None
-    if host.lower() == "localhost":
-        literal_host = "127.0.0.1"
-    else:
-        try:
-            address = ipaddress.ip_address(host)
-        except ValueError:
-            return None
-        if not address.is_loopback:
-            return None
-        literal_host = f"[{address}]" if address.version == 6 else str(address)
-    authority = f"{literal_host}:{port}" if port is not None else literal_host
-    return parsed._replace(netloc=authority, path="").geturl()
 
 
 def _finish_local_login_scan(

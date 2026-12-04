@@ -6,12 +6,14 @@ import hashlib
 import hmac
 import json
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
 import pytest
 
+from audit.ai.model_client import is_literal_loopback_url
 from audit.crawler.orchestrator import CrawlConfig
 from audit.protected.crypto import (
     DeterministicLocalKms,
@@ -398,6 +400,13 @@ def test_public_config_keeps_only_alias_and_local_ai_endpoint_stays_encrypted() 
     assert local_ai_work["vlm_base_url"] == "http://127.0.0.1:11434"
     assert local_ai_work["vlm_model"] == "um-local-vision"
     assert "seed_url" not in local_ai_work
+    # ``localhost`` is sent pinned to its literal address, which is all the
+    # companion accepts (``is_literal_loopback_url``).
+    pinned = _protected_work_config(
+        replace(config, vlm_base_url="http://localhost:11434"), allow_local_ai=True
+    )
+    assert pinned["vlm_base_url"] == "http://127.0.0.1:11434"
+    assert is_literal_loopback_url(pinned["vlm_base_url"])
     assert "user_agent" not in local_ai_work
     assert "vlm_base_url" not in no_ai_work
     assert "vlm_model" not in no_ai_work

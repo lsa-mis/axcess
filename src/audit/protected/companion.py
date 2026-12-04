@@ -22,7 +22,6 @@ import contextlib
 import hashlib
 import hmac
 import io
-import ipaddress
 import os
 import stat
 import warnings
@@ -40,6 +39,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from selectolax.parser import HTMLParser
 
+from audit.ai.model_client import is_literal_loopback_url
 from audit.analyzer.alfa import AlfaAnalyzer, AlfaError, AlfaFinding, chromium_executable_path
 from audit.analyzer.alfa import availability as alfa_availability
 from audit.analyzer.axe import AxeAnalyzer, AxeViolation
@@ -766,7 +766,7 @@ class _ProtectedBrowserCrawler:
                 if _config_text(self._config, "model_backend", "ollama") == "llama_cpp"
                 else "ollama"
             )
-            if not is_loopback_ollama_url(base_url):
+            if not is_literal_loopback_url(base_url):
                 await self._client.event(
                     "companion.local_ai_disabled",
                     details={"reason": "loopback_required"},
@@ -1296,37 +1296,6 @@ def is_own_unix_socket(value: str) -> bool:
     except OSError:
         return False
     return stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
-
-
-def is_loopback_ollama_url(value: str) -> bool:
-    """Require a literal loopback endpoint for companion-local AI.
-
-    Accepting ``localhost`` after resolving it is not sufficient here: httpx
-    would resolve the hostname again when connecting, which leaves a small
-    DNS-rebinding window. A literal loopback address makes the location check
-    and the actual connection target identical.
-    """
-    try:
-        parsed = urlsplit(value)
-        host = parsed.hostname
-        port = parsed.port
-    except ValueError:
-        return False
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not host
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-        or parsed.path not in {"", "/"}
-    ):
-        return False
-    _ = port
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 async def _wait_for_terminal_confirmation() -> None:

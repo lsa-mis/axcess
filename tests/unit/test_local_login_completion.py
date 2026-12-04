@@ -4,14 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from audit.ai.model_client import ModelEndpoint
+from audit.ai.model_client import ModelEndpoint, loopback_url
 from audit.config import Settings
 from audit.crawler.orchestrator import CrawlSummary
 from audit.web.server import (
     _estimate_scan_eta,
     _local_login_completion,
     _local_login_model_endpoint,
-    _local_login_ollama_url,
 )
 
 
@@ -43,14 +42,14 @@ def test_login_scan_with_captured_pages_preserves_completed_state() -> None:
 
 
 def test_local_login_ollama_normalizes_localhost_to_literal_loopback() -> None:
-    assert _local_login_ollama_url("http://localhost:11434") == "http://127.0.0.1:11434"
-    assert _local_login_ollama_url("http://127.0.0.1:11434") == ("http://127.0.0.1:11434")
+    assert loopback_url("http://localhost:11434") == "http://127.0.0.1:11434"
+    assert loopback_url("http://127.0.0.1:11434") == ("http://127.0.0.1:11434")
 
 
 def test_local_login_ollama_rejects_non_loopback_or_secret_bearing_urls() -> None:
-    assert _local_login_ollama_url("https://ollama.example.test") is None
-    assert _local_login_ollama_url("http://127.0.0.1:11434?token=secret") is None
-    assert _local_login_ollama_url("http://user:pass@127.0.0.1:11434") is None
+    assert loopback_url("https://ollama.example.test") is None
+    assert loopback_url("http://127.0.0.1:11434?token=secret") is None
+    assert loopback_url("http://user:pass@127.0.0.1:11434") is None
 
 
 def test_local_login_model_accepts_the_llama_cpp_socket(tmp_path: Path) -> None:
