@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from audit import check_log
+from audit.analyzer.element_path import ELEMENT_PATH_JS
 from audit.analyzer.forms.base import (
     Attempt,
     FieldState,
@@ -121,7 +122,8 @@ _RELEASE_JS = r"""
 }
 """
 
-_COLLECT_JS = r"""
+_COLLECT_JS = (
+    r"""
 () => {
   // Open shadow roots. A web component keeps its fields and messages in its
   // own part of the page, which querySelectorAll, contains and closest do
@@ -200,22 +202,13 @@ _COLLECT_JS = r"""
     if (f.type === 'range' || f.type === 'color') return false;
     return f.value !== f.defaultValue;
   };
-  // Climbs until the path matches this element alone (or reaches an id).
-  // A fixed five steps matched four forms on primevue.org, so the report
-  // and the screenshots pointed at the wrong form.
-  const path = el => {
-    const parts = [];
-    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
-      if (n.id) { parts.unshift('#' + CSS.escape(n.id)); break; }
-      let i = 1;
-      for (let p = n.previousElementSibling; p; p = p.previousElementSibling) {
-        if (p.tagName === n.tagName) i++;
-      }
-      parts.unshift(n.tagName.toLowerCase() + ':nth-of-type(' + i + ')');
-      if (n !== el && document.querySelectorAll(parts.join(' > ')).length === 1) break;
-    }
-    return parts.join(' > ');
-  };
+  // Climbs until the path matches this element alone (or reaches a unique
+  // id). A fixed five steps matched four forms on primevue.org, so the
+  // report and the screenshots pointed at the wrong form.
+"""
+    + ELEMENT_PATH_JS
+    + r"""
+  const path = el => elementPath(el, true);
   // "validate": Section 508's baseline pages check a field with a button
   // named "Validate Number" and no <form>; without it they were never judged.
   const SUBMITISH = new RegExp('\\b(submit|send|continue|next|sign up|register|apply|' +
@@ -370,6 +363,7 @@ _COLLECT_JS = r"""
   });
 }
 """
+)
 
 # Shared by the snapshot and the watcher: each visible piece of text in scope,
 # with the fields it belongs to and whether it sits in an announced region.
