@@ -12,8 +12,15 @@ back.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
-from typing import Any, Protocol
+from importlib import resources
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
+
+from audit.analyzer.ollama_base import prompt_content_version
+
+if TYPE_CHECKING:
+    from audit.analyzer.semantic.ollama_text import OllamaTextProvider
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,3 +122,66 @@ class SemanticAnalyzer(Protocol):
 
 
 __all__ = ["AnalysisContext", "SemanticAnalyzer", "SemanticFinding"]
+
+
+# --------------------------------------------------------------------------
+# Shared by every AI review check (``analyzers/``). Each check had its own
+# copy of these until 2026-12-04; the copies matched, and the link purpose
+# check's were the documented ones.
+# --------------------------------------------------------------------------
+
+PROMPT_PACKAGE = "audit.analyzer.semantic.prompts"
+
+
+def load_prompt(name: str) -> str:
+    """Read one check's prompt template from the packaged ``prompts/`` dir."""
+    return (resources.files(PROMPT_PACKAGE) / name).read_text(encoding="utf-8")
+
+
+class PromptedAnalyzer:
+    """An AI review check's setup: the shared text model provider, the model
+    to ask, and its prompt, whose content version goes with each finding.
+    ``prompt_name`` is the check's prompt file."""
+
+    prompt_name: ClassVar[str]
+
+    def __init__(
+        self,
+        provider: OllamaTextProvider,
+        *,
+        model: str | None = None,
+        prompt_template: str | None = None,
+    ) -> None:
+        self._provider = provider
+        self._model = model
+        self._prompt_template = prompt_template or load_prompt(self.prompt_name)
+        self.prompt_version = prompt_content_version(self._prompt_template)
+
+
+def str_or_default(value: Any, default: str) -> str:
+    """The model's text answer, trimmed and cut to 500 characters, or
+    ``default`` when it did not answer with text."""
+    if isinstance(value, str):
+        return value.strip()[:500]
+    return default
+
+
+def normalize_confidence(value: Any) -> str:
+    """Coerce free-form confidence labels to the {high, medium, low} set."""
+    if not isinstance(value, str):
+        return "medium"
+    lowered = value.strip().lower()
+    if lowered in ("high", "medium", "low"):
+        return lowered
+    return "medium"
+
+
+def hash_target(*, criterion_sc: str, selector: str, snippet: str) -> str:
+    """Stable dedupe key. The DB uniqueness constraint pivots on this."""
+    h = hashlib.sha256()
+    h.update(criterion_sc.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(selector.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(snippet.encode("utf-8"))
+    return h.hexdigest()

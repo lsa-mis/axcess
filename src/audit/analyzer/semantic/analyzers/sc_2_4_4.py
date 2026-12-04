@@ -18,23 +18,23 @@ page was one 10,773-token request against an 8,192-token window).
 
 from __future__ import annotations
 
-import hashlib
-from importlib import resources
 from typing import Any
 
-from audit.analyzer.ollama_base import OllamaError, prompt_content_version
+from audit.analyzer.ollama_base import OllamaError
 from audit.analyzer.semantic.base import (
     AnalysisContext,
+    PromptedAnalyzer,
     SemanticFinding,
+    hash_target,
+    normalize_confidence,
+    str_or_default,
 )
 from audit.analyzer.semantic.budget import plan_batches, violations_schema
 from audit.analyzer.semantic.extractor import LinkRecord, extract_links
-from audit.analyzer.semantic.ollama_text import OllamaTextProvider
 from audit.logging import get_logger
 
 log = get_logger(__name__)
 
-_PROMPT_PACKAGE = "audit.analyzer.semantic.prompts"
 PROMPT_NAME = "sc_2_4_4_link_purpose_in_context.txt"
 
 # Hard cap so a 1000-link page can't take forever. Picked at 50 because
@@ -44,12 +44,7 @@ PROMPT_NAME = "sc_2_4_4_link_purpose_in_context.txt"
 MAX_LINKS_PER_CALL = 50
 
 
-def _load_prompt() -> str:
-    """Read the SC 2.4.4 prompt template from the packaged ``prompts/`` dir."""
-    return (resources.files(_PROMPT_PACKAGE) / PROMPT_NAME).read_text(encoding="utf-8")
-
-
-class LinkPurposeInContextAnalyzer:
+class LinkPurposeInContextAnalyzer(PromptedAnalyzer):
     """LLM-driven SC 2.4.4 analyzer.
 
     Instances share the :class:`OllamaTextProvider` with the rest of
@@ -58,21 +53,7 @@ class LinkPurposeInContextAnalyzer:
     """
 
     criterion_sc = "2.4.4"
-
-    def __init__(
-        self,
-        provider: OllamaTextProvider,
-        *,
-        model: str | None = None,
-        prompt_template: str | None = None,
-    ) -> None:
-        self._provider = provider
-        # `model` override is for the registry to swap per-criterion
-        # picks (e.g. SC 2.5.3 uses 14B). None means "use whatever the
-        # provider was constructed with."
-        self._model = model
-        self._prompt_template = prompt_template or _load_prompt()
-        self.prompt_version = prompt_content_version(self._prompt_template)
+    prompt_name = PROMPT_NAME
 
     async def analyze(self, ctx: AnalysisContext) -> list[SemanticFinding]:
         """Run SC 2.4.4 against the page in ``ctx``."""
@@ -187,9 +168,9 @@ class LinkPurposeInContextAnalyzer:
             seen_indices.add(idx)
 
             link = links[idx]
-            reason = _str_or_default(entry.get("reason"), "")
-            recommendation = _str_or_default(entry.get("recommendation"), "")
-            confidence = _normalize_confidence(entry.get("confidence"))
+            reason = str_or_default(entry.get("reason"), "")
+            recommendation = str_or_default(entry.get("recommendation"), "")
+            confidence = normalize_confidence(entry.get("confidence"))
 
             # Confidence floor. Link purpose is a judgment call where false
             # positives ("could be more specific") erode trust fast, so a
@@ -212,7 +193,7 @@ class LinkPurposeInContextAnalyzer:
             if recommendation:
                 failure_summary = f"{reason} Suggested fix: {recommendation}"
 
-            target_hash = _hash_target(
+            target_hash = hash_target(
                 criterion_sc=self.criterion_sc,
                 selector=link.selector,
                 snippet=link.snippet,
@@ -277,33 +258,6 @@ def _format_links(links: list[LinkRecord]) -> str:
 # --------------------------------------------------------------------
 # Misc.
 # --------------------------------------------------------------------
-
-
-def _str_or_default(value: Any, default: str) -> str:
-    if isinstance(value, str):
-        return value.strip()[:500]
-    return default
-
-
-def _normalize_confidence(value: Any) -> str:
-    """Coerce free-form confidence labels to the {high, medium, low} set."""
-    if not isinstance(value, str):
-        return "medium"
-    lowered = value.strip().lower()
-    if lowered in ("high", "medium", "low"):
-        return lowered
-    return "medium"
-
-
-def _hash_target(*, criterion_sc: str, selector: str, snippet: str) -> str:
-    """Stable dedupe key. The DB uniqueness constraint pivots on this."""
-    h = hashlib.sha256()
-    h.update(criterion_sc.encode("utf-8"))
-    h.update(b"\x00")
-    h.update(selector.encode("utf-8"))
-    h.update(b"\x00")
-    h.update(snippet.encode("utf-8"))
-    return h.hexdigest()
 
 
 __all__ = [
