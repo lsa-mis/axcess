@@ -108,17 +108,38 @@ export function splitTitle(markdown: string): { title: string; body: string } {
   return { title: match[1].trim(), body: body.trimStart() };
 }
 
+// Each wide table scrolls in a named region, named after the heading above
+// it. When one heading has more than one table, each name also gets the
+// table's first column heading ("Table: ITS technical review, Severity"):
+// two regions with one name failed axe's landmark-unique rule, and a
+// screen reader's landmark list could not tell them apart (SC 1.3.1 Info
+// and Relationships, Level A; SC 2.4.6 Headings and Labels, Level AA).
+// Numbering them ("Table 2") was the other choice; it lost because a
+// number says nothing about what the table holds.
+const plain = (html: string): string => html.replace(/<[^>]+>/g, "").trim();
+
 export function wrapTables(html: string): string {
-  let out = "";
-  let last = 0;
-  let heading = "";
   const re = /<h([2-4])[^>]*>([\s\S]*?)<\/h\1>|<table>([\s\S]*?)<\/table>/g;
+  const tables: { match: RegExpExecArray; heading: string; section: number }[] = [];
+  const perSection = new Map<number, number>();
+  let heading = "";
+  let section = 0;
   for (let m = re.exec(html); m; m = re.exec(html)) {
     if (m[2] !== undefined) {
-      heading = m[2].replace(/<[^>]+>/g, "").trim();
+      heading = plain(m[2]);
+      section += 1;
       continue;
     }
-    const name = (heading ? `Table: ${heading}` : "Table").replace(/"/g, "&quot;");
+    tables.push({ match: m, heading, section });
+    perSection.set(section, (perSection.get(section) ?? 0) + 1);
+  }
+  let out = "";
+  let last = 0;
+  for (const { match: m, heading: title, section: at } of tables) {
+    const firstColumn = plain(m[3].match(/<th[^>]*>([\s\S]*?)<\/th>/)?.[1] ?? "");
+    const shared = (perSection.get(at) ?? 0) > 1 && firstColumn !== "";
+    const base = title ? `Table: ${title}` : "Table";
+    const name = (shared ? `${base}, ${firstColumn}` : base).replace(/"/g, "&quot;");
     out += html.slice(last, m.index);
     out += `<div class="ax-table-scroll" role="region" tabindex="0" aria-label="${name}">${m[0]}</div>`;
     last = m.index + m[0].length;
