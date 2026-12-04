@@ -272,12 +272,28 @@ Decided by the developer, 2026-12-04.
 - **Continue scan** asks for the sign-in again for such a report; without
   it the request is refused with a message saying what to add.
 - **Old reports.** A migration strips `user:password@` from every stored
-  address and marks those reports as having had a sign-in. Where two page
-  addresses in one report become the same, the first is kept. One-way: the
+  address and marks those reports as having had a sign-in. One-way: the
   rollback cannot restore the passwords.
-- **Inspector.** It does not re-load a password-protected page live. Where
-  it would, it says the page needs the site's password, which Axcess does
-  not keep after a scan.
+- **Duplicate pages in old reports are common, not rare.** In a scan
+  started with `user:password@`, relative links kept the password in the
+  address and absolute same-site links did not, so one page was often saved
+  twice: with the password (it loaded) and without (often the site's
+  password prompt, a 401). When stripping makes two page addresses in one
+  report the same, the copy that answered 2xx stays; if both or neither did,
+  the one saved first. The other is deleted with its occurrences, and the
+  report's page count goes down. The same rule for `linked_files` and
+  `crawl_known_urls` rows (unique per report and address).
+- **Inspector.** Saved page code, styles, screenshots and page states were
+  captured while the crawler had the password, so they all still show. Only
+  the fallback live re-load (a page whose saved code is missing or was too
+  large to keep) cannot happen; there it says the page needs the site's
+  password, which Axcess does not keep after a scan.
+- **Stored addresses to strip** (schema at 0051): `scans.seed_url`,
+  `pages.url_normalized` and `final_url`, `images.src_url_canonical`,
+  `page_frames.url`, `linked_files.url`, `crawl_known_urls.url_normalized`,
+  `manual_check_evidence.evidence_url`, and any address inside
+  `scans.config_json` (start page, search page). Check JSON columns for
+  more before writing the migration.
 
 ### Who can drive the server, and how
 
