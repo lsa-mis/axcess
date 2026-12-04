@@ -210,6 +210,7 @@ async def test_login_traverses_nested_spa_routes_with_session_intact(
             assert session.context is not context
             assert page.is_closed(), "the original sign-in context was left open"
             assert all(p.viewport_size == {"width": 1440, "height": 900} for p in pages)
+
             # As the sign-in scan does (web/server.py): the crawl builds the
             # checks, the same ones a public scan gets, and the session
             # opens pages with them in its signed-in tabs.
