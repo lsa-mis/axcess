@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from audit.db import repo as scan_repo
-from audit.db.schema import transaction
+from audit.db.schema import transaction, write_batch
 from audit.protected.crypto import ProtectedDataIntegrityError, ProtectedVault
 from audit.protected.models import (
     AgentEnrollmentCreate,
@@ -485,7 +485,7 @@ def acquire_protected_run_lease(
 
     current = _utc_now(now)
     expires = current + timedelta(seconds=_RUN_LEASE_SECONDS)
-    with _immediate_transaction_if_needed(conn):
+    with write_batch(conn, immediate=True):
         recover_stale_protected_run_leases(conn, now=current)
         record = get_protected_scan(conn, scan_id=scan_id)
         if record is None or record.protection_status not in {
@@ -874,7 +874,7 @@ def record_protected_page_index(
     # checking and inserting so no pair of new opaque keys can race past the
     # report's persisted page budget. Existing keys remain idempotent retries
     # and are checked before the capacity rule.
-    with _immediate_transaction_if_needed(conn):
+    with write_batch(conn, immediate=True):
         # Agent events are deliberately replay-resistant at the HTTP boundary,
         # but the persistence boundary must be safe on its own as well. A
         # retry after a lost response cannot inflate page/engine totals or
@@ -1770,20 +1770,3 @@ def _transaction_if_needed(conn: sqlite3.Connection) -> Iterator[None]:
     else:
         with transaction(conn):
             yield
-
-
-@contextmanager
-def _immediate_transaction_if_needed(conn: sqlite3.Connection) -> Iterator[None]:
-    """Use SQLite's writer lock for globally exclusive work-lease creation."""
-
-    if conn.in_transaction:
-        yield
-        return
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        yield
-    except Exception:
-        conn.execute("ROLLBACK")
-        raise
-    else:
-        conn.execute("COMMIT")

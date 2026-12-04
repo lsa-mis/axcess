@@ -24,11 +24,10 @@ plaintext evidence that design keeps out.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
 
+from audit.db.schema import write_batch
 from audit.logging import get_logger
 from audit.protected.redaction import redact_text
 
@@ -57,22 +56,6 @@ class OccurrenceReview:
     decision: Decision | None
     notes: str
     updated_at: str
-
-
-@contextmanager
-def _write(conn: sqlite3.Connection) -> Iterator[None]:
-    """One atomic write, joining a transaction that is already open."""
-    if conn.in_transaction:
-        yield
-        return
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        yield
-    except Exception:
-        conn.execute("ROLLBACK")
-        raise
-    else:
-        conn.execute("COMMIT")
 
 
 def normalize_notes(notes: str) -> str:
@@ -143,7 +126,7 @@ def save_review(
         raise ReviewError("Unknown decision.")
     safe_notes = normalize_notes(notes) if notes is not None else None
 
-    with _write(conn):
+    with write_batch(conn, immediate=True):
         _check_scope(
             conn,
             scan_id=scan_id,
