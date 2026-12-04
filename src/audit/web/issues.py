@@ -46,7 +46,7 @@ import yaml
 from audit.analyzer.alfa_evidence import humanize_target
 from audit.analyzer.forms import base as forms_base
 from audit.analyzer.markup import base as markup_base
-from audit.labels import DEFAULT_REVIEW_LANES, FINDING_TYPES, FindingType
+from audit.labels import DEFAULT_REVIEW_LANES, FINDING_TYPES, PAGE_CHECK_TYPES, FindingType
 from audit.logging import get_logger
 from audit.wcag_version import WcagVersion, stored_wcag_version
 from audit.web import a11y_queries, image_findings_queries
@@ -729,18 +729,7 @@ def _pages_for_issue(
     ``page_images`` joins to ``pages``), so the query is heavier; the
     column shape comes out the same.
     """
-    if row.pipeline in (
-        "axe",
-        "alfa",
-        "semantic",
-        "keyboard",
-        "responsive",
-        "focus",
-        "visual",
-        "forms",
-        "markup",
-        "protected_image",
-    ):
+    if row.pipeline in PAGE_CHECK_TYPES:
         # Every DOM pipeline lives in page_a11y_findings. The row's
         # ``finding_ids`` already name exactly this issue's evidence: one
         # rule, one Alfa outcome subgroup (a failed row never absorbs

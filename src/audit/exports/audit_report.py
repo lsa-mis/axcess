@@ -51,7 +51,13 @@ from audit.exports import interaction_coverage
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import InteractionCoverage
 from audit.exports.redaction import redact_evidence
-from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES_LABEL, REVIEW_LANE_LABELS
+from audit.labels import (
+    CHECK_TYPES,
+    CLICK_THROUGH,
+    CLICK_THROUGH_STATES_LABEL,
+    PAGE_CHECK_TYPES,
+    REVIEW_LANE_LABELS,
+)
 from audit.web import issues as issues_mod
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
 from audit.web.screen_reader_checks import plain_text as sr_plain_text
@@ -123,6 +129,7 @@ _PIPELINE_LABEL = {
     "focus": "live-page focus probe",
     "visual": "visual order and media playback probe",
     "markup": "page code check (deterministic DOM questions axe-core does not ask)",
+    "forms": "form error check",
 }
 
 # Static description of each detection pipeline for the coverage section.
@@ -1478,7 +1485,8 @@ def _locations_for_row(
 ) -> tuple[list[IssueLocation], int]:
     """Pull element-level "exactly where" pointers for a row's findings.
 
-    DOM pipelines (axe/semantic/keyboard) live in ``page_a11y_findings``;
+    Every check but the image text check lives in ``page_a11y_findings``
+    (``PAGE_CHECK_TYPES``);
     image findings live in ``findings`` joined out to their pages. Capped
     at ``limit`` (``MAX_LOCATIONS_PER_CARD`` by default) with the remainder
     reported as overflow; ``limit=None`` loads every occurrence.
@@ -1516,16 +1524,7 @@ def _locations_for_ids(
     placeholders = ",".join("?" for _ in sample)
     locations: list[IssueLocation] = []
 
-    if row.pipeline in (
-        "axe",
-        "alfa",
-        "semantic",
-        "keyboard",
-        "responsive",
-        "focus",
-        "visual",
-        "markup",
-    ):
+    if row.pipeline in PAGE_CHECK_TYPES:
         db_rows = conn.execute(
             f"""
             SELECT p.url_normalized AS page_url, p.title AS page_title,
@@ -1641,21 +1640,7 @@ def _status_phrase(summary: dict[str, int]) -> str:
 def _methods_line(rows: list[Any]) -> str:
     """Comma-joined human labels for the pipelines that produced findings."""
     present = {r.pipeline for r in rows}
-    labels = [
-        _PIPELINE_LABEL[p]
-        for p in (
-            "axe",
-            "alfa",
-            "markup",
-            "image",
-            "semantic",
-            "keyboard",
-            "responsive",
-            "focus",
-            "visual",
-        )
-        if p in present
-    ]
+    labels = [_PIPELINE_LABEL[p] for p in CHECK_TYPES if p in present and p in _PIPELINE_LABEL]
     return ", ".join(labels) if labels else "none (no findings produced)"
 
 

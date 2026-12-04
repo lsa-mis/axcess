@@ -113,3 +113,49 @@ REVIEW_LANE_HELP: dict[ReviewLane, str] = {
         "text description (alt text) already matches the words in the image."
     ),
 }
+
+
+# --------------------------------------------------------------------------
+# Check types.
+# --------------------------------------------------------------------------
+
+#: Each check that stores occurrences, by its stored key (``pipeline``).
+#: ``image`` is the image text check, stored in ``findings``; every other
+#: check stores its occurrences in ``page_a11y_findings``.
+#: ``protected_image`` is the hosted sign-in service's image text check.
+CheckType = Literal[
+    "axe",
+    "alfa",
+    "keyboard",
+    "responsive",
+    "focus",
+    "visual",
+    "forms",
+    "markup",
+    "semantic",
+    "image",
+    "protected_image",
+]
+
+#: Every check type, in the order a report lists them. The one list: the
+#: issue list, the exports and Compare reports read it, so a new check
+#: cannot be known to one and missing from another. The form error check
+#: was once added to the issue list only, and the exported audit report then
+#: looked its occurrences up in the image table and showed no page for them.
+CHECK_TYPES: tuple[CheckType, ...] = (
+    "axe",
+    "alfa",
+    "keyboard",
+    "responsive",
+    "focus",
+    "visual",
+    "forms",
+    "markup",
+    "semantic",
+    "image",
+    "protected_image",
+)
+
+#: The check types whose occurrences are stored per page, in
+#: ``page_a11y_findings``: every type but the image text check.
+PAGE_CHECK_TYPES: tuple[CheckType, ...] = tuple(t for t in CHECK_TYPES if t != "image")

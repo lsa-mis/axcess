@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from audit.analyzer.alfa_evidence import parse_evidence
 from audit.analyzer.forms import base as forms_base
 from audit.crawler import url_policy
-from audit.labels import CLICK_THROUGH_STATES
+from audit.labels import CHECK_TYPES, CLICK_THROUGH_STATES
 from audit.wcag_version import stored_wcag_version
 from audit.web import image_findings_queries, issues
 
@@ -46,17 +46,10 @@ CATEGORIES: tuple[Category, ...] = (
     "no_longer_detected",
     "cannot_compare",
 )
-PIPELINES: tuple[Pipeline, ...] = (
-    "axe",
-    "alfa",
-    "keyboard",
-    "responsive",
-    "focus",
-    "visual",
-    "forms",
-    "markup",
-    "semantic",
-    "image",
+# Every check type but the hosted sign-in service's, which Compare reports
+# does not cover, from the one list (``audit.labels.CHECK_TYPES``).
+PIPELINES: tuple[Pipeline, ...] = cast(
+    "tuple[Pipeline, ...]", tuple(t for t in CHECK_TYPES if t != "protected_image")
 )
 CHANGES: tuple[Change, ...] = ("new", "resolved", "remaining")
 # Every issue group of two reports fits: a group is one rule or image
