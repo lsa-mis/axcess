@@ -1,7 +1,6 @@
-import { memo, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
-import { ExternalLink, ScanEye } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { ApiError, api } from "../api/client";
 import type { DocumentPage, LinkedFileRow, PageHiddenLinks } from "../api/types";
 import { HIDDEN_CAUSE_TERMS } from "../../../../rules/hidden_at_load.js";
@@ -18,23 +17,9 @@ import {
   documentPath,
 } from "../components/DocumentParts";
 import { FactTile } from "../components/IssueEvidence";
+import AppearsOnPagesTable from "../components/AppearsOnPagesTable";
 import ReportHeader from "../components/ReportHeader";
-import { PagedTable, usePagedRows } from "../components/TablePagination";
-import {
-  Cell,
-  ColumnHeader,
-  Row,
-  RowHeader,
-  SortHeader,
-  Table,
-  TableBar,
-  TableEmpty,
-  TableHead,
-  TableRegion,
-  TableSearch,
-  TableStatus,
-} from "../components/table/Table";
-import { compareText, sortWords, type Sort, type SortKind } from "../components/table/sort";
+import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion } from "../components/table/Table";
 import { Card, EmptyState, ExternalLinkButton, LinkButton, StatusMessage } from "../components/ui";
 import { useScanQuery } from "../hooks/useScanQuery";
 import {
@@ -46,11 +31,7 @@ import {
   OPENS_NEW_WINDOW,
 } from "../lib/terms";
 
-type SortColumn = "Page title" | "Page URL";
-type PagesSort = Sort<SortColumn>;
-const SORT_KINDS: Record<SortColumn, SortKind> = { "Page title": "text", "Page URL": "text" };
 /** The server's order: by address, A to Z. */
-const DEFAULT_SORT: PagesSort = { column: "Page URL", direction: "asc" };
 
 /**
  * One document of a report (``/scans/:id/documents/:fileId``): its facts, a
@@ -325,25 +306,10 @@ function ChecksTable({ row, scanId }: { row: LinkedFileRow; scanId: number }) {
   );
 }
 
-function comparePages(a: DocumentPage, b: DocumentPage, column: SortColumn): number {
-  return column === "Page title"
-    ? compareText(a.page_title ?? "", b.page_title ?? "")
-    : compareText(a.page_url, b.page_url);
-}
-
-/** A stable sort: ties keep the server's order. */
-function sortPages(pages: DocumentPage[], sort: PagesSort): DocumentPage[] {
-  const sign = sort.direction === "asc" ? 1 : -1;
-  return pages
-    .map((page, index) => ({ page, index }))
-    .sort((a, b) => comparePages(a.page, b.page, sort.column) * sign || a.index - b.index)
-    .map(({ page }) => page);
-}
-
 /**
- * Every page the document appears on: the issue type's page table
- * (components/IssuePagesTable) with this list's own columns. Search, sort
- * and paging work as they do there.
+ * Every page the document appears on (AppearsOnPagesTable), with this
+ * list's own last column: how the page links to it, and whether the page
+ * hides those links when it loads.
  */
 function DocumentPagesTable({
   scanId,
@@ -361,105 +327,47 @@ function DocumentPagesTable({
   total: number;
   backTo: string;
 }) {
-  const [sort, setSort] = useState<PagesSort>(DEFAULT_SORT);
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const visible = useMemo(
-    () =>
-      sortPages(
-        needle
-          ? pages.filter(
-              (page) =>
-                (page.page_title ?? "").toLowerCase().includes(needle) ||
-                page.page_url.toLowerCase().includes(needle),
-            )
-          : pages,
-        sort,
-      ),
-    [pages, needle, sort],
-  );
-  const paged = usePagedRows(visible, { resetKey: `${needle}|${sort.column}|${sort.direction}` });
-  const offset = (paged.page - 1) * paged.pageSize;
   // Which of the shown pages hide their links to the file (see
   // HiddenLinksChip). Only the rows on screen are asked about: the server
   // draws each saved copy to find out, so it is asked as the reader pages.
   // An answer never changes, so it is never fetched again.
-  const shownIds = paged.pageRows.map((page) => page.page_id);
-  const hiddenQuery = useQuery({
-    queryKey: ["document-hidden-links", scanId, fileId, shownIds.join(",")],
-    queryFn: () => api.getDocumentHiddenLinks(scanId, fileId, shownIds),
-    enabled: shownIds.length > 0,
-    staleTime: Infinity,
-    retry: false,
-  });
-  const hiddenByPage = useMemo(
-    () => new Map((hiddenQuery.data?.pages ?? []).map((row) => [row.page_id, row])),
-    [hiddenQuery.data],
-  );
-  const sortProps = { sort, onSort: setSort };
-  const cut = total > pages.length;
-
-  if (pages.length === 0) {
-    return (
-      <TableEmpty>
-        No scanned page links to this document. The scan reached it another way, such as the site
-        map.
-      </TableEmpty>
-    );
+  function useHowItAppears(shown: DocumentPage[]) {
+    const shownIds = shown.map((page) => page.page_id);
+    const hiddenQuery = useQuery({
+      queryKey: ["document-hidden-links", scanId, fileId, shownIds.join(",")],
+      queryFn: () => api.getDocumentHiddenLinks(scanId, fileId, shownIds),
+      enabled: shownIds.length > 0,
+      staleTime: Infinity,
+      retry: false,
+    });
+    const hiddenByPage = new Map((hiddenQuery.data?.pages ?? []).map((row) => [row.page_id, row]));
+    return {
+      status: hiddenQuery.isFetching ? "Checking which links are hidden…" : undefined,
+      cell: (page: DocumentPage) => {
+        const hidden = hiddenByPage.get(page.page_id);
+        return (
+          <>
+            <HowItAppears ways={page.ways} />
+            {hidden && <HiddenLinksChip hidden={hidden} />}
+          </>
+        );
+      },
+    };
   }
+
   return (
-    <PagedTable
-      pagination={{ label: PAGES_COLUMN, noun: "pages", ...paged }}
-      top={(pager) => (
-        <TableBar pager={pager}>
-          <TableSearch label="Search pages" placeholder="Search by page title or URL" value={query} onChange={setQuery} />
-        </TableBar>
-      )}
-    >
-      <TableStatus>
-        {cut ? `Showing the first ${pages.length.toLocaleString()} of ${total.toLocaleString()} pages. ` : ""}
-        {needle ? `${visible.length} of ${pages.length} page${pages.length === 1 ? "" : "s"} match. ` : ""}
-        Sorted by {sort.column}, {sortWords(SORT_KINDS[sort.column], sort.direction)}.
-        {hiddenQuery.isFetching ? " Checking which links are hidden…" : ""}
-      </TableStatus>
-      {visible.length === 0 ? (
-        <TableEmpty>No pages match that search.</TableEmpty>
-      ) : (
-        <TableRegion label="Pages table">
-          <Table className="min-w-[44rem]" caption={`Pages ${name} appears on`}>
-            <TableHead>
-              <tr>
-                <ColumnHeader numeric className="w-10 whitespace-nowrap">
-                  <span aria-hidden="true">#</span>
-                  <span className="sr-only">Row number</span>
-                </ColumnHeader>
-                <SortHeader column="Page title" kind="text" {...sortProps}>
-                  Page title
-                </SortHeader>
-                <SortHeader column="Page URL" kind="text" {...sortProps}>
-                  Page URL
-                </SortHeader>
-                <ColumnHeader>How it appears</ColumnHeader>
-              </tr>
-            </TableHead>
-            <tbody>
-              {paged.pageRows.map((page, rowIndex) => (
-                <DocumentPageRow
-                  key={page.page_id}
-                  page={page}
-                  hidden={hiddenByPage.get(page.page_id)}
-                  index={offset + rowIndex}
-                  scanId={scanId}
-                  fileId={fileId}
-                  name={name}
-                  backTo={backTo}
-                />
-              ))}
-            </tbody>
-          </Table>
-        </TableRegion>
-      )}
-    </PagedTable>
+    <AppearsOnPagesTable
+      name={name}
+      pages={pages}
+      total={total}
+      paginationLabel={PAGES_COLUMN}
+      emptyText="No scanned page links to this document. The scan reached it another way, such as the site map."
+      lastColumnHeader="How it appears"
+      lastColumnWidth="min-w-[14rem]"
+      useLastColumn={useHowItAppears}
+      inspectorPath={(pageId) => documentInspectorPath(scanId, pageId, fileId, name, backTo)}
+      linkNote={`, opens the saved copy with the link to ${name} marked`}
+    />
   );
 }
 
@@ -471,49 +379,6 @@ function documentInspectorPath(scanId: number, pageId: number, fileId: number, n
   params.set("back", backTo);
   return `/scans/${scanId}/pages/${pageId}/inspect?${params.toString()}`;
 }
-
-/** One page the document appears on. */
-const DocumentPageRow = memo(function DocumentPageRow({
-  page,
-  hidden,
-  index,
-  scanId,
-  fileId,
-  name,
-  backTo,
-}: {
-  page: DocumentPage;
-  /** How many of its links to the file the page's saved copy hides, once checked. */
-  hidden: PageHiddenLinks | undefined;
-  index: number;
-  scanId: number;
-  fileId: number;
-  name: string;
-  backTo: string;
-}) {
-  return (
-    <Row index={index} className="align-top">
-      <RowHeader className="text-right font-normal tabular-nums text-fg-muted">{index + 1}</RowHeader>
-      <Cell className="min-w-[12rem] font-semibold text-fg">
-        {/* Laid out as the issue type's page title link is (IssuePagesTable):
-            44 px tall, the negative margin using the cell's own padding. */}
-        <Link
-          to={documentInspectorPath(scanId, page.page_id, fileId, name, backTo)}
-          className="-my-2.5 inline-flex min-h-target items-start gap-1 py-2.5 text-umich-blue underline underline-offset-2"
-        >
-          <ScanEye className="mt-0.5 h-5 w-5 shrink-0 text-fg-subtle" aria-hidden />
-          <span>{page.page_title?.trim() || <span className="font-normal">Untitled</span>}</span>
-          <span className="sr-only">, opens the saved copy with the link to {name} marked</span>
-        </Link>
-      </Cell>
-      <Cell className="min-w-[14rem] max-w-md break-all text-xs text-fg-muted">{page.page_url}</Cell>
-      <Cell className="min-w-[14rem] max-w-sm text-sm">
-        <HowItAppears ways={page.ways} />
-        {hidden && <HiddenLinksChip hidden={hidden} />}
-      </Cell>
-    </Row>
-  );
-});
 
 /**
  * Says in the "How it appears" cell when the page hides its links to the

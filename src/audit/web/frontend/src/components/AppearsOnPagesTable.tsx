@@ -1,0 +1,198 @@
+import { type ReactNode, useMemo, useState } from "react";
+import { Link } from "react-router";
+import { ScanEye } from "lucide-react";
+import { PagedTable, usePagedRows } from "./TablePagination";
+import {
+  Cell,
+  ColumnHeader,
+  Row,
+  RowHeader,
+  SortHeader,
+  Table,
+  TableBar,
+  TableEmpty,
+  TableHead,
+  TableRegion,
+  TableSearch,
+  TableStatus,
+} from "./table/Table";
+import { compareText, sortWords, type Sort, type SortKind } from "./table/sort";
+
+/** One page a thing appears on: what the table needs of an image's or a document's page row. */
+export interface AppearsOnPage {
+  page_id: number;
+  page_title: string | null;
+  page_url: string;
+}
+
+/**
+ * The last column's cells for the rows on screen, and a status to add to
+ * the table's status line while they load (the document page asks the
+ * server which of those pages hide their links). A hook, so it may fetch.
+ */
+export type LastColumn<P> = (shown: P[]) => { cell: (page: P) => ReactNode; status?: string };
+
+type SortColumn = "Page title" | "Page URL";
+type PagesSort = Sort<SortColumn>;
+const SORT_KINDS: Record<SortColumn, SortKind> = { "Page title": "text", "Page URL": "text" };
+const DEFAULT_SORT: PagesSort = { column: "Page URL", direction: "asc" };
+
+function comparePages(a: AppearsOnPage, b: AppearsOnPage, column: SortColumn): number {
+  return column === "Page title"
+    ? compareText(a.page_title ?? "", b.page_title ?? "")
+    : compareText(a.page_url, b.page_url);
+}
+
+/** A stable sort: ties keep the server's order. */
+function sortPages<P extends AppearsOnPage>(pages: P[], sort: PagesSort): P[] {
+  const sign = sort.direction === "asc" ? 1 : -1;
+  return pages
+    .map((page, index) => ({ page, index }))
+    .sort((a, b) => comparePages(a.page, b.page, sort.column) * sign || a.index - b.index)
+    .map(({ page }) => page);
+}
+
+/**
+ * Every page an image or a document appears on: row number, page title (a
+ * link to the page inspector with the thing marked), page URL, and one last
+ * column of the page's own (the image's alt text there; how the document is
+ * linked there). Search, sort and paging work as they do on an issue type's
+ * pages (components/IssuePagesTable).
+ *
+ * Why one component: the image page and the document page each had their
+ * own copy of this table, the same but for the last column, the empty-table
+ * sentence and the link's words (until 2026-12-04). One copy keeps the two
+ * tables working the same way, as the reader expects of the same table
+ * (WCAG 2.2 SC 3.2.4 Consistent Identification, Level AA; W3C COGA, "Making
+ * Content Usable", https://www.w3.org/TR/coga-usable/, paraphrased: the
+ * same thing works the same way everywhere). IssuePagesTable was considered
+ * and not extended: its rows are issue occurrences, with status and counts,
+ * not one thing's places.
+ *
+ * The rows are no longer memoized: their last cell is a new element on every
+ * render, so a memo would never skip one, and a page shows one page of rows.
+ */
+export default function AppearsOnPagesTable<P extends AppearsOnPage>({
+  name,
+  pages,
+  total,
+  paginationLabel,
+  emptyText,
+  lastColumnHeader,
+  lastColumnWidth,
+  useLastColumn,
+  inspectorPath,
+  linkNote,
+}: {
+  /** The image's or document's name, for the table's caption. */
+  name: string;
+  pages: P[];
+  /** Every page it appears on; more than ``pages`` when the list was cut. */
+  total: number;
+  /** The pager's name for this list, as the card's heading says it. */
+  paginationLabel: string;
+  /** What to say when no scanned page shows it, and why. */
+  emptyText: ReactNode;
+  lastColumnHeader: string;
+  /** The last column's minimum width, each page's own as it was. */
+  lastColumnWidth: "min-w-[12rem]" | "min-w-[14rem]";
+  /** Called on every render (a hook): the same function every time. */
+  useLastColumn: LastColumn<P>;
+  /** The page inspector for one page, with this thing marked. */
+  inspectorPath: (pageId: number) => string;
+  /** Screen-reader-only words after the page title: where the link goes. */
+  linkNote: string;
+}) {
+  const [sort, setSort] = useState<PagesSort>(DEFAULT_SORT);
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const visible = useMemo(
+    () =>
+      sortPages(
+        needle
+          ? pages.filter(
+              (page) =>
+                (page.page_title ?? "").toLowerCase().includes(needle) ||
+                page.page_url.toLowerCase().includes(needle),
+            )
+          : pages,
+        sort,
+      ),
+    [pages, needle, sort],
+  );
+  const paged = usePagedRows(visible, { resetKey: `${needle}|${sort.column}|${sort.direction}` });
+  const offset = (paged.page - 1) * paged.pageSize;
+  const last = useLastColumn(paged.pageRows);
+  const sortProps = { sort, onSort: setSort };
+  const cut = total > pages.length;
+
+  if (pages.length === 0) {
+    return <TableEmpty>{emptyText}</TableEmpty>;
+  }
+  return (
+    <PagedTable
+      pagination={{ label: paginationLabel, noun: "pages", ...paged }}
+      top={(pager) => (
+        <TableBar pager={pager}>
+          <TableSearch label="Search pages" placeholder="Search by page title or URL" value={query} onChange={setQuery} />
+        </TableBar>
+      )}
+    >
+      <TableStatus>
+        {cut ? `Showing the first ${pages.length.toLocaleString()} of ${total.toLocaleString()} pages. ` : ""}
+        {needle ? `${visible.length} of ${pages.length} page${pages.length === 1 ? "" : "s"} match. ` : ""}
+        Sorted by {sort.column}, {sortWords(SORT_KINDS[sort.column], sort.direction)}.
+        {last.status ? ` ${last.status}` : ""}
+      </TableStatus>
+      {visible.length === 0 ? (
+        <TableEmpty>No pages match that search.</TableEmpty>
+      ) : (
+        <TableRegion label="Pages table">
+          <Table className="min-w-[44rem]" caption={`Pages ${name} appears on`}>
+            <TableHead>
+              <tr>
+                <ColumnHeader numeric className="w-10 whitespace-nowrap">
+                  <span aria-hidden="true">#</span>
+                  <span className="sr-only">Row number</span>
+                </ColumnHeader>
+                <SortHeader column="Page title" kind="text" {...sortProps}>
+                  Page title
+                </SortHeader>
+                <SortHeader column="Page URL" kind="text" {...sortProps}>
+                  Page URL
+                </SortHeader>
+                <ColumnHeader>{lastColumnHeader}</ColumnHeader>
+              </tr>
+            </TableHead>
+            <tbody>
+              {paged.pageRows.map((page, rowIndex) => {
+                const index = offset + rowIndex;
+                return (
+                  <Row key={page.page_id} index={index} className="align-top">
+                    <RowHeader className="text-right font-normal tabular-nums text-fg-muted">{index + 1}</RowHeader>
+                    <Cell className="min-w-[12rem] font-semibold text-fg">
+                      {/* Laid out as the issue type's page title link is
+                          (IssuePagesTable): 44 px tall, the negative margin
+                          using the cell's own padding (SC 2.5.5 Target Size
+                          (Enhanced), Level AAA). */}
+                      <Link
+                        to={inspectorPath(page.page_id)}
+                        className="-my-2.5 inline-flex min-h-target items-start gap-1 py-2.5 text-umich-blue underline underline-offset-2"
+                      >
+                        <ScanEye className="mt-0.5 h-5 w-5 shrink-0 text-fg-subtle" aria-hidden />
+                        <span>{page.page_title?.trim() || <span className="font-normal">Untitled</span>}</span>
+                        <span className="sr-only">{linkNote}</span>
+                      </Link>
+                    </Cell>
+                    <Cell className="min-w-[14rem] max-w-md break-all text-xs text-fg-muted">{page.page_url}</Cell>
+                    <Cell className={`${lastColumnWidth} max-w-sm text-sm`}>{last.cell(page)}</Cell>
+                  </Row>
+                );
+              })}
+            </tbody>
+          </Table>
+        </TableRegion>
+      )}
+    </PagedTable>
+  );
+}
