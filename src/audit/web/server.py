@@ -65,30 +65,19 @@ from audit.ai.state import load_config as load_ai_config
 from audit.ai.state import semantic_model as ai_semantic_model
 from audit.analyzer.alfa import AlfaAnalyzer, AlfaResult, chromium_executable_path
 from audit.analyzer.alfa import availability as alfa_availability
-from audit.analyzer.alfa_worker import AlfaWorker
-from audit.analyzer.axe import AxeAnalyzer
-from audit.analyzer.focus import FocusProbe
-from audit.analyzer.forms import ErrorIdentificationProbe
-from audit.analyzer.interaction import DEFAULT_BLOCKED_LABELS, InteractionProbe
-from audit.analyzer.keyboard import KeyboardProbe
-from audit.analyzer.markup import MarkupProbe
 from audit.analyzer.model_registry import get_pick
-from audit.analyzer.responsive import ResponsiveProbe
 from audit.analyzer.semantic.registry import supported_criteria
-from audit.analyzer.visual import VisualProbe
 from audit.blob_store import BlobStore
 from audit.config import Settings, get_settings
 from audit.crawler import live_progress, url_policy
+from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.orchestrator import (
     CrawlConfig,
     CrawlSummary,
-    build_search_explorer,
-    build_vision_provider,
-    model_http_client,
+    PageChecks,
     run_crawl,
 )
 from audit.crawler.search import SearchConfig, search_url_allowed
-from audit.crawler.tab_pool import TabPool
 from audit.crawler.user_agent import CHROME_CHOICE, chosen_user_agent
 from audit.db import repo
 from audit.db.linked_files import reopen_for_continuing
@@ -108,7 +97,6 @@ from audit.labels import (
     CHECK_LABEL,
     CLICK_THROUGH,
     CLICK_THROUGH_STATE,
-    CLICK_THROUGH_STATES,
     click_through_states,
 )
 from audit.linked_files import hidden_links as hidden_links_module
@@ -5393,16 +5381,14 @@ async def _run_local_login_background(
     """
 
     conn: sqlite3.Connection | None = None
-    tab_pool: TabPool | None = None
-    login_alfa: AlfaWorker | None = None
+    # The page fetcher the crawl builds in the signed-in browser, kept to
+    # read its tab pool once the scan ends.
+    made: list[JsFetcher] = []
     # Used only for the optional loopback model provider (the AI review and
     # the visual check's vision model); browser_only or the authenticated
-    # static fetcher keeps it from fetching protected documents.
+    # static fetcher keeps it from fetching protected documents. The crawl
+    # makes its model client from it, as for a public scan.
     local_client = httpx.AsyncClient(trust_env=False)
-    # The visual check's model client: ``local_client`` for an Ollama
-    # address, or one for the private AI service's socket or routes, the
-    # same one a public scan's checks use (``model_http_client``).
-    vision_client: httpx.AsyncClient | None = None
     try:
         run.status = "verifying_authentication"
         if not config.browser_headless and not run.session.window_open:
@@ -5431,116 +5417,19 @@ async def _run_local_login_background(
             await run.session.discard_manual_auth_page()
             run.browser_backgrounded = False
 
-        # The orchestrator normally constructs these around a fresh browser.
-        # For an authenticated scan they must be attached before we inject the
-        # already-signed-in fetcher, otherwise the injected context would crawl
-        # successfully but silently skip its DOM and interaction checks.
-        # Built once and shared, exactly as the orchestrator does for an
-        # unauthenticated crawl. The probe re-runs axe on each state a click
-        # reveals, so it needs the same analyzer: without one there is
-        # nothing to re-run, and interaction would be enabled but inert. Say
-        # so rather than repeating that silence, a scan that reports every
-        # page as probed while reaching zero states explains nothing.
-        login_axe = (
-            AxeAnalyzer.from_bundled(suppress_diagnostics=True) if config.axe_enabled else None
-        )
-        # Alfa checks the signed-in tab, as in a public scan: a snapshot at
-        # load and in each state Click-Through or site search opens, checked
-        # by local worker processes, one per crawler worker. Pages read
-        # without scripts keep the signed-in
-        # separate capture (authenticated_alfa below).
-        login_alfa = (
-            AlfaWorker(
-                evaluate_timeout_s=config.alfa_timeout_s,
-                chromium_path=await chromium_executable_path(),
-                private=True,
-                # One process per crawler worker, as in a public scan.
-                processes=config.workers,
+        # The crawl builds the checks, the same ones a public scan gets
+        # (``build_page_checks``); this only says how to open pages: in the
+        # signed-in browser's tabs. Until 2026-12-04 this function built its
+        # own copy of every check, which had drifted from the public scan's
+        # (a page waited up to 10 s to go quiet instead of the scan's 2.5 s;
+        # a missing axe bundle failed the whole scan).
+        def signed_in_fetcher(checks: PageChecks) -> JsFetcher:
+            fetcher = run.session.create_shared_js_fetcher(
+                shared_pages=scan_pages, **checks.fetcher_kwargs()
             )
-            if config.alfa_enabled
-            else None
-        )
-        login_interaction: InteractionProbe | None = None
-        if config.interaction_checks_enabled:
-            if login_axe is None and login_alfa is None:
-                get_logger(__name__).info(
-                    "interaction.unavailable",
-                    reason="no_rule_check_tool",
-                    hint=(
-                        f"{CLICK_THROUGH} runs the rule check tools on each state a "
-                        f"control reveals. Choose axe, Alfa or both to test "
-                        f"{CLICK_THROUGH_STATES}."
-                    ),
-                )
-            else:
-                login_interaction = InteractionProbe(
-                    axe=login_axe,
-                    alfa=login_alfa,
-                    level=config.axe_level,  # type: ignore[arg-type]
-                    version=config.wcag_version,
-                    max_clicks=config.interaction_max_clicks,
-                    max_repeated=config.interaction_max_repeated,
-                    max_depth=config.interaction_max_depth,
-                    blocked_labels=DEFAULT_BLOCKED_LABELS + tuple(config.blocked_url_patterns),
-                    # An authenticated scan that declined to store rendered
-                    # pages has declined to store the states behind their
-                    # controls too: same documents, same session, and every
-                    # one of them captured after sign-in. This probe is built
-                    # here rather than by the orchestrator, so it does not
-                    # inherit that gate and has to carry it itself.
-                    capture_states=config.store_rendered_html,
-                )
-        fetcher = run.session.create_shared_js_fetcher(
-            axe_analyzer=login_axe,
-            axe_level=config.axe_level,  # type: ignore[arg-type]
-            wcag_version=config.wcag_version,
-            keyboard_probe=(
-                KeyboardProbe(suppress_diagnostics=True) if config.keyboard_probe_enabled else None
-            ),
-            responsive_probe=(
-                ResponsiveProbe(suppress_diagnostics=True)
-                if config.responsive_checks_enabled
-                else None
-            ),
-            focus_probe=(
-                FocusProbe(suppress_diagnostics=True) if config.focus_checks_enabled else None
-            ),
-            markup_probe=(
-                MarkupProbe(suppress_diagnostics=True) if config.markup_checks_enabled else None
-            ),
-            # The visual check and the form error check, offered in sign-in
-            # scans since 2026-11-16 and built here the way the orchestrator
-            # builds them for a public scan (this fetcher is built by hand).
-            visual_probe=(
-                VisualProbe(
-                    provider=(
-                        await build_vision_provider(
-                            config,
-                            vision_client := model_http_client(config, local_client),
-                        )
-                        if config.vlm_enabled
-                        else None
-                    )
-                )
-                if config.visual_checks_enabled
-                else None
-            ),
-            form_error_probe=(
-                ErrorIdentificationProbe(send_empty=config.form_send_empty_forms, private=True)
-                if config.form_error_checks_enabled
-                else None
-            ),
-            interaction_probe=login_interaction,
-            # Follow the scan's own setting rather than hardcoding it off.
-            # This fetcher is built here instead of by the orchestrator, so
-            # it does not inherit the config the way an anonymous crawl's
-            # does and has to be handed the value explicitly.
-            capture_screenshots=config.capture_screenshots,
-            shared_pages=scan_pages,
-            search_explorer=build_search_explorer(config, login_axe, login_alfa),
-            alfa_worker=login_alfa,
-        )
-        tab_pool = fetcher.tab_pool
+            made.append(fetcher)
+            return fetcher
+
         run.status = "scanning"
         authenticated_alfa: _AuthenticatedAlfaRunner | None = None
         if config.alfa_enabled:
@@ -5563,8 +5452,8 @@ async def _run_local_login_background(
             conn,
             config,
             http_client=local_client,
-            js_fetcher=fetcher,
             image_downloader=image_downloader,
+            signed_in_fetcher=signed_in_fetcher,
             alfa_analyzer=authenticated_alfa,
             # "Load pages without running scripts": the page code comes
             # through the signed-in browser, never an anonymous request.
@@ -5612,16 +5501,12 @@ async def _run_local_login_background(
         if run.google is not None:
             with contextlib.suppress(Exception):
                 await run.google.close()
-        if vision_client is not None and vision_client is not local_client:
-            await vision_client.aclose()
         await local_client.aclose()
         if conn is not None:
             conn.close()
+        tab_pool = made[0].tab_pool if made else None
         if tab_pool is not None and tab_pool.fell_back:
             _record_scan_note(db_path, run.scan_id, tab_fallback_note(tab_pool.size))
-        if login_alfa is not None:
-            with contextlib.suppress(Exception):
-                await login_alfa.close()
         await run.session.close()
 
 

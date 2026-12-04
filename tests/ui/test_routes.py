@@ -2173,11 +2173,17 @@ async def test_login_handoff_gives_its_fetcher_an_interaction_probe(
     Scan #15 is the symptom this pins: interaction_checks_enabled was true in
     the scan's own config and 358 pages were recorded as probed, yet zero DOM
     states were reached and the log held not one interaction.clicked line.
-    The handoff builds its own fetcher from the signed-in session rather than
+    The handoff built its own fetcher from the signed-in session rather than
     using the orchestrator's, and never passed it a probe — so the flag was
-    on and there was nothing to run.
+    on and there was nothing to run. Since 2026-12-04 the crawl builds the
+    checks for both kinds of scan (``build_page_checks``) and hands them to
+    the sign-in scan's ``signed_in_fetcher``; this fake crawl does the same.
+    That copy had also drifted: it never passed the scan's wait for a page to
+    go quiet, nor the keyboard check's limit.
     """
-    from audit.crawler.orchestrator import CrawlConfig, CrawlSummary
+    import httpx
+
+    from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, build_page_checks
     from audit.db.schema import connect
     from audit.web import server as srv
 
@@ -2189,6 +2195,11 @@ async def test_login_handoff_gives_its_fetcher_an_interaction_probe(
     captured: dict[str, object] = {}
 
     async def _fake_run_crawl(conn, config, **kwargs):  # type: ignore[no-untyped-def]
+        async with httpx.AsyncClient() as client:
+            checks = await build_page_checks(
+                config, client, [], private=True, alfa_in_tab=config.js_enabled
+            )
+        kwargs["signed_in_fetcher"](checks)
         return CrawlSummary(scan_id=1, seed_url=config.seed_url)
 
     class _FakeSession:
@@ -2206,7 +2217,7 @@ async def test_login_handoff_gives_its_fetcher_an_interaction_probe(
 
         def create_shared_js_fetcher(self, **kwargs):  # type: ignore[no-untyped-def]
             captured.update(kwargs)
-            return SimpleNamespace()
+            return SimpleNamespace(tab_pool=None)
 
         async def close(self):  # type: ignore[no-untyped-def]
             return None
@@ -2217,6 +2228,8 @@ async def test_login_handoff_gives_its_fetcher_an_interaction_probe(
         seed_url="https://app.example.edu/",
         axe_enabled=True,
         interaction_checks_enabled=True,
+        # Not this test's subject; its fake session has no file fetcher.
+        linked_files_enabled=False,
         alfa_enabled=False,
         image_extraction_enabled=False,
         vlm_enabled=False,
@@ -2230,6 +2243,13 @@ async def test_login_handoff_gives_its_fetcher_an_interaction_probe(
     assert captured.get("interaction_probe") is not None, (
         "the login scan's fetcher has no interaction probe, so enabling interaction changes nothing"
     )
+    # The same settings a public scan's fetcher gets.
+    assert captured["idle_timeout_ms"] == config.js_idle_timeout_ms
+    keyboard = captured["keyboard_probe"]
+    assert keyboard is not None
+    assert keyboard.max_focusable == config.keyboard_probe_max_focusable  # type: ignore[attr-defined]
+    # Private: page details stay out of the log.
+    assert keyboard.suppress_diagnostics is True  # type: ignore[attr-defined]
 
 
 async def test_login_handoff_says_so_when_interaction_cannot_run(
@@ -2242,9 +2262,13 @@ async def test_login_handoff_says_so_when_interaction_cannot_run(
     The probe re-runs axe on each state a click reveals, so without an axe
     analyzer there is nothing to re-run. Failing silently here would repeat
     the defect this fix addresses: a scan reporting every page as probed
-    while reaching zero states, with nothing to explain why.
+    while reaching zero states, with nothing to explain why. The crawl
+    builds the checks for both kinds of scan since 2026-12-04; this fake
+    crawl does the same.
     """
-    from audit.crawler.orchestrator import CrawlConfig, CrawlSummary
+    import httpx
+
+    from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, build_page_checks
     from audit.db.schema import connect
     from audit.web import server as srv
 
@@ -2256,6 +2280,11 @@ async def test_login_handoff_says_so_when_interaction_cannot_run(
     captured: dict[str, object] = {}
 
     async def _fake_run_crawl(conn, config, **kwargs):  # type: ignore[no-untyped-def]
+        async with httpx.AsyncClient() as client:
+            checks = await build_page_checks(
+                config, client, [], private=True, alfa_in_tab=config.js_enabled
+            )
+        kwargs["signed_in_fetcher"](checks)
         return CrawlSummary(scan_id=1, seed_url=config.seed_url)
 
     class _FakeSession:
@@ -2273,7 +2302,7 @@ async def test_login_handoff_says_so_when_interaction_cannot_run(
 
         def create_shared_js_fetcher(self, **kwargs):  # type: ignore[no-untyped-def]
             captured.update(kwargs)
-            return SimpleNamespace()
+            return SimpleNamespace(tab_pool=None)
 
         async def close(self):  # type: ignore[no-untyped-def]
             return None
@@ -2284,6 +2313,8 @@ async def test_login_handoff_says_so_when_interaction_cannot_run(
         seed_url="https://app.example.edu/",
         axe_enabled=False,  # "Siteimprove Alfa only"
         interaction_checks_enabled=True,
+        # Not this test's subject; its fake session has no file fetcher.
+        linked_files_enabled=False,
         alfa_enabled=False,
         image_extraction_enabled=False,
         vlm_enabled=False,
@@ -2294,7 +2325,9 @@ async def test_login_handoff_says_so_when_interaction_cannot_run(
 
     await srv._run_local_login_background(db_path, tmp_path, config, run)
 
-    # No analyzer, so no probe — and the log carries the reason.
+    # The fetcher was built, with no analyzer, so no probe — and the log
+    # carries the reason (``build_page_checks``).
+    assert "interaction_probe" in captured
     assert captured.get("interaction_probe") is None
     assert captured.get("axe_analyzer") is None
 

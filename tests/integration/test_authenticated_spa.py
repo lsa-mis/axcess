@@ -14,9 +14,8 @@ from typing import Any
 import pytest
 from playwright.async_api import Browser, BrowserContext, Playwright, Route, async_playwright
 
-from audit.analyzer.axe import AxeAnalyzer
-from audit.analyzer.interaction import InteractionProbe
-from audit.crawler.orchestrator import CrawlConfig, run_crawl
+from audit.crawler.js_fetcher import JsFetcher
+from audit.crawler.orchestrator import CrawlConfig, PageChecks, run_crawl
 from audit.protected.session import ManualAuthenticationSession, ManualAuthState
 
 pytestmark = pytest.mark.integration
@@ -211,12 +210,14 @@ async def test_login_traverses_nested_spa_routes_with_session_intact(
             assert session.context is not context
             assert page.is_closed(), "the original sign-in context was left open"
             assert all(p.viewport_size == {"width": 1440, "height": 900} for p in pages)
-            axe = AxeAnalyzer.from_bundled()
-            fetcher = session.create_shared_js_fetcher(
-                shared_pages=pages,
-                axe_analyzer=axe,
-                interaction_probe=InteractionProbe(axe=axe),
-            )
+            # As the sign-in scan does (web/server.py): the crawl builds the
+            # checks, the same ones a public scan gets, and the session
+            # opens pages with them in its signed-in tabs.
+            def signed_in_fetcher(checks: PageChecks) -> JsFetcher:
+                return session.create_shared_js_fetcher(
+                    shared_pages=pages, **checks.fetcher_kwargs()
+                )
+
             summary = await run_crawl(
                 tmp_db,
                 CrawlConfig(
@@ -239,7 +240,7 @@ async def test_login_traverses_nested_spa_routes_with_session_intact(
                     interaction_checks_enabled=True,
                     capture_screenshots=False,
                 ),
-                js_fetcher=fetcher,
+                signed_in_fetcher=signed_in_fetcher,
             )
             rows = tmp_db.execute(
                 "SELECT url_normalized, title, status_code FROM pages WHERE scan_id = ?",

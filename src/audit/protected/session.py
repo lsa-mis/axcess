@@ -930,6 +930,10 @@ class ManualAuthenticationSession:
         shared_pages: tuple[Page, ...] = (),
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
+        # How long a page may take to go quiet, as the scan set it
+        # (``CrawlConfig.js_idle_timeout_ms``). Not passed until 2026-12-04,
+        # so a sign-in scan waited the fetcher's own 10 s, not the scan's.
+        idle_timeout_ms: int | None = None,
     ) -> JsFetcher:
         """Return a fetcher that reuses this in-memory authenticated context.
 
@@ -959,6 +963,7 @@ class ManualAuthenticationSession:
             shared_pages=shared_pages,
             private_context=True,
             max_rendered_html_chars=max_rendered_html_chars,
+            idle_timeout_ms=idle_timeout_ms,
             search_explorer=search_explorer,
             # Alfa snapshots this signed-in tab like axe, so no cookie or
             # browser state is handed to another process for Alfa.
