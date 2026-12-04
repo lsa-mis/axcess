@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ChevronDown, ListFilter } from "lucide-react";
+import { useDismiss } from "../../hooks/useDismiss";
 import { cn } from "../../lib/cn";
 import FilterDate, { describeDateRange } from "./FilterDate";
 
@@ -127,36 +128,9 @@ export function FilterMenu({
   const active = groups.filter((group) => valueOf(group)).length;
 
   // While open: a press elsewhere or focus moving elsewhere closes the
-  // panel; Escape closes it and returns focus to the button.
-  useEffect(() => {
-    if (!open) return;
-    const outside = (target: EventTarget | null) => !wrapper.current?.contains(target as Node | null);
-    const onPointer = (event: PointerEvent) => {
-      if (outside(event.target)) setOpen(false);
-    };
-    const onFocus = (event: FocusEvent) => {
-      // Pressing an option's text (not its box) moves focus to the nearest
-      // focusable ancestor, the page's <main>, before the click lands. That
-      // is not focus leaving the menu; closing on it swallowed the click.
-      const target = event.target as Node | null;
-      if (target?.contains(wrapper.current)) return;
-      if (outside(target)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setOpen(false);
-      button.current?.focus();
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("focusin", onFocus);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("focusin", onFocus);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  // panel; Escape closes it and returns focus to the button (``useDismiss``,
+  // shared with every panel in the app).
+  useDismiss(open, wrapper, button, () => setOpen(false));
 
   const close = () => {
     setOpen(false);

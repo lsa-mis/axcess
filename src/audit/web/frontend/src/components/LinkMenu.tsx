@@ -9,6 +9,7 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { ChevronDown } from "lucide-react";
+import { useDismiss } from "../hooks/useDismiss";
 import { cn } from "../lib/cn";
 import { Button } from "./ui";
 
@@ -162,32 +163,9 @@ export default function LinkMenu({
     panel.current?.querySelector("a")?.focus();
   }, [open, place]);
 
-  useEffect(() => {
-    if (!open) return;
-    const outside = (target: EventTarget | null) => !container.current?.contains(target as Node | null);
-    const onPointer = (event: PointerEvent) => {
-      if (outside(event.target)) setOpen(false);
-    };
-    const onFocus = (event: FocusEvent) => {
-      // Coming back to the window focuses <body>; that is not focus leaving.
-      if (event.target === document.body) return;
-      if (outside(event.target)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setOpen(false);
-      button.current?.focus();
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("focusin", onFocus);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("focusin", onFocus);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  // Escape, a press outside or focus moving out closes it, as every panel
+  // in the app closes (``useDismiss``).
+  useDismiss(open, container, button, () => setOpen(false));
 
   const links = () => Array.from(panel.current?.querySelectorAll("a") ?? []);
 

@@ -444,3 +444,25 @@ async def test_missing_sizes_are_explained_and_downloads_still_offered(
     )
     for name in _FORMATS:
         await expect(panel.get_by_role("link", name=name, exact=True)).to_be_visible()
+
+
+async def test_focus_moving_to_what_holds_the_menu_does_not_close_it(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Every panel closes the same way (hooks/useDismiss.ts, 2026-12-04).
+
+    Pressing text inside a panel focuses the nearest focusable ancestor,
+    <main>, before the click lands. The Filter menu kept its panel open for
+    that; the Export menu closed, swallowing the press. Focus that really
+    leaves (to a control outside) still closes it.
+    """
+    base, scan_id = live_server
+    page = await new_page()
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    trigger = await _open_by_keyboard(page)
+    await page.evaluate("document.getElementById('main').focus()")
+    await expect(trigger).to_have_attribute("aria-expanded", "true")
+    await page.evaluate("document.body.focus()")
+    await expect(trigger).to_have_attribute("aria-expanded", "true")
+    await page.get_by_role("link", name="Skip to main content").focus()
+    await expect(trigger).to_have_attribute("aria-expanded", "false")
