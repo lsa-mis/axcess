@@ -19,6 +19,11 @@ build. A new scan now always makes a new report (the developer's decision,
 A report cut off by Axcess closing during a sign-in scan cannot be
 continued: its signed-in browser died with the process (``resumable:
 false`` in its settings, and the protected workflow's own reports).
+
+A report whose start address had a ``user:password@`` can be continued, but
+Axcess does not keep that password after a scan (review M5, 2026-12-04;
+``audit.crawler.start_sign_in``), so Continue scan asks for it again
+(:class:`ContinueScanRequest`) and is refused without it.
 """
 
 from __future__ import annotations
@@ -28,7 +33,10 @@ import sqlite3
 from dataclasses import replace
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from audit.crawler.orchestrator import RESUMABLE_SCAN_SQL, WORK_WAITING_SQL, CrawlConfig
+from audit.crawler.start_sign_in import StartSignIn, sign_in_for
 
 _CONTINUABLE_SQL = f"status = 'interrupted' AND {RESUMABLE_SCAN_SQL} AND {WORK_WAITING_SQL}"
 
@@ -96,3 +104,47 @@ def with_stored_user_agent(
         robots_user_agent=server_user_agent if chosen else None,
         user_agent_choice=choice if chosen else None,
     )
+
+
+class ContinueScanRequest(BaseModel):
+    """``POST /api/scans/{id}/continue``: the start address's sign-in, given
+    again for a report that had one. Empty for every other report."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Bounded like a header value; a site's password is never this long.
+    user_name: str | None = Field(default=None, max_length=1024)
+    password: str | None = Field(default=None, max_length=1024)
+
+
+#: Shown when a report that had a sign-in is continued without one.
+SIGN_IN_NEEDED = (
+    "This report's start address had a user name and password. Axcess does "
+    "not keep them after a scan. Enter them again to continue the scan."
+)
+
+
+def had_start_sign_in(config_json: str | bytes | None) -> bool:
+    """Whether the report's start address had a ``user:password@``."""
+    try:
+        stored: Any = json.loads(config_json or "{}")
+    except (TypeError, ValueError):
+        return False
+    return isinstance(stored, dict) and stored.get("start_address_sign_in") is True
+
+
+def sign_in_to_continue(
+    seed_url: str, config_json: str | bytes | None, request: ContinueScanRequest | None
+) -> StartSignIn | None | str:
+    """The sign-in to continue with, ``None`` when the report had none, or
+    the refusal message when it had one and none was given.
+
+    A sign-in sent for a report that had none is ignored: the report goes on
+    as it started, and nothing is sent to the site that it did not get
+    before.
+    """
+    if not had_start_sign_in(config_json):
+        return None
+    if request is None or not (request.user_name or request.password):
+        return SIGN_IN_NEEDED
+    return sign_in_for(seed_url, username=request.user_name or "", password=request.password or "")

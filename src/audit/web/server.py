@@ -154,6 +154,7 @@ from audit.web.comparison import (
     previous_scan_id,
     site_history,
 )
+from audit.web.continuing import ContinueScanRequest, had_start_sign_in
 from audit.web.coverage_checks import CoverageChecksResponse, coverage_checks
 from audit.web.coverage_status import ROADMAP, SHIPPED, roadmap_counts
 from audit.web.export_options import ExportOptions, PanelFormat, build_export_options
@@ -2720,14 +2721,17 @@ def create_app(
         return JSONResponse({"scan_id": scan_id}, status_code=201)
 
     @app.post("/api/scans/{scan_id:int}/continue")
-    async def api_continue_scan(scan_id: int) -> JSONResponse:
+    async def api_continue_scan(
+        scan_id: int, body: Annotated[ContinueScanRequest | None, Body()] = None
+    ) -> JSONResponse:
         """Continue a report that is not finished (``audit.web.continuing``).
 
         The same report, with the settings it started with, picks up the
         addresses still waiting. Files an older build closed only because it
         could not check them yet are checked too. Refused for a report that
         was stopped, finished or failed: those have nothing waiting, and
-        "Scan again" makes a new report.
+        "Scan again" makes a new report. A report whose start address had a
+        ``user:password@`` needs it again in ``body`` (review M5).
         """
         from audit.web import continuing, scan_settings
 
@@ -2751,6 +2755,13 @@ def create_app(
                     },
                     status_code=409,
                 )
+            sign_in = continuing.sign_in_to_continue(
+                str(scan["seed_url"]), scan.get("config_json"), body
+            )
+            if isinstance(sign_in, str):
+                return JSONResponse(
+                    {"error": sign_in, "fields": ["user_name", "password"]}, status_code=422
+                )
             snapshot = scan_settings.snapshot_from_config(
                 scan_id=scan_id,
                 seed_url=str(scan["seed_url"]),
@@ -2760,8 +2771,9 @@ def create_app(
             form["search"] = snapshot.settings.search
             if form.pop("all_pages"):
                 form["max_pages"] = None
-            # The stored seed, not the snapshot's copy with any user:password@
-            # removed: the report goes on under its own address.
+            # The stored seed: the report goes on under its own address. It
+            # carries no user:password@ (migration 0052); the sign-in, when
+            # the report had one, was just given again.
             form["url"] = str(scan["seed_url"])
             # The Google sign-in ended (signed out, deleted) with the scan
             # it was for; a continued scan checks Google files without it.
@@ -2771,7 +2783,7 @@ def create_app(
                 scan.get("config_json"),
                 server_user_agent=settings.user_agent,
             )
-            config = replace(config, scan_id=scan_id)
+            config = replace(config, scan_id=scan_id, start_sign_in=sign_in)
             reopened = reopen_for_continuing(conn, scan_id)
             conn.execute(
                 "UPDATE scans SET status = 'running', finished_at = NULL, "
@@ -4807,24 +4819,24 @@ def _protected_summary(record: Any) -> dict[str, Any]:
 _SCANS_PUBLIC_WITH_STATES = (
     "SELECT id, seed_url, status, page_count, finding_count, "
     "interaction_states_total, axe_pages_scanned, alfa_pages_scanned, "
-    "started_at, finished_at FROM scans "
+    "started_at, finished_at, config_json FROM scans "
     "WHERE NOT EXISTS (SELECT 1 FROM protected_scans p WHERE p.scan_id = scans.id) "
     "ORDER BY id DESC"
 )
 _SCANS_PUBLIC_LEGACY = (
     "SELECT id, seed_url, status, page_count, finding_count, "
-    "started_at, finished_at FROM scans "
+    "started_at, finished_at, config_json FROM scans "
     "WHERE NOT EXISTS (SELECT 1 FROM protected_scans p WHERE p.scan_id = scans.id) "
     "ORDER BY id DESC"
 )
 _SCANS_ALL_WITH_STATES = (
     "SELECT id, seed_url, status, page_count, finding_count, "
     "interaction_states_total, axe_pages_scanned, alfa_pages_scanned, "
-    "started_at, finished_at FROM scans ORDER BY id DESC"
+    "started_at, finished_at, config_json FROM scans ORDER BY id DESC"
 )
 _SCANS_ALL_LEGACY = (
     "SELECT id, seed_url, status, page_count, finding_count, "
-    "started_at, finished_at FROM scans ORDER BY id DESC"
+    "started_at, finished_at, config_json FROM scans ORDER BY id DESC"
 )
 
 
@@ -4945,6 +4957,9 @@ def _scan_row_to_summary(scan: Any, *, can_continue: bool = False) -> dict[str, 
         "started_at": _to_iso_string(row.get("started_at")),
         "finished_at": _to_iso_string(row.get("finished_at")),
         "can_continue": can_continue,
+        # The start address had a user:password@, which Axcess does not keep:
+        # Continue scan asks for it again (``audit.web.continuing``).
+        "start_address_sign_in": had_start_sign_in(row.get("config_json")),
     }
 
 

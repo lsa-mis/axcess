@@ -73,6 +73,7 @@ from audit.crawler.render_detect import (
 from audit.crawler.robots import RobotsChecker
 from audit.crawler.search import SearchConfig, SearchExplorer, search_url_allowed
 from audit.crawler.sitemap import read_site_sitemaps
+from audit.crawler.start_sign_in import StartSignIn, split_start_address, strip_userinfo
 from audit.crawler.style_snapshot import SheetRef, StoredStyles, StyleSnapshot
 from audit.crawler.url_policy import HostScope
 from audit.db import crawl_coverage, queue, repo
@@ -409,8 +410,31 @@ class CrawlConfig:
     # one, leaving nothing in the record to show the two had been mixed.
     resumable: bool = True
     search: SearchConfig | None = None
+    # The start address's ``user:password@``, in memory only
+    # (``audit.crawler.start_sign_in``, review M5). Never written to
+    # ``config_json`` or any address, and hidden from ``repr``. Set from a
+    # ``seed_url`` that carries one (below), or given again by Continue scan.
+    start_sign_in: StartSignIn | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
+        # Every way a scan is made (the app, a sign-in scan, Continue scan,
+        # ``audit crawl``, a test) passes through here, so the sign-in is
+        # taken out of the address once, before anything stores or logs it.
+        # The config is frozen; ``object.__setattr__`` is the dataclass way
+        # to settle a field while it is being made.
+        seed_url, sign_in = split_start_address(self.seed_url)
+        if sign_in is not None:
+            object.__setattr__(self, "seed_url", seed_url)
+            if self.start_sign_in is None:
+                object.__setattr__(self, "start_sign_in", sign_in)
+        if self.start_url is not None:
+            object.__setattr__(self, "start_url", strip_userinfo(self.start_url))
+        if self.search is not None and self.search.page_url:
+            page_url = strip_userinfo(self.search.page_url)
+            if page_url != self.search.page_url:
+                object.__setattr__(
+                    self, "search", self.search.model_copy(update={"page_url": page_url})
+                )
         # Every entry point validates its own input first; this is the
         # backstop that keeps an unknown version out of the engines and out
         # of the stored config.
@@ -661,6 +685,9 @@ async def run_crawl(
             # As many pages at once as the scan has workers.
             concurrency=config.workers,
             chromium_path=await chromium_executable_path(),
+            http_credentials=(
+                config.start_sign_in.playwright_credentials() if config.start_sign_in else None
+            ),
         )
     elif not config.alfa_enabled:
         alfa_analyzer = None
@@ -672,6 +699,7 @@ async def run_crawl(
             make=signed_in_fetcher,
             checks=checks,
             headless=config.browser_headless,
+            sign_in=config.start_sign_in,
         )
     # Phase 9+: build the semantic analyzer list once per crawl. The
     # provider holds the shared Ollama semaphore so per-page analyzers
@@ -886,6 +914,10 @@ def _default_client(config: CrawlConfig) -> httpx.AsyncClient:
         headers={"User-Agent": config.user_agent},
         http2=True,
         max_redirects=10,
+        # The start address's sign-in, sent to its own origin only. The
+        # same client reaches other hosts (images on a CDN, linked files,
+        # the local AI service), which never get it.
+        auth=config.start_sign_in.httpx_auth() if config.start_sign_in else None,
     )
 
 
@@ -1098,6 +1130,11 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             "google_sign_in": config.google_sign_in,
             # Read back by the row-discovery predicate, not just by the UI.
             "resumable": config.resumable,
+            # Only that the start address had a ``user:password@``, never the
+            # sign-in itself, so Continue scan knows to ask for it again
+            # (review M5, 2026-12-04). Older reports omit it; migration 0052
+            # sets it on those whose stored address had one.
+            "start_address_sign_in": config.start_sign_in is not None,
             "search": config.search.model_dump(mode="json") if config.search else None,
             # Version 1 means completed-page counters for semantic, keyboard,
             # and responsive checks are persisted on the scan row. Older
@@ -1414,8 +1451,10 @@ class _LazyJs:
         injected: JsFetcher | None = None,
         make: Callable[[PageChecks], JsFetcher] | None = None,
         headless: bool = True,
+        sign_in: StartSignIn | None = None,
     ) -> None:
         self._user_agent = user_agent
+        self._sign_in = sign_in
         self._checks = checks
         self._fetcher: JsFetcher | None = injected
         self._owned = injected is None
@@ -1432,6 +1471,9 @@ class _LazyJs:
                 else JsFetcher(
                     user_agent=self._user_agent,
                     headless=self._headless,
+                    http_credentials=(
+                        self._sign_in.playwright_credentials() if self._sign_in else None
+                    ),
                     **self._checks.fetcher_kwargs(),
                 )
             )

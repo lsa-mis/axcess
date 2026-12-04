@@ -90,6 +90,7 @@ try {
     acceptDownloads: false,
     serviceWorkers: "block",
     ...(auth?.storage_state ? { storageState: auth.storage_state } : {}),
+    ...(input.http_credentials ? { httpCredentials: input.http_credentials } : {}),
   };
   if (auth) {
     // Chromium keeps authenticated cookies/cache in its user-data directory
@@ -248,8 +249,35 @@ async function readRunnerInput() {
   const version = parsed.version ?? "2.2";
   if (!["2.1", "2.2"].includes(version)) fail("Unsupported WCAG version.");
   if (typeof parsed.user_agent !== "string" || !parsed.user_agent) fail("Runner input was incomplete.");
+  // The start address's sign-in (audit/crawler/start_sign_in.py), for its
+  // own origin only. Playwright answers that origin's 401 challenge with it
+  // and sends it nowhere else.
+  const credentials = parsed.http_credentials;
+  let httpCredentials;
+  if (credentials !== undefined && credentials !== null) {
+    if (
+      typeof credentials !== "object" ||
+      typeof credentials.username !== "string" ||
+      typeof credentials.password !== "string" ||
+      typeof credentials.origin !== "string" ||
+      !credentials.origin
+    ) {
+      fail("Runner input was malformed.");
+    }
+    httpCredentials = {
+      username: credentials.username,
+      password: credentials.password,
+      origin: credentials.origin,
+    };
+  }
   if (!parsed.storage_state) {
-    return { url: parsed.url, level: parsed.level, version, user_agent: parsed.user_agent };
+    return {
+      url: parsed.url,
+      level: parsed.level,
+      version,
+      user_agent: parsed.user_agent,
+      ...(httpCredentials ? { http_credentials: httpCredentials } : {}),
+    };
   }
   const origins = Array.isArray(parsed.allowed_origins)
     ? parsed.allowed_origins.filter((origin) => typeof origin === "string")

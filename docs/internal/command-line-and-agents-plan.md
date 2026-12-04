@@ -295,6 +295,35 @@ Decided by the developer, 2026-12-04.
   `scans.config_json` (start page, search page). Check JSON columns for
   more before writing the migration.
 
+**As built (2026-12-04).**
+
+- The split happens in `CrawlConfig.__post_init__`
+  (`audit/crawler/start_sign_in.py`), not only in `build_crawl_config`,
+  so every way a scan is made gets it (`audit crawl`, a sign-in scan,
+  tests), and `replace()` keeps it.
+- The password goes to the crawl's HTTP client (pages, robots.txt,
+  sitemaps, images, linked files), the scan browser's contexts
+  (`JsFetcher`), and Alfa's own browser (`alfa_runner/runner.mjs`), each
+  for the start address's origin only. Never to the local AI service,
+  which shares the crawl's client.
+- Also found holding it, beyond the list above: the queue
+  (`jobs.payload_json`, `dedupe_key`) and error text (`jobs.last_error`,
+  `scans.failure_reason`). Migration 0052 (Python, like 0043 and 0044)
+  covers them with `secure_delete` on. A real old-code scan of a local
+  Basic-auth site stored the password in `scans`, `pages`, `images`,
+  `crawl_known_urls` and `jobs`, and in the log file. Saved page code,
+  styles and evidence did not hold it: Chromium drops it from the page's
+  own address.
+- Shown on 127.0.0.1 (approved): old code saved `/` twice (200 with the
+  password, 401 without) and saved `contact.html`, reached only by an
+  absolute link, as the 401 prompt. New code: 3 pages, all 200, the PDF
+  downloaded, no password in the database file or the logs. The migration
+  on the old database left 3 pages and no password. Continue scan refused
+  without the sign-in and continued through the dialog with it; the
+  Inspector gave its reason without contacting the site.
+- Continue scan's dialog asks for user name and password; nothing from the
+  sign-in is stored (the developer's choice, 2026-12-04).
+
 ### Who can drive the server, and how
 
 What the access gate (`src/audit/web/access.py`) allows, now (step 3) and
@@ -353,7 +382,7 @@ Still the developer's decision, not started:
 | 1 | This plan, and AGENTS.md's MCP section rewritten to the decisions above | Done |
 | 2 | One scan-settings builder for the app and `audit crawl` (ends the drift) | Done |
 | 3 | Security first: one access gate (`web/access.py`) with the loopback Host and Origin checks on every route, keys compared as bytes, owner-only data folders, `audit serve` refuses a LAN address without a token (review H1, M6, M5) | Built, tests not run |
-| 3a | Start-address `user:password@` kept in memory only, never stored or logged (review M5) | Not started |
+| 3a | Start-address `user:password@` kept in memory only, never stored or logged (review M5) | Built, tests not run |
 | 3b | Per-launch key and fail closed, `server.json`, one-time codes and `/open`, a page to paste the hosted token into, `?token=` removed (M1), `make run` through `audit serve`; the desktop shell uses them | Not started |
 | 3c | Security headers and CSP in the server (review M2) | Not started |
 | 3d | Safe `/blobs` (review H2) | Not started |

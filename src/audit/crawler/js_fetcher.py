@@ -23,7 +23,7 @@ import math
 import re
 from collections.abc import Mapping
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Self, cast
 
 from PIL import Image, ImageDraw
 
@@ -55,7 +55,14 @@ from audit.logging import get_logger
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion
 
 if TYPE_CHECKING:
-    from playwright.async_api import Browser, BrowserContext, Page, Playwright, ViewportSize
+    from playwright.async_api import (
+        Browser,
+        BrowserContext,
+        HttpCredentials,
+        Page,
+        Playwright,
+        ViewportSize,
+    )
 
 log = get_logger(__name__)
 
@@ -281,8 +288,16 @@ class JsFetcher:
         headless: bool = True,
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
+        http_credentials: Mapping[str, Any] | None = None,
     ) -> None:
         self._user_agent = user_agent
+        # The start address's sign-in (``audit.crawler.start_sign_in``), as
+        # Playwright ``http_credentials`` limited to that address's origin.
+        # Each page's own context gets it; a shared (signed-in) context is
+        # the caller's and is used as it is.
+        self._http_credentials: HttpCredentials | None = (
+            cast("HttpCredentials", dict(http_credentials)) if http_credentials else None
+        )
         self._viewport = viewport or _DEFAULT_VIEWPORT
         self._nav_timeout_ms = nav_timeout_ms
         # None means "use the module default"; the orchestrator passes the
@@ -436,6 +451,7 @@ class JsFetcher:
                 viewport=self._viewport,
                 service_workers="block",
                 accept_downloads=False,
+                http_credentials=self._http_credentials,
             )
             owns_context = True
         page: Page | None = None
