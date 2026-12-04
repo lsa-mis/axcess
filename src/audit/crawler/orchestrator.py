@@ -76,7 +76,7 @@ from audit.crawler.sitemap import read_site_sitemaps
 from audit.crawler.style_snapshot import SheetRef, StoredStyles, StyleSnapshot
 from audit.crawler.url_policy import HostScope
 from audit.db import crawl_coverage, queue, repo
-from audit.db.reports import record_pages_found
+from audit.db.reports import end_scan
 from audit.db.schema import write_batch
 from audit.extractor.downloader import ImageDownloader, ImageDownloaderProtocol
 from audit.extractor.pipeline import OcrConfig, VlmConfig, process_page
@@ -3873,20 +3873,4 @@ def _log_crawl_ended(
 
 
 def _finalize_scan(conn: sqlite3.Connection, scan_id: int, summary: CrawlSummary) -> None:
-    page_count = conn.execute(
-        "SELECT COUNT(*) AS n FROM pages WHERE scan_id = ?",
-        (scan_id,),
-    ).fetchone()["n"]
-    conn.execute(
-        """
-        UPDATE scans
-           SET status = ?,
-               finished_at = CURRENT_TIMESTAMP,
-               failure_reason = NULL,
-               page_count = ?,
-               error_count = ?
-         WHERE id = ?
-        """,
-        (summary.status, int(page_count), summary.errors, scan_id),
-    )
-    record_pages_found(conn, scan_id)
+    end_scan(conn, scan_id, summary.status, errors=summary.errors)

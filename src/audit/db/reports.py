@@ -43,6 +43,45 @@ def count_pages_found(conn: sqlite3.Connection, scan_id: int) -> int:
     return int(conn.execute(_FOUND_SQL, (scan_id,)).fetchone()[0])
 
 
+def end_scan(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    status: str,
+    *,
+    reason: str | None = None,
+    errors: int | None = None,
+    keep_finished_at: bool = False,
+) -> None:
+    """End a scan's row in one write: how it ended, when, why it failed (or
+    no reason), and its page count; then its pages found.
+
+    The one way every path ends a scan (2026-12-04): the crawl's own finish,
+    Stop, the clean-up of scans left running at start-up, a hosted scan whose
+    lease ran out, a public scan that failed to start, and a sign-in scan.
+    Each had written its own UPDATE, and two left out the page count and
+    pages found, which a stopped or failed scan that saved pages needs to be
+    a report (``audit.db.reports``). ``keep_finished_at`` keeps a finish time
+    already written, for the clean-up paths. ``errors`` is the crawl's error
+    count; the other paths leave it as it is.
+    """
+    finished = (
+        "COALESCE(finished_at, CURRENT_TIMESTAMP)" if keep_finished_at else "CURRENT_TIMESTAMP"
+    )
+    conn.execute(
+        f"""
+        UPDATE scans
+           SET status = ?,
+               finished_at = {finished},
+               failure_reason = ?,
+               page_count = (SELECT COUNT(*) FROM pages WHERE pages.scan_id = scans.id),
+               error_count = COALESCE(?, error_count)
+         WHERE id = ?
+        """,  # noqa: S608, the only interpolation is one of two fixed expressions
+        (status, reason, errors, scan_id),
+    )
+    record_pages_found(conn, scan_id)
+
+
 def record_pages_found(conn: sqlite3.Connection, scan_id: int) -> None:
     """Store the pages found, never lowering a count already stored.
 

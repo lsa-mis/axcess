@@ -82,7 +82,7 @@ from audit.crawler.search import SearchConfig, search_url_allowed
 from audit.crawler.user_agent import CHROME_CHOICE, chosen_user_agent
 from audit.db import repo
 from audit.db.linked_files import reopen_for_continuing
-from audit.db.reports import record_pages_found, scan_coverage
+from audit.db.reports import end_scan, scan_coverage
 from audit.db.schema import connect
 from audit.exports.audit_report import render_audit_report
 from audit.exports.collector import DEFAULT_UI_BASE, ExportScan, collect_scan
@@ -1099,11 +1099,7 @@ def create_app(
                 with get_conn() as cleanup_conn:
                     expired_runs = recover_stale_protected_run_leases(cleanup_conn)
                     for scan_id in expired_runs:
-                        cleanup_conn.execute(
-                            "UPDATE scans SET status = 'interrupted', "
-                            "finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP) WHERE id = ?",
-                            (scan_id,),
-                        )
+                        end_scan(cleanup_conn, scan_id, "interrupted", keep_finished_at=True)
                     purge_expired_protected_data(cleanup_conn, vault=resolved_protected_vault)
             except sqlite3.OperationalError:
                 # Protected migration not yet applied; regular public scans
@@ -2885,16 +2881,9 @@ def create_app(
                 # wound down, often 15 seconds later. In between the row said
                 # "interrupted, 0 pages", and the stopped-scan page told the
                 # reader "No report was produced" over pages it had saved.
-                conn.execute(
-                    "UPDATE scans SET status = 'interrupted', "
-                    "finished_at = CURRENT_TIMESTAMP, "
-                    "page_count = (SELECT COUNT(*) FROM pages WHERE scan_id = ?) "
-                    "WHERE id = ?",
-                    (scan_id, scan_id),
-                )
                 # Before the queue is emptied: the waiting addresses are part
                 # of "pages found", the report's own measure of coverage.
-                record_pages_found(conn, scan_id)
+                end_scan(conn, scan_id, "interrupted")
                 # Both states, for every scan. A leased job is one a worker
                 # had checked out when the stop arrived; leaving it behind
                 # meant the lease expired, the work became available again,
@@ -4645,14 +4634,7 @@ def _sweep_stale_running_scans(db_path: Path) -> int:
         # The page count and pages found go with the status, as Stop writes
         # them: an interrupted scan that saved pages is a report.
         for scan_id in stale:
-            conn.execute(
-                "UPDATE scans SET status = 'interrupted', "
-                "finished_at = COALESCE(finished_at, CURRENT_TIMESTAMP), "
-                "page_count = (SELECT COUNT(*) FROM pages WHERE scan_id = scans.id) "
-                "WHERE id = ?",
-                (scan_id,),
-            )
-            record_pages_found(conn, scan_id)
+            end_scan(conn, scan_id, "interrupted", keep_finished_at=True)
         swept = len(stale)
         if swept:
             log.info("web.sweep_stale_scans", count=swept)
@@ -5259,22 +5241,20 @@ async def _run_background_crawl(
         # leave the up-front scan row looking "running" forever: that makes a
         # failed startup indistinguishable from a very slow first page.
         log.warning("web.crawl_failed", seed=config.seed_url, error=str(exc))
-        row = conn.execute(
-            "SELECT id FROM scans WHERE seed_url = ? AND status = 'running' "
-            "ORDER BY id DESC LIMIT 1",
-            (_canonical_scan_seed(config.seed_url),),
-        ).fetchone()
-        if row is not None:
+        # The row this crawl was handed (``_prepare_scan_row``); a caller that
+        # handed none gets the newest running row of its address, as before.
+        scan_id = config.scan_id
+        if scan_id is None:
+            row = conn.execute(
+                "SELECT id FROM scans WHERE seed_url = ? AND status = 'running' "
+                "ORDER BY id DESC LIMIT 1",
+                (_canonical_scan_seed(config.seed_url),),
+            ).fetchone()
+            scan_id = int(row["id"]) if row is not None else None
+        if scan_id is not None:
             # The page count goes with the status: a failed scan that saved
             # pages is a report (audit.db.reports), and it says how far it got.
-            conn.execute(
-                "UPDATE scans SET status = 'failed', finished_at = CURRENT_TIMESTAMP, "
-                "failure_reason = ?, "
-                "page_count = (SELECT COUNT(*) FROM pages WHERE scan_id = scans.id) "
-                "WHERE id = ?",
-                (str(exc)[:1000], int(row["id"])),
-            )
-            record_pages_found(conn, int(row["id"]))
+            end_scan(conn, scan_id, "failed", reason=str(exc)[:1000])
     finally:
         conn.close()
         if google_files is not None:
@@ -5627,17 +5607,8 @@ def _finish_local_login_scan(
 
     conn = connect(db_path)
     try:
-        if reason:
-            conn.execute(
-                "UPDATE scans SET status = ?, failure_reason = ?, "
-                "finished_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (status, reason, scan_id),
-            )
-        else:
-            conn.execute(
-                "UPDATE scans SET status = ?, finished_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (status, scan_id),
-            )
+        # With its page count and pages found, as every scan ends (end_scan).
+        end_scan(conn, scan_id, status, reason=reason or None)
     finally:
         conn.close()
 
