@@ -15,6 +15,7 @@ from audit.extractor.downloader import (
     AuthenticatedImageDownloader,
     ImageDownloader,
     ImageDownloadError,
+    image_type,
 )
 
 
@@ -224,3 +225,89 @@ async def test_a_response_not_declared_as_an_image_is_not_stored(tmp_path: Path)
         with pytest.raises(ImageDownloadError, match="was not an image"):
             await dl.download("https://example.com/logo.png")
     assert not any(tmp_path.rglob("*.*"))
+
+
+# All images are checked (the developer, 2026-12-04): a picture whose server
+# declares it as something else is kept, with the type its bytes show. A
+# browser draws it, so a visitor sees it. Anything that is not a picture
+# stays refused (review H2).
+
+
+def _image_bytes(fmt: str, size: tuple[int, int] = (16, 16)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, color=(200, 200, 200)).save(buf, format=fmt)
+    return buf.getvalue()
+
+
+_SVG = (
+    b'<?xml version="1.0"?>\n<!-- logo -->\n'
+    b'<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'
+)
+
+
+@pytest.mark.parametrize(
+    ("declared", "data", "stored"),
+    [
+        ("application/octet-stream", _image_bytes("PNG"), "image/png"),
+        ("binary/octet-stream", _image_bytes("JPEG"), "image/jpeg"),
+        ("text/plain", _image_bytes("GIF"), "image/gif"),
+        (None, _image_bytes("WEBP"), "image/webp"),
+        ("application/octet-stream", _image_bytes("ICO"), "image/x-icon"),
+        ("text/plain; charset=utf-8", _SVG, "image/svg+xml"),
+        # A declared image type is kept as declared.
+        ("image/png", b"not read", "image/png"),
+    ],
+)
+def test_a_picture_is_kept_whatever_type_it_was_sent_as(
+    declared: str | None, data: bytes, stored: str
+) -> None:
+    assert image_type(declared, data) == stored
+
+
+@pytest.mark.parametrize(
+    ("declared", "data"),
+    [
+        ("text/html", b"<script>fetch('/api/scans')</script>"),
+        # An SVG inside an HTML page is a page, not an SVG document.
+        ("text/html", b"<html><body><svg></svg></body></html>"),
+        # Pillow can read these, but they are not pictures on a web page.
+        ("application/pdf", b"%PDF-1.4\n%%EOF\n"),
+        ("application/octet-stream", b""),
+    ],
+)
+def test_what_is_not_a_picture_is_still_refused(declared: str, data: bytes) -> None:
+    with pytest.raises(ImageDownloadError, match="was not an image"):
+        image_type(declared, data)
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_png_sent_as_octet_stream_is_stored_as_a_png(tmp_path: Path) -> None:
+    png = _png_bytes((20, 30))
+    respx.get("https://example.com/photo").mock(
+        return_value=httpx.Response(
+            200, content=png, headers={"content-type": "application/octet-stream"}
+        )
+    )
+    async with httpx.AsyncClient() as client:
+        result = await ImageDownloader(client, BlobStore(tmp_path)).download(
+            "https://example.com/photo"
+        )
+    assert result.mime == "image/png"
+    assert (result.width, result.height) == (20, 30)
+
+
+@pytest.mark.asyncio
+async def test_a_signed_in_scan_keeps_a_png_sent_as_octet_stream(tmp_path: Path) -> None:
+    png = _png_bytes((16, 12))
+    request = _BrowserRequest(
+        [_BrowserResponse(200, png, {"content-type": "application/octet-stream"})]
+    )
+    downloader = AuthenticatedImageDownloader(
+        request,  # type: ignore[arg-type]
+        BlobStore(tmp_path),
+        validate_url=lambda url: url,
+    )
+    result = await downloader.download("https://app.example.test/media/photo")
+    assert result.mime == "image/png"
+    assert (result.width, result.height) == (16, 12)

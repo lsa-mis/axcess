@@ -1,19 +1,31 @@
 """Fetch image bytes, compute content hash, persist to the blob store.
 
 Caps at :data:`MAX_IMAGE_BYTES` so a misbehaving origin can't exhaust disk.
-The declared MIME is taken from the response's Content-Type; we don't try to
-sniff from magic numbers here because later stages (OCR, VLM) need to decode
-the bytes anyway and will raise loudly on unexpected formats.
+Both downloaders decide what a response is with one check
+(:func:`image_type`):
 
-A response not declared as an image is refused by both downloaders, with one
-check (:func:`image_type`). Until 2026-12-04 only the signed-in one refused
-it, so a public scan stored a site's HTML as an "image" blob, which
-``/blobs`` then served inline on Axcess's own origin (review H2).
+* Declared as an image (``image/...``): kept with the declared type.
+* Declared as anything else, but the bytes are a picture a browser shows
+  (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, or an SVG document): kept, with the
+  type the bytes show. Many servers send images as
+  ``application/octet-stream`` or ``text/plain``; a browser still draws them,
+  so a visitor sees them and they must be checked like any other image (the
+  developer, 2026-12-04: "all images should be checked").
+* Anything else (a site's HTML or script, say): refused.
+
+Until 2026-12-04 only the signed-in downloader refused a response not
+declared as an image, so a public scan stored a site's HTML as an "image"
+blob, which ``/blobs`` then served inline on Axcess's own origin (review
+H2). Reading the bytes keeps that closed: HTML is none of the formats above,
+and ``/blobs`` serves only raster types inline and SVG as an attachment
+(``web/blob_response.py``), so a file kept here as an image never runs as a
+page on Axcess's origin.
 """
 
 from __future__ import annotations
 
 import io
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
@@ -50,18 +62,54 @@ class DownloadedImage:
     height: int | None
 
 
-def image_type(content_type: str | None, *, url: str | None = None) -> str:
-    """The declared image type of a response, or :class:`ImageDownloadError`
-    when it is not declared as an image.
+#: Picture formats a browser shows, read from the bytes when a response is
+#: not declared as an image. Pillow reads others too (PDF, EPS, MPEG, PSD);
+#: those are not images on a web page and stay refused.
+_SNIFFED_FORMATS: dict[str, str] = {
+    "PNG": "image/png",
+    "JPEG": "image/jpeg",
+    "GIF": "image/gif",
+    "WEBP": "image/webp",
+    "AVIF": "image/avif",
+    "BMP": "image/bmp",
+    "ICO": "image/x-icon",
+}
+
+# An SVG document: an optional byte-order mark, XML declaration, comments and
+# doctype, then an ``<svg`` root element.
+_SVG_START = re.compile(
+    rb"\A(?:\xef\xbb\xbf)?\s*(?:<\?xml[^>]*>\s*)?(?:(?:<!--.*?-->|<!DOCTYPE[^>]*>)\s*)*<svg[\s>]",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _sniffed_type(data: bytes) -> str | None:
+    """The image type the bytes show, or None when they are not a picture."""
+    if _SVG_START.match(data[:4096]):
+        return "image/svg+xml"
+    try:
+        with Image.open(io.BytesIO(data), formats=list(_SNIFFED_FORMATS)) as img:
+            return _SNIFFED_FORMATS.get(img.format or "")
+    except (UnidentifiedImageError, OSError, ValueError):
+        return None
+
+
+def image_type(content_type: str | None, data: bytes, *, url: str | None = None) -> str:
+    """The image type to store a response with, or :class:`ImageDownloadError`
+    when it is not an image (see the module docstring).
 
     ``url`` names the address in the error for a public scan; a signed-in
     scan's error names none (its addresses stay out of messages and logs).
     """
-    mime = (content_type or "application/octet-stream").split(";", 1)[0].strip().lower()
-    if not mime.startswith("image/"):
+    declared = (content_type or "application/octet-stream").split(";", 1)[0].strip().lower()
+    if declared.startswith("image/"):
+        return declared
+    sniffed = _sniffed_type(data)
+    if sniffed is None:
         where = f"{url}: " if url else "Protected image response "
-        raise ImageDownloadError(f"{where}was not an image ({mime}).")
-    return mime
+        raise ImageDownloadError(f"{where}was not an image ({declared}).")
+    log.debug("image.type_from_bytes", declared=declared, stored=sniffed)
+    return sniffed
 
 
 class ImageDownloaderProtocol(Protocol):
@@ -97,7 +145,7 @@ class ImageDownloader:
         if len(data) > self._max_bytes:
             raise ImageDownloadError(f"{url}: {len(data)} bytes exceeds max {self._max_bytes}")
 
-        mime = image_type(resp.headers.get("content-type"), url=url)
+        mime = image_type(resp.headers.get("content-type"), data, url=url)
         content_hash, blob_path = self._blobs.store(data, mime)
         width, height = _dimensions(data, mime)
         return DownloadedImage(
@@ -179,10 +227,10 @@ class AuthenticatedImageDownloader:
                         raise ImageDownloadError(
                             "Protected image has an invalid size header."
                         ) from exc
-                mime = image_type(headers.get("content-type"))
                 data = await response.body()
                 if len(data) > self._max_bytes:
                     raise ImageDownloadError("Protected image exceeds the size limit.")
+                mime = image_type(headers.get("content-type"), data)
                 content_hash, blob_path = self._blobs.store(data, mime)
                 width, height = _dimensions(data, mime)
                 return DownloadedImage(
