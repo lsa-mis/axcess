@@ -79,8 +79,10 @@ they must not go out on top of it as it is.
   for every route, using the guard the sign-in routes already have
   (`_require_local_login_request`). Add the per-launch key: the desktop
   shell gives it to the server and the window; `server.json` gives it to
-  the command. Data folders are made readable only by their owner (M5),
-  which is what makes the key in `server.json` private.
+  the command. `server.json` itself is written readable only by its owner
+  (0600), which keeps the key private; the data folders keep the
+  permissions they have (M5 is left open, see "Security fixes: High
+  first").
 - **H3 (the scanner fetches any address a page names) matters more with
   agents.** An agent acting on text from a scanned page can be steered to
   scan an internal address. Ship the egress policy for public scans before
@@ -94,8 +96,8 @@ they must not go out on top of it as it is.
   window's sandbox off there, or the app would not start (commit 41b1efcb).
   The review's "fail with a clear message" would stop scans on those
   systems. That fix needs its own decision; it does not block this plan.
-- H2, H5, M1 to M4 do not depend on this plan and stay in the review's own
-  order.
+- H2 and H5 do not depend on this plan (both built, steps 3d and 3f). The
+  Medium and Low findings are left open (see "Security fixes: High first").
 
 ## Output rules
 
@@ -199,7 +201,7 @@ Don DuChateau, 2026-12-03; the developer has the PDF). Then work through
 the table below in order, one commit per row or smaller. Ask the developer
 about anything unclear before building it.
 
-### Step 3 in detail: one access gate (review H1, M6, M1, M5)
+### Step 3 in detail: one access gate (review H1, M6)
 
 The cleanest shape found so far, reusing the hosted token gate rather than
 adding a second one:
@@ -216,19 +218,23 @@ adding a second one:
   A changing request (not GET, HEAD, OPTIONS) whose Origin is present and
   not the server's own is refused (M6, all modes). Then the key: an
   `X-Access-Token` or `Bearer` header, or the cookie.
-- `?token=` is no longer accepted (M1). `/open?code=` is the only way in
-  from an address. Compare keys as bytes (the review's non-ASCII 500).
+- `?token=` keeps working for hosted browsers: removing it is review M1,
+  left open (dropped 2026-12-04). `/open?code=` is how the window and a
+  browser on this computer get the per-launch key from an address. Compare
+  keys as bytes (the review's non-ASCII 500).
   Cookie: HttpOnly, SameSite=Lax, Secure when served over HTTPS.
 - Fail closed: `create_app` with no key refuses requests unless a test
   setting allows it. Test clients are created in about 40 places, many
   as `TestClient(create_app(db_path=…, blob_dir=…))`; route them through
   shared fixtures (`tests/ui/conftest.py` has `client` at line 185) rather
   than editing each.
-- `make serve` on 0.0.0.0 then has a key too, so it no longer fails open
-  (M1). Hosting docs: a TLS reverse proxy as the baseline.
-- M5 in the same step: data folders created owner-only (0700), and the
-  seed's `user:password@` stripped before it is stored or logged
-  (`scan_settings.strip_userinfo` exists).
+- `make serve` on 0.0.0.0 then has a key too, so it no longer fails open.
+  Hosting docs: a TLS reverse proxy as the baseline.
+- M5 (owner-only data folders, start-address passwords) is left open:
+  dropped 2026-12-04. Owner-only folders were built in step 3 and taken
+  out again: tightening an existing folder stops the server from starting
+  when another account owns it, and removes group access a hosted setup
+  may rely on.
 - Desktop shell (`desktop/src/main.cjs`): after `/health` answers, read
   `server.json` from the data folder it already gives the server
   (`runtime.cjs`), get a code, load `/open?code=…`. Today it loads
@@ -241,13 +247,14 @@ adding a second one:
 1. **The per-launch key moves to 3b.** Step 3 adds no key, so the window
    and `make run` keep working; the key, failing closed, `server.json`
    and `/open` ship together in 3b.
-2. **Hosted browsers get in through a page to paste the token into**
-   (sent in the form body, never the address), with `/open` in 3b.
-   `?token=` keeps working until then.
+2. ~~Hosted browsers get in through a page to paste the token into~~.
+   Dropped 2026-12-04 with M1: `?token=` keeps working, so no paste page
+   is needed.
 3. **`audit serve` refuses an address other than loopback without
    `AUDIT_ACCESS_TOKEN`** (done in step 3; `make serve` now runs it).
-4. **Start-address credentials stay supported, in memory only** (step 3a,
-   the commit after step 3): the server takes `user:password@` out of the
+4. ~~Start-address credentials stay supported, in memory only~~ (step 3a).
+   Built, then dropped 2026-12-04 with M5 (commit cad56c0a has it). As
+   decided then: the server takes `user:password@` out of the
    address when a scan starts and hands it to the crawler in memory;
    nothing stored or logged contains it; Continue scan asks again. Today
    `url_policy.normalize` keeps the credentials in every queued and saved
@@ -256,6 +263,8 @@ adding a second one:
 
 ### Step 3a in detail: start-address passwords in memory only (review M5)
 
+**Dropped 2026-12-04** (Medium; see "Security fixes: High first"). Built in
+commit cad56c0a and reverted; kept here for when M5 is taken up again.
 Decided by the developer, 2026-12-04.
 
 - **New scans.** The server takes `user:password@` out of the start
@@ -305,7 +314,7 @@ once the per-launch key lands (3b). Asked by the developer, 2026-12-04.
 | The app window, a browser on this computer (`make run`) | Open: a request from this computer to a local address passes. | Needs the key: the window gets it through `/open?code=…`, made by the launcher (it prints one link at start), the desktop shell or `axcess open`. The link sets an HttpOnly cookie; after that every click and form works as before. |
 | An agent driving a browser on this computer (Playwright, Claude in Chrome) | Same as a browser. | Same as a browser: it opens a one-time link (from the launcher's output, or made with the key in `server.json`, which the person's own account can read) and then has full control of the page. |
 | The `axcess` command, the MCP server, a script on this computer | Open. | Sends the key from `server.json` in a header. |
-| Another device or server, hosted mode (`AUDIT_ACCESS_TOKEN`) | Sends the token in `X-Access-Token` or `Authorization: Bearer`; a browser can still use `?token=` once. | Same headers; a browser pastes the token into a page (sent in the form body, never the address). `?token=` is gone (M1). |
+| Another device or server, hosted mode (`AUDIT_ACCESS_TOKEN`) | Sends the token in `X-Access-Token` or `Authorization: Bearer`; a browser can still use `?token=` once. | Same: headers, or `?token=` once in a browser (M1 left open). |
 | Another device, no token set | Refused (403), and `audit serve` will not start on a LAN address. | Same. |
 | A page on another website, in any browser | Its changes (not GET, HEAD, OPTIONS) are refused (403) by the Origin check, token or not. A DNS-rebinding page is refused by the Host check. | Same, and it has no key. |
 
@@ -331,18 +340,25 @@ Fix the review's most serious findings (High) now and leave the lesser ones
 works or how a scan runs is not kept: 3a (M5), 3c (M2) and 3e (M3) were built
 and then reverted on 2026-12-04 (their code is in the branch history, commits
 cad56c0a, 1c92be13 and 2bc25280, for when they are taken up again). Step 3's
-M6 and M5 parts stay: they are part of the H1 access gate. The review rates
-nothing Critical.
+owner-only data folders (M5) were taken out the same day, for the same
+reason. Its Origin check (M6) stays: with the Host check alone, any website
+open in the person's browser could still send a form POST to
+`127.0.0.1` (start a scan, delete a report), the H1 exposure; it changes
+nothing for the app window, the dev server or a documented proxy, which
+all keep the Host header. The review rates nothing Critical.
+
+Left open (Medium and Low): M1 (`?token=` in addresses), M2 (security
+headers and CSP), M3 (formulas in CSV and Excel exports), M4 (signed
+releases), M5 (owner-only folders, start-address passwords). Take one up
+only when the developer asks.
 
 ### The review's other fixes, folded into this plan
 
 | Review | What | Where it goes |
 | --- | --- | --- |
-| M2 | One security-header and CSP middleware in the server; the policy moves from `runtime.cjs`; `/docs` and `/openapi.json` off outside development | Step 3c |
-| H2 | `/blobs`: raster allowlist, everything else (SVG too) as an attachment, `nosniff`, `CSP: sandbox`; the public image downloader rejects non-images with the signed-in path's check (one check, not two) | Step 3d |
-| M3 | The two existing text-forcing helpers (`pages_csv.py`, `its_review.py`) shared by every CSV and Excel export | Step 3e |
+| H2 | `/blobs`: raster allowlist, everything else (SVG too) as an attachment, `nosniff`, `CSP: sandbox`; both image downloaders share one check, which keeps a picture sent with another type by reading its bytes (every image is checked) | Step 3d |
 | H5 | Package upgrades (approved); `Image.open` limited to the formats Axcess reports on; catch `DecompressionBombError`; stream image bodies with a byte cap as `linked_files/fetch.py` does; Dependabot and an audit job in CI | Step 3f |
-| H3 | Public scans reuse `protected/egress.py`; private addresses only when the seed is on that host | Step 3g, before MCP |
+| H3 | Public scans reuse `protected/egress.py`. A public start address: no private address is loaded. A private start address: the page may load styles, fonts, images and scripts from any private address, so intranet pages keep their styling (the developer, 2026-12-04); the cloud metadata range (169.254.0.0/16) stays blocked; which pages are crawled does not change | Step 3g, before MCP |
 | A09 | Security event log for scan starts, deletions, exports, status changes and failed keys, with the client mark | Step 7b |
 
 Still the developer's decision, not started:
@@ -351,8 +367,6 @@ Still the developer's decision, not started:
   Ubuntu 23.10 and later block; the AppImage already runs its window
   without the sandbox there (commit 41b1efcb). Choose between failing
   there, as the review asks, and running without it with a visible note.
-- **M4, signed releases.** Needs signing certificates and Apple and
-  Microsoft accounts: the developer's action.
 - **New scan's defaults in one place** (see "Overlaps to remove"). Needed
   before `axcess scan start`.
 
@@ -362,9 +376,9 @@ Still the developer's decision, not started:
 | --- | --- | --- |
 | 1 | This plan, and AGENTS.md's MCP section rewritten to the decisions above | Done |
 | 2 | One scan-settings builder for the app and `audit crawl` (ends the drift) | Done |
-| 3 | Security first: one access gate (`web/access.py`) with the loopback Host and Origin checks on every route, keys compared as bytes, owner-only data folders, `audit serve` refuses a LAN address without a token (review H1, M6, M5) | Built, tests not run |
+| 3 | Security first: one access gate (`web/access.py`) with the loopback Host and Origin checks on every route, keys compared as bytes, `audit serve` refuses a LAN address without a token (review H1, M6; the owner-only folders, M5, taken out 2026-12-04) | Built, tests not run |
 | 3a | Start-address `user:password@` kept in memory only, never stored or logged (review M5) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
-| 3b | Per-launch key and fail closed, `server.json`, one-time codes and `/open`, a page to paste the hosted token into, `?token=` removed (M1), `make run` through `audit serve`; the desktop shell uses them | Not started |
+| 3b | Per-launch key and fail closed, `server.json` (0600), one-time codes and `/open`, `make run` through `audit serve`; the desktop shell uses them. Not the paste-token page or removing `?token=` (M1, left open) | Not started |
 | 3c | Security headers and CSP in the server (review M2) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
 | 3d | Safe `/blobs` (review H2): `web/blob_response.py`, raster inline, SVG and the rest as sandboxed downloads; both image downloaders share `image_type`, which keeps a picture sent with another type by reading its bytes (every image is checked) | Built, tests not run |
 | 3e | Export text forcing (review M3) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
