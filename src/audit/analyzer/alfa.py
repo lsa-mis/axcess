@@ -130,8 +130,13 @@ class AlfaAnalyzer:
         timeout_s: float = 75.0,
         concurrency: int = 1,
         chromium_path: str | None = None,
+        http_credentials: Mapping[str, Any] | None = None,
     ) -> None:
         self._user_agent = user_agent
+        # The start address's sign-in, as Playwright ``http_credentials``
+        # limited to its origin (``audit.crawler.start_sign_in``). Sent to the
+        # runner through its stdin pipe like the rest of its input.
+        self._http_credentials = dict(http_credentials) if http_credentials else None
         self._timeout_s = timeout_s
         self._semaphore = asyncio.Semaphore(max(1, concurrency))
         self._chromium_path = chromium_path
@@ -181,6 +186,8 @@ class AlfaAnalyzer:
             "version": version,
             "user_agent": self._user_agent,
         }
+        if self._http_credentials is not None:
+            runner_input["http_credentials"] = self._http_credentials
         if storage_state is not None:
             runner_input.update(
                 {

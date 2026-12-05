@@ -42,6 +42,9 @@ class ScanSummaryModel(BaseModel):
     #: Not finished: Axcess closed mid-scan with addresses still waiting,
     #: so Continue scan can carry it on (``audit.web.continuing``).
     can_continue: bool = False
+    #: The start address had a ``user:password@``, which Axcess does not
+    #: keep, so Continue scan asks for it again (``audit.web.continuing``).
+    start_address_sign_in: bool = False
 
 
 class SiteGroup(BaseModel):

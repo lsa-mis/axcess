@@ -1,8 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Play } from "lucide-react";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { api } from "../api/client";
+import type { ContinueScanSignIn } from "../api/types";
+import { useModalDialog } from "../hooks/useModalDialog";
+import TextField from "./newScan/TextField";
 import { Button } from "./ui";
 
 /**
@@ -26,6 +29,25 @@ import { Button } from "./ui";
  *   it asks first, naming the report and the site, as Delete does.
  *   window.confirm is used directly rather than confirmDestructive: that
  *   one follows the preference for confirming deletions, which is not this.
+ * - A report whose start address had a user name and password
+ *   (`signInNeeded`). Axcess does not keep them after a scan (review M5,
+ *   2026-12-04), so continuing needs them again. For that report the
+ *   button opens a modal dialog in place of the confirm: the same question,
+ *   plus a User name and a Password field (the developer chose this,
+ *   2026-12-04). Rejected: the fields inside the table row, which are
+ *   cramped at 320 px and push the row apart (SC 1.4.10 Reflow, Level AA);
+ *   and sending the person to Scan again, which drops Continue scan for
+ *   these reports. A native `<dialog>` opened with showModal()
+ *   (useModalDialog, as ShortcutsDialog): the browser traps focus, makes
+ *   the page behind inert, closes it on Escape and returns focus to this
+ *   button (WAI-ARIA APG Dialog (Modal) pattern,
+ *   https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/). A real
+ *   `<form>`, so Enter in a field sends it. The fields name their purpose
+ *   for password managers (TextField's autoComplete; SC 1.3.5 and SC 3.3.8,
+ *   Level AA). The password is held only while the dialog is open and is
+ *   cleared when it closes, sent or not. The server's refusal shows inside
+ *   the dialog, beside the fields it is about (SC 3.3.1 Error
+ *   Identification, Level A).
  * - Quiet look, like the links beside it: no border, the link colour, and
  *   no underline, which in this table marks a link (a button that looked
  *   like a link would promise to go somewhere). Real text in the name: the
@@ -35,19 +57,47 @@ import { Button } from "./ui";
  * - An error shows as text beside it, with role="alert", as Delete's does
  *   (SC 3.3.1 Error Identification, Level A).
  */
-export default function ContinueScanButton({ scanId, site }: { scanId: number; site: string }) {
+export default function ContinueScanButton({
+  scanId,
+  site,
+  signInNeeded = false,
+}: {
+  scanId: number;
+  site: string;
+  signInNeeded?: boolean;
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [userName, setUserName] = useState("");
+  const [password, setPassword] = useState("");
+  const closeDialog = () => {
+    setDialogOpen(false);
+    setUserName("");
+    setPassword("");
+    setError(null);
+  };
+  const dialogRef = useModalDialog(dialogOpen, closeDialog);
   const mutation = useMutation({
-    mutationFn: () => api.continueScan(scanId),
+    mutationFn: (signIn?: ContinueScanSignIn) => api.continueScan(scanId, signIn),
     onSuccess: async () => {
+      closeDialog();
       await queryClient.invalidateQueries({ queryKey: ["scans"] });
       await queryClient.invalidateQueries({ queryKey: ["scan", scanId] });
       navigate(`/scans/${scanId}`);
     },
     onError: (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
   });
+  const question =
+    "Axcess visits the pages this report had not reached yet, with the " +
+    "settings it started with, and adds them to the same report.";
+  const titleId = `continue-scan-${scanId}-title`;
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError(null);
+    mutation.mutate({ user_name: userName, password });
+  };
   return (
     <>
       <Button
@@ -56,22 +106,70 @@ export default function ContinueScanButton({ scanId, site }: { scanId: number; s
         className="whitespace-nowrap px-1 text-umich-blue"
         onClick={() => {
           setError(null);
-          const ok = window.confirm(
-            `Continue report #${scanId} (${site})?\n\n` +
-              "Axcess visits the pages this report had not reached yet, with the " +
-              "settings it started with, and adds them to the same report.",
-          );
-          if (ok) mutation.mutate();
+          if (signInNeeded) {
+            setDialogOpen(true);
+            return;
+          }
+          const ok = window.confirm(`Continue report #${scanId} (${site})?\n\n` + question);
+          if (ok) mutation.mutate(undefined);
         }}
       >
         <Play className="h-4 w-4 shrink-0" aria-hidden />
         {mutation.isPending ? "Continuing…" : "Continue scan"}
         <span className="sr-only">: report #{scanId}, {site}</span>
       </Button>
-      {error && (
+      {error && !dialogOpen && (
         <span className="ml-2 text-xs text-sev-critical" role="alert">
           {error}
         </span>
+      )}
+      {signInNeeded && (
+        <dialog
+          ref={dialogRef}
+          aria-labelledby={titleId}
+          onClose={closeDialog}
+          // whitespace-normal: the dialog is rendered inside the table's
+          // Actions cell, whose no-wrap would otherwise cut its text off.
+          className="w-[min(92vw,32rem)] whitespace-normal rounded-xs border border-border bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-black/40"
+        >
+          <form onSubmit={onSubmit} className="flex flex-col gap-4 px-5 py-4 text-left">
+            <h2 id={titleId} className="text-base font-semibold">
+              Continue report #{scanId} ({site})?
+            </h2>
+            <p className="text-sm">{question}</p>
+            <p className="text-sm">
+              This report&rsquo;s start address had a user name and password. Axcess does not keep
+              them after a scan, so enter them again. They are used for this scan only, sent only to
+              this site, and not saved.
+            </p>
+            <TextField
+              label="User name"
+              value={userName}
+              onChange={setUserName}
+              autoComplete="username"
+            />
+            <TextField
+              label="Password"
+              type="password"
+              value={password}
+              onChange={setPassword}
+              autoComplete="current-password"
+            />
+            {error && (
+              <p className="text-sm font-semibold text-sev-critical" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={closeDialog}>
+                Cancel continuing
+              </Button>
+              <Button type="submit" variant="primary" disabled={mutation.isPending}>
+                {mutation.isPending ? "Continuing…" : "Continue scan"}
+              </Button>
+            </div>
+          </form>
+        </dialog>
       )}
     </>
   );

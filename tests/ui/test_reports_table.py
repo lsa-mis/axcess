@@ -903,3 +903,71 @@ async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
     await page.keyboard.press("Enter")
     await page.wait_for_url(re.compile(r"/app/scans/71$"))
     assert continued == ["POST"]
+
+
+async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: Any) -> None:
+    """A report whose start address had a user name and password: Axcess
+    keeps neither after a scan (review M5, 2026-12-04), so Continue scan
+    opens a dialog that asks for both, by keyboard alone, and sends them
+    with the request (the developer chose the dialog, 2026-12-04)."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://staging.example/"
+    unfinished = {
+        **_scan(81, "interrupted", site=url),
+        "can_continue": True,
+        "start_address_sign_in": True,
+    }
+    site = {
+        "site_url": url,
+        "scan_count": 1,
+        "report_count": 1,
+        "most_recent": unfinished,
+        "most_recent_report": unfinished,
+        "most_recent_report_issue_count": 0,
+        "most_recent_report_occurrence_count": 0,
+        "scans": [unfinished],
+    }
+    page = await _open_reports(new_page, [site])
+    sent: list[Any] = []
+
+    async def continue_scan(route: Any) -> None:
+        body = route.request.post_data_json
+        sent.append(body)
+        if not body or not body.get("password"):
+            await route.fulfill(
+                status=422,
+                json={"error": "Enter them again to continue the scan."},
+            )
+            return
+        await route.fulfill(status=202, json={"scan_id": 81})
+
+    await page.route("**/api/scans/81/continue", continue_scan)
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    button = table.get_by_role(
+        "button", name=re.compile(r"^Continue scan\W+report #81, staging\.example$")
+    )
+    await button.focus()
+    await page.keyboard.press("Enter")
+    dialog = page.get_by_role("dialog", name="Continue report #81 (staging.example)?")
+    await playwright_async.expect(dialog).to_be_visible()
+    await playwright_async.expect(dialog.get_by_label("User name")).to_be_focused()
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+    # Escape closes it, sends nothing, and puts focus back on the button.
+    await page.keyboard.press("Escape")
+    await playwright_async.expect(dialog).to_be_hidden()
+    await playwright_async.expect(button).to_be_focused()
+    assert sent == []
+
+    # Without a password the server's refusal shows inside the dialog.
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("auditor")
+    await page.keyboard.press("Enter")
+    await playwright_async.expect(dialog.get_by_role("alert")).to_contain_text("Enter them again")
+
+    await dialog.get_by_label("Password").fill("s3cret")
+    await dialog.get_by_label("Password").press("Enter")
+    await page.wait_for_url(re.compile(r"/app/scans/81$"))
+    assert sent[-1] == {"user_name": "auditor", "password": "s3cret"}

@@ -230,8 +230,8 @@ adding a second one:
   than editing each.
 - `make serve` on 0.0.0.0 then has a key too, so it no longer fails open.
   Hosting docs: a TLS reverse proxy as the baseline.
-- M5 (owner-only data folders, start-address passwords) is left open:
-  dropped 2026-12-04. Owner-only folders were built in step 3 and taken
+- M5's start-address passwords: step 3a (kept). M5's owner-only data
+  folders are left open: dropped 2026-12-04. Owner-only folders were built in step 3 and taken
   out again: tightening an existing folder stops the server from starting
   when another account owns it, and removes group access a hosted setup
   may rely on.
@@ -252,9 +252,8 @@ adding a second one:
    is needed.
 3. **`audit serve` refuses an address other than loopback without
    `AUDIT_ACCESS_TOKEN`** (done in step 3; `make serve` now runs it).
-4. ~~Start-address credentials stay supported, in memory only~~ (step 3a).
-   Built, then dropped 2026-12-04 with M5 (commit cad56c0a has it). As
-   decided then: the server takes `user:password@` out of the
+4. **Start-address credentials stay supported, in memory only** (step 3a,
+   the commit after step 3; dropped 2026-12-04, kept again 2026-12-05): the server takes `user:password@` out of the
    address when a scan starts and hands it to the crawler in memory;
    nothing stored or logged contains it; Continue scan asks again. Today
    `url_policy.normalize` keeps the credentials in every queued and saved
@@ -263,9 +262,9 @@ adding a second one:
 
 ### Step 3a in detail: start-address passwords in memory only (review M5)
 
-**Dropped 2026-12-04** (Medium; see "Security fixes: High first"). Built in
-commit cad56c0a and reverted; kept here for when M5 is taken up again.
-Decided by the developer, 2026-12-04.
+Decided by the developer, 2026-12-04. Reverted with the other Medium fixes
+on 2026-12-04 and kept again on 2026-12-05 (see "Security fixes: High
+first").
 
 - **New scans.** The server takes `user:password@` out of the start
   address when a scan starts (`scan_settings.build_crawl_config`) and
@@ -304,6 +303,35 @@ Decided by the developer, 2026-12-04.
   `scans.config_json` (start page, search page). Check JSON columns for
   more before writing the migration.
 
+**As built (2026-12-04).**
+
+- The split happens in `CrawlConfig.__post_init__`
+  (`audit/crawler/start_sign_in.py`), not only in `build_crawl_config`,
+  so every way a scan is made gets it (`audit crawl`, a sign-in scan,
+  tests), and `replace()` keeps it.
+- The password goes to the crawl's HTTP client (pages, robots.txt,
+  sitemaps, images, linked files), the scan browser's contexts
+  (`JsFetcher`), and Alfa's own browser (`alfa_runner/runner.mjs`), each
+  for the start address's origin only. Never to the local AI service,
+  which shares the crawl's client.
+- Also found holding it, beyond the list above: the queue
+  (`jobs.payload_json`, `dedupe_key`) and error text (`jobs.last_error`,
+  `scans.failure_reason`). Migration 0052 (Python, like 0043 and 0044)
+  covers them with `secure_delete` on. A real old-code scan of a local
+  Basic-auth site stored the password in `scans`, `pages`, `images`,
+  `crawl_known_urls` and `jobs`, and in the log file. Saved page code,
+  styles and evidence did not hold it: Chromium drops it from the page's
+  own address.
+- Shown on 127.0.0.1 (approved): old code saved `/` twice (200 with the
+  password, 401 without) and saved `contact.html`, reached only by an
+  absolute link, as the 401 prompt. New code: 3 pages, all 200, the PDF
+  downloaded, no password in the database file or the logs. The migration
+  on the old database left 3 pages and no password. Continue scan refused
+  without the sign-in and continued through the dialog with it; the
+  Inspector gave its reason without contacting the site.
+- Continue scan's dialog asks for user name and password; nothing from the
+  sign-in is stored (the developer's choice, 2026-12-04).
+
 ### Who can drive the server, and how
 
 What the access gate (`src/audit/web/access.py`) allows, now (step 3) and
@@ -337,11 +365,16 @@ now stops them outright.
 
 Fix the review's most serious findings (High) now and leave the lesser ones
 (Medium, Low) open. A fix for a lesser finding that could change how the app
-works or how a scan runs is not kept: 3a (M5), 3c (M2) and 3e (M3) were built
-and then reverted on 2026-12-04 (their code is in the branch history, commits
-cad56c0a, 1c92be13 and 2bc25280, for when they are taken up again). Step 3's
-owner-only data folders (M5) were taken out the same day, for the same
-reason. Its Origin check (M6) stays: with the Host check alone, any website
+works or how a scan runs is not kept: 3c (M2) and 3e (M3) were built and then
+reverted on 2026-12-04 (their code is in the branch history, commits 1c92be13
+and 2bc25280, for when they are taken up again). Step 3's owner-only data
+folders (M5) were taken out the same day, for the same reason.
+
+The exception is 3a (M5, start-address passwords), reverted on 2026-12-04
+and kept again by the developer on 2026-12-05. Of the lesser findings it
+does the most harm: the password was saved in every page address in the
+database and the logs, and so reached exports. Its fix is not small, and
+that was accepted. Its Origin check (M6) stays: with the Host check alone, any website
 open in the person's browser could still send a form POST to
 `127.0.0.1` (start a scan, delete a report), the H1 exposure; it changes
 nothing for the app window, the dev server or a documented proxy, which
@@ -349,7 +382,8 @@ all keep the Host header. The review rates nothing Critical.
 
 Left open (Medium and Low): M1 (`?token=` in addresses), M2 (security
 headers and CSP), M3 (formulas in CSV and Excel exports), M4 (signed
-releases), M5 (owner-only folders, start-address passwords). Take one up
+releases), M5's owner-only folders (its start-address passwords are fixed,
+3a). Take one up
 only when the developer asks.
 
 ### The review's other fixes, folded into this plan
@@ -377,7 +411,7 @@ Still the developer's decision, not started:
 | 1 | This plan, and AGENTS.md's MCP section rewritten to the decisions above | Done |
 | 2 | One scan-settings builder for the app and `audit crawl` (ends the drift) | Done |
 | 3 | Security first: one access gate (`web/access.py`) with the loopback Host and Origin checks on every route, keys compared as bytes, `audit serve` refuses a LAN address without a token (review H1, M6; the owner-only folders, M5, taken out 2026-12-04) | Built, tests not run |
-| 3a | Start-address `user:password@` kept in memory only, never stored or logged (review M5) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
+| 3a | Start-address `user:password@` kept in memory only, never stored or logged (review M5) | Built, tests not run (dropped 2026-12-04, kept again by the developer 2026-12-05) |
 | 3b | Per-launch key and fail closed, `server.json` (0600), one-time codes and `/open`, `make run` through `audit serve`; the desktop shell uses them. Not the paste-token page or removing `?token=` (M1, left open) | Not started |
 | 3c | Security headers and CSP in the server (review M2) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
 | 3d | Safe `/blobs` (review H2): `web/blob_response.py`, raster inline, SVG and the rest as sandboxed downloads; both image downloaders share `image_type`, which keeps a picture sent with another type by reading its bytes (every image is checked) | Built, tests not run |

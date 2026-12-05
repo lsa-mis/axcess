@@ -604,3 +604,37 @@ def test_state_list_carries_the_whole_reproduction_path(
 
     assert payload["states"][0]["path_labels"] == ["Level one", "Level two"]
     assert payload["states"][0]["revealed_by"] == "Level two"
+
+
+def test_a_page_of_a_report_with_a_start_address_sign_in_is_not_loaded_again(
+    client: TestClient,
+    seeded_db: tuple[Path, Path, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Axcess keeps no start-address password after a scan (review M5), so a
+    page with no saved copy is not loaded live, where the site would answer
+    with its password prompt; the Inspector says why instead."""
+    db, _, scan_id = seeded_db
+    conn = connect(db)
+    try:
+        page_id = _page_id(conn, scan_id, "http://example.com/")
+        conn.execute("UPDATE pages SET rendered_html = NULL WHERE id = ?", (page_id,))
+        conn.execute(
+            "UPDATE scans SET config_json = json_set(COALESCE(config_json, '{}'), "
+            "'$.start_address_sign_in', json('true')) WHERE id = ?",
+            (scan_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    async def boom_render(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the site must not be loaded again")
+
+    monkeypatch.setattr(pi, "_render_page", boom_render)
+
+    resp = client.get(f"/api/scans/{scan_id}/pages/{page_id}/inspect")
+    assert resp.status_code == 200
+    render = resp.json()["render"]
+    assert render["ok"] is False
+    assert render["error"] == pi.SIGN_IN_NOT_KEPT

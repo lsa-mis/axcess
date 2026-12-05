@@ -804,7 +804,11 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
                   <span className="sr-only"> of {label}, the most recent report</span>
                 </Link>
                 {completed.can_continue ? (
-                  <ContinueScanButton scanId={completed.id} site={label} />
+                  <ContinueScanButton
+                    scanId={completed.id}
+                    site={label}
+                    signInNeeded={completed.start_address_sign_in}
+                  />
                 ) : (
                   <ScanAgainLink scanId={completed.id} site={label} look="link" />
                 )}
@@ -818,7 +822,11 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
             </Cell>
             <Cell className="whitespace-nowrap">
               {site.most_recent.can_continue ? (
-                <ContinueScanButton scanId={site.most_recent.id} site={label} />
+                <ContinueScanButton
+                  scanId={site.most_recent.id}
+                  site={label}
+                  signInNeeded={site.most_recent.start_address_sign_in}
+                />
               ) : (
                 <ScanAgainLink scanId={site.most_recent.id} site={label} look="link" />
               )}
