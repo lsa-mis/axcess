@@ -132,17 +132,17 @@ _ROW_HEIGHT = PREVIEW_BOX[1] * 0.75 + 6
 
 def _preview(data: bytes) -> bytes | None:
     """A small PNG of the picture, or None when it cannot be drawn (SVG, broken)."""
-    from PIL import Image, UnidentifiedImageError
+    from audit.image_decode import IMAGE_DECODE_ERRORS, open_web_image
 
     try:
-        with Image.open(io.BytesIO(data)) as picture:
+        with open_web_image(data) as picture:
             picture.seek(0)  # first frame of an animation
             small = picture.convert("RGBA")
             small.thumbnail(PREVIEW_BOX)
             out = io.BytesIO()
             small.save(out, format="PNG", optimize=True)
             return out.getvalue()
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+    except IMAGE_DECODE_ERRORS:
         return None
 
 

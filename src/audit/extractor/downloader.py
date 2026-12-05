@@ -1,12 +1,18 @@
 """Fetch image bytes, compute content hash, persist to the blob store.
 
-Caps at :data:`MAX_IMAGE_BYTES` so a misbehaving origin can't exhaust disk.
+Caps at :data:`MAX_IMAGE_BYTES` so a misbehaving origin can't exhaust disk
+or memory: the public downloader reads the body in pieces and stops one
+piece past the cap, as ``linked_files/fetch.py`` does for documents, rather
+than holding a body of any size first (review H5). Playwright's request
+client (the signed-in downloader) reads a body whole, so that one checks the
+declared size first and the read size after.
+
 Both downloaders decide what a response is with one check
 (:func:`image_type`):
 
 * Declared as an image (``image/...``): kept with the declared type.
 * Declared as anything else, but the bytes are a picture a browser shows
-  (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, or an SVG document): kept, with the
+  (``image_decode.WEB_IMAGE_FORMATS``, or an SVG document): kept, with the
   type the bytes show. Many servers send images as
   ``application/octet-stream`` or ``text/plain``; a browser still draws them,
   so a visitor sees them and they must be checked like any other image (the
@@ -24,7 +30,6 @@ page on Axcess's origin.
 
 from __future__ import annotations
 
-import io
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -32,9 +37,9 @@ from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urljoin
 
 import httpx
-from PIL import Image, UnidentifiedImageError
 
 from audit.blob_store import BlobStore
+from audit.image_decode import IMAGE_DECODE_ERRORS, WEB_IMAGE_FORMATS, open_web_image
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
@@ -62,19 +67,6 @@ class DownloadedImage:
     height: int | None
 
 
-#: Picture formats a browser shows, read from the bytes when a response is
-#: not declared as an image. Pillow reads others too (PDF, EPS, MPEG, PSD);
-#: those are not images on a web page and stay refused.
-_SNIFFED_FORMATS: dict[str, str] = {
-    "PNG": "image/png",
-    "JPEG": "image/jpeg",
-    "GIF": "image/gif",
-    "WEBP": "image/webp",
-    "AVIF": "image/avif",
-    "BMP": "image/bmp",
-    "ICO": "image/x-icon",
-}
-
 # An SVG document: an optional byte-order mark, XML declaration, comments and
 # doctype, then an ``<svg`` root element.
 _SVG_START = re.compile(
@@ -88,9 +80,9 @@ def _sniffed_type(data: bytes) -> str | None:
     if _SVG_START.match(data[:4096]):
         return "image/svg+xml"
     try:
-        with Image.open(io.BytesIO(data), formats=list(_SNIFFED_FORMATS)) as img:
-            return _SNIFFED_FORMATS.get(img.format or "")
-    except (UnidentifiedImageError, OSError, ValueError):
+        with open_web_image(data) as img:
+            return WEB_IMAGE_FORMATS.get(img.format or "")
+    except IMAGE_DECODE_ERRORS:
         return None
 
 
@@ -134,22 +126,32 @@ class ImageDownloader:
 
     async def download(self, url: str) -> DownloadedImage:
         """Fetch ``url`` and persist the bytes. Raises :class:`ImageDownloadError`."""
+        too_large = f"{url}: larger than the {self._max_bytes} bytes Axcess downloads"
         try:
-            resp = await self._client.get(url, follow_redirects=True)
+            async with self._client.stream("GET", url, follow_redirects=True) as resp:
+                if resp.status_code != 200:
+                    raise ImageDownloadError(f"{url}: HTTP {resp.status_code}")
+                declared = resp.headers.get("content-length", "")
+                if declared.isdigit() and int(declared) > self._max_bytes:
+                    raise ImageDownloadError(too_large)
+                chunks: list[bytes] = []
+                size = 0
+                async for chunk in resp.aiter_bytes():
+                    size += len(chunk)
+                    if size > self._max_bytes:
+                        raise ImageDownloadError(too_large)
+                    chunks.append(chunk)
+                final_url = str(resp.url)
+                content_type = resp.headers.get("content-type")
         except httpx.HTTPError as exc:
             raise ImageDownloadError(f"{url}: {exc}") from exc
-        if resp.status_code != 200:
-            raise ImageDownloadError(f"{url}: HTTP {resp.status_code}")
+        data = b"".join(chunks)
 
-        data = resp.content
-        if len(data) > self._max_bytes:
-            raise ImageDownloadError(f"{url}: {len(data)} bytes exceeds max {self._max_bytes}")
-
-        mime = image_type(resp.headers.get("content-type"), data, url=url)
+        mime = image_type(content_type, data, url=url)
         content_hash, blob_path = self._blobs.store(data, mime)
         width, height = _dimensions(data, mime)
         return DownloadedImage(
-            url=str(resp.url),
+            url=final_url,
             content_hash=content_hash,
             blob_path=blob_path,
             mime=mime,
@@ -258,8 +260,8 @@ def _dimensions(data: bytes, mime: str) -> tuple[int | None, int | None]:
     if mime == "image/svg+xml":
         return None, None
     try:
-        with Image.open(io.BytesIO(data)) as img:
+        with open_web_image(data) as img:
             return img.width, img.height
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
+    except IMAGE_DECODE_ERRORS as exc:
         log.debug("image.dimensions_failed", mime=mime, error=str(exc))
         return None, None

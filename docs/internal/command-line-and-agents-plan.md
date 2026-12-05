@@ -368,7 +368,7 @@ Still the developer's decision, not started:
 | 3c | Security headers and CSP in the server (review M2) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
 | 3d | Safe `/blobs` (review H2): `web/blob_response.py`, raster inline, SVG and the rest as sandboxed downloads; both image downloaders share `image_type`, which keeps a picture sent with another type by reading its bytes (every image is checked) | Built, tests not run |
 | 3e | Export text forcing (review M3) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
-| 3f | Package upgrades and image decoding limits (review H5) | Not started |
+| 3f | Package upgrades and image decoding limits (review H5): Pillow 13.0.0, Starlette 1.10.0, python-multipart 0.0.34, urllib3 2.8.0, soupsieve 4.1.3, h2 4.4.1, hpack 4.2.0 (FastAPI not needed); `image_decode.open_web_image` for every scanned picture (browser formats only, nothing over Pillow's pixel limit); image downloads streamed with the byte cap; Dependabot and a CI advisory job | Built, tests not run |
 | 3g | Egress policy for public scans (review H3) | Not started |
 | 4 | Action catalogue and generated subcommands, first actions | Not started |
 | 5 | Catalogue coverage test | Not started |

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import httpx
@@ -103,8 +104,31 @@ async def test_download_size_cap_enforced(tmp_path: Path) -> None:
     store = BlobStore(tmp_path)
     async with httpx.AsyncClient() as client:
         dl = ImageDownloader(client, store, max_bytes=1000)
-        with pytest.raises(ImageDownloadError, match="exceeds max"):
+        with pytest.raises(ImageDownloadError, match="larger than the 1000 bytes"):
             await dl.download("https://example.com/big.png")
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_body_with_no_declared_size_is_cut_off_at_the_cap(tmp_path: Path) -> None:
+    """Review H5: the body is read in pieces and the download stops past the
+    cap, so a server that declares no size cannot fill memory first."""
+    sent: list[int] = []
+
+    async def endless() -> AsyncIterator[bytes]:
+        for _ in range(1000):
+            sent.append(1)
+            yield b"x" * 1000
+
+    respx.get("https://example.com/huge.png").mock(
+        return_value=httpx.Response(200, content=endless(), headers={"content-type": "image/png"})
+    )
+    async with httpx.AsyncClient() as client:
+        dl = ImageDownloader(client, BlobStore(tmp_path), max_bytes=5000)
+        with pytest.raises(ImageDownloadError, match="larger than the 5000 bytes"):
+            await dl.download("https://example.com/huge.png")
+    assert len(sent) < 10
+    assert not any(tmp_path.rglob("*.*"))
 
 
 @pytest.mark.asyncio

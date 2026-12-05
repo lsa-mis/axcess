@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import io
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
+
+from audit.image_decode import IMAGE_DECODE_ERRORS, open_web_image
 
 MAX_SIDE = 1024
 
@@ -24,7 +26,7 @@ def fit_for_model(data: bytes, max_side: int = MAX_SIDE) -> tuple[bytes, str | N
     service then decides, as before.
     """
     try:
-        with Image.open(io.BytesIO(data)) as im:
+        with open_web_image(data) as im:
             fmt = (im.format or "").upper()
             if max(im.size) <= max_side:
                 return data, Image.MIME.get(fmt)
@@ -35,5 +37,5 @@ def fit_for_model(data: bytes, max_side: int = MAX_SIDE) -> tuple[bytes, str | N
                 return out.getvalue(), "image/png"
             im.convert("RGB").save(out, format="JPEG", quality=90)
             return out.getvalue(), "image/jpeg"
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+    except IMAGE_DECODE_ERRORS:
         return data, None

@@ -48,6 +48,34 @@ jobs:
       - run: uv run --no-sync ruff format --check src tests scripts
       - run: uv run --no-sync mypy
 
+  dependency-audit:
+    # Review H5 (2026-12-03): Pillow, Starlette and others had published
+    # advisories and nothing in CI said so. This fails when a locked Python
+    # package has a known advisory, or an npm package has one rated high or
+    # critical, so the lock files are upgraded before a release ships them.
+    # Dependabot (.github/dependabot.yml) proposes the upgrades weekly.
+    name: Known advisories in locked packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Python packages (uv.lock)
+        run: |
+          uv export --frozen --no-hashes --no-emit-project --all-extras -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit==2.9.0 --strict --no-deps --disable-pip -r "$RUNNER_TEMP/requirements.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: npm packages (frontend, desktop shell, Alfa runner)
+        run: |
+          for dir in src/audit/web/frontend desktop src/audit/alfa_runner; do
+            echo "== $dir"
+            (cd "$dir" && npm audit --package-lock-only --omit=dev --audit-level=high)
+          done
+
   python-tests:
     name: Unit, quality and route tests
     runs-on: ubuntu-24.04
