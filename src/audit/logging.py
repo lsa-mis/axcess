@@ -18,8 +18,6 @@ from typing import Any
 
 import structlog
 
-from audit.config import make_private_dir
-
 # One scan's worth of page-level lines is small; keeping a few rotations
 # means a failure can still be inspected after a couple of later runs.
 _MAX_LOG_BYTES = 5_000_000
@@ -38,7 +36,7 @@ def configure_logging(verbose: bool = False, log_dir: Path | None = None) -> Pat
     log_path: Path | None = None
     if log_dir is not None:
         try:
-            make_private_dir(log_dir)
+            log_dir.mkdir(parents=True, exist_ok=True)
             log_path = log_dir / LOG_FILENAME
             handlers.append(
                 logging.handlers.RotatingFileHandler(

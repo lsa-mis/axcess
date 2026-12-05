@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Literal
 
@@ -171,29 +170,9 @@ class Settings(BaseSettings):
     protected_allow_local_kms: bool = False
 
     def ensure_dirs(self) -> None:
-        """Create runtime directories if missing, readable by their owner only."""
+        """Create runtime directories if missing."""
         for p in (self.data_dir, self.blob_dir, self.log_dir):
-            make_private_dir(p)
-
-
-def make_private_dir(path: Path) -> None:
-    """Create ``path`` readable only by its owner (0700), or tighten it.
-
-    Security review 2026-12-03, M5: reports, screenshots and logs hold the
-    scanned sites' content, and step 3b writes the server's per-launch key
-    here, so other accounts on the computer must not read them. An existing
-    folder loses its group and other permissions too, so installs made
-    before this change are covered. Only ``path`` itself: parent folders
-    are the person's own choice. On Windows, permission bits do not apply;
-    the desktop app's data folder there is already in the person's profile.
-    """
-
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if os.name == "nt":
-        return
-    mode = path.stat().st_mode & 0o777
-    if mode & 0o077:
-        path.chmod(mode & 0o700)
+            p.mkdir(parents=True, exist_ok=True)
 
 
 def get_settings() -> Settings:

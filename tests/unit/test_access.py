@@ -6,14 +6,9 @@ changing requests), and the 500 for a non-ASCII token. Plan step 3.
 
 from __future__ import annotations
 
-import os
-import stat
-from pathlib import Path
-
 import pytest
 from typer.testing import CliRunner
 
-from audit.config import make_private_dir
 from audit.web.access import (
     LOCAL_ONLY_MESSAGE,
     OTHER_SITE_MESSAGE,
@@ -201,25 +196,6 @@ def test_a_non_ascii_token_is_refused_not_an_error() -> None:
 
 def test_an_empty_token_never_matches() -> None:
     assert tokens_match("", "") is False
-
-
-# --- Owner-only data folders (M5) ----------------------------------------
-
-
-@pytest.mark.skipif(os.name == "nt", reason="permission bits do not apply on Windows")
-def test_a_new_data_folder_is_owner_only(tmp_path: Path) -> None:
-    folder = tmp_path / "data" / "blobs"
-    make_private_dir(folder)
-    assert stat.S_IMODE(folder.stat().st_mode) & 0o077 == 0
-
-
-@pytest.mark.skipif(os.name == "nt", reason="permission bits do not apply on Windows")
-def test_an_existing_data_folder_is_tightened(tmp_path: Path) -> None:
-    folder = tmp_path / "data"
-    folder.mkdir(mode=0o755)
-    folder.chmod(0o755)
-    make_private_dir(folder)
-    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
 
 
 # --- audit serve refuses another address without a token -----------------

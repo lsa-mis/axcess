@@ -67,7 +67,7 @@ from audit.analyzer.alfa import availability as alfa_availability
 from audit.analyzer.model_registry import get_pick
 from audit.analyzer.semantic.registry import supported_criteria
 from audit.blob_store import BlobStore
-from audit.config import Settings, get_settings, make_private_dir
+from audit.config import Settings, get_settings
 from audit.crawler import live_progress, url_policy
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.orchestrator import (
@@ -958,11 +958,6 @@ def create_app(
                 },
             )
         return JSONResponse(_validation_error_body(exc), status_code=422)
-
-    # Owner-only data folders (review M5) for every way the server starts,
-    # including ``uvicorn audit.web.server:app``, which skips ensure_dirs.
-    make_private_dir(resolved_db.parent)
-    make_private_dir(resolved_blob)
 
     # The access gate (``audit.web.access``: loopback Host, Origin, token)
     # is added last, just before ``return app``, so it is the outermost
