@@ -17,7 +17,6 @@
         "page_count": "integer",
         "rule_checks": ["string"],
         "seed_url": "string",
-        "start_address_sign_in": "boolean",
         "started_at": "string",
         "status": "string"
       }
@@ -37,7 +36,6 @@
           "page_count": "integer",
           "rule_checks": [],
           "seed_url": "string",
-          "start_address_sign_in": "boolean",
           "started_at": "string",
           "status": "string"
         },
@@ -50,7 +48,6 @@
           "page_count": "integer",
           "rule_checks": [],
           "seed_url": "string",
-          "start_address_sign_in": "boolean",
           "started_at": "string",
           "status": "string"
         },
@@ -70,7 +67,6 @@
             "page_count": "integer",
             "rule_checks": ["string"],
             "seed_url": "string",
-            "start_address_sign_in": "boolean",
             "started_at": "string",
             "status": "string"
           }
@@ -98,12 +94,7 @@
         "page_limit": "integer",
         "pages_found": "null",
         "pages_visited": "integer",
-        "unvisited": {
-          "blocked": "integer",
-          "depth_limit": "integer",
-          "page_limit": "integer",
-          "stopped": "integer"
-        }
+        "unvisited": {"blocked": "integer", "depth_limit": "integer", "page_limit": "integer", "stopped": "integer"}
       },
       "dom_state_count": "integer",
       "error_count": "integer",
@@ -134,7 +125,6 @@
       "rule_checks": ["string"],
       "scan_note": "string",
       "seed_url": "string",
-      "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
       "wcag_version": "string"
@@ -222,7 +212,6 @@
       "rule_checks": [],
       "scan_note": "null",
       "seed_url": "string",
-      "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
       "wcag_version": "string"
@@ -278,7 +267,6 @@
       "rule_checks": [],
       "scan_note": "null",
       "seed_url": "string",
-      "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
       "wcag_version": "string"
@@ -334,7 +322,6 @@
       "rule_checks": [],
       "scan_note": "null",
       "seed_url": "string",
-      "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
       "wcag_version": "string"
