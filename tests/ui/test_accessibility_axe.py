@@ -53,20 +53,6 @@ if not _DIST_INDEX.exists():  # pragma: no cover - gated
 
 _AXE_TEXT = _AXE_SCRIPT_PATH.read_text(encoding="utf-8")
 
-
-async def inject_axe(page: Any) -> None:
-    """Load axe-core into ``page`` under the app's Content-Security-Policy.
-
-    Not ``add_script_tag(content=...)``: that adds an inline ``<script>``,
-    which the policy's ``script-src 'self'`` refuses (the server sends it on
-    every page since step 3c, review M2). ``evaluate`` runs through the
-    browser's debugging protocol, which the policy does not govern, so the
-    tests still run with the policy on and catch a change that breaks it
-    (checked against a strict policy on 2026-12-04).
-    """
-    await page.evaluate(_AXE_TEXT)
-
-
 # Tags scanned. Mirrors the broader set used by the baseline scanner so the
 # in-tree gate and the baseline stay in sync.
 _AXE_TAGS = [
@@ -100,7 +86,7 @@ async def _run_axe(page: Any, tags: list[str] | None = None) -> list[dict[str, A
         "() => document.getAnimations().every("
         "(a) => !(a instanceof CSSTransition) || a.playState !== 'running')"
     )
-    await inject_axe(page)
+    await page.add_script_tag(content=_AXE_TEXT)
     result = await page.evaluate(
         """async (tags) => {
             const res = await window.axe.run(document, {

@@ -1,6 +1,15 @@
 {
   "token-set/dist-absent": {
     "routes": [
+      {"type": "Route", "path": "/openapi.json", "methods": ["GET", "HEAD"], "name": "openapi"},
+      {"type": "Route", "path": "/docs", "methods": ["GET", "HEAD"], "name": "swagger_ui_html"},
+      {
+        "type": "Route",
+        "path": "/docs/oauth2-redirect",
+        "methods": ["GET", "HEAD"],
+        "name": "swagger_ui_redirect"
+      },
+      {"type": "Route", "path": "/redoc", "methods": ["GET", "HEAD"], "name": "redoc_html"},
       {
         "type": "APIRoute",
         "path": "/api/protected-scans",
@@ -1019,7 +1028,6 @@
     ],
     "middleware": [
       ["AccessGate", null, ["policy"]],
-      ["SecurityHeaders", null, ["no_policy_paths"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],
@@ -1040,6 +1048,15 @@
   },
   "token-set/dist-built": {
     "routes": [
+      {"type": "Route", "path": "/openapi.json", "methods": ["GET", "HEAD"], "name": "openapi"},
+      {"type": "Route", "path": "/docs", "methods": ["GET", "HEAD"], "name": "swagger_ui_html"},
+      {
+        "type": "Route",
+        "path": "/docs/oauth2-redirect",
+        "methods": ["GET", "HEAD"],
+        "name": "swagger_ui_redirect"
+      },
+      {"type": "Route", "path": "/redoc", "methods": ["GET", "HEAD"], "name": "redoc_html"},
       {
         "type": "Mount",
         "path": "/app/assets",
@@ -2072,7 +2089,6 @@
     ],
     "middleware": [
       ["AccessGate", null, ["policy"]],
-      ["SecurityHeaders", null, ["no_policy_paths"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],
@@ -2093,6 +2109,15 @@
   },
   "token-unset/dist-absent": {
     "routes": [
+      {"type": "Route", "path": "/openapi.json", "methods": ["GET", "HEAD"], "name": "openapi"},
+      {"type": "Route", "path": "/docs", "methods": ["GET", "HEAD"], "name": "swagger_ui_html"},
+      {
+        "type": "Route",
+        "path": "/docs/oauth2-redirect",
+        "methods": ["GET", "HEAD"],
+        "name": "swagger_ui_redirect"
+      },
+      {"type": "Route", "path": "/redoc", "methods": ["GET", "HEAD"], "name": "redoc_html"},
       {
         "type": "APIRoute",
         "path": "/api/protected-scans",
@@ -3111,7 +3136,6 @@
     ],
     "middleware": [
       ["AccessGate", null, ["policy"]],
-      ["SecurityHeaders", null, ["no_policy_paths"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],
@@ -3132,6 +3156,15 @@
   },
   "token-unset/dist-built": {
     "routes": [
+      {"type": "Route", "path": "/openapi.json", "methods": ["GET", "HEAD"], "name": "openapi"},
+      {"type": "Route", "path": "/docs", "methods": ["GET", "HEAD"], "name": "swagger_ui_html"},
+      {
+        "type": "Route",
+        "path": "/docs/oauth2-redirect",
+        "methods": ["GET", "HEAD"],
+        "name": "swagger_ui_redirect"
+      },
+      {"type": "Route", "path": "/redoc", "methods": ["GET", "HEAD"], "name": "redoc_html"},
       {
         "type": "Mount",
         "path": "/app/assets",
@@ -4164,7 +4197,6 @@
     ],
     "middleware": [
       ["AccessGate", null, ["policy"]],
-      ["SecurityHeaders", null, ["no_policy_paths"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],

@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from ._inspector_case import open_inspector, open_manual_review, seed
-from .test_accessibility_axe import _AXE_TAGS, _render_violations, inject_axe
+from .test_accessibility_axe import _AXE_TAGS, _AXE_TEXT, _render_violations
 
 pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 
@@ -56,7 +56,7 @@ async def _tab_to(page: Any, locator: Any, limit: int = 80) -> None:
 
 
 async def _axe(page: Any, selector: str) -> list[dict[str, Any]]:
-    await inject_axe(page)
+    await page.add_script_tag(content=_AXE_TEXT)
     violations: list[dict[str, Any]] = await page.evaluate(
         """async ([selector, tags]) => (await window.axe.run(
             document.querySelector(selector),
