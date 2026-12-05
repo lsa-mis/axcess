@@ -388,19 +388,7 @@ def _validate(conn: sqlite3.Connection, scan_id: int, page_id: int) -> dict[str,
         # render under a different name can be served a different page.
         "user_agent": chosen_user_agent(config),
         "store_rendered_html": store_rendered_html,
-        # The start address had a user:password@, which Axcess does not keep
-        # after a scan (review M5), so the site cannot be loaded again here.
-        "start_address_sign_in": config.get("start_address_sign_in") is True,
     }
-
-
-#: Why a page of a report whose start address had a sign-in cannot be loaded
-#: again when it has no saved copy.
-SIGN_IN_NOT_KEPT = (
-    "This report has no saved copy of this page, and Axcess cannot load it "
-    "again: the site needs the user name and password from the report's start "
-    "address, and Axcess does not keep them after a scan."
-)
 
 
 async def _render_page(
@@ -614,25 +602,6 @@ async def inspect_page(
     # ``timezone.utc`` is used over the ``datetime.UTC`` alias because mypy's
     # bundled 3.11 typeshed here does not expose the alias yet.
     captured_at = datetime.now(timezone.utc).isoformat()  # noqa: UP017
-
-    if validated["start_address_sign_in"]:
-        # Everything the scan saved (page code, styles, screenshots, page
-        # states) was captured with the site's password and still shows. Only
-        # this live load cannot happen: the site would answer with its
-        # password prompt, and Axcess keeps no password after a scan
-        # (review M5, 2026-12-04). Say why instead of showing that prompt as
-        # if it were the page.
-        return {
-            "page": _page_payload(page, captured_at=captured_at),
-            "store_rendered_html": validated["store_rendered_html"],
-            "states": states,
-            "saved_styles": None,
-            "render": {
-                "ok": False,
-                "source": "live",
-                "error": SIGN_IN_NOT_KEPT,
-            },
-        }
 
     outcome, error = await _render_page(
         validated["target_url"],

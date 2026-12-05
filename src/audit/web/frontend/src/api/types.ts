@@ -40,18 +40,6 @@ export interface ScanSummary {
    *  Continue scan can carry the same report on (audit/web/continuing.py).
    *  Absent from an older server: read as false. */
   can_continue?: boolean;
-  /** The start address had a user:password@, which Axcess does not keep
-   *  after a scan, so Continue scan asks for it again (review M5).
-   *  Absent from an older server: read as false. */
-  start_address_sign_in?: boolean;
-}
-
-/** `POST /api/scans/{id}/continue`: the start address's sign-in, given again
- *  for a report that had one (`ContinueScanRequest` in
- *  audit/web/continuing.py). Never stored. */
-export interface ContinueScanSignIn {
-  user_name: string;
-  password: string;
 }
 
 /** A rule check by its pipeline key (labels: RULE_CHECK_TOOL in lib/terms.ts). */

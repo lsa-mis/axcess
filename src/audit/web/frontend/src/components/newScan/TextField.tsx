@@ -22,14 +22,6 @@ import { cn } from "../../lib/cn";
  * `spellCheck`, `autoCapitalize` and `autoCorrect` are off: the text is
  * machine-read, and a corrected word would be sent as typed by the browser,
  * not by the person. `font-mono` keeps look-alike characters apart.
- *
- * `type="password"` and `autoComplete` were added for Continue scan's
- * sign-in (2026-12-04), rather than a second field component: the same
- * label, hint and error wiring. A field for a person's own user name or
- * password names its purpose with `autoComplete` ("username",
- * "current-password"), so a password manager can fill it (SC 1.3.5
- * Identify Input Purpose, Level AA; SC 3.3.8 Accessible Authentication
- * (Minimum), Level AA: no retyping from memory). Other fields keep "off".
  */
 export default function TextField({
   id,
@@ -40,13 +32,7 @@ export default function TextField({
   error,
   maxLength,
   className,
-  type = "text",
-  autoComplete = "off",
-  required,
 }: {
-  type?: "text" | "password";
-  autoComplete?: "off" | "username" | "current-password";
-  required?: boolean;
   id?: string;
   label: string;
   value: string;
@@ -73,14 +59,13 @@ export default function TextField({
       )}
       <input
         id={inputId}
-        type={type}
+        type="text"
         value={value}
         maxLength={maxLength}
-        required={required}
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
-        autoComplete={autoComplete}
+        autoComplete="off"
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy || undefined}
         onChange={(event) => onChange(event.target.value)}

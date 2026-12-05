@@ -80,7 +80,6 @@ def normalize(url: str) -> str:
 
     Rules:
       * lowercase scheme and host
-      * drop any ``user:password@`` (``audit.crawler.start_sign_in``)
       * strip default ports (``:80`` for http, ``:443`` for https)
       * drop campaign-tracking parameters (``utm_*``, ``gclid``, ``fbclid``
         and the like): they label how a visitor arrived, never which page
@@ -99,13 +98,12 @@ def normalize(url: str) -> str:
     port = parts.port
     if port is not None and _DEFAULT_PORTS.get(scheme) == str(port):
         port = None
-    # Any ``user:password@`` is dropped. A start address's sign-in travels
-    # beside the address in memory (``audit.crawler.start_sign_in``), never
-    # in it: an address is stored, queued and logged. Until 2026-12-04 it
-    # was kept here, so a password typed into the start address was saved
-    # in every page address a relative link led to (review M5), and a page
-    # reached by an absolute link was saved a second time without it.
     netloc = host if port is None else f"{host}:{port}"
+    if parts.username or parts.password:
+        userinfo = parts.username or ""
+        if parts.password:
+            userinfo = f"{userinfo}:{parts.password}"
+        netloc = f"{userinfo}@{netloc}"
 
     path = parts.path or "/"
 

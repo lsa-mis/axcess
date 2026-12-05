@@ -1,5 +1,4 @@
 import type {
-  ContinueScanSignIn,
   DocumentHiddenLinksResponse,
   DocumentLinkStates,
   DocumentOnPage,
@@ -596,15 +595,10 @@ export const api = {
   fetchExportText,
   /**
    * Continue a report that is not finished, with its own settings (409 when
-   * it has nothing left to scan, or another scan is running). A report whose
-   * start address had a user name and password needs them again in
-   * `signIn` (422 without them).
+   * it has nothing left to scan, or another scan is running).
    */
-  continueScan: (id: number, signIn?: ContinueScanSignIn) =>
-    request<{ scan_id: number }>(`/api/scans/${id}/continue`, {
-      method: "POST",
-      ...(signIn ? { body: JSON.stringify(signIn) } : {}),
-    }),
+  continueScan: (id: number) =>
+    request<{ scan_id: number }>(`/api/scans/${id}/continue`, { method: "POST" }),
   cancelScan: (id: number) =>
     request<{ ok: boolean }>(`/api/scans/${id}/cancel`, { method: "POST" }),
   /**

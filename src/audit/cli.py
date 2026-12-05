@@ -658,9 +658,7 @@ def crawl(
                     s.strip() for s in semantic_criteria.split(",") if s.strip()
                 ),
             )
-        console.print(
-            f"[cyan]Starting crawl[/cyan] of {config.seed_url} (max_pages={config.max_pages})…"
-        )
+        console.print(f"[cyan]Starting crawl[/cyan] of {url} (max_pages={config.max_pages})…")
         try:
             summary = asyncio.run(run_crawl(conn, config))
         except KeyboardInterrupt:

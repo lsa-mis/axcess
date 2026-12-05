@@ -33,8 +33,10 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping
 from typing import Any, Literal
+from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -44,7 +46,6 @@ from audit.ai.state import semantic_model as ai_semantic_model
 from audit.config import Settings
 from audit.crawler.orchestrator import CrawlConfig
 from audit.crawler.search import SearchConfig
-from audit.crawler.start_sign_in import strip_userinfo
 from audit.crawler.user_agent import (
     CHROME_CHOICE,
     DEFAULT_CHOICE,
@@ -127,6 +128,24 @@ class ScanSettingsSnapshot(BaseModel):
     scan_id: int
     mode: ScanMode
     settings: ScanFormSettings
+
+
+# Scheme plus everything in the authority up to its last "@".
+_TEXTUAL_USERINFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#]*@")
+
+
+def strip_userinfo(url: str) -> str:
+    """``url`` without any ``user:password@`` in its authority."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        # Too malformed to parse (a stray "[" or "]" in the host) can still
+        # carry credentials, so strip them as text instead of returning the
+        # address unchanged.
+        return _TEXTUAL_USERINFO.sub(r"\1", url)
+    if "@" not in parts.netloc:
+        return url
+    return urlunsplit(parts._replace(netloc=parts.netloc.rsplit("@", 1)[1]))
 
 
 def _parse(config_json: str | bytes | None) -> Mapping[str, Any]:
