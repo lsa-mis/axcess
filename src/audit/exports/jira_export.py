@@ -12,9 +12,9 @@ works after column-name remapping.
 
 from __future__ import annotations
 
+import csv
 import io
 
-from audit.exports.cell_text import TextCsvWriter
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import reproduction_step
 from audit.labels import CHECK_LABEL, REVIEW_LANE_LABELS
@@ -67,7 +67,7 @@ def render_jira_csv(scan: ExportScan) -> str:
     partially-triaged scan doesn't re-open old tickets.
     """
     buf = io.StringIO(newline="")
-    writer = TextCsvWriter(buf, lineterminator="\n")
+    writer = csv.writer(buf, lineterminator="\n")
     writer.writerow(JIRA_COLUMNS)
     for finding in scan.findings:
         if finding.status in _TRIAGE_SKIP:

@@ -19,7 +19,6 @@ from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from audit import evaluation
-from audit.exports.cell_text import TextCsvWriter
 from audit.web import issues
 
 _DRAFT_TITLE = "DRAFT, INCOMPLETE ACCESSIBILITY EVALUATION"
@@ -212,7 +211,7 @@ def _label_draft_csv(rendered: str) -> str:
     if not rows:
         return "Axcess export state\nDRAFT\n"
     output = io.StringIO(newline="")
-    writer = TextCsvWriter(output, lineterminator="\n")
+    writer = csv.writer(output, lineterminator="\n")
     writer.writerow([*rows[0], "Axcess export state"])
     for row in rows[1:]:
         writer.writerow([*row, "DRAFT"])

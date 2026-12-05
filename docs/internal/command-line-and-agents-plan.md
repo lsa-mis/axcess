@@ -324,6 +324,16 @@ anyone on the network drive it. In hosted mode the token cookie's
 `SameSite=Lax` mostly stopped a foreign page's changes; the Origin check
 now stops them outright.
 
+### Security fixes: High first (the developer, 2026-12-04)
+
+Fix the review's most serious findings (High) now and leave the lesser ones
+(Medium, Low) open. A fix for a lesser finding that could change how the app
+works or how a scan runs is not kept: 3a (M5), 3c (M2) and 3e (M3) were built
+and then reverted on 2026-12-04 (their code is in the branch history, commits
+cad56c0a, 1c92be13 and 2bc25280, for when they are taken up again). Step 3's
+M6 and M5 parts stay: they are part of the H1 access gate. The review rates
+nothing Critical.
+
 ### The review's other fixes, folded into this plan
 
 | Review | What | Where it goes |
@@ -353,11 +363,11 @@ Still the developer's decision, not started:
 | 1 | This plan, and AGENTS.md's MCP section rewritten to the decisions above | Done |
 | 2 | One scan-settings builder for the app and `audit crawl` (ends the drift) | Done |
 | 3 | Security first: one access gate (`web/access.py`) with the loopback Host and Origin checks on every route, keys compared as bytes, owner-only data folders, `audit serve` refuses a LAN address without a token (review H1, M6, M5) | Built, tests not run |
-| 3a | Start-address `user:password@` kept in memory only, never stored or logged (review M5) | Not started |
+| 3a | Start-address `user:password@` kept in memory only, never stored or logged (review M5) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
 | 3b | Per-launch key and fail closed, `server.json`, one-time codes and `/open`, a page to paste the hosted token into, `?token=` removed (M1), `make run` through `audit serve`; the desktop shell uses them | Not started |
-| 3c | Security headers and CSP in the server (review M2) | Not started |
-| 3d | Safe `/blobs` (review H2): `web/blob_response.py`, raster inline, SVG and the rest as sandboxed downloads; both image downloaders share `image_type` | Built, tests not run |
-| 3e | Export text forcing (review M3): `exports/cell_text.py` for every CSV and Excel export; redaction no longer revives a text cell as a formula | Built, tests not run |
+| 3c | Security headers and CSP in the server (review M2) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
+| 3d | Safe `/blobs` (review H2): `web/blob_response.py`, raster inline, SVG and the rest as sandboxed downloads; both image downloaders share `image_type`, which keeps a picture sent with another type by reading its bytes (every image is checked) | Built, tests not run |
+| 3e | Export text forcing (review M3) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
 | 3f | Package upgrades and image decoding limits (review H5) | Not started |
 | 3g | Egress policy for public scans (review H3) | Not started |
 | 4 | Action catalogue and generated subcommands, first actions | Not started |

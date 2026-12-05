@@ -47,7 +47,6 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from audit.blob_store import BlobStore
-from audit.exports.cell_text import put_text
 from audit.web.image_inventory import GROUPS, ReportImage, all_report_images
 
 GROUP_FOLDER = {
@@ -113,10 +112,11 @@ def _alt_cell(value: str | None) -> str:
 
 
 def _text_cell(ws: Worksheet, row: int, col: int, value: Any) -> None:
-    cell = ws.cell(row=row, column=col)
-    # Always text: a value starting "=" from a crawled page must not become
-    # a formula (``cell_text``).
-    put_text(cell, value)
+    cell = ws.cell(row=row, column=col, value=value)
+    if isinstance(value, str):
+        # Always text: a value starting "=" from a crawled page must not
+        # become a formula.
+        cell.data_type = "s"
     cell.alignment = Alignment(wrap_text=True, vertical="top")
 
 

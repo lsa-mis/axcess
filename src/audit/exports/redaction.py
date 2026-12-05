@@ -63,7 +63,6 @@ from openpyxl import load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.styles import Alignment, Font, PatternFill
 
-from audit.exports.cell_text import TextCsvWriter, put_text
 from audit.protected.redaction import is_sensitive_key
 
 REDACTED = "[redacted]"
@@ -713,7 +712,7 @@ def _redact_csv(rendered: str, redactor: _Redactor) -> str:
 
     rows = list(csv.reader(io.StringIO(rendered, newline="")))
     output = io.StringIO(newline="")
-    writer = TextCsvWriter(output, lineterminator="\n")
+    writer = csv.writer(output, lineterminator="\n")
     if not rows:
         writer.writerow([REDACTION_CSV_COLUMN])
         writer.writerow([REDACTION_CSV_VALUE])
@@ -766,14 +765,10 @@ def _redact_workbook(rendered: bytes, redactor: _Redactor) -> bytes:
         sheet._images = []
         for row in sheet.iter_rows():
             for cell in row:
-                # A formula is told by the cell's type, not its first
-                # character: text an export stored as text can start with
-                # "=" (a page titled ``=HYPERLINK(...)``), and assigning it
-                # back as a value would make it a live formula again.
-                if cell.data_type == "f" and isinstance(cell.value, str):
-                    cell.value = _redact_formula(cell.value, redactor)
+                if isinstance(cell.value, str) and not cell.value.startswith("="):
+                    cell.value = redactor.field(cell.value)
                 elif isinstance(cell.value, str):
-                    put_text(cell, redactor.field(cell.value))
+                    cell.value = _redact_formula(cell.value, redactor)
                 elif isinstance(cell.value, CellRichText):
                     cell.value = CellRichText(
                         [
