@@ -456,7 +456,7 @@
         "methods": ["POST"],
         "name": "api_continue_scan",
         "async": true,
-        "params": {"path": ["scan_id"]},
+        "params": {"path": ["scan_id"], "body": ["body"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -1517,7 +1517,7 @@
         "methods": ["POST"],
         "name": "api_continue_scan",
         "async": true,
-        "params": {"path": ["scan_id"]},
+        "params": {"path": ["scan_id"], "body": ["body"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -2564,7 +2564,7 @@
         "methods": ["POST"],
         "name": "api_continue_scan",
         "async": true,
-        "params": {"path": ["scan_id"]},
+        "params": {"path": ["scan_id"], "body": ["body"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -3625,7 +3625,7 @@
         "methods": ["POST"],
         "name": "api_continue_scan",
         "async": true,
-        "params": {"path": ["scan_id"]},
+        "params": {"path": ["scan_id"], "body": ["body"]},
         "request_param": null,
         "background_tasks_param": null
       },

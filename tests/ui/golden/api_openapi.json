@@ -1034,7 +1034,7 @@
     "/api/scans/{scan_id}/continue": {
       "post": {
         "summary": "Api Continue Scan",
-        "description": "Continue a report that is not finished (``audit.web.continuing``).\n\nThe same report, with the settings it started with, picks up the\naddresses still waiting. Files an older build closed only because it\ncould not check them yet are checked too. Refused for a report that\nwas stopped, finished or failed: those have nothing waiting, and\n\"Scan again\" makes a new report.",
+        "description": "Continue a report that is not finished (``audit.web.continuing``).\n\nThe same report, with the settings it started with, picks up the\naddresses still waiting. Files an older build closed only because it\ncould not check them yet are checked too. Refused for a report that\nwas stopped, finished or failed: those have nothing waiting, and\n\"Scan again\" makes a new report. A report whose start address had a\n``user:password@`` needs it again in ``body`` (review M5).",
         "operationId": "api_continue_scan_api_scans__scan_id__continue_post",
         "parameters": [
           {
@@ -1044,6 +1044,16 @@
             "schema": {"type": "integer", "title": "Scan Id"}
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [{"$ref": "#/components/schemas/ContinueScanRequest"}, {"type": "null"}],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}},
           "422": {
@@ -2953,6 +2963,16 @@
           "limitations"
         ],
         "title": "ComparisonRow"
+      },
+      "ContinueScanRequest": {
+        "properties": {
+          "user_name": {"anyOf": [{"type": "string", "maxLength": 1024}, {"type": "null"}], "title": "User Name"},
+          "password": {"anyOf": [{"type": "string", "maxLength": 1024}, {"type": "null"}], "title": "Password"}
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ContinueScanRequest",
+        "description": "``POST /api/scans/{id}/continue``: the start address's sign-in, given\nagain for a report that had one. Empty for every other report."
       },
       "CoverageChecksResponse": {
         "properties": {
