@@ -433,9 +433,13 @@ loading from a second local server):
 - **Shown** on 127.0.0.1, before and after: without the key the report list
   answered 200 before and 401 after; a plain `uvicorn` start refuses
   everything but `/health`. The real desktop window opened through its link.
-- **Found on the way, not changed.** On this computer a new database took 79
-  seconds to build (the disk waiting on writes), longer than the 60 seconds the
-  desktop shell waits, so a first launch there says "Axcess could not start".
+- **Found on the way, fixed after.** A new database took 79 seconds to build
+  on the developer's computer, longer than the 60 seconds the desktop shell
+  waits, so a first launch there said "Axcess could not start". The cause was
+  not the disk: yoyo looks up the computer's full network name for each
+  migration, and there each lookup waited 1.5 seconds
+  (`desktop_server.without_network_name_lookups`). `make migrate` runs yoyo's
+  own command and still waits.
 
 ### Who can drive the server, and how
 

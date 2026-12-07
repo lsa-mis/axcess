@@ -34,9 +34,11 @@ const packageJson = require("../package.json");
 // Storage" key to encrypt saved cookies and passwords, and while the app is
 // not signed by Apple, macOS asks people to allow that ("Axcess wants to use
 // your confidential information"), again after updates. Axcess keeps nothing
-// there: the desktop backend sets no access cookie (AUDIT_ACCESS_TOKEN is
-// empty, runtime.cjs), the window keeps only display preferences in
-// localStorage, and reports live in the backend's own database. The scan
+// lasting there: the one cookie holds the key the backend made for this launch
+// (windowAddress, runtime.cjs), which is useless once it stops and is in the
+// owner-only server.json in the same folder anyway. The window keeps only
+// display preferences in localStorage, and reports live in the backend's own
+// database. The scan
 // browsers already use a stand-in keychain (Playwright passes the same
 // switch). Set before the app is ready, when Chromium reads its switches.
 if (process.platform === "darwin") app.commandLine.appendSwitch("use-mock-keychain");

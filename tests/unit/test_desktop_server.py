@@ -32,6 +32,29 @@ def test_desktop_server_migrations_are_idempotent(tmp_path: Path) -> None:
     apply_desktop_migrations(db_path)
 
 
+def test_building_the_database_looks_up_no_network_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """yoyo asked for it once per migration, and on some networks each lookup
+    waits: a new database took 79 seconds, longer than the shell waits."""
+    import socket
+    import sqlite3
+
+    asked: list[str] = []
+
+    def slow_lookup(name: str = "") -> str:
+        asked.append(name)
+        return "computer.network.example"
+
+    monkeypatch.setattr(socket, "getfqdn", slow_lookup)
+    apply_desktop_migrations(tmp_path / "audit.db")
+    assert asked == []
+    assert socket.getfqdn is slow_lookup  # put back afterwards
+    with sqlite3.connect(tmp_path / "audit.db") as conn:
+        names = {row[0] for row in conn.execute("SELECT hostname FROM _yoyo_log")}
+    assert names == {socket.gethostname()}
+
+
 def test_desktop_server_requires_a_port() -> None:
     with pytest.raises(SystemExit):
         build_parser().parse_args([])

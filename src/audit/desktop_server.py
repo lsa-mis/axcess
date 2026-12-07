@@ -13,6 +13,7 @@ import argparse
 import asyncio
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -107,6 +108,27 @@ def release_abandoned_migration_lock(backend: Any) -> None:
     backend.break_lock()
 
 
+@contextmanager
+def without_network_name_lookups() -> Iterator[None]:
+    """Let yoyo log this computer's plain name instead of looking up its full one.
+
+    yoyo writes ``socket.getfqdn()`` in its own log for every migration. On
+    some networks that lookup waits: on 2026-12-07 it took 1.5 seconds each
+    time, so the 53 migrations of a new database took 79 seconds. The desktop
+    shell waits 60 (``STARTUP_TIMEOUT_MS``), and a first launch ended with
+    "Axcess could not start". Axcess never reads that log.
+
+    Replaces the name for the whole process, so use it only at start-up,
+    before anything else runs.
+    """
+    full_name = socket.getfqdn
+    socket.getfqdn = lambda name="": name or socket.gethostname()
+    try:
+        yield
+    finally:
+        socket.getfqdn = full_name
+
+
 def apply_desktop_migrations(
     db_path: Path,
     migrations_dir: Path | None = None,
@@ -120,7 +142,7 @@ def apply_desktop_migrations(
 
     resolved_db = db_path.expanduser().resolve()
     resolved_db.parent.mkdir(parents=True, exist_ok=True)
-    with exclusive_migration_lock(resolved_db, lock_timeout):
+    with exclusive_migration_lock(resolved_db, lock_timeout), without_network_name_lookups():
         backend = get_backend(f"sqlite:///{resolved_db.as_posix()}")
         migrations = read_migrations(str(source))
         release_abandoned_migration_lock(backend)
