@@ -112,8 +112,10 @@ it accepts requests.
    In a sign-in scan the worker runs in private mode (no error text from the
    page in the log) and the snapshot comes from the signed-in tab, so no
    cookie or browser state is handed to Node. A page read without the
-   browser gets Alfa's own browser capture of the URL instead
-   (`AlfaAnalyzer.run`; in a sign-in scan, with the session's state).
+   browser gets no Alfa check, as it gets no axe check (since 2026-12-07;
+   before then Alfa opened its own browser for it, `AlfaAnalyzer.run`).
+   `AlfaAnalyzer` (`alfa_runner/runner.mjs`, its own browser) remains only
+   for the desktop app's start-up self-check and the sign-in companion.
 6. **Browser checks.** Keyboard, responsive, focus, visual, and click-through
    results are persisted. These exist only for rendered pages.
 7. **AI language checks** run on the page's HTML, which is the rendered DOM

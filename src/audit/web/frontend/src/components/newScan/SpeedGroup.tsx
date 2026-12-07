@@ -53,7 +53,6 @@ const USER_AGENT_OPTIONS = [
  */
 export default function SpeedGroup({ settings, update, policy, errors, fieldIds }: GroupProps) {
   const login = policy.mode === "login";
-  const staticError = errors.find((error) => error.field === "static_only")?.message;
   const userAgentError = errors.find((error) => error.field === "user_agent")?.message;
   const preset = presetFor(settings.user_agent_choice);
 
@@ -110,7 +109,6 @@ export default function SpeedGroup({ settings, update, policy, errors, fieldIds 
             onChange={(on) => update(switchPatch(settings, "static_only", on))}
             label={SWITCHES.static_only.label}
             hint={login ? `${SWITCHES.static_only.hint} ${SIGN_IN_NOTES.staticOnly}` : SWITCHES.static_only.hint}
-            error={staticError}
           />
         )}
         {!isFixed(policy, "show_browser") && (

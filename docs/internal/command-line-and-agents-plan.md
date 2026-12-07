@@ -392,7 +392,7 @@ only when the developer asks.
 | --- | --- | --- |
 | H2 | `/blobs`: raster allowlist, everything else (SVG too) as an attachment, `nosniff`, `CSP: sandbox`; both image downloaders share one check, which keeps a picture sent with another type by reading its bytes (every image is checked) | Step 3d |
 | H5 | Package upgrades (approved); `Image.open` limited to the formats Axcess reports on; catch `DecompressionBombError`; stream image bodies with a byte cap as `linked_files/fetch.py` does; Dependabot and an audit job in CI | Step 3f |
-| H3 | Public scans reuse `protected/egress.py`. A public start address: no private address is loaded. A private start address: the page may load styles, fonts, images and scripts from any private address, so intranet pages keep their styling (the developer, 2026-12-04); the cloud metadata range (169.254.0.0/16) stays blocked; which pages are crawled does not change | Step 3g, before MCP |
+| H3 | Public scans reuse `protected/egress.py`. A public start address: no private address is loaded. A private start address: the page may load styles, fonts, images and scripts from any private address, so intranet pages keep their styling (the developer, 2026-12-04); the cloud metadata range (169.254.0.0/16) stays blocked; which pages are crawled does not change. Since 2026-12-07 a public scan's Alfa runs only in the scan browser's tab (the developer: Alfa uses the scan browser like everything else), so 3g guards the scan browser and the HTTP client, not a separate Alfa browser | Step 3g, before MCP |
 | A09 | Security event log for scan starts, deletions, exports, status changes and failed keys, with the client mark | Step 7b |
 
 Still the developer's decision, not started:

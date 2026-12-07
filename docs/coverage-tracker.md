@@ -115,7 +115,10 @@ its rule engine. Under Advanced settings you can:
 
 - choose axe-core, Siteimprove Alfa, or both as the rule engine (Alfa must be
   installed);
-- use **Fast scan without a browser** with Alfa as the only engine;
+- use **Fast scan without a browser**, with any rule engine: axe-core and Alfa
+  each check only the pages the scan opens in the browser (pages that need
+  scripts to show their content), and every page read as plain HTML is
+  listed as not checked, with the reason;
 - show the scanning browser window;
 - turn the image and click-through layers on or off.
 

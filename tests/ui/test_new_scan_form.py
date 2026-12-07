@@ -173,10 +173,13 @@ async def test_enter_in_the_address_field_starts_the_scan(
     await playwright_async.expect(alert).to_contain_text("Enter a website address to start from.")
 
 
-async def test_fast_crawl_with_axe_blocks_start_with_an_inline_alert(
+async def test_fast_scan_starts_with_any_rule_check_tool(
     live_server: tuple[str, int],
     new_page: Any,
 ) -> None:
+    """Since 2026-12-07 axe and Alfa behave alike in a Fast scan (each checks
+    the pages it opens in the browser), so Fast scan no longer refuses axe,
+    and choosing axe no longer turns Fast scan off."""
     base, _ = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
     await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
@@ -189,17 +192,39 @@ async def test_fast_crawl_with_axe_blocks_start_with_an_inline_alert(
     # Rendered-page checks switch themselves off and say why.
     keyboard = page.get_by_role("switch", name=re.compile(r"^Check for keyboard traps"))
     await playwright_async.expect(keyboard).to_be_disabled()
+    await page.get_by_role("radio", name=re.compile(r"^axe")).check()
+    await playwright_async.expect(fast).to_be_checked()
+    assert await fast.get_attribute("aria-invalid") != "true"
+    await playwright_async.expect(page.locator("#scan-static-only-error")).to_have_count(0)
+
+
+async def test_a_failed_start_reopens_the_folded_group_with_the_error(
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await page.get_by_role("textbox", name="Website address", exact=True).fill(
+        "https://example.com/"
+    )
+    await _open_groups(page)
+    await page.get_by_label("Browser the site sees (user agent)").select_option(
+        label="Type your own…"
+    )
+    custom = page.get_by_role("textbox", name=re.compile(r"^Browser name to send"))
+    await custom.fill("")
     # Folded again: a failed submit must reopen it so the alert's link
-    # lands on a visible switch.
+    # lands on a visible field.
     speed = page.get_by_role("button", name="Speed and browser window", exact=True)
     start = page.get_by_role("button", name="Start scan")
     await speed.click()
     await playwright_async.expect(speed).to_have_attribute("aria-expanded", "false")
     await start.click()
     await playwright_async.expect(speed).to_have_attribute("aria-expanded", "true")
-    inline = page.locator("#scan-static-only-error")
-    await playwright_async.expect(inline).to_contain_text("cannot run Rule check (axe)")
-    assert await fast.get_attribute("aria-invalid") == "true"
+    inline = page.locator("#scan-user-agent-error")
+    await playwright_async.expect(inline).to_contain_text("Type the browser name (user agent)")
+    assert await custom.get_attribute("aria-invalid") == "true"
     await playwright_async.expect(page.get_by_role("alert").first).to_be_focused()
     # And again on a second try with the same error.
     await speed.click()

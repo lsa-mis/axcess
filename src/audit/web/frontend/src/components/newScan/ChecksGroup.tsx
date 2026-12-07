@@ -11,7 +11,7 @@ import {
 import { CHECK_LABEL } from "../../lib/terms";
 import type { GroupProps } from "./groupProps";
 import PillGroup from "./PillGroup";
-import { isFixed, switchOn, switchPatch, type ScanSettings } from "./scanPolicy";
+import { isFixed, switchOn, switchPatch } from "./scanPolicy";
 import SettingsGroup, { SwitchList } from "./SettingsGroup";
 import SwitchRow from "./SwitchRow";
 
@@ -33,6 +33,15 @@ import SwitchRow from "./SwitchRow";
  * alone disabled the switch, because Alfa opened its own browser and saw
  * each page only as it loaded. Only Fast scan disables it now, and its hint
  * says why (SC 3.3.2 Labels or Instructions, Level A).
+ *
+ * Any rule check tool works with Fast scan since 2026-12-07 (the
+ * developer's choice). Axe and Alfa then behave alike: each checks the
+ * pages Fast scan opens in the browser and skips the ones it reads as plain
+ * HTML. Until then Alfa opened its own browser for those pages, so Fast scan
+ * refused axe, and choosing axe here turned Fast scan off: one control
+ * silently changing another, which COGA "Making Content Usable" asks to
+ * avoid (https://www.w3.org/TR/coga-usable/, paraphrased: keep controls
+ * predictable) and SC 3.2.2 On Input (Level A) covers.
  */
 export default function ChecksGroup({ settings, update, policy, capabilities }: GroupProps) {
   const login = policy.mode === "login";
@@ -76,12 +85,7 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
         label={ENGINE.label}
         hint={alfaReason}
         value={settings.scan_engine}
-        onChange={(scan_engine) => {
-          const patch: Partial<ScanSettings> = { scan_engine };
-          // Axe or Both cannot run without a rendered page.
-          if (scan_engine !== "alfa" && settings.static_only) patch.static_only = false;
-          update(patch);
-        }}
+        onChange={(scan_engine) => update({ scan_engine })}
         options={[
           { value: "axe", label: ENGINE.axe.label, hint: ENGINE.axe.hint },
           { value: "alfa", label: ENGINE.alfa.label, hint: ENGINE.alfa.hint, disabled: alfaOff },

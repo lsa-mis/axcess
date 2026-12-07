@@ -163,7 +163,7 @@ export default function A11yRoute() {
       {noDomPagesScanned ? (
         <EmptyState
           title="No rule check ran in this scan"
-          message="Start a new scan and choose Rule check (axe), Rule check (Alfa), or both. The axe check needs Axcess to open pages in a browser. The Alfa check also works in static-only mode, where the scan reads page code without a browser."
+          message="Start a new scan and choose Rule check (axe), Rule check (Alfa), or both. Both check only the pages Axcess opens in a browser, so a fast scan checks only the pages it opens in one."
           action={
             <LinkButton to="/scans/new" variant="primary">
               Start a new scan

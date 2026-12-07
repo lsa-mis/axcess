@@ -62,7 +62,6 @@ from audit.ai.state import AIConfig, ai_enabled, initialize_preferences, model_s
 from audit.ai.state import effective_settings as effective_ai_settings
 from audit.ai.state import load_config as load_ai_config
 from audit.ai.state import semantic_model as ai_semantic_model
-from audit.analyzer.alfa import AlfaAnalyzer, AlfaResult, chromium_executable_path
 from audit.analyzer.alfa import availability as alfa_availability
 from audit.analyzer.model_registry import get_pick
 from audit.analyzer.semantic.registry import supported_criteria
@@ -2656,14 +2655,6 @@ def create_app(
             )
             if refusal:
                 return JSONResponse({"error": refusal, "fields": ["search"]}, status_code=422)
-        if static_only and requested_engine in {"axe", "both"}:
-            return JSONResponse(
-                {
-                    "error": "axe-core needs Axcess browser rendering. Turn off static-only mode "
-                    "or select Alfa only."
-                },
-                status_code=422,
-            )
         wcag_version = body.get("wcag_version", DEFAULT_WCAG_VERSION)
         if not is_wcag_version(wcag_version):
             return JSONResponse(
@@ -5255,17 +5246,6 @@ async def _run_local_login_background(
             return fetcher
 
         run.status = "scanning"
-        authenticated_alfa: _AuthenticatedAlfaRunner | None = None
-        if config.alfa_enabled:
-            authenticated_alfa = _AuthenticatedAlfaRunner(
-                run.session,
-                AlfaAnalyzer(
-                    user_agent=config.user_agent,
-                    timeout_s=config.alfa_timeout_s,
-                    concurrency=1,
-                    chromium_path=await chromium_executable_path(),
-                ),
-            )
         image_downloader = (
             run.session.create_authenticated_image_downloader(BlobStore(blob_dir))
             if config.image_extraction_enabled
@@ -5278,7 +5258,6 @@ async def _run_local_login_background(
             http_client=local_client,
             image_downloader=image_downloader,
             signed_in_fetcher=signed_in_fetcher,
-            alfa_analyzer=authenticated_alfa,
             # "Load pages without running scripts": the page code comes
             # through the signed-in browser, never an anonymous request.
             static_fetcher=(
@@ -5363,21 +5342,6 @@ def _record_scan_note(db_path: Path, scan_id: int, note: str) -> None:
             conn.close()
     except Exception:
         log.warning("web.scan_note_not_saved", scan_id=scan_id)
-
-
-class _AuthenticatedAlfaRunner:
-    """Give the crawler Alfa results from the one live signed-in session."""
-
-    def __init__(
-        self,
-        session: ManualAuthenticationSession,
-        analyzer: AlfaAnalyzer,
-    ) -> None:
-        self._session = session
-        self._analyzer = analyzer
-
-    async def run(self, url: str, *, level: str, version: str) -> AlfaResult:
-        return await self._session.run_alfa(self._analyzer, url, level=level, version=version)
 
 
 def _local_login_completion(summary: CrawlSummary) -> tuple[str, str | None]:

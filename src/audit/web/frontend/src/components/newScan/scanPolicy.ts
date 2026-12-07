@@ -28,7 +28,6 @@ export type FieldKey =
   | "url"
   | "max_pages"
   | "max_depth"
-  | "static_only"
   | "user_agent"
   | "authorized"
   | "image_ack"
@@ -310,9 +309,6 @@ export function validateScan(
     if (key === "max_pages" && settings.all_pages && !isFixed(policy, "all_pages")) continue;
     const message = limitError(key, settings[key], policy);
     if (message) errors.push({ field: key, message });
-  }
-  if (settings.static_only && settings.scan_engine !== "alfa") {
-    errors.push({ field: "static_only", message: ERRORS.staticWithAxe });
   }
   if (settings.user_agent_choice === CUSTOM_USER_AGENT_CHOICE) {
     const message = userAgentError(settings.user_agent);

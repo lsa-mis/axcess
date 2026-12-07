@@ -40,7 +40,6 @@ const ERROR_CLEARED_BY: Partial<Record<FieldKey, ReadonlyArray<keyof ScanSetting
   url: ["url"],
   max_pages: ["max_pages"],
   max_depth: ["max_depth"],
-  static_only: ["static_only", "scan_engine"],
   user_agent: ["user_agent", "user_agent_choice"],
 };
 

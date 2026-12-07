@@ -26,7 +26,7 @@ const GROUP_FIELDS: Record<GroupKey, readonly FieldKey[]> = {
   coverage: ["max_pages", "max_depth"],
   checks: [],
   localAi: [],
-  speed: ["static_only", "user_agent"],
+  speed: ["user_agent"],
 };
 
 /**

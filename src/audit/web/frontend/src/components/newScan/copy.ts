@@ -182,7 +182,7 @@ export const SWITCHES = {
   static_only: {
     label: "Fast scan without a browser",
     hint:
-      "Reads only the page code (HTML), 5–10 times faster. Skips every check that needs a browser: Rule check (axe), and the keyboard, zoom, and focus checks.",
+      "Reads only the page code (HTML), 5–10 times faster. Skips every check that needs a browser: Rule check (axe or Alfa), and the keyboard, zoom, and focus checks.",
   },
   show_browser: {
     label: "Show the scanning browser window",
@@ -385,8 +385,6 @@ export const ERRORS = {
   urlNotHttp: "Use a web address, such as example.edu. Axcess only scans web pages.",
   urlNotHttps: "Start the address with https://. Sign-in scans only run over a secure connection.",
   urlHasExtras: "Remove anything after a ? or #, and any user name or password, from the address.",
-  staticWithAxe:
-    "Fast scan without a browser cannot run Rule check (axe). Turn off Fast scan, or choose Alfa as the rule check tool.",
   notAuthorized: "Confirm that the site owner allows this accessibility scan.",
   imageAck:
     "Before you turn on reading text inside images, confirm where Axcess saves the images and their text.",

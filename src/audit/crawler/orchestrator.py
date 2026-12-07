@@ -20,7 +20,7 @@ import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import wraps
-from typing import Any, Concatenate, ParamSpec, Protocol, TypeVar
+from typing import Any, Concatenate, ParamSpec, TypeVar
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -30,10 +30,7 @@ from selectolax.parser import HTMLParser
 from audit import check_log
 from audit.ai.model_client import Backend, ModelEndpoint, open_model_http_client
 from audit.analyzer.alfa import (
-    AlfaAnalyzer,
-    AlfaError,
     AlfaFinding,
-    AlfaResult,
     chromium_executable_path,
 )
 from audit.analyzer.alfa import availability as alfa_availability
@@ -102,12 +99,6 @@ JOB_KIND = "fetch"
 # Longest a wording-check request to the private llama.cpp service may
 # take: the same 5 minutes as a fix suggestion (Settings.suggestion_timeout_s).
 PRIVATE_AI_TIMEOUT_S = 300.0
-
-
-class AlfaPageAnalyzer(Protocol):
-    """Narrow per-page Alfa contract, including authenticated adapters."""
-
-    async def run(self, url: str, *, level: str, version: str) -> AlfaResult: ...
 
 
 @dataclass(frozen=True)
@@ -524,7 +515,6 @@ async def run_crawl(
     js_fetcher: JsFetcher | None = None,
     vlm_provider: VlmProvider | None = None,
     image_downloader: ImageDownloaderProtocol | None = None,
-    alfa_analyzer: AlfaPageAnalyzer | None = None,
     static_fetcher: PageFetcher | None = None,
     file_fetcher: FileFetcher | None = None,
     google_files: GoogleFiles | None = None,
@@ -674,23 +664,6 @@ async def run_crawl(
     alfa_worker = checks.alfa_worker
     interaction_probe = checks.interaction_probe
     visual_probe = checks.visual_probe
-    if config.alfa_enabled and alfa_analyzer is None:
-        # Pages read without a browser (Fast scan, or a page whose browser
-        # load fell back): Alfa still needs one, so it opens its own and
-        # checks the page as it loads. A sign-in scan passes its own, which
-        # reads the page through the signed-in browser.
-        alfa_analyzer = AlfaAnalyzer(
-            user_agent=config.user_agent,
-            timeout_s=config.alfa_timeout_s,
-            # As many pages at once as the scan has workers.
-            concurrency=config.workers,
-            chromium_path=await chromium_executable_path(),
-            http_credentials=(
-                config.start_sign_in.playwright_credentials() if config.start_sign_in else None
-            ),
-        )
-    elif not config.alfa_enabled:
-        alfa_analyzer = None
     js_holder: _LazyJs | None = None
     if js_fetcher is not None or config.js_enabled:
         js_holder = _LazyJs(
@@ -724,7 +697,6 @@ async def run_crawl(
         blob_store=blob_store,
         ocr=ocr_config,
         vlm=vlm_config,
-        alfa=alfa_analyzer,
         in_flight=0,
         summary=summary,
         semantic_analyzers=semantic_analyzers,
@@ -1084,9 +1056,11 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             # own tab, right after axe, and in the page states Click-Through
             # opened (public scans and sign-in scans alike since 2026-11-23).
             # "separate_browser": its own browser, at page load only (every
-            # scan before then, and any page read without the browser).
+            # scan before then). Until 2026-12-07 a page read without the
+            # browser still got Alfa in its own browser; now Alfa skips it,
+            # as axe does, so a scan with no browser records no capture.
             "alfa_capture": (
-                "crawler_tab" if config.alfa_enabled and config.js_enabled else "separate_browser"
+                ("crawler_tab" if config.js_enabled else None) if config.alfa_enabled else None
             ),
             # Focus Visible screenshots are taken with keyboard focus on the
             # element (since 2026-11-25, js_fetcher._capture_element), and
@@ -1553,7 +1527,6 @@ class _WorkerContext:
     blob_store: BlobStore
     ocr: OcrConfig | None
     vlm: VlmConfig | None
-    alfa: AlfaPageAnalyzer | None
     in_flight: int
     summary: CrawlSummary
     # Jobs a worker has taken whose page is not counted yet: the page limit
@@ -1813,8 +1786,8 @@ def _tracked_checks(ctx: _WorkerContext) -> list[str]:
             checks.append("interaction")
         if config.form_error_checks_enabled:
             checks.append("forms")
-    if ctx.alfa is not None:
-        checks.append("alfa")
+        if config.alfa_enabled:
+            checks.append("alfa")
     # Reading text in images runs with OCR alone; it needed the vision model
     # too to get a cell, so a scan with the model off read images untracked.
     if config.image_extraction_enabled and (ctx.ocr is not None or ctx.vlm is not None):
@@ -1868,17 +1841,20 @@ def _log_check_plan(
         runs.append("axe")
     if not config.alfa_enabled:
         off("alfa", "Not chosen as the rule check tool.")
+    elif not browser:
+        broken("alfa", no_browser)
+    elif not alfa_in_tab:
+        # Only a crawl given a ready-made browser (tests) has no Alfa
+        # snapshot in its tab. Alfa has no other way to check a page.
+        broken("alfa", "This scan's browser was set up without Alfa, so Alfa cannot run.")
     else:
         runs.append("alfa")
         log.info(
             "check.plan_alfa",
-            capture="crawler_tab" if alfa_in_tab else "separate_browser",
+            capture="crawler_tab",
             reason=(
                 "Alfa checks the crawler's own tab, at load and in each page state "
                 "Click-Through or site search opens."
-                if alfa_in_tab
-                else "Alfa opens its own browser and checks each page as it loads only, "
-                "so it checks no page state a click opens."
             ),
         )
     for check, enabled in (
@@ -1955,6 +1931,7 @@ def _log_check_plan(
 # Checks that need the page open in the crawler's browser, by report key.
 _BROWSER_CHECKS = (
     "axe",
+    "alfa",
     "markup",
     "keyboard",
     "focus",
@@ -1970,6 +1947,7 @@ def _browser_checks_on(ctx: _WorkerContext) -> list[str]:
     config = ctx.config
     on = {
         "axe": config.axe_enabled,
+        "alfa": config.alfa_enabled,
         "markup": config.markup_checks_enabled,
         "keyboard": config.keyboard_probe_enabled,
         "focus": config.focus_checks_enabled,
@@ -2319,7 +2297,11 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         # opened in the crawler's browser was snapshotted in that tab, at
         # load and in each state Click-Through opened, like axe
         # (``result.alfa_checks``); those checks finish here. A page read
-        # without a browser gets Alfa's own capture of the URL instead.
+        # without a browser gets no Alfa check, as it gets no axe check
+        # (``_log_page_checks_not_run`` names both). Until 2026-12-07 Alfa
+        # opened its own browser for such a page: a second copy of the page,
+        # checked by one rule tool and not the other (the developer's
+        # choice: Alfa uses the scan browser, like everything else).
         # States Alfa first saw an occurrence in: their tentative captures
         # are kept with the page's states below, so the inspector can show
         # an occurrence only Alfa found in the state it exists in.
@@ -2335,32 +2317,6 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 outcome=alfa_outcome,
                 screenshots=result.screenshots,
             )
-        elif ctx.alfa is not None:
-            try:
-                with live_progress.check("alfa"):
-                    alfa_result = await ctx.alfa.run(
-                        result.url, level=ctx.config.axe_level, version=ctx.config.wcag_version
-                    )
-                _persist_alfa(
-                    ctx,
-                    page_id=page_id,
-                    findings=alfa_result.findings,
-                    failed_total=alfa_result.failed_total,
-                    cant_tell_total=alfa_result.cant_tell_total,
-                )
-                if alfa_result.truncated:
-                    _add_note_once(
-                        ctx.summary,
-                        "Alfa capped page-level evidence at 200 actionable outcomes; "
-                        "see source rule links for follow-up.",
-                    )
-            except AlfaError as exc:
-                log_check_not_run(ctx, "alfa", url=result.url, reason=str(exc), scope="page")
-                _add_note_once(
-                    ctx.summary,
-                    "Alfa could not evaluate one or more pages; its coverage counts "
-                    "show only completed Alfa captures.",
-                )
 
         # SC 2.1.2 keyboard-trap probe. Only runs when the page was
         # JS-rendered (the probe needs a live page; static fetches
