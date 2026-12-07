@@ -97,9 +97,10 @@ server, you run Ollama or a llama.cpp server yourself.
   the desktop app's private AI service. If you run your own Ollama, install a
   model with `ollama pull <model>`. `AUDIT_VLM_MODEL` picks a different image
   model.
-- **Want the AI checks off?** Leave the switches off. On the command line they
-  are on by default, so pass `--skip-vlm --skip-semantic --skip-visual`. Image
-  findings are still created from OCR text and the alt text comparison.
+- **Want the AI checks off?** Leave the switches off. They are off by default
+  on the command line too; `--check-vlm --check-semantic --check-visual` turns
+  them on. Image findings are still created from OCR text and the alt text
+  comparison.
 
 If the AI service can't be reached when a scan starts, Axcess logs a warning
 and continues without those checks.

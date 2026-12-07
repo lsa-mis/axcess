@@ -219,11 +219,7 @@ In the New scan form, the switches that use a model are already off. You find
 them under Advanced settings, **Local AI**: **Review image text with a local
 vision model**, **Review wording with local AI**, and **Check motion and
 animation**. **Read text inside images (OCR)** stays on, because it needs no
-model. On the command line these checks are on by default, so turn them off:
-
-```bash
-uv run audit crawl https://example.com --skip-vlm --skip-semantic --skip-visual
-```
+model. They are off by default on the command line too.
 
 If the AI service isn't reachable when a scan starts, Axcess logs a warning
 and continues without those checks. The report's "What this scan actually checked"

@@ -17,12 +17,15 @@ import pytest
 
 from audit.config import Settings
 from audit.crawler.orchestrator import CrawlConfig, config_json_for_scan
+from audit.wcag_version import DEFAULT_WCAG_VERSION
 from audit.web import server
 from audit.web.scan_settings import (
     MAX_DEPTH,
     PUBLIC_MAX_PAGES,
+    SCAN_DEFAULTS,
     ScanFormSettings,
     limit_refusal,
+    new_scan_form,
     snapshot_from_config,
     strip_userinfo,
 )
@@ -100,36 +103,7 @@ def test_the_browser_name_is_stored_but_only_its_choice_comes_back() -> None:
 
 
 def test_the_form_defaults_round_trip() -> None:
-    # PUBLIC_DEFAULTS in scanPolicy.ts.
-    defaults = {
-        **_CUSTOM_FORM,
-        "max_pages": 2500,
-        "max_depth": 10,
-        "rps": 2.0,
-        "workers": 8,
-        "include_subdomain": False,
-        "whole_host": False,
-        "ignore_robots": False,
-        "skip_ocr": False,
-        "skip_vlm": True,
-        "show_browser": False,
-        "scan_engine": "axe",
-        "skip_interaction": False,
-        "skip_keyboard": False,
-        "skip_responsive": False,
-        "skip_semantic": True,
-        "skip_focus": False,
-        "skip_markup": False,
-        "skip_documents": False,
-        "google_sign_in": False,
-        "skip_visual": True,
-        "skip_forms": True,
-        "send_empty_forms": False,
-        "skip_rendered_storage": False,
-        "axe_level": "AA",
-        "wcag_version": "2.1",
-        "user_agent_choice": "axcess",
-    }
+    defaults = {**_CUSTOM_FORM, **SCAN_DEFAULTS, "user_agent_choice": "axcess"}
     assert _round_trip(defaults) == defaults
 
 
@@ -160,9 +134,10 @@ def test_an_older_scan_without_a_limit_key_had_a_limit() -> None:
     assert snapshot.settings.max_pages == 2500
 
 
-def test_a_request_without_the_form_setting_never_presses_submit() -> None:
-    """The form error check presses submit buttons, so it runs only when a
-    request asks for it; an older client that sends nothing leaves it off."""
+def test_an_old_report_without_the_form_setting_never_presses_submit() -> None:
+    """The form error check presses submit buttons. A report from before the
+    check existed recorded no choice, so running it again leaves the check off.
+    A new scan gets New scan's default (``SCAN_DEFAULTS``)."""
     form = {k: v for k, v in _CUSTOM_FORM.items() if k not in {"skip_forms", "send_empty_forms"}}
     assert server.build_crawl_config(form, Settings()).form_error_checks_enabled is False
     assert server.build_crawl_config(_CUSTOM_FORM, Settings()).form_error_checks_enabled is True
@@ -332,3 +307,32 @@ def test_the_document_check_is_on_unless_turned_off() -> None:
         scan_id=7, seed_url="https://example.test/", config_json=json.dumps(stored)
     )
     assert snapshot.settings.skip_documents is False
+
+
+def test_the_defaults_name_every_choice_of_the_form() -> None:
+    """``scan_defaults.json`` is the one copy: the form imports it too."""
+    given_with_the_address = {"url", "search", "user_agent"}
+    assert set(SCAN_DEFAULTS) == set(ScanFormSettings.model_fields) - given_with_the_address
+    assert SCAN_DEFAULTS["wcag_version"] == DEFAULT_WCAG_VERSION
+    ScanFormSettings(url="https://example.test/", **SCAN_DEFAULTS)
+
+
+def _form(body: dict[str, Any]) -> dict[str, Any]:
+    return new_scan_form(
+        body,
+        url="https://example.test/",
+        search=None,
+        static_only=False,
+        scan_engine="axe",
+        wcag_version="2.1",
+    )
+
+
+def test_a_choice_left_out_or_null_gets_the_default() -> None:
+    expected = {key: value for key, value in SCAN_DEFAULTS.items() if key != "all_pages"}
+    assert expected.items() <= _form({}).items()
+    assert _form(dict.fromkeys(SCAN_DEFAULTS)) == _form({})
+
+
+def test_no_page_limit_ignores_the_limit_sent_with_it() -> None:
+    assert _form({"all_pages": True, "max_pages": float("nan")})["max_pages"] is None

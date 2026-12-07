@@ -24,7 +24,7 @@ user agent. The form asks for it again.
 The limits the public create endpoint enforces live here too, next to the
 form fields they bound, so the form and the server agree on one range.
 
-So do New scan's defaults (``new_scan_form``) and the one builder that
+So do New scan's defaults (``SCAN_DEFAULTS``) and the one builder that
 turns the form into a scan's settings (``build_crawl_config``), for the
 app, a sign-in scan, a continued scan and ``audit crawl`` alike.
 """
@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping
+from importlib import resources
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -61,6 +62,40 @@ PUBLIC_MAX_PAGES = 20_000
 MAX_DEPTH = 20
 
 ScanMode = Literal["public", "login"]
+
+#: What a public scan does when nothing is chosen: in the app's New scan, with
+#: ``axcess scan start``, with ``audit crawl`` and through the API. One file,
+#: which the form imports too (``PUBLIC_DEFAULTS`` in ``scanPolicy.ts``). Until
+#: 2026-12-07 the form and the server each had their own and four checks
+#: differed; the developer chose the form's. Why each one is as it is:
+#:
+#: * ``max_pages`` 2,500 (2026-12-03, the developer's decision): keeps a
+#:   scan's saved data from growing too big. It was 10,000 from 2026-11-16 and
+#:   5,000 from 2026-11-14. A scan that reaches the limit says so in its
+#:   report, with the pages it found, so the limit is never hidden.
+#: * ``skip_vlm``, ``skip_semantic``, ``skip_visual`` on, so the AI image
+#:   check, the AI review and the visual check are off. Reading text in images
+#:   (OCR) stays on. Repeated model calls give leads for a person to review,
+#:   which a report does not need, and can take most of a scan's time.
+#: * ``skip_forms`` off, so the form error check runs (2026-11-02, the
+#:   developer's decision, after the safety review). It presses submit buttons
+#:   with nothing typed, and nothing leaves the page meanwhile
+#:   (docs/internal/form-error-check.md). A sign-in scan has it off.
+#: * ``send_empty_forms`` is never a default: the site may act on an empty
+#:   form (a blank message emailed to someone). Chosen per scan, on a site the
+#:   person owns or a test site.
+#: * ``skip_markup`` off: the page code check only reads the page code.
+#: * ``skip_documents`` off (2026-11-14, the developer's request): it lists the
+#:   files the pages link to and checks each PDF, downloading it once and
+#:   keeping the result, not the file.
+#: * ``google_sign_in`` off (2026-11-26, the developer's request): it opens a
+#:   Google window before the scan.
+#: * ``wcag_version`` 2.1: the current U-M standard.
+#: * ``user_agent_choice`` Chrome's name (2026-11-16;
+#:   ``audit.crawler.user_agent``).
+SCAN_DEFAULTS: Mapping[str, Any] = json.loads(
+    resources.files("audit").joinpath("rules", "scan_defaults.json").read_text(encoding="utf-8")
+)
 
 
 class ScanFormSettings(BaseModel):
@@ -283,72 +318,43 @@ def new_scan_form(
     static_only: bool,
     scan_engine: str,
     wcag_version: str,
-    ai_off: bool,
 ) -> dict[str, Any]:
-    """A scan's choices, with the server's default for each one left out.
+    """A scan's choices, with the default (``SCAN_DEFAULTS``) for each left out.
 
-    The one place the server's defaults live, for a scan started in the app
+    For a scan started in the app or with ``axcess scan start``
     (``api_create_scan``) and one started with ``audit crawl``, so the same
-    choices give the same scan. The command line used to keep its own: on
+    choices give the same scan. ``audit crawl`` used to keep its own: on
     2026-12-04 it scanned 4 pages at once where the app scans 8, and sent
     Axcess's own browser name where the app sends Chrome's.
 
-    The New scan form sends every choice, from its own defaults
-    (``PUBLIC_DEFAULTS`` in the frontend's ``scanPolicy.ts``). Those differ
-    from these in four places: the form turns the AI image check, the AI
-    review and the visual check off, and the form error check on. Making
-    one source for both is in ``docs/internal/command-line-and-agents-plan.md``.
-
-    ``body`` holds the choices made. The rest are already checked by the
-    caller: ``url``, ``search``, ``static_only``, ``scan_engine`` (axe, alfa
-    or both), ``wcag_version``, and ``ai_off`` (the desktop app with its AI
-    features off, which turns the AI checks off unless asked for).
+    ``body`` holds the choices made; one sent as null counts as left out. The
+    rest are already checked by the caller: ``url``, ``search``,
+    ``static_only``, ``scan_engine`` (axe, alfa or both) and ``wcag_version``.
     """
     all_pages = body.get("all_pages") is True
+    if all_pages:
+        # The form's hidden value, not a limit: not even read.
+        body = {**body, "max_pages": None}
+    form = {
+        key: default if body.get(key) is None else type(default)(body[key])
+        for key, default in SCAN_DEFAULTS.items()
+    }
+    del form["all_pages"]
+    for number in ("max_depth", "rps", "workers", "max_pages"):
+        # None of these can be zero, so a zero is no choice.
+        form[number] = form[number] or SCAN_DEFAULTS[number]
     return {
+        **form,
+        "max_pages": None if all_pages else form["max_pages"],
         "url": url,
         "search": search,
-        "max_pages": None if all_pages else int(body.get("max_pages") or 2_500),
-        "max_depth": int(body.get("max_depth") or 10),
-        "rps": float(body.get("rps") or 2.0),
-        "workers": int(body.get("workers") or 8),
-        "include_subdomain": bool(body.get("include_subdomain")),
-        "whole_host": bool(body.get("whole_host")),
-        "ignore_robots": bool(body.get("ignore_robots")),
-        "skip_ocr": bool(body.get("skip_ocr")),
-        "skip_vlm": bool(body.get("skip_vlm", ai_off)),
-        # Render-every-page is the default; `static_only` is the
-        # opt-out fast path. (`js_eager` accepted for older callers.)
+        # Render-every-page is the default; `static_only` is the opt-out fast
+        # path. (`js_eager` accepted for older callers, by the endpoint.)
         "static_only": static_only,
-        "show_browser": bool(body.get("show_browser")),
-        "skip_axe": bool(body.get("skip_axe")),
         "scan_engine": scan_engine,
-        "skip_interaction": bool(body.get("skip_interaction")),
-        "skip_keyboard": bool(body.get("skip_keyboard")),
-        "skip_responsive": bool(body.get("skip_responsive")),
-        "skip_semantic": bool(body.get("skip_semantic", ai_off)),
-        "skip_focus": bool(body.get("skip_focus")),
-        # On unless asked off, like the other checks that only read.
-        "skip_markup": bool(body.get("skip_markup")),
-        # On unless asked off: the Documents tab lists the files the
-        # pages link to and checks each PDF.
-        "skip_documents": bool(body.get("skip_documents")),
-        # Off unless asked for (2026-11-26): it opens a Google window.
-        "google_sign_in": body.get("google_sign_in") is True,
-        "skip_visual": bool(body.get("skip_visual")),
-        # Off unless asked for: an older client that sends nothing never
-        # starts the form error check, which presses submit buttons.
-        "skip_forms": bool(body.get("skip_forms", True)),
-        # Off unless asked for, and never on its own: sending an empty
-        # form to the site needs the check itself on.
-        "send_empty_forms": bool(body.get("send_empty_forms", False)),
-        "skip_rendered_storage": bool(body.get("skip_rendered_storage")),
-        "axe_level": str(body.get("axe_level", "AA")),
         "wcag_version": wcag_version,
-        # Chrome's name unless the request chose otherwise (2026-11-16):
-        # a request with no choice, such as one from an older New scan,
-        # gets the new default.
-        "user_agent_choice": body.get("user_agent_choice") or CHROME_CHOICE,
+        # It opens a Google window, so only a plain yes turns it on.
+        "google_sign_in": body.get("google_sign_in") is True,
         "user_agent": body.get("user_agent"),
     }
 

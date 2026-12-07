@@ -161,12 +161,9 @@ the drift AGENTS.md rule 9 warns about: on 2026-12-04 `audit crawl` scanned
 the app sends Chrome's, and had no way to choose Alfa, the worker count or
 the form error check (fixed in step 2).
 
-One more copy remains: New scan's defaults are in the frontend
-(`PUBLIC_DEFAULTS`, `scanPolicy.ts`) and the server's fallbacks in
-`scan_settings.new_scan_form`, and they differ in four checks (AI image
-check, AI review, visual check, form error check). `axcess scan start`
-needs one answer to "what does a scan do when I choose nothing". The
-server should own the defaults and the form should read them from it. Remove each old
+New scan's defaults were a copy too: the frontend's and the server's differed
+in four checks (AI image check, AI review, visual check, form error check).
+Since step 4a both read `src/audit/rules/scan_defaults.json`. Remove each old
 command once the server can be started without a window, so a terminal user
 without the app loses nothing.
 
@@ -470,6 +467,21 @@ anyone on the network drive it. In hosted mode the token cookie's
 `SameSite=Lax` mostly stopped a foreign page's changes; the Origin check
 now stops them outright.
 
+### Decisions, fourth round (the developer, 2026-12-07)
+
+1. **Step 4's first actions**: list and show reports, list and show issues,
+   start and stop a scan and show its status, change an occurrence's status,
+   delete a report. The rest are step 9.
+2. **One set of scan defaults, and it is the New scan form's** (step 4a). The
+   API and `audit crawl` change with it: the AI image check, the AI review and
+   the visual check are now off unless asked for, and the form error check,
+   which presses submit buttons, is on.
+3. **The sign-in rule waits for step 8.** Until then the command can read
+   reports made with a sign-in.
+4. **A report made with a sign-in**, for step 8, is any of: a sign-in scan, a
+   scan signed in to Google for the document check, and a scan whose start
+   address had a user name and password.
+
 ### Security fixes: High first (the developer, 2026-12-04)
 
 Fix the review's most serious findings (High) now and leave the lesser ones
@@ -510,8 +522,6 @@ Still the developer's decision, not started:
   Ubuntu 23.10 and later block; the AppImage already runs its window
   without the sandbox there (commit 41b1efcb). Choose between failing
   there, as the review asks, and running without it with a visible note.
-- **New scan's defaults in one place** (see "Overlaps to remove"). Needed
-  before `axcess scan start`.
 
 ## Steps
 
@@ -527,6 +537,7 @@ Still the developer's decision, not started:
 | 3e | Export text forcing (review M3) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
 | 3f | Package upgrades and image decoding limits (review H5): Pillow 13.0.0, Starlette 1.10.0, python-multipart 0.0.34, urllib3 2.8.0, soupsieve 4.1.3, h2 4.4.1, hpack 4.2.0 (FastAPI not needed); `image_decode.open_web_image` for every scanned picture (browser formats only, nothing over Pillow's pixel limit); image downloads streamed with the byte cap; Dependabot and a CI advisory job | Built, tests not run |
 | 3g | Egress policy for public scans (review H3): `ScanAddressRule` for the HTTP client, the scan browser's pages and saved styles; `crawler/scan_browser.py`; see "Step 3g in detail" for the two gaps left | Built and shown on local sites, tests not run |
+| 4a | New scan's defaults in one file, `src/audit/rules/scan_defaults.json`, read by the server and the form | Built, tests not run |
 | 4 | Action catalogue and generated subcommands, first actions | Not started |
 | 5 | Catalogue coverage test | Not started |
 | 6 | `axcess open`, and `--open` in the desktop shell (both through `/open?code=`) | Not started |

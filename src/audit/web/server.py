@@ -2690,7 +2690,6 @@ def create_app(
             static_only=static_only,
             scan_engine=requested_engine,
             wcag_version=wcag_version,
-            ai_off=desktop_ai_off,
         )
         config = build_crawl_config(form, settings)
         if config.google_sign_in:

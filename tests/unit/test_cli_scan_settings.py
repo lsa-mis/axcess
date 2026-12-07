@@ -67,7 +67,6 @@ def _app_config(settings: Settings, body: dict[str, Any], **checked: Any) -> Cra
         static_only=checked.get("static_only", False),
         scan_engine=checked.get("scan_engine", "axe"),
         wcag_version=checked.get("wcag_version", "2.1"),
-        ai_off=False,
     )
     return build_crawl_config(form, settings)
 
@@ -86,6 +85,24 @@ def test_no_choices_make_the_servers_default_scan(run_crawl_config: dict[str, An
     assert _differences(config, _app_config(run_crawl_config["settings"], {})) == []
     assert (config.max_pages, config.workers) == (2_500, 8)
     assert config.user_agent_choice == "chrome"
+    # New scan's own defaults, which the server takes since 2026-12-07.
+    assert config.form_error_checks_enabled is True
+    assert (config.vlm_enabled, config.semantic_enabled, config.visual_checks_enabled) == (
+        False,
+        False,
+        False,
+    )
+
+
+def test_each_check_the_app_leaves_off_can_be_turned_on(run_crawl_config: dict[str, Any]) -> None:
+    _crawl("--check-vlm", "--check-semantic", "--check-visual", "--skip-forms")
+    config = run_crawl_config["config"]
+    assert (config.vlm_enabled, config.semantic_enabled, config.visual_checks_enabled) == (
+        True,
+        True,
+        True,
+    )
+    assert config.form_error_checks_enabled is False
 
 
 def test_the_same_choices_make_the_same_scan(run_crawl_config: dict[str, Any]) -> None:

@@ -198,7 +198,8 @@ Useful `audit crawl` flags:
 | `--engine` | axe | The rule check: axe, alfa, or both |
 | `--workers` | 8 | How many pages to scan at once |
 | `--skip-documents` | Off | Skips the document check (linked PDF and Office files) |
-| `--check-forms` | Off | Runs the form error check, which presses each form's submit button |
+| `--skip-forms` | Off | Skips the form error check, which presses each form's submit button |
+| `--check-vlm`, `--check-semantic`, `--check-visual` | Off | Run the AI image check, the AI language checks and the visual check |
 | `--whole-host` | Off | Crawls the whole host instead of the start URL's path |
 | `--include-subdomain` | Off | Follows links onto subdomains |
 | `--rps` | 2.0 | Maximum requests per second per host |
@@ -224,14 +225,10 @@ The command line differs from the app's New scan form in a few ways:
 
 - Both build the scan through the same code (`new_scan_form` and
   `build_crawl_config` in `src/audit/web/scan_settings.py`), so the same
-  choices make the same scan. Their defaults still differ where the form
-  sets its own (`PUBLIC_DEFAULTS` in `scanPolicy.ts`):
-  - The vision model, the AI language checks and the visual check are on
-    here and off in the form. If the AI service is not reachable, the
-    model-based passes are skipped with a warning and the crawl continues.
-    In the desktop app with AI features off, they are off here too.
-  - The form error check is off here unless you pass `--check-forms`; the
-    form runs it on public sites.
+  choices make the same scan. Their defaults are one file,
+  `src/audit/rules/scan_defaults.json`. If the AI service is not reachable,
+  the model-based passes you turned on are skipped with a warning and the
+  crawl continues.
 - Ctrl-C interrupts the crawl. Run the same command again to resume it.
 
 ## Common extension tasks

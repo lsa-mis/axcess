@@ -14,7 +14,6 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from audit.ai.state import ai_enabled
 from audit.analyzer.alfa import availability as alfa_availability
 from audit.blob_store import BlobStore
 from audit.config import get_settings
@@ -321,9 +320,12 @@ def crawl(
         typer.Option("--skip-ocr", help="Skip OCR (fetch + image download only)."),
     ] = False,
     skip_vlm: Annotated[
-        bool,
-        typer.Option("--skip-vlm", help="Skip VLM classification stage."),
-    ] = False,
+        bool | None,
+        typer.Option(
+            "--skip-vlm/--check-vlm",
+            help="Skip or run the AI image check (VLM). Skipped unless you ask, as in the app.",
+        ),
+    ] = None,
     skip_synthesize: Annotated[
         bool,
         typer.Option(
@@ -366,16 +368,15 @@ def crawl(
         ),
     ] = False,
     check_forms: Annotated[
-        bool,
+        bool | None,
         typer.Option(
-            "--check-forms",
+            "--check-forms/--skip-forms",
             help=(
-                "Run the form error check. It presses each form's submit button, "
-                "so the command line runs it only when asked. New scan in the app "
-                "runs it by default on public sites."
+                "Run or skip the form error check, which presses each form's submit "
+                "button. It runs unless you skip it, as in the app."
             ),
         ),
-    ] = False,
+    ] = None,
     axe_level: Annotated[
         str,
         typer.Option(
@@ -395,17 +396,16 @@ def crawl(
         ),
     ] = DEFAULT_WCAG_VERSION,
     skip_semantic: Annotated[
-        bool,
+        bool | None,
         typer.Option(
-            "--skip-semantic",
+            "--skip-semantic/--check-semantic",
             help=(
-                "Skip per-criterion semantic (LLM) analyzers. Each enabled "
-                "criterion adds ~1 local Ollama call per page; default set "
-                "is 10 criteria. Disable for fast iterations or when no "
-                "Ollama daemon is reachable."
+                "Skip or run the per-criterion semantic (LLM) analyzers. Each enabled "
+                "criterion adds ~1 local Ollama call per page; the usual set is 10 "
+                "criteria. Skipped unless you ask, as in the app."
             ),
         ),
-    ] = False,
+    ] = None,
     semantic_criteria: Annotated[
         str,
         typer.Option(
@@ -483,15 +483,16 @@ def crawl(
         ),
     ] = False,
     skip_visual: Annotated[
-        bool,
+        bool | None,
         typer.Option(
-            "--skip-visual",
+            "--skip-visual/--check-visual",
             help=(
-                "Skip the visual (VLM) probe (SC 1.3.2 Meaningful Sequence). "
-                "Needs a local vision model; one screenshot + VLM call per page."
+                "Skip or run the visual (VLM) probe (SC 1.3.2 Meaningful Sequence). "
+                "Needs a local vision model; one screenshot + VLM call per page. "
+                "Skipped unless you ask, as in the app."
             ),
         ),
-    ] = False,
+    ] = None,
     skip_interaction: Annotated[
         bool,
         typer.Option(
@@ -587,7 +588,7 @@ def crawl(
             console.print(f"[red]{alfa_state.reason or 'Alfa is not installed.'}[/red]")
             raise typer.Exit(code=2)
     # New scan's choices. Everything not chosen here gets the app's default
-    # (scan_settings.new_scan_form), so the same choices make the same scan
+    # (scan_settings.SCAN_DEFAULTS), so the same choices make the same scan
     # in the app and here.
     choices: dict[str, Any] = {
         "max_pages": max_pages,
@@ -604,16 +605,13 @@ def crawl(
         "skip_focus": skip_focus,
         "skip_markup": skip_markup,
         "skip_documents": skip_documents,
+        "skip_vlm": skip_vlm,
+        "skip_semantic": skip_semantic,
         "skip_visual": skip_visual,
-        "skip_forms": not check_forms,
+        "skip_forms": None if check_forms is None else not check_forms,
         "skip_rendered_storage": skip_rendered_storage,
         "axe_level": axe_level,
     }
-    # Only when asked: left out, the desktop app's "AI features off" decides.
-    if skip_vlm:
-        choices["skip_vlm"] = True
-    if skip_semantic:
-        choices["skip_semantic"] = True
     refusal = limit_refusal(choices)
     if refusal is not None:
         console.print(f"[red]{refusal[1]}[/red]")
@@ -625,7 +623,6 @@ def crawl(
         static_only=static_only,
         scan_engine=engine,
         wcag_version=wcag_version,
-        ai_off=settings.desktop and not ai_enabled(settings),
     )
     conn = connect(settings.db_path)
     try:

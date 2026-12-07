@@ -1,4 +1,5 @@
 import type { LocalLoginScanPayload, NewScanPayload, ScanSettingsSnapshot } from "../../api/types";
+import scanDefaults from "../../../../../rules/scan_defaults.json";
 import { withScheme } from "../../lib/webAddress";
 import { ERRORS, NUMBERS, SUBMIT, URL_COPY } from "./copy";
 import {
@@ -86,65 +87,18 @@ const SETTING_KEYS = [
   "user_agent_choice",
 ] as const satisfies ReadonlyArray<keyof ScanSettings>;
 
+/**
+ * The scan that runs when nothing is touched. The server owns these values
+ * (`audit/rules/scan_defaults.json`; the reasons are beside
+ * `SCAN_DEFAULTS` in `src/audit/web/scan_settings.py`) and this form reads
+ * the same file, so a scan started here, with `axcess scan start` or through
+ * the API is the same scan. Until 2026-12-07 the form kept its own copy, and
+ * four checks differed. Read when the app is built, not from a request, so
+ * New scan never waits for its own defaults.
+ */
 export const PUBLIC_DEFAULTS: ScanSettings = {
+  ...(scanDefaults as Omit<ScanSettings, "url" | "user_agent" | "search">),
   url: "",
-  // 2,500 pages unless the person chooses otherwise (2026-12-03, the
-  // developer's decision: keeps a scan's saved data from growing too big).
-  // It was 10,000 from 2026-11-16, 5,000 from 2026-11-14, and 2,500 before
-  // that. A scan that reaches the limit says so in its report, with the
-  // pages it found, so the limit is never hidden.
-  max_pages: 2500,
-  all_pages: false,
-  max_depth: 10,
-  rps: 2.0,
-  workers: 8,
-  include_subdomain: false,
-  whole_host: false,
-  ignore_robots: false,
-  skip_ocr: false,
-  // Deterministic OCR stays on; repeated model calls stay off. They are
-  // expert-review leads, not prerequisites for the report, and can dominate
-  // scan time.
-  skip_vlm: true,
-  static_only: false,
-  show_browser: false,
-  scan_engine: "axe",
-  skip_interaction: false,
-  skip_keyboard: false,
-  skip_responsive: false,
-  skip_semantic: true,
-  skip_focus: false,
-  // On by default: it only reads the page code, after the rule check.
-  skip_markup: false,
-  // On by default (the developer's request, 2026-11-14): it lists the files
-  // the pages link to and checks each PDF, downloading it once to this
-  // computer and keeping the result, not the file.
-  skip_documents: false,
-  // Off by default (the developer's request, 2026-11-26): it opens a Google
-  // window before the scan. Public scans only; in a sign-in scan the switch
-  // is shown but cannot be turned on (ChecksGroup).
-  google_sign_in: false,
-  skip_visual: true,
-  // On for public websites (2026-11-02, the developer's decision, after the
-  // safety review): it presses submit buttons, with nothing typed, and
-  // nothing leaves the page meanwhile (the guard's strict mode and the socket
-  // hold, docs/internal/form-error-check.md). A clear failure is Mostly
-  // sure and an unclear one Not sure (2026-11-05, the developer's decision);
-  // it is not yet validated on real forms. Off by default in a sign-in scan
-  // (LOGIN_DEFAULTS below).
-  skip_forms: false,
-  // Sending an empty form to the site is never a default: the site may act
-  // on it (a blank message emailed to someone). Chosen per scan, on a site
-  // the person owns or a test site.
-  send_empty_forms: false,
-  skip_rendered_storage: false,
-  axe_level: "AA",
-  // The current U-M standard. 2.2 is a deliberate choice, and marks the
-  // settings Customized.
-  wcag_version: "2.1",
-  // Chrome's name, as the Chromium Axcess runs, unless the person chooses
-  // otherwise (2026-11-16; userAgents.ts). Axcess's own name is a choice.
-  user_agent_choice: DEFAULT_USER_AGENT_CHOICE,
   user_agent: "",
 };
 
