@@ -1,0 +1,187 @@
+"""Run a catalogue action on the running Axcess server.
+
+Finds the server and proves the right to use it (plan, "Finding the server"):
+
+* ``server.json`` names the server on this computer and holds the key it made
+  at this launch (``audit.web.launch``);
+* an address given with ``--server`` or ``AXCESS_SERVER`` wins. The launch key
+  goes with it only when ``server.json`` names that same address: a key must
+  not reach another program because an address was given. Any other address
+  gets ``AUDIT_ACCESS_TOKEN``, the token of a hosted server, when it is set.
+
+Every request says which client sent it (``X-Axcess-Client``), for the sign-in
+rule (step 8) and the security event log (step 7b). That mark grants nothing;
+the key does.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import IntEnum
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+import httpx
+
+from audit.actions.catalogue import Action, ActionInput, RefusedError
+from audit.config import Settings
+from audit.web.access import is_loopback_host
+from audit.web.launch import read_running_server
+
+ClientName = Literal["command-line", "mcp"]
+
+#: Where ``audit serve`` listens unless told otherwise.
+DEFAULT_ADDRESS = "http://127.0.0.1:8765"
+#: A large report's issue list takes many seconds to build the first time.
+_TIMEOUT = httpx.Timeout(120.0, connect=5.0)
+
+NOT_RUNNING_MESSAGE = (
+    "Axcess is not running, or this command cannot find it. Open the Axcess app, or run "
+    "“make run” in the Axcess folder. To use a server somewhere else, add --server "
+    "and its address."
+)
+
+
+class Problem(IntEnum):
+    """Why an action was not done. The number is the command's exit code."""
+
+    OTHER = 1
+    WRONG_INPUT = 2
+    NOT_RUNNING = 3
+    NOT_FOUND = 4
+    REFUSED = 5
+
+
+class ActionError(Exception):
+    """An action that was not done, with a message for the person."""
+
+    def __init__(self, problem: Problem, message: str) -> None:
+        super().__init__(message)
+        self.problem = problem
+        self.message = message
+
+
+@dataclass(frozen=True)
+class Server:
+    address: str
+    key: str = field(repr=False)
+
+
+def find_server(settings: Settings, address: str | None = None) -> Server:
+    """The server to use, and the key or token it needs."""
+    token = settings.access_token.strip()
+    running = read_running_server(settings)
+    wanted = (address or "").strip().rstrip("/")
+    if wanted:
+        if not _is_web_address(wanted):
+            raise ActionError(
+                Problem.WRONG_INPUT,
+                f"“{wanted}” is not a server address. Use one such as {DEFAULT_ADDRESS}.",
+            )
+        if running is not None and running.address == wanted:
+            return Server(wanted, running.key)
+        return Server(wanted, token)
+    if running is not None:
+        return Server(running.address, running.key)
+    if token:
+        # A hosted server writes no server.json.
+        return Server(DEFAULT_ADDRESS, token)
+    raise ActionError(Problem.NOT_RUNNING, NOT_RUNNING_MESSAGE)
+
+
+def run_action(
+    action: Action[Any],
+    given: ActionInput,
+    server: Server,
+    *,
+    client: ClientName,
+    transport: httpx.BaseTransport | None = None,
+) -> Any:
+    """Do ``action`` and return its result. Raises :class:`ActionError`."""
+    host = urlsplit(server.address).hostname or ""
+    with httpx.Client(
+        base_url=server.address,
+        headers={"X-Access-Token": server.key, "X-Axcess-Client": client},
+        timeout=_TIMEOUT,
+        # Never through a proxy on this computer: the key must not leave it.
+        trust_env=not is_loopback_host(host),
+        transport=transport,
+    ) as http:
+        if action.fill is not None:
+            path, choose = action.fill
+            try:
+                given = choose(given, _send(http, "GET", path, {}, missing="Not found."))
+            except RefusedError as exc:
+                raise ActionError(Problem.NOT_FOUND, str(exc)) from exc
+        path, rest = action.request(given)
+        answer = _send(
+            http, action.method, path, rest, missing=action.missing.format(**given.model_dump())
+        )
+    try:
+        return action.result(given, answer)
+    except RefusedError as exc:
+        raise ActionError(Problem.REFUSED, str(exc)) from exc
+
+
+def _send(http: httpx.Client, method: str, path: str, rest: dict[str, Any], *, missing: str) -> Any:
+    try:
+        if method == "GET":
+            response = http.request(method, path, params=rest)
+        else:
+            response = http.request(method, path, json=rest or None)
+    except httpx.TimeoutException as exc:
+        if isinstance(exc, httpx.ConnectTimeout):
+            raise ActionError(Problem.NOT_RUNNING, NOT_RUNNING_MESSAGE) from exc
+        raise ActionError(
+            Problem.OTHER,
+            "Axcess took too long to answer. It may still be working on this: look in the "
+            "app before you try again.",
+        ) from exc
+    except httpx.ConnectError as exc:
+        raise ActionError(Problem.NOT_RUNNING, NOT_RUNNING_MESSAGE) from exc
+    except httpx.HTTPError as exc:
+        raise ActionError(Problem.OTHER, "The connection to Axcess was cut off.") from exc
+    try:
+        answer = response.json()
+    except ValueError as exc:
+        raise ActionError(
+            Problem.OTHER,
+            f"The program at {http.base_url} did not answer as Axcess does "
+            f"(status {response.status_code}).",
+        ) from exc
+    if response.is_success:
+        return answer
+    if response.status_code == 401:
+        raise ActionError(
+            Problem.OTHER,
+            "Axcess did not accept this command's key. If you gave an address with "
+            "--server, set AUDIT_ACCESS_TOKEN to that server's access token.",
+        )
+    if response.status_code == 404:
+        raise ActionError(Problem.NOT_FOUND, missing)
+    problem = {
+        400: Problem.WRONG_INPUT,
+        409: Problem.REFUSED,
+        422: Problem.WRONG_INPUT,
+    }.get(response.status_code, Problem.OTHER)
+    raise ActionError(problem, _message(answer, response.status_code))
+
+
+def _message(answer: Any, status_code: int) -> str:
+    """The server's own words: ``error``, ``detail``, or a validation list."""
+    if isinstance(answer, dict):
+        running = answer.get("running_scan_id")
+        said = answer.get("error") or answer.get("detail")
+        if isinstance(said, list):
+            said = " ".join(str(item.get("msg", "")) for item in said if isinstance(item, dict))
+        if isinstance(said, str) and said:
+            return f"{said} It is report #{running}: /scans/{running}" if running else said
+    return f"Axcess could not do this (status {status_code})."
+
+
+def _is_web_address(value: str) -> bool:
+    try:
+        parts = urlsplit(value)
+        return parts.scheme in {"http", "https"} and bool(parts.hostname) and not parts.path
+    except ValueError:
+        return False

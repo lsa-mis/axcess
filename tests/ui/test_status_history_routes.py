@@ -87,7 +87,7 @@ def test_decisive_status_routes_require_and_redact_rationale(
         json=_body(finding_id=finding_id, status=status, bulk=bulk),
     )
     assert missing.status_code == 400
-    assert "rationale is required" in missing.json()["detail"]
+    assert "Give a reason" in missing.json()["detail"]
 
     wrong_type = client.post(
         route,
@@ -113,7 +113,8 @@ def test_decisive_status_routes_require_and_redact_rationale(
         json=_body(finding_id=finding_id, status=status, bulk=bulk, rationale=rationale),
     )
     assert changed.status_code == 200
-    assert changed.json() == {"status": status, "updated": 1}
+    answer = changed.json()
+    assert (answer["status"], answer["updated"]) == (status, 1)
     assert sensitive_marker not in changed.text
     assert rationale not in changed.text
 
@@ -182,7 +183,10 @@ def test_nondecisive_status_routes_remain_backward_compatible(
         json={"status": "reviewing"},
     )
     assert response.status_code == 200
-    assert response.json() == {"status": "reviewing", "updated": 1}
+    answer = response.json()
+    assert (answer["status"], answer["updated"]) == ("reviewing", 1)
+    # Where a page occurrence is, for the in-app address ``axcess`` prints.
+    assert kind == "image" or (answer["scan_id"], answer["page_id"] > 0) == (scan_id, True)
 
     table = "a11y_finding_history" if kind == "a11y" else "finding_history"
     conn = connect(db_path)

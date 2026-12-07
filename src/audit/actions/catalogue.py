@@ -1,0 +1,612 @@
+"""Every action of the ``axcess`` command and the MCP server, described once.
+
+An :class:`Action` names the server route it calls exactly as the server
+declares it, so a test can compare the two lists (plan, step 5). Its input is a
+Pydantic model: a field without a default becomes a plain argument of the
+command, one with a default becomes an option, and the model's JSON schema is
+the MCP tool's. Words follow ``docs/plain-language.md``: what the server calls
+a scan's row is a "report" here, and a finding is an "occurrence" or an
+"image".
+
+The choices a person types are the interface's own words ("not-a-problem"),
+turned into the stored values (``false_positive``) by each input's ``wire``.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any, Generic, Literal, TypeVar
+from urllib.parse import quote
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from audit.actions import plain
+from audit.labels import REVIEW_LANE_LABELS, STATUS_LABEL
+from audit.scan_defaults import SCAN_DEFAULTS
+
+_PATH_FIELD = re.compile(r"\{(\w+)(?::\w+)?\}")
+
+
+class RefusedError(Exception):
+    """The server answered, but the answer says the action was not done."""
+
+
+class ActionInput(BaseModel):
+    """What an action is given. Unknown names are an error, not ignored."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    def wire(self) -> dict[str, Any]:
+        """The server's own names and values; what was left out is not sent."""
+        return self.model_dump(by_alias=True, exclude_none=True)
+
+
+Given = TypeVar("Given", bound=ActionInput)
+
+
+def _as_answered(_given: Any, answer: Any) -> Any:
+    return answer
+
+
+@dataclass(frozen=True)
+class Action(Generic[Given]):
+    #: The words after ``axcess``: "report list". The MCP tool is ``report_list``.
+    name: str
+    #: One line, a full sentence.
+    summary: str
+    input: type[Given]
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
+    #: The route as the server declares it.
+    path: str
+    #: The result as lines for a person.
+    lines: Callable[[Given, Any], Iterable[str]]
+    #: Turns the server's answer into the result: adds in-app addresses, keeps
+    #: a list to its limit, or raises :class:`RefusedError`.
+    result: Callable[[Given, Any], Any] = _as_answered
+    #: The fields of the result whose text comes from scanned pages. A page can
+    #: hold text written to steer an agent, so each result names them as data.
+    page_text: tuple[str, ...] = ()
+    #: What is said when the server does not find it.
+    missing: str = "This Axcess does not have this action. It may be an older version."
+    #: The question to ask first, for an action the app asks about too. Only
+    #: the command asks: an MCP client asks before each tool call itself.
+    confirm: Callable[[Given], str] | None = None
+    #: A list to read first, and how it completes the input.
+    fill: tuple[str, Callable[[Given, Any], Given]] | None = None
+
+    def request(self, given: Given) -> tuple[str, dict[str, Any]]:
+        """The route's address, and what is left for its query or body."""
+        rest = given.wire()
+        path = _PATH_FIELD.sub(lambda m: quote(str(rest.pop(m.group(1))), safe=""), self.path)
+        return path, rest
+
+
+# --------------------------------------------------------------------------
+# In-app addresses, as ``axcess open`` will take them (plan, step 6).
+# --------------------------------------------------------------------------
+
+
+def report_address(scan_id: int) -> str:
+    return f"/scans/{scan_id}"
+
+
+def issue_address(scan_id: int, issue_key: str) -> str:
+    return f"/scans/{scan_id}/issues/{quote(issue_key, safe='')}"
+
+
+def page_address(scan_id: int, page_id: int) -> str:
+    return f"/scans/{scan_id}/pages/{page_id}"
+
+
+def occurrence_address(scan_id: int, page_id: int, occurrence: int) -> str:
+    """The occurrence itself, on its page's screen."""
+    return f"{page_address(scan_id, page_id)}#finding-{occurrence}"
+
+
+def _with_address(item: dict[str, Any], address: str) -> dict[str, Any]:
+    return {**item, "app_address": address}
+
+
+# --------------------------------------------------------------------------
+# Inputs.
+# --------------------------------------------------------------------------
+
+ReportNumber = Field(serialization_alias="scan_id", ge=1, description="The report's number.")
+#: Applied here, not by the server, so it is never sent.
+Limit = Field(default=50, ge=1, le=500, exclude=True, description="The most to show.")
+
+StatusWord = Literal["new", "reviewing", "in-progress", "fixed", "accepted-risk", "not-a-problem"]
+HowSureWord = Literal["mostly-sure", "measured", "not-sure", "for-information"]
+
+
+def word(label: str) -> str:
+    """A label as it is typed: "Not a problem" is ``not-a-problem``."""
+    return label.lower().replace(" ", "-")
+
+
+STATUS_BY_WORD = {word(label): stored for stored, label in STATUS_LABEL.items()}
+HOW_SURE_BY_WORD = {word(label): stored for stored, label in REVIEW_LANE_LABELS.items()}
+
+
+class ReportList(ActionInput):
+    limit: int = Limit
+
+
+class OneReport(ActionInput):
+    report: int = ReportNumber
+
+
+class ScanStatus(ActionInput):
+    report: int | None = Field(
+        default=None,
+        serialization_alias="scan_id",
+        ge=1,
+        description="The report's number. Left out: the scan that is running, or the newest one.",
+    )
+
+
+class IssueList(ActionInput):
+    report: int = ReportNumber
+    search: str | None = Field(
+        default=None,
+        serialization_alias="q",
+        description="Only issue types with these words in the title or the WCAG criterion.",
+    )
+    status: StatusWord | None = Field(
+        default=None, description="Only issue types with an occurrence that has this status."
+    )
+    how_sure: HowSureWord | None = Field(
+        default=None,
+        serialization_alias="review_lane",
+        description="Only issue types with this “How sure” value.",
+    )
+    limit: int = Limit
+
+    def wire(self) -> dict[str, Any]:
+        sent = super().wire()
+        if self.status:
+            sent["status"] = STATUS_BY_WORD[self.status]
+        if self.how_sure:
+            sent["review_lane"] = HOW_SURE_BY_WORD[self.how_sure]
+        return sent
+
+
+class IssueShow(ActionInput):
+    report: int = ReportNumber
+    issue: str = Field(
+        serialization_alias="issue_key",
+        min_length=1,
+        description="The issue type's key, as “axcess issue list” shows it: axe:color-contrast.",
+    )
+    limit: int = Limit
+
+
+class OccurrenceList(ActionInput):
+    report: int = ReportNumber
+    criterion: str | None = Field(
+        default=None,
+        serialization_alias="wcag_sc",
+        description=(
+            "The WCAG criterion, such as 1.4.3. Left out: Best practice occurrences, "
+            "which have no criterion."
+        ),
+    )
+    status: StatusWord | None = Field(
+        default=None, description="Only occurrences with this status."
+    )
+    limit: int = Field(default=50, ge=1, le=500, description="The most to show.")
+    offset: int = Field(default=0, ge=0, description="How many to pass over first.")
+
+    def wire(self) -> dict[str, Any]:
+        sent = super().wire()
+        if self.status:
+            sent["status"] = STATUS_BY_WORD[self.status]
+        return sent
+
+
+NewStatus = Field(description="The new status.")
+Reason = Field(
+    default=None,
+    serialization_alias="rationale",
+    max_length=2000,
+    description=(
+        "Why. Needed for in-progress, fixed, accepted-risk and not-a-problem. "
+        "Kept in the report's history."
+    ),
+)
+
+
+class OccurrenceSetStatus(ActionInput):
+    occurrence: int = Field(
+        serialization_alias="finding_id",
+        ge=1,
+        description="The occurrence's number, as “axcess occurrence list” shows it.",
+    )
+    status: StatusWord = NewStatus
+    reason: str | None = Reason
+
+    def wire(self) -> dict[str, Any]:
+        return {**super().wire(), "status": STATUS_BY_WORD[self.status]}
+
+
+class ImageSetStatus(ActionInput):
+    image: int = Field(
+        serialization_alias="finding_id",
+        ge=1,
+        description="The image's number, as “axcess issue show” lists it for an image issue type.",
+    )
+    status: StatusWord = NewStatus
+    reason: str | None = Reason
+
+    def wire(self) -> dict[str, Any]:
+        return {**super().wire(), "status": STATUS_BY_WORD[self.status]}
+
+
+def _default(setting: str) -> str:
+    """The default, in words, for a choice's help: from the one set of them."""
+    value = SCAN_DEFAULTS[setting]
+    if isinstance(value, bool):
+        # A ``skip_*`` setting that is on means the check is off.
+        return "On" if value != setting.startswith("skip_") else "Off"
+    return f"{value:,}" if isinstance(value, int) else str(value)
+
+
+def _choice(setting: str, text: str, **limits: Any) -> Any:
+    """An optional choice of New scan. Left out, the server's default applies."""
+    return Field(
+        default=None,
+        serialization_alias=setting,
+        description=f"{text} Default: {_default(setting)}.",
+        **limits,
+    )
+
+
+class ScanStart(ActionInput):
+    """New scan's choices for a public website, under the same words.
+
+    The checks are named for what they do, so each can be turned on or off
+    (``--keyboard-check``, ``--no-keyboard-check``); ``wire`` turns them into
+    the server's ``skip_*`` settings. Two parts of New scan are not here yet
+    (plan, step 9): the site search set-up, and the Google sign-in, which a
+    person finishes in a window.
+    """
+
+    address: str = Field(
+        serialization_alias="url",
+        min_length=1,
+        description="The website address to start from, such as https://www.example.edu/.",
+    )
+    max_pages: int | None = _choice("max_pages", "Stop after this many pages.")
+    every_page: bool | None = _choice(
+        "all_pages",
+        "Scan every page it finds, with no page limit. A large site can take many hours "
+        "and gigabytes of disk space.",
+    )
+    max_link_depth: int | None = _choice(
+        "max_depth", "How many clicks from the start page to follow."
+    )
+    whole_site: bool | None = _choice(
+        "whole_host", "Scan the whole website, not only the part under the address's path."
+    )
+    subdomains: bool | None = _choice("include_subdomain", "Follow links to subdomains.")
+    ignore_robots: bool | None = _choice(
+        "ignore_robots",
+        "Visit pages the site's robots.txt asks scanners to skip. Only with permission to test.",
+    )
+    rule_check: Literal["axe", "alfa", "both"] | None = _choice(
+        "scan_engine", "The rule check tool."
+    )
+    level: Literal["A", "AA", "AAA"] | None = _choice("axe_level", "The WCAG level to check.")
+    wcag_version: Literal["2.1", "2.2"] | None = _choice("wcag_version", "The WCAG version.")
+    click_through: bool | None = _choice(
+        "skip_interaction",
+        "Open menus, tabs and pop-up windows, and check what they show (Click-Through).",
+    )
+    keyboard_check: bool | None = _choice("skip_keyboard", "Check for keyboard traps.")
+    focus_check: bool | None = _choice("skip_focus", "Check that keyboard focus is never hidden.")
+    page_code_check: bool | None = _choice(
+        "skip_markup", "Check the page code for problems the rule check misses."
+    )
+    form_check: bool | None = _choice(
+        "skip_forms",
+        "Check that forms describe their errors. Presses each form's submit button once, "
+        "with nothing typed, and stops the form from being sent.",
+    )
+    send_empty_forms: bool | None = _choice(
+        "send_empty_forms",
+        "Let the form check send empty forms to the site, which may act on them, for example "
+        "by emailing a blank message. Only on a site you own or a test site.",
+    )
+    zoom_check: bool | None = _choice("skip_responsive", "Check narrow screens and zoom.")
+    document_check: bool | None = _choice(
+        "skip_documents",
+        "Check the documents the pages link to. Downloads each one once, also from other sites, "
+        "and keeps the result, not the file.",
+    )
+    image_text_check: bool | None = _choice("skip_ocr", "Read text inside images (OCR).")
+    ai_image_check: bool | None = _choice(
+        "skip_vlm", "Compare image text with alt text, with a local AI model. Slower."
+    )
+    ai_review: bool | None = _choice(
+        "skip_semantic", "Review wording with a local AI model. A person must confirm each result."
+    )
+    motion_check: bool | None = _choice("skip_visual", "Check motion and animation.")
+    fast: bool | None = _choice(
+        "static_only",
+        "Fast scan: read page code without the browser. Most pages then miss the checks that "
+        "need one, the rule check included.",
+    )
+    save_pages: bool | None = _choice(
+        "skip_rendered_storage",
+        "Keep a saved copy of each page. Without one, the page inspector cannot show an "
+        "occurrence found after a click.",
+    )
+    show_browser: bool | None = _choice("show_browser", "Show the scanning browser window.")
+    requests_per_second: float | None = _choice(
+        "rps", "Page requests per second. Raise it only if the site owner agrees.", ge=0.1, le=50
+    )
+    workers: int | None = _choice("workers", "How many pages to work on at once.", ge=1, le=32)
+    browser_name: str | None = _choice(
+        "user_agent_choice",
+        "The browser name (user agent) the site sees: chrome, axcess, or the exact text to send.",
+    )
+
+    @model_validator(mode="after")
+    def _no_two_answers(self) -> ScanStart:
+        if self.every_page and self.max_pages is not None:
+            raise ValueError("Choose a page limit or every page, not both.")
+        if self.send_empty_forms and self.form_check is False:
+            raise ValueError("Sending empty forms needs the form check.")
+        return self
+
+    def wire(self) -> dict[str, Any]:
+        sent = super().wire()
+        for setting in sent:
+            if setting.startswith("skip_"):
+                sent[setting] = not sent[setting]
+        name = sent.get("user_agent_choice")
+        if name is not None and name not in {"chrome", "axcess"}:
+            sent.update(user_agent_choice="custom", user_agent=name)
+        return sent
+
+
+# --------------------------------------------------------------------------
+# Results.
+# --------------------------------------------------------------------------
+
+
+def _report_list(given: ReportList, answer: Any) -> Any:
+    return {
+        "total": len(answer),
+        "reports": [_with_address(r, report_address(r["id"])) for r in answer[: given.limit]],
+    }
+
+
+def _report(_given: ActionInput, answer: Any) -> Any:
+    return _with_address(answer, report_address(answer["id"]))
+
+
+def _issue_list(given: IssueList, answer: Any) -> Any:
+    rows = answer["rows"]
+    return {
+        "report": given.report,
+        "total": len(rows),
+        "total_unfiltered": answer["total_unfiltered"],
+        "occurrence_counts": answer["occurrence_counts"],
+        "issues": [
+            _with_address(row, issue_address(given.report, row["issue_key"]))
+            for row in rows[: given.limit]
+        ],
+    }
+
+
+def _issue(given: IssueShow, answer: Any) -> Any:
+    pages = answer["pages"]
+    return {
+        **answer,
+        "total_pages": len(pages),
+        "pages": [
+            _with_address(page, page_address(given.report, page["page_id"]))
+            for page in pages[: given.limit]
+        ],
+        "app_address": issue_address(given.report, given.issue),
+    }
+
+
+def _occurrence_list(given: OccurrenceList, answer: Any) -> Any:
+    return {
+        "report": given.report,
+        "occurrences": [
+            _with_address(row, occurrence_address(given.report, row["page_id"], row["id"]))
+            for row in answer["findings"]
+        ],
+    }
+
+
+def _occurrence_status(given: OccurrenceSetStatus, answer: Any) -> Any:
+    address = occurrence_address(answer["scan_id"], answer["page_id"], given.occurrence)
+    return {"occurrence": given.occurrence, **_with_address(answer, address)}
+
+
+def _image_status(given: ImageSetStatus, answer: Any) -> Any:
+    return {"image": given.image, **_with_address(answer, f"/findings/{given.image}")}
+
+
+def _started(_given: ScanStart, answer: Any) -> Any:
+    return _with_address(answer, report_address(answer["scan_id"]))
+
+
+def _stopped(given: OneReport, answer: Any) -> Any:
+    if not answer["stopped"]:
+        raise RefusedError(f"Report #{given.report} is not being scanned, so nothing was stopped.")
+    return {"report": given.report, "app_address": report_address(given.report)}
+
+
+def _running_or_newest(given: ScanStatus, reports: Any) -> ScanStatus:
+    if given.report is not None:
+        return given
+    if not reports:
+        raise RefusedError("There are no reports yet. Start a scan with: axcess scan start")
+    # Newest first, as the server lists them.
+    running = [r for r in reports if r["status"] == "running"]
+    return given.model_copy(update={"report": (running or reports)[0]["id"]})
+
+
+# --------------------------------------------------------------------------
+# The catalogue.
+# --------------------------------------------------------------------------
+
+#: The first word of each action's name, and what it is about.
+GROUPS = {
+    "report": "List, show and delete reports.",
+    "issue": "List and show the issue types in a report.",
+    "occurrence": "List occurrences and change their status. An occurrence is one place a "
+    "problem appears.",
+    "image": "Change the status of an image that the image text check found.",
+    "scan": "Start and stop a scan, and see how far it is.",
+}
+
+_NO_REPORT = "There is no report #{report}."
+_REPORT_PAGE_TEXT = ("seed_url", "failure_reason", "blocked", "progress")
+
+ACTIONS: tuple[Action[Any], ...] = (
+    Action(
+        name="report list",
+        summary="List the reports, newest first.",
+        input=ReportList,
+        method="GET",
+        path="/api/scans",
+        result=_report_list,
+        lines=plain.report_list,
+        page_text=("reports[].seed_url",),
+    ),
+    Action(
+        name="report show",
+        summary="Show how one scan ran: its pages, limits and how it ended.",
+        input=OneReport,
+        method="GET",
+        path="/api/scans/{scan_id:int}",
+        missing=_NO_REPORT,
+        result=_report,
+        lines=plain.report,
+        page_text=_REPORT_PAGE_TEXT,
+    ),
+    Action(
+        name="report delete",
+        summary="Delete a report for good, with its pages, issues and history.",
+        input=OneReport,
+        method="DELETE",
+        path="/api/scans/{scan_id:int}",
+        missing=_NO_REPORT,
+        lines=plain.report_deleted,
+        confirm=lambda given: (
+            f"Delete report #{given.report} for good, with its pages, issues and history? "
+            "You cannot undo this."
+        ),
+    ),
+    Action(
+        name="issue list",
+        summary="List a report's issue types, most important first.",
+        input=IssueList,
+        method="GET",
+        path="/api/scans/{scan_id:int}/issues",
+        missing=_NO_REPORT,
+        result=_issue_list,
+        lines=plain.issue_list,
+        page_text=("issues[].title", "issues[].evidence_summary", "issues[].locations"),
+    ),
+    Action(
+        name="issue show",
+        summary="Show one issue type: what is wrong, how to fix it, and its pages.",
+        input=IssueShow,
+        method="GET",
+        path="/api/scans/{scan_id:int}/issues/{issue_key:path}",
+        result=_issue,
+        lines=plain.issue,
+        page_text=(
+            "row.title",
+            "row.evidence_summary",
+            "row.locations",
+            "pages[].page_url",
+            "pages[].page_title",
+        ),
+        missing="Report #{report} has no issue type “{issue}”, or there is no such report.",
+    ),
+    Action(
+        name="occurrence list",
+        summary="List a report's occurrences of one WCAG criterion, with their numbers.",
+        input=OccurrenceList,
+        method="GET",
+        path="/api/scans/{scan_id:int}/a11y/findings",
+        missing=_NO_REPORT,
+        result=_occurrence_list,
+        lines=plain.occurrence_list,
+        page_text=(
+            "occurrences[].help",
+            "occurrences[].target_selector",
+            "occurrences[].failure_summary",
+            "occurrences[].html_snippet",
+            "occurrences[].engine_evidence_json",
+            "occurrences[].revealed_by",
+            "occurrences[].page_url",
+            "occurrences[].page_title",
+        ),
+    ),
+    Action(
+        name="occurrence set-status",
+        summary="Change the status of one occurrence.",
+        input=OccurrenceSetStatus,
+        method="POST",
+        path="/api/a11y-findings/{finding_id:int}/status",
+        result=_occurrence_status,
+        lines=plain.occurrence_status,
+        missing="There is no occurrence #{occurrence}.",
+    ),
+    Action(
+        name="image set-status",
+        summary="Change the status of one image.",
+        input=ImageSetStatus,
+        method="POST",
+        path="/api/findings/{finding_id:int}/status",
+        result=_image_status,
+        lines=plain.image_status,
+        missing="There is no image #{image}.",
+    ),
+    Action(
+        name="scan start",
+        summary="Start a scan of a public website. It makes a new report.",
+        input=ScanStart,
+        method="POST",
+        path="/api/scans",
+        result=_started,
+        lines=plain.scan_started,
+    ),
+    Action(
+        name="scan status",
+        summary="Show how far a scan is.",
+        input=ScanStatus,
+        method="GET",
+        path="/api/scans/{scan_id:int}",
+        missing=_NO_REPORT,
+        result=_report,
+        lines=plain.report,
+        page_text=_REPORT_PAGE_TEXT,
+        fill=("/api/scans", _running_or_newest),
+    ),
+    Action(
+        name="scan stop",
+        summary="Stop a scan. The report keeps the pages already saved.",
+        input=OneReport,
+        method="POST",
+        path="/api/scans/{scan_id:int}/cancel",
+        missing=_NO_REPORT,
+        result=_stopped,
+        lines=plain.scan_stopped,
+        confirm=lambda given: (
+            f"Stop the scan of report #{given.report}? Axcess will not check the pages that "
+            "are still waiting."
+        ),
+    ),
+)

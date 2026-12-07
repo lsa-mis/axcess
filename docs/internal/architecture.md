@@ -443,7 +443,7 @@ and `data/audit.db` is a single file on local disk.
 
 - **One active crawl per process.** The web server tracks the running crawl in
   `crawl_state`, in memory, inside `create_app`. A second scan request gets
-  HTTP 409, "A crawl is already running." Login scans share the same guard.
+  HTTP 409, "A scan is already running." Login scans share the same guard.
 - **The web server writes too.** Status changes, bulk status updates, manual
   checks and their evidence, expert evaluations, cancels, and deletions all
   write from request handlers. Each request opens its own connection, and

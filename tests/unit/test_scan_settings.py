@@ -17,12 +17,12 @@ import pytest
 
 from audit.config import Settings
 from audit.crawler.orchestrator import CrawlConfig, config_json_for_scan
+from audit.scan_defaults import SCAN_DEFAULTS
 from audit.wcag_version import DEFAULT_WCAG_VERSION
 from audit.web import server
 from audit.web.scan_settings import (
     MAX_DEPTH,
     PUBLIC_MAX_PAGES,
-    SCAN_DEFAULTS,
     ScanFormSettings,
     limit_refusal,
     new_scan_form,

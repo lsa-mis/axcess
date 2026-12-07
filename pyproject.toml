@@ -55,6 +55,7 @@ desktop = [
 
 [project.scripts]
 audit = "audit.cli:app"
+axcess = "audit.actions.command:main"
 axcess-companion = "audit.cli:companion_main"
 axcess-desktop-server = "audit.desktop_server:main"
 

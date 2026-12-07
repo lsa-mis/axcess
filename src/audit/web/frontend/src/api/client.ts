@@ -606,7 +606,7 @@ export const api = {
       ...(signIn ? { body: JSON.stringify(signIn) } : {}),
     }),
   cancelScan: (id: number) =>
-    request<{ ok: boolean }>(`/api/scans/${id}/cancel`, { method: "POST" }),
+    request<{ ok: boolean; stopped: boolean }>(`/api/scans/${id}/cancel`, { method: "POST" }),
   /**
    * Permanently delete a scan and its findings/pages/jobs. Backend refuses
    * (409) if the scan is currently running, caller must `cancelScan` first.
@@ -741,7 +741,7 @@ export const api = {
    * image-of-text findings; same status enum, separate table.
    */
   setA11yStatus: (id: number, status: FindingStatus, rationale?: string) =>
-    request<{ status: FindingStatus }>(
+    request<{ status: FindingStatus; updated: number; scan_id: number; page_id: number }>(
       `/api/a11y-findings/${id}/status`,
       {
         method: "POST",

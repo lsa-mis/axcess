@@ -570,8 +570,8 @@ def normalize_status_rationale(status: str, rationale: str | None) -> str | None
         safe = safe[:MAX_STATUS_RATIONALE_LENGTH].rstrip()
     if status in _DECISIVE_STATUSES and not safe:
         raise ValueError(
-            "A rationale is required for confirmed barriers, remediated, accepted risk, "
-            "and false positive decisions."
+            "Give a reason. The statuses In progress, Fixed, Accepted risk and "
+            "Not a problem need one."
         )
     return safe or None
 

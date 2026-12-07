@@ -231,6 +231,30 @@ The command line differs from the app's New scan form in a few ways:
   crawl continues.
 - Ctrl-C interrupts the crawl. Run the same command again to resume it.
 
+## The `axcess` command
+
+`axcess` does what the app window does, through the running server. It never
+opens the database. Start the server first (`make run`), then run it from the
+repository root with `uv run axcess`:
+
+| Command | What it does |
+| --- | --- |
+| `axcess report list`, `report show 12`, `report delete 12` | The reports, newest first; how one scan ran; delete one |
+| `axcess issue list 12`, `issue show 12 axe:region` | A report's issue types; one with its guidance and pages |
+| `axcess occurrence list 12 --criterion 1.4.3` | Occurrences with their numbers |
+| `axcess occurrence set-status 40 fixed --reason "…"`, `image set-status 3 reviewing` | Change a status |
+| `axcess scan start https://www.example.edu/ --max-pages 25`, `scan status`, `scan stop 12` | Start a scan, see how far it is, stop it |
+
+Every command takes `--help`, `--json` and `--server`. Deleting and stopping
+ask first; without a terminal, add `--yes`. Exit codes: 0 done, 2 wrong input,
+3 Axcess is not running, 4 not found, 5 refused because of the current state,
+1 anything else.
+
+To add an action, describe it in `src/audit/actions/catalogue.py` and write its
+plain lines in `plain.py`. The command's arguments, options and help come from
+its input model. Name every result field that holds text from scanned pages in
+`page_text`, and print such text only through `plain.text`.
+
 ## Common extension tasks
 
 ### Add a new export format

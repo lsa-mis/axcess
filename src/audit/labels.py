@@ -180,3 +180,39 @@ CHECK_LABEL: dict[str, str] = {
     "image": "Image text check",
     "protected_image": "Image text check",
 }
+
+
+# --------------------------------------------------------------------------
+# Statuses, for the ``axcess`` command's plain output.
+# --------------------------------------------------------------------------
+
+#: An occurrence's review status. Mirrors ``STATUS_LABEL`` in
+#: ``web/frontend/src/lib/terms.ts``, as do the two below with
+#: ``SCAN_STATUS_LABEL`` and ``SCAN_END_LABEL``
+#: (``tests/unit/test_action_labels.py`` keeps them in step).
+STATUS_LABEL: dict[str, str] = {
+    "new": "New",
+    "reviewing": "Reviewing",
+    "in_progress": "In progress",
+    "remediated": "Fixed",
+    "accepted_risk": "Accepted risk",
+    "false_positive": "Not a problem",
+}
+
+SCAN_STATUS_LABEL: dict[str, str] = {
+    "running": "Scanning",
+    "completed": "Complete",
+    "failed": "Failed",
+    "interrupted": "Stopped",
+}
+
+#: An interrupted scan that Continue scan can carry on.
+SCAN_NOT_FINISHED_LABEL = "Not finished"
+
+SCAN_END_LABEL: dict[str, str] = {
+    "running": "Still scanning",
+    "all_found": "Visited every page it was allowed to",
+    "page_limit": "Stopped at its page limit",
+    "stopped": "Stopped before the scan finished",
+    "failed": "Failed before the scan finished",
+}

@@ -2608,7 +2608,7 @@ def create_app(
             scan_id_val = crawl_state.get("scan_id")
             return JSONResponse(
                 {
-                    "error": "A crawl is already running.",
+                    "error": "A scan is already running.",
                     "running_scan_id": int(scan_id_val) if isinstance(scan_id_val, int) else None,
                 },
                 status_code=409,
@@ -2728,7 +2728,7 @@ def create_app(
             scan_id_val = crawl_state.get("scan_id")
             return JSONResponse(
                 {
-                    "error": "A crawl is already running.",
+                    "error": "A scan is already running.",
                     "running_scan_id": int(scan_id_val) if isinstance(scan_id_val, int) else None,
                 },
                 status_code=409,
@@ -2806,7 +2806,8 @@ def create_app(
             existing = conn.execute("SELECT status FROM scans WHERE id = ?", (scan_id,)).fetchone()
             if existing is None:
                 raise HTTPException(status_code=404, detail="Scan not found")
-            if existing["status"] == "running":
+            running = existing["status"] == "running"
+            if running:
                 # The page count goes in the same write as the status. Only
                 # ``_finalize_scan`` used to set it, once the crawl task had
                 # wound down, often 15 seconds later. In between the row said
@@ -2827,7 +2828,9 @@ def create_app(
                     "AND state IN ('pending', 'leased')",
                     (scan_id,),
                 )
-        return JSONResponse({"ok": True})
+        # ``stopped``: false when there was nothing to stop, so a caller that
+        # cannot see the report (``axcess scan stop``) does not claim it did.
+        return JSONResponse({"ok": True, "stopped": running})
 
     @app.delete("/api/scans/{scan_id:int}")
     async def api_delete_scan(scan_id: int) -> JSONResponse:
@@ -2856,7 +2859,7 @@ def create_app(
         if isinstance(task, asyncio.Task) and not task.done() and active_scan_id == scan_id:
             raise HTTPException(
                 status_code=409,
-                detail="Cancel the running scan before deleting it.",
+                detail="Stop the scan before you delete this report.",
             )
         with get_conn() as conn:
             existing = conn.execute(
@@ -2904,7 +2907,7 @@ def create_app(
             if existing["status"] == "running" and active_scan_id == scan_id:
                 raise HTTPException(
                     status_code=409,
-                    detail="Cancel the running scan before deleting it.",
+                    detail="Stop the scan before you delete this report.",
                 )
             with conn:
                 conn.execute(
@@ -4055,7 +4058,7 @@ def create_app(
         rationale = body.get("rationale")
         with get_conn() as conn:
             existing = conn.execute(
-                "SELECT id FROM page_a11y_findings WHERE id = ?", (finding_id,)
+                "SELECT scan_id, page_id FROM page_a11y_findings WHERE id = ?", (finding_id,)
             ).fetchone()
             if existing is None:
                 raise HTTPException(status_code=404, detail="Finding not found")
@@ -4076,7 +4079,15 @@ def create_app(
                     status_code=503,
                     detail="Database migrations are incomplete. Run `make migrate` and retry.",
                 ) from exc
-        return JSONResponse({"status": status, "updated": updated})
+        # Where the occurrence is, so ``axcess`` can give its in-app address.
+        return JSONResponse(
+            {
+                "status": status,
+                "updated": updated,
+                "scan_id": int(existing["scan_id"]),
+                "page_id": int(existing["page_id"]),
+            }
+        )
 
     @app.get("/api/scans/{scan_id:int}/comparison", response_model=ComparisonResponse)
     def api_scan_comparison(
@@ -4980,15 +4991,15 @@ def _validate_seed_url(url: str) -> str | None:
     """Return an error message if ``url`` is unsuitable as a seed, else ``None``."""
     url = (url or "").strip()
     if not url:
-        return "Seed URL is required."
+        return "Enter a website address."
     try:
         parts = urlsplit(url)
     except ValueError:
-        return "Seed URL is not a valid URL."
+        return "The website address is not valid."
     if parts.scheme not in ("http", "https"):
-        return "Seed URL must start with http:// or https://."
+        return "The website address must start with http:// or https://."
     if not parts.hostname:
-        return "Seed URL is missing a host."
+        return "The website address has no site name, such as www.example.edu."
     return None
 
 

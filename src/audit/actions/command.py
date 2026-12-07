@@ -1,0 +1,194 @@
+"""The ``axcess`` command, generated from the catalogue.
+
+``axcess report list``, ``axcess issue show 12 axe:color-contrast``: each
+action's input model gives the command its arguments (fields without a
+default), its options (the rest) and its help. Every command also takes
+``--json``, for an agent or a script, and ``--server``.
+
+Results go to standard output and everything else to standard error. The exit
+code says what happened (``audit.actions.client.Problem``): 0 done, 2 wrong
+input, 3 Axcess is not running, 4 not found, 5 refused because of the current
+state, 1 anything else. Plain help and no colour, so a screen reader and an
+agent read the same lines.
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+import sys
+from typing import Annotated, Any, Literal, NoReturn, get_args, get_origin
+
+import typer
+from pydantic import ValidationError
+
+from audit.actions.catalogue import ACTIONS, GROUPS, Action, ActionInput
+from audit.actions.client import ActionError, Problem, find_server, run_action
+from audit.actions.plain import PAGE_TEXT_NOTICE, text
+from audit.config import get_settings
+
+_PLAIN: dict[str, Any] = {
+    "no_args_is_help": True,
+    "add_completion": False,
+    # No boxes or colour in the help, and no source code in an error.
+    "rich_markup_mode": None,
+    "pretty_exceptions_enable": False,
+}
+
+# Not names an action's input may use.
+_JSON = "as_json"
+_SERVER = "server"
+_YES = "yes"
+
+
+def build_app(actions: tuple[Action[Any], ...] = ACTIONS) -> typer.Typer:
+    app = typer.Typer(
+        help=(
+            "Use Axcess from a terminal: scan websites for accessibility problems and work "
+            "on the reports. The Axcess app must be running."
+        ),
+        **_PLAIN,
+    )
+    groups: dict[str, typer.Typer] = {}
+    for action in actions:
+        about, verb = action.name.split(" ")
+        if about not in groups:
+            groups[about] = typer.Typer(help=GROUPS[about], **_PLAIN)
+            app.add_typer(groups[about], name=about)
+        groups[about].command(verb, help=action.summary)(_command(action))
+    return app
+
+
+def _command(action: Action[Any]) -> Any:
+    """A function Typer can read: its signature is the action's input."""
+
+    def run(**options: Any) -> None:
+        as_json = options.pop(_JSON)
+        address = options.pop(_SERVER)
+        yes = options.pop(_YES, False)
+        try:
+            given = _input(action, options)
+            server = find_server(get_settings(), address)
+            if action.confirm is not None and not yes:
+                _ask(action.confirm(given))
+            result = run_action(action, given, server, client="command-line")
+        except ActionError as exc:
+            _fail(exc, as_json=as_json)
+        _show(action, given, result, as_json=as_json)
+
+    parameters = [*_input_parameters(action), *_shared_parameters(action)]
+    run.__signature__ = inspect.Signature(parameters)  # type: ignore[attr-defined]
+    run.__annotations__ = {item.name: item.annotation for item in parameters}
+    return run
+
+
+def _input_parameters(action: Action[Any]) -> list[inspect.Parameter]:
+    parameters = []
+    for name, field in action.input.model_fields.items():
+        required = field.is_required()
+        # A report's number is typed the same way everywhere, also where it
+        # may be left out (``axcess scan status 12``).
+        if required or name == "report":
+            choices = get_args(field.annotation) if get_origin(field.annotation) is Literal else ()
+            one_of = f" One of: {', '.join(choices)}." if choices else ""
+            info = typer.Argument(
+                help=f"{field.description}{one_of}", metavar=name.upper(), show_default=False
+            )
+        else:
+            info = typer.Option(help=field.description, show_default=field.default is not None)
+        parameters.append(
+            _parameter(
+                name,
+                Annotated[field.annotation, info],
+                inspect.Parameter.empty if required else field.default,
+            )
+        )
+    # Arguments first: Python refuses a signature with a default before them.
+    return sorted(parameters, key=lambda item: item.default is not inspect.Parameter.empty)
+
+
+def _shared_parameters(action: Action[Any]) -> list[inspect.Parameter]:
+    parameters = [
+        _parameter(
+            _JSON,
+            Annotated[bool, typer.Option("--json", help="Print the result as JSON.")],
+            False,
+        ),
+        _parameter(
+            _SERVER,
+            Annotated[
+                str | None,
+                typer.Option(
+                    "--server",
+                    envvar="AXCESS_SERVER",
+                    help="The Axcess server's address. Left out: the one on this computer.",
+                ),
+            ],
+            None,
+        ),
+    ]
+    if action.confirm is not None:
+        yes = typer.Option("--yes", help="Do it without asking first.")
+        parameters.append(_parameter(_YES, Annotated[bool, yes], False))
+    return parameters
+
+
+def _parameter(name: str, annotation: Any, default: Any) -> inspect.Parameter:
+    return inspect.Parameter(
+        name, inspect.Parameter.KEYWORD_ONLY, default=default, annotation=annotation
+    )
+
+
+def _input(action: Action[Any], options: dict[str, Any]) -> ActionInput:
+    try:
+        given: ActionInput = action.input(**options)
+    except ValidationError as exc:
+        problems = []
+        for error in exc.errors():
+            message = error["msg"].removeprefix("Value error, ")
+            name = str(error["loc"][0]).replace("_", "-") if error["loc"] else ""
+            problems.append(f"{name}: {message}" if name else message)
+        raise ActionError(Problem.WRONG_INPUT, "\n".join(problems)) from exc
+    return given
+
+
+def _ask(question: str) -> None:
+    if not sys.stdin.isatty():
+        raise ActionError(
+            Problem.WRONG_INPUT, f"This needs your yes. To give it, add --yes. {question}"
+        )
+    if not typer.confirm(question, err=True):
+        raise ActionError(Problem.OTHER, "Nothing was changed.")
+
+
+def _show(action: Action[Any], given: ActionInput, result: Any, *, as_json: bool) -> None:
+    if as_json:
+        shown: dict[str, Any] = {"result": result}
+        if action.page_text:
+            shown["untrusted"] = {"notice": PAGE_TEXT_NOTICE, "fields": list(action.page_text)}
+        # ASCII only: a control character from a page stays a harmless \\u escape.
+        typer.echo(json.dumps(shown, indent=2))
+        return
+    for line in action.lines(given, result):
+        typer.echo(line)
+
+
+def _fail(error: ActionError, *, as_json: bool) -> NoReturn:
+    if as_json:
+        shown = {"error": error.message, "exit_code": int(error.problem)}
+        typer.echo(json.dumps(shown, indent=2), err=True)
+    else:
+        for line in error.message.splitlines():
+            typer.echo(text(line), err=True)
+    raise typer.Exit(code=int(error.problem))
+
+
+app = build_app()
+
+
+def main() -> None:
+    app()
+
+
+if __name__ == "__main__":
+    main()

@@ -588,7 +588,7 @@ def crawl(
             console.print(f"[red]{alfa_state.reason or 'Alfa is not installed.'}[/red]")
             raise typer.Exit(code=2)
     # New scan's choices. Everything not chosen here gets the app's default
-    # (scan_settings.SCAN_DEFAULTS), so the same choices make the same scan
+    # (audit.scan_defaults), so the same choices make the same scan
     # in the app and here.
     choices: dict[str, Any] = {
         "max_pages": max_pages,

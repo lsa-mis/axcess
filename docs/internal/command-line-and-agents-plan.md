@@ -438,6 +438,40 @@ loading from a second local server):
   (`desktop_server.without_network_name_lookups`). `make migrate` runs yoyo's
   own command and still waits.
 
+### Step 4 in detail: the catalogue and the command (built 2026-12-07)
+
+- `src/audit/actions/`: `catalogue.py` (each action once: name, input model,
+  the server's route as the server declares it, result), `client.py` (finds
+  the server, sends the key and `X-Axcess-Client`, turns an answer into an exit
+  code), `plain.py` (lines for a person) and `command.py` (the generated
+  `axcess`). Step 7 generates the MCP tools from the same `ACTIONS` and calls
+  the same `run_action`, with the mark `mcp`.
+- **Actions:** `report list|show|delete`, `issue list|show`,
+  `occurrence list|set-status`, `image set-status`, `scan start|status|stop`.
+  `occurrence list` was not in the developer's list: without it nobody can see
+  the number that `set-status` needs. Occurrences and images are two commands
+  because they are two tables with their own numbers.
+- **The launch key goes only to the address in `server.json`.** Any other
+  address given with `--server` gets `AUDIT_ACCESS_TOKEN`, if set. So
+  `--server http://localhost:8765` is refused when the file says `127.0.0.1`.
+- **Text from scanned pages.** With `--json` each result names those fields
+  under `untrusted`. Plain output ends with one line that says so, and control
+  characters are taken out, so a page title cannot forge a line.
+- **`--yes`** answers the questions the app asks too (delete, stop). Without a
+  terminal and without `--yes` the action is refused (exit 2). Only the command
+  asks; MCP clients ask for themselves.
+- **Server changes.** Stop now answers `stopped: false` when nothing was
+  running, where it said only `ok`. A changed occurrence's answer names its
+  report and page. Refusals a terminal shows are in plain words ("A scan is
+  already running.").
+- **`scan start`** sends only what was chosen, so the defaults of step 4a
+  decide. Left for step 9: the site search set-up, the Google sign-in, Continue
+  scan, and an address typed without `https://` (the form completes it in the
+  browser, `webAddress.ts`).
+- **Shown** on 127.0.0.1 with the fixture site: every action, and every exit
+  code (0 to 5). The first run crashed on every action without a report number;
+  type checks had passed.
+
 ### Who can drive the server, and how
 
 What the access gate (`src/audit/web/access.py`) allows, after step 3 alone
@@ -538,7 +572,7 @@ Still the developer's decision, not started:
 | 3f | Package upgrades and image decoding limits (review H5): Pillow 13.0.0, Starlette 1.10.0, python-multipart 0.0.34, urllib3 2.8.0, soupsieve 4.1.3, h2 4.4.1, hpack 4.2.0 (FastAPI not needed); `image_decode.open_web_image` for every scanned picture (browser formats only, nothing over Pillow's pixel limit); image downloads streamed with the byte cap; Dependabot and a CI advisory job | Built, tests not run |
 | 3g | Egress policy for public scans (review H3): `ScanAddressRule` for the HTTP client, the scan browser's pages and saved styles; `crawler/scan_browser.py`; see "Step 3g in detail" for the two gaps left | Built and shown on local sites, tests not run |
 | 4a | New scan's defaults in one file, `src/audit/rules/scan_defaults.json`, read by the server and the form | Built, tests not run |
-| 4 | Action catalogue and generated subcommands, first actions | Not started |
+| 4 | Action catalogue and generated subcommands, first actions: `src/audit/actions/`, see "Step 4 in detail" | Built and shown, tests not run |
 | 5 | Catalogue coverage test | Not started |
 | 6 | `axcess open`, and `--open` in the desktop shell (both through `/open?code=`) | Not started |
 | 7 | MCP server over the catalogue (`mcp` package approved; after the egress policy, review H3) | Not started |

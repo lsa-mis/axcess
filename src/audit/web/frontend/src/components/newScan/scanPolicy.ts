@@ -90,7 +90,7 @@ const SETTING_KEYS = [
 /**
  * The scan that runs when nothing is touched. The server owns these values
  * (`audit/rules/scan_defaults.json`; the reasons are beside
- * `SCAN_DEFAULTS` in `src/audit/web/scan_settings.py`) and this form reads
+ * `SCAN_DEFAULTS` in `src/audit/scan_defaults.py`) and this form reads
  * the same file, so a scan started here, with `axcess scan start` or through
  * the API is the same scan. Until 2026-12-07 the form kept its own copy, and
  * four checks differed. Read when the app is built, not from a request, so

@@ -130,6 +130,10 @@ other Asana project on behalf of this repo.
 - `src/audit/db/` owns SQLite migrations, transactions, repositories, and the
   resumable queue.
 - `src/audit/web/server.py` is the FastAPI app and existing `/api/*` surface.
+- `src/audit/actions/` is the action catalogue (`catalogue.py`), the client
+  that runs an action on the server (`client.py`), the plain output
+  (`plain.py`) and the `axcess` command generated from them (`command.py`).
+  Add an action to the catalogue only; the command follows.
 - `src/audit/web/issues.py` is the canonical unified-issue projection.
 - `src/audit/web/frontend/` is the Vite/React UI; keep its types synchronized
   with API responses.
