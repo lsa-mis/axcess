@@ -157,7 +157,9 @@ def run_action(
         result = action.result(given, answer)
     except RefusedError as exc:
         raise ActionError(Problem.REFUSED, str(exc)) from exc
-    return {**result, "hidden_reports": hidden} if hidden else result
+    if not hidden:
+        return result
+    return {**result, "hidden_reports": hidden, "hidden_reports_note": hidden_reports(hidden)}
 
 
 def _send(http: httpx.Client, method: str, path: str, rest: dict[str, Any], *, missing: str) -> Any:

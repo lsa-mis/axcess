@@ -66,6 +66,12 @@ async def test_every_action_is_a_tool() -> None:
         assert tool.input_schema["additionalProperties"] is False
         assert "server" not in tool.input_schema["properties"]
         assert tool.annotations.read_only_hint is (action.method == "GET")
+        # What an agent reads is written for it: an agent trying the tools was
+        # shown a docstring about the plan, and told to run terminal commands.
+        shown = json.dumps(tool.input_schema) + (tool.description or "")
+        assert "description" not in tool.input_schema
+        for developer_word in ("plan", "wire", "skip_", "--", "axcess "):
+            assert developer_word not in shown, (tool.name, developer_word)
 
 
 async def test_the_agents_program_is_told_what_to_ask_about() -> None:

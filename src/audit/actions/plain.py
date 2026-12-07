@@ -215,9 +215,9 @@ def issue(given: catalogue.IssueShow, result: Any) -> Iterator[str]:
         )
     yield from _shown(len(result["pages"]), result["total_pages"], "pages")
     if row["pipeline"] == "image":
-        numbers = [f"#{number}" for number in row["finding_ids"]]
+        numbers = [f"#{number}" for number in result["image_numbers"]]
         yield f"Images: {', '.join(numbers)}"
-        yield from _shown(len(numbers), result["total_finding_ids"], "images")
+        yield from _shown(len(numbers), result["total_numbers"], "images")
         yield "To change an image's status: axcess image set-status"
     else:
         criterion = f" --criterion {row['wcag_sc']}" if row["wcag_sc"] else ""

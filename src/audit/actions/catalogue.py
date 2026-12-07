@@ -164,7 +164,8 @@ class IssueList(ActionInput):
     search: str | None = Field(
         default=None,
         serialization_alias="q",
-        description="Only issue types with these words in the title or the WCAG criterion.",
+        description="Only issue types with these words in the title, or this WCAG criterion "
+        "number: 1.4.3.",
     )
     status: StatusWord | None = Field(
         default=None, description="Only issue types with an occurrence that has this status."
@@ -190,7 +191,7 @@ class IssueShow(ActionInput):
     issue: str = Field(
         serialization_alias="issue_key",
         min_length=1,
-        description="The issue type's key, as “axcess issue list” shows it: axe:color-contrast.",
+        description="The issue type's key (issue_key), from the list: axe:color-contrast.",
     )
     limit: int = Limit
 
@@ -234,7 +235,7 @@ class OccurrenceSetStatus(ActionInput):
     occurrence: int = Field(
         serialization_alias="finding_id",
         ge=1,
-        description="The occurrence's number, as “axcess occurrence list” shows it.",
+        description="The occurrence's number, from the list of occurrences.",
     )
     status: StatusWord = NewStatus
     reason: str | None = Reason
@@ -247,7 +248,7 @@ class ImageSetStatus(ActionInput):
     image: int = Field(
         serialization_alias="finding_id",
         ge=1,
-        description="The image's number, as “axcess issue show” lists it for an image issue type.",
+        description="The image's number (image_numbers), from an image issue type.",
     )
     status: StatusWord = NewStatus
     reason: str | None = Reason
@@ -275,16 +276,17 @@ def _choice(setting: str, text: str, **limits: Any) -> Any:
     )
 
 
+# A comment, not a docstring: a model's docstring is in its JSON schema, where an
+# agent reads it.
+#
+# New scan's choices for a public website, under the same words.
+#
+# The checks are named for what they do, so each can be turned on or off
+# (``--keyboard-check``, ``--no-keyboard-check``); ``wire`` turns them into
+# the server's ``skip_*`` settings. Two parts of New scan are not here yet
+# (plan, step 9): the site search set-up, and the Google sign-in, which a
+# person finishes in a window.
 class ScanStart(ActionInput):
-    """New scan's choices for a public website, under the same words.
-
-    The checks are named for what they do, so each can be turned on or off
-    (``--keyboard-check``, ``--no-keyboard-check``); ``wire`` turns them into
-    the server's ``skip_*`` settings. Two parts of New scan are not here yet
-    (plan, step 9): the site search set-up, and the Google sign-in, which a
-    person finishes in a window.
-    """
-
     address: str = Field(
         serialization_alias="url",
         min_length=1,
@@ -392,12 +394,37 @@ class ScanStart(ActionInput):
 def _report_list(given: ReportList, answer: Any) -> Any:
     return {
         "total": len(answer),
-        "reports": [_with_address(r, report_address(r["id"])) for r in answer[: given.limit]],
+        "reports": [_report(given, report) for report in answer[: given.limit]],
     }
 
 
+#: Counts of images with text only. Beside a whole report they read as "nothing
+#: was found" (an agent trying the tools, 2026-12-07); ``issue list`` has both.
+_IMAGE_ONLY_COUNTS = {"finding_count", "by_severity"}
+#: How far a scan is, without the rest of the report.
+_SCAN_STATUS_FIELDS = (
+    "id",
+    "seed_url",
+    "status",
+    "can_continue",
+    "started_at",
+    "finished_at",
+    "coverage",
+    "blocked",
+    "failure_reason",
+    "scan_note",
+    "progress",
+)
+
+
 def _report(_given: ActionInput, answer: Any) -> Any:
-    return _with_address(answer, report_address(answer["id"]))
+    kept = {name: value for name, value in answer.items() if name not in _IMAGE_ONLY_COUNTS}
+    return _with_address(kept, report_address(answer["id"]))
+
+
+def _scan_status(_given: ScanStatus, answer: Any) -> Any:
+    kept = {name: answer[name] for name in _SCAN_STATUS_FIELDS}
+    return _with_address(kept, report_address(answer["id"]))
 
 
 #: What a list says about an issue type. The rest (the guidance, the places it
@@ -420,7 +447,15 @@ _ISSUE_LIST_FIELDS = (
     "finding_types",
 )
 #: In an issue type's row and beside it: said once.
-_SAID_BESIDE_THE_ROW = {"description", "why_matters", "fix_steps", "acceptance", "help_url"}
+_SAID_BESIDE_THE_ROW = {
+    "description",
+    "why_matters",
+    "fix_steps",
+    "acceptance",
+    "help_url",
+    "finding_ids",
+    "repeat_finding_ids",
+}
 
 
 def _issue_list(given: IssueList, answer: Any) -> Any:
@@ -443,13 +478,14 @@ def _issue_list(given: IssueList, answer: Any) -> Any:
 def _issue(given: IssueShow, answer: Any) -> Any:
     pages = answer["pages"]
     row = {name: value for name, value in answer["row"].items() if name not in _SAID_BESIDE_THE_ROW}
-    numbers = row["finding_ids"]
-    row["finding_ids"] = numbers[: given.limit]
-    row["repeat_finding_ids"] = row["repeat_finding_ids"][: given.limit]
+    numbers = answer["row"]["finding_ids"]
+    # Named for the action that takes them: the two have numbers of their own.
+    kind = "image_numbers" if row["pipeline"] == "image" else "occurrence_numbers"
     return {
         **answer,
         "row": row,
-        "total_finding_ids": len(numbers),
+        kind: numbers[: given.limit],
+        "total_numbers": len(numbers),
         "total_pages": len(pages),
         "pages": [
             _with_address(page, page_address(given.report, page["page_id"]))
@@ -485,7 +521,11 @@ def _started(_given: ScanStart, answer: Any) -> Any:
 def _stopped(given: OneReport, answer: Any) -> Any:
     if not answer["stopped"]:
         raise RefusedError(f"Report #{given.report} is not being scanned, so nothing was stopped.")
-    return {"report": given.report, "app_address": report_address(given.report)}
+    return {
+        "report": given.report,
+        "stopped": True,
+        "app_address": report_address(given.report),
+    }
 
 
 def _running_or_newest(given: ScanStatus, reports: Any) -> ScanStatus:
@@ -620,7 +660,7 @@ ACTIONS: tuple[Action[Any], ...] = (
     ),
     Action(
         name="scan start",
-        summary="Start a scan of a public website. It makes a new report.",
+        summary="Start a scan of a website that needs no sign-in. It makes a new report.",
         input=ScanStart,
         method="POST",
         path="/api/scans",
@@ -635,7 +675,7 @@ ACTIONS: tuple[Action[Any], ...] = (
         method="GET",
         path="/api/scans/{scan_id:int}",
         missing=_NO_REPORT,
-        result=_report,
+        result=_scan_status,
         lines=plain.report,
         page_text=_REPORT_PAGE_TEXT,
         fill=("/api/scans", _running_or_newest),

@@ -75,8 +75,10 @@ def test_a_report_is_read_changed_and_deleted(
     issues, lines = _do(client, "issue list", report=scan_id)
     assert any(line.startswith("axe:label: ") for line in lines)
     for row in issues["issues"]:
-        _, lines = _do(client, "issue show", report=scan_id, issue=row["issue_key"])
+        shown, lines = _do(client, "issue show", report=scan_id, issue=row["issue_key"])
         assert lines[0].startswith("Issue type: ")
+        numbers = "image_numbers" if row["pipeline"] == "image" else "occurrence_numbers"
+        assert len(shown[numbers]) == shown["total_numbers"] > 0
 
     _, lines = _do(client, "occurrence list", report=scan_id, criterion="4.1.2")
     assert any(line.startswith(f"Occurrence #{occurrence}: ") for line in lines)

@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from audit.actions import client, command
-from audit.actions.catalogue import ACTIONS, GROUPS, Action, ScanStart
+from audit.actions.catalogue import _SCAN_STATUS_FIELDS, ACTIONS, GROUPS, Action, ScanStart
 from audit.actions.client import ActionError, Problem, Server, find_server, run_action
 from audit.actions.plain import text
 from audit.config import Settings
@@ -180,9 +180,15 @@ def test_scan_status_without_a_number_takes_the_running_scan_then_the_newest() -
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/scans":
             return httpx.Response(200, json=rows)
-        return httpx.Response(200, json={"id": int(request.url.path.rsplit("/", 1)[1])})
+        answer = dict.fromkeys(_SCAN_STATUS_FIELDS) | {
+            "id": int(request.url.path.rsplit("/", 1)[1]),
+            "methods_used": ["long"],
+        }
+        return httpx.Response(200, json=answer)
 
-    assert _run("scan status", handler)["id"] == 4
+    shown = _run("scan status", handler)
+    assert shown["id"] == 4
+    assert "methods_used" not in shown
     rows[1]["status"] = "interrupted"
     assert _run("scan status", handler)["id"] == 5
     assert _run("scan status", handler, report=4)["id"] == 4
