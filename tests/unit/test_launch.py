@@ -9,9 +9,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
-from audit import cli
 from audit.config import Settings, get_settings
 from audit.web import launch
 from audit.web.launch import (
@@ -79,6 +77,15 @@ def test_a_busy_port_leaves_the_running_servers_file_alone(settings: Settings, p
         assert read_running_server(settings) == first
 
 
+def test_the_desktop_app_says_how_to_call_it(settings: Settings, port: int) -> None:
+    desktop = settings.model_copy(update={"app_command": ["/opt/Axcess/Axcess"]})
+    with launched(desktop, host="127.0.0.1", port=port) as server:
+        assert server is not None
+        assert read_running_server(desktop) == server
+        assert server.app == ("/opt/Axcess/Axcess",)
+    assert not (settings.data_dir / "server.json").exists()
+
+
 def test_stopping_leaves_a_newer_servers_file_alone(settings: Settings, port: int) -> None:
     newer = RunningServer(address="http://127.0.0.1:1", pid=1, key="newer")
     with launched(settings, host="127.0.0.1", port=port):
@@ -106,22 +113,16 @@ def test_a_link_is_asked_for_with_the_key_in_a_header(monkeypatch: pytest.Monkey
         )
 
     monkeypatch.setattr(httpx, "post", post)
-    server = RunningServer(address="http://127.0.0.1:8765", pid=1, key="k3y")
-    assert new_link(server) == "http://127.0.0.1:8765/open?code=abc"
-    assert new_link(server, base="http://localhost:5173") == "http://localhost:5173/open?code=abc"
+    server = ("http://127.0.0.1:8765", "k3y")
+    assert new_link(*server) == "http://127.0.0.1:8765/open?code=abc"
+    assert new_link(*server, base="http://localhost:5173") == "http://localhost:5173/open?code=abc"
     assert sent["headers"] == {"X-Access-Token": "k3y"}
     assert sent["trust_env"] is False
 
 
 def test_a_server_that_died_is_not_running(port: int) -> None:
     with pytest.raises(ServerNotRunningError):
-        new_link(RunningServer(address=f"http://127.0.0.1:{port}", pid=1, key="k3y"))
-
-
-def test_audit_link_says_when_axcess_is_not_running(settings: Settings) -> None:
-    result = CliRunner().invoke(cli.app, ["link"])
-    assert result.exit_code == 3
-    assert "not running" in result.output
+        new_link(f"http://127.0.0.1:{port}", "k3y")
 
 
 def test_a_code_works_once_and_not_for_ever() -> None:

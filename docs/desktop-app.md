@@ -15,6 +15,9 @@ React workbench in a sandboxed Electron window.
 - Scan evidence is stored in the operating system's application-data folder,
   never inside the installed application.
 - Closing Axcess stops its private backend process.
+- `--open=/scans/12` shows that screen, on a first launch and on a second one.
+  It is how `axcess open` moves the window (`src/audit/actions/window.py`). An
+  address that is not a screen of the app shows the reports.
 - A second launch focuses the existing window instead of starting a second
   database writer.
 - Public and login/2FA scanning retain the same UI and browser behavior as the

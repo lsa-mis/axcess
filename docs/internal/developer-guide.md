@@ -180,7 +180,6 @@ try a crawl without touching a real site, run `make fixture-site` and crawl
 | `audit export [SCAN_ID] --format FORMAT` | Writes a report to a file. Formats are `csv` (the default), `json`, `jira`, `markdown`, `xlsx`, and `its`. |
 | `audit synthesize [SCAN_ID]` | Recomputes image-of-text findings without crawling again |
 | `audit serve` | Serves the review app, by default at `http://127.0.0.1:8765/`, and prints a one-time link that opens it |
-| `audit link` | Prints another one-time link to the running app (`--dev` for `make frontend-dev`) |
 | `audit protected-maintenance` | Runs the retention cleanup for protected reports |
 | `audit protected-companion pair` or `run` | The companion commands for [protected scans](protected-scans.md) |
 
@@ -239,6 +238,7 @@ repository root with `uv run axcess`:
 
 | Command | What it does |
 | --- | --- |
+| `axcess open /scans/12` | Shows a screen in the app window, or in your browser when the server runs without the app. `--link` prints a one-time link instead; `--dev` is for `make frontend-dev` |
 | `axcess report list`, `report show 12`, `report delete 12` | The reports, newest first; how one scan ran; delete one |
 | `axcess issue list 12`, `issue show 12 axe:region` | A report's issue types; one with its guidance and pages |
 | `axcess occurrence list 12 --criterion 1.4.3` | Occurrences with their numbers |

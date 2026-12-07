@@ -7,6 +7,7 @@ const net = require("node:net");
 const path = require("node:path");
 const {
   OutputTail,
+  appCommand,
   contentSecurityPolicy,
   desktopEnvironment,
   historyStepFor,
@@ -14,6 +15,7 @@ const {
   isSafeExternalUrl,
   nextZoomLevel,
   portableDataDir,
+  requestedScreen,
   windowAddress,
   windowsUpdateMethod,
   zoomActionFor,
@@ -88,6 +90,10 @@ const LAUNCHER_LOG_LIMIT = 1024 * 1024;
 let quitting = false;
 let updateOffered = false;
 let failureShown = false;
+// The screen to show next, from --open= (`axcess open`); null for the reports.
+let screenToOpen = requestedScreen(process.argv);
+// The backend is up and the window shows the app, so it can move at once.
+let workbenchShown = false;
 
 // Packaged builds have no terminal, so the launcher keeps its own log next to
 // the backend's. This is the first place to look when Axcess "could not start".
@@ -167,6 +173,12 @@ function startBackend(port) {
       electronExecutable: process.execPath,
       resourcesPath: process.resourcesPath,
       packaged: app.isPackaged,
+      command: appCommand({
+        execPath: process.execPath,
+        appPath: app.getAppPath(),
+        packaged: app.isPackaged,
+        appImage: process.env.APPIMAGE,
+      }),
     }),
   };
   backendOutput = new OutputTail();
@@ -564,8 +576,27 @@ function isFirstLaunch() {
   return firstLaunch;
 }
 
+// Shows the screen asked for, or the reports. One asked for while this one
+// loads is shown after it.
+async function showWorkbench() {
+  workbenchShown = false;
+  do {
+    const next = screenToOpen || undefined;
+    screenToOpen = null;
+    const address = await windowAddress({
+      origin: backendOrigin,
+      dataRoot: path.join(app.getPath("userData"), "data"),
+      next,
+    });
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    await mainWindow.loadURL(address);
+  } while (screenToOpen);
+  workbenchShown = true;
+}
+
 async function launch() {
   failureShown = false;
+  workbenchShown = false;
   mainWindow = createWindow();
   // When the backend is already running (Dock click after closing the window),
   // /health answers before loading.html finishes. Navigating to the workbench
@@ -582,14 +613,7 @@ async function launch() {
   await waitForBackend(backendOrigin);
   firstLaunch = false;
   await loadingShown;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    await mainWindow.loadURL(
-      await windowAddress({
-        origin: backendOrigin,
-        dataRoot: path.join(app.getPath("userData"), "data"),
-      }),
-    );
-  }
+  await showWorkbench();
   void checkForUpdates().catch(() => {});
 }
 
@@ -603,15 +627,28 @@ if (portableDataUnwritable) {
     );
     app.quit();
   });
-} else if (!app.requestSingleInstanceLock()) {
+} else if (!app.requestSingleInstanceLock({ open: screenToOpen })) {
   logLauncher("another Axcess is already running; handing this launch to it");
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    if (!mainWindow) return;
+  app.on("second-instance", (_event, _argv, _directory, asked) => {
+    const screen = typeof asked?.open === "string" ? asked.open : null;
+    if (screen) screenToOpen = screen;
+    if (!mainWindow) {
+      // macOS: the app can be open without a window.
+      if (screen) void launch().catch((error) => showStartupFailure(error));
+      return;
+    }
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
+    // While the app is still starting, launch() shows it.
+    if (screen && workbenchShown) {
+      void showWorkbench().catch((error) => {
+        workbenchShown = true;
+        logLauncher(`could not open the screen asked for: ${error.message}`);
+      });
+    }
   });
 
   app.whenReady().then(() => {

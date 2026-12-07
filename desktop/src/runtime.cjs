@@ -119,11 +119,32 @@ function windowsUpdateMethod({ execPath, exists }) {
   return exists(path.join(path.dirname(execPath), "Uninstall Axcess.exe")) ? "installer" : "download";
 }
 
+/**
+ * How `axcess open` calls this app again, to move its window: the AppImage
+ * file itself (its contents are mounted only while it runs), the packaged
+ * program, or Electron with this folder when run from source.
+ */
+function appCommand({ execPath, appPath, packaged, appImage }) {
+  if (!packaged) return [execPath, appPath];
+  return [appImage || execPath];
+}
+
+/**
+ * The screen asked for with `--open=/scans/12`, or null. Not checked here: the
+ * backend makes the link that is opened, and takes only the app's own screens
+ * (audit/web/screens.py), so the rule is in one place.
+ */
+function requestedScreen(argv) {
+  const option = argv.findLast((value) => value.startsWith("--open="));
+  return option ? option.slice("--open=".length) || null : null;
+}
+
 function desktopEnvironment({
   userDataPath,
   electronExecutable,
   resourcesPath,
   packaged,
+  command = [],
   inherited = process.env,
 }) {
   const dataRoot = path.join(userDataPath, "data");
@@ -147,6 +168,8 @@ function desktopEnvironment({
     // Turns on the Settings > AI features page. It downloads the AI models
     // only after the person chooses a size and selects Download.
     AUDIT_DESKTOP: "1",
+    // Goes into server.json, for `axcess open` (audit/actions/window.py).
+    AUDIT_APP_COMMAND: JSON.stringify(command),
     PYTHONUNBUFFERED: "1",
   };
   if (packaged) {
@@ -311,9 +334,12 @@ function stopChildProcess(child, { graceMs = BACKEND_STOP_TIMEOUT_MS } = {}) {
 // the backend made for this launch (audit.web.launch). The shell reads the key
 // from server.json, asks for a one-time link with it and opens that, so the
 // key itself is never in an address or on a command line.
+// `next` is the screen to show; the backend shows the reports for one that is
+// not the app's own.
 async function windowAddress({
   origin,
   dataRoot,
+  next = "/app/",
   readFile = fs.readFileSync,
   request = fetch,
 }) {
@@ -325,7 +351,7 @@ async function windowAddress({
   const response = await request(`${origin}/api/open-links`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Access-Token": server.key },
-    body: JSON.stringify({ next: "/app/" }),
+    body: JSON.stringify({ next }),
   });
   if (!response.ok) {
     throw new Error(`The Axcess backend refused to open its window (error ${response.status}).`);
@@ -344,6 +370,7 @@ module.exports = {
   MIN_ZOOM_LEVEL,
   ZOOM_STEP,
   OutputTail,
+  appCommand,
   contentSecurityPolicy,
   desktopEnvironment,
   historyStepFor,
@@ -351,6 +378,7 @@ module.exports = {
   isSafeExternalUrl,
   nextZoomLevel,
   portableDataDir,
+  requestedScreen,
   windowAddress,
   windowsUpdateMethod,
   zoomActionFor,

@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {
+  appCommand,
   contentSecurityPolicy,
   desktopEnvironment,
   historyStepFor,
@@ -9,6 +10,7 @@ const {
   isSafeExternalUrl,
   nextZoomLevel,
   portableDataDir,
+  requestedScreen,
   windowAddress,
   windowsUpdateMethod,
   zoomActionFor,
@@ -215,6 +217,33 @@ test("only a copy Setup installed updates in place", () => {
 });
 
 
+test("--open= names the screen to show", () => {
+  assert.equal(requestedScreen(["Axcess", "--open=/scans/12?a=b=c"]), "/scans/12?a=b=c");
+  assert.equal(requestedScreen(["Axcess", "--open=/a", "--open=/b"]), "/b");
+  assert.equal(requestedScreen(["Axcess", "--open="]), null);
+  assert.equal(requestedScreen(["Axcess", "--open", "/scans/12"]), null);
+  assert.equal(requestedScreen(["Axcess"]), null);
+});
+
+test("the app says how to call it again", () => {
+  const given = { execPath: "/x/axcess", appPath: "/repo/desktop", appImage: undefined };
+  assert.deepEqual(appCommand({ ...given, packaged: false }), ["/x/axcess", "/repo/desktop"]);
+  assert.deepEqual(appCommand({ ...given, packaged: true }), ["/x/axcess"]);
+  // Its contents are mounted only while it runs, so the file itself.
+  assert.deepEqual(appCommand({ ...given, packaged: true, appImage: "/home/a/Axcess.AppImage" }), [
+    "/home/a/Axcess.AppImage",
+  ]);
+  const env = desktopEnvironment({
+    userDataPath: "u",
+    electronExecutable: "e",
+    resourcesPath: "r",
+    packaged: false,
+    command: ["/x/axcess", "/repo/desktop"],
+    inherited: {},
+  });
+  assert.deepEqual(JSON.parse(env.AUDIT_APP_COMMAND), ["/x/axcess", "/repo/desktop"]);
+});
+
 test("a person can turn AI suggestions off before starting the app", () => {
   const env = desktopEnvironment({
     userDataPath: "u",
@@ -235,16 +264,17 @@ test("the window opens through a one-time link, not with the key", async () => {
   const address = await windowAddress({
     origin: ORIGIN,
     dataRoot: "/data",
+    next: "/scans/12",
     readFile: (file) => {
       assert.equal(file, path.join("/data", "server.json"));
       return serverFile()();
     },
     request: async (url, options) => {
-      asked.push([url, options.headers["X-Access-Token"]]);
+      asked.push([url, options.headers["X-Access-Token"], options.body]);
       return answer({ path: "/open?code=abc&next=%2Fapp%2F" })();
     },
   });
-  assert.deepEqual(asked, [[`${ORIGIN}/api/open-links`, "k3y"]]);
+  assert.deepEqual(asked, [[`${ORIGIN}/api/open-links`, "k3y", '{"next":"/scans/12"}']]);
   assert.equal(address, `${ORIGIN}/open?code=abc&next=%2Fapp%2F`);
 });
 

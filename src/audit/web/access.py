@@ -79,7 +79,7 @@ NO_KEY_MESSAGE = (
 )
 NO_LAUNCH_KEY_MESSAGE = (
     "Axcess has not let this browser in, or Axcess has restarted since. Open the "
-    "link shown where Axcess was started. For a new link, run “uv run audit link” "
+    "link shown where Axcess was started. To open Axcess again, run “uv run axcess open” "
     "in the Axcess folder."
 )
 

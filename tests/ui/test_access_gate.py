@@ -104,7 +104,7 @@ def test_without_the_launch_key_only_health_answers(local_app: FastAPI) -> None:
     assert client.post("/api/scans/999999/cancel").status_code == 401
     assert client.post("/api/open-links", json={}).status_code == 401
     # The app's own requests get its error form, which its screens show.
-    assert "audit link" in client.get("/api/scans").json()["error"]
+    assert "axcess open" in client.get("/api/scans").json()["error"]
     # A person gets a page with a title and a language.
     page = client.get("/app/", headers={"Accept": "text/html"})
     assert page.status_code == 401
@@ -141,7 +141,13 @@ def test_a_one_time_link_lets_one_browser_in(local_app: FastAPI) -> None:
 
 @pytest.mark.parametrize(
     "outside",
-    ["https://evil.example/", "//evil.example", "/\\evil.example", "/app/\r\nX: 1", "/api/scans"],
+    [
+        "https://evil.example/",
+        "//evil.example",
+        "/\\evil.example",
+        "/app/\r\nX: 1",
+        "/app/../api/scans",
+    ],
 )
 def test_a_one_time_link_leads_only_into_the_app(local_app: FastAPI, outside: str) -> None:
     link = _local(local_app).post("/api/open-links", json={"next": outside}).json()["path"]

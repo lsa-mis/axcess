@@ -3,7 +3,7 @@
 A browser cannot send the server's key in a header when a person opens an
 address, and the key must not be in an address, where history, logs and
 screenshots keep it. So a program that has the key (the desktop shell,
-``audit serve`` for the link it prints, ``audit link``) asks for a code, and
+``audit serve`` for the link it prints, ``axcess open``) asks for a code, and
 opens ``/open`` with it. The server swaps the code for a cookie and goes on to
 ``next``. A code works once, for ten minutes.
 
@@ -22,14 +22,14 @@ from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from audit.web.access import OPEN_PATH, AccessPolicy, Refusal, access_cookie, refusal_response
+from audit.web.screens import APP_HOME, MAX_ADDRESS_LENGTH, app_path
 
 CODE_LIFETIME_S = 600.0
 _MAX_CODES = 100
-APP_HOME = "/app/"
 
 USED_LINK_MESSAGE = (
     "This link has already been used, or it is more than 10 minutes old. "
-    "For a new link, run “uv run audit link” in the Axcess folder."
+    "To open Axcess again, run “uv run axcess open” in the Axcess folder."
 )
 
 
@@ -56,17 +56,12 @@ class OneTimeCodes:
 
 
 def own_path(value: str) -> str:
-    """``value`` if it is a screen of the app, else the app's first screen.
-
-    Never an outside address. ``/`` is the app on the frontend development
-    server, which serves it there.
-    """
-    plain = value.isprintable() and "\\" not in value
-    return value if value == "/" or (plain and value.startswith(APP_HOME)) else APP_HOME
+    """The app's screen that ``value`` names, or its first screen."""
+    return app_path(value) or APP_HOME
 
 
 class OpenLinkRequest(BaseModel):
-    next: str = Field(default=APP_HOME, max_length=2000)
+    next: str = Field(default=APP_HOME, max_length=MAX_ADDRESS_LENGTH)
 
 
 class OpenLink(BaseModel):

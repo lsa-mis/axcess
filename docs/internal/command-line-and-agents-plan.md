@@ -416,9 +416,8 @@ loading from a second local server):
 - `web/open_links.py`: `POST /api/open-links` (with the key) gives
   `/open?code=…&next=/app/…`. A code works once, for 10 minutes, and `next`
   is never an outside address.
-- **`audit link`** prints another link while the server runs (the developer's
-  choice, 2026-12-07). Step 6's `axcess open` replaces it: use
-  `launch.new_link` there and delete `audit link`.
+- **`audit link`** printed another link while the server ran. Step 6's
+  `axcess open` replaced it.
 - A hosted server makes no key and writes no file.
 - The browser cookie has the server's port in its name, because browsers share
   cookies between one computer's ports, and it outlasts closing the browser.
@@ -484,6 +483,32 @@ loading from a second local server):
   an identity signed by the organization's proxy, which the command does not
   have. Sign-in scans on this computer are in `NOT_YET`.
 
+### Step 6 in detail: `axcess open` (built 2026-12-07)
+
+- The desktop shell tells its server how to call the app
+  (`AUDIT_APP_COMMAND`), and the launcher writes that to `server.json` (`app`).
+  `axcess open` calls the app again with `--open=…`; the second copy hands the
+  address to the first and ends. Without the app (`make run`, a hosted server)
+  a one-time link opens in the browser.
+- **One rule for addresses**, `src/audit/web/screens.py`, asked by the server
+  and the command. The shell has no copy: it asks the server for a link, and
+  the server shows the reports for an address that is not a screen. The rule
+  now also refuses `/app/../api`, which a browser reads as `/api`.
+- `audit link` is gone. `--link` prints the link and opens nothing, for another
+  browser or an agent that drives one. `--dev` is for `make frontend-dev`,
+  whose server now sends `/app/…` on to the same screen.
+- **Not yet:** starting the app when it is not open. A command run from source
+  cannot know where the app is installed; the one inside the app can (step 12).
+  Until then it says that Axcess is not running (exit 3). For the same reason a
+  command run from source finds the installed app only with `AUDIT_DATA_DIR`
+  set to the app's data folder.
+- **Known limits.** Opening a screen loads the window anew, so text typed and
+  not saved there is lost. A browser gets its one-time link on its command
+  line, which other accounts on the computer can list; they would have to use
+  it before the browser does.
+- **Shown** with the real app window (first launch, a running window, two calls
+  at once, outside addresses), with a stand-in browser, and through Vite.
+
 ### Who can drive the server, and how
 
 What the access gate (`src/audit/web/access.py`) allows, after step 3 alone
@@ -491,8 +516,8 @@ and now, with the per-launch key (3b). Asked by the developer, 2026-12-04.
 
 | Who | After step 3 | Now (3b) |
 | --- | --- | --- |
-| The app window, a browser on this computer (`make run`) | Open: a request from this computer to a local address passes. | Needs the key: the window gets it through `/open?code=…`, made by the launcher (it prints one link at start), `audit link`, the desktop shell or, later, `axcess open`. The link sets an HttpOnly cookie; after that every click and form works as before. |
-| An agent driving a browser on this computer (Playwright, Claude in Chrome) | Same as a browser. | Same as a browser: it opens a one-time link (from the launcher's output, or made with the key in `server.json`, which the person's own account can read) and then has full control of the page. |
+| The app window, a browser on this computer (`make run`) | Open: a request from this computer to a local address passes. | Needs the key: the window gets it through `/open?code=…`, made by the launcher (it prints one link at start), the desktop shell or `axcess open`. The link sets an HttpOnly cookie; after that every click and form works as before. |
+| An agent driving a browser on this computer (Playwright, Claude in Chrome) | Same as a browser. | Same as a browser: it opens a one-time link (from the launcher's output, or `axcess open --link`) and then has full control of the page. |
 | The `axcess` command, the MCP server, a script on this computer | Open. | Sends the key from `server.json` in a header. |
 | Another device or server, hosted mode (`AUDIT_ACCESS_TOKEN`) | Sends the token in `X-Access-Token` or `Authorization: Bearer`; a browser can still use `?token=` once. | Same: headers, or `?token=` once in a browser (M1 left open). |
 | Another device, no token set | Refused (403), and `audit serve` will not start on a LAN address. | Same. |
@@ -586,7 +611,7 @@ Still the developer's decision, not started:
 | 4a | New scan's defaults in one file, `src/audit/rules/scan_defaults.json`, read by the server and the form: a public scan's, and the five a sign-in scan has differently | Built, unit and route tests pass |
 | 4 | Action catalogue and generated subcommands, first actions: `src/audit/actions/`, see "Step 4 in detail" | Built and shown, unit and route tests pass |
 | 5 | Catalogue coverage test: `tests/unit/test_action_catalogue.py`, with the routes left out in `src/audit/actions/other_routes.py` | Done, test passes |
-| 6 | `axcess open`, and `--open` in the desktop shell (both through `/open?code=`) | Not started |
+| 6 | `axcess open`, and `--open` in the desktop shell (both through `/open?code=`); see "Step 6 in detail" | Built and shown, tests pass |
 | 7 | MCP server over the catalogue (`mcp` package approved; after the egress policy, review H3) | Not started |
 | 7b | Security event log of command and MCP actions | Not started |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server | Not started |

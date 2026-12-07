@@ -16,7 +16,7 @@ without it (``audit.web.access``). Plan:
   code change, and the key must outlive them: signed-in browsers stay signed
   in;
 * ``server.json`` in the data folder, for the programs of the person who
-  started it: the desktop shell, ``audit link`` and later ``axcess``. Only
+  started it: the desktop shell and the ``axcess`` command. Only
   their account can read it (0600). Windows has no such mode: there the file
   has the data folder's own permissions, and the desktop app's folder is
   inside the person's profile.
@@ -56,6 +56,8 @@ class RunningServer:
     address: str
     pid: int
     key: str = field(repr=False)
+    #: How to call the desktop app whose server this is; empty for any other.
+    app: tuple[str, ...] = ()
 
 
 class PortInUseError(RuntimeError):
@@ -85,7 +87,10 @@ def launched(settings: Settings, *, host: str, port: int) -> Iterator[RunningSer
     _require_free_port(host, port)
     shown_host = f"[{host}]" if ":" in host else host
     server = RunningServer(
-        address=f"http://{shown_host}:{port}", pid=os.getpid(), key=secrets.token_urlsafe(32)
+        address=f"http://{shown_host}:{port}",
+        pid=os.getpid(),
+        key=secrets.token_urlsafe(32),
+        app=tuple(settings.app_command),
     )
     path = settings.data_dir / SERVER_FILE
     _write_private(path, json.dumps(asdict(server)))
@@ -104,13 +109,18 @@ def read_running_server(settings: Settings) -> RunningServer | None:
     """The server ``server.json`` names, or None. It may have died since."""
     try:
         data = json.loads((settings.data_dir / SERVER_FILE).read_text(encoding="utf-8"))
-        return RunningServer(address=str(data["address"]), pid=int(data["pid"]), key=data["key"])
+        return RunningServer(
+            address=str(data["address"]),
+            pid=int(data["pid"]),
+            key=data["key"],
+            app=tuple(str(part) for part in data.get("app") or ()),
+        )
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
-def new_link(server: RunningServer, *, next_path: str = "/app/", base: str | None = None) -> str:
-    """Ask the running server for a one-time link (``audit.web.open_links``).
+def new_link(address: str, key: str, *, next_path: str = "/app/", base: str | None = None) -> str:
+    """Ask a server for a one-time link (``audit.web.open_links``).
 
     ``base`` is the address to put in the link when it is not the server's
     own: the frontend development server passes ``/open`` on to this one.
@@ -118,14 +128,14 @@ def new_link(server: RunningServer, *, next_path: str = "/app/", base: str | Non
     try:
         # Never through a proxy: the key must not leave this computer.
         response = httpx.post(
-            f"{server.address}/api/open-links",
+            f"{address}/api/open-links",
             json={"next": next_path},
-            headers={"X-Access-Token": server.key},
+            headers={"X-Access-Token": key},
             timeout=10.0,
             trust_env=False,
         )
         response.raise_for_status()
-        return (base or server.address) + str(response.json()["path"])
+        return (base or address) + str(response.json()["path"])
     except (httpx.HTTPError, ValueError, KeyError) as exc:
         raise ServerNotRunningError("Axcess is not running.") from exc
 

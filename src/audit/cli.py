@@ -890,8 +890,8 @@ def serve(
 ) -> None:
     """Serve the local review UI at http://HOST:PORT.
 
-    Prints a one-time link that opens it in a browser. For another one, run
-    `audit link` in a second terminal.
+    Prints a one-time link that opens it in a browser. To open it again, run
+    `axcess open` in a second terminal.
     """
     import uvicorn
 
@@ -941,42 +941,9 @@ def _print_first_link(server: RunningServer) -> None:
         # ``typer.echo``, not the console: that one breaks a long line in two.
         typer.echo(
             "Open Axcess with this link. It works once, for 10 minutes. "
-            f"For another, run: uv run audit link\n{new_link(server)}"
+            "To open Axcess again, run: uv run axcess open\n"
+            f"{new_link(server.address, server.key)}"
         )
-
-
-@app.command()
-def link(
-    dev: Annotated[
-        bool,
-        typer.Option("--dev", help="For the frontend development server (make frontend-dev)."),
-    ] = False,
-) -> None:
-    """Print a one-time link that opens the running Axcess in a browser.
-
-    The link works once, for 10 minutes. The browser then stays let in until
-    Axcess stops. Prints only the link, so a script or an agent can use it.
-    """
-    from audit.web.launch import ServerNotRunningError, new_link, read_running_server
-
-    server = read_running_server(get_settings())
-    try:
-        if server is None:
-            raise ServerNotRunningError
-        address = (
-            new_link(server, next_path="/", base="http://localhost:5173")
-            if dev
-            else new_link(server)
-        )
-    except ServerNotRunningError as exc:
-        typer.echo(
-            "Axcess is not running here. Start it with: make run\n"
-            "If it was started with AUDIT_ACCESS_TOKEN, add ?token= and that token "
-            "to its address instead.",
-            err=True,
-        )
-        raise typer.Exit(code=3) from exc
-    typer.echo(address)
 
 
 @app.command()

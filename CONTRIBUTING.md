@@ -21,8 +21,8 @@ make run              # prints a link to open, with auto-reload
 
 - The link `make run` prints lets one browser in. It works once, for 10
   minutes; that browser then stays let in until the server stops, through every
-  reload. For another browser, run `uv run audit link`. For `make frontend-dev`,
-  run `uv run audit link --dev`.
+  reload. To open it again, run `uv run axcess open`; for another browser, add
+  `--link` and open the link it prints. For `make frontend-dev`, add `--dev`.
 - `make run-stable` serves the same app without auto-reload. Use it for long
   login scans: the signed-in session lives only in the server's memory, so a
   reload interrupts the scan.

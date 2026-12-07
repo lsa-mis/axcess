@@ -1,6 +1,20 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import pkg from "./package.json" with { type: "json" };
+
+// The app is under /app/ on the real server and at / here. A one-time link
+// leads to /app/..., so send that on to the same screen.
+const appAtRoot: Plugin = {
+  name: "axcess-app-at-root",
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      const asked = req.originalUrl ?? "";
+      if (!asked.startsWith("/app/")) return next();
+      res.writeHead(302, { Location: `/${asked.slice("/app/".length).replace(/^\/+/, "")}` });
+      res.end();
+    });
+  },
+};
 
 // Dev server runs on 5173; proxy /api and /blobs to FastAPI on :8765 so the
 // SPA talks to the real backend without CORS. Production build is served
@@ -10,7 +24,7 @@ import pkg from "./package.json" with { type: "json" };
 // `command` without reaching for `process.env`, which would require
 // @types/node — unnecessary for a browser-only bundle.
 export default defineConfig(({ command }) => ({
-  plugins: [react()],
+  plugins: [react(), appAtRoot],
   // The About page prints the version of the build it came from.
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   // Bundle served from /app/ in production; Vite dev server stays at /.
@@ -32,7 +46,7 @@ export default defineConfig(({ command }) => ({
       // every POST /api/local-login-scans from the dev server was a 403.
       "/api": { target: "http://127.0.0.1:8765", changeOrigin: false },
       "/blobs": { target: "http://127.0.0.1:8765", changeOrigin: false },
-      // The one-time link that lets this browser in: uv run audit link --dev
+      // The one-time link that lets this browser in: uv run axcess open --dev
       "/open": { target: "http://127.0.0.1:8765", changeOrigin: false },
       // Export downloads only. A page load of an app route under /scans
       // (a reload on /scans/new, a pasted link) must reach Vite's index,

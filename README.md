@@ -115,7 +115,7 @@ make run              # prints a link; open it in your browser
 ```
 
 The link works once, for 10 minutes. Your browser then stays let in until
-Axcess stops. For another link, run `uv run audit link` in a second terminal.
+Axcess stops. To open it again, run `uv run axcess open` in a second terminal.
 
 To [crawl](./docs/glossary.md#crawl) a site from the command line, run
 `uv run audit crawl https://www.example.edu/ --max-pages 25`, then

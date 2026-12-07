@@ -133,6 +133,7 @@ other Asana project on behalf of this repo.
 - `src/audit/actions/` is the action catalogue (`catalogue.py`), the client
   that runs an action on the server (`client.py`), the plain output
   (`plain.py`) and the `axcess` command generated from them (`command.py`).
+  `window.py` is `axcess open`.
   Add an action to the catalogue only; the command follows. Routes that are
   not actions are listed in `other_routes.py`, with the reason.
 - `src/audit/web/issues.py` is the canonical unified-issue projection.
@@ -520,7 +521,8 @@ Use `make test` when the change crosses crawler, storage, or UI boundaries.
 Do not run external crawls, pull models, or expose a network listener without
 the user's approval. For local development, `make run` serves the existing UI
 at `http://127.0.0.1:8765/app/`, to a browser that has opened its one-time
-link (`uv run audit link` prints a new one); production/LAN hosting must follow
+link (`uv run axcess open` opens it again; `--link` only prints the link);
+production/LAN hosting must follow
 `docs/hosting.md` and use `AUDIT_ACCESS_TOKEN`.
 
 ## Permissions

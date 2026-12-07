@@ -102,6 +102,10 @@ class Settings(BaseSettings):
     # ``data_dir/ai`` after the person asks for it. Its choices are layered
     # over the AI settings above by ``audit.ai.state.effective_settings``.
     desktop: bool = False
+    # How to call the desktop app, set by its shell (``AUDIT_APP_COMMAND``, a
+    # JSON list). Written to server.json for ``axcess open``, which calls the
+    # app with ``--open=…`` instead of opening a browser.
+    app_command: list[str] = Field(default_factory=list)
 
     # Hosting / access control. Empty by default: the server answers only
     # requests from this computer that carry the key it made when it started

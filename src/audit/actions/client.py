@@ -41,6 +41,11 @@ NOT_RUNNING_MESSAGE = (
     "and its address."
 )
 
+WRONG_KEY_MESSAGE = (
+    "Axcess did not accept this command's key. If you gave an address with "
+    "--server, set AUDIT_ACCESS_TOKEN to that server's access token."
+)
+
 
 class Problem(IntEnum):
     """Why an action was not done. The number is the command's exit code."""
@@ -65,6 +70,8 @@ class ActionError(Exception):
 class Server:
     address: str
     key: str = field(repr=False)
+    #: How to call the desktop app whose server this is; empty for any other.
+    app: tuple[str, ...] = ()
 
 
 def find_server(settings: Settings, address: str | None = None) -> Server:
@@ -79,10 +86,10 @@ def find_server(settings: Settings, address: str | None = None) -> Server:
                 f"“{wanted}” is not a server address. Use one such as {DEFAULT_ADDRESS}.",
             )
         if running is not None and running.address == wanted:
-            return Server(wanted, running.key)
+            return Server(wanted, running.key, running.app)
         return Server(wanted, token)
     if running is not None:
-        return Server(running.address, running.key)
+        return Server(running.address, running.key, running.app)
     if token:
         # A hosted server writes no server.json.
         return Server(DEFAULT_ADDRESS, token)
@@ -152,11 +159,7 @@ def _send(http: httpx.Client, method: str, path: str, rest: dict[str, Any], *, m
     if response.is_success:
         return answer
     if response.status_code == 401:
-        raise ActionError(
-            Problem.OTHER,
-            "Axcess did not accept this command's key. If you gave an address with "
-            "--server, set AUDIT_ACCESS_TOKEN to that server's access token.",
-        )
+        raise ActionError(Problem.OTHER, WRONG_KEY_MESSAGE)
     if response.status_code == 404:
         raise ActionError(Problem.NOT_FOUND, missing)
     problem = {

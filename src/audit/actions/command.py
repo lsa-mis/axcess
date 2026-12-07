@@ -17,6 +17,7 @@ from __future__ import annotations
 import inspect
 import json
 import sys
+from dataclasses import asdict
 from typing import Annotated, Any, Literal, NoReturn, get_args, get_origin
 
 import typer
@@ -25,6 +26,7 @@ from pydantic import ValidationError
 from audit.actions.catalogue import ACTIONS, GROUPS, Action, ActionInput
 from audit.actions.client import ActionError, Problem, find_server, run_action
 from audit.actions.plain import PAGE_TEXT_NOTICE, text
+from audit.actions.window import open_screen
 from audit.config import get_settings
 
 _PLAIN: dict[str, Any] = {
@@ -39,6 +41,17 @@ _PLAIN: dict[str, Any] = {
 _JSON = "as_json"
 _SERVER = "server"
 _YES = "yes"
+
+
+_JsonOption = Annotated[bool, typer.Option("--json", help="Print the result as JSON.")]
+_ServerOption = Annotated[
+    str | None,
+    typer.Option(
+        "--server",
+        envvar="AXCESS_SERVER",
+        help="The Axcess server's address. Left out: the one on this computer.",
+    ),
+]
 
 
 def build_app(actions: tuple[Action[Any], ...] = ACTIONS) -> typer.Typer:
@@ -56,7 +69,50 @@ def build_app(actions: tuple[Action[Any], ...] = ACTIONS) -> typer.Typer:
             groups[about] = typer.Typer(help=GROUPS[about], **_PLAIN)
             app.add_typer(groups[about], name=about)
         groups[about].command(verb, help=action.summary)(_command(action))
+    app.command("open", help="Open a screen of the app, for a person to look at.")(_open)
     return app
+
+
+def _open(
+    address: Annotated[
+        str,
+        typer.Argument(
+            metavar="[ADDRESS]",
+            help="A screen's address, as results show it: /scans/12. Left out: the reports.",
+            show_default=False,
+        ),
+    ] = "/",
+    link: Annotated[
+        bool,
+        typer.Option(
+            "--link",
+            help="Open nothing. Print a link that lets a browser in, once, within 10 minutes.",
+        ),
+    ] = False,
+    as_json: _JsonOption = False,
+    server: _ServerOption = None,
+    dev: Annotated[
+        bool, typer.Option("--dev", help="Use the frontend development server.", hidden=True)
+    ] = False,
+) -> None:
+    try:
+        opened = open_screen(
+            get_settings(), address, server_address=server, link_only=link, dev=dev
+        )
+    except ActionError as exc:
+        _fail(exc, as_json=as_json)
+    if as_json:
+        typer.echo(json.dumps({"result": asdict(opened)}, indent=2))
+    elif opened.opened_in == "app":
+        typer.echo(f"Opened in the Axcess app: {opened.app_address}")
+    elif opened.opened_in == "browser":
+        typer.echo(f"Opened in your browser: {opened.app_address}")
+        typer.echo("If no window opened, run this again with --link.")
+    else:
+        if not link:
+            typer.echo("No browser could be opened here. Open this link yourself:", err=True)
+        # Alone on standard output, so a script or an agent can use it.
+        typer.echo(opened.link)
 
 
 def _command(action: Action[Any]) -> Any:
@@ -108,25 +164,7 @@ def _input_parameters(action: Action[Any]) -> list[inspect.Parameter]:
 
 
 def _shared_parameters(action: Action[Any]) -> list[inspect.Parameter]:
-    parameters = [
-        _parameter(
-            _JSON,
-            Annotated[bool, typer.Option("--json", help="Print the result as JSON.")],
-            False,
-        ),
-        _parameter(
-            _SERVER,
-            Annotated[
-                str | None,
-                typer.Option(
-                    "--server",
-                    envvar="AXCESS_SERVER",
-                    help="The Axcess server's address. Left out: the one on this computer.",
-                ),
-            ],
-            None,
-        ),
-    ]
+    parameters = [_parameter(_JSON, _JsonOption, False), _parameter(_SERVER, _ServerOption, None)]
     if action.confirm is not None:
         yes = typer.Option("--yes", help="Do it without asking first.")
         parameters.append(_parameter(_YES, Annotated[bool, yes], False))
