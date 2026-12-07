@@ -408,14 +408,43 @@ loading from a second local server):
   sign-in scan's `SheetCache` a `ScanAddressRule`, and keep `guard_page` off
   in its shared browser, which has its own guard.
 
+### Step 3b in detail: the per-launch key (built 2026-12-07)
+
+- `web/launch.py` is the one launcher step, used by `audit serve` (now also
+  `make run` and `make run-stable`) and `desktop_server.main`. It makes the
+  key, writes `server.json` (0600) and removes it on stop. The server takes
+  the key from an environment variable and deletes it there, so Chromium,
+  Alfa and the AI service never inherit it; the variable lets the key outlive
+  `--reload`.
+- `web/open_links.py`: `POST /api/open-links` (with the key) gives
+  `/open?code=…&next=/app/…`. A code works once, for 10 minutes, and `next`
+  is never an outside address.
+- **`audit link`** prints another link while the server runs (the developer's
+  choice, 2026-12-07). Step 6's `axcess open` replaces it: use
+  `launch.new_link` there and delete `audit link`.
+- A hosted server makes no key and writes no file.
+- The browser cookie has the server's port in its name, because browsers share
+  cookies between one computer's ports, and it outlasts closing the browser.
+  The key in it ends with the server.
+- A refusal is `{"error": …}` for `/api/`, and a small page for a person.
+- **Known limits.** Browsers send the cookie to any other server on this
+  computer that the person opens at the same host name. On Windows,
+  `server.json` has the data folder's own permissions.
+- **Shown** on 127.0.0.1, before and after: without the key the report list
+  answered 200 before and 401 after; a plain `uvicorn` start refuses
+  everything but `/health`. The real desktop window opened through its link.
+- **Found on the way, not changed.** On this computer a new database took 79
+  seconds to build (the disk waiting on writes), longer than the 60 seconds the
+  desktop shell waits, so a first launch there says "Axcess could not start".
+
 ### Who can drive the server, and how
 
-What the access gate (`src/audit/web/access.py`) allows, now (step 3) and
-once the per-launch key lands (3b). Asked by the developer, 2026-12-04.
+What the access gate (`src/audit/web/access.py`) allows, after step 3 alone
+and now, with the per-launch key (3b). Asked by the developer, 2026-12-04.
 
-| Who | Now (step 3) | After 3b |
+| Who | After step 3 | Now (3b) |
 | --- | --- | --- |
-| The app window, a browser on this computer (`make run`) | Open: a request from this computer to a local address passes. | Needs the key: the window gets it through `/open?code=…`, made by the launcher (it prints one link at start), the desktop shell or `axcess open`. The link sets an HttpOnly cookie; after that every click and form works as before. |
+| The app window, a browser on this computer (`make run`) | Open: a request from this computer to a local address passes. | Needs the key: the window gets it through `/open?code=…`, made by the launcher (it prints one link at start), `audit link`, the desktop shell or, later, `axcess open`. The link sets an HttpOnly cookie; after that every click and form works as before. |
 | An agent driving a browser on this computer (Playwright, Claude in Chrome) | Same as a browser. | Same as a browser: it opens a one-time link (from the launcher's output, or made with the key in `server.json`, which the person's own account can read) and then has full control of the page. |
 | The `axcess` command, the MCP server, a script on this computer | Open. | Sends the key from `server.json` in a header. |
 | Another device or server, hosted mode (`AUDIT_ACCESS_TOKEN`) | Sends the token in `X-Access-Token` or `Authorization: Bearer`; a browser can still use `?token=` once. | Same: headers, or `?token=` once in a browser (M1 left open). |
@@ -425,8 +454,8 @@ once the per-launch key lands (3b). Asked by the developer, 2026-12-04.
 The Origin check is about web pages, not programs. Browsers always send
 `Origin` with a change, naming the site the page came from, so the server
 can tell a change from its own window from one a foreign page sent. The
-command, MCP and scripts send no `Origin`; the Host check and the token (or,
-after 3b, the key) decide for them.
+command, MCP and scripts send no `Origin`; the Host check and the token (or
+the per-launch key) decide for them.
 
 Before step 3 the local server answered anything that reached its port. It
 listens on 127.0.0.1, but a website open in the person's browser is on the
@@ -488,7 +517,7 @@ Still the developer's decision, not started:
 | 2 | One scan-settings builder for the app and `audit crawl` (ends the drift) | Done |
 | 3 | Security first: one access gate (`web/access.py`) with the loopback Host and Origin checks on every route, keys compared as bytes, `audit serve` refuses a LAN address without a token (review H1, M6; the owner-only folders, M5, taken out 2026-12-04) | Built, tests not run |
 | 3a | Start-address `user:password@` kept in memory only, never stored or logged (review M5) | Built, tests not run (dropped 2026-12-04, kept again by the developer 2026-12-05) |
-| 3b | Per-launch key and fail closed, `server.json` (0600), one-time codes and `/open`, `make run` through `audit serve`; the desktop shell uses them. Not the paste-token page or removing `?token=` (M1, left open) | Not started |
+| 3b | Per-launch key and fail closed, `server.json` (0600), one-time codes and `/open`, `make run` through `audit serve`; the desktop shell uses them. Not the paste-token page or removing `?token=` (M1, left open). See "Step 3b in detail" | Built and shown, tests not run |
 | 3c | Security headers and CSP in the server (review M2) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
 | 3d | Safe `/blobs` (review H2): `web/blob_response.py`, raster inline, SVG and the rest as sandboxed downloads; both image downloaders share `image_type`, which keeps a picture sent with another type by reading its bytes (every image is checked) | Built, tests not run |
 | 3e | Export text forcing (review M3) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |

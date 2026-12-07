@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import getpass
+import threading
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from rich.console import Console
@@ -42,6 +44,9 @@ from audit.protected.vaults import (
 from audit.synthesizer.findings import synthesize_findings
 from audit.wcag_version import DEFAULT_WCAG_VERSION, WCAG_VERSIONS, WcagVersion, is_wcag_version
 from audit.web.scan_settings import build_crawl_config, limit_refusal, new_scan_form
+
+if TYPE_CHECKING:
+    from audit.web.launch import RunningServer
 
 app = typer.Typer(
     help=(
@@ -886,10 +891,15 @@ def serve(
     port: Annotated[int, typer.Option("--port", min=1, max=65535, help="Bind port.")] = 8765,
     reload: Annotated[bool, typer.Option("--reload", help="Auto-reload on code change.")] = False,
 ) -> None:
-    """Serve the local review UI at http://HOST:PORT."""
+    """Serve the local review UI at http://HOST:PORT.
+
+    Prints a one-time link that opens it in a browser. For another one, run
+    `audit link` in a second terminal.
+    """
     import uvicorn
 
     from audit.web.access import is_loopback_host
+    from audit.web.launch import PortInUseError, exit_cleanly_on_terminate, launched
 
     settings = get_settings()
     # Without a token the server answers only this computer (audit.web.access),
@@ -907,13 +917,69 @@ def serve(
     console.print(
         f"[cyan]Audit UI[/cyan] serving at http://{host}:{port}  (db: {settings.db_path})"
     )
-    uvicorn.run(
-        "audit.web.server:app",
-        host=host,
-        port=port,
-        reload=reload,
-        log_level="warning",
-    )
+    exit_cleanly_on_terminate()
+    try:
+        with launched(settings, host=host, port=port) as server:
+            if server is not None:
+                threading.Thread(target=_print_first_link, args=(server,), daemon=True).start()
+            uvicorn.run(
+                "audit.web.server:app",
+                host=host,
+                port=port,
+                reload=reload,
+                log_level="warning",
+            )
+    except PortInUseError as exc:
+        console.print(f"[red]Axcess did not start.[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+
+def _print_first_link(server: RunningServer) -> None:
+    """Once the server answers, print the link that opens it. Best effort."""
+    from audit.web.launch import ServerNotRunningError, new_link, wait_until_ready
+
+    if not wait_until_ready(server):
+        return
+    with contextlib.suppress(ServerNotRunningError):
+        # ``typer.echo``, not the console: that one breaks a long line in two.
+        typer.echo(
+            "Open Axcess with this link. It works once, for 10 minutes. "
+            f"For another, run: uv run audit link\n{new_link(server)}"
+        )
+
+
+@app.command()
+def link(
+    dev: Annotated[
+        bool,
+        typer.Option("--dev", help="For the frontend development server (make frontend-dev)."),
+    ] = False,
+) -> None:
+    """Print a one-time link that opens the running Axcess in a browser.
+
+    The link works once, for 10 minutes. The browser then stays let in until
+    Axcess stops. Prints only the link, so a script or an agent can use it.
+    """
+    from audit.web.launch import ServerNotRunningError, new_link, read_running_server
+
+    server = read_running_server(get_settings())
+    try:
+        if server is None:
+            raise ServerNotRunningError
+        address = (
+            new_link(server, next_path="/", base="http://localhost:5173")
+            if dev
+            else new_link(server)
+        )
+    except ServerNotRunningError as exc:
+        typer.echo(
+            "Axcess is not running here. Start it with: make run\n"
+            "If it was started with AUDIT_ACCESS_TOKEN, add ?token= and that token "
+            "to its address instead.",
+            err=True,
+        )
+        raise typer.Exit(code=3) from exc
+    typer.echo(address)
 
 
 @app.command()

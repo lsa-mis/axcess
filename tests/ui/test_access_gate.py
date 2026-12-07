@@ -8,17 +8,21 @@ that were in ``test_routes.py``.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from audit.web.launch import KEY_ENV
 from audit.web.server import create_app
 
 pytestmark = pytest.mark.ui
 
 LOCAL = "http://127.0.0.1:8765"
+KEY = "launch-key"
 OWN_ORIGIN = {"Origin": LOCAL}
 
 
@@ -29,6 +33,7 @@ def local_app(
     access_checks_on: None,
 ) -> FastAPI:
     monkeypatch.setenv("AUDIT_ACCESS_TOKEN", "")
+    monkeypatch.setenv(KEY_ENV, KEY)
     db_path, blob_dir, _ = seeded_db
     return create_app(db_path=db_path, blob_dir=blob_dir)
 
@@ -44,8 +49,9 @@ def hosted_app(
     return create_app(db_path=db_path, blob_dir=blob_dir)
 
 
-def _local(app: FastAPI) -> TestClient:
-    return TestClient(app, base_url=LOCAL, client=("127.0.0.1", 45000))
+def _local(app: FastAPI, *, key: str | None = KEY) -> TestClient:
+    headers = {"X-Access-Token": key} if key else {}
+    return TestClient(app, base_url=LOCAL, client=("127.0.0.1", 45000), headers=headers)
 
 
 # --- Local mode ---------------------------------------------------------
@@ -90,6 +96,63 @@ def test_a_change_from_the_app_reaches_the_route(local_app: FastAPI) -> None:
     assert response.status_code not in {401, 403}
 
 
+def test_without_the_launch_key_only_health_answers(local_app: FastAPI) -> None:
+    """Review H1: another account's program on this computer has no key."""
+    client = _local(local_app, key=None)
+    assert client.get("/health").status_code == 200
+    assert client.get("/blobs/ab/abc.png").status_code == 401
+    assert client.post("/api/scans/999999/cancel").status_code == 401
+    assert client.post("/api/open-links", json={}).status_code == 401
+    # The app's own requests get its error form, which its screens show.
+    assert "audit link" in client.get("/api/scans").json()["error"]
+    # A person gets a page with a title and a language.
+    page = client.get("/app/", headers={"Accept": "text/html"})
+    assert page.status_code == 401
+    assert '<html lang="en">' in page.text
+    assert "<title>Axcess did not open</title>" in page.text
+
+
+def test_the_key_is_not_left_for_the_programs_a_scan_starts(local_app: FastAPI) -> None:
+    assert KEY_ENV not in os.environ
+
+
+# --- One-time links ------------------------------------------------------
+
+
+def test_a_one_time_link_lets_one_browser_in(local_app: FastAPI) -> None:
+    made = _local(local_app).post("/api/open-links", json={"next": "/app/scans/12?tab=pages"})
+    link = made.json()["path"]
+    assert KEY not in link
+
+    browser = _local(local_app, key=None)
+    opened = browser.get(link, follow_redirects=False)
+    assert opened.status_code == 303
+    assert opened.headers["location"] == "/app/scans/12?tab=pages"
+    cookie = opened.headers["set-cookie"]
+    assert cookie.startswith(f"aa_access_8765={KEY}")
+    assert "HttpOnly" in cookie
+    assert "SameSite=Lax" in cookie
+    assert browser.get("/api/scans").status_code == 200
+
+    second = _local(local_app, key=None).get(link, follow_redirects=False)
+    assert second.status_code == 401
+    assert "set-cookie" not in second.headers
+
+
+@pytest.mark.parametrize(
+    "outside",
+    ["https://evil.example/", "//evil.example", "/\\evil.example", "/app/\r\nX: 1", "/api/scans"],
+)
+def test_a_one_time_link_leads_only_into_the_app(local_app: FastAPI, outside: str) -> None:
+    link = _local(local_app).post("/api/open-links", json={"next": outside}).json()["path"]
+    code = parse_qs(urlsplit(link).query)["code"][0]
+    # Also when the address is changed after the link was made.
+    opened = _local(local_app, key=None).get(
+        "/open", params={"code": code, "next": outside}, follow_redirects=False
+    )
+    assert opened.headers["location"] == "/app/"
+
+
 # --- Hosted mode --------------------------------------------------------
 
 
@@ -121,7 +184,7 @@ def test_hosted_mode_blocks_and_admits(hosted_app: FastAPI) -> None:
 
 
 def test_hosted_address_token_sets_a_session_cookie(hosted_app: FastAPI) -> None:
-    """Until step 3b replaces ``?token=`` with a page to paste the token into."""
+    """``?token=`` stays for hosted servers (review M1, left open)."""
     client = TestClient(hosted_app)
     response = client.get("/api/scans?token=s3cret-token")
     assert response.status_code == 200

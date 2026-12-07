@@ -222,6 +222,16 @@ The review app is a React build that Axcess serves from `/app/`. Run
 `make frontend-build` again after changing frontend code, then hard refresh
 the browser. For quicker iteration, `make frontend-dev` runs the Vite
 development server on port 5173 and passes API calls to Axcess on port 8765.
+Open it with the link that `uv run audit link --dev` prints.
+
+### The browser says "Axcess did not open"
+
+This browser has not used a one-time link since Axcess last started. Run
+`uv run audit link` in the Axcess folder and open the link it prints. It works
+once, for 10 minutes. The browser then stays let in until Axcess stops.
+
+The same page appears if you start the server with `uvicorn` directly. Start it
+with `make run` or `uv run audit serve`, which make the key it needs.
 
 ### The axe-core UI tests fail after my change
 

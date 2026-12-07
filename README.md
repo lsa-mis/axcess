@@ -111,8 +111,11 @@ make setup            # Python dependencies and Chromium, the browser Axcess dri
 make migrate          # local database
 make alfa-install     # optional second rule engine
 make frontend-build   # build the review app
-make run              # open http://127.0.0.1:8765/app/
+make run              # prints a link; open it in your browser
 ```
+
+The link works once, for 10 minutes. Your browser then stays let in until
+Axcess stops. For another link, run `uv run audit link` in a second terminal.
 
 To [crawl](./docs/glossary.md#crawl) a site from the command line, run
 `uv run audit crawl https://www.example.edu/ --max-pages 25`, then

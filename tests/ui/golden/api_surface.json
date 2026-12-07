@@ -1024,6 +1024,26 @@
         "params": {"path": ["content_hash"]},
         "request_param": null,
         "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/open-links",
+        "methods": ["POST"],
+        "name": "create_open_link",
+        "async": true,
+        "params": {"body": ["body"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/open",
+        "methods": ["GET"],
+        "name": "open_link",
+        "async": true,
+        "params": {"query": ["code", "next"]},
+        "request_param": "request",
+        "background_tasks_param": null
       }
     ],
     "middleware": [
@@ -2085,6 +2105,26 @@
         "params": {"path": ["content_hash"]},
         "request_param": null,
         "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/open-links",
+        "methods": ["POST"],
+        "name": "create_open_link",
+        "async": true,
+        "params": {"body": ["body"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/open",
+        "methods": ["GET"],
+        "name": "open_link",
+        "async": true,
+        "params": {"query": ["code", "next"]},
+        "request_param": "request",
+        "background_tasks_param": null
       }
     ],
     "middleware": [
@@ -3131,6 +3171,26 @@
         "async": false,
         "params": {"path": ["content_hash"]},
         "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/open-links",
+        "methods": ["POST"],
+        "name": "create_open_link",
+        "async": true,
+        "params": {"body": ["body"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/open",
+        "methods": ["GET"],
+        "name": "open_link",
+        "async": true,
+        "params": {"query": ["code", "next"]},
+        "request_param": "request",
         "background_tasks_param": null
       }
     ],
@@ -4192,6 +4252,26 @@
         "async": false,
         "params": {"path": ["content_hash"]},
         "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/open-links",
+        "methods": ["POST"],
+        "name": "create_open_link",
+        "async": true,
+        "params": {"body": ["body"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/open",
+        "methods": ["GET"],
+        "name": "open_link",
+        "async": true,
+        "params": {"query": ["code", "next"]},
+        "request_param": "request",
         "background_tasks_param": null
       }
     ],

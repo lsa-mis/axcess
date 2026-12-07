@@ -168,7 +168,10 @@ make desktop-run
 ```
 
 Electron chooses an available loopback port. It does not use or expose port
-8765, and it does not enable the LAN-hosting access-token mode.
+8765, and it does not enable the LAN-hosting access-token mode. The backend
+makes a new key each time it starts and writes it to `server.json` in the data
+folder. The shell reads it there and opens its window with a one-time link;
+other programs without the key are refused.
 
 Only one Axcess may run per user data folder. If an installed copy is already
 open, `make desktop-run` (or a second installed copy) exits at once and brings

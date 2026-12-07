@@ -32,6 +32,8 @@ export default defineConfig(({ command }) => ({
       // every POST /api/local-login-scans from the dev server was a 403.
       "/api": { target: "http://127.0.0.1:8765", changeOrigin: false },
       "/blobs": { target: "http://127.0.0.1:8765", changeOrigin: false },
+      // The one-time link that lets this browser in: uv run audit link --dev
+      "/open": { target: "http://127.0.0.1:8765", changeOrigin: false },
       // Export downloads only. A page load of an app route under /scans
       // (a reload on /scans/new, a pasted link) must reach Vite's index,
       // not the backend, which has no such page and answers 404.

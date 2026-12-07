@@ -65,10 +65,10 @@ fixture-site: ## Serve tests/fixtures/site on :8000 for crawler tests
 	$(PY) python scripts/run_fixture_site.py
 
 run: ## Start the review UI on http://$(HOST):$(PORT) (local dev, auto-reload)
-	$(PY) uvicorn audit.web.server:app --host $(HOST) --port $(PORT) --reload
+	$(PY) audit serve --host $(HOST) --port $(PORT) --reload
 
 run-stable: ## Start the local review UI without reloads (safe for long login scans)
-	$(PY) uvicorn audit.web.server:app --host $(HOST) --port $(PORT)
+	$(PY) audit serve --host $(HOST) --port $(PORT)
 
 # SERVE_HOST defaults to 0.0.0.0 so other devices on your LAN / Tailscale
 # net can reach it. `audit serve` refuses to start there unless

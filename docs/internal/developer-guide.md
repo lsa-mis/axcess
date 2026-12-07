@@ -179,7 +179,8 @@ try a crawl without touching a real site, run `make fixture-site` and crawl
 | `audit status` | Shows the latest report's status, pages, and errors. Its findings count covers image-of-text findings only. |
 | `audit export [SCAN_ID] --format FORMAT` | Writes a report to a file. Formats are `csv` (the default), `json`, `jira`, `markdown`, `xlsx`, and `its`. |
 | `audit synthesize [SCAN_ID]` | Recomputes image-of-text findings without crawling again |
-| `audit serve` | Serves the review app, by default at `http://127.0.0.1:8765/` |
+| `audit serve` | Serves the review app, by default at `http://127.0.0.1:8765/`, and prints a one-time link that opens it |
+| `audit link` | Prints another one-time link to the running app (`--dev` for `make frontend-dev`) |
 | `audit protected-maintenance` | Runs the retention cleanup for protected reports |
 | `audit protected-companion pair` or `run` | The companion commands for [protected scans](protected-scans.md) |
 

@@ -12,7 +12,10 @@ Two modes, chosen by whether a token is configured:
 * **Local** (no ``AUDIT_ACCESS_TOKEN``, the default and the desktop app):
   the request must come from this computer, and its Host must name this
   computer (``localhost``, ``127.0.0.1``, ``::1``). A DNS-rebinding page
-  sends its own host name in Host, so it is refused here.
+  sends its own host name in Host, so it is refused here. It must also carry
+  the key this launch of the server made (``audit.web.launch``), in a header
+  or in the cookie a one-time link sets (``audit.web.open_links``). A server
+  without a key refuses everything: it fails closed.
 * **Hosted** (``AUDIT_ACCESS_TOKEN`` set, docs/hosting.md): every request
   carries the token. Host is not checked; the person chose to serve other
   devices.
@@ -20,18 +23,17 @@ Two modes, chosen by whether a token is configured:
 In both modes a changing request (any method except GET, HEAD and OPTIONS)
 whose browser ``Origin`` names another site is refused (M6). A request with
 no Origin is not a browser's cross-site request: browsers send Origin on
-every changing request, and the token or the loopback check covers the rest.
+every changing request, and the key or the token covers the rest.
 
 Always open: ``/health`` (uptime checks and the desktop shell's start-up
-poll). Passed through to their own checks: ``/api/protected-scans`` and
+poll). ``/open`` needs no key, because its one-time code is the proof.
+Passed through to their own checks: ``/api/protected-scans`` and
 ``/api/agents``, which have signed-proxy and mTLS gates of their own; a
 shared ingress token there would blur that boundary (see
 docs/internal/protected-scans.md).
 
-Still to come in step 3b: the per-launch key (the local mode then needs a
-key too, and refuses requests without one), ``server.json``, one-time
-``/open?code=`` links, a page to paste the hosted token into, and the end
-of ``?token=`` in addresses (review M1).
+``?token=`` in an address is for hosted servers only, and stays (review M1 is
+left open).
 
 The decision is a pure function, :func:`decide`, so unit tests exercise it
 without FastAPI; :class:`AccessGate` is the thin ASGI wrapper.
@@ -41,16 +43,21 @@ from __future__ import annotations
 
 import ipaddress
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from html import escape
 from http.cookies import SimpleCookie
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from starlette.datastructures import Headers
-from starlette.responses import PlainTextResponse
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 ACCESS_COOKIE = "aa_access"
+#: How long a browser keeps a local server's cookie. The key in it ends with
+#: the server, so this only has to outlast closing and reopening the browser.
+_LOCAL_COOKIE_S = 30 * 24 * 60 * 60
+OPEN_PATH = "/open"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _OPEN_PATHS = frozenset({"/health"})
 _OWN_GATE_PREFIXES = ("/api/protected-scans", "/api/agents")
@@ -70,25 +77,44 @@ OTHER_SITE_MESSAGE = (
 NO_KEY_MESSAGE = (
     "Access token required. Append ?token=… to the URL or set the X-Access-Token header."
 )
+NO_LAUNCH_KEY_MESSAGE = (
+    "Axcess has not let this browser in, or Axcess has restarted since. Open the "
+    "link shown where Axcess was started. For a new link, run “uv run audit link” "
+    "in the Axcess folder."
+)
 
 
 @dataclass(frozen=True)
 class AccessPolicy:
     """What the gate enforces for one app.
 
-    ``token`` is the configured ``AUDIT_ACCESS_TOKEN`` ("" = local mode).
+    ``token`` is the configured ``AUDIT_ACCESS_TOKEN`` ("" = local mode), and
+    ``launch_key`` the key this launch made, used in local mode.
     ``checks_off`` turns the whole gate off. Only the test suite sets it
     (``AUDIT_TEST_SKIP_ACCESS_CHECKS``, in ``tests/conftest.py``), so its
     thousands of ``TestClient`` requests, sent as host "testserver", need no
     changes; the gate's own tests turn it back on.
     """
 
-    token: str = ""
+    token: str = field(default="", repr=False)
+    launch_key: str = field(default="", repr=False)
     checks_off: bool = False
 
     @property
     def hosted(self) -> bool:
         return bool(self.token)
+
+    @property
+    def key(self) -> str:
+        """What a request must carry. Empty matches nothing."""
+        return self.token or self.launch_key
+
+    def cookie_name(self, host_header: str) -> str:
+        """Browsers share one computer's cookies between its ports, so a local
+        server's has its port in the name: two do not sign each other out."""
+        if self.hosted:
+            return ACCESS_COOKIE
+        return f"{ACCESS_COOKIE}_{_authority_port(host_header) or 80}"
 
 
 @dataclass(frozen=True)
@@ -101,7 +127,7 @@ class Refusal:
 class Decision:
     refusal: Refusal | None = None
     # Hosted mode, token given as ``?token=``: remember it in a cookie so
-    # the person pastes it once. Removed in step 3b with ``?token=`` itself.
+    # the person pastes it once.
     set_cookie: bool = False
 
 
@@ -138,6 +164,13 @@ def authority_hostname(authority: str) -> str:
         return urlsplit(f"//{authority}").hostname or ""
     except ValueError:
         return ""
+
+
+def _authority_port(authority: str) -> int | None:
+    try:
+        return urlsplit(f"//{authority}").port
+    except ValueError:
+        return None
 
 
 def is_same_origin(origin: str, host_header: str) -> bool:
@@ -179,7 +212,7 @@ def tokens_match(supplied: str, expected: str) -> bool:
 
 
 def decide(request: AccessRequest, policy: AccessPolicy) -> Decision:
-    """Admit or refuse one request. Order: open paths, own gates, Host, Origin, token."""
+    """Admit or refuse one request. Order: open paths, own gates, Host, Origin, key."""
 
     if policy.checks_off or request.path in _OPEN_PATHS:
         return Decision()
@@ -196,17 +229,17 @@ def decide(request: AccessRequest, policy: AccessPolicy) -> Decision:
         and not is_same_origin(request.origin, request.host_header)
     ):
         return Decision(Refusal(403, OTHER_SITE_MESSAGE))
-    if not policy.hosted:
+    if request.path == OPEN_PATH:
         return Decision()
-    if request.query_token and tokens_match(request.query_token, policy.token):
+    if policy.hosted and request.query_token and tokens_match(request.query_token, policy.token):
         return Decision(set_cookie=True)
     for supplied in (request.header_token, request.cookie_token):
-        if supplied and tokens_match(supplied, policy.token):
+        if supplied and tokens_match(supplied, policy.key):
             return Decision()
-    return Decision(Refusal(401, NO_KEY_MESSAGE))
+    return Decision(Refusal(401, NO_KEY_MESSAGE if policy.hosted else NO_LAUNCH_KEY_MESSAGE))
 
 
-def request_from_scope(scope: Scope) -> AccessRequest:
+def request_from_scope(scope: Scope, policy: AccessPolicy) -> AccessRequest:
     headers = Headers(scope=scope)
     query = dict(parse_qsl(scope.get("query_string", b"").decode("latin-1")))
     authorization = headers.get("authorization", "")
@@ -216,7 +249,7 @@ def request_from_scope(scope: Scope) -> AccessRequest:
         cookies.load(headers.get("cookie", ""))
     except Exception:  # a malformed cookie header carries no token
         cookies = SimpleCookie()
-    cookie = cookies.get(ACCESS_COOKIE)
+    cookie = cookies.get(policy.cookie_name(headers.get("host", "")))
     client = scope.get("client")
     # A WebSocket handshake is a GET, but it opens a channel that can change
     # things, so it gets the Origin check of a changing request.
@@ -231,6 +264,51 @@ def request_from_scope(scope: Scope) -> AccessRequest:
         header_token=headers.get("x-access-token") or bearer,
         cookie_token=cookie.value if cookie is not None else None,
     )
+
+
+def access_cookie(policy: AccessPolicy, scope: Scope) -> str:
+    """The ``Set-Cookie`` value that lets this browser in from now on.
+
+    HttpOnly so page scripts cannot read it; Secure over HTTPS. A hosted
+    token's cookie ends when the browser closes.
+    """
+    name = policy.cookie_name(Headers(scope=scope).get("host", ""))
+    jar = SimpleCookie()
+    jar[name] = policy.key
+    morsel = jar[name]
+    morsel["path"] = "/"
+    morsel["httponly"] = True
+    morsel["samesite"] = "Lax"
+    if not policy.hosted:
+        morsel["max-age"] = _LOCAL_COOKIE_S
+    if scope.get("scheme") == "https":
+        morsel["secure"] = True
+    return morsel.OutputString()
+
+
+def refusal_response(refusal: Refusal, scope: Scope) -> Response:
+    """A refusal in the form its reader can use.
+
+    The app's own requests get ``{"error": …}``, which its screens show as it
+    is. A person who opened an address gets a page, not bare text: a page has
+    a title and a language, which a screen reader needs (WCAG 2.2 SC 2.4.2
+    Page Titled and SC 3.1.1 Language of Page, both Level A), and follows the
+    browser's text size and dark setting. Anything else gets plain text.
+    """
+    if scope.get("path", "").startswith("/api/"):
+        return JSONResponse({"error": refusal.message}, status_code=refusal.status_code)
+    if "text/html" in Headers(scope=scope).get("accept", ""):
+        return HTMLResponse(
+            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<meta name="color-scheme" content="light dark">'
+            "<title>Axcess did not open</title></head>"
+            '<body style="font: 1.125rem/1.6 system-ui, sans-serif; max-width: 40rem; '
+            'margin: 2rem auto; padding: 0 1rem"><main><h1>Axcess did not open</h1>'
+            f"<p>{escape(refusal.message)}</p></main></body></html>",
+            status_code=refusal.status_code,
+        )
+    return PlainTextResponse(refusal.message, status_code=refusal.status_code)
 
 
 class AccessGate:
@@ -248,15 +326,12 @@ class AccessGate:
         if scope["type"] not in {"http", "websocket"}:
             await self.app(scope, receive, send)
             return
-        decision = decide(request_from_scope(scope), self.policy)
+        decision = decide(request_from_scope(scope, self.policy), self.policy)
         if decision.refusal is not None:
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1008})
                 return
-            response = PlainTextResponse(
-                decision.refusal.message, status_code=decision.refusal.status_code
-            )
-            await response(scope, receive, send)
+            await refusal_response(decision.refusal, scope)(scope, receive, send)
             return
         if not decision.set_cookie:
             await self.app(scope, receive, send)
@@ -264,17 +339,7 @@ class AccessGate:
         await self.app(scope, receive, self._with_cookie(scope, send))
 
     def _with_cookie(self, scope: Scope, send: Send) -> Send:
-        # Session cookie (no Max-Age): it ends when the browser closes.
-        # HttpOnly so page scripts cannot read it; Secure over HTTPS.
-        jar = SimpleCookie()
-        jar[ACCESS_COOKIE] = self.policy.token
-        morsel = jar[ACCESS_COOKIE]
-        morsel["path"] = "/"
-        morsel["httponly"] = True
-        morsel["samesite"] = "Lax"
-        if scope.get("scheme") == "https":
-            morsel["secure"] = True
-        cookie = morsel.OutputString().encode("latin-1")
+        cookie = access_cookie(self.policy, scope).encode("latin-1")
 
         async def send_with_cookie(message: Message) -> None:
             if message["type"] == "http.response.start":

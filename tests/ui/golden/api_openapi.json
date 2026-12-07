@@ -2717,6 +2717,27 @@
           }
         }
       }
+    },
+    "/api/open-links": {
+      "post": {
+        "summary": "Create Open Link",
+        "description": "A one-time link. The access gate has already checked the key.",
+        "operationId": "create_open_link_api_open_links_post",
+        "requestBody": {
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OpenLinkRequest"}}},
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OpenLink"}}}
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3841,6 +3862,17 @@
         "required": ["decision", "notes", "updated_at"],
         "title": "OccurrenceReviewResponse",
         "description": "The review as stored: notes are trimmed and redacted."
+      },
+      "OpenLink": {
+        "properties": {"path": {"type": "string", "title": "Path"}},
+        "type": "object",
+        "required": ["path"],
+        "title": "OpenLink"
+      },
+      "OpenLinkRequest": {
+        "properties": {"next": {"type": "string", "maxLength": 2000, "title": "Next", "default": "/app/"}},
+        "type": "object",
+        "title": "OpenLinkRequest"
       },
       "PageHiddenLinksModel": {
         "properties": {

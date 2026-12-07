@@ -104,8 +104,8 @@ class Settings(BaseSettings):
     desktop: bool = False
 
     # Hosting / access control. Empty by default: the server answers only
-    # requests from this computer (loopback client and Host, see
-    # ``audit.web.access``). Set ``AUDIT_ACCESS_TOKEN`` to serve other
+    # requests from this computer that carry the key it made when it started
+    # (``audit.web.access``, ``audit.web.launch``). Set ``AUDIT_ACCESS_TOKEN`` to serve other
     # devices (docs/hosting.md); every request must then carry it.
     # ``audit serve`` refuses an address other than loopback without it.
     access_token: str = ""

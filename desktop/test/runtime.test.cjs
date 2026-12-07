@@ -9,6 +9,7 @@ const {
   isSafeExternalUrl,
   nextZoomLevel,
   portableDataDir,
+  windowAddress,
   windowsUpdateMethod,
   zoomActionFor,
   MAX_ZOOM_LEVEL,
@@ -223,4 +224,47 @@ test("a person can turn AI suggestions off before starting the app", () => {
     inherited: { AUDIT_SUGGESTIONS_ENABLED: "false" },
   });
   assert.equal(env.AUDIT_SUGGESTIONS_ENABLED, "false");
+});
+
+const ORIGIN = "http://127.0.0.1:43125";
+const serverFile = (address = ORIGIN) => () => JSON.stringify({ address, pid: 1, key: "k3y" });
+const answer = (body, ok = true, status = 200) => async () => ({ ok, status, json: async () => body });
+
+test("the window opens through a one-time link, not with the key", async () => {
+  const asked = [];
+  const address = await windowAddress({
+    origin: ORIGIN,
+    dataRoot: "/data",
+    readFile: (file) => {
+      assert.equal(file, path.join("/data", "server.json"));
+      return serverFile()();
+    },
+    request: async (url, options) => {
+      asked.push([url, options.headers["X-Access-Token"]]);
+      return answer({ path: "/open?code=abc&next=%2Fapp%2F" })();
+    },
+  });
+  assert.deepEqual(asked, [[`${ORIGIN}/api/open-links`, "k3y"]]);
+  assert.equal(address, `${ORIGIN}/open?code=abc&next=%2Fapp%2F`);
+});
+
+test("the window does not open with another backend's key or address", async () => {
+  const options = { origin: ORIGIN, dataRoot: "/data" };
+  const never = () => assert.fail("the key must not be sent");
+  await assert.rejects(
+    windowAddress({ ...options, readFile: serverFile("http://127.0.0.1:1"), request: never }),
+    /another address/,
+  );
+  await assert.rejects(
+    windowAddress({ ...options, readFile: serverFile(), request: answer({}, false, 401) }),
+    /error 401/,
+  );
+  await assert.rejects(
+    windowAddress({
+      ...options,
+      readFile: serverFile(),
+      request: answer({ path: "https://evil.example/" }),
+    }),
+    /not its own/,
+  );
 });

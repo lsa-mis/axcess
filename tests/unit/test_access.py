@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from audit.web.access import (
     LOCAL_ONLY_MESSAGE,
+    NO_LAUNCH_KEY_MESSAGE,
     OTHER_SITE_MESSAGE,
     AccessPolicy,
     AccessRequest,
@@ -19,11 +20,13 @@ from audit.web.access import (
     tokens_match,
 )
 
-LOCAL = AccessPolicy()
+LOCAL = AccessPolicy(launch_key="launch-key")
 HOSTED = AccessPolicy(token="s3cret-token")
 
 
 def _request(**overrides: object) -> AccessRequest:
+    """A request from this computer with the local server's key, which is not
+    the hosted one's."""
     fields: dict[str, object] = {
         "method": "GET",
         "path": "/api/scans",
@@ -31,7 +34,7 @@ def _request(**overrides: object) -> AccessRequest:
         "host_header": "127.0.0.1:8765",
         "origin": None,
         "query_token": None,
-        "header_token": None,
+        "header_token": "launch-key",
         "cookie_token": None,
     }
     fields.update(overrides)
@@ -196,6 +199,49 @@ def test_a_non_ascii_token_is_refused_not_an_error() -> None:
 
 def test_an_empty_token_never_matches() -> None:
     assert tokens_match("", "") is False
+
+
+# --- The launch key, local mode (H1, plan step 3b) ------------------------
+
+
+@pytest.mark.parametrize("wrong", [None, "", "launch-keyx", "tökén"])
+def test_local_mode_needs_the_launch_key(wrong: str | None) -> None:
+    decision = decide(_request(header_token=wrong), LOCAL)
+    assert decision.refusal is not None
+    assert decision.refusal.status_code == 401
+    assert decision.refusal.message == NO_LAUNCH_KEY_MESSAGE
+    assert _status(_request(header_token=wrong, cookie_token="launch-key"), LOCAL) == 200
+
+
+def test_a_server_without_a_key_refuses_everything_but_health() -> None:
+    """Started some other way than ``audit serve``: it fails closed."""
+    keyless = AccessPolicy()
+    for supplied in (None, "", "launch-key"):
+        assert _status(_request(header_token=supplied, cookie_token=supplied), keyless) == 401
+    assert _status(_request(path="/health", header_token=None), keyless) == 200
+
+
+def test_the_launch_key_is_not_taken_from_the_address() -> None:
+    assert _status(_request(header_token=None, query_token="launch-key"), LOCAL) == 401
+
+
+def test_the_one_time_link_needs_no_key_but_this_computer() -> None:
+    assert _status(_request(path="/open", header_token=None), LOCAL) == 200
+    assert (
+        _status(_request(path="/open", header_token=None, host_header="evil.example"), LOCAL) == 403
+    )
+
+
+def test_two_local_servers_do_not_share_a_cookie() -> None:
+    """Browsers send one computer's cookies to all its ports."""
+    assert LOCAL.cookie_name("127.0.0.1:8765") != LOCAL.cookie_name("127.0.0.1:8766")
+    assert HOSTED.cookie_name("axcess.example:8765") == "aa_access"
+
+
+def test_a_policy_does_not_print_its_secrets() -> None:
+    shown = repr(AccessPolicy(token="s3cret-token", launch_key="launch-key"))
+    assert "s3cret-token" not in shown
+    assert "launch-key" not in shown
 
 
 # --- audit serve refuses another address without a token -----------------

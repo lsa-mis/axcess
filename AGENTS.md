@@ -514,7 +514,8 @@ make frontend-build
 Use `make test` when the change crosses crawler, storage, or UI boundaries.
 Do not run external crawls, pull models, or expose a network listener without
 the user's approval. For local development, `make run` serves the existing UI
-at `http://127.0.0.1:8765/app/`; production/LAN hosting must follow
+at `http://127.0.0.1:8765/app/`, to a browser that has opened its one-time
+link (`uv run audit link` prints a new one); production/LAN hosting must follow
 `docs/hosting.md` and use `AUDIT_ACCESS_TOKEN`.
 
 ## Permissions

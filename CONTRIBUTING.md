@@ -16,9 +16,13 @@ make setup            # Python packages, Playwright Chromium, data/ folders
 make migrate          # create or upgrade data/audit.db
 make frontend-build   # install and build the React review app
 make alfa-install     # optional: the Siteimprove Alfa rule engine
-make run              # http://127.0.0.1:8765/app/ with auto-reload
+make run              # prints a link to open, with auto-reload
 ```
 
+- The link `make run` prints lets one browser in. It works once, for 10
+  minutes; that browser then stays let in until the server stops, through every
+  reload. For another browser, run `uv run audit link`. For `make frontend-dev`,
+  run `uv run audit link --dev`.
 - `make run-stable` serves the same app without auto-reload. Use it for long
   login scans: the signed-in session lives only in the server's memory, so a
   reload interrupts the scan.

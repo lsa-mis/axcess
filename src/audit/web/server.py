@@ -166,6 +166,7 @@ from audit.web.export_readiness import (
     public_export_filename,
 )
 from audit.web.issue_share import IssueShareError, IssueShareResponse, issue_share
+from audit.web.launch import take_launch_key
 from audit.web.linked_files_queries import (
     DocumentHiddenLinksResponse,
     DocumentLinkStates,
@@ -183,6 +184,7 @@ from audit.web.local_sign_in import (
     SignInInProgressError,
     SignInRegistry,
 )
+from audit.web.open_links import add_open_link_routes
 from audit.web.pages_queries import ScanPagesResponse
 from audit.web.protected_api import build_protected_router
 from audit.web.protected_auth import (
@@ -4534,14 +4536,14 @@ def create_app(
         serving = blob_serving(mime, content_hash)
         return FileResponse(full, media_type=serving.media_type, headers=serving.headers)
 
-    # Outermost layer: Starlette runs the middleware added last first.
-    app.add_middleware(
-        AccessGate,
-        policy=AccessPolicy(
-            token=settings.access_token.strip(),
-            checks_off=settings.test_skip_access_checks,
-        ),
+    access_policy = AccessPolicy(
+        token=settings.access_token.strip(),
+        launch_key=take_launch_key(),
+        checks_off=settings.test_skip_access_checks,
     )
+    add_open_link_routes(app, access_policy)
+    # Outermost layer: Starlette runs the middleware added last first.
+    app.add_middleware(AccessGate, policy=access_policy)
     return app
 
 

@@ -1,3 +1,4 @@
+const fs = require("node:fs");
 const path = require("node:path");
 
 // Chromium renders at 1.2^level, so half-steps are about 10% a press, close
@@ -306,6 +307,36 @@ function stopChildProcess(child, { graceMs = BACKEND_STOP_TIMEOUT_MS } = {}) {
   });
 }
 
+// The address that opens Axcess in this shell's window, let in with the key
+// the backend made for this launch (audit.web.launch). The shell reads the key
+// from server.json, asks for a one-time link with it and opens that, so the
+// key itself is never in an address or on a command line.
+async function windowAddress({
+  origin,
+  dataRoot,
+  readFile = fs.readFileSync,
+  request = fetch,
+}) {
+  const server = JSON.parse(readFile(path.join(dataRoot, "server.json"), "utf8"));
+  // Another backend's file: its key would be refused, and is not ours to send.
+  if (server.address !== origin) {
+    throw new Error("The Axcess backend's server.json names another address.");
+  }
+  const response = await request(`${origin}/api/open-links`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Access-Token": server.key },
+    body: JSON.stringify({ next: "/app/" }),
+  });
+  if (!response.ok) {
+    throw new Error(`The Axcess backend refused to open its window (error ${response.status}).`);
+  }
+  const address = new URL((await response.json()).path, origin).href;
+  if (!isAxcessUrl(address, origin)) {
+    throw new Error("The Axcess backend gave an address that is not its own.");
+  }
+  return address;
+}
+
 module.exports = {
   BACKEND_STOP_TIMEOUT_MS,
   MAX_ZOOM_LEVEL,
@@ -320,6 +351,7 @@ module.exports = {
   isSafeExternalUrl,
   nextZoomLevel,
   portableDataDir,
+  windowAddress,
   windowsUpdateMethod,
   zoomActionFor,
   startupFailureDetails,

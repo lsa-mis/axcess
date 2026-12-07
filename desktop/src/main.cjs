@@ -14,6 +14,7 @@ const {
   isSafeExternalUrl,
   nextZoomLevel,
   portableDataDir,
+  windowAddress,
   windowsUpdateMethod,
   zoomActionFor,
   startupFailureDetails,
@@ -580,7 +581,12 @@ async function launch() {
   firstLaunch = false;
   await loadingShown;
   if (mainWindow && !mainWindow.isDestroyed()) {
-    await mainWindow.loadURL(`${backendOrigin}/app/`);
+    await mainWindow.loadURL(
+      await windowAddress({
+        origin: backendOrigin,
+        dataRoot: path.join(app.getPath("userData"), "data"),
+      }),
+    );
   }
   void checkForUpdates().catch(() => {});
 }

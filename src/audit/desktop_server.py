@@ -13,7 +13,6 @@ import argparse
 import asyncio
 import json
 import os
-import signal
 import sys
 import threading
 import time
@@ -26,6 +25,7 @@ import uvicorn
 from yoyo import get_backend, read_migrations
 
 from audit.config import get_settings
+from audit.web.launch import exit_cleanly_on_terminate, launched
 
 
 def bundled_migrations_dir() -> Path:
@@ -126,20 +126,6 @@ def apply_desktop_migrations(
         release_abandoned_migration_lock(backend)
         with backend.lock():
             backend.apply_migrations(backend.to_apply(migrations))
-
-
-def exit_cleanly_on_terminate() -> None:
-    """Turn SIGTERM into ``SystemExit`` so startup cleanup runs when the shell quits.
-
-    Python's default SIGTERM action ends the process without unwinding, which
-    skips the migration lock's cleanup.  uvicorn installs its own handlers once
-    it is serving.
-    """
-
-    def _terminate(_signum: int, _frame: object) -> None:
-        raise SystemExit(143)
-
-    signal.signal(signal.SIGTERM, _terminate)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -370,25 +356,28 @@ def main(argv: list[str] | None = None) -> None:
     settings.ensure_dirs()
     apply_desktop_migrations(settings.db_path)
 
-    # Import only after migrations and directory setup. ``server`` constructs
-    # its module-level FastAPI application using the current AUDIT_* settings.
-    from audit.web.server import app
+    # Makes this launch's key and server.json, which the shell reads to open
+    # its window (desktop/src/main.cjs).
+    with launched(settings, host=args.host, port=args.port):
+        # Import only after migrations and directory setup. ``server`` constructs
+        # its module-level FastAPI application using the current AUDIT_* settings.
+        from audit.web.server import app
 
-    server = DesktopServer(
-        uvicorn.Config(
-            app,
-            host=args.host,
-            port=args.port,
-            log_level="warning",
-            access_log=False,
-            # A connection still open at shutdown (a window that was not
-            # closed cleanly) is not waited for longer than this.
-            timeout_graceful_shutdown=5,
+        server = DesktopServer(
+            uvicorn.Config(
+                app,
+                host=args.host,
+                port=args.port,
+                log_level="warning",
+                access_log=False,
+                # A connection still open at shutdown (a window that was not
+                # closed cleanly) is not waited for longer than this.
+                timeout_graceful_shutdown=5,
+            )
         )
-    )
-    if args.exit_with_parent:
-        server.exit_when_input_closes()
-    server.run()
+        if args.exit_with_parent:
+            server.exit_when_input_closes()
+        server.run()
 
 
 if __name__ == "__main__":
