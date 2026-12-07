@@ -12,6 +12,8 @@ from typing import Any
 
 import pytest
 
+from audit.scan_defaults import SCAN_DEFAULTS
+
 from .test_accessibility_axe import _AXE_TEXT, _render_violations
 from .test_accessibility_axe import _SCAN_GROUPS as _GROUPS
 from .test_accessibility_axe import _open_scan_groups as _open_groups
@@ -203,6 +205,7 @@ async def test_fast_scan_starts_with_any_rule_check_tool(
 async def test_a_failed_start_reopens_the_folded_group_with_the_error(
     live_server: tuple[str, int],
     new_page: Any,
+    choose_option: Any,
 ) -> None:
     base, _ = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
@@ -211,9 +214,7 @@ async def test_a_failed_start_reopens_the_folded_group_with_the_error(
         "https://example.com/"
     )
     await _open_groups(page)
-    await page.get_by_label("Browser the site sees (user agent)").select_option(
-        label="Type your own…"
-    )
+    await choose_option(page, "Browser the site sees (user agent)", "custom")
     custom = page.get_by_role("textbox", name=re.compile(r"^Browser name to send"))
     await custom.fill("")
     # Folded again: a failed submit must reopen it so the alert's link
@@ -280,7 +281,7 @@ async def test_summary_rail_follows_the_switches_and_resets(
     await playwright_async.expect(
         summary.get_by_role("heading", name="What this scan will do")
     ).to_be_focused()
-    await playwright_async.expect(pages).to_have_value("10000")
+    await playwright_async.expect(pages).to_have_value(str(SCAN_DEFAULTS["max_pages"]))
     await playwright_async.expect(keyboard).to_be_checked()
 
 
