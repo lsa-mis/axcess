@@ -3883,4 +3883,4 @@ def _log_crawl_ended(
 
 
 def _finalize_scan(conn: sqlite3.Connection, scan_id: int, summary: CrawlSummary) -> None:
-    end_scan(conn, scan_id, summary.status, errors=summary.errors)
+    end_scan(conn, scan_id, summary.status, reason="", errors=summary.errors)

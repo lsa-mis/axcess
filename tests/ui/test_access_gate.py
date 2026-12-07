@@ -178,7 +178,9 @@ def test_hosted_mode_blocks_and_admits(hosted_app: FastAPI) -> None:
     # A wrong or non-ASCII token is a 401, never a 500 (review).
     assert TestClient(hosted_app).get("/api/scans?token=nope").status_code == 401
     assert (
-        TestClient(hosted_app).get("/api/scans", headers={"X-Access-Token": "tökén"}).status_code
+        TestClient(hosted_app)
+        .get("/api/scans", headers={"X-Access-Token": "tökén".encode()})
+        .status_code
         == 401
     )
 

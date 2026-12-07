@@ -1411,7 +1411,7 @@ def test_api_delete_scan_409s_when_scan_is_running(
 
     assert resp.status_code == 409
     detail = resp.json().get("detail", "")
-    assert "running" in detail.lower()
+    assert detail == "Stop the scan before you delete this report."
 
     check = _sqlite3.connect(str(db_path))
     try:

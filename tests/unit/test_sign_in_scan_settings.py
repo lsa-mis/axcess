@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from audit.config import Settings
+from audit.web import scan_settings
 from audit.web import server as srv
 
 # The settings a sign-in scan sets differently on purpose.
@@ -74,7 +75,7 @@ def test_only_the_sign_in_settings_differ(choices: dict[str, Any]) -> None:
 def test_the_ai_review_uses_the_model_chosen_in_ai_setup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(srv, "ai_semantic_model", lambda _settings: "chosen-text-model")
+    monkeypatch.setattr(scan_settings, "ai_semantic_model", lambda _settings: "chosen-text-model")
     _public, signed_in = _both()
     assert signed_in.semantic_model == "chosen-text-model"
 

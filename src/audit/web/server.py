@@ -575,19 +575,26 @@ class _ProtectedRequestBodyLimitMiddleware:
                 return
 
         received_bytes = 0
+        too_large = False
 
         async def limited_receive() -> Message:
-            nonlocal received_bytes
+            nonlocal received_bytes, too_large
             message = await receive()
             if message["type"] == "http.request":
                 received_bytes += len(message.get("body", b""))
                 if received_bytes > self.max_body_bytes:
+                    too_large = True
                     raise _ProtectedRequestBodyTooLargeError
             return message
 
         try:
             await self.app(scope, limited_receive, send)
-        except _ProtectedRequestBodyTooLargeError:
+        except Exception:
+            # Asked of the flag, not of the exception's type: Starlette's
+            # middleware layers pass it on inside an ExceptionGroup (seen with
+            # 1.10), and the answer was then a 500.
+            if not too_large:
+                raise
             # This occurs while FastAPI is trying to parse a request body, so
             # no endpoint response has started yet. Return a fixed error which
             # cannot echo a target URL, pairing code, or JSON fragment.

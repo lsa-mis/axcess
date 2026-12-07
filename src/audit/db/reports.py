@@ -52,8 +52,12 @@ def end_scan(
     errors: int | None = None,
     keep_finished_at: bool = False,
 ) -> None:
-    """End a scan's row in one write: how it ended, when, why it failed (or
-    no reason), and its page count; then its pages found.
+    """End a scan's row in one write: how it ended, when, why it failed, and
+    its page count; then its pages found.
+
+    Without a ``reason``, one already saved stays, and the column is not named:
+    Stop must also work on a database from before migration 0021. An empty
+    ``reason`` clears it, which only the crawl's own finish does.
 
     The one way every path ends a scan (2026-12-04): the crawl's own finish,
     Stop, the clean-up of scans left running at start-up, a hosted scan whose
@@ -67,17 +71,18 @@ def end_scan(
     finished = (
         "COALESCE(finished_at, CURRENT_TIMESTAMP)" if keep_finished_at else "CURRENT_TIMESTAMP"
     )
+    set_reason = "" if reason is None else "failure_reason = NULLIF(?, ''),"
     conn.execute(
         f"""
         UPDATE scans
            SET status = ?,
                finished_at = {finished},
-               failure_reason = ?,
+               {set_reason}
                page_count = (SELECT COUNT(*) FROM pages WHERE pages.scan_id = scans.id),
                error_count = COALESCE(?, error_count)
          WHERE id = ?
-        """,  # noqa: S608, the only interpolation is one of two fixed expressions
-        (status, reason, errors, scan_id),
+        """,  # noqa: S608, only fixed expressions are interpolated
+        (status, *(() if reason is None else (reason,)), errors, scan_id),
     )
     record_pages_found(conn, scan_id)
 
