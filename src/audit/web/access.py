@@ -53,6 +53,8 @@ from starlette.datastructures import Headers
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from audit.web.security_log import SecurityLog, noting
+
 ACCESS_COOKIE = "aa_access"
 #: How long a browser keeps a local server's cookie. The key in it ends with
 #: the server, so this only has to outlast closing and reopening the browser.
@@ -60,6 +62,7 @@ _LOCAL_COOKIE_S = 30 * 24 * 60 * 60
 OPEN_PATH = "/open"
 #: The mark a program of ours puts on its requests (``audit.actions.client``).
 CLIENT_HEADER = "x-axcess-client"
+_KNOWN_CLIENTS = frozenset({"command-line", "mcp"})
 #: Said with the list of reports: how many a program is not shown.
 HIDDEN_REPORTS_HEADER = "X-Axcess-Hidden-Reports"
 #: In the request's scope: it comes from a program, not from the app window or
@@ -321,6 +324,14 @@ def refusal_response(refusal: Refusal, scope: Scope) -> Response:
     return PlainTextResponse(refusal.message, status_code=refusal.status_code)
 
 
+def _cause(refusal: Refusal, request: AccessRequest) -> str:
+    if refusal.status_code == 401:
+        given = request.header_token or request.cookie_token or request.query_token
+        # Also an old one: the key of a server that has been restarted since.
+        return "wrong_key" if given else "no_key"
+    return "other_website" if refusal.message == OTHER_SITE_MESSAGE else "other_computer"
+
+
 class AccessGate:
     """ASGI middleware applying :func:`decide` to every HTTP and WebSocket request.
 
@@ -328,26 +339,88 @@ class AccessGate:
     else runs for a refused request.
     """
 
-    def __init__(self, app: ASGIApp, policy: AccessPolicy) -> None:
+    def __init__(
+        self, app: ASGIApp, policy: AccessPolicy, events: SecurityLog | None = None
+    ) -> None:
         self.app = app
         self.policy = policy
+        self.events = events
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in {"http", "websocket"}:
             await self.app(scope, receive, send)
             return
-        decision = decide(request_from_scope(scope, self.policy), self.policy)
+        request = request_from_scope(scope, self.policy)
+        decision = decide(request, self.policy)
         if decision.refusal is not None:
+            if self.events is not None:
+                self.events.refusal(
+                    _cause(decision.refusal, request),
+                    sender=request.client_host,
+                    method=request.method,
+                    path=request.path,
+                )
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1008})
                 return
             await refusal_response(decision.refusal, scope)(scope, receive, send)
             return
-        scope[PROGRAM_SCOPE_KEY] = decision.by_header or CLIENT_HEADER in Headers(scope=scope)
-        if not decision.set_cookie:
+        mark = Headers(scope=scope).get(CLIENT_HEADER)
+        scope[PROGRAM_SCOPE_KEY] = decision.by_header or mark is not None
+        if decision.set_cookie:
+            send = self._with_cookie(scope, send)
+        if (
+            self.events is None
+            or scope["type"] != "http"
+            or request.path.startswith(_OWN_GATE_PREFIXES)
+        ):
             await self.app(scope, receive, send)
             return
-        await self.app(scope, receive, self._with_cookie(scope, send))
+        client = mark if mark in _KNOWN_CLIENTS else "program" if mark or decision.by_header else ""
+        await self._recorded(
+            scope, receive, send, request, client=client or "window", events=self.events
+        )
+
+    async def _recorded(
+        self,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        request: AccessRequest,
+        *,
+        client: str,
+        events: SecurityLog,
+    ) -> None:
+        """Run the app, and record what came of the request (``SecurityLog``)."""
+        with noting() as facts:
+
+            def record(status: int) -> None:
+                route = getattr(scope.get("route"), "path", None)
+                events.request(
+                    request.method,
+                    request.path,
+                    client=client,
+                    status=status,
+                    route=route,
+                    facts=facts,
+                )
+
+            answered = False
+
+            async def send_recorded(message: Message) -> None:
+                nonlocal answered
+                if message["type"] == "http.response.start":
+                    answered = True
+                    record(int(message["status"]))
+                await send(message)
+
+            try:
+                await self.app(scope, receive, send_recorded)
+            finally:
+                # It failed, or the program went away before the answer. The
+                # change may have been made all the same.
+                if not answered:
+                    record(500)
 
     def _with_cookie(self, scope: Scope, send: Send) -> Send:
         cookie = access_cookie(self.policy, scope).encode("latin-1")

@@ -140,6 +140,7 @@ from audit.web import (
     local_sign_in,
     pages_queries,
     program_access,
+    security_log,
 )
 from audit.web.access import (
     HIDDEN_REPORTS_HEADER,
@@ -204,6 +205,7 @@ from audit.web.protected_auth import (
     require_same_origin,
 )
 from audit.web.scan_settings import ScanFormSettings, build_crawl_config, new_scan_form
+from audit.web.security_log import SecurityLog
 
 log = get_logger(__name__)
 #: How long quitting waits for a running scan to stop and close its browser
@@ -1402,6 +1404,7 @@ def create_app(
         if request.scope.get(PROGRAM_SCOPE_KEY):
             raise HTTPException(status_code=403, detail=program_access.ONLY_IN_APP_MESSAGE)
         program_access.save(settings, body)
+        security_log.note(sign_in_reports=body.sign_in_reports)
         log.info("program_access.changed", sign_in_reports=body.sign_in_reports)
         return body
 
@@ -3998,6 +4001,7 @@ def create_app(
             if existing is None:
                 raise HTTPException(status_code=404, detail="Finding not found")
             try:
+                security_log.note(status=status)
                 updated = repo.bulk_set_findings_status(
                     conn,
                     finding_ids=[finding_id],
@@ -4043,6 +4047,7 @@ def create_app(
             _require_protected_bulk_access(conn, request, settings, finding_ids, table="findings")
             _refuse_sign_in_occurrences(conn, request, finding_ids, table="findings")
             try:
+                security_log.note(status=status, numbers=finding_ids, count=len(finding_ids))
                 updated = repo.bulk_set_findings_status(
                     conn,
                     finding_ids=finding_ids,
@@ -4081,6 +4086,7 @@ def create_app(
             )
             _refuse_sign_in_occurrences(conn, request, finding_ids, table="page_a11y_findings")
             try:
+                security_log.note(status=status, numbers=finding_ids, count=len(finding_ids))
                 updated = repo.bulk_set_a11y_findings_status(
                     conn,
                     finding_ids=finding_ids,
@@ -4126,6 +4132,7 @@ def create_app(
             if existing is None:
                 raise HTTPException(status_code=404, detail="Finding not found")
             try:
+                security_log.note(status=status)
                 updated = repo.bulk_set_a11y_findings_status(
                     conn,
                     finding_ids=[finding_id],
@@ -4620,7 +4627,13 @@ def create_app(
     )
     add_open_link_routes(app, access_policy)
     # Outermost layer: Starlette runs the middleware added last first.
-    app.add_middleware(AccessGate, policy=access_policy)
+    app.add_middleware(
+        AccessGate,
+        policy=access_policy,
+        # Not in the test suite, whose requests would fill the developer's own
+        # record; the gate's own tests turn both on.
+        events=None if access_policy.checks_off else SecurityLog(settings.log_dir),
+    )
     return app
 
 
@@ -5150,7 +5163,12 @@ def _prepare_scan_row(db_path: Path, config: CrawlConfig) -> int:
             "INSERT INTO scans (seed_url, status, config_json) VALUES (?, 'running', ?)",
             (seed_url, config_json_for_scan(config)),
         )
-        return int(cur.lastrowid or 0)
+        scan_id = int(cur.lastrowid or 0)
+        security_log.note(report=scan_id)
+        if not config.documents_signed_in:
+            # Behind a sign-in an address can hold details of the session.
+            security_log.note(address=security_log.site(seed_url))
+        return scan_id
     finally:
         conn.close()
 

@@ -44,6 +44,7 @@ from pathlib import Path
 import httpx
 
 from audit.config import Settings
+from audit.web.access import CLIENT_HEADER
 
 KEY_ENV = "AUDIT_LAUNCH_KEY"
 SERVER_FILE = "server.json"
@@ -119,18 +120,26 @@ def read_running_server(settings: Settings) -> RunningServer | None:
         return None
 
 
-def new_link(address: str, key: str, *, next_path: str = "/app/", base: str | None = None) -> str:
+def new_link(
+    address: str,
+    key: str,
+    *,
+    next_path: str = "/app/",
+    base: str | None = None,
+    client: str | None = None,
+) -> str:
     """Ask a server for a one-time link (``audit.web.open_links``).
 
     ``base`` is the address to put in the link when it is not the server's
     own: the frontend development server passes ``/open`` on to this one.
+    ``client`` says who asks, for the server's record (``audit.web.security_log``).
     """
     try:
         # Never through a proxy: the key must not leave this computer.
         response = httpx.post(
             f"{address}/api/open-links",
             json={"next": next_path},
-            headers={"X-Access-Token": key},
+            headers={"X-Access-Token": key, **({CLIENT_HEADER: client} if client else {})},
             timeout=10.0,
             trust_env=False,
         )

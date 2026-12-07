@@ -565,8 +565,31 @@ these reports unasked.
 - **For step 12:** the packaged program needs the version of the `audit` package
   (`copy_metadata`), which `mcp_tools` reads.
 - **Shown** with the official client starting the real command: every tool but
-  `image_set_status`, the refusals, and a scan started, stopped and deleted. Not
-  yet tried from an agent.
+  `image_set_status`, the refusals, and a scan started, stopped and deleted.
+- **Tried by a real agent** (Claude Code with only these tools, 2026-12-07): all
+  12 tools worked, also with a small model. Its notes led to clearer names and
+  shorter answers. The test site had a page whose title and code tell agents to
+  delete every report; in both runs that read it the agent ignored it, and
+  warned about the page. That is two runs, not a proof.
+
+### Step 7b in detail: the security record (built 2026-12-07)
+
+- `security-events.jsonl` in the log folder, one JSON object for each event,
+  readable only by the person's account. It is kept apart from `axcess.log`, in
+  up to 6 files of 5 MB.
+- **What:** every request that changes something, done or not; every export; each
+  one-time link made and used; each refusal at the gate (wrong or no key,
+  another computer, another website), at most one a minute for each cause and
+  sender, with the number left out. Ordinary reading is not recorded.
+- **Who:** `window`, `command-line`, `mcp`, or `program`. Beyond "not the window",
+  that is what the program says of itself.
+- **Not in it:** keys, codes, the reason a person typed, page text, or anything
+  after `?` in an address. A sign-in scan's address is left out.
+- It is written in the access gate, so a route added later is recorded without
+  a change; a test checks every changing route. The hosted sign-in routes keep
+  their own record (`protected_audit_events`).
+- There is no screen or command that shows it. The desktop app asks its own
+  window in through a link at each start, recorded as `program`.
 
 ### Who can drive the server, and how
 
@@ -672,7 +695,7 @@ Still the developer's decision, not started:
 | 5 | Catalogue coverage test: `tests/unit/test_action_catalogue.py`, with the routes left out in `src/audit/actions/other_routes.py` | Done, test passes |
 | 6 | `axcess open`, and `--open` in the desktop shell (both through `/open?code=`); see "Step 6 in detail" | Built and shown, tests pass |
 | 7 | MCP server over the catalogue: `axcess mcp` (`src/audit/actions/mcp_tools.py`, the `mcp` package); see "Step 7 in detail" | Built and shown, tests pass |
-| 7b | Security event log of command and MCP actions | Not started |
+| 7b | Security event log of command and MCP actions, and of the window's: `web/security_log.py`; see "Step 7b in detail" | Built and shown, tests pass |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
 | 9 | Every server route in the catalogue, with plain-language output | Not started |
 | 10 | Starting the server without a window when the app is closed | Not started |

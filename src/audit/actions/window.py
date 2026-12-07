@@ -31,6 +31,7 @@ from audit.actions.client import (
     NOT_RUNNING_MESSAGE,
     WRONG_KEY_MESSAGE,
     ActionError,
+    ClientName,
     Problem,
     find_server,
 )
@@ -61,6 +62,7 @@ def open_screen(
     server_address: str | None = None,
     link_only: bool = False,
     dev: bool = False,
+    client: ClientName = "command-line",
 ) -> Opened:
     """Open ``address`` in the app or a browser. Raises :class:`ActionError`."""
     path = app_path(address)
@@ -77,7 +79,11 @@ def open_screen(
         return Opened(shown, "app")
     try:
         link = new_link(
-            server.address, server.key, next_path=path, base=DEV_ADDRESS if dev else None
+            server.address,
+            server.key,
+            next_path=path,
+            base=DEV_ADDRESS if dev else None,
+            client=client,
         )
     except ServerNotRunningError as exc:
         if isinstance(exc.__cause__, httpx.HTTPStatusError):

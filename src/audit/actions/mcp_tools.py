@@ -140,7 +140,7 @@ def _open_screen(arguments: dict[str, Any], server_address: str | None) -> str:
     if set(arguments) - set(OpenScreen.model_fields):
         raise ActionError(Problem.WRONG_INPUT, "open_screen takes only an address.")
     address = str(arguments.get("address") or "/")
-    opened = open_screen(get_settings(), address, server_address=server_address)
+    opened = open_screen(get_settings(), address, server_address=server_address, client="mcp")
     if opened.opened_in is None:
         raise ActionError(
             Problem.OTHER,

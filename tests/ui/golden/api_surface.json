@@ -1067,7 +1067,7 @@
       }
     ],
     "middleware": [
-      ["AccessGate", null, ["policy"]],
+      ["AccessGate", null, ["events", "policy"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],
@@ -2168,7 +2168,7 @@
       }
     ],
     "middleware": [
-      ["AccessGate", null, ["policy"]],
+      ["AccessGate", null, ["events", "policy"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],
@@ -3255,7 +3255,7 @@
       }
     ],
     "middleware": [
-      ["AccessGate", null, ["policy"]],
+      ["AccessGate", null, ["events", "policy"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],
@@ -4356,7 +4356,7 @@
       }
     ],
     "middleware": [
-      ["AccessGate", null, ["policy"]],
+      ["AccessGate", null, ["events", "policy"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],

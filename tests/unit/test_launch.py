@@ -117,6 +117,8 @@ def test_a_link_is_asked_for_with_the_key_in_a_header(monkeypatch: pytest.Monkey
     assert new_link(*server) == "http://127.0.0.1:8765/open?code=abc"
     assert new_link(*server, base="http://localhost:5173") == "http://localhost:5173/open?code=abc"
     assert sent["headers"] == {"X-Access-Token": "k3y"}
+    new_link(*server, client="mcp")
+    assert sent["headers"] == {"X-Access-Token": "k3y", "x-axcess-client": "mcp"}
     assert sent["trust_env"] is False
 
 

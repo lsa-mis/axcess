@@ -64,9 +64,14 @@ def _access_checks_off(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def access_checks_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Build apps made after this with the access gate on, as a real server has it."""
+def access_checks_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Build apps made after this with the access gate on, as a real server has it.
+
+    The gate then records what it lets in and refuses (``audit.web.security_log``):
+    here, not in the developer's own log folder.
+    """
     monkeypatch.setenv("AUDIT_TEST_SKIP_ACCESS_CHECKS", "0")
+    monkeypatch.setenv("AUDIT_LOG_DIR", str(tmp_path / "logs"))
 
 
 # Both ``browser`` fixtures (the tests/integration and tests/ui conftests)

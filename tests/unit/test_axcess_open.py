@@ -149,7 +149,13 @@ def test_without_the_app_a_one_time_link_opens_in_the_browser(
     assert shown == {"result": {"app_address": "/scans/12", "opened_in": "browser", "link": None}}
     assert computer.browser == [LINK]
     assert computer.links == [
-        {"address": ADDRESS, "key": "k3y", "next_path": "/app/scans/12", "base": None}
+        {
+            "address": ADDRESS,
+            "key": "k3y",
+            "next_path": "/app/scans/12",
+            "base": None,
+            "client": "command-line",
+        }
     ]
 
 
