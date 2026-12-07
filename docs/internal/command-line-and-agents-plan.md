@@ -332,6 +332,50 @@ first").
 - Continue scan's dialog asks for user name and password; nothing from the
   sign-in is stored (the developer's choice, 2026-12-04).
 
+### Step 3g in detail: public scans stay off the private network (review H3)
+
+Decided by the developer, 2026-12-04 to 12-07: a public start address loads
+no private address; a private start address (an intranet site) may load
+from any private address, so its styling loads; which pages are crawled does
+not change; Alfa runs only in the scan browser (done, 3196e0e8).
+
+**Tested on 127.0.0.1, 2026-12-07** (Playwright's Chromium 145; a page
+marked public with `--ip-address-space-overrides=127.0.0.1:8945=public`,
+loading from a second local server):
+
+| What | Result |
+| --- | --- |
+| Playwright `route("**/*")` on the context | **Turns the HTTP cache off**: the stylesheet was fetched again for the second page. Every page would re-download its styles and scripts. Rejected for page loads. |
+| Chromium's own Local Network Access (no Axcess code) | A public page's image, `fetch()` and iframe to the private server were **blocked**; the cache still worked. It checks the address Chromium actually connects to, so DNS rebinding does not get past it. |
+| The main page itself moving to a private address (redirect, `location`) | **Not blocked** by Chromium: the private server was reached. |
+| A visible browser window ("Show the scanning browser window") | The page **stalled** on a permission prompt until the load timed out; "Allow" would let the request through. With `--deny-permission-prompts` it loaded and the private requests were blocked. |
+| CDP `Fetch.enable` for `resourceType: "Document"` only, on a page's CDP session | Blocked the main-page jump to the private server; the stylesheet was still cached across pages; coexists with Playwright's own `route` (Click-Through's safety guard adds one). |
+
+**Design (to build):**
+
+1. One address rule, in `protected/egress.py` beside the sign-in scans'
+   (`_require_public_resolution`): given the start host's class, a public
+   start allows only global addresses; a private start allows any address
+   except link-local (169.254.0.0/16, fe80::/10, the cloud metadata range).
+   Resolve with `asyncio.to_thread` and cache per host for a short time.
+2. The crawl's HTTP client (pages, robots.txt, sitemaps, images, linked
+   files): a request hook applying the rule to every request and redirect
+   hop. The local AI client must stop sharing the crawl's client
+   (`model_http_client`): it talks to 127.0.0.1 by design.
+3. The scan browser: one shared launch for every browser that loads a
+   scanned page over the network (`js_fetcher.py`, `page_inspector.py`;
+   check `linked_files/google.py`), with `--deny-permission-prompts`, and
+   a page guard that intercepts `Document` requests only (CDP `Fetch`) and
+   applies the rule. Subresources and iframes are left to Chromium's Local
+   Network Access, which keeps the cache.
+4. Known gaps to state in the code: from a private start, Chromium allows a
+   page to load link-local addresses (only the main page is checked by
+   Axcess); a popup opened by a page has no guard (Click-Through's safety
+   guard already closes or blocks those).
+5. Show it: a public-start scan of a local site marked public, before and
+   after, with the private server's hits counted; and an intranet-style
+   start loading styles from a second private server.
+
 ### Who can drive the server, and how
 
 What the access gate (`src/audit/web/access.py`) allows, now (step 3) and
@@ -417,7 +461,7 @@ Still the developer's decision, not started:
 | 3d | Safe `/blobs` (review H2): `web/blob_response.py`, raster inline, SVG and the rest as sandboxed downloads; both image downloaders share `image_type`, which keeps a picture sent with another type by reading its bytes (every image is checked) | Built, tests not run |
 | 3e | Export text forcing (review M3) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
 | 3f | Package upgrades and image decoding limits (review H5): Pillow 13.0.0, Starlette 1.10.0, python-multipart 0.0.34, urllib3 2.8.0, soupsieve 4.1.3, h2 4.4.1, hpack 4.2.0 (FastAPI not needed); `image_decode.open_web_image` for every scanned picture (browser formats only, nothing over Pillow's pixel limit); image downloads streamed with the byte cap; Dependabot and a CI advisory job | Built, tests not run |
-| 3g | Egress policy for public scans (review H3) | Not started |
+| 3g | Egress policy for public scans (review H3): see "Step 3g in detail" | Designed and tested (2026-12-07), not built |
 | 4 | Action catalogue and generated subcommands, first actions | Not started |
 | 5 | Catalogue coverage test | Not started |
 | 6 | `axcess open`, and `--open` in the desktop shell (both through `/open?code=`) | Not started |
