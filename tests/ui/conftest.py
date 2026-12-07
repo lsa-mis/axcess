@@ -16,6 +16,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 import pytest_asyncio
 import uvicorn
@@ -186,6 +187,28 @@ def client(seeded_db: tuple[Path, Path, int]) -> TestClient:
     """FastAPI TestClient pointed at the seeded DB + blob store."""
     db_path, blob_dir, _ = seeded_db
     return TestClient(create_app(db_path=db_path, blob_dir=blob_dir))
+
+
+def through(client: TestClient) -> httpx.MockTransport:
+    """Send the ``axcess`` command's requests to the app under test.
+
+    The test client may be built on another HTTP library than the command
+    (Starlette uses ``httpx2`` when it is installed), so requests and answers are
+    passed on as plain values.
+    """
+
+    def send(request: httpx.Request) -> httpx.Response:
+        answer = client.request(
+            request.method,
+            str(request.url),
+            headers=dict(request.headers),
+            content=request.content,
+        )
+        return httpx.Response(
+            answer.status_code, headers=dict(answer.headers), content=answer.content
+        )
+
+    return httpx.MockTransport(send)
 
 
 @pytest.fixture

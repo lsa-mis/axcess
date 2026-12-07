@@ -133,7 +133,8 @@ other Asana project on behalf of this repo.
 - `src/audit/actions/` is the action catalogue (`catalogue.py`), the client
   that runs an action on the server (`client.py`), the plain output
   (`plain.py`) and the `axcess` command generated from them (`command.py`).
-  `window.py` is `axcess open`.
+  `window.py` is `axcess open`, and `mcp_tools.py` is `axcess mcp`: the same
+  actions as tools for an outside AI agent.
   Add an action to the catalogue only; the command follows. Routes that are
   not actions are listed in `other_routes.py`, with the reason.
 - `src/audit/web/issues.py` is the canonical unified-issue projection.

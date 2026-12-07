@@ -26,7 +26,7 @@ from audit.web.launch import KEY_ENV
 from audit.web.program_access import ACCESS_FILE
 from audit.web.server import create_app
 
-from .conftest import _pixel_png
+from .conftest import _pixel_png, through
 
 pytestmark = pytest.mark.ui
 
@@ -327,7 +327,7 @@ def test_the_command_says_why_and_what_is_left_out(case: Case) -> None:
             action.input(**given),
             Server(LOCAL, KEY),
             client="command-line",
-            transport=case.program._transport,
+            transport=through(case.program),
         )
 
     with pytest.raises(ActionError, match="made with a sign-in") as caught:

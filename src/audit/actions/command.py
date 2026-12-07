@@ -21,11 +21,10 @@ from dataclasses import asdict
 from typing import Annotated, Any, Literal, NoReturn, get_args, get_origin
 
 import typer
-from pydantic import ValidationError
 
 from audit.actions.catalogue import ACTIONS, GROUPS, Action, ActionInput
-from audit.actions.client import ActionError, Problem, find_server, run_action
-from audit.actions.plain import PAGE_TEXT_NOTICE, hidden_reports, text
+from audit.actions.client import ActionError, Problem, find_server, read_input, run_action
+from audit.actions.plain import hidden_reports, text
 from audit.actions.window import open_screen
 from audit.config import get_settings
 
@@ -54,6 +53,13 @@ _ServerOption = Annotated[
 ]
 
 
+MCP_HELP = """\
+This command is for an AI agent's program, which starts it and talks to it.
+To add Axcess to Claude Code, run this, with the path of your Axcess folder:
+  claude mcp add axcess -- uv --directory /path/to/axcess run axcess mcp
+For another agent, give it this command: uv --directory /path/to/axcess run axcess mcp"""
+
+
 def build_app(actions: tuple[Action[Any], ...] = ACTIONS) -> typer.Typer:
     app = typer.Typer(
         help=(
@@ -70,7 +76,19 @@ def build_app(actions: tuple[Action[Any], ...] = ACTIONS) -> typer.Typer:
             app.add_typer(groups[about], name=about)
         groups[about].command(verb, help=action.summary)(_command(action))
     app.command("open", help="Open a screen of the app, for a person to look at.")(_open)
+    app.command("mcp", help="Give these actions to an AI agent, as an MCP server.")(_mcp)
     return app
+
+
+def _mcp(server: _ServerOption = None) -> None:
+    """Runs until the agent's program ends it. Not for a person to type."""
+    if sys.stdin.isatty():
+        typer.echo(MCP_HELP, err=True)
+        raise typer.Exit(code=int(Problem.WRONG_INPUT))
+    # Here, not at the top: it is slow to load, and no other command needs it.
+    from audit.actions.mcp_tools import serve
+
+    serve(server)
 
 
 def _open(
@@ -123,7 +141,7 @@ def _command(action: Action[Any]) -> Any:
         address = options.pop(_SERVER)
         yes = options.pop(_YES, False)
         try:
-            given = _input(action, options)
+            given = read_input(action, options)
             server = find_server(get_settings(), address)
             if action.confirm is not None and not yes:
                 _ask(action.confirm(given))
@@ -177,19 +195,6 @@ def _parameter(name: str, annotation: Any, default: Any) -> inspect.Parameter:
     )
 
 
-def _input(action: Action[Any], options: dict[str, Any]) -> ActionInput:
-    try:
-        given: ActionInput = action.input(**options)
-    except ValidationError as exc:
-        problems = []
-        for error in exc.errors():
-            message = error["msg"].removeprefix("Value error, ")
-            name = str(error["loc"][0]).replace("_", "-") if error["loc"] else ""
-            problems.append(f"{name}: {message}" if name else message)
-        raise ActionError(Problem.WRONG_INPUT, "\n".join(problems)) from exc
-    return given
-
-
 def _ask(question: str) -> None:
     if not sys.stdin.isatty():
         raise ActionError(
@@ -201,11 +206,8 @@ def _ask(question: str) -> None:
 
 def _show(action: Action[Any], given: ActionInput, result: Any, *, as_json: bool) -> None:
     if as_json:
-        shown: dict[str, Any] = {"result": result}
-        if action.page_text:
-            shown["untrusted"] = {"notice": PAGE_TEXT_NOTICE, "fields": list(action.page_text)}
         # ASCII only: a control character from a page stays a harmless \\u escape.
-        typer.echo(json.dumps(shown, indent=2))
+        typer.echo(json.dumps(action.as_data(result), indent=2))
         return
     for line in action.lines(given, result):
         typer.echo(line)

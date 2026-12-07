@@ -13,6 +13,8 @@ from audit.actions.client import ActionError, Problem, Server, run_action
 from audit.db import repo
 from audit.db.schema import connect
 
+from .conftest import through
+
 pytestmark = pytest.mark.ui
 
 
@@ -54,7 +56,7 @@ def _do(client: TestClient, name: str, **given: Any) -> tuple[Any, list[str]]:
         asked,
         Server("http://testserver", ""),
         client="command-line",
-        transport=client._transport,
+        transport=through(client),
     )
     return result, list(action.lines(asked, result))
 

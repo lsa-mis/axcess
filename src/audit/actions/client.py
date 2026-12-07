@@ -23,6 +23,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
+from pydantic import ValidationError
 
 from audit.actions.catalogue import Action, ActionInput, RefusedError
 from audit.actions.plain import hidden_reports
@@ -96,6 +97,20 @@ def find_server(settings: Settings, address: str | None = None) -> Server:
         # A hosted server writes no server.json.
         return Server(DEFAULT_ADDRESS, token)
     raise ActionError(Problem.NOT_RUNNING, NOT_RUNNING_MESSAGE)
+
+
+def read_input(action: Action[Any], given: dict[str, Any]) -> ActionInput:
+    """``given``, checked. Raises :class:`ActionError` naming what is wrong."""
+    try:
+        read: ActionInput = action.input(**given)
+    except ValidationError as exc:
+        problems = []
+        for error in exc.errors():
+            message = error["msg"].removeprefix("Value error, ")
+            name = str(error["loc"][0]).replace("_", "-") if error["loc"] else ""
+            problems.append(f"{name}: {message}" if name else message)
+        raise ActionError(Problem.WRONG_INPUT, "\n".join(problems)) from exc
+    return read
 
 
 def run_action(

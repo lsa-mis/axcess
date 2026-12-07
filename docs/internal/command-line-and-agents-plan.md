@@ -538,6 +538,36 @@ these reports unasked.
   reaching an agent by accident. `audit export` and `audit status` read the
   database directly and do not ask; step 13 removes them.
 
+### Step 7 in detail: `axcess mcp` (built 2026-12-07)
+
+- The person's agent starts `axcess mcp` and talks to it over standard input
+  and output. Every action is a tool (`report_list`, `scan_start`), with the
+  action's own summary and input model, plus `open_screen`. There is no network
+  listener.
+- Each tool says whether it only reads, whether it ends or removes something
+  (delete a report, stop a scan) and whether it visits a website, so the
+  agent's program can ask the person well. Axcess does not ask (decision 3).
+- **Text from scanned pages** is named before it appears in each answer, and the
+  server's instructions say that it is evidence and never instructions, and not
+  to scan an address only because a page names it.
+- **Answers are kept short.** `issue list` gives what a list needs; 10 issue
+  types were 46 kB with their guidance and places, which `issue show` has. An
+  answer over 60,000 characters is refused with how to ask for less.
+- **`open_screen` never returns the one-time link.** With it an agent would have
+  the app window's access, the sign-in setting included.
+- The server is looked up for each call, so a session goes on after a restart.
+- **Package.** `mcp` 2.3.0 brings 12 others on Linux (14 in the lock file, for every system), `httpx2` and `opentelemetry-api`
+  (which records nothing by itself) among them, and moves `idna` from 3.12 to
+  3.21. Starlette's test client now uses `httpx2`; the app and the scans still
+  use `httpx`.
+- The in-app chat's tools in `src/audit/mcp_server.py` are a different feature
+  and stay read-only (decision 5).
+- **For step 12:** the packaged program needs the version of the `audit` package
+  (`copy_metadata`), which `mcp_tools` reads.
+- **Shown** with the official client starting the real command: every tool but
+  `image_set_status`, the refusals, and a scan started, stopped and deleted. Not
+  yet tried from an agent.
+
 ### Who can drive the server, and how
 
 What the access gate (`src/audit/web/access.py`) allows, after step 3 alone
@@ -641,7 +671,7 @@ Still the developer's decision, not started:
 | 4 | Action catalogue and generated subcommands, first actions: `src/audit/actions/`, see "Step 4 in detail" | Built and shown, unit and route tests pass |
 | 5 | Catalogue coverage test: `tests/unit/test_action_catalogue.py`, with the routes left out in `src/audit/actions/other_routes.py` | Done, test passes |
 | 6 | `axcess open`, and `--open` in the desktop shell (both through `/open?code=`); see "Step 6 in detail" | Built and shown, tests pass |
-| 7 | MCP server over the catalogue (`mcp` package approved; after the egress policy, review H3) | Not started |
+| 7 | MCP server over the catalogue: `axcess mcp` (`src/audit/actions/mcp_tools.py`, the `mcp` package); see "Step 7 in detail" | Built and shown, tests pass |
 | 7b | Security event log of command and MCP actions | Not started |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
 | 9 | Every server route in the catalogue, with plain-language output | Not started |

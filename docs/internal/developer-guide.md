@@ -244,6 +244,7 @@ repository root with `uv run axcess`:
 | `axcess occurrence list 12 --criterion 1.4.3` | Occurrences with their numbers |
 | `axcess occurrence set-status 40 fixed --reason "…"`, `image set-status 3 reviewing` | Change a status |
 | `axcess scan start https://www.example.edu/ --max-pages 25`, `scan status`, `scan stop 12` | Start a scan, see how far it is, stop it |
+| `axcess mcp` | The same actions as tools for an AI agent. The agent's program starts it. For Claude Code: `claude mcp add axcess -- uv --directory /path/to/axcess run axcess mcp` |
 
 Every command takes `--help`, `--json` and `--server`. Deleting and stopping
 ask first; without a terminal, add `--yes`. Exit codes: 0 done, 2 wrong input,

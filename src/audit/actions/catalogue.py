@@ -73,8 +73,20 @@ class Action(Generic[Given]):
     #: The question to ask first, for an action the app asks about too. Only
     #: the command asks: an MCP client asks before each tool call itself.
     confirm: Callable[[Given], str] | None = None
+    #: It visits a website, so it reaches beyond this computer.
+    visits_site: bool = False
     #: A list to read first, and how it completes the input.
     fill: tuple[str, Callable[[Given, Any], Given]] | None = None
+
+    def as_data(self, result: Any) -> dict[str, Any]:
+        """The result for a program: ``--json`` and the MCP tool's answer.
+
+        What comes from scanned pages is named first, before the text itself.
+        """
+        if not self.page_text:
+            return {"result": result}
+        marked = {"notice": plain.PAGE_TEXT_NOTICE, "fields": list(self.page_text)}
+        return {"untrusted": marked, "result": result}
 
     def request(self, given: Given) -> tuple[str, dict[str, Any]]:
         """The route's address, and what is left for its query or body."""
@@ -388,6 +400,29 @@ def _report(_given: ActionInput, answer: Any) -> Any:
     return _with_address(answer, report_address(answer["id"]))
 
 
+#: What a list says about an issue type. The rest (the guidance, the places it
+#: was found, every occurrence's number) is most of its size and is in
+#: ``issue show``: 10 issue types were 46 kB, too much for an agent to read.
+_ISSUE_LIST_FIELDS = (
+    "issue_key",
+    "title",
+    "pipeline",
+    "review_lane",
+    "conformance",
+    "wcag_sc",
+    "wcag_name",
+    "impact",
+    "priority",
+    "responsibility",
+    "occurrence_count",
+    "page_count",
+    "status_summary",
+    "finding_types",
+)
+#: In an issue type's row and beside it: said once.
+_SAID_BESIDE_THE_ROW = {"description", "why_matters", "fix_steps", "acceptance", "help_url"}
+
+
 def _issue_list(given: IssueList, answer: Any) -> Any:
     rows = answer["rows"]
     return {
@@ -396,7 +431,10 @@ def _issue_list(given: IssueList, answer: Any) -> Any:
         "total_unfiltered": answer["total_unfiltered"],
         "occurrence_counts": answer["occurrence_counts"],
         "issues": [
-            _with_address(row, issue_address(given.report, row["issue_key"]))
+            _with_address(
+                {name: row[name] for name in _ISSUE_LIST_FIELDS},
+                issue_address(given.report, row["issue_key"]),
+            )
             for row in rows[: given.limit]
         ],
     }
@@ -404,8 +442,14 @@ def _issue_list(given: IssueList, answer: Any) -> Any:
 
 def _issue(given: IssueShow, answer: Any) -> Any:
     pages = answer["pages"]
+    row = {name: value for name, value in answer["row"].items() if name not in _SAID_BESIDE_THE_ROW}
+    numbers = row["finding_ids"]
+    row["finding_ids"] = numbers[: given.limit]
+    row["repeat_finding_ids"] = row["repeat_finding_ids"][: given.limit]
     return {
         **answer,
+        "row": row,
+        "total_finding_ids": len(numbers),
         "total_pages": len(pages),
         "pages": [
             _with_address(page, page_address(given.report, page["page_id"]))
@@ -515,7 +559,7 @@ ACTIONS: tuple[Action[Any], ...] = (
         missing=_NO_REPORT,
         result=_issue_list,
         lines=plain.issue_list,
-        page_text=("issues[].title", "issues[].evidence_summary", "issues[].locations"),
+        page_text=("issues[].title",),
     ),
     Action(
         name="issue show",
@@ -582,6 +626,7 @@ ACTIONS: tuple[Action[Any], ...] = (
         path="/api/scans",
         result=_started,
         lines=plain.scan_started,
+        visits_site=True,
     ),
     Action(
         name="scan status",
