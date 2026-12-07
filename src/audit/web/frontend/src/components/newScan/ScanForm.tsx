@@ -43,7 +43,7 @@ const GROUP_FIELDS: Record<GroupKey, readonly FieldKey[]> = {
  * screen is the address, the group names, and the rail beside them saying
  * in words what will run, so nothing has to be scrolled past to start. A
  * failed submit opens the group that holds a named field (the page limits
- * under Pages to scan, or Fast scan or a typed browser name under Speed),
+ * under Pages to scan, or a typed browser name under Speed),
  * so the alert's link lands on a visible control.
  *
  * Four groups since 2026-11-02. A fifth, "Limits and rule check tool", held

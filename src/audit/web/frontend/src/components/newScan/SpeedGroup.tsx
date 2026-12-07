@@ -115,13 +115,8 @@ export default function SpeedGroup({ settings, update, policy, errors, fieldIds 
           <SwitchRow
             checked={switchOn(settings, "show_browser")}
             onChange={(on) => update(switchPatch(settings, "show_browser", on))}
-            disabled={settings.static_only}
             label={SWITCHES.show_browser.label}
-            hint={
-              settings.static_only
-                ? "A fast scan does not use a browser, so there is nothing to show."
-                : SWITCHES.show_browser.hint
-            }
+            hint={SWITCHES.show_browser.hint}
           />
         )}
       </SwitchList>

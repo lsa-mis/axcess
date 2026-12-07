@@ -20,6 +20,15 @@ import SwitchRow from "./SwitchRow";
  * version), the rule check tool, Click-Through, and the browser checks that
  * need a rendered page.
  *
+ * Fast scan leaves the browser checks switchable since 2026-12-07 (the
+ * developer's choice: the form tells the truth). Fast scan still opens a
+ * page in the browser when the page needs scripts to show its content, and
+ * the server runs every switched-on browser check there; the form used to
+ * grey these switches out and the summary called them off, which was not
+ * what the scan did (SC 3.3.2 Labels or Instructions, Level A; the repo's
+ * plain-language rule 5, keep text accurate to the code). Click-Through
+ * and site search stay off with Fast scan: the server really turns them off.
+ *
  * The rule check tool joined this group on 2026-11-02, from "Limits and
  * rule check tool" (see ScanForm): which tool checks the pages is part of
  * what Axcess tests on each page, this group's own description. It sits
@@ -45,7 +54,6 @@ import SwitchRow from "./SwitchRow";
  */
 export default function ChecksGroup({ settings, update, policy, capabilities }: GroupProps) {
   const login = policy.mode === "login";
-  const rendered = !settings.static_only;
   const alfaOff = capabilities.alfa?.available === false;
   const alfaReason = alfaOff
     ? `${CHECK_LABEL.alfa} is not available: ${capabilities.alfa?.reason ?? "not installed"}.`
@@ -104,17 +112,15 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
         <SwitchRow
           checked={switchOn(settings, "keyboard")}
           onChange={(on) => update(switchPatch(settings, "keyboard", on))}
-          disabled={!rendered}
           label={SWITCHES.keyboard.label}
-          hint={rendered ? SWITCHES.keyboard.hint : "Needs a browser. Turn off Fast scan to use it."}
+          hint={SWITCHES.keyboard.hint}
         />
         {!isFixed(policy, "skip_focus") && (
           <SwitchRow
             checked={switchOn(settings, "focus")}
             onChange={(on) => update(switchPatch(settings, "focus", on))}
-            disabled={!rendered}
             label={SWITCHES.focus.label}
-            hint={rendered ? SWITCHES.focus.hint : "Needs a browser. Turn off Fast scan to use it."}
+            hint={SWITCHES.focus.hint}
           />
         )}
         {/* The page code check, after focus: like the switches above it, one
@@ -130,9 +136,8 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
           <SwitchRow
             checked={switchOn(settings, "markup")}
             onChange={(on) => update(switchPatch(settings, "markup", on))}
-            disabled={!rendered}
             label={SWITCHES.markup.label}
-            hint={rendered ? SWITCHES.markup.hint : "Needs a browser. Turn off Fast scan to use it."}
+            hint={SWITCHES.markup.hint}
           />
         )}
         {/* One question with three answers, in place of the old on/off
@@ -158,25 +163,18 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
             name="form-check"
             layout="list"
             label={SWITCHES.forms.label}
-            hint={
-              rendered
-                ? login
-                  ? `${SWITCHES.forms.hint} ${SIGN_IN_NOTES.forms}`
-                  : SWITCHES.forms.hint
-                : FORMS_CHOICE.needsBrowser
-            }
+            hint={login ? `${SWITCHES.forms.hint} ${SIGN_IN_NOTES.forms}` : SWITCHES.forms.hint}
             value={settings.skip_forms ? "off" : settings.send_empty_forms ? "send" : "page"}
             onChange={(choice) =>
               update({ skip_forms: choice === "off", send_empty_forms: choice === "send" })
             }
             options={[
               { value: "off", label: FORMS_CHOICE.off.label },
-              { value: "page", label: FORMS_CHOICE.page.label, hint: FORMS_CHOICE.page.hint, disabled: !rendered },
+              { value: "page", label: FORMS_CHOICE.page.label, hint: FORMS_CHOICE.page.hint },
               {
                 value: "send",
                 label: FORMS_CHOICE.send.label,
                 hint: login ? `${FORMS_CHOICE.send.hint} ${SIGN_IN_NOTES.sendForms}` : FORMS_CHOICE.send.hint,
-                disabled: !rendered,
               },
             ]}
           />
@@ -184,9 +182,8 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
         <SwitchRow
           checked={switchOn(settings, "responsive")}
           onChange={(on) => update(switchPatch(settings, "responsive", on))}
-          disabled={!rendered}
           label={SWITCHES.responsive.label}
-          hint={rendered ? SWITCHES.responsive.hint : "Needs a browser. Turn off Fast scan to use it."}
+          hint={SWITCHES.responsive.hint}
         />
         {/* The document check, last: every switch above checks the pages;
             this one checks the files they link to (the report's Documents

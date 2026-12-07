@@ -177,7 +177,7 @@ export default function ScanSummaryCard({
   ].filter((part): part is string => Boolean(part));
 
   const running = checks.filter((line) => line.on).map((line) => line.label);
-  const skipsStorage = settings.skip_rendered_storage && !settings.static_only;
+  const skipsStorage = settings.skip_rendered_storage;
   const notIncluded = [
     login ? SUMMARY.noOtherSites : SUMMARY.noSignIn,
     ...scope.filter((line) => !line.on).map((line) => line.label),

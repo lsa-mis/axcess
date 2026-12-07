@@ -187,11 +187,13 @@ async def test_fast_scan_starts_with_any_rule_check_tool(
         "https://example.com/"
     )
     await _open_groups(page)
-    fast = page.get_by_role("switch", name=re.compile(r"^Fast scan without a browser"))
+    fast = page.get_by_role("switch", name=re.compile(r"^Fast scan"))
     await fast.check()
-    # Rendered-page checks switch themselves off and say why.
+    # The browser checks stay switchable: Fast scan still opens a page that
+    # needs scripts in the browser, and runs them there (2026-12-07).
     keyboard = page.get_by_role("switch", name=re.compile(r"^Check for keyboard traps"))
-    await playwright_async.expect(keyboard).to_be_disabled()
+    await playwright_async.expect(keyboard).to_be_enabled()
+    await playwright_async.expect(keyboard).to_be_checked()
     await page.get_by_role("radio", name=re.compile(r"^axe")).check()
     await playwright_async.expect(fast).to_be_checked()
     assert await fast.get_attribute("aria-invalid") != "true"
@@ -716,12 +718,15 @@ async def test_rail_names_every_switch_on_the_side_its_state_says(
 
     await agrees()
     if mode == "public":
-        # Fast scan makes the browser checks impossible: they move to Not
-        # included even though their switches still read on.
+        # Fast scan keeps the browser checks: it still opens a page that
+        # needs scripts in the browser and runs them there (2026-12-07).
+        # Only Click-Through is really off.
         await _open_groups(page)
-        await page.get_by_role("switch", name=re.compile(r"^Fast scan without a browser")).check()
-        await playwright_async.expect(summary).to_contain_text("Page code (HTML) only, no browser")
-        assert "Keyboard check" in await _rail_items(summary, "Not included")
+        await page.get_by_role("switch", name=re.compile(r"^Fast scan")).check()
+        await playwright_async.expect(summary).to_contain_text(
+            "Fast scan: the browser opens only pages that need scripts"
+        )
+        assert "Keyboard check" not in await _rail_items(summary, "Not included")
         await agrees()
 
 

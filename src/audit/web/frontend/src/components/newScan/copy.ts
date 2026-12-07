@@ -70,7 +70,6 @@ export const FORMS_CHOICE = {
     label: "Check forms, and send empty ones to this site",
     hint: "Use only on a site you own or a test site. Axcess sends a form only when every field is empty, then checks the page the site sends back. The site may still act on it, for example by emailing a blank message to someone.",
   },
-  needsBrowser: "Needs a browser. Turn off Fast scan to use it.",
 } as const;
 
 export const SWITCHES = {
@@ -180,9 +179,9 @@ export const SWITCHES = {
       "Finds flashing, media that plays by itself (autoplay), and layout problems that only a screenshot shows.",
   },
   static_only: {
-    label: "Fast scan without a browser",
+    label: "Fast scan",
     hint:
-      "Reads only the page code (HTML), 5–10 times faster. Skips every check that needs a browser: Rule check (axe or Alfa), and the keyboard, zoom, and focus checks.",
+      "Reads each page’s code (HTML) without opening it in the browser, 5–10 times faster. A page that needs scripts to show its content still opens in the browser, and only those pages get the checks that need one, such as the rule check and the keyboard, zoom, and focus checks. Click-Through and site search are off.",
   },
   show_browser: {
     label: "Show the scanning browser window",
@@ -550,7 +549,7 @@ export const SUMMARY = {
   /** A Pages to scan line when the scan sends Axcess's own name, not the default Chrome. */
   userAgentAxcess: "Tells the site it is Axcess, a scanner",
   /** A Pages to scan line during a Fast scan. */
-  htmlOnly: "Page code (HTML) only, no browser",
+  htmlOnly: "Fast scan: the browser opens only pages that need scripts",
   loginPrivacy: "Axcess uploads nothing. It deletes the sign-in cookie (session cookie) when the scan ends.",
   localModels:
     "Uses only AI models already on this computer. Axcess downloads nothing, and no image leaves this computer. The AI service may use several gigabytes (GB) of memory while it runs.",
@@ -591,7 +590,7 @@ export const RAIL_LABELS = {
  */
 export const CLICK_THROUGH_COPY = {
   /** Replaces the switch hint while the switch is disabled. */
-  unavailableStatic: "Not available with Fast scan. Opening controls needs a browser.",
+  unavailableStatic: "Not available with Fast scan. Turn off Fast scan to use it.",
 } as const;
 
 /**

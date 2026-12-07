@@ -484,12 +484,12 @@ export function switchPatch(
 export type CheckGroup = "checks" | "localAi";
 export type CheckItem = { key: SwitchKey; group: CheckGroup; label: string; on: boolean };
 
-const CHECKS: ReadonlyArray<{ key: SwitchKey; group: CheckGroup; label: string; needsBrowser?: true }> = [
-  { key: "keyboard", group: "checks", label: "Keyboard traps", needsBrowser: true },
-  { key: "focus", group: "checks", label: "Focus visibility", needsBrowser: true },
-  { key: "markup", group: "checks", label: "Page code", needsBrowser: true },
-  { key: "forms", group: "checks", label: "Form errors", needsBrowser: true },
-  { key: "responsive", group: "checks", label: "Responsive & zoom", needsBrowser: true },
+const CHECKS: ReadonlyArray<{ key: SwitchKey; group: CheckGroup; label: string }> = [
+  { key: "keyboard", group: "checks", label: "Keyboard traps" },
+  { key: "focus", group: "checks", label: "Focus visibility" },
+  { key: "markup", group: "checks", label: "Page code" },
+  { key: "forms", group: "checks", label: "Form errors" },
+  { key: "responsive", group: "checks", label: "Responsive & zoom" },
   // Last of the checks, as its switch is; it needs no browser (finding a
   // page's links works in Fast scan too).
   { key: "documents", group: "checks", label: "Documents" },
@@ -506,7 +506,6 @@ export function checkInventory(settings: ScanSettings, policy: ScanPolicy): Chec
     label: check.label,
     on:
       switchOn(settings, check.key) &&
-      !(check.needsBrowser && settings.static_only) &&
       // The vision model only reviews images OCR found text in.
       !(check.key === "vision" && !switchOn(settings, "ocr")),
   }));
