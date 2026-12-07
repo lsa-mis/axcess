@@ -41,7 +41,8 @@ src/audit/
 
   analyzer/
     axe.py                    AxeAnalyzer: runs the bundled axe-core
-    alfa.py                   AlfaAnalyzer: drives the Node runner in alfa_runner/
+    alfa.py                   Alfa availability, worker environment, result parsing
+    alfa_worker.py            AlfaWorker: snapshots in the scan tab, rules in alfa_runner/worker.mjs
     alfa_evidence.py          bounds and parses Alfa evidence
     keyboard/                 keyboard trap check
     responsive/               reflow, 200% zoom, and text spacing checks

@@ -243,7 +243,8 @@ async def verify_runtime() -> dict[str, str]:
     from PIL import Image
     from playwright.async_api import async_playwright
 
-    from audit.analyzer.alfa import AlfaAnalyzer, availability, chromium_executable_path
+    from audit.analyzer.alfa import availability, chromium_executable_path
+    from audit.analyzer.alfa_worker import AlfaWorker
     from audit.analyzer.ocr.tesseract import run_tesseract
     from audit.crawler import url_policy
 
@@ -254,7 +255,7 @@ async def verify_runtime() -> dict[str, str]:
         "frontend": package_dir / "web" / "frontend" / "dist" / "index.html",
         "migrations": package_dir / "db" / "migrations",
         "rules": package_dir / "rules",
-        "alfa_runner": package_dir / "alfa_runner" / "runner.mjs",
+        "alfa_runner": package_dir / "alfa_runner" / "worker.mjs",
         "alfa_modules": package_dir / "alfa_runner" / "node_modules" / "@siteimprove" / "alfa-act",
         # Read as text by audit.exports.fix_brief when the application is
         # imported; named here so a build that leaves it out says which file.
@@ -288,19 +289,21 @@ async def verify_runtime() -> dict[str, str]:
             axe_version = await page.evaluate("window.axe && window.axe.version")
             if not isinstance(axe_version, str) or not axe_version:
                 raise RuntimeError("Bundled axe-core rules could not run in Chromium.")
+
+            # Alfa the way a scan runs it: its snapshot of this same page,
+            # checked by the bundled Node worker (2026-12-07; until then the
+            # check started Alfa's own browser, a second way to run Alfa).
+            progress("Alfa browser analysis")
+            chromium_path = await chromium_executable_path()
+            if chromium_path is None:
+                raise RuntimeError("Bundled Chromium executable could not be resolved for Alfa.")
+            alfa = AlfaWorker(chromium_path=chromium_path)
+            try:
+                await (await alfa.submit(page, level="AA"))
+            finally:
+                await alfa.close()
         finally:
             await browser.close()
-
-    progress("Alfa browser analysis")
-    chromium_path = await chromium_executable_path()
-    if chromium_path is None:
-        raise RuntimeError("Bundled Chromium executable could not be resolved for Alfa.")
-    alfa = AlfaAnalyzer(
-        user_agent="Axcess desktop runtime verification",
-        chromium_path=chromium_path,
-    )
-
-    await alfa.run("http://axcess-runtime.invalid/", level="AA")
 
     import io
 

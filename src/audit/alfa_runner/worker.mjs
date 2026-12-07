@@ -1,8 +1,9 @@
 /*
  * Axcess' scan-long Alfa worker.
  *
- * runner.mjs opens its own browser for one page and checks the page as it
- * loads. This worker opens no browser at all. The crawler takes Alfa's
+ * Every scan runs Alfa this way (since 2026-12-07 the only way: runner.mjs,
+ * which opened its own browser per page, was removed). This worker opens no
+ * browser at all. The crawler takes Alfa's
  * snapshot of the page inside its own tab (the script it runs there is sent
  * in the handshake below, so the snapshot and the rules always come from
  * the same pinned Alfa packages), at load and in every page state

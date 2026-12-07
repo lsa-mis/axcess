@@ -33,7 +33,6 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import urlsplit
 
-from audit.analyzer.alfa import AlfaAnalyzer, AlfaResult
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer
 from audit.analyzer.axe import Level as AxeLevel
@@ -1024,58 +1023,6 @@ class ManualAuthenticationSession:
             blob_store,
             validate_url=validate_image_url,
         )
-
-    async def run_alfa(
-        self,
-        analyzer: AlfaAnalyzer,
-        url: str,
-        *,
-        level: str = "AA",
-        version: str = LEGACY_WCAG_VERSION,
-    ) -> AlfaResult:
-        """Run Alfa with one in-memory, one-use copy of the browser session.
-
-        Alfa's maintained Playwright adapter launches its own browser, so it
-        cannot attach to our existing context directly.  The companion obtains
-        a transient state object only after manual verification and streams it
-        straight to the local Node child through its inherited stdin pipe.
-        It is never returned to a caller, written as a reusable state file,
-        logged, placed in an environment variable, or retained after the
-        child exits. Chromium may materialize the supplied state only inside
-        the documented mode-0700 ephemeral runner profile, which is removed
-        on runner cleanup and must live on encrypted ephemeral storage.
-        """
-        if self._state is not ManualAuthState.AUTHENTICATED:
-            raise ManualAuthenticationError(
-                "Complete and verify manual sign-in before running Alfa."
-            )
-        storage_state: Any | None = None
-        try:
-            validated = self._policies.scan.validate_url(url)
-            storage_state = await self.context.storage_state()
-            return await analyzer.run(
-                validated.url,
-                level=level,
-                version=version,
-                storage_state=storage_state,
-                # The scan policy no longer carries an allowlist, and Alfa's
-                # runner keeps its own copy of the restrictions this module
-                # dropped, handing it an empty set would block every
-                # subresource. Give it the approved targets so it behaves as
-                # it did before; lifting Alfa's own gates is separate work.
-                # The page's own origin too: a sign-in scan may follow links
-                # to subdomains (2026-11-16), and a page there needs its own
-                # resources. The scan policy has already checked the URL.
-                allowed_origins=_with_origin(self._policies.target.allowed_origins, validated.url),
-                target_origins=_with_origin(self._policies.target.allowed_origins, validated.url),
-            )
-        except EgressViolation as exc:
-            raise ManualAuthenticationError("Alfa URL is outside the approved scan scope.") from exc
-        finally:
-            # Python cannot promise physical zeroization of immutable strings,
-            # but dropping the only companion-side aggregate reference as
-            # soon as the local child exits prevents deliberate retention.
-            storage_state = None
 
     async def close(self) -> None:
         """Close the context and destroy its in-memory browser session."""

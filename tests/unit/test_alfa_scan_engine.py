@@ -8,7 +8,6 @@ the pinned Node packages.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import sqlite3
 import tempfile
@@ -17,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from audit.analyzer import alfa
-from audit.analyzer.alfa import AlfaAnalyzer, AlfaError, AlfaFinding, _parse_result
+from audit.analyzer.alfa import AlfaError, AlfaFinding, _parse_result
 from audit.crawler.orchestrator import CrawlSummary, _persist_alfa
 from audit.db import repo
 from audit.exports.audit_report import build_audit_cards, render_audit_report
@@ -25,72 +24,6 @@ from audit.exports.collector import collect_scan
 from audit.exports.jira_export import render_jira_csv
 from audit.exports.markdown_report import render_markdown
 from audit.web import a11y_queries, issues
-
-
-class _FakeAlfaStdin:
-    def __init__(self) -> None:
-        self.content = bytearray()
-        self.closed = False
-
-    def write(self, content: bytes) -> None:
-        self.content.extend(content)
-
-    async def drain(self) -> None:
-        return None
-
-    def close(self) -> None:
-        self.closed = True
-
-    async def wait_closed(self) -> None:
-        return None
-
-
-class _FakeAlfaProcess:
-    """Small process double that proves pipe limits terminate the child."""
-
-    def __init__(
-        self,
-        *,
-        stdout: bytes = b"",
-        stderr: bytes = b"",
-        returncode: int | None = 0,
-        eof: bool = True,
-    ) -> None:
-        self.stdin = _FakeAlfaStdin()
-        self.stdout = asyncio.StreamReader()
-        self.stderr = asyncio.StreamReader()
-        if stdout:
-            self.stdout.feed_data(stdout)
-        if stderr:
-            self.stderr.feed_data(stderr)
-        if eof:
-            self.stdout.feed_eof()
-            self.stderr.feed_eof()
-        self.returncode = returncode
-        self.killed = False
-        self._finished = asyncio.Event()
-        if returncode is not None:
-            self._finished.set()
-
-    async def wait(self) -> int:
-        await self._finished.wait()
-        assert self.returncode is not None
-        return self.returncode
-
-    def kill(self) -> None:
-        self.killed = True
-        self.returncode = -9
-        self.stdout.feed_eof()
-        self.stderr.feed_eof()
-        self._finished.set()
-
-
-def _stub_alfa_runner(monkeypatch: pytest.MonkeyPatch, process: _FakeAlfaProcess) -> None:
-    async def create_process(*_args: object, **_kwargs: object) -> _FakeAlfaProcess:
-        return process
-
-    monkeypatch.setattr(alfa, "availability", lambda: alfa.AlfaAvailability(True))
-    monkeypatch.setattr(alfa.asyncio, "create_subprocess_exec", create_process)
 
 
 def _seed_scan_and_page(conn: sqlite3.Connection) -> tuple[int, int]:
@@ -167,58 +100,17 @@ def test_alfa_protocol_rejects_unrecognized_outcomes() -> None:
         _parse_result(json.dumps(payload).encode())
 
 
-@pytest.mark.asyncio
-async def test_protected_alfa_hides_runner_stderr_and_closes_its_input(
+def test_alfa_worker_receives_only_bounded_runtime_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    process = _FakeAlfaProcess(stderr=b"target-controlled secret from stderr", returncode=2)
-    _stub_alfa_runner(monkeypatch, process)
-
-    analyzer = AlfaAnalyzer(user_agent="test-agent")
-    with pytest.raises(AlfaError) as raised:
-        await analyzer.run(
-            "https://protected.example.test/account",
-            level="AA",
-            storage_state={"cookies": [{"name": "session", "value": "secret"}]},
-            allowed_origins=("https://protected.example.test",),
-            target_origins=("https://protected.example.test",),
-        )
-
-    assert str(raised.value) == "The protected Alfa engine could not complete this page."
-    assert "secret" not in str(raised.value)
-    assert process.stdin.closed
-
-
-@pytest.mark.asyncio
-async def test_alfa_runner_receives_only_bounded_runtime_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    payload = {
-        "protocol_version": 1,
-        "engine": "alfa",
-        "url": "https://example.test/",
-        "status": 200,
-        "outcome_counts": {"failed": 0, "cantTell": 0},
-        "findings": [],
-    }
-    process = _FakeAlfaProcess(stdout=json.dumps(payload).encode())
-    captured_env: dict[str, str] = {}
-
-    async def create_process(*_args: object, **kwargs: object) -> _FakeAlfaProcess:
-        captured_env.update(kwargs["env"])
-        return process
-
-    monkeypatch.setattr(alfa, "availability", lambda: alfa.AlfaAvailability(True))
-    monkeypatch.setattr(alfa, "_node_executable", lambda: "/safe/node")
-    monkeypatch.setattr(alfa.asyncio, "create_subprocess_exec", create_process)
     monkeypatch.setenv("APPLICATION_SECRET", "must-not-leak")
 
-    await AlfaAnalyzer(user_agent="test-agent").run("https://example.test/", level="AA")
+    env = alfa.runner_environment()
 
-    assert captured_env["TEMP"] == tempfile.gettempdir()
-    assert captured_env["TMP"] == tempfile.gettempdir()
-    assert captured_env["TMPDIR"] == tempfile.gettempdir()
-    assert "APPLICATION_SECRET" not in captured_env
+    assert env["TEMP"] == tempfile.gettempdir()
+    assert env["TMP"] == tempfile.gettempdir()
+    assert env["TMPDIR"] == tempfile.gettempdir()
+    assert "APPLICATION_SECRET" not in env
 
 
 def test_alfa_runner_environment_keeps_windows_system_locations() -> None:
@@ -247,43 +139,6 @@ def test_alfa_runner_environment_adds_no_windows_names_elsewhere() -> None:
 
     assert "SYSTEMROOT" not in env
     assert env["PATH"] == "/usr/bin"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("stdout", "stderr"),
-    [
-        (b"x" * (alfa._MAX_STDOUT_BYTES + 1), b""),
-        (b"", b"x" * (alfa._MAX_STDERR_BYTES + 1)),
-    ],
-)
-async def test_alfa_runner_output_limits_kill_the_child(
-    monkeypatch: pytest.MonkeyPatch,
-    stdout: bytes,
-    stderr: bytes,
-) -> None:
-    process = _FakeAlfaProcess(stdout=stdout, stderr=stderr, returncode=None)
-    _stub_alfa_runner(monkeypatch, process)
-
-    with pytest.raises(AlfaError, match="more output"):
-        await AlfaAnalyzer(user_agent="test-agent").run("https://example.test/", level="AA")
-
-    assert process.killed
-
-
-@pytest.mark.asyncio
-async def test_alfa_runner_timeout_kills_and_drains_the_child(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    process = _FakeAlfaProcess(returncode=None, eof=False)
-    _stub_alfa_runner(monkeypatch, process)
-
-    with pytest.raises(AlfaError, match="timed out"):
-        await AlfaAnalyzer(user_agent="test-agent", timeout_s=0.01).run(
-            "https://example.test/", level="AA"
-        )
-
-    assert process.killed
 
 
 def test_alfa_findings_are_source_separated_and_keep_outcome(tmp_db: sqlite3.Connection) -> None:

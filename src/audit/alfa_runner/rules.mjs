@@ -1,8 +1,7 @@
 /*
- * The Alfa rules Axcess evaluates, shared by the one-page runner
- * (runner.mjs, its own browser) and the scan-long worker (worker.mjs,
- * snapshots taken in the crawler's own tab), so both select exactly the
- * same rules for one level and WCAG version.
+ * The Alfa rules Axcess evaluates, for one level and WCAG version, used by
+ * the scan-long worker (worker.mjs, snapshots taken in the crawler's own
+ * tab).
  */
 
 import rules from "@siteimprove/alfa-rules";

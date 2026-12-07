@@ -1,10 +1,18 @@
 """Bounded local adapter for the Siteimprove Alfa ACT-rule engine.
 
 Alfa is deliberately not folded into :mod:`audit.analyzer.axe`: it is an
-independent rule engine with a different outcome vocabulary. The small Node
-runner in ``audit/alfa_runner`` uses Alfa's maintained Playwright integration,
-then this module validates and normalizes its bounded JSON result for the
-Python-owned crawler and SQLite evidence store.
+independent rule engine with a different outcome vocabulary. Every scan runs
+it one way (:mod:`audit.analyzer.alfa_worker`): a snapshot of the page in the
+scan browser's own tab, checked by the Node worker in ``audit/alfa_runner``.
+This module holds what that needs: availability, the worker's environment,
+and validating and normalizing its bounded JSON result for the Python-owned
+crawler and SQLite evidence store.
+
+Until 2026-12-07 a second way also existed: ``AlfaAnalyzer`` started
+``runner.mjs``, which opened its own browser and loaded the page again (for
+pages read without a browser, the sign-in companion, and the desktop
+start-up check). It was removed so Alfa uses the scan browser like every
+other check (the developer's decision).
 
 No package is downloaded at scan time. Operators install the pinned runner
 dependencies explicitly with ``make alfa-install``. A selected-but-unavailable
@@ -14,42 +22,29 @@ recorded as a limitation instead of being mistaken for a clean result.
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import hashlib
 import json
 import os
 import shutil
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from audit.analyzer.alfa_evidence import bounded_evidence_json, normalize_finding
 from audit.logging import get_logger
-from audit.wcag_version import LEGACY_WCAG_VERSION, is_wcag_version
 
 log = get_logger(__name__)
 
 Outcome = Literal["failed", "cant_tell"]
-_MAX_INPUT_BYTES = 1_500_000
-_MAX_STDOUT_BYTES = 1_500_000
-_MAX_STDERR_BYTES = 64 * 1024
-_PIPE_READ_CHUNK_BYTES = 16 * 1024
-_RUNNER_STOP_TIMEOUT_S = 5.0
 _RUNNER_DIR = Path(__file__).resolve().parents[1] / "alfa_runner"
-_RUNNER_PATH = _RUNNER_DIR / "runner.mjs"
+_WORKER_PATH = _RUNNER_DIR / "worker.mjs"
 _PACKAGE_PATH = _RUNNER_DIR / "package.json"
-_PROTECTED_RUNNER_FAILURE = "The protected Alfa engine could not complete this page."
 
 
 class AlfaError(RuntimeError):
     """The optional local Alfa engine could not return usable evidence."""
-
-
-class _AlfaPipeLimitError(RuntimeError):
-    """A runner pipe exceeded its explicit, in-memory output bound."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +94,6 @@ class AlfaResult:
     failed_total: int
     cant_tell_total: int
     truncated: bool
-    authentication_required: bool = False
 
 
 def availability() -> AlfaAvailability:
@@ -110,7 +104,7 @@ def availability() -> AlfaAvailability:
     """
     if _node_executable() is None:
         return AlfaAvailability(False, "Node.js 22 or later is not available.")
-    if not _RUNNER_PATH.is_file() or not _PACKAGE_PATH.is_file():
+    if not _WORKER_PATH.is_file() or not _PACKAGE_PATH.is_file():
         return AlfaAvailability(False, "The bundled Alfa runner is missing.")
     if not (_RUNNER_DIR / "node_modules" / "@siteimprove" / "alfa-act").is_dir():
         return AlfaAvailability(
@@ -118,152 +112,6 @@ def availability() -> AlfaAvailability:
             "Alfa's local dependencies are not installed. Run `make alfa-install`.",
         )
     return AlfaAvailability(True)
-
-
-class AlfaAnalyzer:
-    """Run the local Alfa adapter with a bounded subprocess per page."""
-
-    def __init__(
-        self,
-        *,
-        user_agent: str,
-        timeout_s: float = 75.0,
-        concurrency: int = 1,
-        chromium_path: str | None = None,
-        http_credentials: Mapping[str, Any] | None = None,
-    ) -> None:
-        self._user_agent = user_agent
-        # The start address's sign-in, as Playwright ``http_credentials``
-        # limited to its origin (``audit.crawler.start_sign_in``). Sent to the
-        # runner through its stdin pipe like the rest of its input.
-        self._http_credentials = dict(http_credentials) if http_credentials else None
-        self._timeout_s = timeout_s
-        self._semaphore = asyncio.Semaphore(max(1, concurrency))
-        self._chromium_path = chromium_path
-
-    async def run(
-        self,
-        url: str,
-        *,
-        level: str,
-        version: str = LEGACY_WCAG_VERSION,
-        storage_state: Mapping[str, Any] | None = None,
-        allowed_origins: Sequence[str] = (),
-        target_origins: Sequence[str] = (),
-    ) -> AlfaResult:
-        """Evaluate one already in-scope page with Alfa.
-
-        The adapter is intentionally serialized by default: Alfa's browser
-        capture is a second snapshot of the page, and one local Chromium at a
-        time protects laptop resources while Axcess' own crawler workers run.
-
-        ``version`` is the WCAG version ``level`` is read against ("2.1" or
-        "2.2"). Alfa selects its ACT rules by conformance under that version.
-        """
-        if level not in {"A", "AA", "AAA"}:
-            raise AlfaError(f"Unsupported Alfa WCAG level: {level}")
-        if not is_wcag_version(version):
-            raise AlfaError(f"Unsupported Alfa WCAG version: {version}")
-        state = availability()
-        if not state.available:
-            raise AlfaError(state.reason or "Alfa is unavailable.")
-        # Do not inherit application secrets into the companion-side Node
-        # process.  The runner only needs PATH and, optionally, Chromium's
-        # already-installed executable path.  Authenticated browser state is
-        # supplied through an inherited stdin pipe, never arguments, env, or
-        # a file.
-        node_executable = _node_executable()
-        if node_executable is None:
-            raise AlfaError("Node.js 22 or later is not available.")
-        env = runner_environment(chromium_path=self._chromium_path)
-        # The page URL can itself contain a protected path/record identifier.
-        # Send all runner input through the one-use stdin pipe, not argv,
-        # environment, a file, or process-list-visible command arguments.
-        args = [node_executable, str(_RUNNER_PATH), "--input-stdin"]
-        runner_input: dict[str, Any] = {
-            "url": url,
-            "level": level,
-            "version": version,
-            "user_agent": self._user_agent,
-        }
-        if self._http_credentials is not None:
-            runner_input["http_credentials"] = self._http_credentials
-        if storage_state is not None:
-            runner_input.update(
-                {
-                    "storage_state": storage_state,
-                    "allowed_origins": list(allowed_origins),
-                    # A CDN may be needed for subresources but must never
-                    # become an authenticated document/iframe destination.
-                    "target_origins": list(target_origins),
-                }
-            )
-        input_bytes = json.dumps(runner_input, separators=(",", ":")).encode("utf-8")
-        if len(input_bytes) > _MAX_INPUT_BYTES:
-            raise AlfaError("Authenticated browser state exceeds the safe runner bound.")
-        # Supplying a browser state is the protected-scan bridge.  Never
-        # surface Node/Chromium diagnostics for that path: runner stderr can
-        # contain a URL, a redirect location, or target-controlled content.
-        protected_run = storage_state is not None
-        process: asyncio.subprocess.Process | None = None
-        tasks: tuple[asyncio.Task[Any], ...] = ()
-        async with self._semaphore:
-            try:
-                process = await asyncio.create_subprocess_exec(
-                    *args,
-                    cwd=str(_RUNNER_DIR),
-                    env=env,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                if process.stdin is None or process.stdout is None or process.stderr is None:
-                    raise AlfaError("Alfa runner did not expose the required local pipes.")
-                stdout_reader = asyncio.create_task(
-                    _read_runner_pipe(process.stdout, limit=_MAX_STDOUT_BYTES)
-                )
-                stderr_reader = asyncio.create_task(
-                    _read_runner_pipe(process.stderr, limit=_MAX_STDERR_BYTES)
-                )
-                stdin_writer = asyncio.create_task(_write_runner_input(process.stdin, input_bytes))
-                waiter = asyncio.create_task(process.wait())
-                tasks = (stdout_reader, stderr_reader, stdin_writer, waiter)
-                stdout, stderr, _, _ = await asyncio.wait_for(
-                    asyncio.gather(stdout_reader, stderr_reader, stdin_writer, waiter),
-                    self._timeout_s,
-                )
-            except TimeoutError as exc:
-                await _stop_runner_process(process, tasks)
-                raise AlfaError(f"Alfa timed out after {self._timeout_s:.0f} seconds.") from exc
-            except _AlfaPipeLimitError as exc:
-                await _stop_runner_process(process, tasks)
-                raise AlfaError(
-                    "Alfa returned more output than Axcess can safely retain for one page."
-                ) from exc
-            except asyncio.CancelledError:
-                await _stop_runner_process(process, tasks)
-                raise
-            except OSError as exc:
-                await _stop_runner_process(process, tasks)
-                if protected_run:
-                    raise AlfaError(_PROTECTED_RUNNER_FAILURE) from exc
-                raise AlfaError(f"Could not start Alfa: {exc}") from exc
-            except AlfaError:
-                await _stop_runner_process(process, tasks)
-                raise
-            except Exception as exc:
-                await _stop_runner_process(process, tasks)
-                if protected_run:
-                    raise AlfaError(_PROTECTED_RUNNER_FAILURE) from exc
-                raise
-        if process is None:  # pragma: no cover - guarded by subprocess creation above
-            raise AlfaError("Could not start Alfa.")
-        if process.returncode != 0:
-            if protected_run:
-                raise AlfaError(_PROTECTED_RUNNER_FAILURE)
-            message = stderr.decode("utf-8", errors="replace").strip()
-            raise AlfaError(message or f"Alfa runner exited with code {process.returncode}.")
-        return _parse_result(stdout)
 
 
 # Windows variables a child process needs to start at all. Without
@@ -328,11 +176,6 @@ def runner_environment(
         # runtime to the bundled Alfa runner without requiring a separate
         # system installation. No application secrets are forwarded.
         env["ELECTRON_RUN_AS_NODE"] = "1"
-    if environ.get("AUDIT_RUNTIME_VERIFICATION_DIAGNOSTICS") == "1":
-        # Only the fixed, local desktop build fixture enables this. Normal
-        # scans keep browser diagnostics generic because exception text can
-        # contain target-controlled URLs or page content.
-        env["ALFA_RUNTIME_VERIFICATION_DIAGNOSTICS"] = "1"
     if chromium_path:
         env["ALFA_CHROMIUM_PATH"] = chromium_path
     return env
@@ -348,55 +191,6 @@ def _node_executable() -> str | None:
             return str(candidate.resolve())
         return None
     return shutil.which("node")
-
-
-async def _read_runner_pipe(reader: asyncio.StreamReader, *, limit: int) -> bytes:
-    """Read a runner pipe without accumulating unbounded child output."""
-
-    content = bytearray()
-    while True:
-        chunk = await reader.read(_PIPE_READ_CHUNK_BYTES)
-        if not chunk:
-            return bytes(content)
-        content.extend(chunk)
-        if len(content) > limit:
-            content.clear()
-            raise _AlfaPipeLimitError
-
-
-async def _write_runner_input(writer: asyncio.StreamWriter, content: bytes) -> None:
-    """Send one bounded JSON request and always close the inherited pipe."""
-
-    try:
-        writer.write(content)
-        await writer.drain()
-    except (BrokenPipeError, ConnectionResetError):
-        # A runner that exits before reading its request is reported from its
-        # return code.  Do not mask that result with a transport detail.
-        return
-    finally:
-        writer.close()
-        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-            await writer.wait_closed()
-
-
-async def _stop_runner_process(
-    process: asyncio.subprocess.Process | None,
-    tasks: tuple[asyncio.Task[Any], ...],
-) -> None:
-    """Kill a failed runner and discard all still-pending pipe data."""
-
-    if process is not None and process.returncode is None:
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(process.wait(), _RUNNER_STOP_TIMEOUT_S)
-    for task in tasks:
-        if not task.done():
-            task.cancel()
-    if tasks:
-        with contextlib.suppress(Exception):
-            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def chromium_executable_path() -> str | None:
@@ -449,7 +243,6 @@ def _parse_payload(payload: Any) -> AlfaResult:
         failed_total=_as_int(counts.get("failed")),
         cant_tell_total=_as_int(counts.get("cantTell")),
         truncated=bool(payload.get("findings_truncated")) or len(findings_raw) > 200,
-        authentication_required=payload.get("authentication_required") is True,
     )
 
 

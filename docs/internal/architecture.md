@@ -31,7 +31,7 @@ has the file-by-file tree.
 | --- | --- | --- |
 | Crawl and render | `audit.crawler` | `orchestrator.run_crawl`, `js_fetcher.JsFetcher.fetch` |
 | Checks in the browser | `audit.analyzer` (`axe.py`, `keyboard/`, `focus/`, `visual/`, `interaction/`, `responsive/`) | `AxeAnalyzer.run` and each probe's `run` |
-| Second rule engine (optional) | `audit.analyzer.alfa` and the Node runner in `src/audit/alfa_runner/` | `AlfaAnalyzer.run` |
+| Second rule engine (optional) | `audit.analyzer.alfa_worker` and the Node worker in `src/audit/alfa_runner/worker.mjs` | `AlfaWorker.submit` |
 | Image extraction | `audit.extractor` | `pipeline.process_page` |
 | OCR and vision model | `audit.analyzer.ocr`, `audit.analyzer.vlm` | `ocr.pool.OcrPool`, `vlm.ollama.OllamaProvider` |
 | AI language checks | `audit.analyzer.semantic` | `registry.build_analyzers` |
@@ -113,9 +113,10 @@ it accepts requests.
    page in the log) and the snapshot comes from the signed-in tab, so no
    cookie or browser state is handed to Node. A page read without the
    browser gets no Alfa check, as it gets no axe check (since 2026-12-07;
-   before then Alfa opened its own browser for it, `AlfaAnalyzer.run`).
-   `AlfaAnalyzer` (`alfa_runner/runner.mjs`, its own browser) remains only
-   for the desktop app's start-up self-check and the sign-in companion.
+   before then Alfa opened its own browser for it). That separate browser
+   (`AlfaAnalyzer`, `alfa_runner/runner.mjs`) was removed the same day: the
+   sign-in companion and the desktop start-up check snapshot their own tab
+   too, so Alfa runs one way everywhere.
 6. **Browser checks.** Keyboard, responsive, focus, visual, and click-through
    results are persisted. These exist only for rendered pages.
 7. **AI language checks** run on the page's HTML, which is the rendered DOM
