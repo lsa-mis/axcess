@@ -472,6 +472,18 @@ loading from a second local server):
   code (0 to 5). The first run crashed on every action without a report number;
   type checks had passed.
 
+### Step 5 in detail: no route is forgotten (built 2026-12-07)
+
+- `src/audit/actions/other_routes.py` has two lists. `LEFT_OUT` (32 routes):
+  never actions, grouped by the reason. `NOT_YET` (75 routes): the work of
+  step 9, by subject. The test fails for a route in no list, in two, or no
+  longer on the server, and when `NOT_YET` grows.
+- It also checks that an action's query names are ones its route takes: the
+  server ignores a wrong one without a word.
+- **Hosted sign-in scans (`/api/protected-scans`) are in `LEFT_OUT`.** They need
+  an identity signed by the organization's proxy, which the command does not
+  have. Sign-in scans on this computer are in `NOT_YET`.
+
 ### Who can drive the server, and how
 
 What the access gate (`src/audit/web/access.py`) allows, after step 3 alone
@@ -571,9 +583,9 @@ Still the developer's decision, not started:
 | 3e | Export text forcing (review M3) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
 | 3f | Package upgrades and image decoding limits (review H5): Pillow 13.0.0, Starlette 1.10.0, python-multipart 0.0.34, urllib3 2.8.0, soupsieve 4.1.3, h2 4.4.1, hpack 4.2.0 (FastAPI not needed); `image_decode.open_web_image` for every scanned picture (browser formats only, nothing over Pillow's pixel limit); image downloads streamed with the byte cap; Dependabot and a CI advisory job | Built, tests not run |
 | 3g | Egress policy for public scans (review H3): `ScanAddressRule` for the HTTP client, the scan browser's pages and saved styles; `crawler/scan_browser.py`; see "Step 3g in detail" for the two gaps left | Built and shown on local sites, tests not run |
-| 4a | New scan's defaults in one file, `src/audit/rules/scan_defaults.json`, read by the server and the form | Built, tests not run |
-| 4 | Action catalogue and generated subcommands, first actions: `src/audit/actions/`, see "Step 4 in detail" | Built and shown, tests not run |
-| 5 | Catalogue coverage test | Not started |
+| 4a | New scan's defaults in one file, `src/audit/rules/scan_defaults.json`, read by the server and the form | Built, unit and route tests pass |
+| 4 | Action catalogue and generated subcommands, first actions: `src/audit/actions/`, see "Step 4 in detail" | Built and shown, unit and route tests pass |
+| 5 | Catalogue coverage test: `tests/unit/test_action_catalogue.py`, with the routes left out in `src/audit/actions/other_routes.py` | Done, test passes |
 | 6 | `axcess open`, and `--open` in the desktop shell (both through `/open?code=`) | Not started |
 | 7 | MCP server over the catalogue (`mcp` package approved; after the egress policy, review H3) | Not started |
 | 7b | Security event log of command and MCP actions | Not started |

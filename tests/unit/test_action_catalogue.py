@@ -1,0 +1,87 @@
+"""Every route of the server is an action, or is left out on purpose.
+
+Keeps "a person at a terminal and an outside AI agent can do everything the app
+window can do" true (AGENTS.md). See ``audit.actions.other_routes``.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.routing import APIRoute
+from starlette.routing import Route
+
+from audit.actions.catalogue import ACTIONS, Action
+from audit.actions.other_routes import LEFT_OUT, NOT_YET
+from audit.web import server
+
+#: Lower it when step 9 turns routes into actions. Never raise it: a new route
+#: goes in the catalogue, or in ``LEFT_OUT`` with its reason.
+MOST_NOT_YET = 75
+
+
+@pytest.fixture
+def routes(
+    tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Route]:
+    """The server's routes by "METHOD /path", the desktop app's own included."""
+    monkeypatch.setenv("AUDIT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AUDIT_DESKTOP", "1")
+    app = server.create_app(db_path=tmp_path / "audit.db", blob_dir=tmp_path / "blobs")
+    return {
+        f"{method} {route.path}": route
+        for route in app.routes
+        if isinstance(route, Route | APIRoute)
+        for method in route.methods or ()
+        if method != "HEAD"
+    }
+
+
+def _called() -> set[str]:
+    # Two actions may call one route and show it differently (``report show``
+    # and ``scan status``).
+    return {f"{action.method} {action.path}" for action in ACTIONS}
+
+
+def test_every_route_is_an_action_or_left_out(routes: dict[str, Route]) -> None:
+    left_out = [route for group in LEFT_OUT.values() for route in group]
+    known = Counter([*_called(), *left_out, *NOT_YET])
+    assert [route for route, times in known.items() if times > 1] == [], "listed twice"
+    assert sorted(set(routes) - set(known)) == [], (
+        "new routes: describe each in audit/actions/catalogue.py, or add it to LEFT_OUT "
+        "in audit/actions/other_routes.py with the reason"
+    )
+    assert sorted(set(known) - set(routes)) == [], "the server no longer has these routes"
+
+
+def test_the_list_of_routes_still_to_do_only_gets_shorter() -> None:
+    assert len(NOT_YET) <= MOST_NOT_YET
+
+
+@pytest.mark.parametrize("action", ACTIONS, ids=lambda action: action.name)
+def test_an_action_sends_names_its_route_takes(
+    action: Action[Any], routes: dict[str, Route]
+) -> None:
+    """A wrong query name is silently ignored by the server, so check it here."""
+    sent = {
+        field.serialization_alias or name
+        for name, field in action.input.model_fields.items()
+        if not field.exclude
+    }
+    in_path = set(re.findall(r"\{(\w+)", action.path))
+    assert in_path <= sent
+    if action.method != "GET":
+        return
+    route = routes[f"GET {action.path}"]
+    assert isinstance(route, APIRoute)
+    taken = {parameter.alias for parameter in route.dependant.query_params}
+    assert sent - in_path <= taken
+
+
+def test_a_list_read_first_is_an_action_too() -> None:
+    assert {f"GET {action.fill[0]}" for action in ACTIONS if action.fill} <= _called()

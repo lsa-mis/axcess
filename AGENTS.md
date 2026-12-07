@@ -133,7 +133,8 @@ other Asana project on behalf of this repo.
 - `src/audit/actions/` is the action catalogue (`catalogue.py`), the client
   that runs an action on the server (`client.py`), the plain output
   (`plain.py`) and the `axcess` command generated from them (`command.py`).
-  Add an action to the catalogue only; the command follows.
+  Add an action to the catalogue only; the command follows. Routes that are
+  not actions are listed in `other_routes.py`, with the reason.
 - `src/audit/web/issues.py` is the canonical unified-issue projection.
 - `src/audit/web/frontend/` is the Vite/React UI; keep its types synchronized
   with API responses.
