@@ -20,6 +20,8 @@ per-request route checks (here and in ``session.py``) run it with
 ``asyncio.to_thread``: the lookup blocks, and on the event loop it would
 stall every other request and the Axcess API with it. Inject ``resolver`` in
 tests or in a deployment that supplies an approved DNS resolver.
+
+Public scans have their own, smaller rule here: :class:`ScanAddressRule`.
 """
 
 from __future__ import annotations
@@ -29,14 +31,17 @@ import contextlib
 import ipaddress
 import re
 import socket
+import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
+from audit.crawler.fetcher import AddressRefusedError
 from audit.protected.models import normalize_exact_https_origin
 
 if TYPE_CHECKING:
+    import httpx
     from playwright.async_api import BrowserContext, Download, Page, Route, WebSocketRoute
 
 HostResolver = Callable[[str], Sequence[str]]
@@ -300,6 +305,136 @@ class PublicHttpsManualAuthPolicy(ProtectedEgressPolicy):
             url=parsed.canonical_url,
             origin=parsed.origin,
         )
+
+
+_IpAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+#: How long a host's addresses are remembered. Long enough that one page's
+#: requests share a lookup, short enough to follow a site that moves.
+_LOOKUP_KEPT_S = 30.0
+_MAX_LOOKUPS_KEPT = 1000
+
+REFUSED_PRIVATE = (
+    "Axcess did not load this address: it is on a private network, and the scan "
+    "started at a public website."
+)
+REFUSED_LINK_LOCAL = (
+    "Axcess did not load this address: it is in the range that cloud servers use "
+    "for their own settings and passwords (link-local)."
+)
+
+
+class ScanAddressRule:
+    """Which addresses a scan without a sign-in may load (review H3).
+
+    Decided by the developer, 2026-12-04 to 12-07, from the start address:
+
+    * A public start address loads only public addresses. A public page, or a
+      redirect, must not make Axcess fetch from the computer it runs on or
+      the network around it, and then save the answer in a report.
+    * A private start address (an intranet site) loads any address, so its
+      styling loads from wherever the intranet keeps it, except link-local
+      ones: 169.254.0.0/16, where cloud servers answer with credentials, and
+      fe80::/10.
+
+    This decides what may be loaded, not which pages are crawled; that is
+    ``url_policy``'s scope.
+
+    The start address counts as private when any of its addresses is. An
+    intranet server often has a private IPv4 and a public IPv6 address, and
+    reading that as public would refuse the scan its own start page.
+
+    A host that cannot be looked up is not refused. Behind a proxy only the
+    proxy can look hosts up, and refusing would fail every page there. Without
+    one, the request fails by itself.
+
+    The known gap: the HTTP client and the browser look the host up again
+    when they connect, so an answer that changes in between (DNS rebinding)
+    is not caught here, as for sign-in scans (module docstring). Chromium's
+    own block on what a page loads does not have this gap
+    (``crawler.scan_browser``).
+    """
+
+    def __init__(self, start_url: str, *, resolver: HostResolver | None = None) -> None:
+        self._start_host = _host_of(start_url)
+        self._resolver = resolver
+        self._private_start: bool | None = None
+        self._kept: dict[str, tuple[float, tuple[_IpAddress, ...]]] = {}
+
+    async def refusal(self, url: str) -> str | None:
+        """Why ``url`` may not be loaded, in plain words, or None if it may."""
+        host = _host_of(url)
+        if host is None:  # about:, data:, blob:, which go nowhere
+            return None
+        addresses = await self._addresses(host)
+        link_local = [address for address in addresses if address.is_link_local]
+        # A computer on the local network (``name.local``) may answer with its
+        # ordinary address and an fe80:: one; that is not a reason to refuse it.
+        if link_local and (
+            len(link_local) == len(addresses) or any(a.version == 4 for a in link_local)
+        ):
+            return REFUSED_LINK_LOCAL
+        if all(address.is_global for address in addresses) or await self._starts_private():
+            return None
+        return REFUSED_PRIVATE
+
+    async def check_request(self, request: httpx.Request) -> None:
+        """The HTTP client's request hook; httpx calls it for every redirect too."""
+        reason = await self.refusal(str(request.url))
+        if reason is not None:
+            raise AddressRefusedError(reason, request=request)
+
+    async def _starts_private(self) -> bool:
+        # Decided once, so a start host whose DNS answer later changes to a
+        # private address does not open the private network to its pages.
+        if self._private_start is None and self._start_host is not None:
+            addresses = await self._addresses(self._start_host)
+            if addresses:
+                self._private_start = any(not address.is_global for address in addresses)
+        return bool(self._private_start)
+
+    async def _addresses(self, host: str) -> tuple[_IpAddress, ...]:
+        try:
+            return (_embedded_ipv4(ipaddress.ip_address(host)),)
+        except ValueError:
+            pass
+        if host == "localhost" or host.endswith(".localhost"):
+            # Chromium connects these to this computer without asking DNS,
+            # which may not know them.
+            return (ipaddress.IPv4Address("127.0.0.1"),)
+        now = time.monotonic()
+        kept = self._kept.get(host)
+        if kept is not None and now - kept[0] < _LOOKUP_KEPT_S:
+            return kept[1]
+        try:
+            # Off the event loop: the lookup blocks.
+            answers = await asyncio.to_thread(self._resolver or _resolve_hostname, host)
+            addresses = tuple(_embedded_ipv4(ipaddress.ip_address(answer)) for answer in answers)
+        except (EgressViolation, ValueError):
+            return ()
+        if len(self._kept) >= _MAX_LOOKUPS_KEPT:
+            self._kept.clear()
+        self._kept[host] = (now, addresses)
+        return addresses
+
+
+def _host_of(url: str) -> str | None:
+    """The host an http, https, ws or wss address connects to, else None."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in {"http", "https", "ws", "wss"} or not host:
+        return None
+    return host.rstrip(".").lower()
+
+
+def _embedded_ipv4(address: _IpAddress) -> _IpAddress:
+    """The IPv4 address inside ``::ffff:10.0.0.1``, which is what it reaches."""
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
 
 
 class PlaywrightRoutePolicy:

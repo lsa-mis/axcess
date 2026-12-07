@@ -22,8 +22,7 @@ Where it is sent. Only to the start address's own origin (scheme, host and
 port), as the browser itself would: the crawl's HTTP client sends it with
 :class:`OriginBasicAuth`, and each browser context gets Playwright's
 ``http_credentials`` limited to that ``origin``. A page on another host (a
-CDN, a linked PDF elsewhere, the local AI service the crawl's client also
-reaches) never receives it.
+CDN, a linked PDF elsewhere) never receives it.
 
 Who made this choice: the developer, 2026-12-04 (plan, "Decisions, third
 round", item 4, and "Step 3a in detail").

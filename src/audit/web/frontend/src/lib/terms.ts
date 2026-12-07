@@ -231,7 +231,10 @@ export const LINKED_FILE_REASON_TEXT: Record<LinkedFileReason, string> = {
   // is the row every Drive file gets in a scan that follows robots.txt.
   robots:
     "Not checked, because the scan followed robots.txt: the file’s site asks scanners not to download it. To check it, scan again with “Ignore the site’s robots.txt rules” turned on.",
-  blocked: "The scan's settings say not to visit this address.",
+  // Two causes share this reason: an address the scan was set to skip, and
+  // one on a private network, which a scan of a public site never loads.
+  blocked:
+    "Not downloaded: the scan's settings say not to visit this address, or the address is on a private network.",
   limit: "The scan reached its limit of 200 files to download.",
   // True however the scan ended (2026-11-17): a file is left "not checked"
   // when the scan stops first, and also when its check fails, which a

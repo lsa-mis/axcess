@@ -107,6 +107,7 @@ def test_inspect_returns_render_payload_without_storing(
     async def fake_render(
         url: str,
         *,
+        start_url: str,
         user_agent: str,
         viewport: dict[str, int],
         nav_timeout_ms: int,
@@ -240,6 +241,7 @@ def test_inspect_reports_render_failure_honestly(
     async def failing_render(
         url: str,
         *,
+        start_url: str,
         user_agent: str,
         viewport: dict[str, int],
         nav_timeout_ms: int,
@@ -277,6 +279,7 @@ def test_inspect_flags_rendered_storage_disabled(
     async def fake_render(
         url: str,
         *,
+        start_url: str,
         user_agent: str,
         viewport: dict[str, int],
         nav_timeout_ms: int,
@@ -318,6 +321,7 @@ def test_inspect_defaults_to_storing_rendered_pages(
     async def fake_render(
         url: str,
         *,
+        start_url: str,
         user_agent: str,
         viewport: dict[str, int],
         nav_timeout_ms: int,
@@ -396,6 +400,7 @@ def test_inspect_large_payload_is_gzipped(
     async def fake_render(
         url: str,
         *,
+        start_url: str,
         user_agent: str,
         viewport: dict[str, int],
         nav_timeout_ms: int,
@@ -430,6 +435,7 @@ def test_inspect_small_payload_is_not_gzipped(
     async def fake_render(
         url: str,
         *,
+        start_url: str,
         user_agent: str,
         viewport: dict[str, int],
         nav_timeout_ms: int,

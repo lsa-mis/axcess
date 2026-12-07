@@ -47,6 +47,7 @@ from audit.crawler import live_progress
 from audit.crawler.fetcher import FetchError, FetchResult
 from audit.crawler.frame_snapshot import SavedFrame, capture_frames
 from audit.crawler.render_detect import looks_like_authentication_page
+from audit.crawler.scan_browser import PageGuard, guard_page, launch_scan_browser
 from audit.crawler.search import SearchExplorer
 from audit.crawler.style_snapshot import SheetCache, StyleSnapshot, capture_styles, concatenate
 from audit.crawler.tab_pool import TabPool
@@ -63,6 +64,8 @@ if TYPE_CHECKING:
         Playwright,
         ViewportSize,
     )
+
+    from audit.protected.egress import ScanAddressRule
 
 log = get_logger(__name__)
 
@@ -289,8 +292,13 @@ class JsFetcher:
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
         http_credentials: Mapping[str, Any] | None = None,
+        address_rule: ScanAddressRule | None = None,
     ) -> None:
         self._user_agent = user_agent
+        # Which addresses this scan's pages may go to
+        # (``audit.crawler.scan_browser``). A shared (signed-in) context has
+        # its own policy and is not given one.
+        self._address_rule = address_rule
         # The start address's sign-in (``audit.crawler.start_sign_in``), as
         # Playwright ``http_credentials`` limited to that address's origin.
         # Each page's own context gets it; a shared (signed-in) context is
@@ -377,7 +385,7 @@ class JsFetcher:
         # helper app): the CSS is stored wherever the saved copy itself is
         # stored, by the same code. The cache lives as long as this fetcher,
         # which is one crawl.
-        self._sheet_cache = SheetCache()
+        self._sheet_cache = SheetCache(address_rule=address_rule)
         if max_rendered_html_chars is not None and max_rendered_html_chars <= 0:
             raise ValueError("max_rendered_html_chars must be positive when configured")
         self._max_rendered_html_chars = max_rendered_html_chars
@@ -390,7 +398,7 @@ class JsFetcher:
         from playwright.async_api import async_playwright
 
         self._pw = await async_playwright().start()
-        self._browser = await self._pw.chromium.launch(headless=self._headless)
+        self._browser = await launch_scan_browser(self._pw, headless=self._headless)
         return self
 
     async def __aexit__(
@@ -455,6 +463,7 @@ class JsFetcher:
             )
             owns_context = True
         page: Page | None = None
+        guard: PageGuard | None = None
         pooled_page = False
         alfa_checks = AlfaPageChecks() if self._alfa_worker is not None else None
         alfa_handed_over = False
@@ -464,6 +473,10 @@ class JsFetcher:
                 pooled_page = True
             else:
                 page = await ctx.new_page()
+                if self._address_rule is not None:
+                    guard = await guard_page(
+                        page, self._address_rule, credentials=self._http_credentials
+                    )
             try:
                 resp = await page.goto(url, timeout=self._nav_timeout_ms, wait_until="load")
                 if resp is None:
@@ -479,6 +492,8 @@ class JsFetcher:
             except Exception as exc:
                 if self._private_context:
                     raise FetchError("Protected browser navigation failed.") from exc
+                if guard is not None and guard.refused:
+                    raise FetchError(f"{url}: {guard.refused}") from exc
                 raise FetchError(f"{url}: {exc}") from exc
             # networkidle can reasonably time out on pages with live connections;
             # we still want the rendered HTML in that case.

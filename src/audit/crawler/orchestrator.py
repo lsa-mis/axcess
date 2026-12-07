@@ -84,6 +84,7 @@ from audit.linked_files.fetch import FileFetcher
 from audit.linked_files.google import download_with_button
 from audit.linked_files.tracker import GoogleFiles, LinkedFileTracker
 from audit.logging import get_logger
+from audit.protected.egress import ScanAddressRule
 from audit.synthesizer.findings import synthesize_findings
 from audit.wcag_version import (
     DEFAULT_WCAG_VERSION,
@@ -626,8 +627,11 @@ async def run_crawl(
     summary = CrawlSummary(scan_id=scan_id, seed_url=normalized_seed)
     limiter = HostLimiter(rps=config.rps, concurrency_per_host=config.concurrency_per_host)
 
+    # Keeps a scan of a public site off the private network: the HTTP client
+    # below and the scan browser both ask it (review H3).
+    address_rule = ScanAddressRule(normalized_seed)
     owned_client = http_client is None
-    client = http_client or _default_client(config)
+    client = http_client or _default_client(config, address_rule)
     robots = RobotsChecker(client, user_agent=config.robots_user_agent or config.user_agent)
     fetcher: PageFetcher = static_fetcher or StaticFetcher(client)
     blob_store = BlobStore(get_settings().blob_dir)
@@ -645,9 +649,7 @@ async def run_crawl(
             min_confidence=config.ocr_min_confidence,
             min_word_count=config.ocr_min_word_count,
         )
-    # The AI checks share the crawl's client, as before, unless the model
-    # service is behind a UNIX socket, which needs its own transport.
-    model_client = model_http_client(config, client)
+    model_client = model_http_client(config)
     vlm_config = await _build_vlm(config, model_client, vlm_provider)
     # The checks every page gets, built once for the crawl and the same way
     # for a public scan and a sign-in scan (``build_page_checks``). A
@@ -673,6 +675,7 @@ async def run_crawl(
             checks=checks,
             headless=config.browser_headless,
             sign_in=config.start_sign_in,
+            address_rule=address_rule,
         )
     # Phase 9+: build the semantic analyzer list once per crawl. The
     # provider holds the shared Ollama semaphore so per-page analyzers
@@ -835,9 +838,8 @@ async def run_crawl(
         if owned_client:
             with contextlib.suppress(Exception):
                 await client.aclose()
-        if model_client is not client:
-            with contextlib.suppress(Exception):
-                await model_client.aclose()
+        with contextlib.suppress(Exception):
+            await model_client.aclose()
 
     return summary
 
@@ -865,10 +867,13 @@ def _signed_in_entry_url(start_url: str) -> str:
     return urlunsplit(urlsplit(canonical)._replace(fragment=fragment))
 
 
-def model_http_client(config: CrawlConfig, client: httpx.AsyncClient) -> httpx.AsyncClient:
-    """The HTTP client the AI checks use: the crawl's, or one for a socket."""
-    if not config.model_socket and not config.model_routes:
-        return client
+def model_http_client(config: CrawlConfig) -> httpx.AsyncClient:
+    """The HTTP client the AI checks use, never the crawl's.
+
+    The AI service is on this computer, which is exactly what the crawl's
+    client refuses to a public scan (``ScanAddressRule``). Never through a
+    proxy either: the images and page text must not leave by one.
+    """
     return open_model_http_client(
         ModelEndpoint(
             config.model_backend,
@@ -877,19 +882,23 @@ def model_http_client(config: CrawlConfig, client: httpx.AsyncClient) -> httpx.A
             tuple(sorted((config.model_routes or {}).items())),
         ),
         timeout=config.request_timeout_s,
+        trust_env=False,
     )
 
 
-def _default_client(config: CrawlConfig) -> httpx.AsyncClient:
+def _default_client(config: CrawlConfig, address_rule: ScanAddressRule) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         timeout=config.request_timeout_s,
         headers={"User-Agent": config.user_agent},
         http2=True,
         max_redirects=10,
         # The start address's sign-in, sent to its own origin only. The
-        # same client reaches other hosts (images on a CDN, linked files,
-        # the local AI service), which never get it.
+        # same client reaches other hosts (images on a CDN, linked files),
+        # which never get it.
         auth=config.start_sign_in.httpx_auth() if config.start_sign_in else None,
+        # Pages, robots.txt, sitemaps, images and linked files, and each
+        # redirect any of them follows.
+        event_hooks={"request": [address_rule.check_request]},
     )
 
 
@@ -1426,9 +1435,11 @@ class _LazyJs:
         make: Callable[[PageChecks], JsFetcher] | None = None,
         headless: bool = True,
         sign_in: StartSignIn | None = None,
+        address_rule: ScanAddressRule | None = None,
     ) -> None:
         self._user_agent = user_agent
         self._sign_in = sign_in
+        self._address_rule = address_rule
         self._checks = checks
         self._fetcher: JsFetcher | None = injected
         self._owned = injected is None
@@ -1448,6 +1459,7 @@ class _LazyJs:
                     http_credentials=(
                         self._sign_in.playwright_credentials() if self._sign_in else None
                     ),
+                    address_rule=self._address_rule,
                     **self._checks.fetcher_kwargs(),
                 )
             )

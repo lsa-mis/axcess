@@ -22,6 +22,7 @@ from audit.crawler.start_sign_in import (
     split_start_address,
     strip_userinfo,
 )
+from audit.protected.egress import ScanAddressRule
 
 
 @pytest.mark.parametrize(
@@ -129,7 +130,8 @@ async def test_the_crawl_client_sends_the_sign_in_to_its_origin_only() -> None:
 
 
 async def test_the_default_client_carries_the_auth() -> None:
-    client = _default_client(CrawlConfig(seed_url="https://auditor:s3cret@example.test/"))
+    config = CrawlConfig(seed_url="https://auditor:s3cret@example.test/")
+    client = _default_client(config, ScanAddressRule(config.seed_url))
     try:
         assert isinstance(client.auth, OriginBasicAuth)
     finally:

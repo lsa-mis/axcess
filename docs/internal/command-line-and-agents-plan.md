@@ -351,7 +351,7 @@ loading from a second local server):
 | A visible browser window ("Show the scanning browser window") | The page **stalled** on a permission prompt until the load timed out; "Allow" would let the request through. With `--deny-permission-prompts` it loaded and the private requests were blocked. |
 | CDP `Fetch.enable` for `resourceType: "Document"` only, on a page's CDP session | Blocked the main-page jump to the private server; the stylesheet was still cached across pages; coexists with Playwright's own `route` (Click-Through's safety guard adds one). |
 
-**Design (to build):**
+**Design (built 2026-12-07):**
 
 1. One address rule, in `protected/egress.py` beside the sign-in scans'
    (`_require_public_resolution`): given the start host's class, a public
@@ -375,6 +375,38 @@ loading from a second local server):
 5. Show it: a public-start scan of a local site marked public, before and
    after, with the private server's hits counted; and an intranet-style
    start loading styles from a second private server.
+
+**What building it found (2026-12-07):**
+
+- **Shown.** A local site marked public, scanned before and after: the
+  private server was hit 13 times before, and three saved pages held its
+  content. After: 2 hits (the two gaps below), and no saved page holds its
+  content. An intranet-style start still loads its styles, and its redirect
+  to 169.254.169.254 is refused. The inspector's live load and a visible
+  browser window were checked too.
+- **A third way out, now closed.** A stylesheet the page may not read is
+  downloaded again by `style_snapshot.py` through Playwright's own request
+  client, which neither part covered. It now asks the same rule, for each
+  redirect.
+- **WebSockets.** Chromium 145 does not check them by default; the shared
+  launch turns that on (`LocalNetworkAccessChecksWebSockets`).
+- **Start-address passwords (3a).** The document guard hid the site's
+  password prompt from Playwright, and the page came back 401. The guard now
+  answers it, for the start address's origin only.
+- **The AI checks' client** never uses a proxy now, in a public scan too. A
+  sign-in scan no longer makes an HTTP client of its own.
+- `linked_files/google.py` was checked and left alone: it opens only
+  Google's own page.
+- **Still open.** A window that a page opens by itself while it loads
+  (Click-Through's guard is not on yet then, so item 4 was too hopeful), and
+  a prefetch through speculation rules, still reach a private address. Axcess
+  reads neither answer. Page-level DevTools hooks and Chromium's navigation
+  switches did not stop them.
+- **Not part of 3g, found on the way.** In a sign-in scan the same
+  stylesheet download does not go through the sign-in scan's address policy.
+  Low: left open by the developer, 2026-12-07. The fix is small: give the
+  sign-in scan's `SheetCache` a `ScanAddressRule`, and keep `guard_page` off
+  in its shared browser, which has its own guard.
 
 ### Who can drive the server, and how
 
@@ -461,7 +493,7 @@ Still the developer's decision, not started:
 | 3d | Safe `/blobs` (review H2): `web/blob_response.py`, raster inline, SVG and the rest as sandboxed downloads; both image downloaders share `image_type`, which keeps a picture sent with another type by reading its bytes (every image is checked) | Built, tests not run |
 | 3e | Export text forcing (review M3) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
 | 3f | Package upgrades and image decoding limits (review H5): Pillow 13.0.0, Starlette 1.10.0, python-multipart 0.0.34, urllib3 2.8.0, soupsieve 4.1.3, h2 4.4.1, hpack 4.2.0 (FastAPI not needed); `image_decode.open_web_image` for every scanned picture (browser formats only, nothing over Pillow's pixel limit); image downloads streamed with the byte cap; Dependabot and a CI advisory job | Built, tests not run |
-| 3g | Egress policy for public scans (review H3): see "Step 3g in detail" | Designed and tested (2026-12-07), not built |
+| 3g | Egress policy for public scans (review H3): `ScanAddressRule` for the HTTP client, the scan browser's pages and saved styles; `crawler/scan_browser.py`; see "Step 3g in detail" for the two gaps left | Built and shown on local sites, tests not run |
 | 4 | Action catalogue and generated subcommands, first actions | Not started |
 | 5 | Catalogue coverage test | Not started |
 | 6 | `axcess open`, and `--open` in the desktop shell (both through `/open?code=`) | Not started |

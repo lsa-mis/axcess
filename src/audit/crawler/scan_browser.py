@@ -1,0 +1,151 @@
+"""The browser that loads scanned pages, kept off the private network (H3).
+
+One launch (:func:`launch_scan_browser`) and one page guard
+(:func:`guard_page`) for every browser that loads a scanned page over the
+network: the crawl's (``js_fetcher``) and the inspector's live load
+(``web.page_inspector``). A sign-in scan's browser has its own policy
+(``protected.session``). The browsers that draw saved copies are offline, and
+the Google Drive download button (``linked_files.google``) opens only Google's
+own page, at an address Axcess builds, so neither uses this.
+
+Two parts do the work (docs/internal/command-line-and-agents-plan.md, "Step 3g
+in detail", tested 2026-12-07 on Chromium 145):
+
+* What a page loads (images, scripts, ``fetch()``, frames, WebSockets) is left
+  to Chromium's own Local Network Access, which refuses a private address to a
+  public page. It looks at the address Chromium really connects to, and the
+  HTTP cache keeps working.
+* Where a page goes (a redirect, ``location = ...``) Chromium does not check,
+  so the guard applies :class:`~audit.protected.egress.ScanAddressRule` to
+  document requests. It uses the browser's DevTools protocol, not Playwright's
+  ``route``: a Playwright route turns the HTTP cache off, and every page would
+  download the site's styles and scripts again.
+
+Known gaps:
+
+* From a private start address, Chromium lets a page load link-local
+  addresses (169.254.0.0/16); only documents are checked against them.
+* A window a page opens by itself (``window.open`` while it loads) has no
+  guard and can request a private address. Axcess never reads that window, so
+  the answer does not reach the report. While Click-Through works, its own
+  guard blocks such windows.
+* A prefetch the page asks for with speculation rules is checked by neither
+  part, and its answer is not read either.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
+
+from audit.crawler.start_sign_in import origin_of
+from audit.logging import get_logger
+
+if TYPE_CHECKING:
+    from playwright.async_api import Browser, Page, Playwright
+
+    from audit.protected.egress import ScanAddressRule
+
+log = get_logger(__name__)
+
+SCAN_BROWSER_ARGS = (
+    # In a visible window Chromium asks the person whether a public page may
+    # reach the private network, and the page waits for the answer until its
+    # load times out. Answer no, as the windowless browser already does.
+    "--deny-permission-prompts",
+    # Chromium 145 does not check WebSockets unless told to. The last
+    # --enable-features wins, so this repeats the one Playwright 1.58 sets
+    # (chromiumSwitches.js); check it when Playwright is upgraded.
+    "--enable-features=CDPScreenshotNewSurface,LocalNetworkAccessChecksWebSockets",
+)
+
+
+async def launch_scan_browser(playwright: Playwright, *, headless: bool = True) -> Browser:
+    """Start the Chromium that loads scanned pages."""
+    return await playwright.chromium.launch(headless=headless, args=list(SCAN_BROWSER_ARGS))
+
+
+class PageGuard:
+    """What :func:`guard_page` refused on one page."""
+
+    def __init__(self) -> None:
+        #: Why the page itself (not a frame in it) was last refused an address.
+        self.refused: str | None = None
+
+
+async def guard_page(
+    page: Page, rule: ScanAddressRule, *, credentials: Mapping[str, Any] | None = None
+) -> PageGuard:
+    """Apply ``rule`` to every document ``page`` requests. Call before ``goto``.
+
+    A refused request is answered with an empty 204, which makes a browser
+    stay where it is. So a page that tries to move itself to a private address
+    is checked as it was, instead of Chromium's error page being checked in its
+    place, and a ``goto`` that leads to one fails. A page that moves itself
+    while its code is still being read never finishes loading in Playwright's
+    eyes, so its ``goto`` fails too, after the usual time limit.
+
+    ``credentials`` is the context's ``http_credentials``, if it has any. While
+    this guard holds a document request, Playwright is not told that the site
+    asked for a password, so the guard answers, as Playwright would: for that
+    origin only, and once per request.
+    """
+    guard = PageGuard()
+    cdp = await page.context.new_cdp_session(page)
+    tree = await cdp.send("Page.getFrameTree")
+    main_frame = tree["frameTree"]["frame"]["id"]
+
+    async def decide(event: dict[str, Any]) -> None:
+        url = event["request"]["url"]
+        reason = await rule.refusal(url)
+        if reason is not None:
+            if event.get("frameId") == main_frame:
+                guard.refused = reason
+            log.info("scan_browser.address_refused", host=urlsplit(url).hostname, reason=reason)
+        # The page may have closed while its address was looked up.
+        with contextlib.suppress(Exception):
+            if reason is None:
+                await cdp.send("Fetch.continueRequest", {"requestId": event["requestId"]})
+            else:
+                await cdp.send(
+                    "Fetch.fulfillRequest",
+                    {"requestId": event["requestId"], "responseCode": 204},
+                )
+
+    answered: set[str] = set()
+
+    async def sign_in(event: dict[str, Any]) -> None:
+        request_id = event["requestId"]
+        answer: dict[str, Any] = {"response": "Default"}
+        if (
+            credentials is not None
+            and event["authChallenge"].get("source") != "Proxy"
+            and origin_of(event["request"]["url"]) == credentials["origin"]
+        ):
+            if request_id in answered:
+                answer = {"response": "CancelAuth"}  # the site refused them
+            else:
+                answered.add(request_id)
+                answer = {
+                    "response": "ProvideCredentials",
+                    "username": credentials["username"],
+                    "password": credentials["password"],
+                }
+        with contextlib.suppress(Exception):
+            await cdp.send(
+                "Fetch.continueWithAuth",
+                {"requestId": request_id, "authChallengeResponse": answer},
+            )
+
+    cdp.on("Fetch.requestPaused", decide)
+    cdp.on("Fetch.authRequired", sign_in)
+    await cdp.send(
+        "Fetch.enable",
+        {
+            "patterns": [{"urlPattern": "*", "resourceType": "Document"}],
+            "handleAuthRequests": credentials is not None,
+        },
+    )
+    return guard

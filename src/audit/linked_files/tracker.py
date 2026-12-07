@@ -886,7 +886,8 @@ _REASON_LOG_TEXT: dict[str, str] = {
     "damaged": "The file is damaged and could not be read.",
     "robots": "The site's robots.txt does not allow downloading it.",
     "blocked": (
-        "The address is excluded from this scan, or a sign-in scan's download rules refused it."
+        "The address is excluded from this scan, or it is one the scan may not load "
+        "(a private network address, or an unsafe redirect in a sign-in scan)."
     ),
     "limit": f"The scan already downloaded {MAX_DOWNLOADS} documents, the most it downloads.",
     "not_checked": "The scan stopped before these documents were checked.",
@@ -909,8 +910,9 @@ _FETCH_REASON: dict[str, formats.Reason] = {
     "broken_link": "broken_link",
     "too_large": "too_large",
     "timed_out": "timed_out",
-    # A sign-in scan's download refused by its egress policy (a private or
-    # loopback address, an unsafe redirect).
+    # Refused by the scan's address rules: a private or loopback address
+    # (``ScanAddressRule`` in a public scan), or an unsafe redirect too in a
+    # sign-in scan.
     "blocked": "blocked",
 }
 _CHECK_REASON: dict[str, formats.Reason] = {

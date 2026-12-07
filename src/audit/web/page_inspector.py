@@ -48,10 +48,12 @@ from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict
 
 from audit.crawler import url_policy
+from audit.crawler.scan_browser import guard_page, launch_scan_browser
 from audit.crawler.style_snapshot import StoredStyles, concatenate
 from audit.crawler.user_agent import chosen_user_agent
 from audit.db import repo
 from audit.labels import CLICK_THROUGH_STATE
+from audit.protected.egress import ScanAddressRule
 
 if TYPE_CHECKING:
     from playwright.async_api import ViewportSize
@@ -384,6 +386,7 @@ def _validate(conn: sqlite3.Connection, scan_id: int, page_id: int) -> dict[str,
         "scan": scan,
         "page": page,
         "target_url": target_url,
+        "seed_url": seed_url,
         # The browser name the scan sent, when New scan chose one. A live
         # render under a different name can be served a different page.
         "user_agent": chosen_user_agent(config),
@@ -406,12 +409,16 @@ SIGN_IN_NOT_KEPT = (
 async def _render_page(
     url: str,
     *,
+    start_url: str,
     user_agent: str,
     viewport: ViewportSize,
     nav_timeout_ms: int,
     idle_timeout_ms: int,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Load ``url`` once in a throwaway headless Chromium.
+
+    It may go only where the scan could: ``start_url`` is the report's start
+    address, which decides that (``ScanAddressRule``).
 
     Returns ``(outcome, error)``. ``outcome`` is ``None`` when navigation or
     content-type makes a faithful capture impossible; the ``error`` string
@@ -423,7 +430,7 @@ async def _render_page(
 
     try:
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True)
+            browser = await launch_scan_browser(pw)
             try:
                 ctx = await browser.new_context(
                     user_agent=user_agent,
@@ -432,10 +439,11 @@ async def _render_page(
                     accept_downloads=False,
                 )
                 page = await ctx.new_page()
+                guard = await guard_page(page, ScanAddressRule(start_url))
                 try:
                     resp = await page.goto(url, timeout=nav_timeout_ms, wait_until="load")
                 except Exception as exc:
-                    return None, f"Could not load the page: {exc}"
+                    return None, guard.refused or f"Could not load the page: {exc}"
                 if resp is None:
                     return None, "Browser navigation returned no document response."
                 with contextlib.suppress(Exception):
@@ -636,6 +644,7 @@ async def inspect_page(
 
     outcome, error = await _render_page(
         validated["target_url"],
+        start_url=validated["seed_url"],
         user_agent=validated["user_agent"] or user_agent,
         viewport=viewport or _DEFAULT_VIEWPORT,
         nav_timeout_ms=nav_timeout_ms,

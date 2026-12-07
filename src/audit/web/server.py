@@ -5199,11 +5199,6 @@ async def _run_local_login_background(
     # The page fetcher the crawl builds in the signed-in browser, kept to
     # read its tab pool once the scan ends.
     made: list[JsFetcher] = []
-    # Used only for the optional loopback model provider (the AI review and
-    # the visual check's vision model); browser_only or the authenticated
-    # static fetcher keeps it from fetching protected documents. The crawl
-    # makes its model client from it, as for a public scan.
-    local_client = httpx.AsyncClient(trust_env=False)
     try:
         run.status = "verifying_authentication"
         if not config.browser_headless and not run.session.window_open:
@@ -5255,7 +5250,6 @@ async def _run_local_login_background(
         summary = await run_crawl(
             conn,
             config,
-            http_client=local_client,
             image_downloader=image_downloader,
             signed_in_fetcher=signed_in_fetcher,
             # "Load pages without running scripts": the page code comes
@@ -5304,7 +5298,6 @@ async def _run_local_login_background(
         if run.google is not None:
             with contextlib.suppress(Exception):
                 await run.google.close()
-        await local_client.aclose()
         if conn is not None:
             conn.close()
         tab_pool = made[0].tab_pool if made else None

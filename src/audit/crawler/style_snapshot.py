@@ -58,7 +58,9 @@ from urllib.parse import urljoin, urlsplit
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
-    from playwright.async_api import APIRequestContext, Page
+    from playwright.async_api import APIRequestContext, APIResponse, Page
+
+    from audit.protected.egress import ScanAddressRule
 
 log = get_logger(__name__)
 
@@ -78,6 +80,7 @@ _FINGERPRINT_SCAN_LIMIT = 20_000
 # Nested @import depth followed, in the page and in fetched text alike.
 _MAX_IMPORT_DEPTH = 8
 _FETCH_TIMEOUT_MS = 10_000
+_MAX_REDIRECTS = 5
 # Fetched sheet texts kept for the whole scan. Beyond this new results are
 # still used, just not kept.
 _MAX_CACHE_BYTES = 128_000_000
@@ -416,9 +419,19 @@ class SheetCache:
     absolute) or ``None`` for an HTTP failure; a request that raised is not
     kept, because it may have failed only because its page closed. Concurrent
     callers asking for one URL share a single request.
+
+    ``address_rule`` says which addresses the scan may load. These requests
+    go through neither the crawl's HTTP client nor a browser page, so they ask
+    it themselves.
     """
 
-    def __init__(self, *, max_bytes: int = _MAX_CACHE_BYTES) -> None:
+    def __init__(
+        self,
+        *,
+        max_bytes: int = _MAX_CACHE_BYTES,
+        address_rule: ScanAddressRule | None = None,
+    ) -> None:
+        self._address_rule = address_rule
         self._done: dict[str, str | None] = {}
         self._pending: dict[str, asyncio.Future[str | None]] = {}
         self._bytes = 0
@@ -447,10 +460,29 @@ class SheetCache:
         future.set_result(text)
         return text
 
+    async def _request(self, request: APIRequestContext, url: str) -> APIResponse | None:
+        """The response at the end of ``url``'s redirects, each one checked.
+
+        Followed here because Playwright would follow them unseen. ``None``
+        when an address is refused or there are too many.
+        """
+        for _ in range(_MAX_REDIRECTS + 1):
+            if self._address_rule is not None and await self._address_rule.refusal(url):
+                return None
+            response = await request.get(url, timeout=_FETCH_TIMEOUT_MS, max_redirects=0)
+            location = response.headers.get("location")
+            if response.status not in {301, 302, 303, 307, 308} or not location:
+                return response
+            await response.dispose()
+            url = urljoin(url, location)
+        return None
+
     async def _fetch(self, request: APIRequestContext, url: str, depth: int) -> str | None:
         if urlsplit(url).scheme not in {"http", "https"}:
             return None
-        response = await request.get(url, timeout=_FETCH_TIMEOUT_MS, max_redirects=5)
+        response = await self._request(request, url)
+        if response is None:
+            return None
         try:
             if not response.ok:
                 return None

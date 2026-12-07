@@ -171,6 +171,10 @@ protected agent pipeline never runs it. Playwright reads a response whole,
 so the 10 MB limit is checked from a HEAD request's declared size first and
 from the body after.
 
+A public scan refuses a private address too, with the same reason
+(`blocked`): its downloads use the crawl's HTTP client, which asks
+`ScanAddressRule` about each address and redirect (2026-12-07).
+
 ## The scanning page
 
 The progress table's **Document check** column (`live_progress` key
