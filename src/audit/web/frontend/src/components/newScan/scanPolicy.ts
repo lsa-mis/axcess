@@ -97,34 +97,17 @@ const SETTING_KEYS = [
  * New scan never waits for its own defaults.
  */
 export const PUBLIC_DEFAULTS: ScanSettings = {
-  ...(scanDefaults as Omit<ScanSettings, "url" | "user_agent" | "search">),
+  ...(scanDefaults.public as Omit<ScanSettings, "url" | "user_agent" | "search">),
   url: "",
   user_agent: "",
 };
 
-/** The login form's own defaults, on the shared shape. */
-export const LOGIN_DEFAULTS: ScanSettings = {
-  ...PUBLIC_DEFAULTS,
-  // 2,500 pages, the same default as a public scan (2026-12-03, the
-  // developer's decision; it was 10,000 from 2026-11-16). The sign-in
-  // scan's maximum (LOGIN_POLICY.caps below) stays at 10,000.
-  max_pages: 2500,
-  rps: 1,
-  // One signed-in tab per worker; a tab the site signs out sends the scan
-  // back to one tab (audit.crawler.tab_pool), so 4 costs speed at worst.
-  workers: 4,
-  // A signed-in session is the only way to reach these pages; robots.txt is
-  // written for anonymous crawlers, and the authorization checkbox is the
-  // consent that replaces it.
-  ignore_robots: true,
-  // Protected images are only read after the reviewer acknowledges where
-  // the evidence is stored, so image text reading starts off.
-  skip_ocr: true,
-  // Offered since 2026-11-16 (every setting the public form has), but off by
-  // default here: pressing a form's submit button while signed in acts as
-  // the person signed in. The public default checks forms.
-  skip_forms: true,
-};
+/**
+ * The login form's own defaults: the public ones, and only what differs.
+ * From the same file, which the server reads too (`SIGN_IN_DEFAULTS` in
+ * `src/audit/scan_defaults.py`, with the reason for each).
+ */
+export const LOGIN_DEFAULTS: ScanSettings = { ...PUBLIC_DEFAULTS, ...scanDefaults.sign_in };
 
 // The address as it will be scanned: a scheme typed or not, it is completed
 // first (lib/webAddress.ts), so validation, the summary and the payloads all

@@ -17,7 +17,7 @@ import pytest
 
 from audit.config import Settings
 from audit.crawler.orchestrator import CrawlConfig, config_json_for_scan
-from audit.scan_defaults import SCAN_DEFAULTS
+from audit.scan_defaults import SCAN_DEFAULTS, SIGN_IN_DEFAULTS
 from audit.wcag_version import DEFAULT_WCAG_VERSION
 from audit.web import server
 from audit.web.scan_settings import (
@@ -315,6 +315,16 @@ def test_the_defaults_name_every_choice_of_the_form() -> None:
     assert set(SCAN_DEFAULTS) == set(ScanFormSettings.model_fields) - given_with_the_address
     assert SCAN_DEFAULTS["wcag_version"] == DEFAULT_WCAG_VERSION
     ScanFormSettings(url="https://example.test/", **SCAN_DEFAULTS)
+
+
+def test_a_sign_in_scan_has_its_own_defaults_from_the_same_file() -> None:
+    request = server.LocalLoginScanRequest(
+        seed_url="https://app.example.edu/", authorization_acknowledged=True
+    ).model_dump()
+    assert SIGN_IN_DEFAULTS.items() <= request.items()
+    differ = {key for key in SCAN_DEFAULTS if SIGN_IN_DEFAULTS[key] != SCAN_DEFAULTS[key]}
+    assert differ == {"rps", "workers", "ignore_robots", "skip_ocr", "skip_forms"}
+    assert set(SIGN_IN_DEFAULTS) == set(SCAN_DEFAULTS)
 
 
 def _form(body: dict[str, Any]) -> dict[str, Any]:

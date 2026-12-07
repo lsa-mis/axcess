@@ -76,7 +76,7 @@ from audit.crawler.orchestrator import (
     run_crawl,
 )
 from audit.crawler.search import SearchConfig, search_url_allowed
-from audit.crawler.user_agent import CHROME_CHOICE, chosen_user_agent
+from audit.crawler.user_agent import chosen_user_agent
 from audit.db import repo
 from audit.db.linked_files import reopen_for_continuing
 from audit.db.reports import end_scan, scan_coverage
@@ -111,6 +111,7 @@ from audit.protected.repository import (
 )
 from audit.protected.session import ManualAuthenticationSession
 from audit.protected.vaults import resolve_configured_protected_vault
+from audit.scan_defaults import SIGN_IN_DEFAULTS
 from audit.suggest import repo as suggestion_repo
 from audit.suggest import service as suggest_service
 from audit.suggest.models import (
@@ -251,68 +252,61 @@ class OccurrenceReviewResponse(BaseModel):
 class LocalLoginScanRequest(BaseModel):
     """Local-only manual-login scan input, never credentials or browser state."""
 
+    # Each setting's default is in ``audit.scan_defaults``, with the reasons;
+    # the form reads the same file.
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     seed_url: str = Field(min_length=12, max_length=2048)
     approved_auth_origins: tuple[str, ...] = Field(default=(), max_length=32)
     authorization_acknowledged: bool
-    max_pages: int = Field(default=2_500, ge=1, le=10_000)
+    max_pages: int = Field(default=SIGN_IN_DEFAULTS["max_pages"], ge=1, le=10_000)
     # "Scan every page it finds": no page limit. ``max_pages`` then only
     # keeps the form's value. Offered in sign-in scans since 2026-11-16
     # (the developer's decision: the sign-in form offers every setting the
     # public form does).
-    all_pages: bool = False
-    max_depth: int = Field(default=10, ge=1, le=20)
-    rps: float = Field(default=1.0, ge=0.1, le=5.0)
+    all_pages: bool = SIGN_IN_DEFAULTS["all_pages"]
+    max_depth: int = Field(default=SIGN_IN_DEFAULTS["max_depth"], ge=1, le=20)
+    rps: float = Field(default=SIGN_IN_DEFAULTS["rps"], ge=0.1, le=5.0)
     # "Pages at once (workers)": one signed-in tab per worker. Each tab after
-    # the first holds a copy of the sign-in;
-    # a copy the site signs out sends the scan back to one tab
-    # (audit.crawler.tab_pool), so more tabs cost speed at worst, not pages.
-    workers: int = Field(default=4, ge=1, le=8)
-    show_browser: bool = False
-    whole_host: bool = False
+    # the first holds a copy of the sign-in.
+    workers: int = Field(default=SIGN_IN_DEFAULTS["workers"], ge=1, le=8)
+    show_browser: bool = SIGN_IN_DEFAULTS["show_browser"]
+    whole_host: bool = SIGN_IN_DEFAULTS["whole_host"]
     # The settings below joined the sign-in scan on 2026-11-16, so its form
     # offers every setting the public form does (the developer's decision).
     # Before that a sign-in scan stayed on the exact host, ignored
     # robots.txt, always rendered, always ran the focus and page code
     # checks, never ran the AI review, the visual check or the form error
     # check, and always sent Axcess's own browser name.
-    include_subdomain: bool = False
-    # A sign-in scan ignores robots.txt unless asked not to: robots.txt is
-    # written for anonymous crawlers, and the authorization box is the
-    # consent that replaces it.
-    ignore_robots: bool = True
+    include_subdomain: bool = SIGN_IN_DEFAULTS["include_subdomain"]
+    ignore_robots: bool = SIGN_IN_DEFAULTS["ignore_robots"]
     # Load each page's code without running its scripts, through the
     # signed-in browser's own request client (its cookies), never an
     # anonymous request (``AuthenticatedStaticFetcher``).
-    static_only: bool = False
-    skip_focus: bool = False
-    skip_markup: bool = False
+    static_only: bool = SIGN_IN_DEFAULTS["static_only"]
+    skip_focus: bool = SIGN_IN_DEFAULTS["skip_focus"]
+    skip_markup: bool = SIGN_IN_DEFAULTS["skip_markup"]
     # The document check, through the signed-in browser (2026-11-16).
-    skip_documents: bool = False
+    skip_documents: bool = SIGN_IN_DEFAULTS["skip_documents"]
     # "Sign in to Google for Google files" (2026-11-26): after the site
     # sign-in, a second, separate Google window. Its session is used by the
     # document check alone, for Google files; needs the document check.
-    google_sign_in: bool = False
-    skip_semantic: bool = True
-    skip_visual: bool = True
-    # Off by default in a sign-in scan, unlike a public one: pressing a
-    # form's submit button while signed in acts as the person signed in.
-    skip_forms: bool = True
-    send_empty_forms: bool = False
-    # Chrome's name, as the Chromium Axcess runs, unless the request chose
-    # otherwise (the default since 2026-11-16, as in a public scan).
-    user_agent_choice: str | None = CHROME_CHOICE
+    google_sign_in: bool = SIGN_IN_DEFAULTS["google_sign_in"]
+    skip_semantic: bool = SIGN_IN_DEFAULTS["skip_semantic"]
+    skip_visual: bool = SIGN_IN_DEFAULTS["skip_visual"]
+    skip_forms: bool = SIGN_IN_DEFAULTS["skip_forms"]
+    send_empty_forms: bool = SIGN_IN_DEFAULTS["send_empty_forms"]
+    user_agent_choice: str | None = SIGN_IN_DEFAULTS["user_agent_choice"]
     user_agent: str | None = Field(default=None, max_length=1024)
-    scan_engine: Literal["axe", "alfa", "both"] = "axe"
-    axe_level: Literal["A", "AA", "AAA"] = "AA"
-    wcag_version: WcagVersion = DEFAULT_WCAG_VERSION
-    skip_interaction: bool = False
-    skip_keyboard: bool = False
-    skip_responsive: bool = False
-    skip_ocr: bool = True
-    skip_vlm: bool = True
-    skip_rendered_storage: bool = False
+    scan_engine: Literal["axe", "alfa", "both"] = SIGN_IN_DEFAULTS["scan_engine"]
+    axe_level: Literal["A", "AA", "AAA"] = SIGN_IN_DEFAULTS["axe_level"]
+    wcag_version: WcagVersion = SIGN_IN_DEFAULTS["wcag_version"]
+    skip_interaction: bool = SIGN_IN_DEFAULTS["skip_interaction"]
+    skip_keyboard: bool = SIGN_IN_DEFAULTS["skip_keyboard"]
+    skip_responsive: bool = SIGN_IN_DEFAULTS["skip_responsive"]
+    skip_ocr: bool = SIGN_IN_DEFAULTS["skip_ocr"]
+    skip_vlm: bool = SIGN_IN_DEFAULTS["skip_vlm"]
+    skip_rendered_storage: bool = SIGN_IN_DEFAULTS["skip_rendered_storage"]
     image_analysis_acknowledged: bool = False
     search: SearchConfig | None = None
 

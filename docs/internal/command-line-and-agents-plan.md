@@ -583,7 +583,7 @@ Still the developer's decision, not started:
 | 3e | Export text forcing (review M3) | Dropped 2026-12-04 (Medium; see "Security fixes: High first") |
 | 3f | Package upgrades and image decoding limits (review H5): Pillow 13.0.0, Starlette 1.10.0, python-multipart 0.0.34, urllib3 2.8.0, soupsieve 4.1.3, h2 4.4.1, hpack 4.2.0 (FastAPI not needed); `image_decode.open_web_image` for every scanned picture (browser formats only, nothing over Pillow's pixel limit); image downloads streamed with the byte cap; Dependabot and a CI advisory job | Built, tests not run |
 | 3g | Egress policy for public scans (review H3): `ScanAddressRule` for the HTTP client, the scan browser's pages and saved styles; `crawler/scan_browser.py`; see "Step 3g in detail" for the two gaps left | Built and shown on local sites, tests not run |
-| 4a | New scan's defaults in one file, `src/audit/rules/scan_defaults.json`, read by the server and the form | Built, unit and route tests pass |
+| 4a | New scan's defaults in one file, `src/audit/rules/scan_defaults.json`, read by the server and the form: a public scan's, and the five a sign-in scan has differently | Built, unit and route tests pass |
 | 4 | Action catalogue and generated subcommands, first actions: `src/audit/actions/`, see "Step 4 in detail" | Built and shown, unit and route tests pass |
 | 5 | Catalogue coverage test: `tests/unit/test_action_catalogue.py`, with the routes left out in `src/audit/actions/other_routes.py` | Done, test passes |
 | 6 | `axcess open`, and `--open` in the desktop shell (both through `/open?code=`) | Not started |
