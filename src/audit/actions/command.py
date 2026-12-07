@@ -25,7 +25,7 @@ from pydantic import ValidationError
 
 from audit.actions.catalogue import ACTIONS, GROUPS, Action, ActionInput
 from audit.actions.client import ActionError, Problem, find_server, run_action
-from audit.actions.plain import PAGE_TEXT_NOTICE, text
+from audit.actions.plain import PAGE_TEXT_NOTICE, hidden_reports, text
 from audit.actions.window import open_screen
 from audit.config import get_settings
 
@@ -209,6 +209,8 @@ def _show(action: Action[Any], given: ActionInput, result: Any, *, as_json: bool
         return
     for line in action.lines(given, result):
         typer.echo(line)
+    if isinstance(result, dict) and result.get("hidden_reports"):
+        typer.echo(hidden_reports(result["hidden_reports"]))
 
 
 def _fail(error: ActionError, *, as_json: bool) -> NoReturn:

@@ -402,6 +402,11 @@ export interface SearchConfig {
  *  standard); the server rejects anything else. */
 export type WcagVersion = "2.1" | "2.2";
 
+/** May the axcess command and AI agents use reports made with a sign-in? */
+export interface ProgramAccess {
+  sign_in_reports: boolean;
+}
+
 export interface NewScanPayload {
   search?: SearchConfig | null;
   url: string;

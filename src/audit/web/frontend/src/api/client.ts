@@ -48,6 +48,7 @@ import type {
   LocalSignInState,
   LocalAnalysisCapability,
   NewScanPayload,
+  ProgramAccess,
   ProtectedAgentEnrollmentResponse,
   ProtectedCompanionStartResponse,
   ProtectedCompanionStatusResponse,
@@ -425,6 +426,13 @@ export const api = {
     ),
   getPageEvidence: (scanId: number, pageId: number) =>
     request<PageEvidence>(`/api/scans/${scanId}/pages/${pageId}`),
+  getProgramAccess: () => request<ProgramAccess>("/api/program-access", { cache: "no-store" }),
+  /** Only the app may: the server refuses this from the command or an agent. */
+  setProgramAccess: (access: ProgramAccess) =>
+    request<ProgramAccess>("/api/program-access", {
+      method: "PUT",
+      body: JSON.stringify(access),
+    }),
   /** Desktop only: this computer, the AI sizes it can run, and the current setup. 404 elsewhere. */
   startAiRuntime,
   getAiRuntime,

@@ -134,8 +134,17 @@ from audit.wcag_version import (
     is_wcag_version,
     stored_wcag_version,
 )
-from audit.web import image_inventory, linked_files_queries, local_sign_in, pages_queries
+from audit.web import (
+    image_inventory,
+    linked_files_queries,
+    local_sign_in,
+    pages_queries,
+    program_access,
+)
 from audit.web.access import (
+    HIDDEN_REPORTS_HEADER,
+    PROGRAM_SCOPE_KEY,
+    SAFE_METHODS,
     AccessGate,
     AccessPolicy,
     authority_hostname,
@@ -187,6 +196,7 @@ from audit.web.local_sign_in import (
 )
 from audit.web.open_links import add_open_link_routes
 from audit.web.pages_queries import ScanPagesResponse
+from audit.web.program_access import ProgramAccess
 from audit.web.protected_api import build_protected_router
 from audit.web.protected_auth import (
     require_protected_identity,
@@ -1031,7 +1041,10 @@ def create_app(
     _sweep_stale_running_scans(resolved_db)
 
     def get_conn() -> sqlite3.Connection:
-        return connect(resolved_db)
+        conn = connect(resolved_db)
+        if program_access.sign_in_reports_hidden.get():
+            program_access.hide_sign_in_reports(conn)
+        return conn
 
     # Clean up expired protected evidence at application start. Crypto-erasure
     # fails closed: when due records exist, the vault must revoke their
@@ -1349,7 +1362,48 @@ def create_app(
                     require_same_origin(request, settings)
             except HTTPException as exc:
                 return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
-        return await call_next(request)
+        from_program = bool(request.scope.get(PROGRAM_SCOPE_KEY))
+        if not from_program or program_access.load(settings).sign_in_reports:
+            return await call_next(request)
+        if scan_id is not None:
+            with contextlib.closing(connect(resolved_db)) as conn:
+                refused = program_access.made_with_sign_in(conn, scan_id)
+            if refused:
+                return JSONResponse({"error": program_access.REFUSED_MESSAGE}, status_code=403)
+        hidden = program_access.sign_in_reports_hidden.set(request.method in SAFE_METHODS)
+        try:
+            return await call_next(request)
+        finally:
+            program_access.sign_in_reports_hidden.reset(hidden)
+
+    def _refuse_sign_in_occurrences(
+        conn: sqlite3.Connection,
+        request: Request,
+        finding_ids: list[int],
+        *,
+        table: Literal["findings", "page_a11y_findings"],
+    ) -> None:
+        """The same rule for the bulk routes, whose body names the occurrences."""
+        if (
+            request.scope.get(PROGRAM_SCOPE_KEY)
+            and not program_access.load(settings).sign_in_reports
+            and program_access.any_made_with_sign_in(conn, finding_ids, table=table)
+        ):
+            raise HTTPException(status_code=403, detail=program_access.REFUSED_MESSAGE)
+
+    @app.get("/api/program-access")
+    def api_program_access() -> ProgramAccess:
+        """May the command and AI agents use reports made with a sign-in?"""
+        return program_access.load(settings)
+
+    @app.put("/api/program-access")
+    def api_set_program_access(request: Request, body: ProgramAccess) -> ProgramAccess:
+        """The person's choice. A program cannot give itself this."""
+        if request.scope.get(PROGRAM_SCOPE_KEY):
+            raise HTTPException(status_code=403, detail=program_access.ONLY_IN_APP_MESSAGE)
+        program_access.save(settings, body)
+        log.info("program_access.changed", sign_in_reports=body.sign_in_reports)
+        return body
 
     @app.middleware("http")
     async def _prevent_protected_response_caching(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -1463,11 +1517,17 @@ def create_app(
     def api_list_scans() -> JSONResponse:
         from audit.web.continuing import continuable_ids
 
+        headers: dict[str, str] = {}
         with get_conn() as conn:
             rows = _public_scan_rows(conn)
             unfinished = continuable_ids(conn)
+            if program_access.sign_in_reports_hidden.get():
+                # So that a program does not say "there are no reports".
+                left_out = program_access.count_sign_in_reports(conn)
+                headers[HIDDEN_REPORTS_HEADER] = str(left_out)
         return JSONResponse(
-            [_scan_row_to_summary(r, can_continue=int(r["id"]) in unfinished) for r in rows]
+            [_scan_row_to_summary(r, can_continue=int(r["id"]) in unfinished) for r in rows],
+            headers=headers,
         )
 
     @app.get("/api/sites")
@@ -3981,6 +4041,7 @@ def create_app(
             )
         with get_conn() as conn:
             _require_protected_bulk_access(conn, request, settings, finding_ids, table="findings")
+            _refuse_sign_in_occurrences(conn, request, finding_ids, table="findings")
             try:
                 updated = repo.bulk_set_findings_status(
                     conn,
@@ -4018,6 +4079,7 @@ def create_app(
             _require_protected_bulk_access(
                 conn, request, settings, finding_ids, table="page_a11y_findings"
             )
+            _refuse_sign_in_occurrences(conn, request, finding_ids, table="page_a11y_findings")
             try:
                 updated = repo.bulk_set_a11y_findings_status(
                     conn,
@@ -4467,6 +4529,10 @@ def create_app(
         """Serve an image blob by content hash. Hash format is validated."""
         if not _CONTENT_HASH_RE.match(content_hash):
             raise HTTPException(status_code=400, detail="Invalid content hash")
+        if program_access.sign_in_reports_hidden.get():
+            with get_conn() as conn:
+                if not program_access.picture_is_shown(conn, content_hash):
+                    raise HTTPException(status_code=404, detail="Blob not found")
         with get_conn() as conn:
             if _protected_scan_table_exists(conn):
                 row = conn.execute(

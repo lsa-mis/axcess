@@ -250,6 +250,11 @@ ask first; without a terminal, add `--yes`. Exit codes: 0 done, 2 wrong input,
 3 Axcess is not running, 4 not found, 5 refused because of the current state,
 1 anything else.
 
+Reports made with a sign-in are left out until a person allows them in Settings,
+"Command and AI agents" (`src/audit/web/program_access.py`). A new route that
+reads reports gets this for free if it opens its connection with `get_conn` and
+finds reports through the `scans` table.
+
 To add an action, describe it in `src/audit/actions/catalogue.py` and write its
 plain lines in `plain.py`. The command's arguments, options and help come from
 its input model. Name every result field that holds text from scanned pages in

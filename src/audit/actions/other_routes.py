@@ -37,6 +37,11 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
         "GET /open",
         "POST /api/open-links",
     ),
+    "The person's own choice about what the command and AI agents may use. Only the app can "
+    "change it.": (
+        "GET /api/program-access",
+        "PUT /api/program-access",
+    ),
     "Between the server and the helper app of a hosted sign-in scan, which has its own mTLS "
     "identity.": (
         "POST /api/agents/enroll",

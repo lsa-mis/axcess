@@ -62,10 +62,10 @@ at.
   `AUDIT_ACCESS_TOKEN`, the command sends that token from the environment
   instead. This is the security review's fix H1 (below), so the command
   is built on it rather than on today's open local server.
-- **Requests are marked** with `X-Axcess-Client: command-line` or `mcp`.
-  The server uses the mark for decision 4 and for its record of actions
-  (review item "no security event log"). The mark is not what grants
-  access; the key is.
+- **Requests are marked** with `X-Axcess-Client: command-line` or `mcp`, for
+  the server's record of actions (review item "no security event log"). The
+  mark is not what grants access; the key is. Decision 4 does not depend on
+  it: any request with the key in a header counts as a program's (step 8).
 
 ## What the security review (2026-12-03) changes
 
@@ -509,6 +509,35 @@ loading from a second local server):
 - **Shown** with the real app window (first launch, a running window, two calls
   at once, outside addresses), with a stand-in browser, and through Vite.
 
+### Step 8 in detail: reports made with a sign-in (built 2026-12-07)
+
+Built before step 7 (the developer, 2026-12-07), so that agents never have
+these reports unasked.
+
+- **The choice** is in Settings, "Command and AI agents", for all such reports.
+  Off by default, kept in `program-access.json` in the data folder; a file that
+  cannot be read is a no. "Reset to defaults" turns it off. Only the app can
+  change it: the server refuses a program.
+- **Which reports:** decision 4 of the fourth round. Read from the report's
+  stored settings, so every older report is covered without a migration.
+  Settings that cannot be read count as a sign-in. A report continued without
+  its Google sign-in stays one (`_config_json_taking_over`).
+- **Who is a program:** a request with the key in a header, or with the mark.
+  The app window and browsers use the cookie. On a hosted server this covers
+  scripts that send the token in a header too.
+- **How it is kept:** a request that names such a report is refused (403, exit
+  5). Every other read goes through a connection on which these reports do not
+  exist (a temporary view in place of `scans`), because the list, the site
+  history, the comparisons and "what Axcess found" mix reports. The list says
+  how many it left out, and the command repeats that.
+- **Tested** by asking every reading route as a program for a word planted in a
+  sign-in report; each protection was turned off in turn to see the test fail.
+- **What it cannot stop.** A program of the same person can read the database
+  file, or use a one-time link as a browser does (`axcess open --link`) and then
+  has the window's access, this setting included. It keeps a report from
+  reaching an agent by accident. `audit export` and `audit status` read the
+  database directly and do not ask; step 13 removes them.
+
 ### Who can drive the server, and how
 
 What the access gate (`src/audit/web/access.py`) allows, after step 3 alone
@@ -614,7 +643,7 @@ Still the developer's decision, not started:
 | 6 | `axcess open`, and `--open` in the desktop shell (both through `/open?code=`); see "Step 6 in detail" | Built and shown, tests pass |
 | 7 | MCP server over the catalogue (`mcp` package approved; after the egress policy, review H3) | Not started |
 | 7b | Security event log of command and MCP actions | Not started |
-| 8 | Signed-in reports: the person's approval setting, enforced by the server | Not started |
+| 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
 | 9 | Every server route in the catalogue, with plain-language output | Not started |
 | 10 | Starting the server without a window when the app is closed | Not started |
 | 11 | Each screen's state in its address | Not started |

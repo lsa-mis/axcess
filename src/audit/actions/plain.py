@@ -63,6 +63,14 @@ def _screen_reader_steps(check: dict[str, Any]) -> list[str]:
     return as_text_lines(ScreenReaderCheck(check["id"], check["title"], platforms))
 
 
+def hidden_reports(number: int) -> str:
+    """The last line of a result from which the server left reports out."""
+    return (
+        f"Not shown: {_count(number, 'report')} made with a sign-in. A person can allow them "
+        "in the app: Settings, Command and AI agents (axcess open /settings)."
+    )
+
+
 def _count(number: int, one: str, many: str | None = None) -> str:
     return f"{number:,} {one if number == 1 else many or one + 's'}"
 
@@ -105,7 +113,8 @@ def _shown(shown: int, total: int, what: str) -> Iterator[str]:
 
 def report_list(_given: catalogue.ReportList, result: Any) -> Iterator[str]:
     if not result["reports"]:
-        yield "There are no reports yet."
+        if not result.get("hidden_reports"):
+            yield "There are no reports yet."
         return
     for report_row in result["reports"]:
         # A running scan's stored page count is not up to date yet.

@@ -448,7 +448,7 @@ def _running_or_newest(given: ScanStatus, reports: Any) -> ScanStatus:
     if given.report is not None:
         return given
     if not reports:
-        raise RefusedError("There are no reports yet. Start a scan with: axcess scan start")
+        raise RefusedError("There is no report to show.")
     # Newest first, as the server lists them.
     running = [r for r in reports if r["status"] == "running"]
     return given.model_copy(update={"report": (running or reports)[0]["id"]})

@@ -58,6 +58,13 @@ ACCESS_COOKIE = "aa_access"
 #: the server, so this only has to outlast closing and reopening the browser.
 _LOCAL_COOKIE_S = 30 * 24 * 60 * 60
 OPEN_PATH = "/open"
+#: The mark a program of ours puts on its requests (``audit.actions.client``).
+CLIENT_HEADER = "x-axcess-client"
+#: Said with the list of reports: how many a program is not shown.
+HIDDEN_REPORTS_HEADER = "X-Axcess-Hidden-Reports"
+#: In the request's scope: it comes from a program, not from the app window or
+#: a browser (``audit.web.program_access``).
+PROGRAM_SCOPE_KEY = "axcess.program"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _OPEN_PATHS = frozenset({"/health"})
 _OWN_GATE_PREFIXES = ("/api/protected-scans", "/api/agents")
@@ -129,6 +136,8 @@ class Decision:
     # Hosted mode, token given as ``?token=``: remember it in a cookie so
     # the person pastes it once.
     set_cookie: bool = False
+    # Let in by a key in a header, which a browser's own requests never have.
+    by_header: bool = False
 
 
 @dataclass(frozen=True)
@@ -233,9 +242,10 @@ def decide(request: AccessRequest, policy: AccessPolicy) -> Decision:
         return Decision()
     if policy.hosted and request.query_token and tokens_match(request.query_token, policy.token):
         return Decision(set_cookie=True)
-    for supplied in (request.header_token, request.cookie_token):
-        if supplied and tokens_match(supplied, policy.key):
-            return Decision()
+    if request.header_token and tokens_match(request.header_token, policy.key):
+        return Decision(by_header=True)
+    if request.cookie_token and tokens_match(request.cookie_token, policy.key):
+        return Decision()
     return Decision(Refusal(401, NO_KEY_MESSAGE if policy.hosted else NO_LAUNCH_KEY_MESSAGE))
 
 
@@ -333,6 +343,7 @@ class AccessGate:
                 return
             await refusal_response(decision.refusal, scope)(scope, receive, send)
             return
+        scope[PROGRAM_SCOPE_KEY] = decision.by_header or CLIENT_HEADER in Headers(scope=scope)
         if not decision.set_cookie:
             await self.app(scope, receive, send)
             return

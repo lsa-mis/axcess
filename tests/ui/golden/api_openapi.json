@@ -2,6 +2,38 @@
   "openapi": "3.1.0",
   "info": {"title": "Axcess", "version": "0.2.0"},
   "paths": {
+    "/api/program-access": {
+      "get": {
+        "summary": "Api Program Access",
+        "description": "May the command and AI agents use reports made with a sign-in?",
+        "operationId": "api_program_access_api_program_access_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProgramAccess"}}}
+          }
+        }
+      },
+      "put": {
+        "summary": "Api Set Program Access",
+        "description": "The person's choice. A program cannot give itself this.",
+        "operationId": "api_set_program_access_api_program_access_put",
+        "requestBody": {
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProgramAccess"}}},
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProgramAccess"}}}
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
     "/api/protected-scans": {
       "get": {
         "summary": "List Protected Scans",
@@ -3897,6 +3929,13 @@
         "required": ["label", "value"],
         "title": "PasteText",
         "description": "Text an editor can paste into a CMS field, with the field's name."
+      },
+      "ProgramAccess": {
+        "properties": {"sign_in_reports": {"type": "boolean", "title": "Sign In Reports", "default": false}},
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ProgramAccess",
+        "description": "``GET`` and ``PUT /api/program-access``, and the saved file."
       },
       "ProtectedEnvironment": {
         "type": "string",

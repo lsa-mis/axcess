@@ -1,11 +1,13 @@
 import { useId, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, RotateCcw } from "lucide-react";
+import { api } from "../api/client";
 import { Button, Card, LinkButton, PageHeader, StatusMessage } from "../components/ui";
 import { AiStatus, aiIsSetUp } from "../components/AiStatus";
 import { useAiSetup } from "../hooks/useAiSetup";
 import { cn } from "../lib/cn";
 import { PRESETS, presetIsOn, presetOffValues, type Preferences } from "../lib/preferences";
-import { SETTING_SECTIONS, type Setting } from "../lib/settingsCatalog";
+import { SETTING_SECTIONS, type Option, type Setting } from "../lib/settingsCatalog";
 import {
   resetPreferences,
   setPreference,
@@ -17,13 +19,16 @@ import {
  * Display and behaviour preferences for this computer.
  *
  * Every change applies the moment it is chosen: there is no Save button to
- * miss, and nothing here is sent to the server. Each setting is a native
+ * miss. The server is told of one setting only, "Command and AI agents", because
+ * it is the server that keeps to it (``audit.web.program_access``); the rest stay
+ * in this browser. Each setting is a native
  * radio group, so arrow keys move between its options and a screen reader
  * hears the group's name and description before the choice.
  */
 export default function SettingsRoute() {
   const prefs = usePreferences();
   const aiSetup = useAiSetup();
+  const programs = useProgramAccess();
   const [message, setMessage] = useState("");
 
   return (
@@ -36,6 +41,9 @@ export default function SettingsRoute() {
             type="button"
             onClick={() => {
               resetPreferences();
+              // Off is its default. A reset that left it on would tell
+              // someone their settings are back while agents keep access.
+              if (programs.access?.sign_in_reports) programs.change(false);
               setMessage("Settings reset to defaults.");
             }}
           >
@@ -135,26 +143,95 @@ export default function SettingsRoute() {
                     key={row.key}
                     row={row}
                     value={prefs[row.key]}
-                    onChange={(value) => setPreference(row.key, value)}
+                    onChange={(value) => setPreference(row.key, value as Preferences[typeof row.key])}
                   />
                 ))}
               </div>
             </section>
           </Card>
         ))}
+
+        {/* Last, after how Axcess looks and behaves: most people never use
+            the command. The same row as every other setting, with both
+            answers in view, rather than a switch used only here (SC 3.2.4
+            Consistent Identification, Level AA). The words name what the
+            reports can hold and where an agent may send it before the choice,
+            so the person decides knowing it (W3C COGA, "Making Content
+            Usable", https://www.w3.org/TR/coga-usable/, paraphrased: help
+            people understand the result of a choice before they make it).
+            One choice for every such report, not one for each: the
+            developer's decision, 2026-12-04. */}
+        <Card className="overflow-hidden">
+          <section aria-labelledby="settings-programs">
+            <h2
+              id="settings-programs"
+              className="border-b border-border bg-surface-muted px-4 py-3 text-sm font-semibold text-fg"
+            >
+              Command and AI agents
+            </h2>
+            {programs.access && (
+              <SettingRow
+                row={SIGN_IN_REPORTS}
+                value={programs.access.sign_in_reports ? "on" : "off"}
+                onChange={(value) => programs.change(value === "on")}
+              />
+            )}
+            {programs.problem && (
+              <p role="alert" className="px-4 py-3 text-sm text-sev-critical">
+                {programs.problem}
+              </p>
+            )}
+          </section>
+        </Card>
       </div>
     </div>
   );
 }
+
+const SIGN_IN_REPORTS: Row = {
+  label: "Reports made with a sign-in",
+  description:
+    "Choose if the axcess command and AI agents can use these reports. They can hold pages that only you can see, and an AI agent may send what it reads to the company that runs it. It covers scans after you sign in to a site or to Google, and scans of an address with a user name and password. Other programs on this computer that can open your files can still read the reports.",
+  options: [
+    { value: "off", label: "Don’t allow" },
+    { value: "on", label: "Allow" },
+  ],
+};
+
+/** The server's copy of the choice, changed at once and put back if it fails. */
+function useProgramAccess() {
+  const client = useQueryClient();
+  const key = ["program-access"];
+  const { data, isError } = useQuery({ queryKey: key, queryFn: api.getProgramAccess });
+  const mutation = useMutation({
+    mutationFn: (allowed: boolean) => api.setProgramAccess({ sign_in_reports: allowed }),
+    onSuccess: (saved) => client.setQueryData(key, saved),
+    // What the server really has, after a failure too: never show "Don't
+    // allow" when it was not saved.
+    onError: () => void client.invalidateQueries({ queryKey: key }),
+  });
+  return {
+    access: mutation.isPending ? { sign_in_reports: mutation.variables } : data,
+    change: mutation.mutate,
+    problem: mutation.isError
+      ? "Your choice was not saved. Try again."
+      : isError
+        ? "Axcess could not read this setting. Reload the page to try again."
+        : null,
+  };
+}
+
+/** What a row shows; a setting of this browser also has its key. */
+type Row = Pick<Setting, "label" | "description"> & { options: ReadonlyArray<Option<string>> };
 
 function SettingRow({
   row,
   value,
   onChange,
 }: {
-  row: Setting;
+  row: Row;
   value: string;
-  onChange: (value: Preferences[keyof Preferences]) => void;
+  onChange: (value: string) => void;
 }) {
   const id = useId();
   return (

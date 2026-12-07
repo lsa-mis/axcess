@@ -9,9 +9,10 @@ Finds the server and proves the right to use it (plan, "Finding the server"):
   not reach another program because an address was given. Any other address
   gets ``AUDIT_ACCESS_TOKEN``, the token of a hosted server, when it is set.
 
-Every request says which client sent it (``X-Axcess-Client``), for the sign-in
-rule (step 8) and the security event log (step 7b). That mark grants nothing;
-the key does.
+Every request says which client sent it (``X-Axcess-Client``), for the security
+event log (step 7b). That mark grants nothing; the key does. A request with the
+key in a header gets reports made with a sign-in only if the person allows it
+(``audit.web.program_access``).
 """
 
 from __future__ import annotations
@@ -24,8 +25,9 @@ from urllib.parse import urlsplit
 import httpx
 
 from audit.actions.catalogue import Action, ActionInput, RefusedError
+from audit.actions.plain import hidden_reports
 from audit.config import Settings
-from audit.web.access import is_loopback_host
+from audit.web.access import CLIENT_HEADER, HIDDEN_REPORTS_HEADER, is_loopback_host
 from audit.web.launch import read_running_server
 
 ClientName = Literal["command-line", "mcp"]
@@ -104,30 +106,43 @@ def run_action(
     client: ClientName,
     transport: httpx.BaseTransport | None = None,
 ) -> Any:
-    """Do ``action`` and return its result. Raises :class:`ActionError`."""
+    """Do ``action`` and return its result. Raises :class:`ActionError`.
+
+    When the server left reports out of a list it gave, the result says how
+    many (``hidden_reports``), so nobody reads "no reports" as "none exist".
+    """
+    hidden = 0
+
+    def note_hidden(response: httpx.Response) -> None:
+        nonlocal hidden
+        hidden = max(hidden, int(response.headers.get(HIDDEN_REPORTS_HEADER, 0)))
+
     host = urlsplit(server.address).hostname or ""
     with httpx.Client(
         base_url=server.address,
-        headers={"X-Access-Token": server.key, "X-Axcess-Client": client},
+        headers={"X-Access-Token": server.key, CLIENT_HEADER: client},
         timeout=_TIMEOUT,
         # Never through a proxy on this computer: the key must not leave it.
         trust_env=not is_loopback_host(host),
         transport=transport,
+        event_hooks={"response": [note_hidden]},
     ) as http:
         if action.fill is not None:
             path, choose = action.fill
             try:
                 given = choose(given, _send(http, "GET", path, {}, missing="Not found."))
             except RefusedError as exc:
-                raise ActionError(Problem.NOT_FOUND, str(exc)) from exc
+                said = f"{exc} {hidden_reports(hidden)}" if hidden else str(exc)
+                raise ActionError(Problem.NOT_FOUND, said) from exc
         path, rest = action.request(given)
         answer = _send(
             http, action.method, path, rest, missing=action.missing.format(**given.model_dump())
         )
     try:
-        return action.result(given, answer)
+        result = action.result(given, answer)
     except RefusedError as exc:
         raise ActionError(Problem.REFUSED, str(exc)) from exc
+    return {**result, "hidden_reports": hidden} if hidden else result
 
 
 def _send(http: httpx.Client, method: str, path: str, rest: dict[str, Any], *, missing: str) -> Any:
@@ -164,6 +179,7 @@ def _send(http: httpx.Client, method: str, path: str, rest: dict[str, Any], *, m
         raise ActionError(Problem.NOT_FOUND, missing)
     problem = {
         400: Problem.WRONG_INPUT,
+        403: Problem.REFUSED,
         409: Problem.REFUSED,
         422: Problem.WRONG_INPUT,
     }.get(response.status_code, Problem.OTHER)

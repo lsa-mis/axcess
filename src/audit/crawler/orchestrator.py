@@ -935,10 +935,7 @@ def _ensure_scan(conn: sqlite3.Connection, seed_url: str, config: CrawlConfig) -
         conn.execute(
             "UPDATE scans SET status = 'running', finished_at = NULL, "
             "failure_reason = NULL, config_json = ? WHERE id = ?",
-            (
-                config_json_for_scan(_keep_stored_wcag_version(conn, config.scan_id, config)),
-                config.scan_id,
-            ),
+            (_config_json_taking_over(conn, config.scan_id, config), config.scan_id),
         )
         return config.scan_id
     # ``running`` is always adopted: it is either the row the web layer just
@@ -973,7 +970,7 @@ def _ensure_scan(conn: sqlite3.Connection, seed_url: str, config: CrawlConfig) -
         conn.execute(
             "UPDATE scans SET status = 'running', finished_at = NULL, failure_reason = NULL, "
             "config_json = ? WHERE id = ?",
-            (config_json_for_scan(_keep_stored_wcag_version(conn, scan_id, config)), scan_id),
+            (_config_json_taking_over(conn, scan_id, config), scan_id),
         )
         return scan_id
 
@@ -985,6 +982,26 @@ def _ensure_scan(conn: sqlite3.Connection, seed_url: str, config: CrawlConfig) -
         (seed_url, _config_json(config)),
     )
     return int(cur.lastrowid or 0)
+
+
+def _config_json_taking_over(conn: sqlite3.Connection, scan_id: int, config: CrawlConfig) -> str:
+    """What to store on a row that ``config`` takes over.
+
+    A report made with a sign-in stays one when it is continued without it: its
+    first pages and files came through the sign-in, and that decides whether
+    programs may use it (``audit.web.program_access``). Continue scan always
+    goes on without the Google sign-in, which ended with the first run.
+    """
+    new = json.loads(config_json_for_scan(_keep_stored_wcag_version(conn, scan_id, config)))
+    row = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    try:
+        stored = json.loads(row["config_json"] or "{}") if row is not None else {}
+    except (TypeError, ValueError):
+        stored = {}
+    if isinstance(stored, dict):
+        for used in ("google_sign_in", "start_address_sign_in"):
+            new[used] = new[used] or stored.get(used) is True
+    return json.dumps(new, sort_keys=True)
 
 
 def _stored_scan_wcag_version(conn: sqlite3.Connection, scan_id: int) -> WcagVersion:
