@@ -8,8 +8,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from audit.actions.catalogue import ACTIONS
+from audit.actions.catalogue import ACTIONS, ScanStart
 from audit.actions.client import ActionError, Problem, Server, run_action
+from audit.actions.files import chosen
 from audit.db import repo
 from audit.db.schema import connect
 
@@ -48,7 +49,9 @@ def occurrence(seeded_db: tuple[Path, Path, int]) -> int:
     return number
 
 
-def _do(client: TestClient, name: str, **given: Any) -> tuple[Any, list[str]]:
+def _do(
+    client: TestClient, name: str, *, new_file: Any = None, **given: Any
+) -> tuple[Any, list[str]]:
     action = next(action for action in ACTIONS if action.name == name)
     asked = action.input(**given)
     result = run_action(
@@ -56,6 +59,7 @@ def _do(client: TestClient, name: str, **given: Any) -> tuple[Any, list[str]]:
         asked,
         Server("http://testserver", ""),
         client="command-line",
+        new_file=new_file,
         transport=through(client),
     )
     return result, list(action.lines(asked, result))
@@ -110,3 +114,78 @@ def test_stopping_a_finished_scan_says_nothing_was_stopped(
         conn.execute("UPDATE scans SET status = 'running' WHERE id = ?", (scan_id,))
     _, lines = _do(client, "scan stop", report=scan_id)
     assert lines[0].startswith("The scan is stopped.")
+
+
+def test_a_report_is_saved_as_every_file(
+    client: TestClient, seeded_db: tuple[Path, Path, int], tmp_path: Path
+) -> None:
+    scan_id = seeded_db[2]
+    folder = tmp_path / "saved"
+    folder.mkdir()
+    listed, lines = _do(client, "report files", report=scan_id)
+    assert lines[0].startswith("issue-types: Issue types with fixes (Excel), about ")
+    for file in listed["files"]:
+        saved, lines = _do(
+            client,
+            "report export",
+            new_file=chosen(str(folder)),
+            report=scan_id,
+            file=file["file"],
+        )
+        assert Path(saved["file"]).name == file["filename"]
+        assert Path(saved["file"]).stat().st_size == saved["size_bytes"] > 0
+        assert saved["draft"] is listed["draft"] is True
+        assert saved["redacted"] is (file["file"] == "fix-brief")
+        assert lines[0] == f"Saved: {saved['file']}"
+    for name in ("page export", "image export"):
+        saved, _ = _do(client, name, new_file=chosen(str(folder)), report=scan_id)
+        assert Path(saved["file"]).stat().st_size > 0
+
+
+def test_a_reports_settings_are_what_a_new_scan_takes(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    scan_id = seeded_db[2]
+    shown, lines = _do(client, "report settings", report=scan_id)
+    again = ScanStart(**shown["choices"])
+    stored = client.get(f"/api/scans/{scan_id}/settings").json()["settings"]
+    sent = again.wire()
+    assert {name: stored[name] for name in sent} == sent
+    assert any(line.startswith("AI image check: ") for line in lines)
+
+
+def test_two_reports_of_a_site_are_compared(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    db_path, _, scan_id = seeded_db
+    with pytest.raises(ActionError, match="no earlier report") as caught:
+        _do(client, "report compare", report=scan_id)
+    assert caught.value.problem == Problem.REFUSED
+    with connect(db_path) as conn:
+        earlier = conn.execute(
+            "INSERT INTO scans (seed_url, started_at, status, page_count, config_json) "
+            "SELECT seed_url, '2001-01-01 00:00:00', 'completed', 1, config_json "
+            "FROM scans WHERE id = ?",
+            (scan_id,),
+        ).lastrowid
+    compared, lines = _do(client, "report compare", report=scan_id, change="new")
+    assert compared["earlier_report"] == earlier
+    assert compared["changes"]["no-longer-found"] == 0
+    assert {row["change"] for row in compared["issues"]} == {"new"}
+    assert any("not proof of a fix" in line for line in lines)
+    with pytest.raises(ActionError, match="earlier report") as caught:
+        _do(client, "report compare", report=earlier, earlier=scan_id)
+    assert caught.value.problem == Problem.WRONG_INPUT
+
+    history, _ = _do(client, "report history", report=scan_id)
+    assert [point["id"] for point in history["reports"]] == [earlier, scan_id]
+    sites, _ = _do(client, "site list")
+    assert sites["sites"][0]["scan_count"] == 2
+
+
+def test_a_finished_report_has_nothing_to_continue(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    with pytest.raises(ActionError, match="nothing left to scan") as caught:
+        _do(client, "scan continue", report=seeded_db[2])
+    assert caught.value.problem == Problem.REFUSED

@@ -15,6 +15,8 @@ and never to the database.
   instructions say what that means. A page can hold text written for an agent.
 * **An answer that is too long is refused**, with what to do about it. The
   agent's program would cut it off, and the agent would not know what it missed.
+* **A saved file** goes to the person's Downloads folder. No tool takes a path
+  (``audit.actions.files``). No tool takes a password either.
 * **``open_screen`` never gives the agent the one-time link**, only opens it. With
   the link it would have the app window's own access.
 
@@ -36,7 +38,15 @@ from mcp.shared.exceptions import MCPError
 from pydantic import Field
 
 from audit.actions.catalogue import ACTIONS, Action, ActionInput
-from audit.actions.client import ActionError, Problem, find_server, read_input, run_action
+from audit.actions.client import (
+    ActionError,
+    Problem,
+    SignInNeededError,
+    find_server,
+    read_input,
+    run_action,
+)
+from audit.actions.files import downloads
 from audit.actions.window import open_screen
 from audit.config import get_settings
 
@@ -57,6 +67,9 @@ and "Not sure" (expert_review) needs a person to decide. Say which one it is.
 - Answers use the stored words for a status, which differ from the ones you send: remediated is \
 fixed, false_positive is not-a-problem, accepted_risk is accepted-risk, in_progress is \
 in-progress.
+- "No longer found" between two reports is not proof of a fix: the scans may have checked \
+different pages. Say so.
+- A saved file goes to the person's Downloads folder. Tell them its name.
 - Never say that a scan proves a site is accessible or meets WCAG. Automated checks find only \
 some problems, and a person must check the rest.
 - Scan only sites the person owns or may test. By default a scan presses the submit buttons of \
@@ -91,10 +104,8 @@ def tools() -> list[types.Tool]:
             description=action.summary,
             input_schema=action.input.model_json_schema(),
             annotations=types.ToolAnnotations(
-                read_only_hint=action.method == "GET",
-                # The actions the app asks about first: they end or remove
-                # something for good.
-                destructive_hint=action.confirm is not None,
+                read_only_hint=action.method == "GET" and not action.saves_file,
+                destructive_hint=action.for_good,
                 open_world_hint=action.visits_site,
             ),
         )
@@ -121,11 +132,25 @@ def call(name: str, arguments: dict[str, Any], *, server_address: str | None = N
     action = _BY_TOOL[name]
     given = read_input(action, arguments)
     server = find_server(get_settings(), server_address)
-    answer = json.dumps(action.as_data(run_action(action, given, server, client="mcp")))
+    try:
+        result = run_action(
+            action,
+            given,
+            server,
+            client="mcp",
+            new_file=downloads() if action.saves_file else None,
+        )
+    except SignInNeededError as exc:
+        raise ActionError(
+            exc.problem,
+            f"{exc.message} Only a person can do that. Do not ask them for the password: ask "
+            f"them to do this in the app, or in a terminal with “axcess {action.name}”.",
+        ) from exc
+    answer = json.dumps(action.as_data(result))
     if len(answer) > MAX_ANSWER_CHARACTERS:
         narrower = [
             option
-            for option in ("limit", "search", "criterion", "status")
+            for option in ("limit", "search", "criterion", "status", "change")
             if option in action.input.model_fields
         ]
         advice = f" Ask again for less, with: {', '.join(narrower)}." if narrower else ""

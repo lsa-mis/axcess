@@ -1520,14 +1520,10 @@ def create_app(
     def api_list_scans() -> JSONResponse:
         from audit.web.continuing import continuable_ids
 
-        headers: dict[str, str] = {}
         with get_conn() as conn:
             rows = _public_scan_rows(conn)
             unfinished = continuable_ids(conn)
-            if program_access.sign_in_reports_hidden.get():
-                # So that a program does not say "there are no reports".
-                left_out = program_access.count_sign_in_reports(conn)
-                headers[HIDDEN_REPORTS_HEADER] = str(left_out)
+            headers = _hidden_reports_headers(conn)
         return JSONResponse(
             [_scan_row_to_summary(r, can_continue=int(r["id"]) in unfinished) for r in rows],
             headers=headers,
@@ -1548,7 +1544,8 @@ def create_app(
                     for r in _public_scan_rows(conn)
                 ),
             )
-        return JSONResponse([group.model_dump(mode="json") for group in groups])
+            headers = _hidden_reports_headers(conn)
+        return JSONResponse([group.model_dump(mode="json") for group in groups], headers=headers)
 
     @app.get("/api/scans/{scan_id:int}/issue-counts")
     def api_scan_issue_counts(scan_id: int) -> JSONResponse:
@@ -4920,6 +4917,14 @@ _SCANS_ALL_LEGACY = (
     "SELECT id, seed_url, status, page_count, finding_count, "
     "started_at, finished_at, config_json FROM scans ORDER BY id DESC"
 )
+
+
+def _hidden_reports_headers(conn: sqlite3.Connection) -> dict[str, str]:
+    """How many reports a list left out, so that a program that may not see
+    them does not say "there are no reports"."""
+    if not program_access.sign_in_reports_hidden.get():
+        return {}
+    return {HIDDEN_REPORTS_HEADER: str(program_access.count_sign_in_reports(conn))}
 
 
 def _public_scan_rows(conn: sqlite3.Connection) -> list[Any]:

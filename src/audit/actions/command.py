@@ -18,12 +18,21 @@ import inspect
 import json
 import sys
 from dataclasses import asdict
+from functools import partial
 from typing import Annotated, Any, Literal, NoReturn, get_args, get_origin
 
 import typer
 
 from audit.actions.catalogue import ACTIONS, GROUPS, Action, ActionInput
-from audit.actions.client import ActionError, Problem, find_server, read_input, run_action
+from audit.actions.client import (
+    ActionError,
+    Problem,
+    SignInNeededError,
+    find_server,
+    read_input,
+    run_action,
+)
+from audit.actions.files import chosen
 from audit.actions.plain import hidden_reports, text
 from audit.actions.window import open_screen
 from audit.config import get_settings
@@ -40,6 +49,7 @@ _PLAIN: dict[str, Any] = {
 _JSON = "as_json"
 _SERVER = "server"
 _YES = "yes"
+_TO = "to"
 
 
 _JsonOption = Annotated[bool, typer.Option("--json", help="Print the result as JSON.")]
@@ -136,24 +146,32 @@ def _open(
 def _command(action: Action[Any]) -> Any:
     """A function Typer can read: its signature is the action's input."""
 
-    def run(**options: Any) -> None:
+    def command(**options: Any) -> None:
         as_json = options.pop(_JSON)
         address = options.pop(_SERVER)
         yes = options.pop(_YES, False)
+        to = options.pop(_TO, None)
         try:
             given = read_input(action, options)
             server = find_server(get_settings(), address)
             if action.confirm is not None and not yes:
                 _ask(action.confirm(given))
-            result = run_action(action, given, server, client="command-line")
+            new_file = chosen(to) if action.saves_file else None
+            run = partial(
+                run_action, action, given, server, client="command-line", new_file=new_file
+            )
+            try:
+                result = run()
+            except SignInNeededError as exc:
+                result = run(sign_in=_ask_sign_in(exc))
         except ActionError as exc:
             _fail(exc, as_json=as_json)
         _show(action, given, result, as_json=as_json)
 
     parameters = [*_input_parameters(action), *_shared_parameters(action)]
-    run.__signature__ = inspect.Signature(parameters)  # type: ignore[attr-defined]
-    run.__annotations__ = {item.name: item.annotation for item in parameters}
-    return run
+    command.__signature__ = inspect.Signature(parameters)  # type: ignore[attr-defined]
+    command.__annotations__ = {item.name: item.annotation for item in parameters}
+    return command
 
 
 def _input_parameters(action: Action[Any]) -> list[inspect.Parameter]:
@@ -186,6 +204,14 @@ def _shared_parameters(action: Action[Any]) -> list[inspect.Parameter]:
     if action.confirm is not None:
         yes = typer.Option("--yes", help="Do it without asking first.")
         parameters.append(_parameter(_YES, Annotated[bool, yes], False))
+    if action.saves_file:
+        to = typer.Option(
+            "--to",
+            help="The folder to save it in, or the new file's name. Left out: the folder you are "
+            "in. No file is ever replaced.",
+            show_default=False,
+        )
+        parameters.append(_parameter(_TO, Annotated[str | None, to], None))
     return parameters
 
 
@@ -202,6 +228,22 @@ def _ask(question: str) -> None:
         )
     if not typer.confirm(question, err=True):
         raise ActionError(Problem.OTHER, "Nothing was changed.")
+
+
+def _ask_sign_in(needed: SignInNeededError) -> dict[str, str]:
+    """The site's user name and password. Never options: a shell keeps those."""
+    if not sys.stdin.isatty():
+        raise ActionError(
+            needed.problem,
+            f"{needed.message} Run this at a terminal, which asks for them, or use the app.",
+        ) from needed
+    typer.echo(needed.message, err=True)
+    return {
+        "user_name": typer.prompt("User name", default="", show_default=False, err=True),
+        "password": typer.prompt(
+            "Password (not shown)", default="", hide_input=True, show_default=False, err=True
+        ),
+    }
 
 
 def _show(action: Action[Any], given: ActionInput, result: Any, *, as_json: bool) -> None:

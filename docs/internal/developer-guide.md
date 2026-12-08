@@ -240,10 +240,13 @@ repository root with `uv run axcess`:
 | --- | --- |
 | `axcess open /scans/12` | Shows a screen in the app window, or in your browser when the server runs without the app. `--link` prints a one-time link instead; `--dev` is for `make frontend-dev` |
 | `axcess report list`, `report show 12`, `report delete 12` | The reports, newest first; how one scan ran; delete one |
+| `axcess report settings 12`, `report history 12`, `report compare 12 --earlier 9` | The settings its scan used; the counts of each report of its site; what changed since an earlier one |
+| `axcess report files 12`, `report export 12 fix-brief --to ~/Desktop`, `page export 12`, `image export 12` | The files a report can be saved as; save one. Without `--to`: the folder you are in. An agent's files go to the Downloads folder. No file is ever replaced |
+| `axcess site list` | The sites, with the newest report of each |
 | `axcess issue list 12`, `issue show 12 axe:region` | A report's issue types; one with its guidance and pages |
 | `axcess occurrence list 12 --criterion 1.4.3` | Occurrences with their numbers |
 | `axcess occurrence set-status 40 fixed --reason "…"`, `image set-status 3 reviewing` | Change a status |
-| `axcess scan start https://www.example.edu/ --max-pages 25`, `scan status`, `scan stop 12` | Start a scan, see how far it is, stop it |
+| `axcess scan start https://www.example.edu/ --max-pages 25`, `scan status`, `scan stop 12`, `scan continue 12` | Start a scan, see how far it is, stop it, continue one that was cut off when Axcess closed |
 | `axcess mcp` | The same actions as tools for an AI agent. The agent's program starts it. For Claude Code: `claude mcp add axcess -- uv --directory /path/to/axcess run axcess mcp` |
 
 Every command takes `--help`, `--json` and `--server`. Deleting and stopping

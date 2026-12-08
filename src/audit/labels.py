@@ -216,3 +216,28 @@ SCAN_END_LABEL: dict[str, str] = {
     "stopped": "Stopped before the scan finished",
     "failed": "Failed before the scan finished",
 }
+
+
+# --------------------------------------------------------------------------
+# Files and comparisons, for the ``axcess`` command's plain output.
+# --------------------------------------------------------------------------
+
+#: The files the Export panel offers. Mirrors ``EXPORT_FORMAT_LABEL`` in
+#: ``web/frontend/src/lib/terms.ts``.
+EXPORT_FORMAT_LABEL: dict[str, str] = {
+    "xlsx": "Issue types with fixes (Excel)",
+    "its": "ITS technical review (Excel)",
+    "audit": "Written report (Markdown)",
+    "brief": "Fix brief for a coding agent (Markdown)",
+    "csv": "Occurrence list (CSV)",
+    "json": "All report data (JSON)",
+}
+
+#: What happened to an issue type between two reports, in the order What
+#: changed lists them. Mirrors ``CHANGE_LABEL`` in
+#: ``web/frontend/src/components/compare/ChangeTag.tsx``.
+CHANGE_LABEL: dict[str, str] = {
+    "new": "New",
+    "remaining": "Still found",
+    "resolved": "No longer found",
+}

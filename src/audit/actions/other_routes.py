@@ -31,6 +31,13 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
         "GET /openapi.json",
         "GET /redoc",
     ),
+    "What another action already gives.": (
+        # ``issue list`` has both counts.
+        "GET /api/scans/{scan_id:int}/issue-counts",
+        # ``report compare``. The app no longer asks for this older one, which
+        # knows only the images with text.
+        "GET /api/scans/{scan_id:int}/diff",
+    ),
     "How a program finds the server and lets a browser in, not something a person does "
     "in the app.": (
         "GET /health",
@@ -70,16 +77,6 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
 #: Routes waiting for step 9 of the plan. Each becomes an action, or moves to
 #: ``LEFT_OUT`` with a reason. This list only gets shorter.
 NOT_YET: tuple[str, ...] = (
-    # Reports
-    "GET /api/sites",
-    "GET /api/scans/{scan_id:int}/issue-counts",
-    "GET /api/scans/{scan_id:int}/settings",
-    "POST /api/scans/{scan_id:int}/continue",
-    "GET /api/scans/{scan_id:int}/comparison",
-    "GET /api/scans/{scan_id:int}/history",
-    "GET /api/scans/{scan_id:int}/diff",
-    "GET /api/scans/{scan_id:int}/exports",
-    "GET /api/scans/{scan_id:int}/export/{fmt}",
     # Manual checks and the expert review
     "GET /api/scans/{scan_id:int}/evaluation",
     "PUT /api/scans/{scan_id:int}/evaluation",
@@ -88,7 +85,6 @@ NOT_YET: tuple[str, ...] = (
     "POST /api/scans/{scan_id:int}/manual-checks/{criterion_sc}/evidence",
     # Pages
     "GET /api/scans/{scan_id:int}/pages",
-    "GET /api/scans/{scan_id:int}/pages/export.csv",
     "GET /api/scans/{scan_id:int}/pages/{page_id:int}",
     "GET /api/scans/{scan_id:int}/pages/{page_id:int}/inspect",
     "PUT /api/scans/{scan_id:int}/pages/{page_id:int}/review",
@@ -109,7 +105,6 @@ NOT_YET: tuple[str, ...] = (
     "GET /api/findings/{finding_id:int}",
     "POST /api/findings/bulk-status",
     "GET /api/scans/{scan_id:int}/images",
-    "GET /api/scans/{scan_id:int}/images/export.zip",
     "GET /api/scans/{scan_id:int}/images/{image_id:int}",
     "POST /api/scans/{scan_id:int}/images/{image_id:int}/alt-check",
     "GET /blobs/{content_hash}",

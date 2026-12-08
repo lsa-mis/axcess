@@ -23,7 +23,12 @@ from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from audit.actions import plain
-from audit.labels import REVIEW_LANE_LABELS, STATUS_LABEL
+from audit.labels import (
+    CHANGE_LABEL,
+    EXPORT_FORMAT_LABEL,
+    REVIEW_LANE_LABELS,
+    STATUS_LABEL,
+)
 from audit.scan_defaults import SCAN_DEFAULTS
 
 _PATH_FIELD = re.compile(r"\{(\w+)(?::\w+)?\}")
@@ -73,6 +78,13 @@ class Action(Generic[Given]):
     #: The question to ask first, for an action the app asks about too. Only
     #: the command asks: an MCP client asks before each tool call itself.
     confirm: Callable[[Given], str] | None = None
+    #: It ends or removes something for good. An MCP client is told.
+    for_good: bool = False
+    #: The server answers with a file, which is saved on this computer. The
+    #: result is :class:`audit.actions.client.SavedFile`. Where it goes is not an
+    #: input: a person at a terminal chooses (``--to``), an agent does not
+    #: (``audit.actions.files``).
+    saves_file: bool = False
     #: It visits a website, so it reaches beyond this computer.
     visits_site: bool = False
     #: A list to read first, and how it completes the input.
@@ -96,12 +108,17 @@ class Action(Generic[Given]):
 
 
 # --------------------------------------------------------------------------
-# In-app addresses, as ``axcess open`` will take them (plan, step 6).
+# In-app addresses, as ``axcess open`` takes them.
 # --------------------------------------------------------------------------
 
 
 def report_address(scan_id: int) -> str:
     return f"/scans/{scan_id}"
+
+
+def comparison_address(scan_id: int, earlier: int | None) -> str:
+    chosen = f"?compare_to={earlier}" if earlier else ""
+    return f"{report_address(scan_id)}/compare/changes{chosen}"
 
 
 def issue_address(scan_id: int, issue_key: str) -> str:
@@ -131,6 +148,16 @@ Limit = Field(default=50, ge=1, le=500, exclude=True, description="The most to s
 
 StatusWord = Literal["new", "reviewing", "in-progress", "fixed", "accepted-risk", "not-a-problem"]
 HowSureWord = Literal["mostly-sure", "measured", "not-sure", "for-information"]
+ChangeWord = Literal["new", "still-found", "no-longer-found"]
+FileWord = Literal[
+    "issue-types",
+    "its-review",
+    "written-report",
+    "fix-brief",
+    "occurrence-list",
+    "all-data",
+    "jira",
+]
 
 
 def word(label: str) -> str:
@@ -140,14 +167,85 @@ def word(label: str) -> str:
 
 STATUS_BY_WORD = {word(label): stored for stored, label in STATUS_LABEL.items()}
 HOW_SURE_BY_WORD = {word(label): stored for stored, label in REVIEW_LANE_LABELS.items()}
+WORD_BY_CHANGE = {stored: word(label) for stored, label in CHANGE_LABEL.items()}
+
+#: The files a report can be saved as, by the word typed for each: the ones the
+#: app's Export panel offers, in its order, and the Jira file, which the server
+#: makes too.
+FILE_BY_WORD: dict[FileWord, str] = {
+    "issue-types": "xlsx",
+    "its-review": "its",
+    "written-report": "audit",
+    "fix-brief": "brief",
+    "occurrence-list": "csv",
+    "all-data": "json",
+    "jira": "jira",
+}
+_WORD_BY_FILE = {stored: typed for typed, stored in FILE_BY_WORD.items()}
 
 
 class ReportList(ActionInput):
     limit: int = Limit
 
 
+class SiteList(ActionInput):
+    limit: int = Limit
+
+
 class OneReport(ActionInput):
     report: int = ReportNumber
+
+
+class ReportCompare(ActionInput):
+    report: int = ReportNumber
+    earlier: int | None = Field(
+        default=None,
+        serialization_alias="compare_to",
+        ge=1,
+        description="The number of an earlier report of the same site. Left out: the one before.",
+    )
+    change: ChangeWord | None = Field(
+        default=None, exclude=True, description="Only issue types with this change."
+    )
+    limit: int = Limit
+
+    def wire(self) -> dict[str, Any]:
+        # Every issue type at once (``comparison.MAX_PAGE_SIZE``), as the app
+        # asks for them: ``change`` is chosen from them here.
+        return {**super().wire(), "page_size": 500}
+
+
+Redact = Field(
+    default=False,
+    description="Replace likely private details, such as email addresses and text typed in "
+    "forms, with “[redacted]”. Best effort: it can miss some.",
+)
+
+
+class ReportFiles(ActionInput):
+    report: int = ReportNumber
+    redact: bool = Redact
+
+
+class ReportExport(ActionInput):
+    report: int = ReportNumber
+    file: FileWord = Field(
+        serialization_alias="fmt",
+        description=(
+            "The file to save. issue-types: Excel, one row for each issue type, with how to fix "
+            "it. its-review: Excel, the University of Michigan ITS Accessibility Team's form, "
+            "with only the elements a person checked as a problem to report. written-report: "
+            "Markdown, the whole report as text. fix-brief: Markdown, open issue types with where "
+            "and how to fix them, for a coding agent; not the whole report, and always redacted. "
+            "occurrence-list: CSV, one row for each occurrence. all-data: JSON, every detail the "
+            "scan saved. jira: CSV to import in Jira, only what is still open."
+        ),
+    )
+    redact: bool = Redact
+
+    def wire(self) -> dict[str, Any]:
+        # The app's downloads accept a draft too. The result says when it is one.
+        return {**super().wire(), "fmt": FILE_BY_WORD[self.file], "draft": "acknowledged"}
 
 
 class ScanStatus(ActionInput):
@@ -398,6 +496,153 @@ def _report_list(given: ReportList, answer: Any) -> Any:
     }
 
 
+#: The choices that came with a name the person picked or typed for the browser.
+#: The server never gives that name back (``audit.web.scan_settings``).
+_BROWSER_CHOICES = {"chrome", "axcess"}
+
+
+def _report_settings(given: OneReport, answer: Any) -> Any:
+    """The settings as ``scan start`` takes them, so a scan can be repeated."""
+    stored = answer["settings"]
+    choices = {}
+    for name, field in ScanStart.model_fields.items():
+        setting = field.serialization_alias or name
+        value = stored[setting]
+        choices[name] = not value if setting.startswith("skip_") else value
+    if choices["every_page"]:
+        # The form's hidden value, not a limit.
+        choices["max_pages"] = None
+    if choices["browser_name"] not in _BROWSER_CHOICES:
+        choices["browser_name"] = None
+    return {
+        "report": given.report,
+        "sign_in_scan": answer["mode"] == "login",
+        "google_sign_in": stored["google_sign_in"],
+        "site_search": stored["search"],
+        "choices": choices,
+        "app_address": report_address(given.report),
+    }
+
+
+def _site_list(given: SiteList, answer: Any) -> Any:
+    def row(scan: Any) -> Any:
+        return scan and _report(given, scan)
+
+    return {
+        "total": len(answer),
+        "sites": [
+            {
+                "site_url": site["site_url"],
+                "scan_count": site["scan_count"],
+                "report_count": site["report_count"],
+                "report_numbers": [scan["id"] for scan in site["scans"]],
+                "most_recent": row(site["most_recent"]),
+                "most_recent_report": row(site["most_recent_report"]),
+                "most_recent_report_issue_types": site["most_recent_report_issue_count"],
+                "most_recent_report_occurrences": site["most_recent_report_occurrence_count"],
+            }
+            for site in answer[: given.limit]
+        ],
+    }
+
+
+def _report_history(_given: OneReport, answer: Any) -> Any:
+    return {
+        "site_url": answer["site_url"],
+        "total": answer["total"],
+        "reports": [
+            {
+                "id": point["id"],
+                "started_at": point["started_at"],
+                "finished_at": point["finished_at"],
+                "issue_types": point["groups"],
+                "occurrences": point["occurrences"],
+                "app_address": report_address(point["id"]),
+            }
+            for point in answer["scans"]
+        ],
+    }
+
+
+def _comparison(given: ReportCompare, answer: Any) -> Any:
+    def side(snapshot: Any) -> Any:
+        # As the report itself counts them, each element once.
+        return snapshot and {
+            "occurrences": snapshot["issue_occurrences"],
+            "pages": snapshot["pages"],
+            "status_summary": snapshot["statuses"],
+        }
+
+    def totals(counted: Any) -> Any:
+        return counted and {
+            "issue_types": counted["groups"],
+            "occurrences": counted["occurrences"],
+        }
+
+    baseline = answer["baseline"]
+    if baseline is None:
+        raise RefusedError(
+            f"Report #{given.report} has no earlier report of the same site to compare with. "
+            "Scan the site again to make a later report, and compare that one."
+        )
+    # New first, then still found, then no longer found: the app's order. The
+    # stored word for the last is "resolved", which says more than is known.
+    order = list(WORD_BY_CHANGE.values())
+    rows = [
+        {
+            "title": row["title"],
+            "change": WORD_BY_CHANGE[row["change"]],
+            "pipeline": row["pipeline"],
+            "wcag_sc": row["wcag_sc"],
+            "wcag_name": row["wcag_name"],
+            "conformance": row["conformance"],
+            "before": side(row["before"]),
+            "after": side(row["after"]),
+            # One compared issue type can be two in a report (Alfa's "failed"
+            # and "cannot tell").
+            "app_addresses": [link["url"] for link in (row["after"] or row["before"])["issues"]],
+        }
+        for row in answer["rows"]
+        if given.change in {None, WORD_BY_CHANGE[row["change"]]}
+    ]
+    rows.sort(key=lambda row: order.index(row["change"]))
+    return {
+        "report": given.report,
+        "earlier_report": baseline["id"],
+        "note": plain.NOT_PROOF_OF_A_FIX,
+        "changes": {WORD_BY_CHANGE[name]: number for name, number in answer["changes"].items()},
+        "before": totals(answer["before_totals"]),
+        "after": totals(answer["after_totals"]),
+        "settings_that_differ": answer["settings_changed"],
+        "checks_that_differ": [
+            pair
+            for pair in answer["coverage"]
+            if any(pair["before"][part] != pair["after"][part] for part in ("state", "checked"))
+        ],
+        "notes": answer["notes"],
+        "total": len(rows),
+        "issues": rows[: given.limit],
+        "app_address": comparison_address(given.report, baseline["id"]),
+    }
+
+
+def _report_files(given: ReportFiles, answer: Any) -> Any:
+    return {
+        "report": given.report,
+        "draft": answer["draft"],
+        "redacted": answer["redacted"],
+        "files": [
+            {
+                "file": _WORD_BY_FILE[option["format"]],
+                "label": EXPORT_FORMAT_LABEL[option["format"]],
+                "filename": option["filename"],
+                "size_bytes": option["size_bytes"],
+            }
+            for option in answer["formats"]
+        ],
+    }
+
+
 #: Counts of images with text only. Beside a whole report they read as "nothing
 #: was found" (an agent trying the tools, 2026-12-07); ``issue list`` has both.
 _IMAGE_ONLY_COUNTS = {"finding_count", "by_severity"}
@@ -514,7 +759,7 @@ def _image_status(given: ImageSetStatus, answer: Any) -> Any:
     return {"image": given.image, **_with_address(answer, f"/findings/{given.image}")}
 
 
-def _started(_given: ScanStart, answer: Any) -> Any:
+def _started(_given: ActionInput, answer: Any) -> Any:
     return _with_address(answer, report_address(answer["scan_id"]))
 
 
@@ -544,16 +789,21 @@ def _running_or_newest(given: ScanStatus, reports: Any) -> ScanStatus:
 
 #: The first word of each action's name, and what it is about.
 GROUPS = {
-    "report": "List, show and delete reports.",
+    "report": "List, show, compare, save and delete reports.",
+    "site": "List the sites that have reports.",
     "issue": "List and show the issue types in a report.",
     "occurrence": "List occurrences and change their status. An occurrence is one place a "
     "problem appears.",
-    "image": "Change the status of an image that the image text check found.",
-    "scan": "Start and stop a scan, and see how far it is.",
+    "page": "Save the list of a report's pages.",
+    "image": "Save a report's images, and change the status of one that the image text check "
+    "found.",
+    "scan": "Start, continue and stop a scan, and see how far it is.",
 }
 
 _NO_REPORT = "There is no report #{report}."
 _REPORT_PAGE_TEXT = ("seed_url", "failure_reason", "blocked", "progress")
+#: What a saved file holds is from the scanned site, and an agent may read it.
+_FILE_PAGE_TEXT = ("what is in the file",)
 
 ACTIONS: tuple[Action[Any], ...] = (
     Action(
@@ -588,6 +838,78 @@ ACTIONS: tuple[Action[Any], ...] = (
         confirm=lambda given: (
             f"Delete report #{given.report} for good, with its pages, issues and history? "
             "You cannot undo this."
+        ),
+        for_good=True,
+    ),
+    Action(
+        name="report settings",
+        summary="Show the settings a report's scan ran with, as a new scan takes them.",
+        input=OneReport,
+        method="GET",
+        path="/api/scans/{scan_id:int}/settings",
+        missing=_NO_REPORT,
+        result=_report_settings,
+        lines=plain.report_settings,
+        page_text=("choices.address",),
+    ),
+    Action(
+        name="report compare",
+        summary="Show what changed since an earlier report of the same site: issue types that "
+        "are new, still found or no longer found.",
+        input=ReportCompare,
+        method="GET",
+        path="/api/scans/{scan_id:int}/comparison",
+        missing="One of these reports does not exist.",
+        result=_comparison,
+        lines=plain.comparison,
+        page_text=("issues[].title",),
+    ),
+    Action(
+        name="report history",
+        summary="Count the issue types and occurrences in each report of one report's site, "
+        "oldest first.",
+        input=OneReport,
+        method="GET",
+        path="/api/scans/{scan_id:int}/history",
+        missing=_NO_REPORT,
+        result=_report_history,
+        lines=plain.report_history,
+        page_text=("site_url",),
+    ),
+    Action(
+        name="report files",
+        summary="List the files a report can be saved as, with their sizes. A large report takes "
+        "some seconds.",
+        input=ReportFiles,
+        method="GET",
+        path="/api/scans/{scan_id:int}/exports",
+        missing=_NO_REPORT,
+        result=_report_files,
+        lines=plain.report_files,
+    ),
+    Action(
+        name="report export",
+        summary="Save a report as a file on this computer. The answer says where it is.",
+        input=ReportExport,
+        method="GET",
+        path="/api/scans/{scan_id:int}/export/{fmt}",
+        missing=_NO_REPORT,
+        lines=plain.saved_file,
+        page_text=_FILE_PAGE_TEXT,
+        saves_file=True,
+    ),
+    Action(
+        name="site list",
+        summary="List the sites that have reports, with the newest report of each.",
+        input=SiteList,
+        method="GET",
+        path="/api/sites",
+        result=_site_list,
+        lines=plain.site_list,
+        page_text=(
+            "sites[].site_url",
+            "sites[].most_recent.seed_url",
+            "sites[].most_recent_report.seed_url",
         ),
     ),
     Action(
@@ -649,6 +971,30 @@ ACTIONS: tuple[Action[Any], ...] = (
         missing="There is no occurrence #{occurrence}.",
     ),
     Action(
+        name="page export",
+        summary="Save the list of a report's pages as a CSV file on this computer. The answer "
+        "says where it is.",
+        input=OneReport,
+        method="GET",
+        path="/api/scans/{scan_id:int}/pages/export.csv",
+        missing=_NO_REPORT,
+        lines=plain.saved_file,
+        page_text=_FILE_PAGE_TEXT,
+        saves_file=True,
+    ),
+    Action(
+        name="image export",
+        summary="Save a report's images as a ZIP file on this computer, in folders by their alt "
+        "text, with a list. The answer says where it is.",
+        input=OneReport,
+        method="GET",
+        path="/api/scans/{scan_id:int}/images/export.zip",
+        missing=_NO_REPORT,
+        lines=plain.saved_file,
+        page_text=_FILE_PAGE_TEXT,
+        saves_file=True,
+    ),
+    Action(
         name="image set-status",
         summary="Change the status of one image.",
         input=ImageSetStatus,
@@ -666,6 +1012,22 @@ ACTIONS: tuple[Action[Any], ...] = (
         path="/api/scans",
         result=_started,
         lines=plain.scan_started,
+        visits_site=True,
+    ),
+    Action(
+        name="scan continue",
+        summary="Continue a scan that was cut off when Axcess closed (Not finished). It adds to "
+        "the same report.",
+        input=OneReport,
+        method="POST",
+        path="/api/scans/{scan_id:int}/continue",
+        missing=_NO_REPORT,
+        result=_started,
+        lines=plain.scan_continued,
+        confirm=lambda given: (
+            f"Continue report #{given.report}? Axcess visits the pages this report had not "
+            "reached yet, with the settings it started with, and adds them to the same report."
+        ),
         visits_site=True,
     ),
     Action(
@@ -693,5 +1055,6 @@ ACTIONS: tuple[Action[Any], ...] = (
             f"Stop the scan of report #{given.report}? Axcess will not check the pages that "
             "are still waiting."
         ),
+        for_good=True,
     ),
 )

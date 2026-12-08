@@ -13,10 +13,27 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from audit.actions import client, command
-from audit.actions.catalogue import _SCAN_STATUS_FIELDS, ACTIONS, GROUPS, Action, ScanStart
-from audit.actions.client import ActionError, Problem, Server, find_server, run_action
+from audit.actions.catalogue import (
+    _SCAN_STATUS_FIELDS,
+    ACTIONS,
+    GROUPS,
+    Action,
+    ReportCompare,
+    ReportExport,
+    ScanStart,
+)
+from audit.actions.client import (
+    ActionError,
+    Problem,
+    Server,
+    SignInNeededError,
+    find_server,
+    run_action,
+)
+from audit.actions.files import chosen, downloads, downloads_folder
 from audit.actions.plain import text
 from audit.config import Settings
+from audit.web.comparison import MAX_PAGE_SIZE
 from audit.web.launch import SERVER_FILE
 
 SERVER = Server("http://127.0.0.1:8765", "launch-key")
@@ -51,7 +68,7 @@ def test_each_action_is_described_once() -> None:
     assert {name.split(" ")[0] for name in names} == set(GROUPS)
     for action in ACTIONS:
         assert action.summary.endswith(".")
-        shared = {"as_json", "server", "yes"}
+        shared = {"as_json", "server", "yes", "to"}
         assert not shared & set(action.input.model_fields), action.name
         for name, field in action.input.model_fields.items():
             assert field.description, f"{action.name}: {name}"
@@ -194,6 +211,151 @@ def test_scan_status_without_a_number_takes_the_running_scan_then_the_newest() -
     assert _run("scan status", handler, report=4)["id"] == 4
 
 
+# ------------------------------------------------------------- saving files
+
+
+def _file(name: str = "scan_2_DRAFT.csv", body: bytes = b"a,b\n", **headers: str) -> Handler:
+    sent = {"Content-Disposition": f'attachment; filename="{name}"', **headers}
+    return lambda _request: httpx.Response(200, headers=sent, content=body)
+
+
+def _export(new_file: Any, handler: Handler) -> Any:
+    action = _action("report export")
+    return run_action(
+        action,
+        action.input(report=2, file="occurrence-list"),
+        SERVER,
+        client="command-line",
+        new_file=new_file,
+        transport=httpx.MockTransport(handler),
+    )
+
+
+def test_a_file_is_asked_for_by_the_servers_name_and_may_be_a_draft() -> None:
+    path, rest = _action("report export").request(
+        ReportExport(report=2, file="written-report", redact=True)
+    )
+    assert path == "/api/scans/2/export/audit"
+    assert rest == {"draft": "acknowledged", "redact": True}
+
+
+def test_a_file_is_saved_and_never_replaces_one(tmp_path: Path) -> None:
+    marks = {"X-Axcess-Export-State": "draft", "X-Axcess-Export-Redaction": "best-effort"}
+    first = _export(chosen(str(tmp_path)), _file(**marks))
+    assert first == {
+        "file": str(tmp_path / "scan_2_DRAFT.csv"),
+        "size_bytes": 4,
+        "draft": True,
+        "redacted": True,
+    }
+    second = _export(chosen(str(tmp_path)), _file(body=b"new"))
+    assert second["file"] == str(tmp_path / "scan_2_DRAFT (2).csv")
+    assert (second["draft"], second["redacted"]) == (False, False)
+    assert (tmp_path / "scan_2_DRAFT.csv").read_bytes() == b"a,b\n"
+
+    named = tmp_path / "mine.csv"
+    assert _export(chosen(str(named)), _file())["file"] == str(named)
+    with pytest.raises(ActionError, match="does not replace files") as caught:
+        chosen(str(named))
+    assert caught.value.problem == Problem.REFUSED
+
+
+def test_a_link_that_is_there_is_not_written_through(tmp_path: Path) -> None:
+    (tmp_path / "scan_2_DRAFT.csv").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(ActionError, match="does not replace files"):
+        chosen(str(tmp_path / "scan_2_DRAFT.csv"))
+    assert _export(chosen(str(tmp_path)), _file())["file"].endswith("scan_2_DRAFT (2).csv")
+    assert not (tmp_path / "elsewhere").exists()
+
+
+@pytest.mark.parametrize("to", ["missing/", "missing/file.csv"])
+def test_a_folder_that_is_not_there_is_refused(tmp_path: Path, to: str) -> None:
+    with pytest.raises(ActionError, match="There is no folder") as caught:
+        chosen(f"{tmp_path}/{to}")
+    assert caught.value.problem == Problem.WRONG_INPUT
+
+
+@pytest.mark.parametrize("name", ["../up.csv", "/etc/x", ".bashrc", "a/b.csv", ""])
+def test_the_answer_cannot_choose_the_folder(tmp_path: Path, name: str) -> None:
+    with pytest.raises(ActionError, match="did not answer as Axcess does"):
+        _export(chosen(str(tmp_path)), _file(name))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_half_a_file_is_not_kept(tmp_path: Path) -> None:
+    class CutOff(httpx.SyncByteStream):
+        def __iter__(self) -> Any:
+            yield b"half"
+            raise httpx.ReadError("cut off")
+
+    sent = {"Content-Disposition": 'attachment; filename="a.csv"'}
+    with pytest.raises(ActionError, match="cut off"):
+        _export(
+            chosen(str(tmp_path)),
+            lambda _request: httpx.Response(200, headers=sent, stream=CutOff()),
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_refused_export_makes_no_file(tmp_path: Path) -> None:
+    with pytest.raises(ActionError, match="There is no report #2"):
+        _export(chosen(str(tmp_path)), _answer(404, {"detail": "x"}))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_agents_file_goes_to_the_downloads_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    assert _export(downloads(), _file())["file"] == str(tmp_path / "Downloads/scan_2_DRAFT.csv")
+    monkeypatch.setattr("audit.actions.files.sys.platform", "linux")
+    (tmp_path / ".config").mkdir()
+    named = tmp_path / ".config/user-dirs.dirs"
+    named.write_text('# x\nXDG_DOWNLOAD_DIR="$HOME/Téléchargements"\n', encoding="utf-8")
+    assert downloads_folder() == tmp_path / "Téléchargements"
+    named.write_text('XDG_DOWNLOAD_DIR="/mnt/big/dl"\n', encoding="utf-8")
+    assert downloads_folder() == Path("/mnt/big/dl")
+
+
+# ------------------------------------------------------- comparing, continuing
+
+
+def test_a_comparison_asks_for_every_issue_type() -> None:
+    assert ReportCompare(report=2, earlier=1, change="new", limit=3).wire() == {
+        "scan_id": 2,
+        "compare_to": 1,
+        "page_size": MAX_PAGE_SIZE,
+    }
+
+
+NEEDS_SIGN_IN = {"error": "Enter them again.", "fields": ["user_name", "password"]}
+
+
+def test_a_site_password_is_asked_for_by_name_and_sent_once() -> None:
+    with pytest.raises(SignInNeededError) as caught:
+        _run("scan continue", _answer(422, NEEDS_SIGN_IN), report=2)
+    assert caught.value.problem == Problem.WRONG_INPUT
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(202, json={"scan_id": 2})
+
+    action = _action("scan continue")
+    run_action(
+        action,
+        action.input(report=2),
+        SERVER,
+        client="command-line",
+        sign_in={"user_name": "ann", "password": "s3cret"},
+        transport=httpx.MockTransport(handler),
+    )
+    assert json.loads(seen[0].content) == {"user_name": "ann", "password": "s3cret"}
+    assert "s3cret" not in str(seen[0].url)
+
+
 # ------------------------------------------------------- finding the server
 
 
@@ -293,6 +455,16 @@ def test_deleting_without_a_terminal_needs_yes(axcess: Callable[..., Any]) -> No
     assert (done.exit_code, done.output) == (0, "Report #3 is deleted.\n")
 
 
+def test_a_site_password_is_never_asked_for_without_a_terminal(
+    axcess: Callable[..., Any],
+) -> None:
+    refused = axcess("scan", "continue", "3", "--yes", answer=_answer(422, NEEDS_SIGN_IN))
+    assert refused.exit_code == Problem.WRONG_INPUT
+    assert "Run this at a terminal" in refused.stderr
+    shown = CliRunner().invoke(command.app, ["scan", "continue", "--help"]).output
+    assert "password" not in shown.lower()
+
+
 def test_an_error_leaves_standard_output_empty(axcess: Callable[..., Any]) -> None:
     missing = axcess("report", "show", "3", "--json", answer=_answer(404, {"detail": "x"}))
     assert missing.exit_code == Problem.NOT_FOUND
@@ -308,3 +480,4 @@ def test_every_command_has_help_json_and_server() -> None:
         assert "--json" in shown.output
         assert "--server" in shown.output
         assert ("--yes" in shown.output) == (action.confirm is not None)
+        assert ("--to " in shown.output) == action.saves_file

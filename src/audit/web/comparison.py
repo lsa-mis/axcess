@@ -680,7 +680,7 @@ def compare_reports(
     if baseline_id == scan_id:
         raise ComparisonError("Choose two different reports.")
     if site_scope(str(current["seed_url"])) != site_scope(str(baseline["seed_url"])):
-        raise ComparisonError("Reports must have the same normalized seed URL.")
+        raise ComparisonError("Choose two reports of the same site (the same website address).")
     earlier = conn.execute(
         "SELECT julianday(?) < julianday(?) OR (julianday(?) = julianday(?) AND ? < ?)",
         (
@@ -693,7 +693,7 @@ def compare_reports(
         ),
     ).fetchone()[0]
     if not earlier:
-        raise ComparisonError("The baseline must be an earlier report.")
+        raise ComparisonError("Choose an earlier report to compare with.")
 
     before = _groups(conn, baseline_id)
     after = _groups(conn, scan_id)

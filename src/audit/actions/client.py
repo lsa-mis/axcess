@@ -17,9 +17,13 @@ key in a header gets reports made with a sign-in only if the person allows it
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Any, Literal
+from pathlib import Path
+from typing import Any, BinaryIO, Literal, TypedDict
 from urllib.parse import urlsplit
 
 import httpx
@@ -37,6 +41,9 @@ ClientName = Literal["command-line", "mcp"]
 DEFAULT_ADDRESS = "http://127.0.0.1:8765"
 #: A large report's issue list takes many seconds to build the first time.
 _TIMEOUT = httpx.Timeout(120.0, connect=5.0)
+#: A ZIP with thousands of images is finished before its first byte is sent.
+_FILE_TIMEOUT = httpx.Timeout(900.0, connect=5.0)
+_FILENAME = re.compile(r'filename="(\w[\w.-]{0,150})"', re.ASCII)
 
 NOT_RUNNING_MESSAGE = (
     "Axcess is not running, or this command cannot find it. Open the Axcess app, or run "
@@ -67,6 +74,24 @@ class ActionError(Exception):
         super().__init__(message)
         self.problem = problem
         self.message = message
+
+
+class SignInNeededError(ActionError):
+    """The server needs the site's user name and password again. Only a person
+    at a terminal can give them here (the developer, 2026-12-08): an agent's
+    conversation is no place for a password."""
+
+
+class SavedFile(TypedDict):
+    """The result of an action that saves a file."""
+
+    #: Its whole path on this computer.
+    file: str
+    size_bytes: int
+    #: It is marked DRAFT: the expert review of the report is not complete.
+    draft: bool
+    #: Likely private details were replaced, as best effort.
+    redacted: bool
 
 
 @dataclass(frozen=True)
@@ -119,9 +144,15 @@ def run_action(
     server: Server,
     *,
     client: ClientName,
+    new_file: Callable[[str], BinaryIO] | None = None,
+    sign_in: dict[str, str] | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> Any:
     """Do ``action`` and return its result. Raises :class:`ActionError`.
+
+    ``new_file`` makes the file for an action that saves one, given its name
+    (``audit.actions.files``). ``sign_in`` is the ``user_name`` and ``password``
+    a person gave after :class:`SignInNeededError`.
 
     When the server left reports out of a list it gave, the result says how
     many (``hidden_reports``), so nobody reads "no reports" as "none exist".
@@ -150,9 +181,13 @@ def run_action(
                 said = f"{exc} {hidden_reports(hidden)}" if hidden else str(exc)
                 raise ActionError(Problem.NOT_FOUND, said) from exc
         path, rest = action.request(given)
-        answer = _send(
-            http, action.method, path, rest, missing=action.missing.format(**given.model_dump())
-        )
+        missing = action.missing.format(**given.model_dump())
+        if action.saves_file:
+            if new_file is None:
+                raise TypeError(f"{action.name} needs a place for its file")
+            answer: Any = _save(http, path, rest, missing=missing, new_file=new_file)
+        else:
+            answer = _send(http, action.method, path, rest | (sign_in or {}), missing=missing)
     try:
         result = action.result(given, answer)
     except RefusedError as exc:
@@ -162,12 +197,11 @@ def run_action(
     return {**result, "hidden_reports": hidden, "hidden_reports_note": hidden_reports(hidden)}
 
 
-def _send(http: httpx.Client, method: str, path: str, rest: dict[str, Any], *, missing: str) -> Any:
+@contextmanager
+def _reaching(http: httpx.Client) -> Iterator[None]:
+    """Say in words what went wrong between this computer and the server."""
     try:
-        if method == "GET":
-            response = http.request(method, path, params=rest)
-        else:
-            response = http.request(method, path, json=rest or None)
+        yield
     except httpx.TimeoutException as exc:
         if isinstance(exc, httpx.ConnectTimeout):
             raise ActionError(Problem.NOT_RUNNING, NOT_RUNNING_MESSAGE) from exc
@@ -180,27 +214,89 @@ def _send(http: httpx.Client, method: str, path: str, rest: dict[str, Any], *, m
         raise ActionError(Problem.NOT_RUNNING, NOT_RUNNING_MESSAGE) from exc
     except httpx.HTTPError as exc:
         raise ActionError(Problem.OTHER, "The connection to Axcess was cut off.") from exc
-    try:
-        answer = response.json()
-    except ValueError as exc:
-        raise ActionError(
-            Problem.OTHER,
-            f"The program at {http.base_url} did not answer as Axcess does "
-            f"(status {response.status_code}).",
-        ) from exc
+
+
+def _send(http: httpx.Client, method: str, path: str, rest: dict[str, Any], *, missing: str) -> Any:
+    with _reaching(http):
+        if method == "GET":
+            response = http.request(method, path, params=rest)
+        else:
+            response = http.request(method, path, json=rest or None)
     if response.is_success:
-        return answer
+        return _read_json(http, response)
+    raise _refusal(http, response, missing=missing)
+
+
+def _save(
+    http: httpx.Client,
+    path: str,
+    rest: dict[str, Any],
+    *,
+    missing: str,
+    new_file: Callable[[str], BinaryIO],
+) -> SavedFile:
+    with _reaching(http), http.stream("GET", path, params=rest, timeout=_FILE_TIMEOUT) as response:
+        if not response.is_success:
+            response.read()
+            raise _refusal(http, response, missing=missing)
+        # Only a plain name is taken from the answer, never a path.
+        named = _FILENAME.search(response.headers.get("Content-Disposition", ""))
+        if named is None:
+            raise _not_axcess(http, response)
+        try:
+            with new_file(named[1]) as file:
+                place = Path(file.name)
+                try:
+                    for part in response.iter_bytes():
+                        file.write(part)
+                except BaseException:
+                    # Half a file looks like a whole one.
+                    file.close()
+                    place.unlink(missing_ok=True)
+                    raise
+        except OSError as exc:
+            raise ActionError(
+                Problem.OTHER, f"The file could not be saved: {exc.strerror or exc}."
+            ) from exc
+    return SavedFile(
+        file=str(place),
+        size_bytes=place.stat().st_size,
+        draft=response.headers.get("X-Axcess-Export-State") == "draft",
+        redacted="X-Axcess-Export-Redaction" in response.headers,
+    )
+
+
+def _read_json(http: httpx.Client, response: httpx.Response) -> Any:
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise _not_axcess(http, response) from exc
+
+
+def _not_axcess(http: httpx.Client, response: httpx.Response) -> ActionError:
+    return ActionError(
+        Problem.OTHER,
+        f"The program at {http.base_url} did not answer as Axcess does "
+        f"(status {response.status_code}).",
+    )
+
+
+def _refusal(http: httpx.Client, response: httpx.Response, *, missing: str) -> ActionError:
+    answer = _read_json(http, response)
     if response.status_code == 401:
-        raise ActionError(Problem.OTHER, WRONG_KEY_MESSAGE)
+        return ActionError(Problem.OTHER, WRONG_KEY_MESSAGE)
     if response.status_code == 404:
-        raise ActionError(Problem.NOT_FOUND, missing)
+        return ActionError(Problem.NOT_FOUND, missing)
     problem = {
         400: Problem.WRONG_INPUT,
         403: Problem.REFUSED,
         409: Problem.REFUSED,
         422: Problem.WRONG_INPUT,
     }.get(response.status_code, Problem.OTHER)
-    raise ActionError(problem, _message(answer, response.status_code))
+    message = _message(answer, response.status_code)
+    if isinstance(answer, dict) and "password" in (answer.get("fields") or ()):
+        return SignInNeededError(problem, message)
+    return ActionError(problem, message)
 
 
 def _message(answer: Any, status_code: int) -> str:

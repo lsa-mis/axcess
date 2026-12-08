@@ -591,6 +591,55 @@ these reports unasked.
 - There is no screen or command that shows it. The desktop app asks its own
   window in through a link at each start, recorded as `program`.
 
+### Step 9 in detail: the rest of the routes, by subject
+
+**Reports and exports (built 2026-12-08).** 11 routes; 64 are left in
+`NOT_YET`.
+
+- **Actions:** `report settings|compare|history|files|export`, `site list`,
+  `page export`, `image export`, `scan continue`.
+- **Where a file goes (the developer, 2026-12-08).** A person chooses with
+  `--to`, or gets it in the folder they are in. An agent's file goes to the
+  person's Downloads folder under Axcess's own name, and no tool takes a path:
+  an export holds text from scanned pages, and an agent steered by a page could
+  write that text into a shell's start-up file. No file is ever replaced
+  (`src/audit/actions/files.py`).
+- **The site's password, for Continue scan (the developer, 2026-12-08).** The
+  command asks for it at a terminal. It is not an option, which a shell would
+  keep, nor an input of the agent's tool: the agent is told to send the person
+  to the app or a terminal. Such a report is made with a sign-in, so the person
+  must have allowed those first (step 8).
+- **A draft is accepted, as the app's downloads do**, and the answer says that
+  the file is marked DRAFT.
+- **`report settings` uses the names `scan start` takes**, read from its input
+  model, so a scan can be repeated. A browser name that was picked from the
+  list or typed is not in it: the server never gives it back.
+- **`report compare` says "no longer found"**, never the stored word
+  "resolved", with the note that this is not proof of a fix.
+- **An action can ask first without removing anything** (`scan continue`), so
+  what an agent's program is told about is its own mark now (`for_good`).
+- **In `LEFT_OUT`:** `issue-counts` (`issue list` has both counts) and `diff`
+  (an older comparison of images with text only, which the app no longer asks
+  for; its contract tests keep it).
+- **For step 13:** `audit export` also writes `markdown`, an older file that
+  the app does not offer. `report export` does not have it. `jira` it has.
+- **Server changes:** the sites list says how many reports it left out for a
+  program, as the list of reports does. Two refusals of the comparison are in
+  plain words.
+- **Shown** on 127.0.0.1 with the fixture site: each action from the command
+  and through the official MCP client, the refusals, and a scan of a local site
+  with a password, cut off by ending the server and continued at a terminal.
+  The password was in no file of the data folder.
+- **To try it without touching your own reports**, set `AUDIT_DB_PATH`,
+  `AUDIT_BLOB_DIR` and `AUDIT_LOG_DIR` as well: `AUDIT_DATA_DIR` alone does not
+  move the database.
+
+**Next, in the order of `NOT_YET`:** manual checks and the expert review, pages, documents, occurrences, images, AI
+suggestions, New scan (with a scan that starts from a report's settings),
+sign-in scans, what Axcess checks, AI features. To decide there: how an agent
+gets a picture (`/blobs`), and whether an agent may download and remove AI
+models.
+
 ### Who can drive the server, and how
 
 What the access gate (`src/audit/web/access.py`) allows, after step 3 alone
@@ -697,7 +746,7 @@ Still the developer's decision, not started:
 | 7 | MCP server over the catalogue: `axcess mcp` (`src/audit/actions/mcp_tools.py`, the `mcp` package); see "Step 7 in detail" | Built and shown, tests pass |
 | 7b | Security event log of command and MCP actions, and of the window's: `web/security_log.py`; see "Step 7b in detail" | Built and shown, tests pass |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
-| 9 | Every server route in the catalogue, with plain-language output | Not started |
+| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports built and shown, tests not run. 64 routes left |
 | 10 | Starting the server without a window when the app is closed | Not started |
 | 11 | Each screen's state in its address | Not started |
 | 12 | Installed copies: second program, data folder, PATH | Not started |

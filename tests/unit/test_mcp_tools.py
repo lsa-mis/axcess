@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 
 from audit.actions import command, mcp_tools
 from audit.actions.catalogue import ACTIONS
-from audit.actions.client import ActionError, Problem, Server
+from audit.actions.client import ActionError, Problem, Server, SignInNeededError
 from audit.actions.window import Opened
 from audit.config import Settings
 
@@ -30,8 +30,11 @@ class _Axcess:
         self.error: ActionError | None = None
         self.asked: list[tuple[str, dict[str, Any], str]] = []
 
-    def run_action(self, action: Any, given: Any, server: Server, *, client: str) -> Any:
+    def run_action(
+        self, action: Any, given: Any, server: Server, *, client: str, new_file: Any
+    ) -> Any:
         assert server == SERVER
+        assert (new_file is not None) == action.saves_file
         self.asked.append((action.name, given.model_dump(exclude_none=True), client))
         if self.error:
             raise self.error
@@ -65,7 +68,8 @@ async def test_every_action_is_a_tool() -> None:
         assert set(tool.input_schema["properties"]) == set(action.input.model_fields)
         assert tool.input_schema["additionalProperties"] is False
         assert "server" not in tool.input_schema["properties"]
-        assert tool.annotations.read_only_hint is (action.method == "GET")
+        reads = action.method == "GET" and not action.saves_file
+        assert tool.annotations.read_only_hint is reads
         # What an agent reads is written for it: an agent trying the tools was
         # shown a docstring about the plan, and told to run terminal commands.
         shown = json.dumps(tool.input_schema) + (tool.description or "")
@@ -80,7 +84,25 @@ async def test_the_agents_program_is_told_what_to_ask_about() -> None:
         "report_delete",
         "scan_stop",
     }
-    assert {name for name, hint in hints.items() if hint.open_world_hint} == {"scan_start"}
+    assert {name for name, hint in hints.items() if hint.open_world_hint} == {
+        "scan_start",
+        "scan_continue",
+    }
+
+
+async def test_an_agent_names_no_path_and_no_password(axcess: _Axcess) -> None:
+    """A page can steer an agent, and a conversation is no place for a password."""
+    for tool in mcp_tools.tools():
+        taken = set(tool.input_schema["properties"])
+        assert not taken & {"to", "path", "folder", "filename", "user_name", "password"}, tool.name
+    failed, text = await _call("report_export", report=2, file="jira", to="/etc/x")
+    assert (failed, axcess.asked) == (True, [])
+    assert "to: Extra inputs" in text
+
+    axcess.error = SignInNeededError(Problem.WRONG_INPUT, "Enter them again.")
+    failed, text = await _call("scan_continue", report=2)
+    assert failed is True
+    assert "Do not ask them for the password" in text
 
 
 async def test_a_call_is_marked_and_names_page_text_first(axcess: _Axcess) -> None:
