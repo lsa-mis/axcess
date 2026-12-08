@@ -1,0 +1,56 @@
+# Round 1: New scan, the settings that depend on this computer, and the rest of the wrong input.
+data reports
+# No Alfa and no OCR.
+answer **/api/capabilities/alfa 200 {"available":false,"reason":"Node.js is not installed"}
+change **/api/capabilities/local-analysis ocr.available=false
+open /app/scans/new?url=http://localhost:8794/
+tab-to Checks
+key Return
+tab-to Local AI checks
+key Return
+tour
+answers-off
+# The AI models are ready.
+change **/api/capabilities/local-analysis ollama.reachable=true vision.available=true vision.installed_size_bytes=2000000000 vision.reason=null semantic.available=true semantic.reason=null
+open /app/scans/new?url=http://localhost:8794/
+tab-to Local AI checks
+key Return
+key Tab x4
+back-to Compare image text
+key space
+wait 1
+answers-off
+# Search and Fast scan together; a browser name of your own, left empty.
+open /app/scans/new?url=http://localhost:8794/
+tab-to Pages to scan
+key Return
+tab-to Use a search box
+key space
+tab-to Speed and browser window
+key Return
+tab-to Fast scan
+key space
+wait 1
+tab-to Browser the site sees
+key Return
+key End
+key Return
+wait 1
+key Tab
+tab-to Start scan
+key Return
+wait 1
+key Tab x4
+# An address the server cannot work out.
+answer **/api/scope-preview* 500
+open /app/scans/new
+tab-to Pages to scan
+back-to Website address
+type nowhere.example
+wait 2
+answers-off
+# Narrow.
+size 335x800
+open /app/scans/new
+tab-to Start scan
+size 1280x900

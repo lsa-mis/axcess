@@ -9,17 +9,19 @@ The place to start again if the work stopped. Kept up to date at each step.
   recordings of round 1 before any fix are in `build/screen_reader/before-*`.
 - **In the working tree, not committed:** the source fixes for F1 to F5, F7 to
   F13 and F15, with their tests in `tests/ui/test_screen_reader_pass.py` and
-  `tests/ui/test_reports_table.py`. Type checks pass. Tests have not been run.
-  F3, F4, F5 and F12 were heard working on this build, one at a time.
+  `tests/ui/test_reports_table.py`. All were heard working on this build in
+  `after-2-*` and, for the frame, New scan, the running scan and a report as it
+  opens, `after-3-*`. Tests have not been run.
 - **Next, in this order:**
-  1. `scripts/screen_reader/round.sh after-2 1` plays all of round 1 on the
-     fixed build; wait for "ALL" in `build/screen_reader/after-2.log`, and do
-     not build while it plays. (`after-1` was stopped part way: its build had
-     a first version of F3 and F4 that did not work.) The old build's
-     recordings are `before-*` and, for "running" and "reports", `before2-*`.
-     "Stopping a scan" has no recording on the old build.
-  2. Compare, correct, and commit each fix with its test (not run).
+  1. `round.sh other-1 1 reports-other new-scan-other sign-in-other scan-other`
+     plays the states of round 1 that the first eight parts did not make.
+     Look at the pictures first, then the words; fix, replay.
+  2. Commit each fix with its test (not run).
   3. Fill in the tables here, update the plan's status table, and stop.
+- **Recordings:** `before-*` and `before2-*` are the old build. "Stopping a
+  scan" and "Reports with page numbers" were not recorded on the old build.
+  In `after-2-*` reading from the top ended early in three parts, because the
+  script did not wait long enough; `after-3-*` has them whole.
 - **Notes not in git:** `build/screen_reader/notes/` has what each screenshot
   showed (`looks.md`) and every page and state for all rounds (`states.txt`).
 - **Leave alone:** the uncommitted changes in `tests/ui/test_axcess_actions.py`,

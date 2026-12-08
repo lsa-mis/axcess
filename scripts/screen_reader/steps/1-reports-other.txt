@@ -1,0 +1,51 @@
+# Round 1: Reports, the states the made-up reports do not have. The server's
+# own answers, with a field changed.
+data reports
+# A scan whose start address needs a user name: Continue asks for it.
+change **/api/sites 0.most_recent.start_address_sign_in=true 0.most_recent_report.start_address_sign_in=true
+open /app/scans
+tab-to Continue scan
+key Return
+wait 1
+key Tab x4
+key Escape
+wait 1
+answers-off
+# The counts of a report that could not be counted; a report that is not deleted.
+answer **/issue-counts 500
+open /app/scans?open=http%3A%2F%2Flocalhost%3A8794%2F
+wait 4
+tour
+answers-off
+answer **/api/scans/3 500 {"detail":"The report is in use."}
+open /app/scans?open=http%3A%2F%2Flocalhost%3A8794%2F
+tab-to Delete report 3
+key Return
+wait 1
+key Return
+wait 2
+key Tab
+answers-off
+# Sign-in scans on a shared server: none, then one, then the 15 second check.
+answer **/api/protected-scans/identity-context 200 {"subject_fingerprint":"abababababababababababababababababababababababababababababababab"}
+answer **/api/protected-scans 200 {"reports":[]}
+open /app/scans
+tour
+answers-off
+answer **/api/protected-scans/identity-context 200 {"subject_fingerprint":"abababababababababababababababababababababababababababababababab"}
+answer **/api/protected-scans 200 {"reports":[{"scan_id":9,"protection_status":"completed","environment":"staging","data_classification":"internal","page_count":4,"issue_occurrences":12,"cleanup_at":"2027-01-01T10:00:00","evidence_available":true,"created_at":"2026-12-01T10:00:00","updated_at":"2026-12-01T10:20:00"}]}
+open /app/scans
+tour
+wait 35
+answers-off
+# The AI choice could not be read (the desktop app).
+answer **/api/ai/preferences 500
+open /app/scans
+wait 3
+answers-off
+# Narrow.
+size 335x800
+open /app/scans
+tab-to Search sites
+key Tab x4
+size 1280x900

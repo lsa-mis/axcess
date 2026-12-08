@@ -1,0 +1,47 @@
+# Round 1: the sign-in form's own checks, and the ways a sign-in ends.
+data reports
+open /app/scans/new?mode=login&url=http://app.example.test/?a=1
+tab-to Local AI checks
+key Return
+tab-to Read text inside images
+key space
+wait 1
+key Tab x2
+tab-to Open browser
+key Return
+wait 1
+key Tab x4
+# A sign-in with Google as its second step.
+open /app/scans/new?mode=login&url=https://app.example.test/secure/
+tab-to The site owner
+key space
+tab-to Checks
+key Return
+tab-to Sign in to Google
+key space
+tab-to Open browser
+key Return
+wait 3
+tour
+tab-to I’m signed in to the site
+key Return
+wait 3
+tour
+tab-to Cancel
+key Return
+wait 2
+# A sign-in that is kept too long, that fails, and one already waiting.
+open /app/scans/new?mode=login&url=https://app.example.test/secure/
+tab-to The site owner
+key space
+tab-to Open browser
+key Return
+wait 3
+change **/api/local-sign-ins/* 'status="expired"' window_open=false
+wait 3
+answers-off
+open /app/scans/new?mode=login
+wait 2
+change **/api/local-sign-ins/* 'status="failed"' window_open=false
+wait 3
+answers-off

@@ -1,0 +1,32 @@
+# Round 1: a scan's page when it cannot be read, is blocked, prepares its report, or cannot start again.
+data reports
+answer **/api/scans/2 500 {"detail":"The scan could not be read."}
+open /app/scans/2
+wait 3
+answers-off
+change **/api/scans/2 'blocked={"status_code":403,"title":"Just a moment...","seed_url":"http://failed.example/","page_count":0}'
+open /app/scans/2
+tour
+answers-off
+open /app/scans/2
+answer **/api/scans 500 {"error":"Another scan is running."}
+tab-to Scan again with faster
+key Return
+wait 2
+answers-off
+# Preparing the report, and a sign-in scan while it runs.
+api POST /api/scans {"url":"http://localhost:8795/","workers":1,"rps":0.1}
+change **/api/scans/8 'progress.stage="preparing_report"'
+open /app/scans/8
+tour
+answers-off
+answer **/api/local-login-scans/8 200 {"scan_id":8,"status":"running","error":null,"browser_backgrounded":true}
+open /app/scans/8
+wait 3
+tour
+answers-off
+# The report asked for while the sign-in service cannot say who is asking.
+change **/api/scans/3 'protection={"mode":"protected"}'
+open /app/scans/3/issues
+wait 3
+answers-off

@@ -29,6 +29,8 @@ screenshots. The steps:
     size 320x800       resize the window
     api METHOD /path [JSON]          change the made-up data through the server
     answer GLOB STATUS [JSON]        answer matching requests here (``hang``: never)
+    change GLOB 'PATH=JSON' …        let the server answer, with these fields changed
+                                     (progress.stage="preparing_report", 0.can_continue=true)
     answers-off        stop answering here
     hush               print no words from here on (they are still recorded), for looking first
 
@@ -42,10 +44,13 @@ agent, who compares must write down what the screenshots show first.
 from __future__ import annotations
 
 import contextlib
+import functools
 import html
 import json
+import operator
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -485,6 +490,20 @@ class Desktop:
 
         self.page.route(glob, handle)
 
+    def do_change(self, rest: str) -> None:
+        glob, *changes = shlex.split(rest)
+
+        def handle(route: Any) -> None:
+            answer = route.fetch()
+            body = answer.json()
+            for change in changes:
+                path, _, value = change.partition("=")
+                *above, last = [int(p) if p.isdigit() else p for p in path.split(".")]
+                functools.reduce(operator.getitem, above, body)[last] = json.loads(value)
+            route.fulfill(response=answer, json=body)
+
+        self.page.route(glob, handle)
+
     def do_answers_off(self, _rest: str) -> None:
         self.page.unroute_all(behavior="ignoreErrors")
 
@@ -542,13 +561,16 @@ class Desktop:
         self.lines.append("\n### Read from the top\n")
         self.to_top()
         subprocess.run(["xdotool", "key", "KP_Add"], check=True)
-        self.settle(1.5, 240)
+        self.settle(5, 300)
         read = self.heard()
         self.lines += [f"    {phrase}" for phrase in read]
 
         def wrapped(said: list[str]) -> bool:
+            # Orca's own words for "there are none (left)". Not every phrase
+            # that starts with "No": a switch's help does ("No page limit.").
             return not said or any(
-                phrase.startswith(("Wrapping to top", "No more", "No ")) for phrase in said
+                re.match(r"Wrapping to top|No more |No (headings|landmarks|form fields)", phrase)
+                for phrase in said
             )
 
         for key in ("h", "m", "f"):
