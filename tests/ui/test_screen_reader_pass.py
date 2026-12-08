@@ -184,7 +184,9 @@ async def test_a_site_row_names_its_address_whole(
     base, _ = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
     await page.goto(f"{base}/app/scans", wait_until="networkidle")
-    rows = [name for name in await _browser_names(page, "button") if name.startswith("Show all")]
+    rows = [
+        name for name in await _browser_names(page, "button") if name.startswith("Show scans for")
+    ]
     assert rows
     for name in rows:
         assert not re.search(r"[./] \S*[./]|/ /|\. \w", name), name
@@ -347,3 +349,188 @@ async def test_adding_and_removing_a_search_field_keeps_focus(
     await expect(
         page.get_by_role("textbox", name="Search result locator (CSS selector)")
     ).to_have_accessible_description(re.compile("^Match only result links"))
+
+
+async def test_putting_one_problem_right_leaves_focus_where_it_is(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The first letter typed moved focus from the address to the error box (F19)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await page.get_by_role("button", name="Pages to scan", exact=True).click()
+    await page.get_by_role("spinbutton", name="Maximum link depth").fill("")
+    # An empty box is named, not shown as "?".
+    await expect(page.get_by_role("complementary", name="What this scan will do")).to_contain_text(
+        "Up to 2,500 pages, maximum link depth is empty"
+    )
+    start = page.get_by_role("button", name="Start scan")
+    await start.click()
+    box = page.get_by_role("group", name="The scan could not start")
+    await expect(box).to_be_focused()
+    # Focused, so not a live region as well: it was read twice.
+    await expect(page.get_by_role("alert")).to_have_count(0)
+    await expect(box).to_contain_text("Enter a website address to start from")
+    # Nor described by its own contents, for the same reason.
+    await expect(box).to_have_accessible_description("")
+    await expect(box.get_by_role("link")).to_have_count(2)
+
+    url = page.get_by_role("textbox", name="Website address", exact=True)
+    await url.focus()
+    await page.keyboard.type("https://example.com/")
+    await expect(url).to_be_focused()
+    await expect(url).to_have_value("https://example.com/")
+    await expect(box.get_by_role("link")).to_have_count(1)
+    # Two more submits with the same problem: each is said.
+    for _ in range(2):
+        await start.click()
+        await expect(box).to_be_focused()
+
+
+async def _running_scan(page: Any, base: str, scan_id: int, progress: dict[str, Any]) -> None:
+    """Show ``scan_id`` as a running scan, with ``progress`` as its numbers."""
+    response = await page.request.get(f"{base}/api/scans/{scan_id}")
+    payload = await response.json()
+    payload["status"] = "running"
+
+    async def serve(route: Any) -> None:
+        await route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(payload | {"progress": progress}),
+        )
+
+    await page.route(f"**/api/scans/{scan_id}", serve)
+
+
+def _progress(completed: int) -> dict[str, Any]:
+    return {
+        "stage": "scanning",
+        "discovered": 100,
+        "completed": completed,
+        "pending": 99 - completed,
+        "leased": 1,
+        "failed": 0,
+        "images_seen": 0,
+        "rendered_pages": completed,
+        "static_pages": 0,
+        "eta": {
+            "state": "estimating",
+            "min_seconds": None,
+            "max_seconds": None,
+            "based_on_pages": 0,
+        },
+        "recent_pages": [],
+        "in_flight_pages": [],
+        "page_checks": [],
+    }
+
+
+async def test_progress_is_said_every_ten_percent(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Progress was spoken after almost every page."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.clock.install()
+    progress = _progress(3)
+    await _running_scan(page, base, scan_id, progress)
+    await page.goto(f"{base}/app/scans/{scan_id}")
+    shown = page.get_by_text("checked", exact=True).locator("xpath=ancestor::p")
+    said = page.get_by_role("status").filter(has_text="% checked")
+    await expect(shown).to_contain_text("3%")
+    progress.update(_progress(12))
+    await page.clock.run_for(2_500)
+    await expect(shown).to_contain_text("12%")
+    await expect(said).to_have_count(0)
+    progress.update(_progress(13))
+    await page.clock.run_for(2_500)
+    await expect(said).to_contain_text("13% checked")
+
+
+async def test_a_scan_that_cannot_be_stopped_says_so(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """A refused stop showed nothing and said nothing."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _running_scan(page, base, scan_id, _progress(3))
+
+    async def refuse(route: Any) -> None:
+        await route.fulfill(status=500, json={"error": "The scan could not be stopped."})
+
+    await page.route(f"**/api/scans/{scan_id}/cancel", refuse)
+    page.on("dialog", lambda dialog: dialog.accept())
+    await page.goto(f"{base}/app/scans/{scan_id}")
+    stop = page.get_by_role("button", name="Stop scan")
+    await stop.press("Enter")
+    await expect(page.get_by_role("alert")).to_have_text(
+        "Axcess could not stop this scan. Try again. Details: The scan could not be stopped."
+    )
+    await expect(stop).to_be_focused()
+
+
+async def test_a_missing_report_has_a_heading_and_a_way_on(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """ "Scan not found" was one red sentence: no heading, nothing to press."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    for path in ("", "/issues", "/pages", "/documents"):
+        await page.goto(f"{base}/app/scans/999999{path}", wait_until="networkidle")
+        await expect(page.get_by_role("heading", level=1)).to_have_text("Report not found")
+        await expect(
+            page.get_by_role("main").get_by_role("link", name="Go to Reports")
+        ).to_be_visible()
+
+
+async def test_a_missing_report_stays_put_while_access_is_checked(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The card was swapped for "Loading report…" and back every 15 seconds (F20)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.clock.install()
+    checks = 0
+
+    async def refuse(route: Any) -> None:
+        nonlocal checks
+        checks += 1
+        await route.fulfill(status=404, json={"detail": "Protected scans are not enabled."})
+
+    await page.route("**/api/protected-scans/identity-context", refuse)
+    await page.goto(f"{base}/app/scans/999999")
+    link = page.get_by_role("main").get_by_role("link", name="Go to Reports")
+    # The lookup is tried twice, a second apart, before the card appears.
+    await page.clock.run_for(3_000)
+    await expect(link).to_be_visible()
+    await link.focus()
+    for _ in range(2):
+        before = checks
+        await page.clock.run_for(16_000)
+        assert checks > before
+        # The same link, not a new one that took its place.
+        await expect(link).to_be_focused()
+
+
+async def test_the_image_consent_is_under_its_switch(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """It was after the last section, far from the switch that brings it."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+
+    async def ready(route: Any) -> None:
+        response = await route.fetch()
+        payload = await response.json()
+        payload["ocr"]["available"] = True
+        await route.fulfill(json=payload)
+
+    await page.route("**/api/capabilities/local-analysis", ready)
+    await page.goto(f"{base}/app/scans/new?mode=login", wait_until="networkidle")
+    await page.get_by_role("button", name="Local AI checks", exact=True).click()
+    await page.get_by_role("switch", name="Read text inside images (OCR)").press("Space")
+    await page.keyboard.press("Tab")
+    await expect(
+        page.get_by_role("checkbox", name=re.compile("^Save images from signed-in pages"))
+    ).to_be_focused()
