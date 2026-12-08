@@ -30,7 +30,7 @@ set of reports, `answer` and `change` stand in for the server.
 | Page top | Skip link "Skip to main content" | First Tab press on any page |
 | Route loader | "Loading page…" | Reload any route, throttle network (lazy chunk) |
 | Side menu, desktop (md+) | Expanded: wordmark "axcess", collapse button, "New scan" and "Search" buttons, "Reports", foot links "Give feedback" (new window), "Coverage", "About", "Settings" | Default |
-| Side menu | Collapsed icon-only rail | Collapse button, or Ctrl/Cmd+B (shortcuts on). Tooltip shows the shortcut only while shortcuts are on |
+| Side menu | Collapsed icon-only rail | Collapse button, or Ctrl/Cmd+B (shortcuts on). Its name and tooltip are the same words, with the shortcut only while shortcuts are on |
 | Side menu | Status text "Sidebar shown" / "Sidebar hidden" | After Ctrl/Cmd+B |
 | Side menu | Current-item marking: Reports on /scans*, /findings/*; New scan on /scans/new; foot links on their own path | Visit those routes |
 | Narrow (<md) | No side menu. Top bar has menu button ("Open menu"/"Close menu") | Resize below 768px |
@@ -54,8 +54,8 @@ set of reports, `answer` and `change` stand in for the server.
 | AI welcome gate | Redirect to /welcome/ai | GET /api/ai/preferences returns {enabled, choice_recorded:false} |
 | AI welcome gate | Banner above Reports: "AI settings could not be loaded. You can still read reports and use regular checks. Open Settings → AI features to try again." | GET /api/ai/preferences returns 500 (a 404 shows nothing) |
 | Report gate | "Loading report…" (also while identity is checked) | Any report route |
-| Report gate | Red card: error text or "This report could not load. Go back to Reports and try again." | GET /api/scans/{id} fails |
-| Report gate | "Axcess could not confirm your access to sign-in scans. Try again, or ask your administrator." | Scan has protection.mode "protected" and GET /api/protected-scans/identity-context fails |
+| Report gate | Card with a heading and "Go to Reports": "Report not found" (404), or "This report could not load" with the details | GET /api/scans/{id} fails |
+| Report gate | The same card, "Axcess could not confirm your access" | Scan has protection.mode "protected" and GET /api/protected-scans/identity-context fails |
 | Report gate | Redirect to /scans/{id}/protected | Same scan, identity OK |
 | AI status line (Settings, Settings/AI heading, blocked notes on Page details and Inspector) | "AI is not set up" / "AI is off" / "AI is starting" (+ "Loading <models>. This can take a minute.") / "AI is on" (+ size and "isolated, stays on this computer"; optional memory warning) / "AI has stopped" (+ reason text and button "Start AI again") | GET /api/ai/plan (current null = not set up), GET /api/ai/preferences enabled false = off, GET /api/ai/runtime {starting|running|error, reason} polled 5s (2s starting) |
 | AI status | After "Start AI again": "Starting AI. You can keep browsing."; failure "AI could not start. Try again, or check AI features in Settings." plus result labels (model missing, not isolated, busy…) | Press the button; POST start returns those results |
@@ -82,7 +82,7 @@ set of reports, `answer` and `change` stand in for the server.
 | Continue | window.confirm "Continue report #N (site)?..." then POST /api/scans/{id}/continue; success goes to /scans/{id} | can_continue and start_address_sign_in false |
 | Continue (sign-in start address) | Dialog "Continue report #N (site)?" with "User name", "Password", "Cancel continuing", "Continue scan"; pending "Continuing…"; error text | can_continue and start_address_sign_in true |
 | Compare with | Menu of the other reports of that site | Only if more than one report |
-| Delete | window.confirm "Delete report #N (site)?..."; pending "Deleting…"; red error beside the button; DELETE /api/scans/{id} | "Delete" button |
+| Delete | window.confirm "Delete report #N (site)?..."; pending "Deleting…"; red error above the table; DELETE /api/scans/{id} | "Delete" button |
 | Delete | Button disabled (tip "Stop the scan before you delete this report.") | Scan status running |
 | Sign-in scans section | "Checking access to sign-in scans…" | identity-context loading |
 | Sign-in scans | "Loading your sign-in scans…" | GET /api/protected-scans loading |
@@ -137,7 +137,7 @@ set of reports, `answer` and `change` stand in for the server.
 | Sign-in tab | Different defaults (robots ignored, OCR off, forms off, 4 workers, 1 req/s); blue box with checkbox "The site owner allows this scan, and I will sign in with a test account…"; label "Website address to scan after you sign in"; scope line ends ", after you sign in."; "Scan the whole signed-in website" | ?mode=login or second tab |
 | Sign-in validation | "Confirm that the site owner allows this accessibility scan." | Submit without the checkbox |
 | Sign-in validation | "Start the address with https://. Sign-in scans only run over a secure connection." / "Remove anything after a ? or #, and any user name or password, from the address." | Bad address in sign-in mode |
-| Sign-in OCR | Orange checkbox "Save images from signed-in pages, and their text, on this computer" (hint differs with vision on or off); error "Before you turn on reading text inside images, confirm where Axcess saves the images and their text." | Turn OCR on in sign-in mode and submit unticked |
+| Sign-in OCR | Under the OCR switch, an orange checkbox "Save images from signed-in pages, and their text, on this computer" (hint differs with vision on or off); error "Before you turn on reading text inside images, confirm where Axcess saves the images and their text." | Turn OCR on in sign-in mode and submit unticked |
 | Sign-in limits | Workers capped at 8, rps at 5 (messages as for other caps) | Exceed them |
 | Sign-in submit | "Open browser to sign in" / "Opening browser…" with the note "A window opens for you to sign in. The scan starts when you press “I’m signed in”." | POST /api/local-login-scans returns the sign-in state; URL becomes ?mode=login&sign_in=ID |
 | Tab switch | Clears sign_in/scan/google_sign_in and rechecks the current sign-in | Click the other tab |
@@ -175,7 +175,7 @@ set of reports, `answer` and `change` stand in for the server.
 | Running, sign-in card | Card "Sign-in scan #N": "Axcess is setting up your signed-in session for the scan. Pages appear below once it starts." (verifying_authentication) or "Axcess is scanning in your signed-in browser. Leave the browser window open until the scan finishes." (scanning, browser not backgrounded); else nothing | Sign-in scan with status running. GET /api/local-login-scans/{id} |
 | Running, progress | "Scan in progress" + site, "Report #N", "Started <time>"; card "Finding and checking pages"; big "N% checked · x of y …" | status running; progress {stage:"scanning", discovered, completed, pending, leased, failed} |
 | Running | Card title "Preparing your report" | progress.stage "preparing_report" |
-| Running | Red button "Stop scan" (window.confirm "Stop this scan? Axcess will not check the pages that are still waiting."; pending "Stopping…"; POST /api/scans/{id}/cancel) | Press it |
+| Running | Red button "Stop scan" (window.confirm "Stop this scan? Axcess will not check the pages that are still waiting."; pending "Stopping…"; refused: "Axcess could not stop this scan. Try again. Details: …" under it; POST /api/scans/{id}/cancel) | Press it |
 | Time left | "Estimate appears after two pages are checked" / "Usually less than 30 seconds" / "Working out the time from how fast pages load" / "X to Y for the pages found so far" | progress.eta.state estimating, finalizing, range (min_seconds, max_seconds) |
 | Steps | "Find pages" / "Check pages" / "Prepare report", each Done, In progress or Waiting with a detail | Follows progress.stage |
 | Details | "Show details" / "Hide details" opens "Checks you chose" (chips Not chosen/Waiting/Checking/Done/Partly done/Did not run/Not recorded) | methods_used[{key, enabled, state, result}] |

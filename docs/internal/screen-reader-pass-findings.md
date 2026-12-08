@@ -17,9 +17,9 @@ Read these limits first:
 The place to start again if the work stopped.
 
 - **Done (2026-12-08):** steps 1 to 4 of the plan. Round 1 is listened to,
-  fixed and heard again, on the branch `screen-reader-pass`.
-- **Next:** the developer's answers to "Questions" below, then round 2
-  (step 5).
+  fixed and heard again, on the branch `screen-reader-pass`. The developer
+  answered round 1's questions, and the answers are built and heard (below).
+- **Next:** round 2 (step 5), in a new chat. Start with "Still open".
 - **Not done:** the tests for the fixes are written and have **not been run**.
 - **To play a part again:** `scripts/screen_reader/round.sh NAME 1 reports`.
   The words go to `build/screen_reader/NAME-reports/record.md`. `build/` is
@@ -39,14 +39,17 @@ lines of the record were the same. The other 4 differ in timing only, such as
 ## Round 1: what was wrong, and what is said now
 
 Words are Orca's own; "…" marks words left out here. "Effect" is how much the
-fault gets in the way. All causes are in our code. The number F14 is not used.
+fault gets in the way. All causes are in our code. The number F14 is not used. F19 and F20 were found
+while the answers below were built.
 
 | No. | Screen and step | Shown | Said before | Kind, effect | Cause | Said after | Standard |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | F4 | Search: Down, then type "localhost" | The list is filtered as you type | "Browse mode, No more large objects. No more combo boxes. …". Only "lo" reached the box. Closing left focus on nothing | Wrong, lost focus. **Blocks** | Search was a `div` with no combobox or native dialog, so Orca took the letters as its own commands | "Search, editable combo box, … opens listbox", "4 results. First: localhost:9"; Escape goes back to what opened it | 4.1.2, 2.4.3 |
-| F15 | Reports: delete a report | The row goes, the site's count changes | "Reports · Axcess, document web". Focus on nothing | Not said, lost focus. **Blocks** | The pressed button went with its row; no message | "… Hide all 2 scans for http://localhost:8794 2 scans, expanded button, … Report #4 deleted." (see "Still open" on the 2) | 2.4.3, 4.1.3 |
-| F17 | A refused action: Delete, Scan again, start after sign-in | A red message | Delete: "Reports · Axcess, document web", without the error | Not said, lost focus. **Blocks** | The button was `disabled` while it waited, and a browser takes focus from a disabled button | "… Delete report 3, button grayed, Browse mode, The report is in use."; focus stays on the button | 2.4.3 |
+| F15 | Reports: delete a report | The row goes, the site's count changes | "Reports · Axcess, document web". Focus on nothing | Not said, lost focus. **Blocks** | The pressed button went with its row; no message | "… Hide scans for http://localhost:8794, 2 scans, expanded button, … Report #4 deleted." (see "Still open" on the 2) | 2.4.3, 4.1.3 |
+| F17 | A refused action: Delete, Scan again, start after sign-in | A red message | Delete: "Reports · Axcess, document web", without the error | Not said, lost focus. **Blocks** | The button was `disabled` while it waited, and a browser takes focus from a disabled button | "… Delete report 3, button, Browse mode, Report #3 was not deleted. Try again. Details: The report is in use."; focus stays on the button | 2.4.3 |
 | F12 | A running scan, after "Pause live updates" | "Paused" | "42% checked: 3 of 7 pages found so far.", and the page left for the report | Wrong. **Blocks** reading | The report gate fetched the scan again every 15 seconds | Nothing, for a whole reading of the page and its table | 2.2.2 |
+| F19 | New scan, two problems listed: put one right | Type the address | At the first letter: "notification, The scan could not start Fix these problems…, Browse mode, No more tables. …". Only "https://h" reached the box | Wrong, lost focus. **Blocks** | The error box took focus each time its list changed, not only after "Start" | "Will scan app.example.test/ and every page under it, after you sign in."; the whole address is typed and focus stays | 3.2.2 |
+| F20 | A report that is not there, left alone | A card that does not change | Every 15 seconds: "Loading report…, Report not found This report is not in Axcess. …". Focus on its button was lost | Too much, lost focus. Slows | Each identity check took the card away and put it back | Nothing in 35 seconds; focus stays on "Go to Reports" | 2.4.3, 4.1.3 |
 | F10 | New scan: Right on the "Public website" tab | The other tab is chosen | "Site with a sign-in…, page tab, form, … entry": focus had left the tabs. Left then said nothing | Lost focus. Slows | The new form's address box took focus as it appeared | "Site with a sign-in or two-step sign-in (2FA), page tab"; Left: "Public website, page tab" | 3.2.1 |
 | F18 | New scan, search settings: "Add search field" and "Remove search field 2" | Fields appear above the button, or go | Add: nothing, and the next Tab went past the new fields. Remove: "leaving panel. … leaving main content.", focus on nothing. The help under "Search result locator" was not said with its box | Not said, lost focus. Slows | No focus move; help not tied to its box | Add: "Search field 2, panel, Field 2: find it by, combo box, …". Remove: "Add search field, button, Search field 2 removed." The help is said | 2.4.3, 4.1.3, 1.3.1 |
 | F3 | Moving to a page | The page and its heading | Coverage: "main content, Showing all 50 criteria". Scan page: "clickable" | Not said. Slows | The focus move cut off the "page loaded" message | "main content … What Axcess checks page loaded"; "Scan status page loaded" | 4.1.3 |
@@ -56,11 +59,11 @@ fault gets in the way. All causes are in our code. The number F14 is not used.
 | F11 | New scan: type localhost:8794 | "Will scan localhost/…" | "invalid entry … Entry valid." | Wrong. Slows | `type="url"`: the browser wants https://, Axcess does not | "Will scan localhost/ and every page under it." | 3.3.1 |
 | F16 | Continue scan, when the site needs a user name | Two sentences that say why | "Continue report #7 (http://127.0.0.1:8795)?, dialog, User name, entry" | Not said. Slows | Focus opens after the sentences | The sentences are read before "User name, entry" | 1.3.1 |
 | F5 | Closing Search or the shortcuts list | The page as it was | "Reports page loaded, Sorted by Scanned, newest first." | Too much. Minor | Old messages stayed on the page | Only the control that gets focus | 4.1.3 |
-| F2 | Reports: a site's row | http://127.0.0.1:8795 | "Show all 1 scan for http:/ / 127. 0. 0. 1:8795 1 scan" | Wrong. Minor | Line-break marks inside a button's name | "Show all 1 scan for http://127.0.0.1:8795 1 scan" | 4.1.2 |
+| F2 | Reports: a site's row | http://127.0.0.1:8795 | "Show all 1 scan for http:/ / 127. 0. 0. 1:8795 1 scan" | Wrong. Minor | Line-break marks inside a button's name | "Show scans for http://127.0.0.1:8795, 1 scan" | 4.1.2 |
 | F8 | The side menu, on New scan and in a report | "Reports" marked as the section | "Reports, (Current page)", of a link to another page | Wrong. Minor | `aria-current="page"` on the section | "(Current item)" | 1.3.1 |
 | F9 | The shortcuts list, and Search's name | ⌘/Ctrl + K | "⌘/Ctrl + K", which a speech engine says as "slash Control plus K"; Search's name had only the Mac key | Wrong. Minor | A symbol with no words | "Command or Ctrl + K" | usability |
 
-F6 is a question, below.
+F6, the side menu button, is question 7 below.
 
 ## Coverage of round 1
 
@@ -69,8 +72,8 @@ Each control counted once, where it is the same component with the same job
 
 | | Controls |
 | --- | --- |
-| Found | 207 |
-| Heard | 199 |
+| Found | 208 |
+| Heard | 200 |
 | Left out | 8 |
 
 The 8 are the middle choices of one menu, "Browser the site sees". Its first,
@@ -100,8 +103,13 @@ area" is the unnamed `main` region: a place focus is put, not a control.
 | A scan's page | Running, details open | 15 | 14 | the page area |
 | A scan's page | Preparing the report; sign-in scan | 14; 14 | 13; 13 | the page area |
 | A scan's page | No report; blocked by the site | 13; 14 | 12; 13 | the page area |
-| A scan's page | Not found | 11 | 10 | the page area |
+| A scan's page | Not found | 12 | 11 | the page area |
 | A report as it opens | Stopped; address did not answer | 36; 22 | 35; 21 | the page area |
+
+For "Not found" and for one sign-in scan in Reports, the script's own table
+says "not reached" for a few controls. The record shows Tab reaching each of
+them: the page had swapped the elements during the reading (F20, and "Still
+open").
 
 The sign-in scan's running page was read whole, then the scan ended, so its
 Tab keys landed on the report. Its controls are those of any running scan.
@@ -144,38 +152,51 @@ Seen only in our app, with the page's accessibility information correct:
 - Sometimes Orca loses its place and says nothing for several keys. It
   happened on the old and the new build and did not repeat.
 
-## Questions for the developer (round 1)
+## Round 1's questions, and what was built
 
-Each would change visible words, the layout, or a decision recorded in a code
-comment, so nothing has been done.
+The developer answered on 2026-12-08: yes to all, and "say them once" for 6.
+Each was played again with the same keys.
 
-1. **Stop scan refused:** nothing is shown or said. Add a message beside the
-   button?
-2. **A refused Delete in the Reports table** is cut off at the table's edge
-   ("The rep"). Put the message above the table?
-3. **Error pages with no heading and no next step** ("Scan not found", "The
-   scan could not be read.", "Protected scans are not enabled."). Use the
-   "Report not found" screen that Pages visited has?
-4. **Scan progress is spoken after every page.** A comment fixes it as "Said
-   once per refresh". Say it less often, such as every 10%?
-5. **The whole address help is read again at each pause in typing.** Say only
-   the last line ("Will scan…")?
-6. **Said twice by design:** the "You cancelled the sign-in" notice and the
-   "scan could not start" box are both focused and live. Keep only the focus?
-7. **The side menu button (F6)** says its job and its key twice, from its name
-   and its tooltip. Use the same words in both?
-8. **"Save images from signed-in pages…"** appears under the last section, far
-   from the switch that brings it. Move it under that switch?
-9. Small ones: "1 scan" twice in each site's row; "Sorts the table by this
-   column." on every header; raw dates on hover ("2026-11-17T14:09:30"); "?
-   clicks deep" in the summary when the box is empty; "Pages to scan, region,
-   Pages to scan, panel". Change these?
+| No. | Question | Said before | Said now |
+| --- | --- | --- | --- |
+| 1 | Stop scan refused: add a message | Nothing, and nothing shown | "Axcess could not stop this scan. Try again. Details: …"; focus stays on "Stop scan" |
+| 2 | Delete refused in the Reports table: show it above the table | "The report is in use."; shown cut off as "The rep" | "Report #3 was not deleted. Try again. Details: The report is in use.", shown whole above the table |
+| 3 | Error pages with no heading and no next step | "Scan not found" | "Report not found, heading 1", the reason, and "Go to Reports". Also "This report could not load" and "Axcess could not confirm your access" |
+| 4 | Progress after every page | One message a page | One for each 10 points or more: "14% checked: 1 of 7 pages found so far. 1 being checked now." The small test site has 7 or 8 pages, so there it is still one a page; a larger scan was not heard, and its test is not run |
+| 5 | The address help at each pause in typing | All of the help, then "Will scan…" | Only "Will scan localhost/ and every page under it." The help is still said when the box gets focus. It is also said once more when an error on the box is put right |
+| 6 | Two messages said twice | "You cancelled the sign-in. …" twice; the "could not start" box twice | Each once. The box says "The scan could not start Fix these problems, then start the scan:", and the next Tab "List with 2 items, Enter a website address to start from., link" |
+| 7 | The side menu button (F6) | Its job and its key twice | "Collapse sidebar (Cmd/Ctrl+B), expanded button" |
+| 8 | "Save images from signed-in pages…" far from its switch | After the last section | The next Tab after "Read text inside images (OCR)" |
+| 9 | Small repeats | "1 scan" twice in a row; "? clicks deep"; "Pages to scan, region, Pages to scan, panel"; raw dates on hover | "Show scans for http://localhost:9, 1 scan"; "maximum link depth is empty"; "Pages to scan, region"; a date in words |
+
+**Not changed from 9:** "Sorts the table by this column." on each header. It
+was added on 2026-12-02 because the developer reported that Orca did not say
+those buttons sort, and a comment in `Table.tsx` records it.
+
+**How question 6 was settled.** Eight ways to put focus on a notice were played
+on a plain HTML page. A focused paragraph is said twice. A named group is said
+once, but not at all when the button last pressed is gone. A plain box that
+holds its own words is said once both times, and needs no ARIA. The cancelled
+and ended notices use that. The "could not start" box is a named group, which
+is safe there: the button that was pressed is still on the page.
 
 ## Still open
 
 - After a deletion, focus moves before the list is drawn again, so the site's
   row can be said with its old count ("2 scans") just before "Report #4
   deleted." Moving focus later brought back "invalid grayed", which is worse.
+- **A question for round 4.** On a server with sign-in scans switched on, the
+  list of sign-in scans in Reports, and the sign-in report pages, are taken
+  away and put back every 15 seconds while Axcess checks who is signed in. A
+  reader there can lose focus. It is on purpose, for privacy (a comment in
+  `useProtectedIdentityContext.ts`), so it was not changed. The "Axcess could
+  not confirm your access" card does the same.
+- "Report not found" is an alert, so Orca reads the whole card each time the
+  reader moves into it, then the heading or button.
+- For later rounds: the sign-in report pages (`ProtectedManualChecks`,
+  `ProtectedIssueIndex`, `ProtectedCompanion`) still show an error as one
+  sentence. Use `ReportUnavailable`. `ProtectedCompanion` still has raw dates
+  on hover. Use `exactTime`.
 - For later rounds: buttons that are still `disabled` while they wait, in
   `ProtectedManualChecks`, `AiSetup`, `ProtectedCompanion`, `FindingDetail`,
   `GroupedFindings`, `FixSuggestion`, `A11y` and `A11yByRule`. Use `busy`
@@ -187,8 +208,12 @@ comment, so nothing has been done.
 ## Tests
 
 Written for the fixes, and **not run**: `tests/ui/test_screen_reader_pass.py`
-(new, 12 tests), and changes in `tests/ui/test_reports_table.py`,
-`tests/ui/test_accessibility_axe.py` and `tests/ui/test_control_label_case.py`.
+(new, 18 tests), and changes in `tests/ui/test_reports_table.py`,
+`tests/ui/test_accessibility_axe.py`, `tests/ui/test_control_label_case.py`,
+`tests/ui/test_sidebar_shortcut.py`, `tests/ui/test_new_scan_form.py`,
+`tests/ui/test_new_scan_sign_in.py` and
+`tests/ui/test_new_scan_google_sign_in.py`. Lint, type checks and the frontend
+build pass.
 There is no test for the other buttons that now use `busy`, beyond Delete.
 
 ## How the listening went wrong
