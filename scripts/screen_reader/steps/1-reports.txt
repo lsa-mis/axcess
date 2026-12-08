@@ -11,7 +11,7 @@ type zzzz
 key ctrl+a
 key BackSpace
 wait 1
-tab-to Show all 2 scans
+tab-to Show scans for http://localhost:8794
 key Return
 key Tab x8
 open /app/scans?open=http%3A%2F%2Flocalhost%3A8794%2F

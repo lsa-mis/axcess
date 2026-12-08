@@ -22,3 +22,12 @@ export function parseServerTime(value: string | null | undefined): number {
 export function serverDate(value: string | null | undefined): Date {
   return new Date(parseServerTime(value));
 }
+
+/** The whole date and time in the reader's own format, for a tooltip beside
+ *  "3 days ago". The server's own text ("2026-11-17T14:09:30") was shown and
+ *  read aloud there. */
+export function exactTime(value: string | null | undefined): string | undefined {
+  const date = serverDate(value);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}

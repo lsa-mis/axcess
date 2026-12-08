@@ -216,10 +216,10 @@ async def test_reports_table_keyboard_and_columns(
 
     # Expand by keyboard: the site's scans appear as rows of the same table,
     # under its own column headers, so their columns line up with the site's.
-    toggle = row.get_by_role("button", name=f"Show all 2 scans for site{newest}.example")
+    toggle = row.get_by_role("button", name=f"Show scans for site{newest}.example")
     await toggle.focus()
     await page.keyboard.press("Enter")
-    expanded = row.get_by_role("button", name=f"Hide all 2 scans for site{newest}.example")
+    expanded = row.get_by_role("button", name=f"Hide scans for site{newest}.example")
     await playwright_async.expect(expanded).to_have_attribute("aria-expanded", "true")
     await playwright_async.expect(expanded).to_be_focused()
     scans = table.locator(":scope > tbody > tr").filter(
@@ -419,7 +419,7 @@ async def test_compare_with_on_each_completed_scan_row(width: int, new_page: Any
     await page.keyboard.press("Tab")
     await playwright_async.expect(scan_again).to_be_focused()
 
-    await compared.get_by_role("button", name=re.compile(r"^Show all 3 scans")).click()
+    await compared.get_by_role("button", name=re.compile(r"^Show scans for .*, 3 scans$")).click()
     scan_rows = rows.filter(has=page.get_by_role("link", name=re.compile(r"^Open Report #\d+$")))
     await playwright_async.expect(scan_rows).to_have_count(3)
     latest = scan_rows.filter(has=page.get_by_role("link", name="Open Report #21", exact=True))
@@ -559,9 +559,9 @@ async def test_site_actions_line_up_with_their_heading_and_have_even_space(
     # An open site's "Compare with" starts its words where "Open latest
     # scan" does (2026-11-20), whichever row sets the column's width.
     table = page.get_by_role("table", name="Public reports by site", exact=False)
-    await table.get_by_role("button", name=re.compile(r"^Show all 3 scans for compared")).click()
+    await table.get_by_role("button", name=re.compile(r"^Show scans for compared")).click()
     await playwright_async.expect(
-        table.get_by_role("button", name=re.compile(r"^Hide all 3 scans for compared"))
+        table.get_by_role("button", name=re.compile(r"^Hide scans for compared"))
     ).to_have_attribute("aria-expanded", "true")
     await playwright_async.expect(
         table.get_by_role("button", name=re.compile(r"^Compare with")).first
@@ -743,10 +743,10 @@ async def test_back_brings_the_table_back_as_it_was(new_page: Any) -> None:
     await page.goto("http://reports.test/app/scans", wait_until="networkidle")
     table = page.get_by_role("table", name="Public reports by site", exact=False)
     await table.locator("thead").get_by_role("button", name=re.compile(r"^Site\b")).click()
-    toggle = table.get_by_role("button", name="Show all 2 scans for site3.example")
+    toggle = table.get_by_role("button", name="Show scans for site3.example")
     await toggle.click()
     await playwright_async.expect(
-        table.get_by_role("button", name="Hide all 2 scans for site3.example")
+        table.get_by_role("button", name="Hide scans for site3.example")
     ).to_have_attribute("aria-expanded", "true")
     # The view is in the URL, and changing it added no history entries.
     await playwright_async.expect(page).to_have_url(re.compile(r"sort=site_asc"))
@@ -765,7 +765,7 @@ async def test_back_brings_the_table_back_as_it_was(new_page: Any) -> None:
     await page.go_back()
 
     await playwright_async.expect(
-        table.get_by_role("button", name="Hide all 2 scans for site3.example")
+        table.get_by_role("button", name="Hide scans for site3.example")
     ).to_have_attribute("aria-expanded", "true")
     await playwright_async.expect(table.locator("thead th").first).to_have_attribute(
         "aria-sort", "ascending"
@@ -807,11 +807,11 @@ async def test_sites_stay_open_when_coming_back_by_the_navigation(new_page: Any)
         await reports_nav.first.click()
         await page.wait_for_url(re.compile(r"/app/scans(\?|$)"))
 
-    await table.get_by_role("button", name="Show all 2 scans for site2.example").click()
+    await table.get_by_role("button", name="Show scans for site2.example").click()
     await table.locator("thead").get_by_role("button", name=re.compile(r"^Pages\b")).click()
     await leave_and_come_back()
     await playwright_async.expect(
-        table.get_by_role("button", name="Hide all 2 scans for site2.example")
+        table.get_by_role("button", name="Hide scans for site2.example")
     ).to_have_attribute("aria-expanded", "true")
     await playwright_async.expect(table.locator("thead th").nth(4)).not_to_have_attribute(
         "aria-sort", "none"
@@ -820,20 +820,20 @@ async def test_sites_stay_open_when_coming_back_by_the_navigation(new_page: Any)
     await playwright_async.expect(page).to_have_url(re.compile(r"open=https%3A%2F%2Fsite2"))
 
     # Closing is remembered the same way.
-    await table.get_by_role("button", name="Hide all 2 scans for site2.example").click()
+    await table.get_by_role("button", name="Hide scans for site2.example").click()
     await leave_and_come_back()
     await playwright_async.expect(
-        table.get_by_role("button", name="Show all 2 scans for site2.example")
+        table.get_by_role("button", name="Show scans for site2.example")
     ).to_have_attribute("aria-expanded", "false")
 
     # A link that names a view opens that view, not the remembered one.
-    await table.get_by_role("button", name="Show all 2 scans for site3.example").click()
+    await table.get_by_role("button", name="Show scans for site3.example").click()
     await page.goto("http://reports.test/app/scans?open=https%3A%2F%2Fsite1.example%2F")
     await playwright_async.expect(
-        table.get_by_role("button", name="Hide all 2 scans for site1.example")
+        table.get_by_role("button", name="Hide scans for site1.example")
     ).to_be_visible()
     await playwright_async.expect(
-        table.get_by_role("button", name="Show all 2 scans for site3.example")
+        table.get_by_role("button", name="Show scans for site3.example")
     ).to_be_visible()
     await page.context.close()
 
@@ -878,7 +878,7 @@ async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
         row.get_by_role("link", name=re.compile(r"^Scan again"))
     ).to_have_count(0)
     # Its own status, in words: not finished, not stopped.
-    await row.get_by_role("button", name=re.compile(r"^Show all 2 scans")).click()
+    await row.get_by_role("button", name=re.compile(r"^Show scans for .*, 2 scans$")).click()
     # One visible badge; the hidden sizing rows (SizerRows) copy its words.
     await playwright_async.expect(
         table.get_by_text("Not finished", exact=True).locator("visible=true")
@@ -997,13 +997,13 @@ async def test_a_deleted_report_is_said_and_focus_goes_to_its_site(new_page: Any
     await page.route(f"**/api/scans/{gone['id']}", delete)
     page.on("dialog", lambda dialog: dialog.accept())
     table = page.get_by_role("table", name="Public reports by site", exact=False)
-    await table.get_by_role("button", name="Show all 2 scans for site2.example").click()
+    await table.get_by_role("button", name="Show scans for site2.example").click()
     await table.get_by_role("button", name=f"Delete report {gone['id']}").press("Enter")
     await playwright_async.expect(
         page.get_by_role("status").filter(has_text="deleted")
     ).to_have_text(f"Report #{gone['id']} deleted.")
     await playwright_async.expect(
-        table.get_by_role("button", name=re.compile(r"^Hide all 1 scan for .*site2\.example"))
+        table.get_by_role("button", name=re.compile(r"^Hide scans for .*site2\.example, 1 scan$"))
     ).to_be_focused()
 
 
@@ -1026,7 +1026,7 @@ async def test_a_report_that_is_not_deleted_keeps_focus_and_says_why(new_page: A
     await page.route(f"**/api/scans/{kept['id']}", refuse)
     page.on("dialog", lambda dialog: dialog.accept())
     table = page.get_by_role("table", name="Public reports by site", exact=False)
-    await table.get_by_role("button", name="Show all 2 scans for site2.example").click()
+    await table.get_by_role("button", name="Show scans for site2.example").click()
     button = table.get_by_role("button", name=f"Delete report {kept['id']}")
     await button.press("Enter")
     # Waiting: it says it is not available, keeps focus, and a press does nothing.
@@ -1034,7 +1034,12 @@ async def test_a_report_that_is_not_deleted_keeps_focus_and_says_why(new_page: A
     await playwright_async.expect(button).to_be_focused()
     await page.keyboard.press("Enter")
     answer.set()
-    await playwright_async.expect(table.get_by_role("alert")).to_have_text("The report is in use.")
+    # Above the table, not in the last column, where the table's edge cut it off.
+    await playwright_async.expect(table.get_by_role("alert")).to_have_count(0)
+    await playwright_async.expect(page.get_by_role("alert")).to_have_text(
+        f"Report #{kept['id']} was not deleted. Try again. Details: The report is in use."
+    )
+    await playwright_async.expect(page.get_by_role("alert")).to_be_in_viewport()
     await playwright_async.expect(button).to_be_focused()
     await playwright_async.expect(button).not_to_have_attribute("aria-disabled", "true")
     assert asked == 1

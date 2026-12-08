@@ -1,7 +1,7 @@
 import { Link, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, PlusCircle, Trash2 } from "lucide-react";
-import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBriefMessage } from "../hooks/useBriefMessage";
 import { api } from "../api/client";
 import {
@@ -23,6 +23,7 @@ import { cn } from "../lib/cn";
 import { RULE_CHECK_HELP } from "../lib/labels";
 import { isReport, ruleChecksText } from "../lib/terms";
 import { liveSearchParams } from "../lib/liveSearchParams";
+import { exactTime } from "../lib/serverTime";
 import { useRememberedParams } from "../hooks/useRememberedParams";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
 import type { ProtectedScanStatus, ProtectedScanSummary, ScanSummary, SiteGroup } from "../api/types";
@@ -484,6 +485,16 @@ export default function ScansRoute() {
   // SC 2.4.3 Focus Order (Level A); SC 4.1.3 Status Messages (Level AA).
   const queryClient = useQueryClient();
   const [deletedNote, sayDeleted] = useBriefMessage();
+  // Why a report was not deleted, above the table. It was beside the button,
+  // in the last column, where the table's edge cut it off ("The rep"; the
+  // developer asked for this place, 2026-12-08). It names the report, since it
+  // is no longer in its row, and comes into view when a long table has
+  // scrolled it away. Focus stays on the button, to try again.
+  const [deleteError, setDeleteError] = useState<{ scanId: number; message: string } | null>(null);
+  const deleteErrorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (deleteError) deleteErrorRef.current?.scrollIntoView({ block: "nearest" });
+  }, [deleteError]);
   const reportDeleted = useCallback(
     async (scanId: number, siteUrl: string, wasLast: boolean) => {
       const focusSite = () => {
@@ -574,6 +585,11 @@ export default function ScansRoute() {
             <ChangeMessage
               text={`Sorted by ${SORT_LABELS[sort.column]}, ${sortWords(SORT_KINDS[sort.column], sort.direction)}.`}
             />
+            {deleteError && (
+              <p ref={deleteErrorRef} role="alert" className="scroll-mt-24 px-4 py-2 text-sm text-sev-critical">
+                Report #{deleteError.scanId} was not deleted. Try again. Details: {deleteError.message}
+              </p>
+            )}
             <TableRegion label="Public reports table">
               <Table
                 ruled
@@ -649,6 +665,7 @@ export default function ScansRoute() {
                         expanded={expanded.has(site.site_url)}
                         onToggle={toggleSite}
                         onDeleted={reportDeleted}
+                        onDeleteError={setDeleteError}
                       />
                     );
                   })}
@@ -747,7 +764,7 @@ export default function ScansRoute() {
  * this table" in the comment on this route). Memoized: expanding one site
  * re-renders that site's rows, not every row on the page.
  */
-const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle, onDeleted }: {
+const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle, onDeleted, onDeleteError }: {
   site: SiteGroup;
   /** Position across pages, for the row stripe. */
   index: number;
@@ -755,6 +772,7 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
   expanded: boolean;
   onToggle: (siteUrl: string) => void;
   onDeleted: (scanId: number, siteUrl: string, wasLast: boolean) => Promise<void>;
+  onDeleteError: (error: { scanId: number; message: string } | null) => void;
 }) {
   const label = siteLabel(site.site_url);
   const completed = site.most_recent_report;
@@ -777,7 +795,8 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
               slash, and Chromium puts a space at each one in a button's
               name, so Orca read "http:/ / 127. 0. 0. 1:8795" at the start of
               every row (heard 2026-12-08; SC 4.1.2 Name, Role, Value, Level
-              A). The words heard are still the words shown. */}
+              A). The count is not in the hidden sentence: the line under the
+              address gives it, and it was heard twice in every row. */}
           {/* eslint-disable-next-line react/forbid-elements -- Keep: the whole row header is the disclosure button (site name and chevron) */}
           <button
             type="button"
@@ -795,7 +814,7 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
             </span>
             <span className="min-w-0 py-2">
               <span className="sr-only">
-                {`${expanded ? "Hide" : "Show"} all ${site.scan_count} ${site.scan_count === 1 ? "scan" : "scans"} for ${label}`}
+                {`${expanded ? "Hide" : "Show"} scans for ${label}, `}
               </span>
               <span aria-hidden className="block break-words font-semibold text-fg underline-offset-2 group-hover:underline" title={withoutUserinfo(site.site_url)}>
                 <BreakableUrl text={label} />
@@ -812,7 +831,7 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
           <>
             <Cell
               className="whitespace-nowrap text-fg"
-              title={completed.finished_at ?? completed.started_at ?? undefined}
+              title={exactTime(completed.finished_at ?? completed.started_at)}
             >
               {relativeTime(completed.finished_at ?? completed.started_at)}
             </Cell>
@@ -898,6 +917,7 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
             first={position === 0}
             last={position === site.scans.length - 1}
             onDeleted={() => onDeleted(scan.id, site.site_url, site.scan_count === 1)}
+            onDeleteError={onDeleteError}
           />
         ))}
     </>
@@ -985,6 +1005,7 @@ function ScanRow({
   first,
   last,
   onDeleted,
+  onDeleteError,
 }: {
   id: string;
   scan: ScanSummary;
@@ -993,6 +1014,7 @@ function ScanRow({
   first: boolean;
   last: boolean;
   onDeleted: () => Promise<void>;
+  onDeleteError: (error: { scanId: number; message: string } | null) => void;
 }) {
   const piece = (edge?: "start" | "end") => scanCardCell({ first, last, edge });
   // "Compare with" on a report, with every other report of the site: see
@@ -1044,7 +1066,7 @@ function ScanRow({
       </RowHeader>
       <Cell
         className={cn("whitespace-nowrap text-xs text-fg-muted", piece())}
-        title={scan.finished_at ?? scan.started_at ?? undefined}
+        title={exactTime(scan.finished_at ?? scan.started_at)}
       >
         {relativeTime(scan.finished_at ?? scan.started_at)}
       </Cell>
@@ -1097,7 +1119,7 @@ function ScanRow({
               })}
             />
           )}
-          <DeleteScanButton scan={scan} onDeleted={onDeleted} />
+          <DeleteScanButton scan={scan} onDeleted={onDeleted} onDeleteError={onDeleteError} />
         </div>
       </Cell>
     </tr>
@@ -1297,7 +1319,7 @@ function ProtectedReportRow({ report, index }: { report: ProtectedScanSummary; i
       <Cell className="text-fg-muted">{report.environment} · {report.data_classification}</Cell>
       <Cell numeric className="text-fg">{report.page_count.toLocaleString()}</Cell>
       <Cell numeric className="text-fg">{report.issue_occurrences.toLocaleString()}</Cell>
-      <Cell className="text-xs text-fg-muted" title={report.updated_at}>{relativeTime(report.updated_at)}</Cell>
+      <Cell className="text-xs text-fg-muted" title={exactTime(report.updated_at)}>{relativeTime(report.updated_at)}</Cell>
       <Cell className="py-1">
         <LinkButton to={`/scans/${report.scan_id}/protected`} variant="ghost" aria-label={`Open sign-in scan ${report.scan_id}`}>
           Open sign-in scan
@@ -1317,9 +1339,17 @@ function ProtectedReportRow({ report, index }: { report: ProtectedScanSummary; i
  * Running scans show a disabled button with a tooltip explaining why,
  * the user shouldn't have to discover the constraint by clicking.
  */
-function DeleteScanButton({ scan, onDeleted }: { scan: ScanSummary; onDeleted: () => Promise<void> }) {
+function DeleteScanButton({
+  scan,
+  onDeleted,
+  onDeleteError,
+}: {
+  scan: ScanSummary;
+  onDeleted: () => Promise<void>;
+  /** Shown above the table; null takes the last one away. */
+  onDeleteError: (error: { scanId: number; message: string } | null) => void;
+}) {
   const queryClient = useQueryClient();
-  const [error, setError] = useState<string | null>(null);
   const isRunning = scan.status === "running";
 
   const mutation = useMutation({
@@ -1333,7 +1363,7 @@ function DeleteScanButton({ scan, onDeleted }: { scan: ScanSummary; onDeleted: (
       });
     },
     onError: (err: unknown) => {
-      setError(err instanceof Error ? err.message : String(err));
+      onDeleteError({ scanId: scan.id, message: err instanceof Error ? err.message : String(err) });
     },
   });
 
@@ -1373,22 +1403,13 @@ function DeleteScanButton({ scan, onDeleted }: { scan: ScanSummary; onDeleted: (
           );
           if (!ok) return;
           // Away first, so the same error is said again if this fails too.
-          setError(null);
+          onDeleteError(null);
           mutation.mutate();
         }}
       >
         <Trash2 className="h-4 w-4" aria-hidden />
         {mutation.isPending ? "Deleting…" : "Delete"}
       </Button>
-      {error && (
-        // role="alert" + text-xs (12px). Bumped from text-2xs (10px)
-        // because errors are critical to read on first glance, AAA
-        // reading-comfort doesn't mandate a font size, but tiny error
-        // text fights the user.
-        <span className="ml-2 text-xs text-sev-critical" role="alert">
-          {error}
-        </span>
-      )}
     </>
   );
 }
