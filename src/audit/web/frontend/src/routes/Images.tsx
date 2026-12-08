@@ -399,14 +399,24 @@ export default function ImagesRoute() {
           <TableEmpty>No images match. Clear the filter or shorten your search.</TableEmpty>
         ) : (
           <TableRegion label={IMAGE_GROUP_LABEL[group]} busy={imagesQuery.isFetching}>
+            {/* "Text in the image" is the widest column and "Suggested alt
+                text" a narrow one (the developer's request, 2026-12-08). It
+                was the other way round: at 1280px the text had 106px, one or
+                two words to a line, beside a 279px suggestion. The text is
+                what the alt text and the suggestion are compared with, so it
+                should be easy to read (SC 1.4.8 Visual Presentation, Level
+                AAA, paraphrased: lines of a comfortable length). A share of
+                the table, not a fixed width, so it grows on a wide screen.
+                Rejected: a wider table, which would scroll sideways further.
+                The suggestion's 13rem still holds its buttons on one line. */}
             <Table caption={`${IMAGE_GROUP_LABEL[group]}, with a verdict on each image's alt text`} className="min-w-[60rem]">
               <TableHead>
                 <tr>
                   <ColumnHeader className="w-44">Image</ColumnHeader>
-                  <ColumnHeader>Text in the image</ColumnHeader>
+                  <ColumnHeader className="w-[27%]">Text in the image</ColumnHeader>
                   <ColumnHeader>Current alt text</ColumnHeader>
                   <ColumnHeader className="w-52">Alt text verdict</ColumnHeader>
-                  <ColumnHeader className="w-72">Suggested alt text</ColumnHeader>
+                  <ColumnHeader className="w-52">Suggested alt text</ColumnHeader>
                   <ColumnHeader numeric className="w-28">
                     {IMAGE_PAGES_COLUMN}
                   </ColumnHeader>

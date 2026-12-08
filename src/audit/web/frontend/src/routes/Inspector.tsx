@@ -30,6 +30,7 @@ import {
   LinkButton,
   pageEvidencePath,
   Select, StatusMessage } from "../components/ui";
+import { useAiRemoved } from "../hooks/useAiSetup";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { cn } from "../lib/cn";
 import { suggestIssueNotes } from "../lib/suggestedNotes";
@@ -1179,7 +1180,14 @@ export default function InspectorRoute() {
     currentOccurrence?.id ?? 0,
     Boolean(suggestions && !suggestions.enabled && currentOccurrence),
   );
-  const hasSaved = Boolean(saved.data && saved.data.status !== "cancelled");
+  // With AI features removed (Settings, "Remove AI features"), not only turned
+  // off, the panel goes for a saved answer too (the developer's request,
+  // 2026-12-08): someone who removed AI does not want its name on every
+  // element. Turned off keeps the answer readable, as before (W3C COGA,
+  // paraphrased: preserve context). The answer is not deleted, so it is back
+  // when AI features are set up again, and Page details still shows it.
+  const aiRemoved = useAiRemoved();
+  const hasSaved = Boolean(!aiRemoved && saved.data && saved.data.status !== "cancelled");
   // Which of the two panels under the toolbar show (see the comment on that
   // row for the layout).
   const showSuggestion = Boolean(

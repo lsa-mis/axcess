@@ -176,6 +176,29 @@ async def test_saved_suggestion_stays_readable_with_ai_off(
         assert await page.get_by_text("AI features are off", exact=False).count() == 0
         violations = await _run_axe(page)
         assert not violations, _render_violations(violations)
+
+        # The page inspector keeps its section for the saved answer while AI is
+        # off, and drops it once AI features are removed (2026-12-08).
+        inspector = (
+            f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:aria-input-field-name"
+        )
+        sections = page.locator("#inspect-panel-page")
+        assistant = sections.get_by_role("button", name="AI analysis assistant", exact=True)
+
+        async def set_up(route: Any) -> None:
+            # This server has no models: say what one with them would.
+            answer = await route.fetch()
+            plan = {**await answer.json(), "current": {"source": "private", "tier": "small"}}
+            await route.fulfill(response=answer, json=plan)
+
+        await page.route("**/api/ai/plan", set_up)
+        await page.goto(inspector, wait_until="networkidle")
+        await assistant.wait_for()
+        await page.unroute("**/api/ai/plan")
+        assert (await page.request.delete(f"{base}/api/ai")).status == 204
+        await page.goto(inspector, wait_until="networkidle")
+        await sections.get_by_role("button", name="Manual review", exact=True).wait_for()
+        assert await assistant.count() == 0
     finally:
         await page.context.close()
 
