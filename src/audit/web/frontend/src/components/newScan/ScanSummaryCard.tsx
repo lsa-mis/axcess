@@ -9,7 +9,6 @@ import {
   checkInventory,
   isDefault,
   isFixed,
-  limitText,
   switchOn,
   type ScanPolicy,
   type ScanSettings,
@@ -153,10 +152,17 @@ export default function ScanSummaryCard({
 
   const userAgentPreset = presetFor(settings.user_agent_choice);
   // No page limit reads as what the scan will do, not as a number.
-  const pagesLine =
+  // An empty box says it is empty; it was "? clicks deep", which says nothing
+  // aloud (heard with Orca, 2026-12-08).
+  const pagesPart =
     settings.all_pages && !isFixed(policy, "all_pages")
-      ? `Every page it finds, ${limitText(settings.max_depth)} clicks deep`
-      : `Up to ${limitText(settings.max_pages)} pages, ${limitText(settings.max_depth)} clicks deep`;
+      ? "Every page it finds"
+      : Number.isFinite(settings.max_pages)
+        ? `Up to ${settings.max_pages.toLocaleString()} pages`
+        : "Maximum pages is empty";
+  const pagesLine = Number.isFinite(settings.max_depth)
+    ? `${pagesPart}, ${settings.max_depth.toLocaleString()} clicks deep`
+    : `${pagesPart}, maximum link depth is empty`;
   const coverage = [
     pagesLine,
     // The same lines for a sign-in scan, which has offered robots.txt and

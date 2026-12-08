@@ -244,7 +244,7 @@ async def test_cancel_returns_to_the_form_with_the_entries_kept(
 
     await page.get_by_role("button", name="Cancel sign-in").click()
 
-    notice = page.get_by_role("status").filter(has_text="You cancelled the sign-in.")
+    notice = page.get_by_text("You cancelled the sign-in.")
     await expect(notice).to_have_text(
         "You cancelled the sign-in. Axcess closed the sign-in window and forgot your sign-in. "
         "Your settings are still filled in."
@@ -283,7 +283,7 @@ async def test_an_expired_sign_in_returns_to_the_form_and_says_why(
     fake_sign_in.instances[0].close_window()
     await expect(page.get_by_role("heading", name=CLOSED_TITLE)).to_be_visible()
 
-    notice = page.get_by_role("status").filter(has_text="Your sign-in was kept")
+    notice = page.get_by_text("Your sign-in was kept")
     await expect(notice).to_have_text(
         "Your sign-in was kept for 30 minutes without use, so Axcess forgot it. "
         "Select “Open browser to sign in” to sign in again.",
@@ -317,9 +317,7 @@ async def test_an_expired_sign_in_refills_the_form_after_new_scan_was_reopened(
 
     fake_sign_in.instances[0].close_window()
 
-    await expect(page.get_by_role("status").filter(has_text="Your sign-in was kept")).to_be_visible(
-        timeout=15_000
-    )
+    await expect(page.get_by_text("Your sign-in was kept")).to_be_visible(timeout=15_000)
     await expect(
         page.get_by_role("textbox", name=re.compile(r"^Website address to scan"))
     ).to_have_value(SEED)

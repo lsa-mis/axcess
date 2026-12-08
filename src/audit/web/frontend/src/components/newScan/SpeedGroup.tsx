@@ -59,8 +59,6 @@ export default function SpeedGroup({ settings, update, policy, errors, fieldIds 
   return (
     <SettingsGroup
       id="speed"
-      variant="plain"
-      legend={GROUPS.speed.legend}
       description={GROUPS.speed.description}
     >
       <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">

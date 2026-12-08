@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { GROUPS, SWITCHES } from "./copy";
 import type { GroupProps } from "./groupProps";
 import { isFixed, switchOn, switchPatch } from "./scanPolicy";
@@ -20,8 +21,21 @@ function formatBytes(value: number | null): string {
  * explains that distinction rather than disabling useful regular coverage
  * (repo plain-language rules; WCAG 2.2 SC 3.3.2 Labels or Instructions,
  * Level A).
+ *
+ * `imageAck` is the consent a sign-in scan needs to save images, right under
+ * the switch that brings it. It was after the last group of the form, so
+ * someone who turned the switch on heard the next switch, and met the required
+ * box two groups later, or only when the scan did not start (heard with Orca,
+ * 2026-12-08; moved at the developer's request). SC 2.4.3 Focus Order (Level
+ * A); W3C COGA, "Making Content Usable" (paraphrased): group related content.
  */
-export default function LocalAiGroup({ settings, update, policy, capabilities }: GroupProps) {
+export default function LocalAiGroup({
+  settings,
+  update,
+  policy,
+  capabilities,
+  imageAck,
+}: GroupProps & { imageAck?: ReactNode }) {
   const local = capabilities.local;
   const ocrOff = local?.ocr.available === false;
   const visionOff = local?.vision.available === false;
@@ -29,7 +43,7 @@ export default function LocalAiGroup({ settings, update, policy, capabilities }:
   const ocrOn = switchOn(settings, "ocr");
 
   return (
-    <SettingsGroup variant="plain" id="local-ai" legend={GROUPS.localAi.legend} description={GROUPS.localAi.description}>
+    <SettingsGroup id="local-ai" description={GROUPS.localAi.description}>
       <SwitchList>
         <SwitchRow
           checked={ocrOn}
@@ -44,6 +58,7 @@ export default function LocalAiGroup({ settings, update, policy, capabilities }:
                 `${SWITCHES.ocr.hint} Reads up to ${settings.workers} images at a time, one per worker.`
           }
         />
+        {imageAck && <div className="px-2 py-2">{imageAck}</div>}
         <SwitchRow
           checked={switchOn(settings, "vision")}
           onChange={(on) => update(switchPatch(settings, "vision", on))}

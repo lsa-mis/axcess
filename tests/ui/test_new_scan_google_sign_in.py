@@ -170,7 +170,7 @@ async def test_starting_shows_the_google_card_and_cancel_keeps_the_entries(
     assert fake_google.instances[0].signed_in_checks == 1
 
     await page.get_by_role("button", name=CANCEL).click()
-    notice = page.get_by_role("status").filter(has_text="You cancelled the Google sign-in.")
+    notice = page.get_by_text("You cancelled the Google sign-in.")
     await expect(notice).to_be_visible()
     await expect(notice).to_be_focused()
     await expect(page).not_to_have_url(re.compile(r"google_sign_in="))
@@ -452,7 +452,7 @@ async def test_a_sign_in_scan_goes_site_then_google_and_cancel_ends_both(
 
     # Cancel sign-in ends both and refills the form.
     await page.get_by_role("button", name="Cancel sign-in").click()
-    notice = page.get_by_role("status").filter(has_text="You cancelled the sign-in.")
+    notice = page.get_by_text("You cancelled the sign-in.")
     await expect(notice).to_have_text(
         "You cancelled the sign-in. Axcess closed the sign-in window and forgot your sign-in. "
         "Your settings are still filled in. Axcess also signed out of Google and deleted the "

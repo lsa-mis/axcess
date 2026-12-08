@@ -25,7 +25,7 @@ const GROUP_KEYS: GroupKey[] = ["coverage", "checks", "localAi", "speed"];
 const GROUP_FIELDS: Record<GroupKey, readonly FieldKey[]> = {
   coverage: ["max_pages", "max_depth"],
   checks: [],
-  localAi: [],
+  localAi: ["image_ack"],
   speed: ["user_agent"],
 };
 
@@ -35,9 +35,11 @@ const GROUP_FIELDS: Record<GroupKey, readonly FieldKey[]> = {
  * One component renders both tabs so they cannot drift: the same URL card,
  * the same setting cards, the same rail. A `ScanPolicy` decides the words
  * and which controls exist; the route owns the state, the queries and the
- * mutation, and passes them in. `beforeGroups` and `afterGroups` are where
- * the login form drops its authorization checkbox and its image-storage
- * acknowledgement.
+ * mutation, and passes them in. `beforeGroups` is where the login form puts
+ * its authorization checkbox, and `imageAck` its image-storage
+ * acknowledgement, under the switch that brings it (LocalAiGroup). Local AI
+ * checks opens by itself while that is needed: a required box must not be
+ * inside a closed group when the settings were copied from an earlier scan.
  *
  * Every settings group is an accordion row, closed on arrival: the first
  * screen is the address, the group names, and the rail beside them saying
@@ -69,12 +71,13 @@ export default function ScanForm({
   preview,
   capabilities,
   errors,
+  failedSubmits,
   fieldIds,
   onSubmit,
   urlInputRef,
   focusAddress,
   beforeGroups,
-  afterGroups,
+  imageAck,
   actions,
 }: {
   policy: ScanPolicy;
@@ -84,6 +87,8 @@ export default function ScanForm({
   preview: { state: ScopePreviewState; data: ScopePreview | null };
   capabilities: Capabilities;
   errors: FieldError[];
+  /** How many submits have failed: the error box takes focus after each. */
+  failedSubmits: number;
   fieldIds: Partial<Record<FieldKey, string>> & {
     url: string;
     static_only: string;
@@ -95,7 +100,7 @@ export default function ScanForm({
   /** Put focus in the address box as the form appears (the route says when). */
   focusAddress: boolean;
   beforeGroups?: ReactNode;
-  afterGroups?: ReactNode;
+  imageAck?: ReactNode;
   /** Start (`SubmitBar`), pinned at the foot of the rail. */
   actions?: ReactNode;
 }) {
@@ -117,6 +122,10 @@ export default function ScanForm({
     const named = GROUP_KEYS.filter((key) => errors.some((error) => GROUP_FIELDS[key].includes(error.field)));
     if (named.length) setOpen((current) => new Set([...current, ...named]));
   }, [errors]);
+  const needsImageAck = Boolean(imageAck);
+  useEffect(() => {
+    if (needsImageAck) setOpen((current) => new Set([...current, "localAi"]));
+  }, [needsImageAck]);
   const accordion = (key: GroupKey, children: ReactNode) => (
     <Disclosure
       id={`${key}-group`}
@@ -141,7 +150,7 @@ export default function ScanForm({
         className="lg:grid lg:grid-cols-[minmax(0,1fr)_17.5rem] lg:items-start lg:gap-5 xl:grid-cols-[minmax(0,1fr)_20rem] xl:gap-6"
       >
         <div className="flex min-w-0 flex-col gap-4">
-          <FormErrorAlert errors={errors} fieldIds={fieldIds} />
+          <FormErrorAlert errors={errors} attempt={failedSubmits} fieldIds={fieldIds} />
 
           <UrlHero
             id={fieldIds.url}
@@ -170,10 +179,8 @@ export default function ScanForm({
 
           {accordion("coverage", <CoverageGroup {...groupProps} />)}
           {accordion("checks", <ChecksGroup {...groupProps} />)}
-          {accordion("localAi", <LocalAiGroup {...groupProps} />)}
+          {accordion("localAi", <LocalAiGroup {...groupProps} imageAck={imageAck} />)}
           {accordion("speed", <SpeedGroup {...groupProps} />)}
-
-          {afterGroups}
         </div>
 
         {/* Sticky beside the groups on a wide screen, capped so the whole

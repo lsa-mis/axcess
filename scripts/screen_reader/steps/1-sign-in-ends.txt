@@ -1,0 +1,43 @@
+# Round 1: a sign-in ends by itself while the reader is on a button that goes with it.
+data reports
+open /app/scans/new?mode=login
+tab-to Open browser
+key Return
+wait 1
+key Tab
+open /app/scans/new?mode=login&url=https://app.example.test/secure/
+tab-to The site owner
+key space
+tab-to Open browser
+key Return
+wait 3
+tab-to I’m signed in
+change **/api/local-sign-ins/* 'status="failed"' window_open=false
+wait 4
+key Tab
+key shift+Tab
+answers-off
+open /app/scans/new?mode=login&url=https://app.example.test/secure/
+tab-to The site owner
+key space
+tab-to Open browser
+key Return
+wait 3
+tab-to I’m signed in
+change **/api/local-sign-ins/* 'status="failed"' window_open=false
+wait 4
+key Tab
+key shift+Tab
+answers-off
+open /app/scans/new?mode=login&url=https://app.example.test/secure/
+tab-to The site owner
+key space
+tab-to Open browser
+key Return
+wait 3
+tab-to I’m signed in
+change **/api/local-sign-ins/* 'status="expired"' window_open=false
+wait 4
+key Tab
+key shift+Tab
+answers-off

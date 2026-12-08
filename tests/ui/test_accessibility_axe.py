@@ -392,7 +392,7 @@ async def test_simple_scan_path_shows_settings_and_folds_only_speed(
     await _open_scan_groups(page)
     for name in _SCAN_GROUPS:
         await playwright_async.expect(
-            page.get_by_role("group", name=name, exact=True)
+            page.get_by_role("region", name=name, exact=True)
         ).to_be_visible()
     await playwright_async.expect(page.get_by_label("Maximum pages")).to_be_visible()
     await playwright_async.expect(

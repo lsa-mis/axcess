@@ -106,7 +106,7 @@ async def _run_axe_aaa(page) -> list[dict]:  # type: ignore[no-untyped-def]
     )
 
 
-async def test_url_hero_names_the_field_and_describes_the_scope(
+async def test_url_hero_names_the_field_and_says_the_scope(
     live_server: tuple[str, int],
     new_page: Any,
 ) -> None:
@@ -115,9 +115,10 @@ async def test_url_hero_names_the_field_and_describes_the_scope(
     await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
     url = page.get_by_role("textbox", name="Website address", exact=True)
     await playwright_async.expect(url).to_be_focused()
-    # The name is the label alone; help and scope are descriptions.
-    described = await url.get_attribute("aria-describedby")
-    assert described == "scan-url-help scan-url-scope"
+    # The name is the label alone and the help its description. The scope line
+    # is a status only: as a description too, the whole help was read again at
+    # every pause in typing.
+    assert await url.get_attribute("aria-describedby") == "scan-url-help"
     scope = page.locator("#scan-url-scope")
     # Before anything is typed it says where the answer will appear.
     await playwright_async.expect(scope).to_have_text(
@@ -142,7 +143,7 @@ async def test_empty_submit_is_announced_focused_and_linked(
     # Never disabled: pressing it is how you find out what is wrong.
     await playwright_async.expect(start).to_be_enabled()
     await start.click()
-    alert = page.get_by_role("alert")
+    alert = page.get_by_role("group", name="The scan could not start")
     await playwright_async.expect(alert).to_be_visible()
     await playwright_async.expect(alert).to_be_focused()
     url = page.get_by_role("textbox", name="Website address", exact=True)
@@ -170,7 +171,7 @@ async def test_enter_in_the_address_field_starts_the_scan(
     url = page.get_by_role("textbox", name="Website address", exact=True)
     await url.focus()
     await page.keyboard.press("Enter")
-    alert = page.get_by_role("alert")
+    alert = page.get_by_role("group", name="The scan could not start")
     await playwright_async.expect(alert).to_be_focused()
     await playwright_async.expect(alert).to_contain_text("Enter a website address to start from.")
 
@@ -228,7 +229,9 @@ async def test_a_failed_start_reopens_the_folded_group_with_the_error(
     inline = page.locator("#scan-user-agent-error")
     await playwright_async.expect(inline).to_contain_text("Type the browser name (user agent)")
     assert await custom.get_attribute("aria-invalid") == "true"
-    await playwright_async.expect(page.get_by_role("alert").first).to_be_focused()
+    await playwright_async.expect(
+        page.get_by_role("group", name="The scan could not start")
+    ).to_be_focused()
     # And again on a second try with the same error.
     await speed.click()
     await playwright_async.expect(speed).to_have_attribute("aria-expanded", "false")
@@ -353,7 +356,9 @@ async def test_wcag_version_defaults_to_21_and_rides_in_the_payload(
         "https://example.com/"
     )
     await page.get_by_role("button", name="Start scan").click()
-    await playwright_async.expect(page.get_by_role("alert").first).to_be_visible()
+    await playwright_async.expect(
+        page.get_by_role("group", name="The scan could not start")
+    ).to_be_visible()
     assert posted and posted[-1]["wcag_version"] == "2.2"
 
     await page.locator("form").get_by_role("button", name="Reset to default settings").click()
@@ -423,7 +428,7 @@ async def test_settings_are_closed_accordions_and_start_is_top_right(
         page.get_by_role("heading", name="Advanced settings", exact=True)
     ).to_have_count(0)
 
-    # One click opens a group; its fieldset keeps the group's name. The page
+    # One click opens a group; its region keeps the group's name. The page
     # limits are under Pages to scan and the rule check tool under Checks
     # (2026-11-02); there is no "Limits and rule check tool" group.
     await playwright_async.expect(
@@ -432,7 +437,7 @@ async def test_settings_are_closed_accordions_and_start_is_top_right(
     limits = page.get_by_role("button", name="Pages to scan", exact=True)
     await limits.click()
     await playwright_async.expect(limits).to_have_attribute("aria-expanded", "true")
-    coverage = page.get_by_role("group", name="Pages to scan", exact=True)
+    coverage = page.get_by_role("region", name="Pages to scan", exact=True)
     await playwright_async.expect(coverage).to_be_visible()
     await playwright_async.expect(
         coverage.get_by_role("spinbutton", name="Maximum pages")
@@ -440,7 +445,7 @@ async def test_settings_are_closed_accordions_and_start_is_top_right(
     checks_button = page.get_by_role("button", name="Checks", exact=True)
     await checks_button.click()
     await playwright_async.expect(
-        page.get_by_role("group", name="Checks", exact=True).get_by_role(
+        page.get_by_role("region", name="Checks", exact=True).get_by_role(
             "group", name="Rule check tool", exact=True
         )
     ).to_be_visible()
@@ -540,7 +545,7 @@ async def test_limits_are_validated_by_name_with_their_range(
 
     await page.get_by_role("button", name="Start scan").click()
     await playwright_async.expect(limits).to_have_attribute("aria-expanded", "true")
-    alert = page.get_by_role("alert").first
+    alert = page.get_by_role("group", name="The scan could not start")
     await playwright_async.expect(alert).to_be_focused()
     assert await box.get_attribute("aria-invalid") == "true"
     await alert.get_by_role("link", name=message).click()
@@ -589,7 +594,9 @@ async def test_scan_every_page_it_finds(live_server: tuple[str, int], new_page: 
     )
     await page.get_by_role("button", name="Start scan").click()
     # The refused request shows its alert once it has been sent.
-    await playwright_async.expect(page.get_by_role("alert").first).to_be_visible()
+    await playwright_async.expect(
+        page.get_by_role("group", name="The scan could not start")
+    ).to_be_visible()
     assert posted and posted[-1]["all_pages"] is True
 
     await page.goto(f"{base}/app/scans/new?mode=login", wait_until="networkidle")
@@ -607,7 +614,7 @@ async def test_depth_dots_are_gone(live_server: tuple[str, int], new_page: Any) 
     page = await new_page(viewport={"width": 1280, "height": 900})
     await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
     await _open_groups(page)
-    limits = page.get_by_role("group", name="Pages to scan", exact=True)
+    limits = page.get_by_role("region", name="Pages to scan", exact=True)
     await playwright_async.expect(
         limits.get_by_role("spinbutton", name="Maximum link depth")
     ).to_be_visible()
@@ -695,7 +702,7 @@ async def test_rail_names_every_switch_on_the_side_its_state_says(
         on = set(await _rail_items(summary, "Checks that run"))
         off = set(await _rail_items(summary, "Not included"))
         for group in ("Checks", "Local AI checks"):
-            switches = page.get_by_role("group", name=group, exact=True).get_by_role("switch")
+            switches = page.get_by_role("region", name=group, exact=True).get_by_role("switch")
             for index in range(await switches.count()):
                 switch = switches.nth(index)
                 name = await _switch_label(switch)
@@ -939,7 +946,9 @@ async def test_the_form_error_check_is_on_for_public_websites_and_absent_when_si
         "https://example.com/"
     )
     await page.get_by_role("button", name="Start scan").click()
-    await playwright_async.expect(page.get_by_role("alert").first).to_be_visible()
+    await playwright_async.expect(
+        page.get_by_role("group", name="The scan could not start")
+    ).to_be_visible()
     assert posted and posted[-1]["skip_forms"] is False
     assert posted[-1]["send_empty_forms"] is False
 
@@ -1015,7 +1024,9 @@ async def test_the_document_check_is_on_by_default_and_says_what_it_keeps(
         "https://example.com/"
     )
     await page.get_by_role("button", name="Start scan").click()
-    await playwright_async.expect(page.get_by_role("alert").first).to_be_visible()
+    await playwright_async.expect(
+        page.get_by_role("group", name="The scan could not start")
+    ).to_be_visible()
     assert posted and posted[-1]["skip_documents"] is False
 
     await switch.click()
@@ -1088,7 +1099,9 @@ async def test_a_browser_name_is_chosen_typed_checked_and_posted(
     await playwright_async.expect(summary).to_contain_text("Tells the site it is Chrome on Windows")
     await playwright_async.expect(summary.get_by_text("Customized", exact=True)).to_be_visible()
     await page.get_by_role("button", name="Start scan").click()
-    await playwright_async.expect(page.get_by_role("alert").first).to_be_visible()
+    await playwright_async.expect(
+        page.get_by_role("group", name="The scan could not start")
+    ).to_be_visible()
     assert posted[-1]["user_agent_choice"] == "chrome_windows"
     assert posted[-1]["user_agent"] == _CHROME_WINDOWS
 
@@ -1106,7 +1119,7 @@ async def test_a_browser_name_is_chosen_typed_checked_and_posted(
     await speed_button.click()
     await page.get_by_role("button", name="Start scan").click()
     await playwright_async.expect(speed_button).to_have_attribute("aria-expanded", "true")
-    alert = page.get_by_role("alert").first
+    alert = page.get_by_role("group", name="The scan could not start")
     await playwright_async.expect(alert).to_be_focused()
     await playwright_async.expect(alert).to_contain_text("Type the browser name (user agent)")
     assert await typed.get_attribute("aria-invalid") == "true"

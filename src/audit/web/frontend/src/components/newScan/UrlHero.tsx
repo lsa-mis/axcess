@@ -7,9 +7,14 @@ import type { ScopePreviewState } from "./useScopePreview";
 /**
  * The one field every scan needs, treated as the page's hero input.
  *
- * The label is the name and nothing else. The help text, the live scope
- * line and any error are *descriptions*, wired with `aria-describedby`, and
- * an error also sets `aria-invalid` so the field itself reports its state.
+ * The label is the name and nothing else. The help text and any error are
+ * *descriptions*, wired with `aria-describedby`, and an error also sets
+ * `aria-invalid` so the field itself reports its state. The scope line ("Will
+ * scan…") is not a description: it is a status, and it changes as the reader
+ * types. As a description, each change made Orca read the whole help again at
+ * every pause in typing, with the one new sentence last (heard 2026-12-08; the
+ * developer agreed to this). Now the help is heard on reaching the box, and
+ * only the new sentence after that (SC 4.1.3 Status Messages, Level AA).
  * The previous markup nested help and preview inside the `<label>`, which
  * made the accessible name a whole paragraph.
  *
@@ -72,7 +77,7 @@ export default function UrlHero({
         placeholder={placeholder}
         value={value}
         aria-invalid={Boolean(error)}
-        aria-describedby={[helpId, error ? errorId : scopeId].join(" ")}
+        aria-describedby={error ? `${helpId} ${errorId}` : helpId}
         onChange={(event) => onChange(event.target.value)}
         onBlur={onBlur}
         className={cn(

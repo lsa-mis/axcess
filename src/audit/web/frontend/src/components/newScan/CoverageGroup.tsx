@@ -28,8 +28,6 @@ export default function CoverageGroup({ settings, update, policy, errors, fieldI
   return (
     <SettingsGroup
       id="coverage"
-      variant="plain"
-      legend={GROUPS.coverage.legend}
       description={GROUPS.coverage.description}
       note={policy.fixedNote}
     >

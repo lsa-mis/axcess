@@ -206,11 +206,6 @@ export function isDefault(settings: ScanSettings, policy: ScanPolicy): boolean {
 /** The smallest value either limit accepts; the largest is the mode's cap. */
 export const LIMIT_MIN = 1;
 
-/** A limit as the cards print it; "?" while its box is empty. */
-export function limitText(value: number): string {
-  return Number.isFinite(value) ? value.toLocaleString() : "?";
-}
-
 /**
  * A message for Max pages or Max link depth, or null when the value is
  * usable. The number field hands over `NaN` for an empty box, so "empty"

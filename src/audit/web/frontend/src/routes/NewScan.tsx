@@ -155,6 +155,11 @@ export default function NewScanRoute() {
   }, [mode]);
 
   const [errors, setErrors] = useState<FieldError[]>([]);
+  const [failedSubmits, setFailedSubmits] = useState(0);
+  const refuse = (found: FieldError[]) => {
+    setErrors(found);
+    setFailedSubmits((count) => count + 1);
+  };
   const [authorized, setAuthorized] = useState(false);
   const [imageAck, setImageAck] = useState(false);
   const urlInputRef = useRef<HTMLInputElement>(null);
@@ -396,7 +401,7 @@ export default function NewScanRoute() {
       navigate(`/scans/${result.scan_id}`);
     },
     onError: (reason: unknown) =>
-      setErrors([{ field: "form", message: reason instanceof Error ? reason.message : String(reason) }]),
+      refuse([{ field: "form", message: reason instanceof Error ? reason.message : String(reason) }]),
   });
   // Opening the sign-in window creates no scan, so the scan list is not
   // touched here; it is when the sign-in scan starts (`onScanStarted`).
@@ -411,7 +416,7 @@ export default function NewScanRoute() {
       });
     },
     onError: (reason: unknown) =>
-      setErrors([{ field: "form", message: reason instanceof Error ? reason.message : String(reason) }]),
+      refuse([{ field: "form", message: reason instanceof Error ? reason.message : String(reason) }]),
   });
   const pending = createPublic.isPending || createLogin.isPending;
   const [googleAlreadyWaiting, setGoogleAlreadyWaiting] = useState(false);
@@ -482,10 +487,13 @@ export default function NewScanRoute() {
   };
   // The notice takes focus when it appears: the card, and the button the
   // reader pressed, are gone, and focus would otherwise fall to the page top
-  // (SC 2.4.3 Focus Order, Level A). It is also a polite live region, so an
-  // expiry that happens while the reader is elsewhere is announced without
-  // interrupting them (SC 4.1.3 Status Messages, Level AA).
-  const endNoticeRef = useRef<HTMLParagraphElement>(null);
+  // (SC 2.4.3 Focus Order, Level A). It is not a live region too: it always
+  // takes focus, an expiry included, so it was read twice (heard with Orca,
+  // 2026-12-08; the developer asked for once). A plain box holding its own
+  // words, with no role or name. Two others were tried: a focused paragraph
+  // was still read twice, and a named group was not read at all when the
+  // button last pressed had gone with the card. A plain HTML page did the same.
+  const endNoticeRef = useRef<HTMLDivElement>(null);
   // After the card has gone: the address changes a render after the
   // notice is set. Runs after the form's own autofocus on its address field,
   // so the reader hears what happened first; the next Tab reaches that field.
@@ -497,9 +505,12 @@ export default function NewScanRoute() {
     event.preventDefault();
     if (pending) return;
     const found = validateScan(settings, policy, { authorized, imageAck });
-    setErrors(found);
     setEndNotice(null);
-    if (found.length) return;
+    if (found.length) {
+      refuse(found);
+      return;
+    }
+    setErrors([]);
     if (mode === "login") createLogin.mutate(settings);
     // The public payload completes the address and adds the chosen
     // browser's string (publicPayload); the sign-in payload completes the
@@ -562,7 +573,7 @@ export default function NewScanRoute() {
       )}
 
       {endNotice && !inCard && !inGoogleCard && (
-        <StatusMessage
+        <div
           ref={endNoticeRef}
           tabIndex={-1}
           className="mb-5 rounded-xs border border-umich-blue/30 bg-umich-blue/[0.04] px-4 py-3 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue"
@@ -578,7 +589,7 @@ export default function NewScanRoute() {
             (endNotice.reason === "cancelled" || endNotice.reason === "expired") && (
               <> {SIGN_IN.endedGoogle}</>
             )}
-        </StatusMessage>
+        </div>
       )}
 
       {inGoogleCard ? (
@@ -627,6 +638,7 @@ export default function NewScanRoute() {
           preview={preview}
           capabilities={{ alfa: alfaCapability.data, local: localAnalysisCapability.data }}
           errors={errors}
+          failedSubmits={failedSubmits}
           fieldIds={FIELD_IDS}
           onSubmit={onSubmit}
           urlInputRef={urlInputRef}
@@ -657,7 +669,7 @@ export default function NewScanRoute() {
               </div>
             ) : null
           }
-          afterGroups={
+          imageAck={
             mode === "login" && !settings.skip_ocr ? (
               <div className="rounded-xs border border-sev-major/50 bg-sev-major-bg/30 p-3">
                 <Checkbox

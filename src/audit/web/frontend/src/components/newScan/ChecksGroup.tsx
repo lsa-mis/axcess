@@ -61,7 +61,7 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
   const clickThroughBlocked = settings.static_only ? CLICK_THROUGH_COPY.unavailableStatic : null;
 
   return (
-    <SettingsGroup variant="plain" id="checks" legend={GROUPS.checks.legend} description={GROUPS.checks.description}>
+    <SettingsGroup id="checks" description={GROUPS.checks.description}>
       <div className="grid gap-5 sm:grid-cols-2">
         <PillGroup
           name="axe-level"

@@ -1,0 +1,10 @@
+# Round 1: two things wrong in New scan, put right one at a time.
+data reports
+open /app/scans/new?mode=login
+tab-to Open browser
+key Return
+wait 2
+tab-to Website address
+type https://app.example.test/
+wait 3
+tab-to The site owner

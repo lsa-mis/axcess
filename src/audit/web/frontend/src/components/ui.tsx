@@ -1640,9 +1640,9 @@ export function PageActionLinks({
  *
  * We round down, "59 minutes" reads as "59m ago", not "1h ago", because
  * scan timing matters for the user ("did this finish recently?") and
- * over-rounding hides recency. The full ISO timestamp should be passed
- * via a ``title`` attribute on the wrapping element so hovering reveals
- * the exact moment; this helper only formats, it doesn't render.
+ * over-rounding hides recency. Pass ``exactTime`` (lib/serverTime) as the
+ * ``title`` of the wrapping element so hovering reveals the exact moment;
+ * this helper only formats, it doesn't render.
  */
 export function relativeTime(iso: string | null): string {
   if (!iso) return "Not recorded";
