@@ -27,6 +27,7 @@ import { RETRY } from "../components/newScan/copy";
 import { PUBLIC_DEFAULTS, quickRetrySettings } from "../components/newScan/scanPolicy";
 import { BlockedScanNotice } from "../components/ReportSummary";
 import { SignInScanNote } from "../components/LocalLoginScan";
+import ReportUnavailable from "../components/ReportUnavailable";
 import ScanProgressView from "../components/ScanProgress";
 import {
   Button,
@@ -103,13 +104,7 @@ export default function ScanDetailRoute() {
     },
   });
 
-  if (error) {
-    return (
-      <Card className="p-4 text-sm text-sev-critical" role="alert">
-        {error instanceof Error ? error.message : String(error)}
-      </Card>
-    );
-  }
+  if (error) return <ReportUnavailable error={error} />;
   if (isLoading || !data) return <div className="text-fg-muted">Loading the scan…</div>;
 
   if (data.status === "running") {

@@ -29,6 +29,7 @@ import {
   SummaryNumbers,
   SummaryStat,
 } from "../components/ReportSummary";
+import ReportUnavailable from "../components/ReportUnavailable";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
 import {
   ActiveFilters,
@@ -58,7 +59,7 @@ import {
   type Sort,
   type SortKind,
 } from "../components/table/sort";
-import { Card, EmptyState, LinkButton, withReturnTrail, StatusMessage } from "../components/ui";
+import { Card, withReturnTrail, StatusMessage } from "../components/ui";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { dayKey } from "../lib/days";
 import { dateRangeValue, parseDateRange } from "../components/table/FilterDate";
@@ -473,18 +474,7 @@ export default function DocumentsRoute() {
   const error = scanQuery.error ?? filesQuery.error;
   if (error) {
     if (error instanceof ApiError && error.status === 404) {
-      return (
-        <EmptyState
-          level={1}
-          title="Report not found"
-          message="This report is not in Axcess. It may have been deleted, or the link may be out of date."
-          action={
-            <LinkButton to="/scans" variant="primary">
-              Go to Reports
-            </LinkButton>
-          }
-        />
-      );
+      return <ReportUnavailable error={error} />;
     }
     return (
       <Card className="p-4 text-sm text-sev-critical" role="alert">

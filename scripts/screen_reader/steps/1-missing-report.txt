@@ -1,0 +1,7 @@
+# Round 1: a report that is not there, left alone while access is checked again.
+data reports
+open /app/scans/999
+wait 3
+tab-to Go to Reports
+wait 35
+key Tab

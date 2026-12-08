@@ -6,6 +6,7 @@ import { ApiError, api } from "../api/client";
 import type { ScanPageRow, ScanPagesSort } from "../api/types";
 import FileDownload from "../components/FileDownload";
 import ReportHeader, { ReportMeta } from "../components/ReportHeader";
+import ReportUnavailable from "../components/ReportUnavailable";
 import { PagedTable } from "../components/TablePagination";
 import {
   Cell,
@@ -20,7 +21,7 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { parseSortParam, sortParam, sortWords, type Sort, type SortKind } from "../components/table/sort";
-import { Card, EmptyState, LinkButton, PageActionLinks, PageLink, StatusMessage } from "../components/ui";
+import { Card, PageActionLinks, PageLink, StatusMessage } from "../components/ui";
 import { useTablePageSize } from "../hooks/usePreferences";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { CLICK_THROUGH_STATES_LABEL } from "../lib/labels";
@@ -176,18 +177,7 @@ export default function PagesVisitedRoute() {
   const error = scanQuery.error ?? pagesQuery.error;
   if (error) {
     if (error instanceof ApiError && error.status === 404) {
-      return (
-        <EmptyState
-          level={1}
-          title="Report not found"
-          message="This report is not in Axcess. It may have been deleted, or the link may be out of date."
-          action={
-            <LinkButton to="/scans" variant="primary">
-              Go to Reports
-            </LinkButton>
-          }
-        />
-      );
+      return <ReportUnavailable error={error} />;
     }
     return (
       <Card className="p-4 text-sm text-sev-critical" role="alert">
