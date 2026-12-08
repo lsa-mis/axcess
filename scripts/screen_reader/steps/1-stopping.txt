@@ -1,0 +1,18 @@
+# Round 1: stopping a scan: the question, Escape, then yes. In its own file, so
+# that it plays whatever happened to the scan in 1-running.
+data reports
+api POST /api/scans {"url":"http://localhost:8795/","workers":1,"rps":0.1}
+open /app/scans
+wait 5
+tab-to View progress
+key Return
+wait 5
+tab-to Stop scan
+key Return
+wait 1
+key Escape
+wait 1
+key Return
+wait 1
+key Return
+wait 5

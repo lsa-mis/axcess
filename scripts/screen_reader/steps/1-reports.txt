@@ -42,7 +42,9 @@ tab-to Next
 key Return
 wait 1
 key Tab x3
-tab-to 5
+tab-to Page 1 of
+key Return
+wait 1
 # No reports, an error, still loading.
 data empty
 open /app/scans

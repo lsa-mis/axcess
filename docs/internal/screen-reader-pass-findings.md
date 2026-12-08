@@ -8,10 +8,13 @@ The place to start again if the work stopped. Kept up to date at each step.
 - **Done:** steps 1 and 2 (the hidden desktop and the script work). The
   recordings of round 1 before any fix are in `build/screen_reader/before-*`.
 - **In the working tree, not committed and not heard yet:** the source fixes
-  for F1 to F5, F7, F8, F10 and F11 and part of F9. Type checks pass.
+  for F1 to F5, F7, F8, F9 to F13 and F15, with their tests in
+  `tests/ui/test_screen_reader_pass.py` and `tests/ui/test_reports_table.py`.
+  Type checks pass.
 - **Next, in this order:**
-  1. Wait for "ALL" in `build/screen_reader/before2.log` (the old build's
-     "running" and "reports" parts). Do not run `make frontend-build` before.
+  1. Wait for "ALL" in `build/screen_reader/before3.log` (the last of the old
+     build's recordings: before2 has "running" and "reports", before3 has
+     "stopping"). Do not run `make frontend-build` before.
   2. `make frontend-build`, then `scripts/screen_reader/round.sh after-1 1`.
   3. Compare each `before-*` with its `after-1-*`, correct, and commit each
      fix with its test (not run).
@@ -37,6 +40,9 @@ The place to start again if the work stopped. Kept up to date at each step.
 | F9 | Shortcuts list | "Search everything⌘/Ctrl + KShow or hide the sidebar…" in one run | To be checked | Open |
 | F10 | New scan tabs | Right on "Public website": "Site with a sign-in…, page tab, form, …, Website address to scan after you sign in, entry". Focus left the tabs | The new tab's form takes focus as it appears | Fixed in the code, not heard |
 | F11 | New scan address | "invalid entry" while typing an address without https:// | `type="url"` and no `aria-invalid` | Fixed in the code, not heard |
+| F12 | A running scan | After "Pause live updates": "42% checked: 3 of 7 pages found so far." while reading, then the page left for the report | The report gate fetched the scan again every 15 seconds | Fixed in the code, not heard |
+| F13 | A running scan, details open | "Checking for new scan activity… On. This page checks every 2 seconds." again and again | A live region that changes every 2 seconds | Fixed in the code, not heard |
+| F15 | Reports, Delete | After a report was deleted: "Reports · Axcess, document web". Focus on nothing | No message, no focus move | Fixed in the code, not heard |
 
 Kept for the round's questions: the address help read again at each pause
 while typing (a test and a comment fix the scope line as a description); the
