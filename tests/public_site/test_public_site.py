@@ -13,7 +13,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from .conftest import BASE, PRODUCT_ROUTES, ROOT, ROUTES, STAGING
+from .conftest import BASE, GUIDE_ROUTES, PRODUCT_ROUTES, ROOT, ROUTES, STAGING
 
 # Words docs/plain-language.md's terms table says never to use, and the old
 # site's check names. Only unambiguous ones: "finding" and "coverage" also
@@ -52,6 +52,7 @@ class _Doc(HTMLParser):
         self.resources: list[str] = []
         self.imgs: list[dict[str, str | None]] = []
         self.role_img_labels: list[str] = []
+        self.table_area_labels: list[str] = []
         self.h1 = 0
         self.main_text: list[str] = []
         self.own_text: list[str] = []
@@ -74,6 +75,8 @@ class _Doc(HTMLParser):
             self.imgs.append(a)
         if a.get("role") == "img" and a.get("aria-label"):
             self.role_img_labels.append(a["aria-label"] or "")
+        if "ax-table-scroll" in (a.get("class") or "").split():
+            self.table_area_labels.append(a.get("aria-label") or "")
         if tag == "h1":
             self.h1 += 1
         if tag == "main":
@@ -369,3 +372,37 @@ def test_guides_come_from_docs(pages: dict[str, str]) -> None:
         "https://github.com/lsa-mis/axcess/blob/main/src/audit/rules/wcag_coverage.yaml"
     )
     assert yaml_on_github in pages["docs/coverage-tracker/"]
+
+
+# The name of a guide table's scroll area (wrapTables in
+# site/src/loaders/repo-docs.ts): "Table", "Table: Exports", or, for tables
+# that share a heading, "Table 2 of 3: Exports".
+_TABLE_AREA_NAME = re.compile(r"Table(?: (\d+) of (\d+))?(?:: (.+))?")
+
+
+def test_each_guide_table_scroll_area_has_its_own_name(pages: dict[str, str]) -> None:
+    """A guide's tables sit in scroll areas that are region landmarks, and a
+    screen reader lists a page's landmarks by name, so no two may share one.
+
+    An area is named after the heading above its table. Tables that share a
+    heading are numbered in reading order. The report guide once had two
+    areas named "Table: ITS technical review", which axe reports as
+    landmark-unique.
+    """
+    areas = 0
+    for route in GUIDE_ROUTES:
+        by_heading: dict[str, list[str]] = {}
+        for label in _parse(pages[route]).table_area_labels:
+            match = _TABLE_AREA_NAME.fullmatch(label)
+            assert match, f"{route}: {label!r}"
+            by_heading.setdefault(match[3] or "", []).append(label)
+        for heading, labels in by_heading.items():
+            ending = f": {heading}" if heading else ""
+            count = len(labels)
+            if count == 1:
+                expected = [f"Table{ending}"]
+            else:
+                expected = [f"Table {n} of {count}{ending}" for n in range(1, count + 1)]
+            assert labels == expected, route
+            areas += count
+    assert areas, "no guide has a table scroll area, so this test checked nothing"

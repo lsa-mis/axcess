@@ -253,7 +253,8 @@ async def test_summary_rail_follows_the_switches_and_resets(
     await playwright_async.expect(
         summary.get_by_role("heading", name="What this scan will do")
     ).to_be_focused()
-    await playwright_async.expect(pages).to_have_value("10000")
+    # The default page limit: PUBLIC_DEFAULTS.max_pages in scanPolicy.ts.
+    await playwright_async.expect(pages).to_have_value("2500")
     await playwright_async.expect(keyboard).to_be_checked()
 
 

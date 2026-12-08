@@ -15,7 +15,9 @@
  *   after the heading above it. At 320 px a wide table scrolls sideways,
  *   which SC 1.4.10 Reflow (Level AA) allows for data tables, but only a
  *   focusable area can be scrolled from the keyboard (SC 2.1.1 Keyboard,
- *   Level A); the name tells a screen reader what it has landed on;
+ *   Level A); the name tells a screen reader what it has landed on. Tables
+ *   that would share a name are numbered, so each area on a page has its
+ *   own (see `wrapTables`);
  * - drops a hand-written "## On this page" list, because Starlight already
  *   shows one from the headings and two lists of the same links is one too
  *   many (COGA: no duplicate controls for one function). GitHub readers
@@ -108,20 +110,58 @@ export function splitTitle(markdown: string): { title: string; body: string } {
   return { title: match[1].trim(), body: body.trimStart() };
 }
 
+/**
+ * Wraps each table in a scroll area named after the heading above it, such
+ * as "Table: Exports". When more than one table on a page would get the same
+ * name, they are numbered in reading order instead: "Table 1 of 2: ITS
+ * technical review", then "Table 2 of 2: ITS technical review".
+ *
+ * Why: each scroll area is a region landmark, and a screen reader lists a
+ * page's landmarks by name. Two areas with one name cannot be told apart in
+ * that list. The report guide gained a second table under one heading, both
+ * areas were named "Table: ITS technical review", and the site's axe check
+ * failed on its landmark-unique rule (a best-practice rule: "Landmarks
+ * should have a unique role or role/label/title (i.e. accessible name)
+ * combination").
+ *
+ * Rejected: asking every guide to put a heading above each table. Guides are
+ * written to read well on GitHub, where nobody sees these names, so the next
+ * second table would fail the site's tests again. Also rejected: naming a
+ * table after its column headings. Two tables can share those too, and they
+ * were not written to be a name. A guide that wants a more telling name for
+ * a table can still give that table a heading of its own.
+ *
+ * Standard: WAI-ARIA Authoring Practices, Landmark Regions
+ * (https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/): "If a page
+ * includes more than one region landmark, each should have a unique label".
+ */
 export function wrapTables(html: string): string {
-  let out = "";
-  let last = 0;
-  let heading = "";
   const re = /<h([2-4])[^>]*>([\s\S]*?)<\/h\1>|<table>([\s\S]*?)<\/table>/g;
+  // First pass: the heading above each table, and how many tables share it.
+  const tables: { at: number; html: string; heading: string }[] = [];
+  const sharing = new Map<string, number>();
+  let heading = "";
   for (let m = re.exec(html); m; m = re.exec(html)) {
     if (m[2] !== undefined) {
       heading = m[2].replace(/<[^>]+>/g, "").trim();
       continue;
     }
-    const name = (heading ? `Table: ${heading}` : "Table").replace(/"/g, "&quot;");
-    out += html.slice(last, m.index);
-    out += `<div class="ax-table-scroll" role="region" tabindex="0" aria-label="${name}">${m[0]}</div>`;
-    last = m.index + m[0].length;
+    tables.push({ at: m.index, html: m[0], heading });
+    sharing.set(heading, (sharing.get(heading) ?? 0) + 1);
+  }
+  // Second pass: wrap each table, and number the ones that share a heading.
+  const seen = new Map<string, number>();
+  let out = "";
+  let last = 0;
+  for (const table of tables) {
+    const total = sharing.get(table.heading) ?? 1;
+    const nth = (seen.get(table.heading) ?? 0) + 1;
+    seen.set(table.heading, nth);
+    const kind = total > 1 ? `Table ${nth} of ${total}` : "Table";
+    const name = (table.heading ? `${kind}: ${table.heading}` : kind).replace(/"/g, "&quot;");
+    out += html.slice(last, table.at);
+    out += `<div class="ax-table-scroll" role="region" tabindex="0" aria-label="${name}">${table.html}</div>`;
+    last = table.at + table.html.length;
   }
   return out + html.slice(last);
 }
