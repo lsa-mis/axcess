@@ -17,8 +17,16 @@ from typing import TYPE_CHECKING, Any
 from audit.labels import (
     CHANGE_LABEL,
     CHECK_LABEL,
+    DOCUMENT_CHECK_PROBLEM,
+    DOCUMENT_REF_LABEL,
+    DOCUMENT_RESULT_HELP,
+    DOCUMENT_RESULT_LABEL,
+    DOCUMENT_TYPE_LABEL,
     EXPERT_REVIEW_LABEL,
+    HIDDEN_CAUSE_TERMS,
+    IMPACT_LABEL,
     MANUAL_RESULT_LABEL,
+    REVIEW_DECISION_LABEL,
     REVIEW_LANE_LABELS,
     SCAN_END_LABEL,
     SCAN_NOT_FINISHED_LABEL,
@@ -550,3 +558,277 @@ def expert_review(_given: Any, result: Any) -> Iterator[str]:
             "one. This does not show that the site meets WCAG."
         )
     yield f"To see the manual checks: axcess manual-check list {number}"
+
+
+# -------------------------------------------------------------------- pages
+
+
+def _loaded(page: dict[str, Any]) -> str:
+    """How a page loaded, from the server's answer to the scan."""
+    if page["status_code"] is None:
+        return "Did not load"
+    if page["status_code"] >= 400:
+        return f"The site answered with an error, HTTP {page['status_code']}"
+    return "Loaded"
+
+
+def page_list(given: catalogue.PageList, result: Any) -> Iterator[str]:
+    yield (
+        f"Pages in report #{given.report}: {result['total']:,}. "
+        f"Did not load: {result['not_loaded_count']:,}. "
+        f"The site answered with an error: {result['error_status_count']:,}."
+    )
+    for row in result["pages"]:
+        title = f" “{text(row['title'])}”" if row["title"] else ""
+        yield (
+            f"Page #{row['page_id']}: {text(row['url'])}{title} ({_loaded(row)}, "
+            f"{_count(row['occurrence_count'], 'occurrence')}, "
+            f"{_count(row['image_count'], 'image')}, "
+            f"{_count(row['page_state_count'], 'page state')}) {row['app_address']}"
+        )
+    seen = given.offset + len(result["pages"])
+    if seen < result["total"]:
+        yield f"There are more. To see them, add --offset {seen}."
+    yield PAGE_TEXT_NOTICE
+
+
+def page(given: catalogue.PageShow, result: Any) -> Iterator[str]:
+    yield f"Page #{result['page_id']}: {text(result['url'])}"
+    if result["title"]:
+        yield f"Title: {text(result['title'])}"
+    yield f"How it loaded: {_loaded(result)}"
+    yield f"Scanned: {_when(result['fetched_at'])}"
+    yield f"Occurrences: {result['total_occurrences']:,}"
+    for row in result["occurrences"]:
+        criterion = f", WCAG {row['wcag_sc']}" if row["wcag_sc"] else ""
+        impact = f", {IMPACT_LABEL[row['impact']]}" if row["impact"] in IMPACT_LABEL else ""
+        after = f", after clicking {text(row['revealed_by'])}" if row["revealed_by"] else ""
+        yield (
+            f"Occurrence #{row['occurrence']}: {text(row['help'])} "
+            f"({CHECK_LABEL.get(row['pipeline'], text(row['pipeline']))}{criterion}{impact}, "
+            f"{STATUS_LABEL.get(row['status'], text(row['status']))}{after}) "
+            f"at {text(row['target_selector'])}{_decided(row['review'])}"
+        )
+    yield from _shown(len(result["occurrences"]), result["total_occurrences"], "occurrences")
+    yield f"Images: {result['total_images']:,}"
+    for image in result["images"]:
+        alt = (
+            "no alt text" if image["alt_text"] is None else f"alt text “{text(image['alt_text'])}”"
+        )
+        inside = f", text in the image “{text(image['ocr_text'])}”" if image["ocr_text"] else ""
+        yield (
+            f"Image on page #{image['image_on_page']}: {text(image['src_url_canonical'])} "
+            f"({alt}{inside}){_decided(image['review'])}"
+        )
+    yield from _shown(len(result["images"]), result["total_images"], "images")
+    yield f"To see its code: axcess page code {given.report} {given.page}"
+    yield f"In the app: {result['app_address']}"
+    yield PAGE_TEXT_NOTICE
+
+
+def _decided(review: dict[str, Any] | None) -> str:
+    if not review:
+        return ""
+    notes = f" Notes: {text(review['notes'])}" if review["notes"] else ""
+    return f". {REVIEW_DECISION_LABEL[review['decision'] or 'none']}.{notes}"
+
+
+def page_states(given: catalogue.PageStates, result: Any) -> Iterator[str]:
+    if not result["states"]:
+        yield (
+            "The scan saved no page states for this page."
+            if result["kept_copies"]
+            else "The scan was set not to keep saved copies, so it kept no page states."
+        )
+        return
+    yield f"Page states of page #{given.page}, {text(result['url'])}: {result['total']:,}"
+    for state in result["states"]:
+        path = " then ".join(f"“{text(label)}”" for label in state["path_labels"])
+        # The key whole: it is what is typed to see the state.
+        key = _one_line(state["state_key"])
+        yield f"After clicking {path or text(state['revealed_by'])}: {key}"
+    yield from _shown(len(result["states"]), result["total"], "page states")
+    yield f"To see the code of one: axcess page code {given.report} {given.page} --state KEY"
+    yield f"In the app: {result['app_address']}"
+    yield PAGE_TEXT_NOTICE
+
+
+_CODE_FROM = {
+    "stored": "as it loaded in the scan",
+    "state": "after the scan clicked something",
+    "live": "loaded again just now, because the scan kept no copy. It may have changed since",
+}
+
+
+def page_code(_given: catalogue.PageCode, result: Any) -> Iterator[str]:
+    yield f"Code of page #{result['page_id']}, {text(result['url'])}"
+    yield f"The page {_CODE_FROM[result['source']]}."
+    first, last = result["start"] + 1, result["start"] + len(result["code"])
+    yield f"Characters {first:,} to {last:,} of {result['total_characters']:,}:"
+    for line in result["code"].splitlines():
+        # Marked, so that no line of a page can look like one of Axcess's own.
+        yield "| " + "".join(char if char.isprintable() else " " for char in line)
+    if result["next_start"] is not None:
+        yield f"There is more. To see it, add --start {result['next_start']}."
+    yield f"In the app: {result['app_address']}"
+    yield PAGE_TEXT_NOTICE
+
+
+def page_review(_given: catalogue.PageReview, result: Any) -> Iterator[str]:
+    for number in result["occurrences"]:
+        yield f"Occurrence #{number}: {REVIEW_DECISION_LABEL[result['decision'] or 'none']}"
+    for number in result["images_on_page"]:
+        yield f"Image on page #{number}: {REVIEW_DECISION_LABEL[result['decision'] or 'none']}"
+    if result["notes"]:
+        yield f"Notes: {_one_line(result['notes'])}"
+    yield f"In the app: {result['app_address']}"
+
+
+# ---------------------------------------------------------------- documents
+
+
+def document_list(given: catalogue.DocumentList, result: Any) -> Iterator[str]:
+    counts = ", ".join(
+        f"{label} {result['counts'][stored]:,}" for stored, label in DOCUMENT_RESULT_LABEL.items()
+    )
+    yield f"Documents in report #{given.report}: {result['total_unfiltered']:,}. {counts}."
+    if not result["documents"]:
+        if result["total_unfiltered"]:
+            yield "No documents match."
+        return
+    for row in result["documents"]:
+        yield (
+            f"Document #{row['document']}: {text(row['name'])} "
+            f"({DOCUMENT_TYPE_LABEL[row['file_type']]}, "
+            f"on {_count(row['referring_page_count'], 'page')}). "
+            f"Accessibility problems? {DOCUMENT_RESULT_LABEL[row['status']]}."
+            f"{_document_found(row)} {row['app_address']}"
+        )
+    yield from _shown(len(result["documents"]), result["total"], "documents")
+    yield f"To see one: axcess document show {given.report} {result['documents'][0]['document']}"
+    yield PAGE_TEXT_NOTICE
+
+
+def _document_found(row: dict[str, Any]) -> str:
+    found = [
+        f" {label}: {', '.join(DOCUMENT_CHECK_PROBLEM[check] for check in checks)}."
+        for label, checks in (
+            ("Problems", row["failed_checks"]),
+            ("Possible problems", row["possible_problems"]),
+        )
+        if checks
+    ]
+    if row["why_not_checked"]:
+        found.append(f" {row['why_not_checked']}")
+    if row["same_as"]:
+        found.append(f" The same file as #{row['same_as']['file_id']}.")
+    return "".join(found)
+
+
+_CHECK_RESULT = {
+    "problem": "Problem",
+    "possible_problem": "Possible problem. A person must check it",
+    "no_problem_found": "No problem found",
+}
+
+
+def document(given: catalogue.DocumentShow, result: Any) -> Iterator[str]:
+    yield f"Document #{result['document']}: {text(result['name'])}"
+    yield f"Address: {text(result['url'])}"
+    yield f"Type: {DOCUMENT_TYPE_LABEL[result['file_type']]}"
+    if result["is_form"]:
+        yield "It has a form to fill in."
+    if result["page_count"]:
+        yield f"Length: {_count(result['page_count'], 'page')}"
+    yield f"Created, as the file says: {text((result['created_at'] or '')[:10]) or 'Not known'}"
+    yield (
+        f"Accessibility problems? {DOCUMENT_RESULT_LABEL[result['status']]}. "
+        f"{result['why_not_checked'] or DOCUMENT_RESULT_HELP[result['status']]}"
+    )
+    if result["same_as"]:
+        yield f"The same file as document #{result['same_as']['file_id']}, at another address."
+    for check in result["checks"]:
+        yield f"{check['name']}: {_CHECK_RESULT[check['result']]}. {check['why_it_matters']}"
+    for row in result["pages"]:
+        yield (
+            f"On page #{row['page_id']}: {text(row['page_url'])} "
+            f"({'; '.join(_way(way) for way in row['ways'])}) {row['app_address']}"
+        )
+    yield from _shown(len(result["pages"]), result["total_pages"], "pages")
+    yield f"In the app: {result['app_address']}"
+    yield PAGE_TEXT_NOTICE
+
+
+def _way(way: dict[str, Any]) -> str:
+    """How a page shows a document."""
+    kind = DOCUMENT_REF_LABEL.get(way["how"], "Link")
+    said = f" “{text(way['link_text'])}”" if way["link_text"] else " without text"
+    after = f", after clicking {text(way['revealed_by'])}" if way["revealed_by"] else ""
+    return f"{kind}{said}{after}"
+
+
+def _code_places(places: list[dict[str, Any]]) -> Iterator[str]:
+    for place in places:
+        yield (
+            f"In the page code: number {place['index'] + 1} of {place['total']} elements that "
+            f"match {text(place['selector'])}"
+        )
+
+
+def document_links(given: catalogue.DocumentOnPage, result: Any) -> Iterator[str]:
+    yield f"Document #{given.document}, {text(result['name'])}, on page #{given.page}:"
+    for way in result["refs"]:
+        yield _way(way)
+    if result["saved_copy"]:
+        yield from _code_places(result["places"])
+    else:
+        yield "The scan kept no copy of this page, so Axcess cannot say where in the code it is."
+    yield f"To see the page's code: axcess page code {given.report} {given.page}"
+    yield PAGE_TEXT_NOTICE
+
+
+def document_hidden_links(_given: catalogue.DocumentHiddenLinks, result: Any) -> Iterator[str]:
+    for row in result["pages"]:
+        yield f"Page #{row['page_id']}: {_hidden_links(row)}"
+    for number in result["not_on_pages"]:
+        yield f"Page #{number}: The document is not on this page."
+
+
+def _hidden_links(row: dict[str, Any]) -> str:
+    """In the words of the app's document page (``hiddenLinksWords``)."""
+    hidden, links = row["hidden"], row["links"]
+    if hidden is None:
+        return (
+            "Not checked. The scan kept no copy of the page, or the link shows only after a click."
+        )
+    if hidden == 0:
+        return "No link to it is hidden when the page loads."
+    causes = ", ".join(HIDDEN_CAUSE_TERMS.get(cause, text(cause)) for cause in row["causes"])
+    when = f"hidden when the page loads{f' ({causes})' if causes else ''}."
+    if hidden < links:
+        count = f"{hidden} of {links} links are {when}"
+    else:
+        count = f"The link is {when}" if links == 1 else f"All {links} links are {when}"
+    readable, them = row["screen_reader"] or 0, "it" if hidden == 1 else "them"
+    if readable == 0:
+        return f"{count} Screen readers skip {them} too."
+    some = them if readable >= hidden else f"{readable} of them"
+    return f"{count} Screen readers can still read {some}."
+
+
+def document_link_states(given: catalogue.DocumentOnPage, result: Any) -> Iterator[str]:
+    if not result["checked"]:
+        yield "Axcess could not check this page: it has no saved copy with its styles."
+        return
+    for state in result["states"]:
+        yield f"Page state: {_one_line(state['state_key'])}"
+        yield from _code_places(state["places"])
+    if not result["states"]:
+        yield "No page state shows a link to it that the page hid when it loaded."
+    if result["never_shown"]:
+        yield f"Hidden in every page state: {_count(result['never_shown'], 'link')}"
+    if result["unchecked_states"]:
+        yield f"Not checked: {_count(result['unchecked_states'], 'page state')}"
+    if result["states"]:
+        yield f"To see one: axcess page code {given.report} {given.page} --state KEY"
+        yield PAGE_TEXT_NOTICE

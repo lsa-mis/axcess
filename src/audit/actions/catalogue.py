@@ -25,11 +25,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from audit.actions import plain
 from audit.labels import (
     CHANGE_LABEL,
+    DOCUMENT_CHECK_NAME,
+    DOCUMENT_CHECK_WHY,
+    DOCUMENT_RESULT_LABEL,
     EXPERT_REVIEW_LABEL,
     EXPORT_FORMAT_LABEL,
     MANUAL_RESULT_LABEL,
     REVIEW_LANE_LABELS,
     STATUS_LABEL,
+    document_reason,
 )
 from audit.scan_defaults import SCAN_DEFAULTS
 
@@ -135,6 +139,16 @@ def page_address(scan_id: int, page_id: int) -> str:
     return f"/scans/{scan_id}/pages/{page_id}"
 
 
+def document_address(scan_id: int, file_id: int) -> str:
+    return f"/scans/{scan_id}/documents/{file_id}"
+
+
+def inspector_address(scan_id: int, page_id: int, state: str | None = None) -> str:
+    """The page inspector: the page, or one of its page states."""
+    chosen = f"?state={quote(state, safe='')}" if state else ""
+    return f"{page_address(scan_id, page_id)}/inspect{chosen}"
+
+
 def occurrence_address(scan_id: int, page_id: int, occurrence: int) -> str:
     """The occurrence itself, on its page's screen."""
     return f"{page_address(scan_id, page_id)}#finding-{occurrence}"
@@ -156,6 +170,10 @@ StatusWord = Literal["new", "reviewing", "in-progress", "fixed", "accepted-risk"
 HowSureWord = Literal["mostly-sure", "measured", "not-sure", "for-information"]
 ManualResultWord = Literal["not-started", "pass", "fail", "not-tested", "needs-follow-up"]
 ExpertReviewWord = Literal["draft", "in-progress", "complete"]
+#: The three choices of "Checked by a person" (``REVIEW_DECISION_LABEL``).
+DecisionWord = Literal["problem", "repeat", "not-checked"]
+PageSortWord = Literal["load-problems", "address", "occurrences", "images", "page-states"]
+DocumentResultWord = Literal["mostly-sure", "not-sure", "could-not-check"]
 ChangeWord = Literal["new", "still-found", "no-longer-found"]
 FileWord = Literal[
     "issue-types",
@@ -177,6 +195,20 @@ STATUS_BY_WORD = {word(label): stored for stored, label in STATUS_LABEL.items()}
 HOW_SURE_BY_WORD = {word(label): stored for stored, label in REVIEW_LANE_LABELS.items()}
 MANUAL_RESULT_BY_WORD = {word(label): stored for stored, label in MANUAL_RESULT_LABEL.items()}
 EXPERT_REVIEW_BY_WORD = {word(label): stored for stored, label in EXPERT_REVIEW_LABEL.items()}
+DECISION_BY_WORD: dict[DecisionWord, str | None] = {
+    "problem": "report",
+    "repeat": "repeat",
+    "not-checked": None,
+}
+DOCUMENT_RESULT_BY_WORD = {word(label): stored for stored, label in DOCUMENT_RESULT_LABEL.items()}
+#: The list's columns, each the way round that puts what to look at first.
+PAGE_SORT_BY_WORD: dict[PageSortWord, str] = {
+    "load-problems": "load_desc",
+    "address": "url_asc",
+    "occurrences": "occurrences_desc",
+    "images": "images_desc",
+    "page-states": "states_desc",
+}
 WORD_BY_CHANGE = {stored: word(label) for stored, label in CHANGE_LABEL.items()}
 
 #: The files a report can be saved as, by the word typed for each: the ones the
@@ -363,6 +395,155 @@ class ImageSetStatus(ActionInput):
 
     def wire(self) -> dict[str, Any]:
         return {**super().wire(), "status": STATUS_BY_WORD[self.status]}
+
+
+PageNumber = Field(
+    serialization_alias="page_id", ge=1, description="The page's number, from the list of pages."
+)
+
+
+class PageList(ActionInput):
+    report: int = ReportNumber
+    sort: PageSortWord = Field(
+        default="load-problems",
+        description="What comes first. load-problems: pages that did not load. The others: the "
+        "address from A to Z, or the pages with the most.",
+    )
+    limit: int = Field(default=50, ge=1, le=200, description="The most to show.")
+    offset: int = Field(default=0, ge=0, description="How many to pass over first.")
+
+    def wire(self) -> dict[str, Any]:
+        return {**super().wire(), "sort": PAGE_SORT_BY_WORD[self.sort]}
+
+
+class PageShow(ActionInput):
+    report: int = ReportNumber
+    page: int = PageNumber
+    limit: int = Limit
+
+
+class PageStates(ActionInput):
+    report: int = ReportNumber
+    page: int = PageNumber
+    limit: int = Limit
+
+    def wire(self) -> dict[str, Any]:
+        # A page state that no page has: the answer still lists them all, and
+        # the server never loads the page again, as it does for a page without
+        # a saved copy.
+        return {**super().wire(), "state": "-"}
+
+
+class PageCode(ActionInput):
+    report: int = ReportNumber
+    page: int = PageNumber
+    state: str | None = Field(
+        default=None,
+        max_length=700,
+        description="The key of a page state (state_key): the page after something was clicked. "
+        "Left out: the page as it loaded.",
+    )
+    find: str | None = Field(
+        default=None,
+        exclude=True,
+        min_length=1,
+        max_length=2000,
+        description="Begin just before the first place with this exact text, such as an "
+        "occurrence's element code.",
+    )
+    start: int = Field(
+        default=0, ge=0, exclude=True, description="How many characters to pass over first."
+    )
+    characters: int = Field(
+        default=10_000, ge=1, le=40_000, exclude=True, description="The most to show."
+    )
+
+
+class PageReview(ActionInput):
+    report: int = ReportNumber
+    page: int = PageNumber
+    decision: DecisionWord = Field(
+        description="What a person decided after they looked. problem: a real problem to report. "
+        "repeat: the same as one already reported, such as a menu on another page. not-checked: "
+        "take a decision back.",
+    )
+    occurrence: list[int] | None = Field(
+        default=None,
+        serialization_alias="a11y_finding_ids",
+        max_length=50,
+        description="An occurrence's number. Can be given more than once.",
+    )
+    image_on_page: list[int] | None = Field(
+        default=None,
+        serialization_alias="page_image_ids",
+        max_length=50,
+        description="The number of an image's place on this page (image_on_page). Can be given "
+        "more than once.",
+    )
+    notes: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Notes for the people who fix it. They are in the saved files. Left out: the "
+        "notes stay as they are.",
+    )
+
+    @model_validator(mode="after")
+    def _something_to_review(self) -> PageReview:
+        if not self.occurrence and not self.image_on_page:
+            raise ValueError("Give at least one occurrence or image-on-page.")
+        return self
+
+    def wire(self) -> dict[str, Any]:
+        # Sent when it is nothing too: that takes a decision back.
+        return {**super().wire(), "decision": DECISION_BY_WORD[self.decision]}
+
+
+DocumentNumber = Field(
+    serialization_alias="file_id",
+    ge=1,
+    description="The document's number, from the list of documents.",
+)
+
+
+class DocumentList(ActionInput):
+    report: int = ReportNumber
+    result: DocumentResultWord | None = Field(
+        default=None,
+        exclude=True,
+        description="Only documents with this answer to “Accessibility problems?”.",
+    )
+    search: str | None = Field(
+        default=None, exclude=True, description="Only documents with this in the name or address."
+    )
+    limit: int = Limit
+
+    def wire(self) -> dict[str, Any]:
+        # Every document at once (``linked_files_queries.MAX_LIMIT``), as the
+        # app asks for them: they are chosen from here.
+        return {**super().wire(), "limit": 5000}
+
+
+class DocumentShow(ActionInput):
+    report: int = ReportNumber
+    document: int = DocumentNumber
+    limit: int = Limit
+
+
+class DocumentOnPage(ActionInput):
+    report: int = ReportNumber
+    document: int = DocumentNumber
+    page: int = PageNumber
+
+
+class DocumentHiddenLinks(ActionInput):
+    report: int = ReportNumber
+    document: int = DocumentNumber
+    pages: list[int] = Field(
+        serialization_alias="page",
+        min_length=1,
+        max_length=50,
+        description="The numbers of pages the document is on.",
+    )
 
 
 class ManualCheckList(ActionInput):
@@ -757,6 +938,245 @@ def _report_files(given: ReportFiles, answer: Any) -> Any:
     }
 
 
+def _page_list(given: PageList, answer: Any) -> Any:
+    return {
+        "report": given.report,
+        "total": answer["total"],
+        "not_loaded_count": answer["not_loaded_count"],
+        "error_status_count": answer["error_status_count"],
+        "pages": [
+            _with_address(page, page_address(given.report, page["page_id"]))
+            for page in answer["pages"]
+        ],
+    }
+
+
+#: What a page says about an occurrence. Its element code and the rule's own
+#: evidence are in ``occurrence list``.
+_PAGE_OCCURRENCE_FIELDS = (
+    "pipeline",
+    "rule_id",
+    "wcag_sc",
+    "impact",
+    "help",
+    "target_selector",
+    "failure_summary",
+    "status",
+    "revealed_by",
+    "revealed_state_key",
+    "can_suggest",
+    "review",
+)
+_PAGE_IMAGE_FIELDS = (
+    "issue_key",
+    "src_url_canonical",
+    "alt_text",
+    "ocr_text",
+    "can_suggest",
+    "review",
+)
+
+
+def _page(given: PageShow, answer: Any) -> Any:
+    page, found = answer["page"], answer["a11y_findings"]
+    # One row for each time an image was analyzed; the newest is first.
+    images = {image["occurrence_id"]: image for image in reversed(answer["image_occurrences"])}
+    places = sorted(images.values(), key=lambda image: image["position"])
+    return {
+        "report": given.report,
+        "page_id": page["id"],
+        "url": page["url_normalized"],
+        "title": page["title"],
+        "status_code": page["status_code"],
+        "fetched_at": page["fetched_at"],
+        "total_occurrences": len(found),
+        "occurrences": [
+            {
+                "occurrence": row["id"],
+                **{name: row[name] for name in _PAGE_OCCURRENCE_FIELDS},
+                "app_address": occurrence_address(given.report, given.page, row["id"]),
+            }
+            for row in found[: given.limit]
+        ],
+        "total_images": len(places),
+        "images": [
+            {
+                "image_on_page": image["occurrence_id"],
+                **{name: image[name] for name in _PAGE_IMAGE_FIELDS},
+            }
+            for image in places[: given.limit]
+        ],
+        "app_address": page_address(given.report, given.page),
+    }
+
+
+def _page_states(given: PageStates, answer: Any) -> Any:
+    states = answer["states"]
+    return {
+        "report": given.report,
+        "page_id": given.page,
+        "url": answer["page"]["url"],
+        "kept_copies": answer["store_rendered_html"],
+        "total": len(states),
+        "states": [
+            {
+                "state_key": state["state_key"],
+                "revealed_by": state["revealed_by"],
+                "path_labels": state["path_labels"],
+                "app_address": inspector_address(given.report, given.page, state["state_key"]),
+            }
+            for state in states[: given.limit]
+        ],
+        "app_address": inspector_address(given.report, given.page),
+    }
+
+
+#: How much comes before what ``find`` found, so that the element around it shows.
+_CODE_BEFORE = 300
+
+
+def _page_code(given: PageCode, answer: Any) -> Any:
+    render = answer["render"]
+    if not render["ok"]:
+        raise RefusedError(render["error"])
+    code = render["dom_html"]
+    start = given.start
+    if given.find:
+        place = code.find(given.find, start)
+        if place < 0:
+            raise NotThereError(
+                "This text is not in the page code. Its spaces, quote marks and order must be "
+                "exactly the same: try a shorter part."
+            )
+        start = max(start, place - _CODE_BEFORE)
+    end = start + given.characters
+    return {
+        "report": given.report,
+        "page_id": given.page,
+        "url": answer["page"]["url"],
+        "state": given.state,
+        # "live": the scan kept no copy, so the page was loaded again just now.
+        "source": render["source"],
+        "saved_at": answer["page"]["captured_at"],
+        "total_characters": len(code),
+        "start": start,
+        "next_start": end if end < len(code) else None,
+        "code": code[start:end],
+        "app_address": inspector_address(given.report, given.page, given.state),
+    }
+
+
+def _page_review(given: PageReview, answer: Any) -> Any:
+    return {
+        "report": given.report,
+        "page_id": given.page,
+        "occurrences": given.occurrence or [],
+        "images_on_page": given.image_on_page or [],
+        **answer,
+        "app_address": inspector_address(given.report, given.page),
+    }
+
+
+_DOCUMENT_LIST_FIELDS = (
+    "name",
+    "url",
+    "file_type",
+    "status",
+    "failed_checks",
+    "possible_problems",
+    "is_form",
+    "off_site",
+    "created_at",
+    "referring_page_count",
+    "same_as",
+)
+
+
+def _document_list(given: DocumentList, answer: Any) -> Any:
+    if not answer["recorded"]:
+        raise RefusedError(
+            f"The scan of report #{given.report} did not look for documents. It may have had the "
+            "document check turned off. To look for them, scan the site again."
+        )
+    result = DOCUMENT_RESULT_BY_WORD.get(given.result or "")
+    words = (given.search or "").lower()
+    files = [
+        file
+        for file in answer["files"]
+        if result in {None, file["status"]}
+        and (words in file["name"].lower() or words in file["url"].lower())
+    ]
+    return {
+        "report": given.report,
+        "counts": answer["counts"],
+        "total_unfiltered": answer["total"],
+        "total": len(files),
+        "documents": [
+            {
+                "document": file["file_id"],
+                **{name: file[name] for name in _DOCUMENT_LIST_FIELDS},
+                "why_not_checked": document_reason(file),
+                "app_address": document_address(given.report, file["file_id"]),
+            }
+            for file in files[: given.limit]
+        ],
+    }
+
+
+def _document(given: DocumentShow, answer: Any) -> Any:
+    file, pages = answer["file"], answer["pages"]
+
+    def found(check: str) -> str:
+        if check in file["failed_checks"]:
+            return "problem"
+        return "possible_problem" if check in file["possible_problems"] else "no_problem_found"
+
+    return {
+        "report": given.report,
+        "document": file["file_id"],
+        **{
+            name: file[name]
+            for name in (*_DOCUMENT_LIST_FIELDS, "modified_at", "page_count", "checked_as")
+            if name not in {"failed_checks", "possible_problems"}
+        },
+        "why_not_checked": document_reason(file),
+        "checks": [
+            {
+                "check": check,
+                "name": DOCUMENT_CHECK_NAME[check],
+                "result": found(check),
+                "why_it_matters": DOCUMENT_CHECK_WHY[check],
+            }
+            for check in file["checks_run"]
+        ],
+        "total_pages": file["referring_page_count"],
+        "pages": [
+            _with_address(page, page_address(given.report, page["page_id"]))
+            for page in pages[: given.limit]
+        ],
+        "app_address": document_address(given.report, given.document),
+    }
+
+
+def _about_document(given: DocumentOnPage | DocumentHiddenLinks, answer: Any) -> Any:
+    kept = {name: value for name, value in answer.items() if name not in {"scan_id", "file_id"}}
+    return {
+        "report": given.report,
+        "document": given.document,
+        **kept,
+        "app_address": document_address(given.report, given.document),
+    }
+
+
+def _hidden_links(given: DocumentHiddenLinks, answer: Any) -> Any:
+    # The server answers only for pages of this report with the document.
+    if not answer["pages"]:
+        raise NotThereError(f"Document #{given.document} is not on these pages.")
+    answered = {page["page_id"] for page in answer["pages"]}
+    left_out = [number for number in given.pages if number not in answered]
+    return {**_about_document(given, answer), "not_on_pages": left_out}
+
+
 def _manual_check_list(given: ManualCheckList, answer: Any) -> Any:
     wanted = MANUAL_RESULT_BY_WORD.get(given.result or "")
     checks = answer["checks"]
@@ -974,13 +1394,18 @@ GROUPS = {
     "problem appears.",
     "manual-check": "List and record what a person found for each WCAG criterion.",
     "expert-review": "Show and change the expert review of a report: who tested what, and how.",
-    "page": "Save the list of a report's pages.",
+    "page": "List and show a report's pages, their code and page states, and record what a person "
+    "decided about what is on them.",
+    "document": "List and show the documents a report's pages link to.",
     "image": "Save a report's images, and change the status of one that the image text check "
     "found.",
     "scan": "Start, continue and stop a scan, and see how far it is.",
 }
 
 _NO_REPORT = "There is no report #{report}."
+_NO_PAGE = "Report #{report} has no page #{page}, or there is no such report."
+_NO_DOCUMENT = "Report #{report} has no document #{document}, or there is no such report."
+_NOT_ON_PAGE = "Report #{report} has no document #{document} on page #{page}."
 _REPORT_PAGE_TEXT = ("seed_url", "failure_reason", "blocked", "progress")
 #: What a saved file holds is from the scanned site, and an agent may read it.
 _FILE_PAGE_TEXT = ("what is in the file",)
@@ -1213,6 +1638,76 @@ ACTIONS: tuple[Action[Any], ...] = (
         lines=plain.expert_review,
     ),
     Action(
+        name="page list",
+        summary="List the pages a scan visited, with how each loaded and what was found on it.",
+        input=PageList,
+        method="GET",
+        path="/api/scans/{scan_id:int}/pages",
+        missing=_NO_REPORT,
+        result=_page_list,
+        lines=plain.page_list,
+        page_text=("pages[].url", "pages[].title"),
+    ),
+    Action(
+        name="page show",
+        summary="Show one page: its occurrences, its images, and what a person decided about them.",
+        input=PageShow,
+        method="GET",
+        path="/api/scans/{scan_id:int}/pages/{page_id:int}",
+        missing=_NO_PAGE,
+        result=_page,
+        lines=plain.page,
+        page_text=(
+            "url",
+            "title",
+            "occurrences[].help",
+            "occurrences[].target_selector",
+            "occurrences[].failure_summary",
+            "occurrences[].revealed_by",
+            "occurrences[].revealed_state_key",
+            "images[].src_url_canonical",
+            "images[].alt_text",
+            "images[].ocr_text",
+        ),
+    ),
+    Action(
+        name="page states",
+        summary="List a page's states: how it looked after the scan clicked something, such as a "
+        "menu.",
+        input=PageStates,
+        method="GET",
+        path="/api/scans/{scan_id:int}/pages/{page_id:int}/inspect",
+        missing=_NO_PAGE,
+        result=_page_states,
+        lines=plain.page_states,
+        page_text=("url", "states[].state_key", "states[].revealed_by", "states[].path_labels"),
+    ),
+    Action(
+        name="page code",
+        summary="Show a part of a page's code (DOM) as the scan saved it. If the scan kept no "
+        "copy, Axcess loads the page again.",
+        input=PageCode,
+        method="GET",
+        path="/api/scans/{scan_id:int}/pages/{page_id:int}/inspect",
+        missing=_NO_PAGE,
+        result=_page_code,
+        lines=plain.page_code,
+        page_text=("url", "state", "code"),
+        visits_site=True,
+    ),
+    Action(
+        name="page review",
+        summary="Record what a person decided about occurrences on one page: a problem to "
+        "report, or a repeat of one already reported.",
+        input=PageReview,
+        method="PUT",
+        path="/api/scans/{scan_id:int}/pages/{page_id:int}/review",
+        missing="Report #{report} has no page #{page}, or one of these is not on that page. "
+        "Nothing was changed.",
+        result=_page_review,
+        lines=plain.page_review,
+    ),
+    Action(
         name="page export",
         summary="Save the list of a report's pages as a CSV file on this computer. The answer "
         "says where it is.",
@@ -1223,6 +1718,71 @@ ACTIONS: tuple[Action[Any], ...] = (
         lines=plain.saved_file,
         page_text=_FILE_PAGE_TEXT,
         saves_file=True,
+    ),
+    Action(
+        name="document list",
+        summary="List the documents a report's pages link to, such as PDF and Word files, with "
+        "what Axcess found. The ones to fix first are at the top.",
+        input=DocumentList,
+        method="GET",
+        path="/api/scans/{scan_id:int}/documents",
+        missing=_NO_REPORT,
+        result=_document_list,
+        lines=plain.document_list,
+        page_text=("documents[].name", "documents[].url", "documents[].same_as.name"),
+    ),
+    Action(
+        name="document show",
+        summary="Show one document: the result of each check, and the pages it is on.",
+        input=DocumentShow,
+        method="GET",
+        path="/api/scans/{scan_id:int}/documents/{file_id:int}",
+        missing=_NO_DOCUMENT,
+        result=_document,
+        lines=plain.document,
+        page_text=(
+            "name",
+            "url",
+            "same_as.name",
+            "pages[].page_url",
+            "pages[].page_title",
+            "pages[].ways",
+        ),
+    ),
+    Action(
+        name="document links",
+        summary="Show where one page links to a document: the link's text and its place in the "
+        "page code.",
+        input=DocumentOnPage,
+        method="GET",
+        path="/api/scans/{scan_id:int}/documents/{file_id:int}/pages/{page_id:int}",
+        missing=_NOT_ON_PAGE,
+        result=_about_document,
+        lines=plain.document_links,
+        page_text=("name", "refs"),
+    ),
+    Action(
+        name="document hidden-links",
+        summary="Count the links to a document that its pages hide when they load, and say if a "
+        "screen reader can still read them.",
+        input=DocumentHiddenLinks,
+        method="GET",
+        path="/api/scans/{scan_id:int}/documents/{file_id:int}/hidden-links",
+        missing=_NO_DOCUMENT,
+        result=_hidden_links,
+        lines=plain.document_hidden_links,
+    ),
+    Action(
+        name="document link-states",
+        summary="Show which page states of one page show links to a document that the page hid "
+        "when it loaded.",
+        input=DocumentOnPage,
+        method="GET",
+        path="/api/scans/{scan_id:int}/documents/{file_id:int}/pages/{page_id:int}/states",
+        missing=_NOT_ON_PAGE,
+        result=_about_document,
+        lines=plain.document_link_states,
+        page_text=("states[].state_key",),
     ),
     Action(
         name="image export",

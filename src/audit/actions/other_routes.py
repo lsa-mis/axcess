@@ -77,18 +77,9 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
 #: Routes waiting for step 9 of the plan. Each becomes an action, or moves to
 #: ``LEFT_OUT`` with a reason. This list only gets shorter.
 NOT_YET: tuple[str, ...] = (
-    # Pages
-    "GET /api/scans/{scan_id:int}/pages",
-    "GET /api/scans/{scan_id:int}/pages/{page_id:int}",
-    "GET /api/scans/{scan_id:int}/pages/{page_id:int}/inspect",
-    "PUT /api/scans/{scan_id:int}/pages/{page_id:int}/review",
-    # Documents
-    "GET /api/scans/{scan_id:int}/documents",
-    "GET /api/scans/{scan_id:int}/documents/{file_id:int}",
+    # Pictures: how an agent gets one is the developer's to decide
     "GET /api/scans/{scan_id:int}/documents/{file_id:int}/thumbnail",
-    "GET /api/scans/{scan_id:int}/documents/{file_id:int}/hidden-links",
-    "GET /api/scans/{scan_id:int}/documents/{file_id:int}/pages/{page_id:int}",
-    "GET /api/scans/{scan_id:int}/documents/{file_id:int}/pages/{page_id:int}/states",
+    "GET /blobs/{content_hash}",
     # Occurrences
     "GET /api/scans/{scan_id:int}/a11y",
     "GET /api/scans/{scan_id:int}/a11y/by-rule",
@@ -101,7 +92,6 @@ NOT_YET: tuple[str, ...] = (
     "GET /api/scans/{scan_id:int}/images",
     "GET /api/scans/{scan_id:int}/images/{image_id:int}",
     "POST /api/scans/{scan_id:int}/images/{image_id:int}/alt-check",
-    "GET /blobs/{content_hash}",
     # AI suggestions
     "GET /api/suggestions/status",
     "POST /api/scans/{scan_id:int}/suggestions",

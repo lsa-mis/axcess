@@ -69,8 +69,8 @@ fixed, false_positive is not-a-problem, accepted_risk is accepted-risk, in_progr
 in-progress.
 - "No longer found" between two reports is not proof of a fix: the scans may have checked \
 different pages. Say so.
-- A manual check and the expert review record what a person did. Write there only what the \
-person told you. The scan's results, and what you think of them, are never a manual result.
+- A manual check, the expert review and page_review record what a person did. Write there only \
+what the person told you. The scan's results, and what you think of them, are never a person's.
 - A saved file goes to the person's Downloads folder. Tell them its name.
 - Never say that a scan proves a site is accessible or meets WCAG. Automated checks find only \
 some problems, and a person must check the rest.
@@ -152,7 +152,7 @@ def call(name: str, arguments: dict[str, Any], *, server_address: str | None = N
     if len(answer) > MAX_ANSWER_CHARACTERS:
         narrower = [
             option
-            for option in ("limit", "search", "criterion", "status", "change")
+            for option in ("limit", "characters", "search", "criterion", "status", "change")
             if option in action.input.model_fields
         ]
         advice = f" Ask again for less, with: {', '.join(narrower)}." if narrower else ""

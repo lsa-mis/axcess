@@ -85,7 +85,7 @@ from audit.exports.redaction import (
     redact_text,
     redact_url,
 )
-from audit.labels import REVIEW_LANE_LABELS
+from audit.labels import IMPACT_LABEL, REVIEW_LANE_LABELS
 from audit.web import issues as issues_mod
 from audit.web.screen_reader_checks import check_for, plain_text
 
@@ -116,12 +116,6 @@ _STATUS_LABELS = {
     "new": "New",
     "reviewing": "Reviewing",
     "in_progress": "In progress",
-}
-_IMPACT_LABELS = {
-    "critical": "Critical",
-    "serious": "Serious",
-    "moderate": "Moderate",
-    "minor": "Minor",
 }
 _CUT_MARK = " [cut short]"
 
@@ -290,7 +284,7 @@ def _issue_section(
 
     facts = [f"How sure: {REVIEW_LANE_LABELS.get(row.review_lane, row.review_lane)}"]
     if row.impact:
-        facts.append(f"Impact: {_IMPACT_LABELS.get(row.impact, row.impact)}")
+        facts.append(f"Impact: {IMPACT_LABEL.get(row.impact, row.impact)}")
     if row.wcag_sc:
         criterion = f"WCAG {row.wcag_sc}"
         if row.wcag_name:

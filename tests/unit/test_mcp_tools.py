@@ -85,6 +85,8 @@ async def test_the_agents_program_is_told_what_to_ask_about() -> None:
         "scan_stop",
     }
     assert {name for name, hint in hints.items() if hint.open_world_hint} == {
+        # It loads the page again when the scan kept no copy.
+        "page_code",
         "scan_start",
         "scan_continue",
     }

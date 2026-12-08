@@ -246,6 +246,9 @@ repository root with `uv run axcess`:
 | `axcess issue list 12`, `issue show 12 axe:region` | A report's issue types; one with its guidance and pages |
 | `axcess occurrence list 12 --criterion 1.4.3` | Occurrences with their numbers |
 | `axcess occurrence set-status 40 fixed --reason "…"`, `image set-status 3 reviewing` | Change a status |
+| `axcess page list 12`, `page show 12 5`, `page states 12 5`, `page code 12 5 --find "<button"` | The pages; one with its occurrences and images; how it looked after a click; a part of its saved code |
+| `axcess page review 12 5 problem --occurrence 40` | Record "Checked by a person", as the page inspector does |
+| `axcess document list 12`, `document show 12 3`, `document links 12 3 5`, `document hidden-links 12 3 5`, `document link-states 12 3 5` | The documents pages link to; one with its checks and pages; where and how one page shows it |
 | `axcess manual-check list 12`, `manual-check show 12 1.4.3`, `manual-check set-result 12 1.4.3 pass --reason "…"`, `manual-check add-note 12 1.4.3 "…"` | What a person must test; record what they found |
 | `axcess expert-review show 12`, `expert-review update 12 --reviewer "…" --status complete` | Who tested what, and how. Axcess says what is still missing |
 | `axcess scan start https://www.example.edu/ --max-pages 25`, `scan status`, `scan stop 12`, `scan continue 12` | Start a scan, see how far it is, stop it, continue one that was cut off when Axcess closed |

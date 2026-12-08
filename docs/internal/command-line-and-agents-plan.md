@@ -656,11 +656,32 @@ left in `NOT_YET`.
   the DRAFT mark before and without it after. Then each tool through the
   official MCP client.
 
-**Next, in the order of `NOT_YET`:** pages, documents, occurrences, images, AI
-suggestions, New scan (with a scan that starts from a report's settings),
-sign-in scans, what Axcess checks, AI features. To decide there: how an agent
-gets a picture (`/blobs`), and whether an agent may download and remove AI
-models.
+**Pages and documents (built 2026-12-08).** 9 routes; 50 are left in `NOT_YET`.
+
+- **Actions:** `page list|show|states|code|review`,
+  `document list|show|links|hidden-links|link-states`.
+- **Page code comes in parts** (`--find`, `--start`, `--characters`): a page can
+  have two million characters. Each line at a terminal begins with "| ", so that
+  no line of a page can look like one of Axcess's own.
+- **Without a saved copy the server loads the page again**, as the page inspector
+  does, so `page code` is marked as reaching beyond this computer. `page states`
+  never does that.
+- **`page review` is the inspector's "Checked by a person"**, by occurrence
+  number. Agents are told to write there only what the person told them. The
+  security event log has `occurrence.review`.
+- **Not here: a document's picture.** How an agent gets a picture is still to be
+  decided.
+- **Shown** on 127.0.0.1 with the fixture site, by command and through the MCP
+  client: documents of each result, a link hidden in a menu, page states five
+  clicks deep, and a page without a saved copy.
+- **Careful with the fixture site:** it has a link to a made-up Google Docs
+  address. A scan with the document check on asks Google for it. Scan a copy
+  without that link.
+
+**Next, in the order of `NOT_YET`:** occurrences, images, AI suggestions, New scan (with a scan that starts from a report's settings),
+sign-in scans, what Axcess checks, AI features. To decide: how an agent gets a
+picture (`/blobs` and a document's thumbnail). Decided (the developer,
+2026-12-08): an agent may download and remove AI models.
 
 ### Who can drive the server, and how
 
@@ -768,7 +789,7 @@ Still the developer's decision, not started:
 | 7 | MCP server over the catalogue: `axcess mcp` (`src/audit/actions/mcp_tools.py`, the `mcp` package); see "Step 7 in detail" | Built and shown, tests pass |
 | 7b | Security event log of command and MCP actions, and of the window's: `web/security_log.py`; see "Step 7b in detail" | Built and shown, tests pass |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
-| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review built and shown, tests not run. 59 routes left |
+| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review, pages and documents built and shown, tests not run. 50 routes left |
 | 10 | Starting the server without a window when the app is closed | Not started |
 | 11 | Each screen's state in its address | Not started |
 | 12 | Installed copies: second program, data folder, PATH | Not started |

@@ -86,6 +86,7 @@ _EVENTS: tuple[tuple[str, re.Pattern[str], str], ...] = tuple(
             _SCAN + r"/manual-checks/(?P<criterion>[\d.]+)/evidence",
             "manual_check.add_note",
         ),
+        ("PUT", _SCAN + r"/pages/(?P<page>\d+)/review", "occurrence.review"),
         ("PUT", _SCAN + r"/evaluation", "expert_review.change"),
         ("PUT", r"/api/program-access", "setting.program_access"),
         ("POST", r"/api/open-links", "link.make"),

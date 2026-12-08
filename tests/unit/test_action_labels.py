@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import get_args
@@ -10,25 +11,34 @@ import pytest
 
 from audit import labels
 from audit.actions.catalogue import (
+    DECISION_BY_WORD,
+    DOCUMENT_RESULT_BY_WORD,
     EXPERT_REVIEW_BY_WORD,
     FILE_BY_WORD,
     HOW_SURE_BY_WORD,
     MANUAL_RESULT_BY_WORD,
+    PAGE_SORT_BY_WORD,
     STATUS_BY_WORD,
     WORD_BY_CHANGE,
     ChangeWord,
+    DecisionWord,
+    DocumentResultWord,
     ExpertReviewWord,
     FileWord,
     HowSureWord,
     ManualResultWord,
+    PageSortWord,
     StatusWord,
 )
 from audit.evaluation import OUTCOMES
+from audit.occurrence_reviews import DECISIONS
+from audit.web import pages_queries
 from audit.web.export_options import PANEL_FORMATS
 
 FRONTEND = Path(__file__).resolve().parents[2] / "src/audit/web/frontend/src"
 TERMS = FRONTEND / "lib/terms.ts"
 CHANGES = FRONTEND / "components/compare/ChangeTag.tsx"
+HIDDEN = FRONTEND.parents[2] / "rules/hidden_at_load.js"
 MANUAL_CHECKS = FRONTEND / "routes/ProtectedManualChecks.tsx"
 
 
@@ -41,14 +51,41 @@ MANUAL_CHECKS = FRONTEND / "routes/ProtectedManualChecks.tsx"
         ("EXPORT_FORMAT_LABEL", "EXPORT_FORMAT_LABEL", TERMS),
         ("CHANGE_LABEL", "CHANGE_LABEL", CHANGES),
         ("MANUAL_RESULT_LABEL", "OUTCOME_LABELS", MANUAL_CHECKS),
+        ("IMPACT_LABEL", "IMPACT_LABEL", TERMS),
+        ("REVIEW_DECISION_LABEL", "REVIEW_DECISION_LABEL", TERMS),
+        ("DOCUMENT_RESULT_LABEL", "LINKED_FILE_STATUS_LABEL", TERMS),
+        ("DOCUMENT_RESULT_HELP", "LINKED_FILE_STATUS_HELP", TERMS),
+        ("DOCUMENT_TYPE_LABEL", "LINKED_FILE_TYPE_LABEL", TERMS),
+        ("DOCUMENT_REASON_TEXT", "LINKED_FILE_REASON_TEXT", TERMS),
+        ("DOCUMENT_CHECK_PROBLEM", "LINKED_FILE_CHECK_PROBLEM", TERMS),
+        ("DOCUMENT_CHECK_NAME", "LINKED_FILE_CHECK_NAME", TERMS),
+        ("DOCUMENT_CHECK_WHY", "LINKED_FILE_CHECK_WHY", TERMS),
+        ("DOCUMENT_REF_LABEL", "LINKED_FILE_REF_LABEL", TERMS),
+        ("HIDDEN_CAUSE_TERMS", "HIDDEN_CAUSE_TERMS", HIDDEN),
     ],
 )
 def test_labels_match_the_apps(name: str, in_app_as: str, file: Path) -> None:
     source = file.read_text(encoding="utf-8")
-    match = re.search(rf"const {in_app_as}: [^=]+ = \{{(.*?)\n\}};", source, re.DOTALL)
+    match = re.search(rf"const {in_app_as}(?:: [^=]+)? = \{{(.*?)\n\}};", source, re.DOTALL)
     assert match is not None
-    in_app = dict(re.findall(r'^\s+(\w+): "([^"]+)",$', match.group(1), re.MULTILINE))
+    entries = re.sub(r"^\s*//.*$", "", match.group(1), flags=re.MULTILINE)
+    in_app = {
+        key.strip('"'): _text(value)
+        for key, value in re.findall(
+            r"""^\s*("[^"]+"|\w+):\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'),$""",
+            entries,
+            re.MULTILINE,
+        )
+    }
+    assert in_app
     assert getattr(labels, name) == in_app
+
+
+def _text(literal: str) -> str:
+    """The text of a JavaScript string in either kind of quote mark."""
+    if literal.startswith("'"):
+        literal = json.dumps(literal[1:-1].replace("\\'", "'"))
+    return str(json.loads(literal))
 
 
 def test_the_not_finished_label_matches_the_apps() -> None:
@@ -66,6 +103,11 @@ def test_every_label_can_be_typed() -> None:
     assert set(MANUAL_RESULT_BY_WORD.values()) == OUTCOMES == set(labels.MANUAL_RESULT_LABEL)
     assert tuple(EXPERT_REVIEW_BY_WORD) == get_args(ExpertReviewWord)
     assert set(EXPERT_REVIEW_BY_WORD.values()) == set(labels.EXPERT_REVIEW_LABEL)
+    assert tuple(DECISION_BY_WORD) == get_args(DecisionWord)
+    assert set(DECISION_BY_WORD.values()) == {*DECISIONS, None}
+    assert tuple(DOCUMENT_RESULT_BY_WORD) == get_args(DocumentResultWord)
+    assert tuple(PAGE_SORT_BY_WORD) == get_args(PageSortWord)
+    assert set(PAGE_SORT_BY_WORD.values()) <= set(get_args(pages_queries.PageSort))
 
 
 def test_every_file_the_app_offers_can_be_saved() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from audit.db import repo
 from audit.db.schema import connect
 
 from .conftest import through
+from .test_documents_route import _seed_documents
 
 pytestmark = pytest.mark.ui
 
@@ -256,3 +258,94 @@ def test_a_person_records_the_manual_checks_and_finishes_the_review(
             reason="Look again",
         )
     assert caught.value.problem == Problem.REFUSED
+
+
+def test_pages_are_listed_shown_and_reviewed(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    scan_id = seeded_db[2]
+    listed, _ = _do(client, "page list", report=scan_id, sort="occurrences")
+    assert listed["total"] == 2
+    number = listed["pages"][0]["page_id"]
+    shown, lines = _do(client, "page show", report=scan_id, page=number)
+    assert occurrence in [row["occurrence"] for row in shown["occurrences"]]
+    assert any(line.startswith(f"Occurrence #{occurrence}: Form elements") for line in lines)
+    image = shown["images"][0]["image_on_page"]
+
+    _, lines = _do(
+        client,
+        "page review",
+        report=scan_id,
+        page=number,
+        decision="problem",
+        occurrence=[occurrence],
+        image_on_page=[image],
+        notes="Seen",
+    )
+    assert f"Occurrence #{occurrence}: Checked: a problem to report" in lines
+    shown, _ = _do(client, "page show", report=scan_id, page=number)
+    (reviewed,) = [row for row in shown["occurrences"] if row["occurrence"] == occurrence]
+    assert (reviewed["review"]["decision"], reviewed["review"]["notes"]) == ("report", "Seen")
+
+    other = listed["pages"][1]["page_id"]
+    with pytest.raises(ActionError, match="Nothing was changed") as caught:
+        _do(
+            client,
+            "page review",
+            report=scan_id,
+            page=other,
+            decision="repeat",
+            occurrence=[occurrence],
+        )
+    assert caught.value.problem == Problem.NOT_FOUND
+
+
+def test_page_code_comes_from_the_saved_copy(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    db_path, _, scan_id = seeded_db
+    with connect(db_path) as conn:
+        number = conn.execute("SELECT id FROM pages WHERE scan_id = ?", (scan_id,)).fetchone()[0]
+        conn.execute(
+            "UPDATE pages SET rendered_html = ? WHERE id = ?",
+            (gzip.compress(b"<html><body><h1>Saved</h1></body></html>"), number),
+        )
+        conn.execute(
+            "INSERT INTO page_dom_states (page_id, scan_id, state_key, revealed_by, path_labels, "
+            "encoding, dom) VALUES (?, ?, 'menu', 'Menu', '[\"Menu\"]', 'gzip', ?)",
+            (number, scan_id, gzip.compress(b"<html><body><h1>Menu open</h1></body></html>")),
+        )
+    code, _ = _do(client, "page code", report=scan_id, page=number)
+    assert (code["source"], "<h1>Saved</h1>" in code["code"]) == ("stored", True)
+    states, lines = _do(client, "page states", report=scan_id, page=number)
+    assert [state["state_key"] for state in states["states"]] == ["menu"]
+    assert "After clicking “Menu”: menu" in lines
+    code, _ = _do(client, "page code", report=scan_id, page=number, state="menu", find="Menu open")
+    assert (code["source"], "Menu open" in code["code"]) == ("state", True)
+
+
+def test_documents_are_listed_and_shown(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    db_path, _, scan_id = seeded_db
+    _seed_documents(db_path, scan_id)
+    everything, lines = _do(client, "document list", report=scan_id, limit=500)
+    assert lines[0].startswith(f"Documents in report #{scan_id}: {everything['total']}. Mostly")
+    some, _ = _do(client, "document list", report=scan_id, result="mostly-sure", search="permit")
+    (form,) = some["documents"]
+    number = form["document"]
+    shown, lines = _do(client, "document show", report=scan_id, document=number)
+    assert shown["total_pages"] == len(shown["pages"]) == form["referring_page_count"]
+    assert any(
+        line.endswith(check["why_it_matters"]) for check in shown["checks"] for line in lines
+    )
+    page = shown["pages"][0]["page_id"]
+    for name in ("document links", "document link-states"):
+        _, lines = _do(client, name, report=scan_id, document=number, page=page)
+        assert lines
+    hidden, _ = _do(
+        client, "document hidden-links", report=scan_id, document=number, pages=[page, 99999]
+    )
+    assert hidden["not_on_pages"] == [99999]
+    with pytest.raises(ActionError, match="no document #99999"):
+        _do(client, "document show", report=scan_id, document=99999)

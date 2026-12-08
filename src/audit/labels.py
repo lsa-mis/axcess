@@ -19,7 +19,8 @@ these words.
 
 from __future__ import annotations
 
-from typing import Literal
+from collections.abc import Mapping
+from typing import Any, Literal
 
 # --------------------------------------------------------------------------
 # Click-Through.
@@ -263,4 +264,259 @@ EXPERT_REVIEW_LABEL: dict[str, str] = {
     "draft": "Draft",
     "in_progress": "In progress",
     "completed": "Complete",
+}
+
+
+# --------------------------------------------------------------------------
+# Pages and documents, for the ``axcess`` command. Each mirrors the app's, in
+# ``web/frontend/src/lib/terms.ts``: LINKED_FILE_* there is DOCUMENT_* here.
+# --------------------------------------------------------------------------
+
+#: An occurrence's impact.
+IMPACT_LABEL: dict[str, str] = {
+    "critical": "Critical",
+    "serious": "Serious",
+    "moderate": "Moderate",
+    "minor": "Minor",
+}
+
+#: What a person decided about an occurrence in the page inspector.
+REVIEW_DECISION_LABEL: dict[str, str] = {
+    "none": "Not checked yet",
+    "report": "Checked: a problem to report",
+    "repeat": "Checked: a repeat of one already reported",
+}
+
+#: The answers to "Accessibility problems?" for a document.
+DOCUMENT_RESULT_LABEL: dict[str, str] = {
+    "mostly_sure": "Mostly sure",
+    "not_sure": "Not sure",
+    "could_not_check": "Could not check",
+}
+
+DOCUMENT_RESULT_HELP: dict[str, str] = {
+    "mostly_sure": (
+        "A machine check found a problem that makes the file hard or impossible to use with a "
+        "screen reader."
+    ),
+    "not_sure": (
+        "The machine checks found no problem that makes the file hard to use with a screen "
+        "reader. A person must still check it: the reading order, the image descriptions (alt "
+        "text) and the table headers."
+    ),
+    "could_not_check": "Axcess could not check the file. The row says why.",
+}
+
+DOCUMENT_TYPE_LABEL: dict[str, str] = {
+    "pdf": "PDF",
+    "docx": "Word (.docx)",
+    "doc": "Word, old format (.doc)",
+    "pptx": "PowerPoint (.pptx)",
+    "ppt": "PowerPoint, old format (.ppt)",
+    "xlsx": "Excel (.xlsx)",
+    "xls": "Excel, old format (.xls)",
+    "odt": "OpenDocument text (.odt)",
+    "odp": "OpenDocument slides (.odp)",
+    "ods": "OpenDocument spreadsheet (.ods)",
+    "rtf": "Rich Text Format (.rtf)",
+    "google_doc": "Google Docs",
+    "google_sheet": "Google Sheets",
+    "google_slides": "Google Slides",
+    "google_drive": "Google Drive file",
+}
+
+#: Why a document could not be checked. :func:`document_reason` adds what depends
+#: on the file.
+DOCUMENT_REASON_TEXT: dict[str, str] = {
+    "type_not_checked_yet": (
+        "Axcess does not check this file type yet. It checks PDF, Word (.docx) and PowerPoint "
+        "(.pptx) files."
+    ),
+    "old_format": (
+        "Axcess cannot check this file type. Old Office files (.doc, .xls, .ppt) do not store "
+        "the structure that a check needs."
+    ),
+    "google_file": (
+        "Axcess does not check Google Sheets. Google asks scanners not to download them."
+    ),
+    "broken_link": "Broken link: the file could not be downloaded.",
+    "http_error": "Broken link: the site answered with an error",
+    "password": "The file needs a password to open.",
+    "too_large": "The file is larger than 10 MB, the most Axcess downloads.",
+    "timed_out": "Downloading or checking the file took too long.",
+    "not_a_pdf": (
+        "The link did not lead to a PDF file. The site sent something else, such as a web page."
+    ),
+    "damaged": "Axcess could not read the file. It may be damaged.",
+    "robots": (
+        "Not checked, because the scan followed robots.txt: the file’s site asks scanners not "  # noqa: RUF001
+        "to download it. To check it, scan again with “Ignore the site’s robots.txt rules” "  # noqa: RUF001
+        "turned on."
+    ),
+    "blocked": (
+        "Not downloaded: the scan's settings say not to visit this address, or the address is "
+        "on a private network."
+    ),
+    "limit": "The scan reached its limit of 200 files to download.",
+    "not_checked": (
+        "Axcess did not finish checking this file. The scan stopped first, or the check ran "
+        "into an error."
+    ),
+}
+
+
+def document_reason(document: Mapping[str, Any]) -> str:
+    """Why Axcess could not check ``document``, as the app's
+    ``linkedFileReasonText`` says it. Empty for one that was checked."""
+    reason, status = document["reason"], document["http_status"]
+    kind = document["file_type"]
+    if reason is None:
+        return ""
+    if reason == "not_a_pdf" and kind != "pdf":
+        return (
+            "The link did not lead to a file Axcess can check. The site sent something else, "
+            "such as a web page."
+        )
+    if reason == "google_file" and kind in {"google_doc", "google_slides"}:
+        from audit.linked_files.google import export_address
+
+        if export_address(document["url"]):
+            return (
+                "Not checked: Axcess did not check Google Docs and Slides when this report was "
+                "made. Scan again to check this file."
+            )
+        return (
+            "Axcess cannot download this Google file. A copy published to the web has no file "
+            "to download."
+        )
+    if reason == "http_error":
+        if status in {401, 403}:
+            return f"The file needs a sign-in. Only people with access can open it (HTTP {status})."
+        return f"{DOCUMENT_REASON_TEXT[reason]}{f' (HTTP {status})' if status else ''}."
+    return DOCUMENT_REASON_TEXT[reason]
+
+
+#: A failed check by its short name, what each check looks at, and why it matters.
+DOCUMENT_CHECK_PROBLEM: dict[str, str] = {
+    "not_tagged": "Not tagged",
+    "no_text": "No text a screen reader can read",
+    "blocks_assistive_tech": "Security settings block screen readers",
+    "field_no_name": "Form fields without a name",
+    "link_no_description": "Links without link text",
+    "formula_no_description": "Formulas without alt text",
+    "table_cells_misplaced": "Table cells under the wrong heading",
+    "table_uneven_rows": "Tables with rows of different lengths",
+    "untagged_text": "Text a screen reader skips",
+    "no_title": "No document title",
+    "no_language": "No language set",
+    "no_alt_text": "Images without alt text",
+    "table_no_header": "Tables without a header row",
+    "slide_no_title": "Slides without a title",
+    "no_headings": "No headings",
+    "skipped_heading_level": "Heading levels skipped",
+    "unclear_link_text": "Links that do not say where they go",
+}
+
+DOCUMENT_CHECK_NAME: dict[str, str] = {
+    "not_tagged": "Tags",
+    "no_text": "Text a screen reader can read",
+    "blocks_assistive_tech": "Security settings",
+    "field_no_name": "Form field names",
+    "link_no_description": "Link text",
+    "formula_no_description": "Alt text for formulas",
+    "table_cells_misplaced": "Table headings",
+    "table_uneven_rows": "Table rows",
+    "untagged_text": "Text outside the tags",
+    "no_title": "Document title",
+    "no_language": "Language",
+    "no_alt_text": "Alt text for images",
+    "table_no_header": "Table header rows",
+    "slide_no_title": "Slide titles",
+    "no_headings": "Headings",
+    "skipped_heading_level": "Heading levels",
+    "unclear_link_text": "Link text",
+}
+
+DOCUMENT_CHECK_WHY: dict[str, str] = {
+    "not_tagged": (
+        "Tags mark the headings, lists and tables, so a screen reader can tell them apart."
+    ),
+    "no_text": (
+        "A file whose pages are only pictures, as in a scan, has no text a screen reader can "
+        "read. Axcess looks at the first 50 pages."
+    ),
+    "blocks_assistive_tech": "Some security settings stop screen readers from reading the file.",
+    "field_no_name": (
+        "A screen reader says each form field's name, so people know what to fill in. A name a "
+        'script left behind, such as "undefined", counts as no name.'
+    ),
+    "link_no_description": (
+        'With no text inside a link, a screen reader can only say "link", not where it goes.'
+    ),
+    "formula_no_description": (
+        "A screen reader cannot read math drawn on the page. Alt text says the formula in "
+        "words. Axcess does not judge whether it says the formula correctly."
+    ),
+    "table_cells_misplaced": (
+        "A cell sits under one column on the page but is tagged in another, often a heading "
+        "that covers several columns but is tagged as one cell. A screen reader reads it, and "
+        "often the cells after it, under the wrong heading."
+    ),
+    "table_uneven_rows": (
+        "Some rows have fewer or more cells than the others, such as a label across the table "
+        "tagged as one cell. It breaks the rules for tables, but Axcess did not see any cell "
+        "sit under the wrong heading."
+    ),
+    "untagged_text": (
+        "A screen reader that follows the tags skips text that is not tagged. Axcess does not "
+        "count text at the very top or bottom of a page, where headers and footers go."
+    ),
+    "no_title": "A title tells people which file they have open.",
+    "no_language": "The language tells a screen reader which voice to read the file in.",
+    "no_alt_text": (
+        "Alt text is the text a screen reader reads aloud for an image. Every picture, chart "
+        "and diagram needs it, unless it is marked as decorative; without it, people hear only "
+        '"graphic". Axcess does not judge whether alt text is good, or whether an image not '
+        "marked as decorative is only decoration. In a Word or PowerPoint file, alt text of "
+        "only spaces or marks, such as quote marks, counts as none."
+    ),
+    "table_no_header": (
+        "A header row lets a screen reader say which column each cell is in. Axcess lists "
+        "tables that are a plain grid of at least 2 rows and 2 columns. A person must check "
+        "whether the table holds data: a table that only lays out a form or a page needs no "
+        "header row. A person must also check tables with merged cells."
+    ),
+    "slide_no_title": "Slide titles let a screen reader user find a slide and know where they are.",
+    "no_headings": (
+        "Headings let a screen reader user jump between the parts of a document. In a Word "
+        "document that uses no heading style, Axcess lists a bold line that is a paragraph of "
+        "its own and one sentence or less. A person must check whether it is a heading."
+    ),
+    "skipped_heading_level": (
+        "Headings that skip a level, such as Heading 1 then Heading 3, make the outline harder "
+        "to follow."
+    ),
+    "unclear_link_text": (
+        "Screen reader users often list a file's links. Words such as “click here”, or a whole "
+        "web address, do not say where a link goes."
+    ),
+}
+
+#: How a page shows a document other than by a link.
+DOCUMENT_REF_LABEL: dict[str, str] = {
+    "iframe": "Shown inside the page (in a frame)",
+    "object": "Shown inside the page (as an object)",
+    "embed": "Shown inside the page (embedded)",
+}
+
+#: Why a link is hidden, as CSS says it. Mirrors ``HIDDEN_CAUSE_TERMS`` in
+#: ``rules/hidden_at_load.js``.
+HIDDEN_CAUSE_TERMS: dict[str, str] = {
+    "display-none": "display: none",
+    "closed-details": "closed <details>",
+    "visibility-hidden": "visibility: hidden",
+    "clipped": "overflow: hidden",
+    "off-screen": "off-screen position",
+    "transparent": "opacity: 0",
+    "tiny": "1 pixel or smaller",
 }

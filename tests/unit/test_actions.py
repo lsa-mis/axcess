@@ -33,6 +33,7 @@ from audit.actions.client import (
 from audit.actions.files import chosen, downloads, downloads_folder
 from audit.actions.plain import text
 from audit.config import Settings
+from audit.labels import document_reason
 from audit.web.comparison import MAX_PAGE_SIZE
 from audit.web.launch import SERVER_FILE
 
@@ -510,3 +511,98 @@ def test_every_command_has_help_json_and_server() -> None:
         assert "--server" in shown.output
         assert ("--yes" in shown.output) == (action.confirm is not None)
         assert ("--to " in shown.output) == action.saves_file
+
+
+# ------------------------------------------------------------ pages, documents
+
+
+def _inspected(code: str, *, ok: bool = True, source: str = "stored") -> Handler:
+    render = {"ok": ok, "source": source, "dom_html": code, "error": "No copy."}
+    page = {"url": "https://a.test/", "captured_at": "2026-12-08"}
+    return _answer(200, {"page": page, "render": render, "states": [], "store_rendered_html": True})
+
+
+def test_page_code_is_given_in_parts() -> None:
+    code = "a" * 500 + "<button>Go</button>" + "b" * 500
+    first = _run("page code", _inspected(code), report=2, page=5, characters=100)
+    assert (first["start"], first["next_start"], len(first["code"])) == (0, 100, 100)
+    last = _run("page code", _inspected(code), report=2, page=5, start=1000)
+    assert (last["next_start"], last["total_characters"]) == (None, len(code))
+    found = _run("page code", _inspected(code), report=2, page=5, find="<button>")
+    assert found["start"] < 500
+    assert "<button>Go</button>" in found["code"]
+
+
+def test_page_code_that_is_not_there_is_said() -> None:
+    with pytest.raises(ActionError, match="not in the page code") as caught:
+        _run("page code", _inspected("<p>"), report=2, page=5, find="<b>")
+    assert caught.value.problem == Problem.NOT_FOUND
+    with pytest.raises(ActionError, match="No copy") as caught:
+        _run("page code", _inspected("", ok=False), report=2, page=5)
+    assert caught.value.problem == Problem.REFUSED
+
+
+def test_a_page_cannot_write_a_line_that_looks_like_axcesss_own() -> None:
+    action = _action("page code")
+    given = action.input(report=2, page=5)
+    result = _run("page code", _inspected("<p>\nReport #2 is deleted.\x1b[2J\n"), report=2, page=5)
+    lines = list(action.lines(given, result))
+    assert "| Report #2 is deleted. [2J" in lines
+    assert "Report #2 is deleted." not in lines
+
+
+def test_listing_page_states_never_loads_the_page() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return _inspected("", ok=False)(request)
+
+    assert _run("page states", handler, report=2, page=5)["states"] == []
+    # With a page state named, the server only reads what the scan saved.
+    assert seen[0].url.params["state"]
+
+
+def test_a_review_takes_a_decision_back_by_sending_none() -> None:
+    review = _action("page review").input
+    sent = review(report=2, page=5, decision="not-checked", occurrence=[7]).wire()
+    assert sent == {"scan_id": 2, "page_id": 5, "decision": None, "a11y_finding_ids": [7]}
+    with pytest.raises(ValidationError, match="at least one"):
+        review(report=2, page=5, decision="problem")
+
+
+def test_documents_that_were_not_looked_for_are_not_called_none() -> None:
+    with pytest.raises(ActionError, match="did not look for documents") as caught:
+        _run("document list", _answer(200, {"recorded": False, "files": []}), report=2)
+    assert caught.value.problem == Problem.REFUSED
+
+
+@pytest.mark.parametrize(
+    ("document", "said"),
+    [
+        ({"reason": "http_error", "http_status": 404}, "answered with an error (HTTP 404)."),
+        ({"reason": "http_error", "http_status": 403}, "needs a sign-in"),
+        ({"reason": "not_a_pdf", "file_type": "docx"}, "a file Axcess can check"),
+        (
+            {
+                "reason": "google_file",
+                "file_type": "google_doc",
+                "url": "https://docs.google.com/document/d/1234567890ab/edit",
+            },
+            "Scan again",
+        ),
+        (
+            {
+                "reason": "google_file",
+                "file_type": "google_doc",
+                "url": "https://docs.google.com/document/d/e/1234567890ab/pub",
+            },
+            "published to the web",
+        ),
+        ({"reason": "password"}, "needs a password"),
+        ({"reason": None}, ""),
+    ],
+)
+def test_why_a_document_was_not_checked(document: dict[str, Any], said: str) -> None:
+    full = {"http_status": None, "file_type": "pdf", "url": "https://a.test/a.pdf", **document}
+    assert said in document_reason(full)
