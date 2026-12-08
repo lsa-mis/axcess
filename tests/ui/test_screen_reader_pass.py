@@ -315,3 +315,35 @@ async def test_pausing_live_updates_stops_them(live_server: tuple[str, int], new
     await page.clock.run_for(3_000)
     await page.wait_for_load_state("networkidle")
     assert asked > paused_at
+
+
+async def test_adding_and_removing_a_search_field_keeps_focus(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Adding a field was silent, and removing one lost focus (F18)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await page.get_by_role("button", name="Pages to scan", exact=True).click()
+    await page.get_by_role("checkbox", name="Use a search box to find more pages").check()
+    add = page.get_by_role("button", name="Add search field", exact=True)
+    for number in range(2, 7):
+        await add.focus()
+        await page.keyboard.press("Enter")
+        await expect(
+            page.get_by_role("combobox", name=f"Field {number}: find it by")
+        ).to_be_focused()
+    # Six is the most; removing one turns the button on again and focuses it.
+    await expect(add).to_be_disabled()
+    for number in (6, 2):
+        remove = page.get_by_role("button", name=f"Remove search field {number}", exact=True)
+        await remove.focus()
+        await page.keyboard.press("Enter")
+        await expect(add).to_be_focused()
+        await expect(
+            page.get_by_role("status").filter(has_text=f"Search field {number} removed.")
+        ).to_have_count(1)
+    # The help under the result locator is said with its box (F18).
+    await expect(
+        page.get_by_role("textbox", name="Search result locator (CSS selector)")
+    ).to_have_accessible_description(re.compile("^Match only result links"))
