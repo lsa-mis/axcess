@@ -11,6 +11,7 @@ sending about 2.3 times fewer pieces.
 from __future__ import annotations
 
 import io
+from collections.abc import Collection
 
 from PIL import Image
 
@@ -19,8 +20,12 @@ from audit.image_decode import IMAGE_DECODE_ERRORS, open_web_image
 MAX_SIDE = 1024
 
 
-def fit_for_model(data: bytes, max_side: int = MAX_SIDE) -> tuple[bytes, str | None]:
+def fit_for_model(
+    data: bytes, max_side: int = MAX_SIDE, *, types: Collection[str] | None = None
+) -> tuple[bytes, str | None]:
     """The image, scaled down to ``max_side`` if larger, and its MIME type.
+
+    With ``types``, one of another type is made into a PNG or JPEG.
 
     Unchanged (with no type) when it cannot be read as an image: the model
     service then decides, as before.
@@ -28,8 +33,9 @@ def fit_for_model(data: bytes, max_side: int = MAX_SIDE) -> tuple[bytes, str | N
     try:
         with open_web_image(data) as im:
             fmt = (im.format or "").upper()
-            if max(im.size) <= max_side:
-                return data, Image.MIME.get(fmt)
+            mime = Image.MIME.get(fmt)
+            if max(im.size) <= max_side and (types is None or mime in types):
+                return data, mime
             im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
             out = io.BytesIO()
             if im.mode in ("RGBA", "LA", "P"):

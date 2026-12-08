@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from support.gguf import gguf
 
 from audit.actions.catalogue import ACTIONS, ScanStart
-from audit.actions.client import ActionError, Problem, Server, run_action
+from audit.actions.client import ActionError, Picture, Problem, Server, run_action
 from audit.actions.files import chosen
 from audit.ai import custom
 from audit.db import repo
@@ -25,6 +25,7 @@ from . import test_fix_suggestions as suggestions
 from ._fake_ai import FakeLlamaRuntime, use_fake_ai
 from ._fake_google_sign_in import FakeGoogleSession
 from ._fake_sign_in import SIGN_IN_BODY, FakeSignInSession, local_client
+from ._seed_evidence import add_form_error_finding, add_screenshot_finding
 from .conftest import through
 from .test_documents_route import _seed_documents
 from .test_report_images import _Stub as AltCheckStub
@@ -683,4 +684,81 @@ def test_ai_features_are_only_in_the_desktop_app(client: TestClient) -> None:
     for name, given in (("ai status", {}), ("ai turn", {"state": "off"}), ("ai remove", {})):
         with pytest.raises(ActionError, match="only in the Axcess desktop app") as caught:
             _do(client, name, **given)
+        assert caught.value.problem == Problem.NOT_FOUND
+
+
+def _see(client: TestClient, name: str, **given: Any) -> Picture:
+    """What an agent's program gets: the picture, not a file."""
+    action = next(action for action in ACTIONS if action.name == name)
+    seen = run_action(
+        action,
+        action.input(**given),
+        Server(str(client.base_url).rstrip("/"), ""),
+        client="mcp",
+        transport=through(client),
+    )
+    assert isinstance(seen, Picture)
+    return seen
+
+
+def test_pictures_are_seen_and_saved(
+    client: TestClient, seeded_db: tuple[Path, Path, int], tmp_path: Path
+) -> None:
+    db_path, blob_dir, scan_id = seeded_db
+    _seed_documents(db_path, scan_id, blob_dir)
+    images, _ = _do(client, "image list", report=scan_id, group="with-text")
+    image = next(row for row in images["images"] if row["has_picture"])["image_id"]
+    documents, _ = _do(client, "document list", report=scan_id, limit=500)
+    (pdf,) = [row["document"] for row in documents["documents"] if row["has_picture"]]
+    for name, given, ending in (
+        ("image picture", {"image_id": image}, f"image-{image}.png"),
+        ("document picture", {"document": pdf}, f"document-{pdf}.jpg"),
+    ):
+        saved, lines = _do(client, name, new_file=chosen(str(tmp_path)), report=scan_id, **given)
+        assert Path(saved["file"]).name == f"report-{scan_id}-{ending}"
+        seen = _see(client, name, report=scan_id, **given)
+        assert Path(saved["file"]).read_bytes() == seen.data
+        assert lines[-1] == seen.shows == saved["shows"]
+
+    other = next(r["document"] for r in documents["documents"] if not r["has_picture"])
+    for name, given in (
+        ("document picture", {"document": other}),
+        ("image picture", {"image_id": 99999}),
+    ):
+        with pytest.raises(ActionError) as caught:
+            _see(client, name, report=scan_id, **given)
+        assert caught.value.problem == Problem.NOT_FOUND
+
+
+def test_an_occurrences_screenshots_are_seen(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    db_path, blob_dir, scan_id = seeded_db
+    page = add_screenshot_finding(db_path, blob_dir, scan_id)
+    assert add_form_error_finding(db_path, blob_dir, scan_id)[0] == page
+    rows = _do(client, "page show", report=scan_id, page=page)[0]["occurrences"]
+    by_rule = {row["rule_id"]: row for row in rows}
+    place = {"report": scan_id, "page": page}
+
+    form = by_rule["form-error-not-described"]
+    assert form["has_screenshot"] and form["has_screenshot_before"]
+    after = _see(client, "occurrence screenshot", **place, occurrence=form["occurrence"])
+    before = _see(
+        client, "occurrence screenshot", **place, occurrence=form["occurrence"], before=True
+    )
+    assert before.data != after.data
+    assert "before its button was pressed" in before.shows
+    assert "after its button was pressed" in after.shows
+
+    plain = by_rule["color-contrast"]["occurrence"]
+    shown = _see(client, "occurrence screenshot", **place, occurrence=plain)
+    assert "outline" in shown.shows
+    assert "button" not in shown.shows
+    for given, why in (
+        ({"occurrence": plain, "before": True}, "from before a button"),
+        ({"occurrence": occurrence}, "has no screenshot"),
+        ({"occurrence": 99999}, "has no occurrence #99999"),
+    ):
+        with pytest.raises(ActionError, match=why) as caught:
+            _see(client, "occurrence screenshot", **place, **given)
         assert caught.value.problem == Problem.NOT_FOUND

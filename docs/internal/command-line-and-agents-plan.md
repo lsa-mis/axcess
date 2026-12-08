@@ -669,8 +669,6 @@ left in `NOT_YET`.
 - **`page review` is the inspector's "Checked by a person"**, by occurrence
   number. Agents are told to write there only what the person told them. The
   security event log has `occurrence.review`.
-- **Not here: a document's picture.** How an agent gets a picture is still to be
-  decided.
 - **Shown** on 127.0.0.1 with the fixture site, by command and through the MCP
   client: documents of each result, a link hidden in a menu, page states five
   clicks deep, and a page without a saved copy.
@@ -766,13 +764,24 @@ left in `NOT_YET`.
   for the AI program and its downloads (`tests/ui/_fake_ai.py`). **Not shown: a
   real download or a real model.**
 
-**To decide (the developer):**
+**Pictures and your own model file (built 2026-12-08).** The last 3 routes. The
+`NOT_YET` list is gone: a new route is an action, or is in `LEFT_OUT`.
 
-1. How an agent gets a picture: `GET /blobs/{content_hash}` and a document's
-   thumbnail. Recommended: the tool's answer holds the picture itself, as MCP
-   allows, marked as page content, and the command saves it as a file (`--to`).
-2. Adding your own model file, `PUT /api/ai/my-models`. It needs a path, which no
-   tool takes. Recommended: the command only, for a person at a terminal.
+- **Decided (the developer, 2026-12-08):** an agent gets a picture in the answer
+  itself, marked as page content. The command saves it as a file (`--to`). Only a
+  person at a terminal adds a model file, because no tool takes a path.
+- **Actions:** `image picture`, `occurrence screenshot`, `document picture`, and
+  `ai add-my-model`, the only action that is not an agent's tool (`sends_file`).
+- **A picture is asked for by its report, not by its content hash.** The hash is
+  read from the report first, so the report must have the picture.
+- **The words about a picture come before it**: that what it says is evidence, and
+  how it was taken (the outline, keyboard focus, before or after a button).
+- **A picture for an agent is at most 1568 px long**, and a PNG, JPEG, GIF or WebP.
+  An SVG cannot be shown, and the answer says so.
+- **In the server's answer for a page, each occurrence now has
+  `before_screenshot_hash`**, the form error check's first picture.
+- **Shown** on 127.0.0.1 by command and through the MCP client. A model file was
+  shown with small made-up files.
 
 ### Who can drive the server, and how
 
@@ -880,7 +889,7 @@ Still the developer's decision, not started:
 | 7 | MCP server over the catalogue: `axcess mcp` (`src/audit/actions/mcp_tools.py`, the `mcp` package); see "Step 7 in detail" | Built and shown, tests pass |
 | 7b | Security event log of command and MCP actions, and of the window's: `web/security_log.py`; see "Step 7b in detail" | Built and shown, tests pass |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
-| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review, pages and documents, occurrences and images, AI suggestions, New scan, scans with a sign-in, what Axcess checks, AI features built and shown, tests not run. 3 routes left, which wait for the developer |
+| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review, pages and documents, occurrences and images, AI suggestions, New scan, scans with a sign-in, what Axcess checks, AI features, pictures built and shown, tests not run. No routes left |
 | 10 | Starting the server without a window when the app is closed | Not started |
 | 11 | Each screen's state in its address | Not started |
 | 12 | Installed copies: second program, data folder, PATH | Not started |

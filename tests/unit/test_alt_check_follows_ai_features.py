@@ -148,3 +148,9 @@ def test_images_sent_to_a_model_are_at_most_1024_px() -> None:
     Image.new("RGBA", (300, 200)).save(small, format="PNG")
     assert fit_for_model(small.getvalue()) == (small.getvalue(), "image/png")
     assert fit_for_model(b"not an image") == (b"not an image", None)
+    # Only for a reader that does not take every type.
+    assert fit_for_model(small.getvalue(), types={"image/jpeg"})[1] == "image/png"
+    bmp = io.BytesIO()
+    Image.new("RGB", (30, 20)).save(bmp, format="BMP")
+    assert fit_for_model(bmp.getvalue())[1] == "image/bmp"
+    assert fit_for_model(bmp.getvalue(), types={"image/png"})[1] == "image/jpeg"

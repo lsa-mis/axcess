@@ -249,6 +249,7 @@ repository root with `uv run axcess`:
 | `axcess occurrence set-status-many fixed 40 41 42`, `image set-status-many reviewing 3 4` | Change several statuses at once |
 | `axcess occurrence counts 12` | Occurrences by WCAG criterion, level, impact and status |
 | `axcess image list 12 --group without-alt-text`, `image show 12 5`, `image check-alt 12 5` | Every image with its alt text (by `image_id`); ask the AI model on this computer about one |
+| `axcess image picture 12 5`, `occurrence screenshot 12 5 40`, `document picture 12 3` | Save a picture as a file (`--to`). An agent sees it in the answer |
 | `axcess image statuses 12`, `image show-text 3` | The images with text, by the number their status has |
 | `axcess page list 12`, `page show 12 5`, `page states 12 5`, `page code 12 5 --find "<button"` | The pages; one with its occurrences and images; how it looked after a click; a part of its saved code |
 | `axcess page review 12 5 problem --occurrence 40` | Record "Checked by a person", as the page inspector does |
@@ -259,7 +260,7 @@ repository root with `uv run axcess`:
 | `axcess scan start example.edu --settings-of 12 --max-pages 5` | Start a scan with the settings of a report. What you choose is used instead |
 | `axcess scan start example.edu --search-for "Search=parking" --search-button Go` | Use the site's search to find more pages |
 | `axcess coverage list --checked-by you-check`, `coverage show 1.4.3`, `coverage found`, `coverage roadmap` | What Axcess checks for each WCAG criterion and what a person must check; which checks found the occurrences |
-| `axcess ai status`, `ai models`, `ai download small`, `ai pause-download`, `ai turn on`, `ai start`, `ai graphics-card-only on`, `ai use-my-model NAME`, `ai remove` | The AI models on this computer, as in Settings, AI features. Only in the desktop app |
+| `axcess ai status`, `ai models`, `ai download small`, `ai pause-download`, `ai turn on`, `ai start`, `ai graphics-card-only on`, `ai add-my-model FILE`, `ai use-my-model NAME`, `ai remove` | The AI models on this computer, as in Settings, AI features. Only in the desktop app |
 | `axcess sign-in open app.example.edu`, `sign-in status`, `sign-in start-scan`, `sign-in reopen-window`, `sign-in cancel`, `sign-in show ID`, `sign-in scan-status 12` | A scan with a sign-in. You sign in yourself, in the window that opens, then start the scan |
 | `axcess sign-in open-google`, `sign-in reopen-google` | The second window of such a scan, when it was opened with `--google-sign-in` |
 | `axcess scan start example.edu --google-sign-in`, `google-sign-in status`, `google-sign-in start-scan`, `google-sign-in reopen-window`, `google-sign-in cancel`, `google-sign-in show ID` | A scan that checks Google files with your Google sign-in |

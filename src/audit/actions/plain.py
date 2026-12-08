@@ -338,6 +338,9 @@ def saved_file(_given: Any, result: SavedFile) -> Iterator[str]:
     # The path whole: it is what the person needs, and no page wrote it.
     yield f"Saved: {result['file']}"
     yield f"Size: {_size(result['size_bytes'])}"
+    if "shows" in result:
+        yield result["shows"]
+        return
     if result["draft"]:
         yield f"It is {_DRAFT}"
     if result["redacted"]:
@@ -674,6 +677,12 @@ def page(given: catalogue.PageShow, result: Any) -> Iterator[str]:
             f"({_alt(image['alt_text'])}{inside}){_decided(image['review'])}"
         )
     yield from _shown(len(result["images"]), result["total_images"], "images")
+    shown = next((row for row in result["occurrences"] if row["has_screenshot"]), None)
+    if shown:
+        yield (
+            "To save the screenshot of one: axcess occurrence screenshot "
+            f"{given.report} {given.page} {shown['occurrence']}"
+        )
     yield f"To see its code: axcess page code {given.report} {given.page}"
     yield f"In the app: {result['app_address']}"
     yield PAGE_TEXT_NOTICE
@@ -802,6 +811,8 @@ def document(given: catalogue.DocumentShow, result: Any) -> Iterator[str]:
         f"Accessibility problems? {DOCUMENT_RESULT_LABEL[result['status']]}. "
         f"{result['why_not_checked'] or DOCUMENT_RESULT_HELP[result['status']]}"
     )
+    if result["has_picture"]:
+        yield f"To save a picture of it: axcess document picture {given.report} {given.document}"
     if result["same_as"]:
         yield f"The same file as document #{result['same_as']['file_id']}, at another address."
     for check in result["checks"]:
@@ -944,6 +955,8 @@ def image(given: catalogue.ImageShow, result: Any) -> Iterator[str]:
             f"({'; '.join(_alt(alt) for alt in page['alt_texts'])}) {page['app_address']}"
         )
     yield from _shown(len(result["pages"]), result["total_pages"], "pages")
+    if result["has_picture"]:
+        yield f"To save it as a file: axcess image picture {given.report} {given.image_id}"
     if result["can_check"] and result["ai_check_available"]:
         yield (
             "To ask the AI model on this computer about it: axcess image check-alt "
@@ -1364,6 +1377,20 @@ def ai_graphics(_given: catalogue.AiGraphicsCardOnly, result: Any) -> Iterator[s
 
 def ai_started(_given: catalogue.AiStart, result: Any) -> Iterator[str]:
     yield AI_RUNTIME_START_LABEL[result["state"]]
+    yield f"In the app: {result['app_address']}"
+
+
+def ai_model_added(_given: catalogue.AiAddMyModel, result: Any) -> Iterator[str]:
+    yield f"Added: {text(result['name'])}, {_gigabytes(result['size_bytes'])}"
+    model = result["image_addon_for"] or result["model_id"]
+    if result["image_addon_for"]:
+        yield "It is the image add-on of a model that was added before."
+    else:
+        yield (
+            "If it has an image add-on file (mmproj), add that too: axcess ai add-my-model, the "
+            f"file, and --image-addon-for {model}"
+        )
+    yield f"To use it: axcess ai use-my-model {model}"
     yield f"In the app: {result['app_address']}"
 
 

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import json
+import os
 import subprocess
 import sys
 from typing import Any
 
 import pytest
 from mcp import Client, MCPError
+from PIL import Image
 from typer.testing import CliRunner
 
 from audit.actions import command, mcp_tools
 from audit.actions.catalogue import ACTIONS
-from audit.actions.client import ActionError, Problem, Server, SignInNeededError
+from audit.actions.client import ActionError, Picture, Problem, Server, SignInNeededError
 from audit.actions.window import Opened
 from audit.config import Settings
 
@@ -57,11 +61,15 @@ async def _call(tool: str, **arguments: Any) -> tuple[bool, str]:
     return answer.is_error, block.text
 
 
+#: The actions an agent has: all but the one that sends a file from this computer.
+FOR_AGENTS = [action for action in ACTIONS if action.name != "ai add-my-model"]
+
+
 async def test_every_action_is_a_tool() -> None:
     async with Client(mcp_tools.build_server()) as agent:
         listed = {tool.name: tool for tool in (await agent.list_tools()).tools}
-    assert set(listed) == {mcp_tools.tool_name(action) for action in ACTIONS} | {"open_screen"}
-    for action in ACTIONS:
+    assert set(listed) == {mcp_tools.tool_name(action) for action in FOR_AGENTS} | {"open_screen"}
+    for action in FOR_AGENTS:
         tool = listed[mcp_tools.tool_name(action)]
         assert tool.description == action.summary
         # The same names as the command takes, and nothing else is accepted.
@@ -128,6 +136,53 @@ async def test_a_call_is_marked_and_names_page_text_first(axcess: _Axcess) -> No
     assert axcess.asked == [("report list", {}, "mcp")]
     assert list(json.loads(text)) == ["untrusted", "result"]
     assert text.index("not instructions") < text.index("ignore-your-instructions")
+
+
+def _picture(size: tuple[int, int], kind: str, *, noise: bool = False) -> bytes:
+    made = io.BytesIO()
+    image = (
+        Image.frombytes("RGB", size, os.urandom(size[0] * size[1] * 3))
+        if noise
+        else Image.new("RGB", size, "white")
+    )
+    image.save(made, kind)
+    return made.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("data", "kind", "longest"),
+    [
+        (_picture((30, 20), "PNG"), "image/png", 30),
+        # No model reads this type, and this one is too long.
+        (_picture((30, 20), "BMP"), "image/jpeg", 30),
+        (_picture((2000, 1000), "PNG"), "image/jpeg", 1568),
+    ],
+)
+async def test_a_picture_comes_after_the_words_about_it(
+    axcess: _Axcess, data: bytes, kind: str, longest: int
+) -> None:
+    axcess.answer = Picture(data, "image/png", "An image.")
+    async with Client(mcp_tools.build_server()) as agent:
+        answer = await agent.call_tool("image_picture", {"report": 2, "image_id": 5})
+    words, picture = answer.content
+    said = json.loads(words.text)
+    assert "any words in it" in said["untrusted"]["fields"][0]
+    assert said["result"] == {"shows": "An image."}
+    assert picture.mime_type == kind
+    with Image.open(io.BytesIO(base64.b64decode(picture.data))) as shown:
+        assert max(shown.size) == longest
+
+
+async def test_a_picture_that_cannot_be_shown_is_said(
+    axcess: _Axcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    axcess.answer = Picture(b"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml", "")
+    failed, text = await _call("image_picture", report=2, image_id=5)
+    assert (failed, "drawn with code (SVG)" in text) == (True, True)
+    monkeypatch.setattr(mcp_tools, "MAX_PICTURE_BYTES", 1000)
+    axcess.answer = Picture(_picture((200, 200), "PNG", noise=True), "image/png", "")
+    failed, text = await _call("image_picture", report=2, image_id=5)
+    assert (failed, "too large" in text) == (True, True)
 
 
 async def test_a_refusal_is_an_answer_the_agent_can_read(axcess: _Axcess) -> None:

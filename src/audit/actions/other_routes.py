@@ -3,11 +3,11 @@
 "Everything the app window can do" (AGENTS.md, "The ``axcess`` command and the
 agent (MCP) server") holds only if each route of the server is in the catalogue
 or is left out on purpose. ``tests/unit/test_action_catalogue.py`` compares the
-server's own list with the catalogue and the two lists here, and fails for a
-route that is in none of them, in two of them, or no longer there.
+server's own list with the catalogue and the list here, and fails for a
+route that is in neither, in both, or no longer there.
 
 For a new route: describe it in ``catalogue.py``, or add it to
-:data:`LEFT_OUT` under a reason. Do not add it to :data:`NOT_YET`.
+:data:`LEFT_OUT` under a reason.
 """
 
 from __future__ import annotations
@@ -80,14 +80,3 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
         "POST /api/protected-scans/{scan_id:int}/stop",
     ),
 }
-
-#: Routes waiting for step 9 of the plan. Each becomes an action, or moves to
-#: ``LEFT_OUT`` with a reason. This list only gets shorter.
-NOT_YET: tuple[str, ...] = (
-    # Pictures: how an agent gets one is the developer's to decide
-    "GET /api/scans/{scan_id:int}/documents/{file_id:int}/thumbnail",
-    "GET /blobs/{content_hash}",
-    # Adding your own model file: it needs a path on this computer, which no
-    # tool takes. Whether the command alone does is the developer's to decide
-    "PUT /api/ai/my-models",
-)

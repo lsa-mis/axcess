@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
-from typing import Any, BinaryIO, Literal, TypedDict
+from typing import Any, BinaryIO, Literal, NotRequired, TypedDict
 from urllib.parse import urlsplit
 
 import httpx
@@ -93,6 +93,17 @@ class SavedFile(TypedDict):
     draft: bool
     #: Likely private details were replaced, as best effort.
     redacted: bool
+    #: What a picture shows. Only there for one.
+    shows: NotRequired[str]
+
+
+@dataclass(frozen=True)
+class Picture:
+    """The result of an action with a picture, for an agent to see."""
+
+    data: bytes
+    media_type: str
+    shows: str
 
 
 @dataclass(frozen=True)
@@ -147,13 +158,15 @@ def run_action(
     client: ClientName,
     new_file: Callable[[str], BinaryIO] | None = None,
     sign_in: dict[str, str] | None = None,
+    file: Path | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> Any:
     """Do ``action`` and return its result. Raises :class:`ActionError`.
 
     ``new_file`` makes the file for an action that saves one, given its name
-    (``audit.actions.files``). ``sign_in`` is the ``user_name`` and ``password``
-    a person gave after :class:`SignInNeededError`.
+    (``audit.actions.files``). A picture without it is a :class:`Picture`.
+    ``file`` is what an action with ``sends_file`` sends. ``sign_in`` is the
+    ``user_name`` and ``password`` a person gave after :class:`SignInNeededError`.
 
     When the server left reports out of a list it gave, the result says how
     many (``hidden_reports``), so nobody reads "no reports" as "none exist".
@@ -188,6 +201,17 @@ def run_action(
             if new_file is None:
                 raise TypeError(f"{action.name} needs a place for its file")
             answer: Any = _save(http, path, rest, missing=missing, new_file=new_file)
+        elif action.picture is not None:
+            named, shows = action.picture(given)
+            if new_file is None:
+                answer = _see(http, path, rest, missing=missing, shows=shows)
+            else:
+                saved = _save(http, path, rest, missing=missing, new_file=new_file, named=named)
+                answer = {**saved, "shows": shows}
+        elif action.sends_file:
+            if file is None:
+                raise TypeError(f"{action.name} needs the file to send")
+            answer = _send_file(http, action.method, path, rest, file, missing=missing)
         else:
             answer = _send(http, action.method, path, rest | (sign_in or {}), missing=missing)
     try:
@@ -236,6 +260,45 @@ def _send(http: httpx.Client, method: str, path: str, rest: dict[str, Any], *, m
     raise _refusal(http, response, missing=missing)
 
 
+def _send_file(
+    http: httpx.Client, method: str, path: str, rest: dict[str, Any], file: Path, *, missing: str
+) -> Any:
+    try:
+        with file.open("rb") as opened, _reaching(http):
+            response = http.request(
+                method, path, params={**rest, "name": file.name}, content=opened
+            )
+    except OSError as exc:
+        raise ActionError(
+            Problem.WRONG_INPUT, f"“{file}” could not be read: {exc.strerror or exc}."
+        ) from exc
+    if response.is_success:
+        return _read_json(http, response)
+    raise _refusal(http, response, missing=missing)
+
+
+def _see(
+    http: httpx.Client, path: str, rest: dict[str, Any], *, missing: str, shows: str
+) -> Picture:
+    with _reaching(http):
+        response = http.get(path, params=rest)
+    if not response.is_success:
+        raise _refusal(http, response, missing=missing)
+    return Picture(response.content, response.headers.get("Content-Type", ""), shows)
+
+
+#: The ending of a picture's file. One of another type gets none.
+_PICTURE_ENDING = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+    "image/avif": ".avif",
+    "image/bmp": ".bmp",
+    "image/svg+xml": ".svg",
+}
+
+
 def _save(
     http: httpx.Client,
     path: str,
@@ -243,17 +306,22 @@ def _save(
     *,
     missing: str,
     new_file: Callable[[str], BinaryIO],
+    named: str | None = None,
 ) -> SavedFile:
+    """Save the answer, under the server's name for it or as ``named``, a picture."""
     with _reaching(http), http.stream("GET", path, params=rest, timeout=_SLOW_TIMEOUT) as response:
         if not response.is_success:
             response.read()
             raise _refusal(http, response, missing=missing)
         # Only a plain name is taken from the answer, never a path.
-        named = _FILENAME.search(response.headers.get("Content-Disposition", ""))
-        if named is None:
+        if named is not None:
+            name = named + _PICTURE_ENDING.get(response.headers.get("Content-Type", ""), "")
+        elif given := _FILENAME.search(response.headers.get("Content-Disposition", "")):
+            name = given[1]
+        else:
             raise _not_axcess(http, response)
         try:
-            with new_file(named[1]) as file:
+            with new_file(name) as file:
                 place = Path(file.name)
                 try:
                     for part in response.iter_bytes():

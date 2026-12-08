@@ -17,12 +17,8 @@ from fastapi.routing import APIRoute
 from starlette.routing import Route
 
 from audit.actions.catalogue import ACTIONS, Action
-from audit.actions.other_routes import LEFT_OUT, NOT_YET
+from audit.actions.other_routes import LEFT_OUT
 from audit.web import server
-
-#: Lower it when step 9 turns routes into actions. Never raise it: a new route
-#: goes in the catalogue, or in ``LEFT_OUT`` with its reason.
-MOST_NOT_YET = 3
 
 
 @pytest.fixture
@@ -50,17 +46,13 @@ def _called() -> set[str]:
 
 def test_every_route_is_an_action_or_left_out(routes: dict[str, Route]) -> None:
     left_out = [route for group in LEFT_OUT.values() for route in group]
-    known = Counter([*_called(), *left_out, *NOT_YET])
+    known = Counter([*_called(), *left_out])
     assert [route for route, times in known.items() if times > 1] == [], "listed twice"
     assert sorted(set(routes) - set(known)) == [], (
         "new routes: describe each in audit/actions/catalogue.py, or add it to LEFT_OUT "
         "in audit/actions/other_routes.py with the reason"
     )
     assert sorted(set(known) - set(routes)) == [], "the server no longer has these routes"
-
-
-def test_the_list_of_routes_still_to_do_only_gets_shorter() -> None:
-    assert len(NOT_YET) <= MOST_NOT_YET
 
 
 @pytest.mark.parametrize("action", ACTIONS, ids=lambda action: action.name)
@@ -74,7 +66,8 @@ def test_an_action_sends_names_its_route_takes(
         if not field.exclude
     }
     in_path = set(re.findall(r"\{(\w+)", action.path))
-    assert in_path <= sent
+    # A picture's content hash is not given: it is read first.
+    assert in_path <= sent or (action.picture and action.fill)
     if action.method != "GET":
         return
     route = routes[f"GET {action.path}"]

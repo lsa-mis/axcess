@@ -515,7 +515,10 @@ def test_every_command_has_help_json_and_server() -> None:
         assert "--json" in shown.output
         assert "--server" in shown.output
         assert ("--yes" in shown.output) == (action.confirm is not None)
-        assert ("--to " in shown.output) == action.saves_file
+        assert ("--to " in shown.output) == (action.saves_file or action.picture is not None)
+        assert ("FILE " in shown.output.split("Options:")[0]) == (
+            action.sends_file or action.name == "report export"
+        )
 
 
 # ------------------------------------------------------------ pages, documents
@@ -911,3 +914,34 @@ def test_loading_an_ai_model_is_given_time() -> None:
     _run("ai turn", handler, state="on")
     # The server waits three minutes for a model, for each way it can run it.
     assert min(waited.values()) >= 600
+
+
+def test_a_model_file_is_sent_as_it_is(axcess: Callable[..., Any], tmp_path: Path) -> None:
+    model = {**_model_file("a", "Tiny"), "size": 5}
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"my_models": [model]})
+        request.read()
+        sent.append(request)
+        return httpx.Response(200, json=model)
+
+    file = tmp_path / "my model.gguf"
+    file.write_bytes(b"GGUF\n")
+    add = ("ai", "add-my-model", str(file))
+    added = axcess(*add, answer=handler)
+    assert added.exit_code == 0
+    assert added.stdout.startswith("Added: Tiny")
+    axcess(*add, "--image-addon-for", "Tiny", answer=handler)
+    assert [dict(request.url.params) for request in sent] == [
+        {"kind": "model", "name": "my model.gguf"},
+        {"kind": "image_addon", "for_model": "a" * 64, "name": "my model.gguf"},
+    ]
+    assert [request.content for request in sent] == [b"GGUF\n"] * 2
+
+    for wrong in (tmp_path, tmp_path / "gone.gguf"):
+        refused = axcess("ai", "add-my-model", str(wrong), answer=handler)
+        assert refused.exit_code == Problem.WRONG_INPUT
+        assert "There is no file" in refused.stderr
+    assert len(sent) == 2

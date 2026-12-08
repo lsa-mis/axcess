@@ -1773,6 +1773,9 @@ export interface PageEvidence {
     html_snippet: string | null;
     status: FindingStatus;
     screenshot_hash: string | null;
+    /** The form error check's picture from before the form's button was
+     *  pressed, beside `screenshot_hash` from after it. */
+    before_screenshot_hash: string | null;
     /** The screenshot was taken with keyboard focus on the element (Focus
      *  Visible, in reports made since 2026-11-25), so the caption says so. */
     screenshot_focused: boolean;

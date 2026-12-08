@@ -103,6 +103,13 @@ class Action(Generic[Given]):
     #: input: a person at a terminal chooses (``--to``), an agent does not
     #: (``audit.actions.files``).
     saves_file: bool = False
+    #: The server answers with a picture: the name of its file, without the
+    #: ending, and what it shows. A person at a terminal gets the file
+    #: (``--to``), an agent sees the picture in the answer.
+    picture: Callable[[Given], tuple[str, str]] | None = None
+    #: It sends a file from this computer. Only a person at a terminal may name
+    #: one, so it is not an agent's tool (the developer, 2026-12-08).
+    sends_file: bool = False
     #: It visits a website, so it reaches beyond this computer.
     visits_site: bool = False
     #: It loads an AI model before it answers, which can take minutes.
@@ -491,6 +498,21 @@ class AiDownload(ActionInput):
     size: AiSizeWord = Field(serialization_alias="tier", description="The size of the AI models.")
 
 
+class AiAddMyModel(ActionInput):
+    image_addon_for: str | None = Field(
+        default=None,
+        exclude=True,
+        description="The file is an image add-on (mmproj), which lets a model look at images. The "
+        "name or model_id of the model it is for, which was added before.",
+    )
+    _for_model: str | None = PrivateAttr(default=None)
+
+    def wire(self) -> dict[str, Any]:
+        if self._for_model is None:
+            return {"kind": "model"}
+        return {"kind": "image_addon", "for_model": self._for_model}
+
+
 def _answer_setting(low: float, high: float, what: str) -> Any:
     """One of the model maker's settings. The ranges are the server's
     (``SAMPLING_RANGES``)."""
@@ -615,6 +637,22 @@ class ImageCheckAlt(ActionInput):
     image_id: int = ImageId
 
 
+class _StoredPicture(ActionInput):
+    """A picture the server knows by its content hash, which is read first."""
+
+    _content_hash: str = PrivateAttr(default="")
+    #: What to know about how it was taken.
+    _taken: str = PrivateAttr(default="")
+
+    def wire(self) -> dict[str, Any]:
+        return {"content_hash": self._content_hash}
+
+
+class ImagePicture(_StoredPicture):
+    report: int = ReportNumber
+    image_id: int = ImageId
+
+
 class ImageStatuses(ActionInput):
     report: int = ReportNumber
     status: StatusWord | None = Field(default=None, description="Only images with this status.")
@@ -691,6 +729,16 @@ class PageShow(ActionInput):
     report: int = ReportNumber
     page: int = PageNumber
     limit: int = Limit
+
+
+class OccurrenceScreenshot(_StoredPicture):
+    report: int = ReportNumber
+    page: int = PageNumber
+    occurrence: int = Field(ge=1, description="The occurrence's number, from that page.")
+    before: bool = Field(
+        default=False,
+        description="The form before its button was pressed. Only for the form error check.",
+    )
 
 
 class PageStates(ActionInput):
@@ -798,6 +846,11 @@ class DocumentShow(ActionInput):
     report: int = ReportNumber
     document: int = DocumentNumber
     limit: int = Limit
+
+
+class OneDocument(ActionInput):
+    report: int = ReportNumber
+    document: int = DocumentNumber
 
 
 class DocumentOnPage(ActionInput):
@@ -1535,6 +1588,8 @@ def _page(given: PageShow, answer: Any) -> Any:
             {
                 "occurrence": row["id"],
                 **{name: row[name] for name in _PAGE_OCCURRENCE_FIELDS},
+                "has_screenshot": row["screenshot_hash"] is not None,
+                "has_screenshot_before": row["before_screenshot_hash"] is not None,
                 "app_address": occurrence_address(given.report, given.page, row["id"]),
             }
             for row in found[: given.limit]
@@ -1656,6 +1711,7 @@ def _document_list(given: DocumentList, answer: Any) -> Any:
             {
                 "document": file["file_id"],
                 **{name: file[name] for name in _DOCUMENT_LIST_FIELDS},
+                "has_picture": file["has_thumbnail"],
                 "why_not_checked": document_reason(file),
                 "app_address": document_address(given.report, file["file_id"]),
             }
@@ -1680,6 +1736,7 @@ def _document(given: DocumentShow, answer: Any) -> Any:
             for name in (*_DOCUMENT_LIST_FIELDS, "modified_at", "page_count", "checked_as")
             if name not in {"failed_checks", "possible_problems"}
         },
+        "has_picture": file["has_thumbnail"],
         "why_not_checked": document_reason(file),
         "checks": [
             {
@@ -1938,6 +1995,52 @@ def _image_address(scan_id: int, image_id: int) -> str:
     return f"/scans/{scan_id}/images/{image_id}"
 
 
+def _has_picture(image: Any) -> bool:
+    # Text drawn in the page code (SVG) has no picture of its own.
+    return bool(image["content_hash"]) and not image["has_svg_text"]
+
+
+def _picture_of_image(given: ImagePicture, answer: Any) -> ImagePicture:
+    image = answer["image"]
+    if not _has_picture(image):
+        raise NotThereError(
+            f"The image with image_id {given.image_id} has no picture: it is drawn in the page "
+            "code (SVG), or Axcess could not save it."
+        )
+    given._content_hash = image["content_hash"]
+    return given
+
+
+def _screenshot(given: OccurrenceScreenshot, page: Any) -> OccurrenceScreenshot:
+    found = next((row for row in page["a11y_findings"] if row["id"] == given.occurrence), None)
+    if found is None:
+        raise NotThereError(f"Page #{given.page} has no occurrence #{given.occurrence}.")
+    chosen = found["before_screenshot_hash" if given.before else "screenshot_hash"]
+    if chosen is None:
+        when = " from before a button was pressed" if given.before else ""
+        raise NotThereError(f"Occurrence #{given.occurrence} has no screenshot{when}.")
+    given._content_hash = chosen
+    # As the app says it beside the screenshot (``IssuePageScreenshots.tsx``).
+    if found["before_screenshot_hash"] is not None:
+        moment = "before" if given.before else "after"
+        given._taken = (
+            f" The form {moment} its button was pressed once, with nothing typed. Axcess stopped "
+            "it from being sent."
+        )
+    elif found["screenshot_focused"]:
+        given._taken = " It was taken with keyboard focus on the element."
+    return given
+
+
+def _screenshot_words(given: OccurrenceScreenshot) -> tuple[str, str]:
+    before = "-before" if given.before else ""
+    return (
+        f"report-{given.report}-occurrence-{given.occurrence}{before}",
+        f"Occurrence #{given.occurrence} on page #{given.page}, as the scan saw it. The outline "
+        f"marks where it was found, and is not part of the page.{given._taken}",
+    )
+
+
 def _image_row(given: ImageList | ImageShow | ImageCheckAlt, image: Any) -> Any:
     kept = {
         name: value for name, value in image.items() if name not in {"finding_id", "content_hash"}
@@ -1946,6 +2049,7 @@ def _image_row(given: ImageList | ImageShow | ImageCheckAlt, image: Any) -> Any:
         **kept,
         # The number its status has, for an image with text in it.
         "image": image["finding_id"],
+        "has_picture": _has_picture(image),
         "app_address": _image_address(given.report, image["image_id"]),
     }
 
@@ -2231,27 +2335,48 @@ def _ai_removed(_given: NoInput, _answer: None) -> Any:
     return {"removed": True, "app_address": AI_FEATURES}
 
 
-def _my_model(given: AiUseMyModel, setup: Any) -> AiUseMyModel:
-    """The file that was meant, and the image add-on that was added with it."""
-    files = setup["my_models"]
+def _added_model(wanted: str, files: Any) -> str:
+    """The ID of the model file that was added and that ``wanted`` names."""
     models = [file for file in files if file["kind"] == "model"]
     if not models:
         raise NotThereError(
-            "No model file has been added to Axcess. A person adds one in the app: Settings, AI "
-            "features, Your own model."
+            "No model file has been added to Axcess. A person adds one in the app (Settings, AI "
+            "features, Your own model) or in a terminal, with “axcess ai add-my-model”."
         )
-    meant = [file for file in models if given.model in (file["sha256"], file["name"], file["file"])]
+    meant = [file for file in models if wanted in (file["sha256"], file["name"], file["file"])]
     if not meant:
         raise NotThereError(
-            f"No model file that was added is called “{given.model}”. There are: "
+            f"No model file that was added is called “{wanted}”. There are: "
             f"{', '.join(file['name'] for file in models)}."
         )
     if len(meant) > 1:
         raise RefusedError(
-            f"{len(meant)} model files are called “{given.model}”. Use the model_id of the one "
-            "you mean."
+            f"{len(meant)} model files are called “{wanted}”. Use the model_id of the one you mean."
         )
-    chosen = meant[0]["sha256"]
+    return str(meant[0]["sha256"])
+
+
+def _model_of_addon(given: AiAddMyModel, setup: Any) -> AiAddMyModel:
+    if given.image_addon_for is not None:
+        given._for_model = _added_model(given.image_addon_for, setup["my_models"])
+    return given
+
+
+def _my_model_added(_given: AiAddMyModel, file: Any) -> Any:
+    return {
+        "model_id": file["sha256"],
+        "name": file["name"],
+        "file": file["file"],
+        "size_bytes": file["size"],
+        "image_addon_for": file["for_model"],
+        "app_address": AI_FEATURES,
+    }
+
+
+def _my_model(given: AiUseMyModel, setup: Any) -> AiUseMyModel:
+    """The file that was meant, and the image add-on that was added with it."""
+    files = setup["my_models"]
+    chosen = _added_model(given.model, files)
     found = given.model_copy(update={"model": chosen})
     found._image_addon = next(
         (f["sha256"] for f in files if f["kind"] == "image_addon" and f["for_model"] == chosen),
@@ -2375,6 +2500,7 @@ _NOT_ON_PAGE = "Report #{report} has no document #{document} on page #{page}."
 _REPORT_PAGE_TEXT = ("seed_url", "failure_reason", "blocked", "progress")
 #: What a saved file holds is from the scanned site, and an agent may read it.
 _FILE_PAGE_TEXT = ("what is in the file",)
+_PICTURE_PAGE_TEXT = ("the picture, and any words in it",)
 
 ACTIONS: tuple[Action[Any], ...] = (
     Action(
@@ -2530,6 +2656,18 @@ ACTIONS: tuple[Action[Any], ...] = (
             "occurrences[].page_url",
             "occurrences[].page_title",
         ),
+    ),
+    Action(
+        name="occurrence screenshot",
+        summary="See the screenshot the scan took of one occurrence. Not every occurrence has one.",
+        input=OccurrenceScreenshot,
+        method="GET",
+        path="/blobs/{content_hash}",
+        missing=_NO_PAGE,
+        fill=("/api/scans/{scan_id:int}/pages/{page_id:int}", _screenshot),
+        lines=plain.saved_file,
+        page_text=_PICTURE_PAGE_TEXT,
+        picture=_screenshot_words,
     ),
     Action(
         name="occurrence set-status",
@@ -2737,6 +2875,21 @@ ACTIONS: tuple[Action[Any], ...] = (
         ),
     ),
     Action(
+        name="document picture",
+        summary="See the first page of a PDF that a page links to.",
+        input=OneDocument,
+        method="GET",
+        path="/api/scans/{scan_id:int}/documents/{file_id:int}/thumbnail",
+        missing="Document #{document} has no picture in report #{report}. Axcess makes one only of "
+        "a PDF that it could read.",
+        lines=plain.saved_file,
+        page_text=_PICTURE_PAGE_TEXT,
+        picture=lambda given: (
+            f"report-{given.report}-document-{given.document}",
+            f"The first page of document #{given.document}.",
+        ),
+    ),
+    Action(
         name="document links",
         summary="Show where one page links to a document: the link's text and its place in the "
         "page code.",
@@ -2809,6 +2962,21 @@ ACTIONS: tuple[Action[Any], ...] = (
             "pages[].page_url",
             "pages[].page_title",
             "pages[].alt_texts",
+        ),
+    ),
+    Action(
+        name="image picture",
+        summary="See one image of a report, such as to judge its alt text.",
+        input=ImagePicture,
+        method="GET",
+        path="/blobs/{content_hash}",
+        missing=_NO_IMAGE,
+        fill=("/api/scans/{scan_id:int}/images/{image_id:int}", _picture_of_image),
+        lines=plain.saved_file,
+        page_text=_PICTURE_PAGE_TEXT,
+        picture=lambda given: (
+            f"report-{given.report}-image-{given.image_id}",
+            f"The image with image_id {given.image_id}, as the scan saved it.",
         ),
     ),
     Action(
@@ -3040,6 +3208,19 @@ ACTIONS: tuple[Action[Any], ...] = (
         missing=_NO_AI_HERE,
         result=_ai_graphics,
         lines=plain.ai_graphics,
+        slow=True,
+    ),
+    Action(
+        name="ai add-my-model",
+        summary="Copy a model file (GGUF) that you have into Axcess. Nothing uses it yet.",
+        input=AiAddMyModel,
+        method="PUT",
+        path="/api/ai/my-models",
+        missing=_NO_AI_HERE,
+        fill=("/api/ai/plan", _model_of_addon),
+        result=_my_model_added,
+        lines=plain.ai_model_added,
+        sends_file=True,
         slow=True,
     ),
     Action(

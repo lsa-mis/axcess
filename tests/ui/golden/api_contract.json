@@ -1136,6 +1136,7 @@
     "body": {
       "a11y_findings": [
         {
+          "before_screenshot_hash": "null|string",
           "can_suggest": "boolean",
           "criterion_sc": "null|string",
           "element_place": "null",

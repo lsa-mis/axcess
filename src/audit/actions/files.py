@@ -1,4 +1,4 @@
-"""Where a file that Axcess makes is saved on this computer.
+"""Where a file that Axcess makes is saved on this computer, and which is sent to it.
 
 Not a catalogue input. An export holds text from scanned pages. An agent that
 such text steers, and that could choose any path, could write the text into a
@@ -97,3 +97,11 @@ def _exists(place: Path) -> ActionError:
     return ActionError(
         Problem.REFUSED, f"“{place}” exists already, and Axcess does not replace files."
     )
+
+
+def to_send(path: str) -> Path:
+    """The file a person at a terminal named, to send to Axcess."""
+    file = Path(path).expanduser()
+    if not file.is_file():
+        raise ActionError(Problem.WRONG_INPUT, f"There is no file “{path}”.")
+    return file

@@ -32,7 +32,7 @@ from audit.actions.client import (
     read_input,
     run_action,
 )
-from audit.actions.files import chosen
+from audit.actions.files import chosen, to_send
 from audit.actions.plain import hidden_reports, text
 from audit.actions.window import open_screen
 from audit.config import get_settings
@@ -50,6 +50,7 @@ _JSON = "as_json"
 _SERVER = "server"
 _YES = "yes"
 _TO = "to"
+_FILE = "file"
 
 
 _JsonOption = Annotated[bool, typer.Option("--json", help="Print the result as JSON.")]
@@ -151,14 +152,25 @@ def _command(action: Action[Any]) -> Any:
         address = options.pop(_SERVER)
         yes = options.pop(_YES, False)
         to = options.pop(_TO, None)
+        path = options.pop(_FILE, "")
         try:
             given = read_input(action, options)
             server = find_server(get_settings(), address)
             if action.confirm is not None and not yes:
                 _ask(action.confirm(given))
-            new_file = chosen(to) if action.saves_file else None
+            new_file = chosen(to) if action.saves_file or action.picture else None
+            file = None
+            if action.sends_file:
+                file = to_send(path)
+                typer.echo(f"Copying {file.name}. A large file takes some minutes.", err=True)
             run = partial(
-                run_action, action, given, server, client="command-line", new_file=new_file
+                run_action,
+                action,
+                given,
+                server,
+                client="command-line",
+                new_file=new_file,
+                file=file,
             )
             try:
                 result = run()
@@ -198,6 +210,9 @@ def _input_parameters(action: Action[Any]) -> list[inspect.Parameter]:
                 inspect.Parameter.empty if required else field.default,
             )
         )
+    if action.sends_file:
+        info = typer.Argument(help="The file to send.", metavar="FILE", show_default=False)
+        parameters.append(_parameter(_FILE, Annotated[str, info], inspect.Parameter.empty))
     # Arguments first: Python refuses a signature with a default before them.
     return sorted(parameters, key=lambda item: item.default is not inspect.Parameter.empty)
 
@@ -207,7 +222,7 @@ def _shared_parameters(action: Action[Any]) -> list[inspect.Parameter]:
     if action.confirm is not None:
         yes = typer.Option("--yes", help="Do it without asking first.")
         parameters.append(_parameter(_YES, Annotated[bool, yes], False))
-    if action.saves_file:
+    if action.saves_file or action.picture:
         to = typer.Option(
             "--to",
             help="The folder to save it in, or the new file's name. Left out: the folder you are "
