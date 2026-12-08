@@ -1,7 +1,9 @@
 # Listening to Axcess with a screen reader: plan
 
-Drafted 2026-12-08. Nothing here is built yet. The status of each step is in
-the table at the end; update it as you go.
+Drafted 2026-12-08. Steps 1 to 4 are done; the results are in
+[screen-reader-pass-findings.md](screen-reader-pass-findings.md), which also
+says where to go on. The status of each step is in the table at the end;
+update it as you go.
 
 ## Goal
 
@@ -41,7 +43,7 @@ It cannot show:
 
 ## What is known, and what is not
 
-Checked on 2026-12-08 by reading files; Orca has not been started:
+Checked on 2026-12-08 by reading files, before Orca was started:
 
 - The host (Fedora Silverblue, GNOME on Wayland) has Orca 50.3. The container
   this repo is developed in (Arch) does not; its package list has Orca 51.2.
@@ -53,11 +55,16 @@ Checked on 2026-12-08 by reading files; Orca has not been started:
   `espeak-ng`, and Playwright's Chromium. It has no `Xvfb`, `xdotool` or
   window manager.
 
-Not known until step 1:
+Found out in step 1:
 
-- whether Orca, Chromium and a hidden display work together in this container;
-- whether Orca 51.2 writes the same log lines as 50.3;
-- whether keys sent by `xdotool` reach Orca's own commands.
+- Orca, Chromium and a hidden display work together in this container.
+- Orca 51.2 writes the same `SPEECH OUTPUT` lines, but not for "read
+  everything". The script reads the `SPEECH DISPATCHER: Speaking` lines, which
+  have both.
+- Keys sent by `xdotool` reach Orca's own commands.
+- "Read everything" goes on only when the speech engine says each phrase has
+  ended, and the stock silent engines do not. The script brings its own.
+- When a person switches on their own Orca, it ends the hidden one.
 
 ## Setup: a hidden desktop, never the person's own
 
@@ -238,10 +245,10 @@ Before that, someone should spend half an hour with NVDA on Windows on round
 
 | Step | Done when | Status |
 | --- | --- | --- |
-| 1. Prove the setup | Orca reads a ten-line test page in the hidden desktop, and the record shows the heading, a button and a live region change. If it does not work after a fair try, stop and report why. | Not started |
-| 2. The script | On the Reports page it lists every control, plays the keys, and writes words, focus and a screenshot for each. Two runs give the same words. | Not started |
-| 3. The list | Every page and state is in the coverage table, with a way to make each state. | Not started |
-| 4. Round 1 | Found equals heard plus left out; compared, fixed, and heard again. | Not started |
+| 1. Prove the setup | Orca reads a ten-line test page in the hidden desktop, and the record shows the heading, a button and a live region change. If it does not work after a fair try, stop and report why. | Done 2026-12-08 |
+| 2. The script | On the Reports page it lists every control, plays the keys, and writes words, focus and a screenshot for each. Two runs give the same words. | Done 2026-12-08: `listen.py` and `round.sh`. 4 of 736 lines differed, in timing only |
+| 3. The list | Every page and state is in the coverage table, with a way to make each state. | Done 2026-12-08: [the list](screen-reader-pass-states.md), read from the code |
+| 4. Round 1 | Found equals heard plus left out; compared, fixed, and heard again. | Done 2026-12-08: 207 found, 199 heard, 8 left out. Questions are open, and the tests are not run |
 | 5. Round 2 | The same. | Not started |
 | 6. Round 3 | The same. | Not started |
 | 7. Round 4, and the desktop window | The same. | Not started |

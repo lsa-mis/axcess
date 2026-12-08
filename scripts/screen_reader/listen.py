@@ -210,8 +210,10 @@ def inside(data: str) -> None:
             ),
         ):
             subprocess.run(["gsettings", "set", schema, key, value], check=True)
-        _program("orca", "orca", "--debug", f"--debug-file={DESKTOP / 'orca-debug.log'}")
-        Desktop(data).serve()
+        # Never --replace: that ends every other Orca of this user, and so the
+        # person's own. Theirs may end this one; play() then says so.
+        orca = _program("orca", "orca", "--debug", f"--debug-file={DESKTOP / 'orca-debug.log'}")
+        Desktop(data, orca).serve()
     finally:
         _end_desktop()
 
@@ -220,7 +222,8 @@ def inside(data: str) -> None:
 
 
 class Desktop:
-    def __init__(self, data: str) -> None:
+    def __init__(self, data: str, orca: subprocess.Popen[bytes]) -> None:
+        self.orca = orca
         self.app: subprocess.Popen[bytes] | None = None
         self.address = ""
         self.heard_to = 0
@@ -307,6 +310,12 @@ class Desktop:
                 self.lines.append(f"\n## {step}\n")
                 print(f"> {step}", file=stream, flush=True)
                 shown = getattr(self, "do_" + word.replace("-", "_"))(rest.strip())
+                # Without this, its silence is written down as ours.
+                if self.orca.poll() is not None:
+                    raise RuntimeError(
+                        "Orca has ended, so this step may not have been heard. It ends, or does "
+                        "not start, when the person's own Orca is switched on"
+                    )
                 if shown and not (hushed and word not in ("look", "tour", "table", "controls")):
                     print(shown, file=stream, flush=True)
         except Exception as error:
