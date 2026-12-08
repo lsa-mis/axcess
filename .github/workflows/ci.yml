@@ -13,13 +13,38 @@ name: CI
 # the merge (about 13 minutes). The crawl-driven integration suites need the
 # fixture site and longer; they run in `browser-suites` only on a schedule,
 # on demand, or when a pull request carries the `run-browser-tests` label.
+#
+# One exception to "every pull request and push": a change that touches only
+# the agent skills starts none of this (the developer's decision,
+# 2026-12-07). That is the two `paths-ignore` lists below, which must stay
+# the same. The skills are not part of the product (AGENTS.md,
+# "Agent skills", rule 7). No job here reads `skills/`, and tests/conftest.py
+# leaves the skill tests out of every run, so such a run would only test the
+# unchanged product again, the public site build included. The skills' own
+# check is `make skills-check`, run on request.
+#
+# GitHub skips the workflow only when every changed file matches a pattern,
+# so a pull request that also changes one product file runs everything. The
+# nightly run and a run started by hand are not filtered.
+#
+# Before you make a check in this file a required status check, take the
+# lists out. GitHub leaves the checks of a skipped workflow "Pending", so a
+# skills-only pull request would wait for them forever.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
+    paths-ignore:
+      - skills/**
+      - tests/**/test_skill_*.py
+      - .claude-plugin/**
   push:
     branches:
       - main
+    paths-ignore:
+      - skills/**
+      - tests/**/test_skill_*.py
+      - .claude-plugin/**
   schedule:
     - cron: "41 8 * * *"
   workflow_dispatch:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import os
 import sqlite3
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -13,6 +14,40 @@ from audit.db.schema import connect
 
 TESTS_DIR = Path(__file__).resolve().parent
 MIGRATIONS_DIR = TESTS_DIR.parent / "src" / "audit" / "db" / "migrations"
+
+# The agent skills (skills/) are not part of the product. A skill talks to an
+# Axcess it installed itself, at a pinned commit, never to the code in this
+# checkout, so a change to the product cannot break a skill for the person
+# using it (AGENTS.md, "Agent skills", rule 7). Their tests therefore stay
+# out of every run that collects a folder: `make test`, the merge gates and
+# CI never import them, and a product change can never fail because of them.
+# `make skills-check` runs them, and so does naming one on the command line.
+# A skill test is a file named ``test_skill_*.py``. Do not give that name to
+# a product test: it would be left out too.
+_SKILL_TEST_PREFIX = "test_skill_"
+_SKILL_TESTS_ENV = "AXCESS_SKILL_TESTS"
+
+
+def _skill_tests_wanted() -> bool:
+    return os.environ.get(_SKILL_TESTS_ENV) == "1"
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """Leave the skill tests out unless ``AXCESS_SKILL_TESTS=1`` asks for them."""
+    if _skill_tests_wanted():
+        return None
+    name = collection_path.name
+    if name.startswith(_SKILL_TEST_PREFIX) and name.endswith(".py"):
+        return True
+    return None
+
+
+def pytest_report_header(config: pytest.Config) -> str | None:
+    """Say at the top of each run that the skill tests were left out."""
+    if _skill_tests_wanted():
+        return None
+    return "agent skill tests (test_skill_*.py): left out. `make skills-check` runs them."
+
 
 # Markers follow the directory a test lives in. The Makefile selects suites
 # with `-m integration` / `-m ui`, and a file that forgot its `pytestmark`
