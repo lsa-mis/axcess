@@ -376,8 +376,8 @@ def list_issues(
         the operator intent of "show me everything affecting Vision").
       * ``status``, single status string; an issue is included if at
         least one of its findings is in that status. Empty/None = all.
-      * ``search``, case-insensitive substring match against title or
-        WCAG SC.
+      * ``search``, case-insensitive substring match against the title, or
+        the number or name of the WCAG criterion the row shows.
       * ``review_lane``, one lane or a list of lanes; an issue passes if
         it is in any of them. Empty/None = all.
       * ``finding_type``, one or a list of ``audit.labels.FINDING_TYPES``;
@@ -428,6 +428,18 @@ def list_issues(
     )
 
 
+def _matches_search(row: IssueRow, needle: str) -> bool:
+    """Whether ``needle`` (lower case) is in the row's title or criterion.
+
+    The criterion's name counts only with its number: a row that shows no
+    criterion can still carry a name (an image result that is not a failure),
+    and a match on words the reader cannot see would look like a mistake.
+    """
+    if needle in row.title.lower():
+        return True
+    return bool(row.wcag_sc) and needle in f"{row.wcag_sc} {row.wcag_name or ''}".lower()
+
+
 def filter_and_sort(
     rows: list[IssueRow],
     *,
@@ -462,7 +474,7 @@ def filter_and_sort(
         rows = [r for r in rows if r.status_summary.get(status, 0) > 0]
     if search:
         needle = search.lower()
-        rows = [r for r in rows if needle in r.title.lower() or (r.wcag_sc and needle in r.wcag_sc)]
+        rows = [r for r in rows if _matches_search(r, needle)]
     if review_lane:
         lanes = {review_lane} if isinstance(review_lane, str) else set(review_lane)
         rows = [r for r in rows if r.review_lane in lanes]

@@ -5979,11 +5979,18 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         {
             "key": "image",
             "label": CHECK_LABEL["image"],
-            "enabled": flag("ocr_enabled") and flag("vlm_enabled"),
+            # Reading text in images (OCR) is the check. The vision model only
+            # adds to it, on images where text was found, so its setting does
+            # not decide this: it once did, and a default scan that had read
+            # every image said "Not selected".
+            "enabled": flag("ocr_enabled") and flag("image_extraction_enabled"),
             "checked_count": coverage["analyzed_images"],
             "total_count": coverage["discovered_images"],
             "unit": "image",
             "verb": "analyzed",
+            # A hosted sign-in scan reads images in memory and saves none of
+            # them, so there is nothing to count here.
+            "coverage_known": "protected_work_spec" not in cfg,
             "description": "Reads text in images and compares it with the alt text.",
             "caveat": "A person confirms each result.",
         },
@@ -6097,6 +6104,8 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             )
         elif method["key"] == "interaction" and method["state"] == "not_run":
             method["result"] = "Selected, but no page checks were recorded"
+        elif method["key"] == "image" and method["state"] == "coverage_unknown":
+            method["result"] = "This kind of scan does not record which images it read"
         elif method["key"] == "forms" and forms_pages > 0:
             method["result"] = "; ".join([str(method["result"]), *_form_clauses(scan)])
         elif (

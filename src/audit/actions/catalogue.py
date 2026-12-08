@@ -164,8 +164,8 @@ class IssueList(ActionInput):
     search: str | None = Field(
         default=None,
         serialization_alias="q",
-        description="Only issue types with these words in the title, or this WCAG criterion "
-        "number: 1.4.3.",
+        description="Only issue types with these words in the title or in the WCAG criterion's "
+        "name, or with this criterion number: 1.4.3.",
     )
     status: StatusWord | None = Field(
         default=None, description="Only issue types with an occurrence that has this status."

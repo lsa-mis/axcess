@@ -222,8 +222,8 @@ summary counts issue types, then occurrences. The table's columns, in order:
 | Check | Which check found it, such as Rule check (axe), Rule check (Alfa), Keyboard check, or Image text check. |
 | WCAG criterion | The [success criterion](glossary.md#success-criterion) number with its [level](glossary.md#conformance-level) badge, or "Best practice" (see [best practice](glossary.md#best-practice)). |
 
-Search with the **Search issues** box (the name of an issue type, or a WCAG
-number such as 1.4.3). The **Filter** menu narrows the table by **Level** (Level A, AA, AAA,
+Search with the **Search issues** box (the name of an issue type, or the number
+or name of a WCAG criterion, such as 1.4.3 or contrast). The **Filter** menu narrows the table by **Level** (Level A, AA, AAA,
 or Best practice), **How sure** (a report group), and **Where it shows**. When you choose
 one **Where it shows** value, a link to its detailed view appears above the table:
 **Rule check issues by WCAG criterion**, or **Images** for In an image.
@@ -707,9 +707,9 @@ running scan: cancel it first.
   and [manual testing](glossary.md#manual-testing).
 - **Pages and states it never reached** (see
   [pages not reached](glossary.md#pages-not-reached)). A check marked Not
-  selected did not run, with one exception: the image row reads Not selected
-  whenever the vision model is off, although OCR image results can still
-  appear. Click-Through cannot reach hover-only content, gestures,
+  selected did not run. The image row says whether Axcess read the text in
+  images (OCR); it does not say whether the vision model was on.
+  Click-Through cannot reach hover-only content, gestures,
   operating-system menus, closed shadow DOM, cross-origin embeds, or page
   states with no change to the page code (DOM).
 - **What axe-core could not decide.** axe-core marks some results "needs
