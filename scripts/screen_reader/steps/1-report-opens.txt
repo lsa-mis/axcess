@@ -1,0 +1,34 @@
+# Round 1: what a report says when it opens: no report, stopped, an address that does not answer, errors.
+data reports
+open /app/scans/2
+tour
+tab-to Change settings first
+key Return
+wait 1
+open /app/scans
+tab-to Open latest scan
+key Return
+wait 2
+open /app/scans/5/issues
+tour
+tab-to What was checked
+key Return
+wait 1
+key Tab x4
+tab-to How this scan ran
+key Return
+key Tab x4
+tab-to What "Mostly sure"
+key Return
+tab-to Delete this report
+key Return
+key Tab
+open /app/scans/6/issues
+tour
+open /app/scans/999
+wait 1
+tour
+answer **/api/scans/3 hang
+open /app/scans/3
+wait 3
+answers-off

@@ -1,0 +1,51 @@
+# Round 1: the sign-in steps, with the test suite's stand-in windows.
+data reports
+open /app/scans/new?mode=login
+tab-to Website address
+type https://app.example.test/secure/
+tab-to Open browser
+key Return
+wait 1
+tab-to The site owner
+key space
+tab-to Open browser
+key Return
+wait 3
+tour
+api POST /api/made-up/close-window
+wait 3
+tour
+tab-to Reopen sign-in window
+key Return
+wait 3
+tab-to Cancel sign-in
+key Return
+wait 2
+tour
+# The Google window, from a public scan.
+open /app/scans/new?url=http://localhost:8794/
+tab-to Checks
+key Return
+tab-to Sign in to Google
+key space
+tab-to Start scan
+key Return
+wait 3
+tour
+tab-to I’m signed in
+key Return
+wait 2
+api POST /api/made-up/close-window
+wait 3
+tour
+tab-to Cancel
+key Return
+wait 2
+# A sign-in that has ended, or failed.
+open /app/scans/new?mode=login&sign_in=00000000000000000000000000000000
+wait 2
+# Sign-in scans switched off on this server.
+answer **/api/capabilities/protected-scans 200 {"available":false,"local_available":false,"reason":null}
+open /app/scans/new
+tour
+answers-off

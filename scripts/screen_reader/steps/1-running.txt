@@ -1,0 +1,39 @@
+# Round 1: a scan while it runs, stopping it, and finishing; then a failed one and a report as it opens.
+data reports
+open /app/scans/new?url=http://localhost:8795/
+tab-to Speed
+key Return
+tab-to Pages at once
+key ctrl+a
+type 1
+tab-to Start scan
+key Return
+wait 45
+tab-to Show details
+key Return
+key Tab x4
+tab-to Pause live updates
+key Return
+wait 5
+tour
+table
+key Insert+a
+tab-to Resume live updates
+key Return
+wait 60
+# Another, and stop it.
+api POST /api/scans {"url":"http://localhost:8795/","workers":1,"rps":0.2}
+open /app/scans
+wait 12
+tab-to View progress
+key Return
+wait 5
+tab-to Stop scan
+key Return
+wait 1
+key Escape
+wait 1
+key Return
+wait 1
+key Return
+wait 5

@@ -1,0 +1,57 @@
+# Round 1: Reports. Sort, search, open a site, its scans' actions, delete, continue, empty, error, loading, many.
+data reports
+open /app/scans
+tab-to Issue types
+key Return
+key Return
+tab-to Search sites
+type exam
+key ctrl+a
+type zzzz
+key ctrl+a
+key BackSpace
+wait 1
+tab-to Show all 2 scans
+key Return
+key Tab x8
+open /app/scans?open=http%3A%2F%2Flocalhost%3A8794%2F
+tour
+tab-to Compare with
+key Return
+key Down x2
+key Escape
+tab-to Delete
+key Return
+wait 1
+key Escape
+wait 1
+key Return
+wait 1
+key Return
+wait 2
+tab-to Continue scan
+key Return
+wait 1
+key Escape
+wait 1
+# Paging.
+data many
+open /app/scans
+controls
+tab-to Next
+key Return
+wait 1
+key Tab x3
+tab-to 5
+# No reports, an error, still loading.
+data empty
+open /app/scans
+tour
+answer **/api/sites 500
+open /app/scans
+wait 6
+answers-off
+answer **/api/sites hang
+open /app/scans
+wait 3
+answers-off

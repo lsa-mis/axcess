@@ -1,0 +1,91 @@
+# Round 1: New scan, public. Every section open, every kind of control used, and wrong input.
+data reports
+open /app/scans
+back-to Start a new scan
+key Return
+wait 1
+type localhost:8794
+wait 2
+key Tab
+wait 1
+key Return
+tab-to Checks
+key Return
+tab-to Local AI checks
+key Return
+tab-to Speed and browser window
+key Return
+tour
+tab-to Scan the whole website
+key space
+wait 1
+tab-to Use a search box
+key space
+wait 1
+key Tab x12
+back-to Use a search box
+key space
+tab-to Scan every page
+key space
+tab-to Maximum link depth
+key space
+tab-to Level AA
+key Right
+tab-to axe
+key Right
+tab-to Check forms
+key Down
+tab-to Fast scan
+key space
+wait 1
+tab-to Browser the site sees
+key Return
+key Down x2
+key Escape
+key Return
+key End
+key Return
+wait 1
+tab-to Reset
+key Return
+wait 1
+# Wrong input.
+open /app/scans/new
+tab-to Start scan
+key Return
+wait 1
+key Tab
+key Return
+type ftp://x
+tab-to Pages to scan
+key Return
+tab-to Maximum pages
+key ctrl+a
+type 0
+tab-to Maximum link depth
+key ctrl+a
+key BackSpace
+tab-to Start scan
+key Return
+wait 1
+key Tab x3
+key Return
+# What the server says no to.
+open /app/scans/new?url=http://localhost:8794/
+answer **/api/scans 500 {"error":"Axcess could not start the scan."}
+tab-to Start scan
+key Return
+wait 1
+answers-off
+# Copied settings.
+open /app/scans/new?from=4
+wait 1
+open /app/scans/new?from=999
+wait 1
+# The tabs.
+open /app/scans/new
+back-to Public website
+key Right
+wait 1
+key Left
+wait 1
