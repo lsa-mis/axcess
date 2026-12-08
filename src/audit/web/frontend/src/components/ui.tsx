@@ -927,9 +927,13 @@ export function Checkbox({
   error?: string;
 }) {
   const showWarning = tone === "warning" && checked;
-  // The hint used to sit inside the label and so inside the accessible
-  // name, which made every row's name a paragraph. It is a description now,
-  // the same relationship `describedBy` always had.
+  // The hint sits inside the label, so a press on it ticks the box, and a
+  // label's whole text is the accessible name, which made every row's name a
+  // paragraph. `aria-labelledby` names the box by the label's own words, and
+  // the hint is only its description, the same relationship `describedBy`
+  // always had. (An earlier version of this comment said so, but the code did
+  // not: Orca read all of "I will sign in with a test account…", 60 words, as
+  // the name; heard 2026-12-08.) SC 4.1.2 Name, Role, Value (Level A).
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const hintId = `${inputId}-hint`;
@@ -951,6 +955,7 @@ export function Checkbox({
       )}
     >
       <input
+  const labelId = `${inputId}-label`;
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
@@ -974,8 +979,9 @@ export function Checkbox({
         )}
       />
       <span className="flex flex-col gap-0.5 text-fg">
-        <span className="leading-snug">{label}</span>
+        <span id={labelId} className="leading-snug">{label}</span>
         {hint && (
+        aria-labelledby={labelId}
           <span id={hintId} className="text-xs text-fg-muted">
             {hint}
           </span>

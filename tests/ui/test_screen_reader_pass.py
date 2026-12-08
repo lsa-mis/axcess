@@ -175,3 +175,23 @@ async def test_the_shortcuts_list_names_the_command_key(
     await expect(dialog.get_by_text("⌘/Ctrl + K", exact=True)).to_have_attribute(
         "aria-hidden", "true"
     )
+
+
+async def test_switches_and_checkboxes_are_named_by_their_label_only(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The help under a setting was part of its name, up to 100 words (F7)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await page.get_by_role("button", name="Pages to scan", exact=True).click()
+    whole = page.get_by_role("switch", name="Scan the whole website", exact=True)
+    await expect(whole).to_have_accessible_description(
+        re.compile(r"^Ignores the path in the address above")
+    )
+    # The help is still part of the target.
+    await page.get_by_text("Ignores the path in the address above", exact=False).click()
+    await expect(whole).to_be_checked()
+    await expect(
+        page.get_by_role("checkbox", name="Use a search box to find more pages", exact=True)
+    ).to_have_count(1)

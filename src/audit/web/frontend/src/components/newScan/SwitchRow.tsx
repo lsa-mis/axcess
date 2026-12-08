@@ -10,7 +10,14 @@ import { cn } from "../../lib/cn";
  * hidden input behind a painted track — and it toggles with Space, reads as
  * "switch, on/off", and needs no script to be a control. The label is the
  * name and the hint is the description, never part of the name. The whole
- * row is the 52 px hit target.
+ * row is the 52 px hit target, so the hint sits inside the <label> too, and
+ * a label's whole text becomes the name: `aria-labelledby` points at the
+ * label's own words instead (heard with Orca, 2026-12-08: "Check for
+ * keyboard traps A keyboard trap is a control you can Tab into but not back
+ * out of. Adds 1–3 seconds per page. on switch"). Moving the hint out of the
+ * <label> was rejected: a press on the hint would no longer change the
+ * setting. SC 4.1.2 Name, Role, Value (Level A); SC 2.5.3 Label in Name
+ * (Level A) still holds, the name is the visible label.
  *
  * Motion: the knob slides 200 ms; `motion-reduce:` stops it. State is
  * carried by position, track colour, and the checkbox itself, never by the
@@ -40,6 +47,7 @@ export default function SwitchRow({
 }) {
   const generated = useId();
   const inputId = id ?? generated;
+  const labelId = `${inputId}-label`;
   const hintId = `${inputId}-hint`;
   const errorId = `${inputId}-error`;
   const description = [hint ? hintId : null, error ? errorId : null, describedBy]
@@ -63,6 +71,7 @@ export default function SwitchRow({
           role="switch"
           checked={checked}
           disabled={disabled}
+          aria-labelledby={labelId}
           aria-invalid={error ? true : undefined}
           aria-describedby={description || undefined}
           onChange={(event) => onChange(event.target.checked)}
@@ -75,7 +84,7 @@ export default function SwitchRow({
           )}
         />
         <span className="flex min-w-0 flex-col gap-0.5 text-fg">
-          <span className="font-semibold leading-snug">{label}</span>
+          <span id={labelId} className="font-semibold leading-snug">{label}</span>
           {hint && (
             <span id={hintId} className="text-xs text-fg-muted">
               {hint}
