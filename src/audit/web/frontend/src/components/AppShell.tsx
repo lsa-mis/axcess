@@ -21,6 +21,7 @@ import { Button, LinkButton, StatusMessage } from "./ui";
 import BrandMark from "./BrandMark";
 import CommandPalette from "./CommandPalette";
 import ReportCrumb, { reportRouteMatch, useReportTrail } from "./ReportCrumb";
+import { useBriefMessage } from "../hooks/useBriefMessage";
 import { useScrollRestoration } from "../hooks/useScrollRestoration";
 import { useSwipeNavigation } from "../hooks/useSwipeNavigation";
 import { setPreference, usePreferences } from "../hooks/usePreferences";
@@ -77,6 +78,14 @@ const PLACE_SHORTCUTS: Record<string, string> = {
   Digit3: "/settings",
 };
 
+/**
+ * How long after a focus move a message is written, so that the two reach the
+ * screen reader in that order. One frame later was not always enough: on a
+ * page opened from Search, Orca took the focus move second and dropped the
+ * message (heard 2026-12-08).
+ */
+const AFTER_FOCUS_MS = 250;
+
 /** A single-character shortcut must never fire while someone is typing. */
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -112,8 +121,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const shortcutsOn = prefs.shortcuts === "on";
   const navigate = useNavigate();
   const [commandOpen, setCommandOpen] = useState(false);
+  const closeCommand = useCallback(() => setCommandOpen(false), []);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [sidebarNote, setSidebarNote] = useState("");
+  const [sidebarNote, saySidebar] = useBriefMessage();
+  const [pageNote, sayPage] = useBriefMessage();
+  const pageNoteTimer = useRef<number | undefined>(undefined);
   const previousPath = useRef(pathname);
   const routeLabel = routeTitle(pathname);
   const reportMatch = reportRouteMatch(pathname);
@@ -155,7 +167,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         // The button says its state through aria-expanded, but a shortcut
         // leaves focus where it was, so nothing else would tell a screen
         // reader user the key did anything.
-        setSidebarNote(sidebarCollapsed ? "Sidebar shown" : "Sidebar hidden");
+        saySidebar(sidebarCollapsed ? "Sidebar shown" : "Sidebar hidden");
         return;
       }
       if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
@@ -174,7 +186,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navigate, shortcutsOn, sidebarCollapsed, toggleSidebar]);
+  }, [navigate, saySidebar, shortcutsOn, sidebarCollapsed, toggleSidebar]);
 
   useEffect(() => {
     document.title = `${routeLabel} · Axcess`;
@@ -188,13 +200,27 @@ export default function AppShell({ children }: { children: ReactNode }) {
       // In a panel, only while the panel has focus: its "Go back" button is
       // on the outer page, and a reader pressing it again and again must
       // keep focus there, not be pulled into the panel each time.
+      // The page's name is said after focus has moved, never before. Focus on
+      // <main> says only "main content", and a screen reader drops what it was
+      // about to say when focus moves: with the message written first, Orca
+      // never said which page had opened (Coverage: "main content", then the
+      // page's own messages; heard 2026-12-08). Rejected: naming <main> after
+      // the page, which would be heard again each time a reader came back into
+      // it. SC 2.4.2 Page Titled (Level A) is the title's job; this is SC 4.1.3
+      // Status Messages (Level AA). The first page needs none: the screen
+      // reader reads the window title then.
       window.requestAnimationFrame(() => {
         if (FRAMED && !document.hasFocus()) return;
         document.getElementById("main")?.focus({ preventScroll: true });
+        window.clearTimeout(pageNoteTimer.current);
+        pageNoteTimer.current = window.setTimeout(
+          () => sayPage(`${routeLabel} page loaded`),
+          AFTER_FOCUS_MS,
+        );
       });
       previousPath.current = pathname;
     }
-  }, [pathname, routeLabel]);
+  }, [pathname, routeLabel, sayPage]);
 
   // A new page starts at the top; Back and Forward return to where the
   // reader was (see the hook). Deliberately not inside the focus effect
@@ -207,23 +233,27 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // a filter or a search included (lib/framed.ts). Nothing outside a panel.
   useEffect(() => reportPaneLocation(routeLabel), [pathname, search, key, routeLabel]);
 
-  // While Search is open, everything behind it is `inert`: it cannot take
-  // focus, be clicked or be read, as behind a native modal <dialog>. Search
-  // only said it was modal (aria-modal), so the page behind could still take
-  // focus. A page whose code loaded late, after Search was open again, moved
-  // focus to <main> or to its own first field; Enter then did nothing, or
-  // submitted New scan's form. Checking for an open dialog before each focus
-  // move was rejected: every page that sets focus would need the check, and
-  // `inert` is the HTML that means "not now". WAI-ARIA APG Dialog (Modal)
-  // pattern, https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/ (content
-  // outside the dialog is inert); SC 2.4.3 Focus Order, Level A.
+  // While Search is open, everything behind it cannot take focus, be clicked
+  // or be read. Search is a native modal <dialog> (CommandPalette.tsx), and
+  // the browser does that. It was a <div> that only said it was modal
+  // (aria-modal), so the page behind could still take focus: a page whose
+  // code loaded late, after Search was open again, moved focus to <main> or
+  // to its own first field; Enter then did nothing, or submitted New scan's
+  // form. `inert` on the page behind fixed that, but closing Search then left
+  // focus on nothing (heard with Orca, 2026-12-08), and the native dialog does
+  // both jobs. Checking for an open dialog before each focus move was
+  // rejected: every page that sets focus would need the check. WAI-ARIA APG
+  // Dialog (Modal) pattern,
+  // https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/ (content outside
+  // the dialog is inert; on closing, focus returns to what opened it); SC
+  // 2.4.3 Focus Order, Level A.
   if (FRAMED) {
     // A panel: the page alone (see the comment on this component).
     return (
       <div className="min-h-screen bg-surface-subtle">
-        <div className="sr-only" aria-live="polite">
-          {routeLabel} page loaded
-        </div>
+        <StatusMessage as="div" className="sr-only">
+          {pageNote}
+        </StatusMessage>
         <main id="main" tabIndex={-1} className="min-w-0 px-4 py-5 sm:px-6">
           <div className="mx-auto min-w-0 max-w-[1440px]">{children}</div>
         </main>
@@ -234,14 +264,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-screen bg-surface-subtle">
       <a
-        inert={commandOpen}
         href="#main"
         className="sr-only-focusable fixed left-2 top-2 z-50 rounded-xs bg-umich-blue px-3 py-1.5 text-fg-inverse"
       >
         Skip to main content
       </a>
 
-      <div inert={commandOpen} className="flex min-h-screen items-start">
+      <div className="flex min-h-screen items-start">
         <Sidebar
           collapsed={sidebarCollapsed}
           onToggle={toggleSidebar}
@@ -256,9 +285,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
           >
             {mobileNavOpen && <MobileNav pathname={pathname} onSearch={() => setCommandOpen(true)} />}
           </TopBar>
-          <div className="sr-only" aria-live="polite">
-            {routeLabel} page loaded
-          </div>
+          <StatusMessage as="div" className="sr-only">
+            {pageNote}
+          </StatusMessage>
           <StatusMessage as="div" className="sr-only">
             {sidebarNote}
           </StatusMessage>
@@ -272,11 +301,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
       </div>
 
-      {/* Mounted only while open, so each opening starts with an empty search
-          and the first result selected (CommandPalette.tsx). */}
-      {commandOpen && (
-        <CommandPalette open onClose={() => setCommandOpen(false)} scanId={reportMatch?.scanId ?? null} />
-      )}
+      <CommandPalette open={commandOpen} onClose={closeCommand} scanId={reportMatch?.scanId ?? null} />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <PreferenceEffects />
     </div>
@@ -394,12 +419,14 @@ function SearchAction({
       {/* The name is real text, the visible word and the rest in
           screen-reader-only text (WCAG technique C7), not an aria-label
           (repo rule: Interface language rule 8). Collapsed, all of it is
-          screen-reader-only. */}
+          screen-reader-only. The same words as the tooltip: the name gave
+          only the Mac's key, "Cmd+K", on every system (heard with Orca on
+          Linux, 2026-12-08). */}
       {collapsed ? (
-        <span className="sr-only">Search everything (Cmd+K)</span>
+        <span className="sr-only">Search everything (Cmd/Ctrl+K)</span>
       ) : (
         <span>
-          Search<span className="sr-only"> everything (Cmd+K)</span>
+          Search<span className="sr-only"> everything (Cmd/Ctrl+K)</span>
         </span>
       )}
     </Button>
@@ -449,6 +476,21 @@ const FOOT_PLACES = [
   { to: "/settings", label: "Settings", name: "Settings", icon: Settings },
 ] as const;
 
+/**
+ * How a place in the navigation is marked while you are in it: "page" on the
+ * page the link opens, "true" on a page further in. On New scan, on a report
+ * and on AI features, Orca said "Reports, current page" of a link that leads
+ * to another page, next to the breadcrumb's own "current page" (heard
+ * 2026-12-08). ARIA keeps "page" for "the current page within a set of
+ * pages" and "true" for the current item in general
+ * (https://www.w3.org/TR/wai-aria-1.2/#aria-current). It looks the same. SC
+ * 1.3.1 Info and Relationships (Level A).
+ */
+function currentMark(active: boolean, pathname: string, to: string): "page" | "true" | undefined {
+  if (!active) return undefined;
+  return pathname.replace(/\/$/, "") === to ? "page" : "true";
+}
+
 function FootLink({
   place,
   collapsed,
@@ -459,10 +501,11 @@ function FootLink({
   active: boolean;
 }) {
   const Icon = place.icon;
+  const { pathname } = useLocation();
   return (
     <Link
       to={place.to}
-      aria-current={active ? "page" : undefined}
+      aria-current={currentMark(active, pathname, place.to)}
       aria-label={collapsed ? place.name : undefined}
       title={collapsed ? place.name : undefined}
       className={cn(
@@ -480,10 +523,11 @@ function FootLink({
 /** One of the places in NAV, as a sidebar row; the narrow-screen menu uses the same row. */
 function NavRow({ item, collapsed, active }: { item: NavItem; collapsed: boolean; active: boolean }) {
   const Icon = item.icon;
+  const { pathname } = useLocation();
   return (
     <Link
       to={item.to}
-      aria-current={active ? "page" : undefined}
+      aria-current={currentMark(active, pathname, item.to)}
       title={collapsed ? item.label : undefined}
       aria-label={collapsed ? item.label : undefined}
       // min-h-target keeps every nav row at 44px for SC 2.5.5,

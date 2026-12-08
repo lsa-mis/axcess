@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Check, CornerDownLeft, Search } from "lucide-react";
@@ -8,6 +8,8 @@ import { cn } from "../lib/cn";
 import { CHECK_LABEL, CHECK_METHOD_LABEL, scanStatusLabel } from "../lib/terms";
 import { ALL_SETTINGS } from "../lib/settingsCatalog";
 import type { Preferences } from "../lib/preferences";
+import { useBriefMessage } from "../hooks/useBriefMessage";
+import { useModalDialog } from "../hooks/useModalDialog";
 import { setPreference, usePreferences } from "../hooks/usePreferences";
 import { StatusMessage } from "./ui";
 
@@ -28,6 +30,8 @@ type Item = {
  * Settings page, which the same query also finds, has them all.
  */
 const MAX_SETTINGS = 4;
+/** How long typing must pause before the number of results is said. */
+const COUNT_DELAY_MS = 700;
 /** WCAG criteria shown for one query. */
 const MAX_CRITERIA = 6;
 
@@ -87,8 +91,35 @@ const PLACES: ReadonlyArray<{ id: string; label: string; to: string; terms?: rea
  * names a setting ("dark", "text size", "motion") also lists that setting's
  * choices, so it can be changed right here: Enter applies the choice, Search
  * stays open, and a status message says what changed. Fully keyboard
- * driven: type to filter, ↑/↓ to move, ↵ to open, Esc to close. Screen-reader
- * friendly: a modal dialog with a labelled dialog/listbox.
+ * driven: type to filter, ↑/↓ to move, ↵ to open, Esc to close.
+ *
+ * Built as the WAI-ARIA APG combobox with a list of results
+ * (https://www.w3.org/WAI/ARIA/apg/patterns/combobox/): focus stays in the
+ * search box, and `aria-activedescendant` names the result the arrow keys
+ * have reached, so a screen reader says each one and the next letter typed
+ * still goes in the box. It used to be a plain text box above a list that
+ * nothing tied to it. With Orca (heard 2026-12-08), one press of Down left
+ * the box for the list behind it, and typing "localhost" then put "lo" in the
+ * box and ran the other letters as Orca's own commands ("No more large
+ * objects. No more combo boxes."). The results are not Tab stops for the same
+ * reason: the list is one control, and Tab leaves it. SC 4.1.2 Name, Role,
+ * Value and SC 2.1.1 Keyboard (both Level A).
+ *
+ * The box points at a result only once an arrow key has gone into the list,
+ * and stops at the next letter. Pointing at the first result all the time was
+ * tried: each letter replaces the results, Orca was left on a result that no
+ * longer existed, and it lost letters again ("localhost" became "tloc"). Which
+ * result Enter opens is said with the number of results instead, and shown as
+ * the marked row.
+ *
+ * A native modal <dialog> (`useModalDialog`), as the shortcuts list and the
+ * image viewer: the page behind is out of reach, Escape closes it wherever
+ * focus is in it, and focus goes back to the button that opened it (SC 2.4.3
+ * Focus Order, Level A). The <dialog> fills the window and draws nothing, so
+ * the dimmed area stays a real button, "Close search", for touch and for
+ * people who do not know Escape. The <dialog> is always there and only its
+ * content comes and goes: a dialog taken out of the page while open does not
+ * give focus back.
  */
 export default function CommandPalette({
   open,
@@ -99,18 +130,44 @@ export default function CommandPalette({
   onClose: () => void;
   scanId?: number | null;
 }) {
+  const ref = useModalDialog(open, close);
+  // The dialog closes at once, not when React next draws, so a result that
+  // opens another page can move focus itself (`act` below).
+  function close() {
+    ref.current?.close();
+    onClose();
+  }
+  return (
+    <dialog
+      ref={ref}
+      aria-label="Search everything"
+      onClose={onClose}
+      className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none items-start justify-center bg-transparent p-4 pt-[12vh] text-fg backdrop:bg-transparent open:flex"
+    >
+      {open && <SearchPanel onClose={close} scanId={scanId} />}
+    </dialog>
+  );
+}
+
+/** What Search holds while it is open. Mounted afresh each time (see below). */
+function SearchPanel({ onClose, scanId }: { onClose: () => void; scanId?: number | null }) {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  // Whether the arrow keys (or the pointer) have gone into the results since
+  // the last letter typed. Only then does the box point at a result: see the
+  // comment on this component.
+  const [inResults, setInResults] = useState(false);
   const [message, setMessage] = useState("");
   const prefs = usePreferences();
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [count, sayCount] = useBriefMessage();
+  const listId = useId();
+  const optionId = (index: number) => `${listId}-option-${index}`;
   const listRef = useRef<HTMLDivElement>(null);
 
   const scansQuery = useQuery({
     queryKey: ["scans"],
     queryFn: () => api.listScans(),
-    enabled: open,
   });
   // WCAG criteria, so typing "contrast" or "1.4.3" opens that criterion on
   // Coverage. Both versions are searched: 2.1 (the version scans use) and the
@@ -119,30 +176,26 @@ export default function CommandPalette({
   const criteria21Query = useQuery({
     queryKey: ["coverage-checks", "2.1"],
     queryFn: () => api.getCoverageChecks("2.1"),
-    enabled: open,
     staleTime: Infinity,
   });
   const criteria22Query = useQuery({
     queryKey: ["coverage-checks", "2.2"],
     queryFn: () => api.getCoverageChecks("2.2"),
-    enabled: open,
     staleTime: Infinity,
   });
   const issuesQuery = useQuery({
     queryKey: ["issues", scanId],
     queryFn: () => api.listIssues(scanId as number),
-    enabled: open && !!scanId,
+    enabled: !!scanId,
   });
 
-  // Fresh state is the mount's: AppShell mounts Search only while it is
+  // Fresh state is the mount's: this panel is mounted only while Search is
   // open, so each opening starts empty. Resetting in an effect after opening
   // (as this used to) ran late on a slow machine, after the first keys were
   // typed, and left the list and the selection out of step; Enter then chose
-  // nothing (seen in CI, reproduced with the CPU slowed 8x).
-  useEffect(() => {
-    if (!open) return;
-    window.requestAnimationFrame(() => inputRef.current?.focus());
-  }, [open]);
+  // nothing (seen in CI, reproduced with the CPU slowed 8x). Nothing here
+  // moves focus either: showModal() puts it in the search box, the first
+  // control in the dialog, as it opens.
 
   const act = (item: Item | undefined) => {
     if (!item) return;
@@ -154,8 +207,14 @@ export default function CommandPalette({
       setMessage(`${name} is now ${option}.`);
       return;
     }
-    navigate(item.to);
+    // Closing gives focus back to the control that opened Search, which the
+    // next page is about to remove. Orca then described what was left of it,
+    // "invalid grayed, Not in a document", before the new page (heard
+    // 2026-12-08). So focus goes to the main area now, where AppShell puts it
+    // for every new page. SC 2.4.3 Focus Order (Level A).
     onClose();
+    document.getElementById("main")?.focus({ preventScroll: true });
+    navigate(item.to);
   };
 
   const items = useMemo<Item[]>(() => {
@@ -254,24 +313,42 @@ export default function CommandPalette({
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setActive((a) => Math.min(a + 1, items.length - 1));
+      setInResults(true);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setActive((a) => Math.max(a - 1, 0));
+      setInResults(true);
     } else if (event.key === "Enter") {
       event.preventDefault();
       act(items[Math.min(active, items.length - 1)]);
-    } else if (event.key === "Escape") {
-      onClose();
     }
   };
+
+  const firstLabel = items[0]?.label;
+  // How many results there are, and which one Enter opens, once the typing pauses, as the list shows it.
+  // After each letter would talk over the reader's own typing. SC 4.1.3
+  // Status Messages (Level AA).
+  useEffect(() => {
+    if (!query.trim()) return;
+    const timer = window.setTimeout(
+      () =>
+        sayCount(
+          items.length === 0
+            ? `Nothing matches “${query}”.`
+            : items.length === 1
+              ? `1 result: ${firstLabel}`
+              : `${items.length} results. First: ${firstLabel}`,
+        ),
+      COUNT_DELAY_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [query, items.length, firstLabel, sayCount]);
 
   useEffect(() => {
     // By option, not by child: the options sit inside their groups.
     const el = listRef.current?.querySelectorAll<HTMLElement>('[role="option"]')[active];
     el?.scrollIntoView({ block: "nearest" });
   }, [active]);
-
-  if (!open) return null;
 
   // Consecutive results of one kind, in list order; `index` is the
   // result's place in the whole list, which the arrow keys move through.
@@ -283,26 +360,18 @@ export default function CommandPalette({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center p-4 pt-[12vh]">
-      {/* Backdrop is a real <button> so click-to-close is keyboard- and
-          screen-reader-friendly and the a11y interaction rules are satisfied. */}
-      {/* eslint-disable-next-line react/forbid-elements -- Keep: the dialog backdrop, a full-screen close target */}
-      <button
-        type="button"
-        aria-label="Close search"
-        onClick={onClose}
-        className="absolute inset-0 h-full w-full cursor-default bg-black/40"
-      />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Search everything"
-        className="relative z-10 w-full max-w-xl overflow-hidden rounded-xl border border-border bg-surface-raised shadow-2xl"
-      >
+    <>
+      <div className="relative z-10 w-full max-w-xl overflow-hidden rounded-xl border border-border bg-surface-raised shadow-2xl">
         <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
           <input
-            ref={inputRef}
+            type="text"
+            role="combobox"
+            aria-expanded={items.length > 0}
+            aria-controls={items.length > 0 ? listId : undefined}
+            aria-autocomplete="list"
+            aria-activedescendant={inResults && items.length > 0 ? optionId(Math.min(active, items.length - 1)) : undefined}
+            autoComplete="off"
             value={query}
             // The selection moves back to the first result in the same update
             // as the text, never an effect later, so Enter always acts on a
@@ -310,6 +379,7 @@ export default function CommandPalette({
             onChange={(event) => {
               setQuery(event.target.value);
               setActive(0);
+              setInResults(false);
               setMessage("");
             }}
             onKeyDown={onKeyDown}
@@ -318,7 +388,8 @@ export default function CommandPalette({
             className="min-w-0 flex-1 bg-transparent text-base text-fg outline-none placeholder:text-fg-subtle"
           />
           <kbd className="hidden shrink-0 rounded-2xs border border-border bg-surface-muted px-1.5 py-0.5 text-2xs text-fg-subtle sm:inline">
-            esc
+            <span aria-hidden>esc</span>
+            <span className="sr-only">Escape closes Search. </span>
           </kbd>
         </div>
 
@@ -326,6 +397,7 @@ export default function CommandPalette({
         <StatusMessage className={cn("text-sm font-semibold text-fg", message ? "border-b border-border bg-ok-bg px-4 py-2" : "sr-only")}>
           {message}
         </StatusMessage>
+        <StatusMessage className="sr-only">{count}</StatusMessage>
 
         {/* A listbox of groups, one per kind of result, each named by its
             heading. The options are the group's only other children, so the
@@ -336,7 +408,7 @@ export default function CommandPalette({
             Nothing matches “{query}”. Try a site name, a report number, an issue type, or a setting.
           </p>
         ) : (
-          <div ref={listRef} role="listbox" aria-label="Results" className="max-h-[50vh] overflow-y-auto py-1">
+          <div ref={listRef} id={listId} role="listbox" aria-label="Results" className="max-h-[50vh] overflow-y-auto py-1">
             {groups.map((group, groupIndex) => (
               <div key={group.name} role="group" aria-labelledby={`palette-group-${groupIndex}`}>
                 <div id={`palette-group-${groupIndex}`} className="px-4 pb-1 pt-3 text-2xs font-semibold text-fg-subtle">
@@ -346,9 +418,14 @@ export default function CommandPalette({
                   // eslint-disable-next-line react/forbid-elements -- Keep: an option in the palette's listbox (role=option)
                   <button
                     key={item.id}
+                    id={optionId(index)}
                     type="button"
                     role="option"
                     aria-selected={index === active}
+                    tabIndex={-1}
+                    // A press chooses the result and leaves focus in the box,
+                    // where the arrow keys work.
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => act(item)}
                     // On a real mouse movement only. onMouseEnter also fired when
                     // the list moved under a still pointer (opening, filtering),
@@ -377,16 +454,39 @@ export default function CommandPalette({
 
         <div className="flex items-center gap-3 border-t border-border px-3 py-2 text-2xs text-fg-subtle">
           <span className="inline-flex items-center gap-1">
-            <kbd className="rounded-2xs border border-border bg-surface-muted px-1 py-0.5">↑↓</kbd> move
+            <kbd className="rounded-2xs border border-border bg-surface-muted px-1 py-0.5">
+              <span aria-hidden>↑↓</span>
+              <span className="sr-only">Up and Down arrows</span>
+            </kbd>{" "}
+            move<span className="sr-only">. </span>
           </span>
           <span className="inline-flex items-center gap-1">
-            <kbd className="rounded-2xs border border-border bg-surface-muted px-1 py-0.5">↵</kbd> open or change
+            <kbd className="rounded-2xs border border-border bg-surface-muted px-1 py-0.5">
+              <span aria-hidden>↵</span>
+              <span className="sr-only">Enter</span>
+            </kbd>{" "}
+            open or change<span className="sr-only">. </span>
           </span>
           <span className="ml-auto inline-flex items-center gap-1">
-            <CornerDownLeft className="h-3 w-3" aria-hidden /> ⌘K or Ctrl+K opens search anytime
+            <CornerDownLeft className="h-3 w-3" aria-hidden />{" "}
+            <span>
+              {/* A speech engine says nothing for ⌘ (eSpeak NG: "K or Control plus K"). */}
+              <span aria-hidden>⌘K</span>
+              <span className="sr-only"> Command+K</span> or Ctrl+K opens search anytime
+            </span>
           </span>
         </div>
       </div>
-    </div>
+      {/* The dimmed area is a real <button>, so a press outside closes Search
+          and a keyboard or screen reader user has the same way out. After the
+          panel in the code, so the search box is the first thing reached. */}
+      {/* eslint-disable-next-line react/forbid-elements -- Keep: the dialog backdrop, a full-screen close target */}
+      <button
+        type="button"
+        aria-label="Close search"
+        onClick={onClose}
+        className="absolute inset-0 h-full w-full cursor-default bg-black/40"
+      />
+    </>
   );
 }

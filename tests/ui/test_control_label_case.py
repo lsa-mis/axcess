@@ -164,7 +164,7 @@ def test_the_check_catches_title_case() -> None:
     assert title_case_words("Paste into Claude Code or another agent") == []
     assert title_case_words("Copy Code") == ["Code"]
     assert title_case_words("Delete Page") == ["Page"]
-    assert title_case_words("Search everything (Cmd+K)") == []
+    assert title_case_words("Search everything (Cmd/Ctrl+K)") == []
 
 
 # Every control the app writes. [data-button] is LinkButton (components/ui.tsx).

@@ -41,7 +41,16 @@ export default function ShortcutsDialog({ open, onClose }: { open: boolean; onCl
             <dt>{shortcut.action}</dt>
             <dd>
               <kbd className="rounded-2xs border border-border-strong bg-surface-muted px-2 py-0.5 font-mono text-xs">
-                {shortcut.keys}
+                {/* "⌘" in words: speech engines leave it out, and "⌘/Ctrl + K"
+                    was said as "slash Control plus K" (eSpeak NG, 2026-12-08). */}
+                {shortcut.keys.startsWith("⌘/") ? (
+                  <>
+                    <span aria-hidden>{shortcut.keys}</span>
+                    <span className="sr-only">{shortcut.keys.replace("⌘/", "Command or ")}</span>
+                  </>
+                ) : (
+                  shortcut.keys
+                )}
               </kbd>
             </dd>
           </div>

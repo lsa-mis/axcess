@@ -1248,7 +1248,7 @@ async def test_sidebar_offers_search_and_one_external_feedback_link(
     await playwright_async.expect(banner.get_by_role("link", name="Give feedback")).to_have_count(0)
 
     sidebar = page.get_by_role("complementary", name="Primary")
-    search = sidebar.get_by_role("button", name="Search everything (Cmd+K)", exact=True)
+    search = sidebar.get_by_role("button", name="Search everything (Cmd/Ctrl+K)", exact=True)
     await playwright_async.expect(search).to_be_visible()
     await search.click()
     await playwright_async.expect(page.get_by_role("dialog")).to_be_visible()
@@ -1279,9 +1279,9 @@ async def test_search_finds_every_sidebar_place(
     page = await new_page(viewport={"width": 1280, "height": 900})
     await page.goto(f"{base}/app/scans", wait_until="networkidle")
     sidebar = page.get_by_role("complementary", name="Primary")
-    search = sidebar.get_by_role("button", name="Search everything (Cmd+K)", exact=True)
+    search = sidebar.get_by_role("button", name="Search everything (Cmd/Ctrl+K)", exact=True)
     dialog = page.get_by_role("dialog", name="Search everything")
-    box = dialog.get_by_role("textbox", name="Search")
+    box = dialog.get_by_role("combobox", name="Search")
 
     for query, name, path in [
         ("about", "About Axcess", "/app/about"),
@@ -1323,9 +1323,9 @@ async def test_search_opens_a_wcag_criterion_on_its_own_version(
     page = await new_page(viewport={"width": 1280, "height": 900})
     await page.goto(f"{base}/app/scans", wait_until="networkidle")
     sidebar = page.get_by_role("complementary", name="Primary")
-    await sidebar.get_by_role("button", name="Search everything (Cmd+K)", exact=True).click()
+    await sidebar.get_by_role("button", name="Search everything (Cmd/Ctrl+K)", exact=True).click()
     dialog = page.get_by_role("dialog", name="Search everything")
-    await dialog.get_by_role("textbox", name="Search").fill(query)
+    await dialog.get_by_role("combobox", name="Search").fill(query)
     option = dialog.get_by_role("option").filter(has_text=label).first
     await playwright_async.expect(option).to_be_visible()
     await option.click()
@@ -1369,10 +1369,10 @@ async def test_a_late_page_change_leaves_focus_in_search(
     await page.route(re.compile(rf"/assets/{chunk}-[^/]*\.js$"), hold)
     await page.goto(f"{base}/app/scans", wait_until="networkidle")
     search = page.get_by_role("complementary", name="Primary").get_by_role(
-        "button", name="Search everything (Cmd+K)", exact=True
+        "button", name="Search everything (Cmd/Ctrl+K)", exact=True
     )
     dialog = page.get_by_role("dialog", name="Search everything")
-    box = dialog.get_by_role("textbox", name="Search")
+    box = dialog.get_by_role("combobox", name="Search")
 
     await search.click()
     await box.fill(query)
@@ -1409,11 +1409,11 @@ async def test_search_changes_a_setting_from_its_results(
         await page.goto(f"{base}/app/scans", wait_until="networkidle")
         await (
             page.get_by_role("complementary", name="Primary")
-            .get_by_role("button", name="Search everything (Cmd+K)", exact=True)
+            .get_by_role("button", name="Search everything (Cmd/Ctrl+K)", exact=True)
             .click()
         )
         dialog = page.get_by_role("dialog", name="Search everything")
-        await dialog.get_by_role("textbox", name="Search").fill("dark")
+        await dialog.get_by_role("combobox", name="Search").fill("dark")
 
         dark = dialog.get_by_role("option", name=re.compile(r"^Theme: Dark"))
         light = dialog.get_by_role("option", name=re.compile(r"^Theme: Light"))
