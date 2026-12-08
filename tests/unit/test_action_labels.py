@@ -11,21 +11,25 @@ import pytest
 
 from audit import labels
 from audit.actions.catalogue import (
+    ALT_TEXT_BY_WORD,
     DECISION_BY_WORD,
     DOCUMENT_RESULT_BY_WORD,
     EXPERT_REVIEW_BY_WORD,
     FILE_BY_WORD,
     HOW_SURE_BY_WORD,
+    IMAGE_GROUP_BY_WORD,
     MANUAL_RESULT_BY_WORD,
     PAGE_SORT_BY_WORD,
     STATUS_BY_WORD,
     WORD_BY_CHANGE,
+    AltTextWord,
     ChangeWord,
     DecisionWord,
     DocumentResultWord,
     ExpertReviewWord,
     FileWord,
     HowSureWord,
+    ImageGroupWord,
     ManualResultWord,
     PageSortWord,
     StatusWord,
@@ -62,6 +66,9 @@ MANUAL_CHECKS = FRONTEND / "routes/ProtectedManualChecks.tsx"
         ("DOCUMENT_CHECK_WHY", "LINKED_FILE_CHECK_WHY", TERMS),
         ("DOCUMENT_REF_LABEL", "LINKED_FILE_REF_LABEL", TERMS),
         ("HIDDEN_CAUSE_TERMS", "HIDDEN_CAUSE_TERMS", HIDDEN),
+        ("IMAGE_GROUP_LABEL", "IMAGE_GROUP_LABEL", TERMS),
+        ("ALT_VERDICT_LABEL", "ALT_VERDICT_LABEL", TERMS),
+        ("ALT_VERDICT_SOURCE_LABEL", "ALT_VERDICT_SOURCE_LABEL", TERMS),
     ],
 )
 def test_labels_match_the_apps(name: str, in_app_as: str, file: Path) -> None:
@@ -108,6 +115,9 @@ def test_every_label_can_be_typed() -> None:
     assert tuple(DOCUMENT_RESULT_BY_WORD) == get_args(DocumentResultWord)
     assert tuple(PAGE_SORT_BY_WORD) == get_args(PageSortWord)
     assert set(PAGE_SORT_BY_WORD.values()) <= set(get_args(pages_queries.PageSort))
+    assert tuple(IMAGE_GROUP_BY_WORD) == get_args(ImageGroupWord)
+    assert tuple(IMAGE_GROUP_BY_WORD.values()) == tuple(labels.IMAGE_GROUP_LABEL)
+    assert tuple(ALT_TEXT_BY_WORD) == get_args(AltTextWord)
 
 
 def test_every_file_the_app_offers_can_be_saved() -> None:

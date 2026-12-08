@@ -183,8 +183,11 @@ def _input_parameters(action: Action[Any]) -> list[inspect.Parameter]:
         if required or name == "report":
             choices = get_args(field.annotation) if get_origin(field.annotation) is Literal else ()
             one_of = f" One of: {', '.join(choices)}." if choices else ""
+            several = "..." if get_origin(field.annotation) is list else ""
             info = typer.Argument(
-                help=f"{field.description}{one_of}", metavar=name.upper(), show_default=False
+                help=f"{field.description}{one_of}",
+                metavar=f"{name.upper()}{several}",
+                show_default=False,
             )
         else:
             info = typer.Option(help=field.description, show_default=field.default is not None)

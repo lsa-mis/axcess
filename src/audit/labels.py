@@ -520,3 +520,27 @@ HIDDEN_CAUSE_TERMS: dict[str, str] = {
     "transparent": "opacity: 0",
     "tiny": "1 pixel or smaller",
 }
+
+
+# --------------------------------------------------------------------------
+# Images, for the ``axcess`` command. Each mirrors the app's of the same name.
+# --------------------------------------------------------------------------
+
+IMAGE_GROUP_LABEL: dict[str, str] = {
+    "with_text": "Images with text",
+    "missing_alt": "Images without alt text",
+    "with_alt": "Images with alt text",
+}
+
+ALT_VERDICT_LABEL: dict[str, str] = {
+    "needs_alt": "Needs alt text",
+    "needs_better": "Needs better alt text",
+    "not_checked": "Needs a person to check",
+    "good": "Good alt text",
+}
+
+ALT_VERDICT_SOURCE_LABEL: dict[str, str] = {
+    "page_code": "From the page code",
+    "text_match": "Compared with the text in the image",
+    "local_model": "Local AI model: check before you rely on it",
+}

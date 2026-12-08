@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from audit.actions import plain
 from audit.labels import (
+    ALT_VERDICT_LABEL,
     CHANGE_LABEL,
     DOCUMENT_CHECK_NAME,
     DOCUMENT_CHECK_WHY,
@@ -173,6 +174,10 @@ ExpertReviewWord = Literal["draft", "in-progress", "complete"]
 #: The three choices of "Checked by a person" (``REVIEW_DECISION_LABEL``).
 DecisionWord = Literal["problem", "repeat", "not-checked"]
 PageSortWord = Literal["load-problems", "address", "occurrences", "images", "page-states"]
+ImageGroupWord = Literal["with-text", "without-alt-text", "with-alt-text"]
+AltTextWord = Literal[
+    "needs-alt-text", "needs-better-alt-text", "needs-a-person-to-check", "good-alt-text"
+]
 DocumentResultWord = Literal["mostly-sure", "not-sure", "could-not-check"]
 ChangeWord = Literal["new", "still-found", "no-longer-found"]
 FileWord = Literal[
@@ -200,6 +205,12 @@ DECISION_BY_WORD: dict[DecisionWord, str | None] = {
     "repeat": "repeat",
     "not-checked": None,
 }
+IMAGE_GROUP_BY_WORD: dict[ImageGroupWord, str] = {
+    "with-text": "with_text",
+    "without-alt-text": "missing_alt",
+    "with-alt-text": "with_alt",
+}
+ALT_TEXT_BY_WORD = {word(label): stored for stored, label in ALT_VERDICT_LABEL.items()}
 DOCUMENT_RESULT_BY_WORD = {word(label): stored for stored, label in DOCUMENT_RESULT_LABEL.items()}
 #: The list's columns, each the way round that puts what to look at first.
 PAGE_SORT_BY_WORD: dict[PageSortWord, str] = {
@@ -384,12 +395,112 @@ class OccurrenceSetStatus(ActionInput):
         return {**super().wire(), "status": STATUS_BY_WORD[self.status]}
 
 
-class ImageSetStatus(ActionInput):
-    image: int = Field(
-        serialization_alias="finding_id",
-        ge=1,
-        description="The image's number (image_numbers), from an image issue type.",
+class OccurrenceSetStatusMany(ActionInput):
+    status: StatusWord = NewStatus
+    occurrences: list[int] = Field(
+        serialization_alias="finding_ids",
+        min_length=1,
+        max_length=500,
+        description="The occurrences' numbers (occurrence_numbers), from an issue type.",
     )
+    reason: str | None = Reason
+
+    def wire(self) -> dict[str, Any]:
+        return {**super().wire(), "status": STATUS_BY_WORD[self.status]}
+
+
+ImageId = Field(
+    serialization_alias="image_id",
+    ge=1,
+    description="The image's image_id, from the list of images. It is not the number that "
+    "set-status takes.",
+)
+
+
+class ImageList(ActionInput):
+    report: int = ReportNumber
+    group: ImageGroupWord = Field(
+        default="without-alt-text",
+        description="Which images. An image with text in it can be in two groups.",
+    )
+    alt_text: AltTextWord | None = Field(
+        default=None,
+        serialization_alias="verdict",
+        description="Only images with this result for their alt text.",
+    )
+    search: str | None = Field(
+        default=None,
+        serialization_alias="q",
+        max_length=200,
+        description="Only images with this in the address, the alt text or the text in the image.",
+    )
+    limit: int = Field(default=25, ge=1, le=50, description="The most to show.")
+    offset: int = Field(default=0, ge=0, le=1_000_000, description="How many to pass over first.")
+
+    def wire(self) -> dict[str, Any]:
+        sent = {**super().wire(), "group": IMAGE_GROUP_BY_WORD[self.group]}
+        if self.alt_text:
+            sent["verdict"] = ALT_TEXT_BY_WORD[self.alt_text]
+        return sent
+
+
+class ImageShow(ActionInput):
+    report: int = ReportNumber
+    image_id: int = ImageId
+    limit: int = Limit
+
+
+class ImageCheckAlt(ActionInput):
+    report: int = ReportNumber
+    image_id: int = ImageId
+
+
+class ImageStatuses(ActionInput):
+    report: int = ReportNumber
+    status: StatusWord | None = Field(default=None, description="Only images with this status.")
+    search: str | None = Field(
+        default=None,
+        serialization_alias="q",
+        description="Only images with this in the address or in the text in the image.",
+    )
+    limit: int = Field(
+        default=50, ge=1, le=500, serialization_alias="page_size", description="The most to show."
+    )
+
+    def wire(self) -> dict[str, Any]:
+        sent = super().wire()
+        if self.status:
+            sent["status"] = STATUS_BY_WORD[self.status]
+        return sent
+
+
+ImageNumber = Field(
+    serialization_alias="finding_id",
+    ge=1,
+    description="The image's number (image_numbers), from an image issue type.",
+)
+
+
+class ImageShowText(ActionInput):
+    image: int = ImageNumber
+
+
+class ImageSetStatusMany(ActionInput):
+    status: StatusWord = NewStatus
+    images: list[int] = Field(
+        serialization_alias="finding_ids",
+        min_length=1,
+        max_length=500,
+        description="The images' numbers (image_numbers), from an image issue type.",
+    )
+    reason: str | None = Reason
+
+    def wire(self) -> dict[str, Any]:
+        return {**super().wire(), "status": STATUS_BY_WORD[self.status]}
+
+
+class ImageSetStatus(ActionInput):
+    image: int = ImageNumber
     status: StatusWord = NewStatus
     reason: str | None = Reason
 
@@ -1354,7 +1465,141 @@ def _occurrence_status(given: OccurrenceSetStatus, answer: Any) -> Any:
 
 
 def _image_status(given: ImageSetStatus, answer: Any) -> Any:
-    return {"image": given.image, **_with_address(answer, f"/findings/{given.image}")}
+    return {"image": given.image, **_with_address(answer, _finding_address(given.image))}
+
+
+def _occurrence_counts(given: OneReport, answer: Any) -> Any:
+    counted = answer["coverage"]
+    return {
+        "report": given.report,
+        "pages": counted["pages_total"],
+        "by_level": answer["by_level"],
+        "by_impact": answer["by_impact"],
+        "by_status": answer["by_status"],
+        "criteria": [
+            {
+                "wcag_sc": group["wcag_sc"],
+                "wcag_level": group["wcag_level"],
+                "occurrences": group["violation_count"],
+                "pages": group["page_count"],
+                "worst_impact": group["worst_impact"],
+                "rules": [
+                    {
+                        "rule_id": rule["rule_id"],
+                        "pipeline": rule["pipeline"],
+                        "help": rule["help"],
+                        "occurrences": rule["violation_count"],
+                    }
+                    for rule in group["rules"]
+                ],
+            }
+            for group in answer["groups"]
+        ],
+        "app_address": f"{report_address(given.report)}/a11y",
+    }
+
+
+def _changed_many(given: OccurrenceSetStatusMany | ImageSetStatusMany, answer: Any) -> Any:
+    numbers = given.occurrences if isinstance(given, OccurrenceSetStatusMany) else given.images
+    return {"asked_for": len(set(numbers)), **answer}
+
+
+def _image_address(scan_id: int, image_id: int) -> str:
+    return f"/scans/{scan_id}/images/{image_id}"
+
+
+def _image_row(given: ImageList | ImageShow | ImageCheckAlt, image: Any) -> Any:
+    kept = {
+        name: value for name, value in image.items() if name not in {"finding_id", "content_hash"}
+    }
+    return {
+        **kept,
+        # The number its status has, for an image with text in it.
+        "image": image["finding_id"],
+        "app_address": _image_address(given.report, image["image_id"]),
+    }
+
+
+def _image_list(given: ImageList, answer: Any) -> Any:
+    return {
+        "report": given.report,
+        "counts": {
+            typed: answer["counts"][stored] for typed, stored in IMAGE_GROUP_BY_WORD.items()
+        },
+        "total": answer["total"],
+        "ai_check_available": answer["check_available"],
+        "images": [_image_row(given, image) for image in answer["rows"]],
+        "app_address": f"{report_address(given.report)}/images",
+    }
+
+
+def _image(given: ImageShow, answer: Any) -> Any:
+    return {
+        "report": given.report,
+        **_image_row(given, answer["image"]),
+        "ai_check_available": answer["check_available"],
+        "total_pages": answer["image"]["page_count"],
+        "pages": [
+            _with_address(page, page_address(given.report, page["page_id"]))
+            for page in answer["pages"][: given.limit]
+        ],
+    }
+
+
+def _image_checked(given: ImageCheckAlt, answer: Any) -> Any:
+    return {"report": given.report, **_image_row(given, answer)}
+
+
+def _finding_address(number: int) -> str:
+    return f"/findings/{number}"
+
+
+def _image_statuses(given: ImageStatuses, answer: Any) -> Any:
+    return {
+        "report": given.report,
+        "total": answer["total"],
+        "images": [
+            {
+                "image": row["id"],
+                "image_id": row["image_id"],
+                "status": row["status"],
+                "severity": row["severity"],
+                "image_url": row["src_url_canonical"],
+                "image_text": row["ocr_text"],
+                "alt_text": row["sample_alt"],
+                "page_url": row["sample_page"],
+                "app_address": _finding_address(row["id"]),
+            }
+            for row in answer["findings"]
+        ],
+    }
+
+
+def _image_text(given: ImageShowText, answer: Any) -> Any:
+    return {
+        "image": given.image,
+        "report": answer["scan_id"],
+        "image_id": answer["image_id"],
+        "image_url": answer["src_url_canonical"],
+        "wcag_sc": answer["wcag_criterion"],
+        "status": answer["status"],
+        "severity": answer["severity"],
+        "image_text": answer["ocr_text"],
+        "image_text_confidence": answer["ocr_confidence"],
+        "ai_image_type": answer["vlm_classification"],
+        "ai_reason": answer["vlm_rationale"],
+        "how_to_fix": answer["remediation_hint"],
+        "total_pages": len(answer["occurrences"]),
+        "pages": [
+            _with_address(place, page_address(answer["scan_id"], place["page_id"]))
+            for place in answer["occurrences"][:_MOST_PLACES]
+        ],
+        "app_address": _finding_address(given.image),
+    }
+
+
+#: An image in a page's header is on every page.
+_MOST_PLACES = 50
 
 
 def _started(_given: ActionInput, answer: Any) -> Any:
@@ -1397,13 +1642,15 @@ GROUPS = {
     "page": "List and show a report's pages, their code and page states, and record what a person "
     "decided about what is on them.",
     "document": "List and show the documents a report's pages link to.",
-    "image": "Save a report's images, and change the status of one that the image text check "
-    "found.",
+    "image": "List, show and save a report's images, check their alt text, and change the status "
+    "of those with text in them.",
     "scan": "Start, continue and stop a scan, and see how far it is.",
 }
 
 _NO_REPORT = "There is no report #{report}."
 _NO_PAGE = "Report #{report} has no page #{page}, or there is no such report."
+_NO_IMAGE = "Report #{report} has no image with image_id {image_id}, or there is no such report."
+_NO_IMAGE_NUMBER = "There is no image #{image}."
 _NO_DOCUMENT = "Report #{report} has no document #{document}, or there is no such report."
 _NOT_ON_PAGE = "Report #{report} has no document #{document} on page #{page}."
 _REPORT_PAGE_TEXT = ("seed_url", "failure_reason", "blocked", "progress")
@@ -1574,6 +1821,27 @@ ACTIONS: tuple[Action[Any], ...] = (
         result=_occurrence_status,
         lines=plain.occurrence_status,
         missing="There is no occurrence #{occurrence}.",
+    ),
+    Action(
+        name="occurrence set-status-many",
+        summary="Change the status of several occurrences at once, such as all of one issue type.",
+        input=OccurrenceSetStatusMany,
+        method="POST",
+        path="/api/a11y-findings/bulk-status",
+        result=_changed_many,
+        lines=plain.occurrences_changed,
+    ),
+    Action(
+        name="occurrence counts",
+        summary="Count a report's occurrences by WCAG criterion, level, impact and status. Images "
+        "with text are not counted here.",
+        input=OneReport,
+        method="GET",
+        path="/api/scans/{scan_id:int}/a11y",
+        missing=_NO_REPORT,
+        result=_occurrence_counts,
+        lines=plain.occurrence_counts,
+        page_text=("criteria[].rules[].help",),
     ),
     Action(
         name="manual-check list",
@@ -1785,6 +2053,108 @@ ACTIONS: tuple[Action[Any], ...] = (
         page_text=("states[].state_key",),
     ),
     Action(
+        name="image list",
+        summary="List a report's images with their alt text and what Axcess found about it. The "
+        "ones to fix first are at the top.",
+        input=ImageList,
+        method="GET",
+        path="/api/scans/{scan_id:int}/images",
+        missing=_NO_REPORT,
+        result=_image_list,
+        lines=plain.image_list,
+        page_text=(
+            "images[].image_url",
+            "images[].sample_page_url",
+            "images[].alt_text",
+            "images[].image_text",
+            "images[].verdict_reason",
+            "images[].suggestion",
+        ),
+    ),
+    Action(
+        name="image show",
+        summary="Show one image: its alt text, the text in it, and the pages it is on.",
+        input=ImageShow,
+        method="GET",
+        path="/api/scans/{scan_id:int}/images/{image_id:int}",
+        missing=_NO_IMAGE,
+        result=_image,
+        lines=plain.image,
+        page_text=(
+            "image_url",
+            "sample_page_url",
+            "alt_text",
+            "image_text",
+            "verdict_reason",
+            "suggestion",
+            "pages[].page_url",
+            "pages[].page_title",
+            "pages[].alt_texts",
+        ),
+    ),
+    Action(
+        name="image check-alt",
+        summary="Ask the AI model on this computer about one image's alt text, and keep its "
+        "answer. It can take a minute. A person must check the answer.",
+        input=ImageCheckAlt,
+        method="POST",
+        path="/api/scans/{scan_id:int}/images/{image_id:int}/alt-check",
+        missing=_NO_IMAGE,
+        result=_image_checked,
+        lines=plain.image_checked,
+        page_text=(
+            "image_url",
+            "sample_page_url",
+            "alt_text",
+            "image_text",
+            "verdict_reason",
+            "suggestion",
+        ),
+    ),
+    Action(
+        name="image statuses",
+        summary="List the images with text in them, with the numbers and statuses they have.",
+        input=ImageStatuses,
+        method="GET",
+        path="/api/scans/{scan_id:int}/findings",
+        missing=_NO_REPORT,
+        result=_image_statuses,
+        lines=plain.image_statuses,
+        page_text=(
+            "images[].image_url",
+            "images[].image_text",
+            "images[].alt_text",
+            "images[].page_url",
+        ),
+    ),
+    Action(
+        name="image show-text",
+        summary="Show what the image text check found in one image: the text, its status, how to "
+        "fix it, and its pages.",
+        input=ImageShowText,
+        method="GET",
+        path="/api/findings/{finding_id:int}",
+        missing=_NO_IMAGE_NUMBER,
+        result=_image_text,
+        lines=plain.image_text,
+        page_text=(
+            "image_url",
+            "image_text",
+            "ai_reason",
+            "pages[].page_url",
+            "pages[].alt_text",
+        ),
+    ),
+    Action(
+        name="image set-status-many",
+        summary="Change the status of several images at once, such as all of one issue type.",
+        input=ImageSetStatusMany,
+        method="POST",
+        path="/api/findings/bulk-status",
+        result=_changed_many,
+        lines=plain.images_changed,
+    ),
+    Action(
         name="image export",
         summary="Save a report's images as a ZIP file on this computer, in folders by their alt "
         "text, with a list. The answer says where it is.",
@@ -1804,7 +2174,7 @@ ACTIONS: tuple[Action[Any], ...] = (
         path="/api/findings/{finding_id:int}/status",
         result=_image_status,
         lines=plain.image_status,
-        missing="There is no image #{image}.",
+        missing=_NO_IMAGE_NUMBER,
     ),
     Action(
         name="scan start",

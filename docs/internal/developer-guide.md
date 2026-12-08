@@ -246,6 +246,10 @@ repository root with `uv run axcess`:
 | `axcess issue list 12`, `issue show 12 axe:region` | A report's issue types; one with its guidance and pages |
 | `axcess occurrence list 12 --criterion 1.4.3` | Occurrences with their numbers |
 | `axcess occurrence set-status 40 fixed --reason "…"`, `image set-status 3 reviewing` | Change a status |
+| `axcess occurrence set-status-many fixed 40 41 42`, `image set-status-many reviewing 3 4` | Change several statuses at once |
+| `axcess occurrence counts 12` | Occurrences by WCAG criterion, level, impact and status |
+| `axcess image list 12 --group without-alt-text`, `image show 12 5`, `image check-alt 12 5` | Every image with its alt text (by `image_id`); ask the AI model on this computer about one |
+| `axcess image statuses 12`, `image show-text 3` | The images with text, by the number their status has |
 | `axcess page list 12`, `page show 12 5`, `page states 12 5`, `page code 12 5 --find "<button"` | The pages; one with its occurrences and images; how it looked after a click; a part of its saved code |
 | `axcess page review 12 5 problem --occurrence 40` | Record "Checked by a person", as the page inspector does |
 | `axcess document list 12`, `document show 12 3`, `document links 12 3 5`, `document hidden-links 12 3 5`, `document link-states 12 3 5` | The documents pages link to; one with its checks and pages; where and how one page shows it |

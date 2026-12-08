@@ -34,6 +34,10 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
     "What another action already gives.": (
         # ``issue list`` has both counts.
         "GET /api/scans/{scan_id:int}/issue-counts",
+        # ``issue list`` and ``issue show`` have the same groups, of rules and
+        # of images with text, with every number in them.
+        "GET /api/scans/{scan_id:int}/a11y/by-rule",
+        "GET /api/scans/{scan_id:int}/findings/grouped",
         # ``report compare``. The app no longer asks for this older one, which
         # knows only the images with text.
         "GET /api/scans/{scan_id:int}/diff",
@@ -80,18 +84,6 @@ NOT_YET: tuple[str, ...] = (
     # Pictures: how an agent gets one is the developer's to decide
     "GET /api/scans/{scan_id:int}/documents/{file_id:int}/thumbnail",
     "GET /blobs/{content_hash}",
-    # Occurrences
-    "GET /api/scans/{scan_id:int}/a11y",
-    "GET /api/scans/{scan_id:int}/a11y/by-rule",
-    "POST /api/a11y-findings/bulk-status",
-    # Images
-    "GET /api/scans/{scan_id:int}/findings",
-    "GET /api/scans/{scan_id:int}/findings/grouped",
-    "GET /api/findings/{finding_id:int}",
-    "POST /api/findings/bulk-status",
-    "GET /api/scans/{scan_id:int}/images",
-    "GET /api/scans/{scan_id:int}/images/{image_id:int}",
-    "POST /api/scans/{scan_id:int}/images/{image_id:int}/alt-check",
     # AI suggestions
     "GET /api/suggestions/status",
     "POST /api/scans/{scan_id:int}/suggestions",

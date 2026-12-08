@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from audit.labels import (
+    ALT_VERDICT_LABEL,
+    ALT_VERDICT_SOURCE_LABEL,
     CHANGE_LABEL,
     CHECK_LABEL,
     DOCUMENT_CHECK_PROBLEM,
@@ -24,6 +26,7 @@ from audit.labels import (
     DOCUMENT_TYPE_LABEL,
     EXPERT_REVIEW_LABEL,
     HIDDEN_CAUSE_TERMS,
+    IMAGE_GROUP_LABEL,
     IMPACT_LABEL,
     MANUAL_RESULT_LABEL,
     REVIEW_DECISION_LABEL,
@@ -450,6 +453,45 @@ def occurrence_status(given: catalogue.OccurrenceSetStatus, result: Any) -> Iter
     yield from _changed(f"Occurrence #{given.occurrence}", result)
 
 
+def occurrences_changed(given: catalogue.OccurrenceSetStatusMany, result: Any) -> Iterator[str]:
+    yield from _many_changed("occurrence", result)
+
+
+def images_changed(given: catalogue.ImageSetStatusMany, result: Any) -> Iterator[str]:
+    yield from _many_changed("image", result)
+
+
+def _many_changed(what: str, result: Any) -> Iterator[str]:
+    changed, rest = result["updated"], result["asked_for"] - result["updated"]
+    yield f"Changed to {STATUS_LABEL[result['status']]}: {_count(changed, what)}."
+    if rest:
+        yield f"Not changed: {rest:,}. They already had this status, or there is no such {what}."
+
+
+def occurrence_counts(given: catalogue.OneReport, result: Any) -> Iterator[str]:
+    yield f"Occurrences in report #{given.report}, without images with text:"
+    levels = result["by_level"]
+    yield (
+        ", ".join(f"Level {level} {levels[level]:,}" for level in ("A", "AA", "AAA"))
+        + f", Best practice {levels['best_practice']:,}"
+    )
+    impacts = result["by_impact"]
+    yield f"Impact: {', '.join(f'{label} {impacts[k]:,}' for k, label in IMPACT_LABEL.items())}"
+    yield f"Statuses: {_statuses(result['by_status']) or 'None'}"
+    for row in result["criteria"]:
+        name = f"WCAG {row['wcag_sc']} (Level {row['wcag_level']})"
+        rules = "; ".join(f"{text(rule['help'])} {rule['occurrences']:,}" for rule in row["rules"])
+        yield (
+            f"{name if row['wcag_sc'] else 'Best practice'}: "
+            f"{_count(row['occurrences'], 'occurrence')} on {_count(row['pages'], 'page')}: {rules}"
+        )
+    if result["criteria"]:
+        criterion = next((r["wcag_sc"] for r in result["criteria"] if r["wcag_sc"]), None)
+        option = f" --criterion {criterion}" if criterion else ""
+        yield f"To list some: axcess occurrence list {given.report}{option}"
+        yield PAGE_TEXT_NOTICE
+
+
 def image_status(given: catalogue.ImageSetStatus, result: Any) -> Iterator[str]:
     yield from _changed(f"Image #{given.image}", result)
 
@@ -612,13 +654,10 @@ def page(given: catalogue.PageShow, result: Any) -> Iterator[str]:
     yield from _shown(len(result["occurrences"]), result["total_occurrences"], "occurrences")
     yield f"Images: {result['total_images']:,}"
     for image in result["images"]:
-        alt = (
-            "no alt text" if image["alt_text"] is None else f"alt text “{text(image['alt_text'])}”"
-        )
         inside = f", text in the image “{text(image['ocr_text'])}”" if image["ocr_text"] else ""
         yield (
             f"Image on page #{image['image_on_page']}: {text(image['src_url_canonical'])} "
-            f"({alt}{inside}){_decided(image['review'])}"
+            f"({_alt(image['alt_text'])}{inside}){_decided(image['review'])}"
         )
     yield from _shown(len(result["images"]), result["total_images"], "images")
     yield f"To see its code: axcess page code {given.report} {given.page}"
@@ -832,3 +871,127 @@ def document_link_states(given: catalogue.DocumentOnPage, result: Any) -> Iterat
     if result["states"]:
         yield f"To see one: axcess page code {given.report} {given.page} --state KEY"
         yield PAGE_TEXT_NOTICE
+
+
+# ------------------------------------------------------------------- images
+
+
+def _alt(value: str | None) -> str:
+    """Alt text as the app says it: none is not the same as empty."""
+    if value is None:
+        return "no alt text"
+    return f"alt text “{text(value)}”" if value else "empty alt text (marked decorative)"
+
+
+def image_list(given: catalogue.ImageList, result: Any) -> Iterator[str]:
+    for word, label in zip(result["counts"], IMAGE_GROUP_LABEL.values(), strict=True):
+        counted = result["counts"][word]
+        said = ", ".join(
+            f"{name} {counted[verdict]:,}" for verdict, name in ALT_VERDICT_LABEL.items()
+        )
+        yield f"{label} ({word}): {counted['total']:,}. {said}."
+    if not result["images"]:
+        yield f"No images match in {given.group}."
+        return
+    for row in result["images"]:
+        yield (
+            f"Image with image_id {row['image_id']}: {text(row['image_url'])} "
+            f"({_alt(row['alt_text'])}{_inside(row)}, on {_count(row['page_count'], 'page')}). "
+            f"{_alt_verdict(row)} {row['app_address']}"
+        )
+    seen = given.offset + len(result["images"])
+    if seen < result["total"]:
+        yield f"There are more: {result['total']:,} in all. To see them, add --offset {seen}."
+    yield f"To see one: axcess image show {given.report} {result['images'][0]['image_id']}"
+    yield PAGE_TEXT_NOTICE
+
+
+def _inside(row: dict[str, Any]) -> str:
+    return f", text in the image “{text(row['image_text'])}”" if row["image_text"] else ""
+
+
+def _alt_verdict(row: dict[str, Any]) -> str:
+    source = ALT_VERDICT_SOURCE_LABEL.get(row["verdict_source"] or "")
+    return (
+        f"{ALT_VERDICT_LABEL[row['verdict']]}. {text(row['verdict_reason'])}"
+        f"{f' ({source})' if source else ''}"
+    )
+
+
+def image(given: catalogue.ImageShow, result: Any) -> Iterator[str]:
+    yield from _one_image(result)
+    for page in result["pages"]:
+        yield (
+            f"On page #{page['page_id']}: {text(page['page_url'])} "
+            f"({'; '.join(_alt(alt) for alt in page['alt_texts'])}) {page['app_address']}"
+        )
+    yield from _shown(len(result["pages"]), result["total_pages"], "pages")
+    if result["can_check"] and result["ai_check_available"]:
+        yield (
+            "To ask the AI model on this computer about it: axcess image check-alt "
+            f"{given.report} {given.image_id}"
+        )
+    yield f"In the app: {result['app_address']}"
+    yield PAGE_TEXT_NOTICE
+
+
+def _one_image(result: Any) -> Iterator[str]:
+    yield f"Image with image_id {result['image_id']}: {text(result['image_url'])}"
+    alt = _alt(result["alt_text"])
+    yield f"{alt[0].upper()}{alt[1:]}"
+    if result["alt_text_variants"] > 1:
+        yield f"It has {result['alt_text_variants']:,} different alt texts on its pages."
+    if result["image_text"]:
+        yield f"Text in the image: {text(result['image_text'])}"
+    yield f"Result: {_alt_verdict(result)}"
+    if result["suggestion"]:
+        yield (
+            f"Suggested by AI ({text(result['suggestion_model'])}), check before you use it: "
+            f"{text(result['suggestion'])}"
+        )
+    if result["image"]:
+        yield f"Its number, for its status: image #{result['image']}"
+
+
+def image_checked(_given: catalogue.ImageCheckAlt, result: Any) -> Iterator[str]:
+    yield from _one_image(result)
+    yield f"In the app: {result['app_address']}"
+    yield PAGE_TEXT_NOTICE
+
+
+def image_statuses(_given: catalogue.ImageStatuses, result: Any) -> Iterator[str]:
+    if not result["images"]:
+        yield "No images with text match."
+        return
+    for row in result["images"]:
+        yield (
+            f"Image #{row['image']}: {text(row['image_url'])} "
+            f"({STATUS_LABEL[row['status']]}, {_alt(row['alt_text'])}{_inside(row)}) "
+            f"{row['app_address']}"
+        )
+    yield from _shown(len(result["images"]), result["total"], "images")
+    yield f"To see one: axcess image show-text {result['images'][0]['image']}"
+    yield PAGE_TEXT_NOTICE
+
+
+def image_text(_given: catalogue.ImageShowText, result: Any) -> Iterator[str]:
+    yield f"Image #{result['image']} in report #{result['report']}: {text(result['image_url'])}"
+    yield f"Status: {STATUS_LABEL[result['status']]}"
+    yield f"WCAG criterion: {result['wcag_sc']}"
+    if result["image_text"]:
+        sure = round(result["image_text_confidence"] or 0)
+        yield f"Text read from the image (OCR, {sure}% confidence): {text(result['image_text'])}"
+    if result["ai_image_type"]:
+        kind = result["ai_image_type"].replace("_", " ").capitalize()
+        yield f"Image type, suggested by AI: {text(kind)}. {text(result['ai_reason'])}".rstrip()
+    if result["how_to_fix"]:
+        yield f"How to fix it: {_guidance(result['how_to_fix'])}"
+    for page in result["pages"]:
+        yield (
+            f"On page #{page['page_id']}: {text(page['page_url'])} ({_alt(page['alt_text'])}) "
+            f"{page['app_address']}"
+        )
+    if len(result["pages"]) < result["total_pages"]:
+        yield f"Shown: the first {len(result['pages'])} of {result['total_pages']:,} places."
+    yield f"In the app: {result['app_address']}"
+    yield PAGE_TEXT_NOTICE

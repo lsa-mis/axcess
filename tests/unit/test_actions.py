@@ -12,7 +12,7 @@ import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
-from audit.actions import client, command
+from audit.actions import client, command, plain
 from audit.actions.catalogue import (
     _SCAN_STATUS_FIELDS,
     ACTIONS,
@@ -606,3 +606,34 @@ def test_documents_that_were_not_looked_for_are_not_called_none() -> None:
 def test_why_a_document_was_not_checked(document: dict[str, Any], said: str) -> None:
     full = {"http_status": None, "file_type": "pdf", "url": "https://a.test/a.pdf", **document}
     assert said in document_reason(full)
+
+
+# --------------------------------------------------------- occurrences, images
+
+
+def test_several_statuses_are_sent_at_once_and_what_did_not_change_is_said() -> None:
+    sent: list[Any] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"updated": 1, "status": "remediated"})
+
+    action = _action("occurrence set-status-many")
+    result = _run(action.name, handler, occurrences=[7, 8, 8], status="fixed")
+    assert sent == [{"finding_ids": [7, 8, 8], "status": "remediated"}]
+    assert result["asked_for"] == 2
+    lines = list(action.lines(action.input(occurrences=[7, 8], status="fixed"), result))
+    assert lines[0] == "Changed to Fixed: 1 occurrence."
+    assert lines[1].startswith("Not changed: 1.")
+
+
+@pytest.mark.parametrize("name", ["occurrence set-status-many", "image set-status-many"])
+def test_several_numbers_are_typed_one_after_another(name: str) -> None:
+    shown = CliRunner().invoke(command.app, [*name.split(), "--help"], env={"COLUMNS": "200"})
+    assert f"{name.split()[0].upper()}S..." in shown.output
+
+
+def test_no_alt_text_and_empty_alt_text_are_told_apart() -> None:
+    assert plain._alt(None) == "no alt text"
+    assert plain._alt("") == "empty alt text (marked decorative)"
+    assert plain._alt("Campus") == "alt text “Campus”"

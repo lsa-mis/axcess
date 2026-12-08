@@ -17,6 +17,7 @@ from audit.db.schema import connect
 
 from .conftest import through
 from .test_documents_route import _seed_documents
+from .test_report_images import _Stub as AltCheckStub
 
 pytestmark = pytest.mark.ui
 
@@ -349,3 +350,65 @@ def test_documents_are_listed_and_shown(
     assert hidden["not_on_pages"] == [99999]
     with pytest.raises(ActionError, match="no document #99999"):
         _do(client, "document show", report=scan_id, document=99999)
+
+
+def test_occurrences_are_counted_and_changed_together(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    scan_id = seeded_db[2]
+    counted, lines = _do(client, "occurrence counts", report=scan_id)
+    assert counted["by_level"]["A"] >= 1
+    assert any(line.startswith("WCAG 4.1.2 (Level A): 1 occurrence") for line in lines)
+
+    changed, lines = _do(
+        client,
+        "occurrence set-status-many",
+        occurrences=[occurrence, 99999],
+        status="fixed",
+        reason="Seen in the new version",
+    )
+    assert (changed["updated"], changed["asked_for"]) == (1, 2)
+    assert lines[1].startswith("Not changed: 1.")
+    counted, _ = _do(client, "occurrence counts", report=scan_id)
+    assert counted["by_status"]["remediated"] == 1
+
+
+def test_images_are_listed_shown_and_changed_together(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    scan_id = seeded_db[2]
+    listed, _ = _do(client, "image list", report=scan_id, alt_text="needs-alt-text")
+    assert listed["counts"]["without-alt-text"]["total"] == listed["total"] == 1
+    (banner,) = listed["images"]
+    shown, lines = _do(client, "image show", report=scan_id, image_id=banner["image_id"])
+    assert shown["total_pages"] == len(shown["pages"]) == 2
+    assert "No alt text" in lines
+
+    # The other number: the one its status goes by.
+    number = banner["image"]
+    _, lines = _do(client, "image show-text", image=number)
+    assert "BUY OUR WIDGETS TODAY" in " ".join(lines)
+    statuses, _ = _do(client, "image statuses", report=scan_id, status="new")
+    assert number in [row["image"] for row in statuses["images"]]
+    changed, _ = _do(client, "image set-status-many", images=[number], status="in-progress")
+    assert changed["updated"] == 1
+    statuses, _ = _do(client, "image statuses", report=scan_id, status="in-progress")
+    assert [row["image"] for row in statuses["images"]] == [number]
+
+    with pytest.raises(ActionError, match="image_id 99999") as caught:
+        _do(client, "image show", report=scan_id, image_id=99999)
+    assert caught.value.problem == Problem.NOT_FOUND
+
+
+def test_alt_text_is_checked_by_the_model_on_this_computer(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    scan_id = seeded_db[2]
+    listed, _ = _do(client, "image list", report=scan_id, group="without-alt-text")
+    image_id = listed["images"][0]["image_id"]
+    with pytest.raises(ActionError, match="No local model"):
+        _do(client, "image check-alt", report=scan_id, image_id=image_id)
+
+    client.app.state.alt_checker_factory = lambda _client: AltCheckStub()  # type: ignore[attr-defined]
+    _, lines = _do(client, "image check-alt", report=scan_id, image_id=image_id)
+    assert any("check before you use it" in line for line in lines)
