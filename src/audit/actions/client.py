@@ -296,6 +296,7 @@ def _refusal(http: httpx.Client, response: httpx.Response, *, missing: str) -> A
         403: Problem.REFUSED,
         409: Problem.REFUSED,
         422: Problem.WRONG_INPUT,
+        429: Problem.REFUSED,
     }.get(response.status_code, Problem.OTHER)
     message = _message(answer, response.status_code)
     if isinstance(answer, dict) and "password" in (answer.get("fields") or ()):

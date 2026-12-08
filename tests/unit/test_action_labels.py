@@ -18,8 +18,10 @@ from audit.actions.catalogue import (
     FILE_BY_WORD,
     HOW_SURE_BY_WORD,
     IMAGE_GROUP_BY_WORD,
+    KIND_BY_WORD,
     MANUAL_RESULT_BY_WORD,
     PAGE_SORT_BY_WORD,
+    RATING_BY_WORD,
     STATUS_BY_WORD,
     WORD_BY_CHANGE,
     AltTextWord,
@@ -30,12 +32,15 @@ from audit.actions.catalogue import (
     FileWord,
     HowSureWord,
     ImageGroupWord,
+    KindWord,
     ManualResultWord,
     PageSortWord,
+    RatingWord,
     StatusWord,
 )
 from audit.evaluation import OUTCOMES
 from audit.occurrence_reviews import DECISIONS
+from audit.suggest import models as suggest
 from audit.web import pages_queries
 from audit.web.export_options import PANEL_FORMATS
 
@@ -69,6 +74,11 @@ MANUAL_CHECKS = FRONTEND / "routes/ProtectedManualChecks.tsx"
         ("IMAGE_GROUP_LABEL", "IMAGE_GROUP_LABEL", TERMS),
         ("ALT_VERDICT_LABEL", "ALT_VERDICT_LABEL", TERMS),
         ("ALT_VERDICT_SOURCE_LABEL", "ALT_VERDICT_SOURCE_LABEL", TERMS),
+        ("SUGGESTION_STATUS_LABEL", "SUGGESTION_STATUS_LABEL", TERMS),
+        ("SUGGESTION_AUDIENCE_LABEL", "SUGGESTION_AUDIENCE_LABEL", TERMS),
+        ("SUGGESTION_CHECK_LABEL", "SUGGESTION_CHECK_LABEL", TERMS),
+        ("SUGGESTION_OPTION_LABEL", "SUGGESTION_OPTION_LABEL", TERMS),
+        ("SUGGESTION_ERROR_LABEL", "SUGGESTION_ERROR_LABEL", TERMS),
     ],
 )
 def test_labels_match_the_apps(name: str, in_app_as: str, file: Path) -> None:
@@ -118,6 +128,10 @@ def test_every_label_can_be_typed() -> None:
     assert tuple(IMAGE_GROUP_BY_WORD) == get_args(ImageGroupWord)
     assert tuple(IMAGE_GROUP_BY_WORD.values()) == tuple(labels.IMAGE_GROUP_LABEL)
     assert tuple(ALT_TEXT_BY_WORD) == get_args(AltTextWord)
+    assert tuple(KIND_BY_WORD) == get_args(KindWord)
+    assert set(KIND_BY_WORD.values()) == set(get_args(suggest.OccurrenceKind))
+    assert tuple(RATING_BY_WORD) == get_args(RatingWord)
+    assert set(RATING_BY_WORD.values()) == {*get_args(suggest.Feedback), None}
 
 
 def test_every_file_the_app_offers_can_be_saved() -> None:

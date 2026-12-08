@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from audit.actions.files import chosen
 from audit.db import repo
 from audit.db.schema import connect
 
+from . import test_fix_suggestions as suggestions
 from .conftest import through
 from .test_documents_route import _seed_documents
 from .test_report_images import _Stub as AltCheckStub
@@ -412,3 +414,35 @@ def test_alt_text_is_checked_by_the_model_on_this_computer(
     client.app.state.alt_checker_factory = lambda _client: AltCheckStub()  # type: ignore[attr-defined]
     _, lines = _do(client, "image check-alt", report=scan_id, image_id=image_id)
     assert any("check before you use it" in line for line in lines)
+
+
+def test_an_ai_suggestion_is_asked_for_read_and_rated(
+    seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, _, scan_id = seeded_db
+    monkeypatch.setenv("AUDIT_SUGGESTIONS_ENABLED", "true")
+    monkeypatch.setenv("AUDIT_ACCESS_TOKEN", "")
+    client = suggestions._client(seeded_db)
+    number = suggestions._add_finding(db_path, scan_id)
+
+    assert _do(client, "suggestion status")[1][0] == "AI suggestions can be used now."
+    asked, lines = _do(client, "suggestion start", report=scan_id, number=number)
+    assert lines[0].endswith("Waiting to start")
+    asyncio.run(suggestions._worker(seeded_db, suggestions.FakeProvider()).process_one())
+
+    given = {"report": scan_id, "suggestion": asked["suggestion"]}
+    shown, lines = _do(client, "suggestion show", **given)
+    assert "Written by AI on this computer. It can be wrong. Check it before you use it." in lines
+    assert '| <label for="q">Search</label><input id="q">' in lines
+    assert any("does not show that the page meets WCAG" in line for line in lines)
+    assert _do(client, "suggestion latest", report=scan_id, number=number)[0] == shown
+
+    rated, _ = _do(client, "suggestion rate", **given, rating="not-helpful")
+    assert rated["rating"] == "not_helpful"
+    assert _do(client, "suggestion rate", **given, rating="none")[0]["rating"] is None
+
+    again, _ = _do(client, "suggestion start", report=scan_id, number=number)
+    stopped, _ = _do(client, "suggestion stop", report=scan_id, suggestion=again["suggestion"])
+    assert stopped["status"] == "cancelled"
+    with pytest.raises(ActionError, match="to suggest a fix for"):
+        _do(client, "suggestion start", report=scan_id, number=99999)

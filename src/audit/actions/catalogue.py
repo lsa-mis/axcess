@@ -34,6 +34,7 @@ from audit.labels import (
     MANUAL_RESULT_LABEL,
     REVIEW_LANE_LABELS,
     STATUS_LABEL,
+    SUGGESTION_ERROR_LABEL,
     document_reason,
 )
 from audit.scan_defaults import SCAN_DEFAULTS
@@ -178,6 +179,8 @@ ImageGroupWord = Literal["with-text", "without-alt-text", "with-alt-text"]
 AltTextWord = Literal[
     "needs-alt-text", "needs-better-alt-text", "needs-a-person-to-check", "good-alt-text"
 ]
+KindWord = Literal["occurrence", "image-on-page"]
+RatingWord = Literal["helpful", "not-helpful", "none"]
 DocumentResultWord = Literal["mostly-sure", "not-sure", "could-not-check"]
 ChangeWord = Literal["new", "still-found", "no-longer-found"]
 FileWord = Literal[
@@ -211,6 +214,12 @@ IMAGE_GROUP_BY_WORD: dict[ImageGroupWord, str] = {
     "with-alt-text": "with_alt",
 }
 ALT_TEXT_BY_WORD = {word(label): stored for stored, label in ALT_VERDICT_LABEL.items()}
+KIND_BY_WORD: dict[KindWord, str] = {"occurrence": "a11y", "image-on-page": "image"}
+RATING_BY_WORD: dict[RatingWord, str | None] = {
+    "helpful": "helpful",
+    "not-helpful": "not_helpful",
+    "none": None,
+}
 DOCUMENT_RESULT_BY_WORD = {word(label): stored for stored, label in DOCUMENT_RESULT_LABEL.items()}
 #: The list's columns, each the way round that puts what to look at first.
 PAGE_SORT_BY_WORD: dict[PageSortWord, str] = {
@@ -415,6 +424,52 @@ ImageId = Field(
     description="The image's image_id, from the list of images. It is not the number that "
     "set-status takes.",
 )
+
+
+class NoInput(ActionInput):
+    pass
+
+
+SuggestionNumber = Field(
+    serialization_alias="suggestion_id",
+    ge=1,
+    description="The suggestion's number, from when it was asked for.",
+)
+
+
+class SuggestionFor(ActionInput):
+    report: int = ReportNumber
+    number: int = Field(
+        serialization_alias="occurrence_id",
+        ge=1,
+        description="The number of the occurrence, or of the image on a page.",
+    )
+    kind: KindWord = Field(
+        default="occurrence",
+        serialization_alias="occurrence_kind",
+        description="What the number is for: an occurrence, or an image on a page "
+        "(image_on_page, from the page).",
+    )
+
+    def wire(self) -> dict[str, Any]:
+        return {**super().wire(), "occurrence_kind": KIND_BY_WORD[self.kind]}
+
+
+class OneSuggestion(ActionInput):
+    report: int = ReportNumber
+    suggestion: int = SuggestionNumber
+
+
+class SuggestionRate(ActionInput):
+    report: int = ReportNumber
+    suggestion: int = SuggestionNumber
+    rating: RatingWord = Field(
+        serialization_alias="feedback",
+        description="What the person says. none takes a rating back.",
+    )
+
+    def wire(self) -> dict[str, Any]:
+        return {**super().wire(), "feedback": RATING_BY_WORD[self.rating]}
 
 
 class ImageList(ActionInput):
@@ -1602,6 +1657,42 @@ def _image_text(given: ImageShowText, answer: Any) -> Any:
 _MOST_PLACES = 50
 
 
+def _suggestion(given: Any, answer: Any) -> Any:
+    """One AI suggestion. ``answer`` is what the model wrote, next to the element
+    code the scan saved."""
+    words = {stored: typed for typed, stored in KIND_BY_WORD.items()}
+    error = answer["error_code"]
+    return {
+        "report": given.report,
+        "suggestion": answer["id"],
+        "kind": words[answer["occurrence_kind"]],
+        "number": answer["occurrence_id"],
+        "page_id": answer["page_id"],
+        "status": answer["status"],
+        "queue_position": answer["queue_position"],
+        "problem": SUGGESTION_ERROR_LABEL[error] if error else None,
+        "rating": answer["feedback"],
+        "text_model": answer["text_model"],
+        "vision_model": answer["vision_model"],
+        "created_at": answer["created_at"],
+        "finished_at": answer["finished_at"],
+        "check_outcome": answer["check_outcome"],
+        "audience_default": answer["audience_default"],
+        "answer": answer["result"],
+        "app_address": page_address(given.report, answer["page_id"]),
+    }
+
+
+def _latest_suggestion(given: SuggestionFor, answer: Any) -> Any:
+    if answer is None:
+        # An occurrence that does not exist gets the same answer from the server.
+        raise NotThereError(
+            f"There is no AI suggestion for {given.kind.replace('-', ' ')} #{given.number} in "
+            f"report #{given.report}."
+        )
+    return _suggestion(given, answer)
+
+
 def _started(_given: ActionInput, answer: Any) -> Any:
     return _with_address(answer, report_address(answer["scan_id"]))
 
@@ -1644,6 +1735,8 @@ GROUPS = {
     "document": "List and show the documents a report's pages link to.",
     "image": "List, show and save a report's images, check their alt text, and change the status "
     "of those with text in them.",
+    "suggestion": "Ask the AI model on this computer how to fix one occurrence, and read its "
+    "answer.",
     "scan": "Start, continue and stop a scan, and see how far it is.",
 }
 
@@ -1651,6 +1744,8 @@ _NO_REPORT = "There is no report #{report}."
 _NO_PAGE = "Report #{report} has no page #{page}, or there is no such report."
 _NO_IMAGE = "Report #{report} has no image with image_id {image_id}, or there is no such report."
 _NO_IMAGE_NUMBER = "There is no image #{image}."
+_NO_SUGGESTION = "Report #{report} has no AI suggestion #{suggestion}, or there is no such report."
+_SUGGESTION_PAGE_TEXT = ("answer",)
 _NO_DOCUMENT = "Report #{report} has no document #{document}, or there is no such report."
 _NOT_ON_PAGE = "Report #{report} has no document #{document} on page #{page}."
 _REPORT_PAGE_TEXT = ("seed_url", "failure_reason", "blocked", "progress")
@@ -2175,6 +2270,74 @@ ACTIONS: tuple[Action[Any], ...] = (
         result=_image_status,
         lines=plain.image_status,
         missing=_NO_IMAGE_NUMBER,
+    ),
+    Action(
+        name="suggestion status",
+        summary="Say whether the AI model on this computer can suggest fixes now, and why not if "
+        "it cannot.",
+        input=NoInput,
+        method="GET",
+        path="/api/suggestions/status",
+        lines=plain.suggestion_status,
+    ),
+    Action(
+        name="suggestion start",
+        summary="Ask the AI model on this computer how to fix one occurrence. It can take a few "
+        "minutes: the answer comes later, under the suggestion's number.",
+        input=SuggestionFor,
+        method="POST",
+        path="/api/scans/{scan_id:int}/suggestions",
+        missing="Report #{report} has no {kind} #{number} to suggest a fix for. For an image, "
+        "the scan must have found a problem (can_suggest, from the page).",
+        result=_suggestion,
+        lines=plain.suggestion,
+        page_text=_SUGGESTION_PAGE_TEXT,
+    ),
+    Action(
+        name="suggestion show",
+        summary="Show an AI suggestion: how far it is, or the fix it wrote. It can be wrong, and "
+        "a person must check it.",
+        input=OneSuggestion,
+        method="GET",
+        path="/api/scans/{scan_id:int}/suggestions/{suggestion_id:int}",
+        missing=_NO_SUGGESTION,
+        result=_suggestion,
+        lines=plain.suggestion,
+        page_text=_SUGGESTION_PAGE_TEXT,
+    ),
+    Action(
+        name="suggestion latest",
+        summary="Show the newest AI suggestion for one occurrence, when you do not know the "
+        "suggestion's number.",
+        input=SuggestionFor,
+        method="GET",
+        path="/api/scans/{scan_id:int}/occurrences/{occurrence_kind}/{occurrence_id:int}/suggestion",
+        missing="Report #{report} has no AI suggestion, or there is no such report.",
+        result=_latest_suggestion,
+        lines=plain.suggestion,
+        page_text=_SUGGESTION_PAGE_TEXT,
+    ),
+    Action(
+        name="suggestion stop",
+        summary="Stop an AI suggestion that is waiting or being written.",
+        input=OneSuggestion,
+        method="POST",
+        path="/api/scans/{scan_id:int}/suggestions/{suggestion_id:int}/cancel",
+        missing=_NO_SUGGESTION,
+        result=_suggestion,
+        lines=plain.suggestion,
+        page_text=_SUGGESTION_PAGE_TEXT,
+    ),
+    Action(
+        name="suggestion rate",
+        summary="Record whether a person found a finished AI suggestion helpful.",
+        input=SuggestionRate,
+        method="POST",
+        path="/api/scans/{scan_id:int}/suggestions/{suggestion_id:int}/feedback",
+        missing="Report #{report} has no finished AI suggestion #{suggestion}.",
+        result=_suggestion,
+        lines=plain.suggestion_rated,
+        page_text=_SUGGESTION_PAGE_TEXT,
     ),
     Action(
         name="scan start",

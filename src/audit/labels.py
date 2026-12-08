@@ -544,3 +544,58 @@ ALT_VERDICT_SOURCE_LABEL: dict[str, str] = {
     "text_match": "Compared with the text in the image",
     "local_model": "Local AI model: check before you rely on it",
 }
+
+
+# --------------------------------------------------------------------------
+# AI suggestions, for the ``axcess`` command. Each mirrors the app's of the
+# same name.
+# --------------------------------------------------------------------------
+
+SUGGESTION_STATUS_LABEL: dict[str, str] = {
+    "queued": "Waiting to start",
+    "running": "Writing the fix",
+    "ready": "Ready",
+    "failed": "Could not write a suggestion",
+    "cancelled": "Stopped",
+}
+
+SUGGESTION_AUDIENCE_LABEL: dict[str, str] = {
+    "developer": "For developers",
+    "editor": "For content editors",
+}
+
+SUGGESTION_CHECK_LABEL: dict[str, str] = {
+    "passed": "The rule check passed on the suggested code",
+    "still_fails": "The rule check still fails on the suggested code",
+    "not_checked": "Axcess could not check this suggestion",
+}
+
+SUGGESTION_OPTION_LABEL: dict[str, str] = {
+    "minimal": "Option 1: Smallest change",
+    "matches_pattern": "Option 2: Matches nearby code",
+}
+
+SUGGESTION_ERROR_LABEL: dict[str, str] = {
+    "model_unavailable": (
+        "The AI service on this computer was not running. Start it, then try again."
+    ),
+    "model_missing": "The AI model was not installed. Install it, then try again.",
+    "model_not_local": (
+        "The AI model may run off this computer, so Axcess sent nothing. Choose a model "
+        "installed on this computer in Settings."
+    ),
+    "timeout": "The AI model took too long to answer. Try again when the computer is less busy.",
+    "no_change": (
+        "The AI did not suggest a real change to the code, even when asked twice, so nothing is"
+        " shown. A bigger AI model in Settings may do better. You can also fix it by hand with "
+        "the rule guidance."
+    ),
+    "bad_answer": (
+        "The AI wrote an answer Axcess could not show safely, even when asked twice, so nothing"
+        " is shown. A bigger AI model in Settings may do better. You can also fix it by hand "
+        "with the rule guidance."
+    ),
+    "restarted": "Axcess restarted before the suggestion was finished. Try again.",
+    "occurrence_gone": "This occurrence is no longer in the report.",
+    "internal": "Something went wrong in Axcess. Try again.",
+}

@@ -84,13 +84,6 @@ NOT_YET: tuple[str, ...] = (
     # Pictures: how an agent gets one is the developer's to decide
     "GET /api/scans/{scan_id:int}/documents/{file_id:int}/thumbnail",
     "GET /blobs/{content_hash}",
-    # AI suggestions
-    "GET /api/suggestions/status",
-    "POST /api/scans/{scan_id:int}/suggestions",
-    "GET /api/scans/{scan_id:int}/suggestions/{suggestion_id:int}",
-    "POST /api/scans/{scan_id:int}/suggestions/{suggestion_id:int}/cancel",
-    "POST /api/scans/{scan_id:int}/suggestions/{suggestion_id:int}/feedback",
-    "GET /api/scans/{scan_id:int}/occurrences/{occurrence_kind}/{occurrence_id:int}/suggestion",
     # New scan
     "GET /api/scope-preview",
     "GET /api/capabilities/alfa",

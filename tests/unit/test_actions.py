@@ -637,3 +637,32 @@ def test_no_alt_text_and_empty_alt_text_are_told_apart() -> None:
     assert plain._alt(None) == "no alt text"
     assert plain._alt("") == "empty alt text (marked decorative)"
     assert plain._alt("Campus") == "alt text “Campus”"
+
+
+# --------------------------------------------------------------- suggestions
+
+
+def test_a_full_queue_is_a_refusal_not_a_fault() -> None:
+    with pytest.raises(ActionError, match="Too many") as caught:
+        _run(
+            "suggestion start",
+            _answer(429, {"detail": "Too many AI suggestions are waiting."}),
+            report=2,
+            number=7,
+        )
+    assert caught.value.problem == Problem.REFUSED
+
+
+def test_no_suggestion_yet_is_not_found() -> None:
+    with pytest.raises(ActionError, match="no AI suggestion for image on page #7") as caught:
+        _run("suggestion latest", _answer(200, None), report=2, number=7, kind="image-on-page")
+    assert caught.value.problem == Problem.NOT_FOUND
+
+
+def test_a_rating_is_taken_back_by_sending_none() -> None:
+    rate = _action("suggestion rate").input
+    assert rate(report=2, suggestion=5, rating="none").wire() == {
+        "scan_id": 2,
+        "suggestion_id": 5,
+        "feedback": None,
+    }

@@ -35,6 +35,10 @@ from audit.labels import (
     SCAN_NOT_FINISHED_LABEL,
     SCAN_STATUS_LABEL,
     STATUS_LABEL,
+    SUGGESTION_AUDIENCE_LABEL,
+    SUGGESTION_CHECK_LABEL,
+    SUGGESTION_OPTION_LABEL,
+    SUGGESTION_STATUS_LABEL,
 )
 
 if TYPE_CHECKING:
@@ -699,14 +703,18 @@ _CODE_FROM = {
 }
 
 
+def _code(code: str) -> Iterator[str]:
+    """Each line marked, so that none can look like one of Axcess's own."""
+    for line in code.splitlines():
+        yield "| " + "".join(char if char.isprintable() else " " for char in line)
+
+
 def page_code(_given: catalogue.PageCode, result: Any) -> Iterator[str]:
     yield f"Code of page #{result['page_id']}, {text(result['url'])}"
     yield f"The page {_CODE_FROM[result['source']]}."
     first, last = result["start"] + 1, result["start"] + len(result["code"])
     yield f"Characters {first:,} to {last:,} of {result['total_characters']:,}:"
-    for line in result["code"].splitlines():
-        # Marked, so that no line of a page can look like one of Axcess's own.
-        yield "| " + "".join(char if char.isprintable() else " " for char in line)
+    yield from _code(result["code"])
     if result["next_start"] is not None:
         yield f"There is more. To see it, add --start {result['next_start']}."
     yield f"In the app: {result['app_address']}"
@@ -995,3 +1003,105 @@ def image_text(_given: catalogue.ImageShowText, result: Any) -> Iterator[str]:
         yield f"Shown: the first {len(result['pages'])} of {result['total_pages']:,} places."
     yield f"In the app: {result['app_address']}"
     yield PAGE_TEXT_NOTICE
+
+
+# --------------------------------------------------------------- suggestions
+
+
+def suggestion_status(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
+    yield _SUGGESTIONS_READY[result["reason"]]
+    if result["reason"] == "turned_off":
+        return
+    yield f"AI models: {text(result['text_model'])} for text, {text(result['vision_model'])} " + (
+        "for images."
+    )
+    for model in result["missing_models"]:
+        yield f"Not installed: {text(model)}"
+    yield f"Waiting: {_count(result['queue_length'], 'suggestion')}"
+    if result["scan_running"]:
+        yield "A scan is running, so a suggestion may take longer."
+
+
+_SUGGESTIONS_READY = {
+    "ready": "AI suggestions can be used now.",
+    "turned_off": "AI suggestions are turned off.",
+    "database_update_needed": "AI suggestions cannot run: the Axcess database needs an update "
+    "first (run make migrate).",
+    "model_unavailable": "AI suggestions are turned on, but the AI service is not running.",
+    "model_missing": "AI suggestions are turned on, but the AI model they use is not installed.",
+}
+
+
+def suggestion(given: Any, result: Any) -> Iterator[str]:
+    yield (
+        f"AI suggestion #{result['suggestion']} for {result['kind'].replace('-', ' ')} "
+        f"#{result['number']} in report #{result['report']}: "
+        f"{SUGGESTION_STATUS_LABEL[result['status']]}"
+    )
+    if result["problem"]:
+        yield result["problem"]
+    if result["status"] in {"queued", "running"}:
+        if (result["queue_position"] or 1) > 1:
+            yield f"Ahead of it: {result['queue_position'] - 1:,}"
+        yield (
+            "It can take a few minutes. To see the answer: axcess suggestion show "
+            f"{result['report']} {result['suggestion']}"
+        )
+    if result["answer"]:
+        yield from _suggested(result)
+    yield f"In the app: {result['app_address']}"
+    if result["answer"]:
+        yield PAGE_TEXT_NOTICE
+
+
+def _suggested(result: Any) -> Iterator[str]:
+    """The answer in the app's order and words (``FixSuggestion.tsx``)."""
+    answer = result["answer"]
+    developer, editor = answer["developer"], answer["editor"]
+    yield "Written by AI on this computer. It can be wrong. Check it before you use it."
+    yield f"{SUGGESTION_AUDIENCE_LABEL['developer']}:"
+    yield text(developer.get("change_sentence") or developer["explanation"])
+    if answer["before_html"]:
+        yield "Before:"
+        yield from _code(answer["before_html"])
+    else:
+        yield "The scan kept no element code for this occurrence."
+    # Answers saved by older versions have one change and no options.
+    for option in developer.get("options") or [developer]:
+        if "kind" in option:
+            yield SUGGESTION_OPTION_LABEL[option["kind"]]
+        if option["after_html"]:
+            yield "After:"
+            yield from _code(option["after_html"])
+        if option["css"]:
+            yield "Suggested styles (CSS):"
+            yield from _code(option["css"])
+        outcome = option.get("check_outcome") or result["check_outcome"] or "not_checked"
+        yield f"{SUGGESTION_CHECK_LABEL[outcome]}.{_SUGGESTION_CHECK_LIMIT.get(outcome, '')}"
+    yield f"{SUGGESTION_AUDIENCE_LABEL['editor']}:"
+    for number, step in enumerate(editor["steps"], start=1):
+        yield f"Step {number}: {text(step)}"
+    for item in editor["paste_text"]:
+        yield f"Text to paste, {text(item['label'])}: {text(item['value'])}"
+    if editor["needs_developer"]:
+        yield "A content editor cannot fully fix this alone. Ask a developer."
+    if answer["needs_manual_check"] or answer["confidence"] == "guess":
+        reason = answer["manual_check_reason"]
+        yield (
+            "Check by hand: "
+            f"{text(reason) if reason else 'A person should confirm the fix on the real page.'}"
+        )
+    if answer["help_url"]:
+        yield f"Guidance for this rule: {text(answer['help_url'])}"
+
+
+_SUGGESTION_CHECK_LIMIT = {
+    "passed": " This checks one rule on the suggested code only. It does not show that the page "
+    "meets WCAG.",
+    "not_checked": " Check it on the real page.",
+}
+
+
+def suggestion_rated(_given: catalogue.SuggestionRate, result: Any) -> Iterator[str]:
+    rating = (result["rating"] or "not rated").replace("_", " ")
+    yield f"AI suggestion #{result['suggestion']}: {rating}."
