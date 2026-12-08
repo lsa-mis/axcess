@@ -112,7 +112,7 @@ Sign-in scan:
 
 ### Phase 5: Progress
 
-1. Run `axcess_scan.py watch --report <N> --for 60`. It returns within 60 seconds: exit 3 while the scan runs, exit 0 when it has ended.
+1. Run `axcess_scan.py watch --report <N> --for 60`. `--for` is how long it keeps checking the scan, not a limit on the whole command: it then reads the progress card's words, and for a sign-in scan asks Axcess once more. It usually ends a few seconds after `--for`, so give the command a time limit of 5 minutes or more. It exits 3 while the scan runs, and 0 when the scan has ended.
 2. Tell the person that the scan carries on by itself and that they can leave: a large site can take hours.
 3. Report when the stage changes or every few minutes, not after every check. Relay `progress.says` and `progress.time_left` as printed: they are the words of Axcess's own progress card. Do not work out a time estimate yourself.
 4. If the person asks to stop, run `axcess_scan.py stop --report <N>`. The pages already visited are kept, and the report is still a report. If `stopped` is false, nothing was stopped, usually because the scan had already ended: tell the person what `message` says, with the `status` it gives.

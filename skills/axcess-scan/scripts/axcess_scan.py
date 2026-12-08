@@ -1596,11 +1596,15 @@ def build_parser() -> argparse.ArgumentParser:
     begin.set_defaults(run=cmd_sign_in_start)
 
     watch = commands.add_parser(
-        "watch", help="Report progress. Returns after --for seconds at most."
+        "watch", help="Report progress. Checks the scan for up to --for seconds, then reports."
     )
     watch.add_argument("--report", type=int, required=True)
     watch.add_argument(
-        "--for", dest="wait", type=int, default=60, help="Seconds to wait (0 to 600)."
+        "--for",
+        dest="wait",
+        type=int,
+        default=60,
+        help="Seconds to keep checking the scan (0 to 600). Not a limit on the whole command.",
     )
     watch.set_defaults(run=cmd_watch)
 
