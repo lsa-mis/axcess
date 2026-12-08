@@ -84,11 +84,6 @@ NOT_YET: tuple[str, ...] = (
     # Pictures: how an agent gets one is the developer's to decide
     "GET /api/scans/{scan_id:int}/documents/{file_id:int}/thumbnail",
     "GET /blobs/{content_hash}",
-    # New scan
-    "GET /api/scope-preview",
-    "GET /api/capabilities/alfa",
-    "GET /api/capabilities/local-analysis",
-    "GET /api/capabilities/protected-scans",
     # Sign-in scans and the Google sign-in: started here, finished by a person
     # in a window
     "POST /api/local-login-scans",

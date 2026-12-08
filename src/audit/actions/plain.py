@@ -1105,3 +1105,36 @@ _SUGGESTION_CHECK_LIMIT = {
 def suggestion_rated(_given: catalogue.SuggestionRate, result: Any) -> Iterator[str]:
     rating = (result["rating"] or "not rated").replace("_", " ")
     yield f"AI suggestion #{result['suggestion']}: {rating}."
+
+
+# ------------------------------------------------------------------ new scan
+
+
+def address_checked(_given: catalogue.AddressCheck, result: Any) -> Iterator[str]:
+    yield f"A scan would start at {text(result['address'])}"
+    if result["whole_site"] or result["only_under"] == "/":
+        yield f"It would cover all of {text(result['site'])}."
+    else:
+        yield f"It would cover only pages under {text(result['site'])}{text(result['only_under'])}"
+        yield "To cover the whole website, add --whole-site."
+
+
+def alfa_ready(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
+    yield _can(result, "Alfa", "To use it: axcess scan start ADDRESS --rule-check both")
+
+
+def sign_in_ready(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
+    yield _can(result, "A scan with a sign-in")
+
+
+def scan_ai_ready(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
+    yield _can(result["ocr"], "Text in images (OCR)", "It is on by default.")
+    yield _can(result["vision"], "AI image check", "To use it, add --ai-image-check.")
+    yield _can(result["semantic"], "AI review of wording", "To use it, add --ai-review.")
+
+
+def _can(state: Any, what: str, how: str = "") -> str:
+    if state["available"]:
+        return f"{what}: can be used. {how}".rstrip()
+    reason = state.get("reason") or "It is not installed."
+    return f"{what}: cannot be used. {text(reason)}"

@@ -256,6 +256,9 @@ repository root with `uv run axcess`:
 | `axcess suggestion status`, `suggestion start 12 40`, `suggestion show 12 1`, `suggestion latest 12 40`, `suggestion stop 12 1`, `suggestion rate 12 1 helpful` | Ask the AI model on this computer for a fix. The answer comes later |
 | `axcess manual-check list 12`, `manual-check show 12 1.4.3`, `manual-check set-result 12 1.4.3 pass --reason "…"`, `manual-check add-note 12 1.4.3 "…"` | What a person must test; record what they found |
 | `axcess expert-review show 12`, `expert-review update 12 --reviewer "…" --status complete` | Who tested what, and how. Axcess says what is still missing |
+| `axcess scan start example.edu --settings-of 12 --max-pages 5` | Start a scan with the settings of a report. What you choose is used instead |
+| `axcess scan start example.edu --search-for "Search=parking" --search-button Go` | Use the site's search to find more pages |
+| `axcess scan check-address example.edu/docs/`, `scan alfa-ready`, `scan ai-ready`, `scan sign-in-ready` | What a scan would cover, and which checks can be used here |
 | `axcess scan start https://www.example.edu/ --max-pages 25`, `scan status`, `scan stop 12`, `scan continue 12` | Start a scan, see how far it is, stop it, continue one that was cut off when Axcess closed |
 | `axcess mcp` | The same actions as tools for an AI agent. The agent's program starts it. For Claude Code: `claude mcp add axcess -- uv --directory /path/to/axcess run axcess mcp` |
 

@@ -173,10 +173,11 @@ def run_action(
         transport=transport,
         event_hooks={"response": [note_hidden]},
     ) as http:
-        if action.fill is not None:
-            path, choose = action.fill
+        first = action.fill_path(given)
+        if action.fill is not None and first is not None:
+            missing = action.missing.format(**given.model_dump())
             try:
-                given = choose(given, _send(http, "GET", path, {}, missing="Not found."))
+                given = action.fill[1](given, _send(http, "GET", first, {}, missing=missing))
             except RefusedError as exc:
                 said = f"{exc} {hidden_reports(hidden)}" if hidden else str(exc)
                 raise ActionError(_why(exc), said) from exc

@@ -33,6 +33,7 @@ from audit.actions.client import (
 from audit.actions.files import chosen, downloads, downloads_folder
 from audit.actions.plain import text
 from audit.config import Settings
+from audit.crawler.search import SearchConfig
 from audit.labels import document_reason
 from audit.web.comparison import MAX_PAGE_SIZE
 from audit.web.launch import SERVER_FILE
@@ -666,3 +667,91 @@ def test_a_rating_is_taken_back_by_sending_none() -> None:
         "suggestion_id": 5,
         "feedback": None,
     }
+
+
+# ------------------------------------------------------------------ new scan
+
+
+def test_a_site_search_is_sent_as_the_form_sends_it() -> None:
+    sent = ScanStart(
+        address="a.test",
+        search_for=["css:input[name=q]=parking"],
+        search_choose=["Campus=Ann Arbor"],
+        search_button="Go",
+        search_page="a.test/find",
+    ).wire()
+    assert sent == {
+        "url": "https://a.test",
+        "search": {
+            "confirmed": True,
+            "fields": [
+                {"by": "selector", "target": "input[name=q]", "value": "parking", "kind": "text"},
+                {"by": "label", "target": "Campus", "value": "Ann Arbor", "kind": "select"},
+            ],
+            "page_url": "https://a.test/find",
+            "submit": {"by": "label", "target": "Go"},
+        },
+    }
+    SearchConfig.model_validate(sent["search"])
+
+
+@pytest.mark.parametrize(
+    "choices", [{"search_for": ["parking"]}, {"search_for": ["=a"]}, {"search_button": "Go"}]
+)
+def test_half_a_site_search_is_refused(choices: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        ScanStart(address="a.test", **choices)
+
+
+def _stored_settings(**changed: Any) -> dict[str, Any]:
+    settings = {
+        "url": "https://old.test/",
+        "user_agent": "",
+        "user_agent_choice": "chrome",
+        "google_sign_in": False,
+        "all_pages": True,
+        "max_pages": 2500,
+        "skip_keyboard": True,
+        "search": None,
+    }
+    return {"mode": "public", "settings": {**settings, **changed}}
+
+
+def _start_like(stored: dict[str, Any], **choices: Any) -> dict[str, Any]:
+    sent: list[Any] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            assert request.url.path == "/api/scans/2/settings"
+            return httpx.Response(200, json=stored)
+        sent.append(json.loads(request.content))
+        return httpx.Response(201, json={"scan_id": 3})
+
+    _run("scan start", handler, address="https://a.test/", settings_of=2, **choices)
+    return dict(sent[0])
+
+
+def test_a_reports_settings_are_used_where_nothing_is_chosen() -> None:
+    sent = _start_like(_stored_settings())
+    assert (sent["url"], sent["all_pages"]) == ("https://a.test/", True)
+    assert sent["skip_keyboard"] is True
+    assert "scan_id" not in sent
+
+    sent = _start_like(_stored_settings(), max_pages=5, keyboard_check=True)
+    assert "all_pages" not in sent
+    assert (sent["max_pages"], sent["skip_keyboard"]) == (5, False)
+
+
+def test_settings_that_cannot_be_repeated_are_refused() -> None:
+    with pytest.raises(ActionError, match="with a sign-in"):
+        _start_like({**_stored_settings(), "mode": "login"})
+    typed = _stored_settings(user_agent_choice="custom")
+    with pytest.raises(ActionError, match="browser name"):
+        _start_like(typed)
+    assert _start_like(typed, browser_name="axcess")["user_agent_choice"] == "axcess"
+
+
+def test_a_part_of_a_site_is_not_asked_for_as_the_whole() -> None:
+    check = _action("scan check-address").input
+    assert check(address="a.test/b").wire() == {"url": "https://a.test/b"}
+    assert check(address="a.test/b", whole_site=True).wire()["whole_host"] == "1"

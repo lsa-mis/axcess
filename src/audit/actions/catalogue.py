@@ -20,9 +20,10 @@ from dataclasses import dataclass
 from typing import Any, Generic, Literal, TypeVar
 from urllib.parse import quote
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from audit.actions import plain
+from audit.actions.web_address import with_scheme
 from audit.labels import (
     ALT_VERDICT_LABEL,
     CHANGE_LABEL,
@@ -99,7 +100,8 @@ class Action(Generic[Given]):
     saves_file: bool = False
     #: It visits a website, so it reaches beyond this computer.
     visits_site: bool = False
-    #: A list to read first, and how it completes the input.
+    #: A route to read first, and how its answer completes the input. Not read
+    #: when its address needs an input that was left out.
     fill: tuple[str, Callable[[Given, Any], Given]] | None = None
 
     def as_data(self, result: Any) -> dict[str, Any]:
@@ -111,6 +113,14 @@ class Action(Generic[Given]):
             return {"result": result}
         marked = {"notice": plain.PAGE_TEXT_NOTICE, "fields": list(self.page_text)}
         return {"untrusted": marked, "result": result}
+
+    def fill_path(self, given: Given) -> str | None:
+        if self.fill is None:
+            return None
+        inputs = given.model_dump(by_alias=True)
+        if any(inputs[name] is None for name in _PATH_FIELD.findall(self.fill[0])):
+            return None
+        return _PATH_FIELD.sub(lambda m: quote(str(inputs[m.group(1)]), safe=""), self.fill[0])
 
     def request(self, given: Given) -> tuple[str, dict[str, Any]]:
         """The route's address, and what is left for its query or body."""
@@ -842,14 +852,20 @@ def _choice(setting: str, text: str, **limits: Any) -> Any:
 #
 # The checks are named for what they do, so each can be turned on or off
 # (``--keyboard-check``, ``--no-keyboard-check``); ``wire`` turns them into
-# the server's ``skip_*`` settings. Two parts of New scan are not here yet
-# (plan, step 9): the site search set-up, and the Google sign-in, which a
-# person finishes in a window.
+# the server's ``skip_*`` settings. One part of New scan is not here yet
+# (plan, step 9): the Google sign-in, which a person finishes in a window.
 class ScanStart(ActionInput):
     address: str = Field(
         serialization_alias="url",
         min_length=1,
         description="The website address to start from, such as https://www.example.edu/.",
+    )
+    settings_of: int | None = Field(
+        default=None,
+        serialization_alias="scan_id",
+        ge=1,
+        description="A report's number. Its settings are then used for everything you do not "
+        "choose, instead of the defaults.",
     )
     max_pages: int | None = _choice("max_pages", "Stop after this many pages.")
     every_page: bool | None = _choice(
@@ -925,6 +941,56 @@ class ScanStart(ActionInput):
         "user_agent_choice",
         "The browser name (user agent) the site sees: chrome, axcess, or the exact text to send.",
     )
+    search_for: list[str] | None = Field(
+        default=None,
+        max_length=6,
+        description="Use the site's search to find more pages: the search box's label and the "
+        "words to type, as Search=parking. Axcess types them and opens the results. Use harmless "
+        "words, in a search that changes nothing. They are saved with the report. For an element "
+        "locator (CSS selector) in place of a label, here and in the choices below, write css: "
+        "first, as css:#q=parking.",
+    )
+    search_choose: list[str] | None = Field(
+        default=None,
+        max_length=6,
+        description="A drop-down list to set before the search: its label and the option's name, "
+        "as Campus=Ann Arbor.",
+    )
+    search_button: str | None = Field(
+        default=None,
+        description="The label of the search button to press. Left out: results appear as you "
+        "type.",
+    )
+    search_page: str | None = Field(
+        default=None, description="The address of the page with the search. Left out: the start."
+    )
+    search_results: str | None = Field(
+        default=None,
+        description="An element locator (CSS selector) for the results: .results a. Left out: "
+        "every link and list option.",
+    )
+    search_next: str | None = Field(
+        default=None, description="The label of the button that shows more results."
+    )
+    search_max_results: int | None = Field(
+        default=None, ge=1, le=50, description="The most results to open. Left out: 20."
+    )
+    search_max_result_pages: int | None = Field(
+        default=None, ge=1, le=5, description="The most pages of results. Left out: 3."
+    )
+    #: The settings of the report that ``settings_of`` names.
+    _stored: dict[str, Any] = PrivateAttr(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _a_whole_search(self) -> ScanStart:
+        for typed in (*(self.search_for or ()), *(self.search_choose or ())):
+            if not all(_search_words(typed)):
+                raise ValueError(f"Write a label, =, and the words: Search=parking, not {typed}.")
+        chosen = (self.search_button, self.search_page, self.search_results, self.search_next)
+        limits = (self.search_max_results, self.search_max_result_pages)
+        if any((*chosen, *limits)) and not (self.search_for or self.search_choose):
+            raise ValueError("The site search needs words to search for (search_for).")
+        return self
 
     @model_validator(mode="after")
     def _no_two_answers(self) -> ScanStart:
@@ -935,14 +1001,99 @@ class ScanStart(ActionInput):
         return self
 
     def wire(self) -> dict[str, Any]:
-        sent = super().wire()
-        for setting in sent:
-            if setting.startswith("skip_"):
-                sent[setting] = not sent[setting]
+        sent = {
+            setting: not value if setting.startswith("skip_") else value
+            for setting, value in super().wire().items()
+            if setting != "scan_id" and not setting.startswith("search_")
+        }
         name = sent.get("user_agent_choice")
-        if name is not None and name not in {"chrome", "axcess"}:
+        if name is not None and name not in _BROWSER_CHOICES:
             sent.update(user_agent_choice="custom", user_agent=name)
+        if self.search_for or self.search_choose:
+            sent["search"] = self._search()
+        stored = dict(self._stored)
+        # A choice that a stored one would go against.
+        if self.max_pages is not None:
+            stored.pop("all_pages", None)
+        if self.form_check is False:
+            stored.pop("send_empty_forms", None)
+        sent = {**stored, **sent}
+        sent["url"] = with_scheme(self.address)
         return sent
+
+    def _search(self) -> dict[str, Any]:
+        fields = []
+        for kind, typed in (("text", self.search_for), ("select", self.search_choose)):
+            for one in typed or ():
+                label, words = _search_words(one)
+                fields.append({**_search_target(label), "value": words, "kind": kind})
+        chosen = {
+            "page_url": self.search_page and with_scheme(self.search_page),
+            "submit": self.search_button and _search_target(self.search_button),
+            "results_selector": self.search_results,
+            "next_button": self.search_next and _search_target(self.search_next),
+            "max_results": self.search_max_results,
+            "max_result_pages": self.search_max_result_pages,
+        }
+        # New scan asks for a yes to typing and clicking; choosing the words, with
+        # what they do written beside them, is that yes.
+        return {
+            "confirmed": True,
+            "fields": fields,
+            **{name: value for name, value in chosen.items() if value is not None},
+        }
+
+
+#: The choices that came with a name the person picked or typed for the browser.
+#: The server never gives that name back (``audit.web.scan_settings``).
+_BROWSER_CHOICES = {"chrome", "axcess"}
+
+
+def _search_words(typed: str) -> tuple[str, str]:
+    """At the last "=": a locator can have one of its own (``input[name=q]``)."""
+    label, _, words = typed.rpartition("=")
+    return label.strip(), words.strip()
+
+
+def _search_target(typed: str) -> dict[str, str]:
+    selector = typed.startswith("css:")
+    return {
+        "by": "selector" if selector else "label",
+        "target": typed.removeprefix("css:").strip(),
+    }
+
+
+def _with_settings_of(given: ScanStart, answer: Any) -> ScanStart:
+    stored = answer["settings"]
+    if answer["mode"] == "login":
+        raise RefusedError(f"Report #{given.settings_of} was a scan with a sign-in.")
+    if stored["user_agent_choice"] not in _BROWSER_CHOICES and given.browser_name is None:
+        raise RefusedError(
+            f"The scan of report #{given.settings_of} sent a browser name that Axcess does not "
+            "repeat. Choose one (browser name)."
+        )
+    given._stored = {
+        name: value
+        for name, value in stored.items()
+        if name not in {"url", "user_agent", "google_sign_in"}
+    }
+    return given
+
+
+class AddressCheck(ActionInput):
+    address: str = Field(
+        serialization_alias="url", min_length=1, description="The website address to start from."
+    )
+    whole_site: bool = Field(
+        default=False,
+        serialization_alias="whole_host",
+        description="As for a scan of the whole website.",
+    )
+
+    def wire(self) -> dict[str, Any]:
+        # The server reads any text as a yes.
+        whole = {"whole_host": "1"} if self.whole_site else {}
+        return {"url": with_scheme(self.address), **whole}
 
 
 # --------------------------------------------------------------------------
@@ -957,17 +1108,14 @@ def _report_list(given: ReportList, answer: Any) -> Any:
     }
 
 
-#: The choices that came with a name the person picked or typed for the browser.
-#: The server never gives that name back (``audit.web.scan_settings``).
-_BROWSER_CHOICES = {"chrome", "axcess"}
-
-
 def _report_settings(given: OneReport, answer: Any) -> Any:
     """The settings as ``scan start`` takes them, so a scan can be repeated."""
     stored = answer["settings"]
     choices = {}
     for name, field in ScanStart.model_fields.items():
         setting = field.serialization_alias or name
+        if setting not in stored:
+            continue
         value = stored[setting]
         choices[name] = not value if setting.startswith("skip_") else value
     if choices["every_page"]:
@@ -1693,6 +1841,22 @@ def _latest_suggestion(given: SuggestionFor, answer: Any) -> Any:
     return _suggestion(given, answer)
 
 
+def _address_checked(given: AddressCheck, answer: Any) -> Any:
+    if answer["error"]:
+        raise RefusedError(answer["error"])
+    return {
+        "address": answer["normalized_url"],
+        "site": answer["host"],
+        "only_under": None if answer["whole_host"] else answer["path_prefix"],
+        "whole_site": answer["whole_host"],
+    }
+
+
+def _sign_in_ready(_given: NoInput, answer: Any) -> Any:
+    # The rest is about hosted sign-in scans, which are not here.
+    return {"available": answer["local_available"], "reason": answer["local_reason"]}
+
+
 def _started(_given: ActionInput, answer: Any) -> Any:
     return _with_address(answer, report_address(answer["scan_id"]))
 
@@ -2347,7 +2511,45 @@ ACTIONS: tuple[Action[Any], ...] = (
         path="/api/scans",
         result=_started,
         lines=plain.scan_started,
+        missing="There is no report #{settings_of} to take settings from.",
+        fill=("/api/scans/{scan_id:int}/settings", _with_settings_of),
         visits_site=True,
+    ),
+    Action(
+        name="scan check-address",
+        summary="Say which part of a website a scan from this address would cover. It does not "
+        "visit the site.",
+        input=AddressCheck,
+        method="GET",
+        path="/api/scope-preview",
+        result=_address_checked,
+        lines=plain.address_checked,
+    ),
+    Action(
+        name="scan alfa-ready",
+        summary="Say whether the second rule check tool, Alfa, can be used in a scan.",
+        input=NoInput,
+        method="GET",
+        path="/api/capabilities/alfa",
+        lines=plain.alfa_ready,
+    ),
+    Action(
+        name="scan ai-ready",
+        summary="Say whether a scan can read text in images (OCR), and use an AI model on this "
+        "computer for images and for wording.",
+        input=NoInput,
+        method="GET",
+        path="/api/capabilities/local-analysis",
+        lines=plain.scan_ai_ready,
+    ),
+    Action(
+        name="scan sign-in-ready",
+        summary="Say whether a scan of a site that needs a sign-in can be made here.",
+        input=NoInput,
+        method="GET",
+        path="/api/capabilities/protected-scans",
+        result=_sign_in_ready,
+        lines=plain.sign_in_ready,
     ),
     Action(
         name="scan continue",

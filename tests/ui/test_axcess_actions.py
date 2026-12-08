@@ -446,3 +446,15 @@ def test_an_ai_suggestion_is_asked_for_read_and_rated(
     assert stopped["status"] == "cancelled"
     with pytest.raises(ActionError, match="to suggest a fix for"):
         _do(client, "suggestion start", report=scan_id, number=99999)
+
+
+def test_new_scan_says_what_it_would_cover_and_can_use(client: TestClient) -> None:
+    _, lines = _do(client, "scan check-address", address="example.edu/docs/")
+    assert "It would cover only pages under example.edu/docs/" in lines
+    _, lines = _do(client, "scan check-address", address="example.edu/docs/", whole_site=True)
+    assert "It would cover all of example.edu." in lines
+    with pytest.raises(ActionError, match="must start with http"):
+        _do(client, "scan check-address", address="ftp://example.edu/")
+    for name in ("scan alfa-ready", "scan ai-ready", "scan sign-in-ready"):
+        _, lines = _do(client, name)
+        assert all("can be used" in line or "cannot be used" in line for line in lines)
