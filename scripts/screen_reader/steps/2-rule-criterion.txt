@@ -1,0 +1,49 @@
+# Round 2: the rule checks by WCAG criterion, and the occurrences of one criterion.
+data long
+open /app/scans/1/a11y
+tour
+open /app/scans/1/a11y
+tab-to WCAG 1.1.1
+key Return
+wait 2
+key Tab
+open /app/scans/1/a11y?wcag_sc=1.1.1
+tour
+table
+open /app/scans/1/a11y?wcag_sc=1.1.1
+tab-to Filter issues
+key Return
+key Tab
+key r x2
+key space
+wait 1
+key Escape
+wait 1
+open /app/scans/1/a11y?wcag_sc=1.1.1
+tab-to Status of
+key Down
+wait 2
+key Tab
+key shift+Tab
+key Down
+wait 1
+key Escape
+wait 1
+key Down
+wait 1
+type Seen by the shop team
+key Return
+wait 2
+answer **/api/a11y-findings/*/status 500
+key Up
+wait 2
+key Tab
+answers-off
+open /app/scans/1/a11y?wcag_sc=1.1.1
+tab-to Status of
+wait 35
+open /app/scans/1/a11y?wcag_sc=9.9.9
+tour
+data reports
+open /app/scans/6/a11y
+tour

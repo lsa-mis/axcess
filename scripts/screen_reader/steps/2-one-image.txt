@@ -1,0 +1,49 @@
+# Round 2: one image: its evidence, its status by menu and by number key, refused, slow, left alone.
+data long
+open /app/findings/1
+tour
+table
+open /app/findings/1
+tab-to Change status to
+key Down
+wait 1
+key Tab
+key Return
+wait 3
+key Tab
+wait 6
+open /app/findings/1
+tab-to Back to images
+key 0
+wait 2
+key 2
+wait 1
+key Escape
+wait 2
+key 2
+wait 1
+key Return
+wait 2
+key 2
+wait 1
+type Seen by the shop team
+key Return
+wait 6
+answer **/api/findings/1/status 500
+key 1
+wait 2
+wait 6
+answers-off
+open /app/findings/1
+tab-to Change status to
+wait 35
+open /app/findings/2
+tour
+answer **/api/findings/1 500
+open /app/findings/1
+wait 8
+tour
+answers-off
+open /app/findings/999
+wait 2
+tour

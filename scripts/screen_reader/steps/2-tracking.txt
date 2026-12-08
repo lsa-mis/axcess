@@ -1,0 +1,36 @@
+# Round 2: the roadmap page: two tables, filters, sort, page numbers, left alone.
+data long
+open /app/tracking
+tour
+table
+open /app/tracking
+tab-to Level
+key Return
+wait 1
+key Return
+wait 1
+key Tab
+open /app/tracking
+tab-to Filter criteria
+key Return
+key Tab
+key r
+key space
+wait 1
+key Tab x4
+key Escape
+wait 1
+tab-to Clear filters
+key Return
+wait 1
+open /app/tracking
+tab-to Next page
+key Return
+wait 1
+tab-to Number
+wait 35
+answer **/api/tracking 500
+open /app/tracking
+wait 8
+tour
+answers-off

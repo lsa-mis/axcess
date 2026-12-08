@@ -1,0 +1,55 @@
+# Round 2: one issue type: its pages, its guidance, sort, search, page numbers, errors, left alone.
+data long
+open /app/scans/1/issues
+tab-to Images have no alt text
+key Return
+wait 2
+key Tab
+open /app/scans/1/issues/axe%3Aimage-alt
+tour
+table
+open /app/scans/1/issues/axe%3Aimage-alt
+tab-to Issue guidance
+key Return
+wait 1
+look
+key Tab x4
+key Escape
+wait 1
+tab-to Search pages
+type product 2
+wait 1
+key ctrl+a
+type zzzz
+wait 1
+key ctrl+a
+key BackSpace
+wait 1
+tab-to Page title
+key Return
+wait 1
+key Return
+wait 1
+key Tab
+open /app/scans/1/issues/axe%3Aimage-alt
+tab-to Next page
+key Return
+wait 1
+key Return
+wait 1
+key Tab
+open /app/scans/1/issues/axe%3Aimage-alt
+tab-to Product 1
+wait 35
+open /app/scans/1/issues/axe%3Anot-a-rule
+wait 1
+tour
+answer **/api/scans/1/issues/** 500
+open /app/scans/1/issues/axe%3Aimage-alt
+wait 8
+tour
+answers-off
+answer **/api/scans/1/issues/** hang
+open /app/scans/1/issues/axe%3Aimage-alt
+wait 2
+answers-off

@@ -24,6 +24,7 @@ for part in "$@"; do
     | $py $tool play "$name-$part" > "$out/$name-$part.out" 2>&1 \
     && ended=finished || ended="FAILED, see $name-$part.out"
   echo "$part: $(grep -m1 Stopped "$out/$name-$part.out" || echo "$ended")" >> "$log"
+  grep "NEVER REACHED" "$out/$name-$part/record.md" >> "$log"
 done
 $py $tool stop >/dev/null 2>&1
 echo ALL >> "$log"

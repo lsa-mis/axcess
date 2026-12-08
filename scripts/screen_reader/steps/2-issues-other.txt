@@ -1,0 +1,50 @@
+# Round 2: the Issues table in its other states: waiting, errors, none, filtered from the address, deleting.
+data long
+answer **/api/scans/1/issues* hang
+open /app/scans/1/issues
+wait 2
+look
+answers-off
+answer **/api/scans/1/issues* 500
+open /app/scans/1/issues
+wait 8
+tour
+answers-off
+change **/api/scans/1/issues* rows=[]
+open /app/scans/1/issues
+wait 1
+look
+tour
+answers-off
+# From a filter to the two older lists.
+open /app/scans/1/issues?finding_type=alt_text
+tour
+open /app/scans/1/issues?finding_type=wcag
+tab-to Rule check issues
+key Return
+wait 2
+# An address with a sort, a level and a search in it.
+open /app/scans/1/issues?sort=occurrences_asc&conformance=A&q=name
+tour
+# Deleting: cancelled, refused, done.
+open /app/scans/1/issues
+tab-to Delete this report
+key Return
+key Tab
+key Return
+wait 1
+key Escape
+wait 1
+answer **/api/scans/1 500 {"detail":"The report is in use."}
+key Return
+wait 1
+key Return
+wait 3
+key Tab
+key shift+Tab
+answers-off
+key Return
+wait 1
+key Return
+wait 3
+key Tab

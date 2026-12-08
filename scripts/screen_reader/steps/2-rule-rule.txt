@@ -1,0 +1,33 @@
+# Round 2: the rule checks by rule, and one status for a whole rule.
+data long
+open /app/scans/1/a11y/by-rule
+tour
+table
+open /app/scans/1/a11y/by-rule
+tab-to Change status of all 48
+key Return
+wait 2
+key Tab
+key shift+Tab
+answer **/api/a11y-findings/bulk-status 500
+key Return
+wait 2
+key Tab
+key shift+Tab
+answers-off
+wait 35
+open /app/scans/1/a11y/by-rule
+tab-to Filter issues
+key Return
+key Tab
+key r x2
+key space
+wait 1
+key Escape
+wait 1
+tab-to button-name
+open /app/scans/1/a11y/by-rule?status=nothing
+wait 1
+data reports
+open /app/scans/6/a11y/by-rule
+tour

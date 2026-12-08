@@ -444,12 +444,20 @@ class Desktop:
         )
 
     def _tab_until(self, key: str, text: str) -> str:
+        passed: set[Any] = set()
         for count in range(1, 200):
             said, focus = self.press(key, picture=False)
             if focus.get("name", "").startswith(text):
                 self.lines.append(f"  - screenshot: `{self.shot()}`")
                 return f"  after {count}: {' | '.join(said) or '(nothing)'}   [{focus['text']}]"
-        raise RuntimeError(f"{key} never reached {text!r}")
+            # Round the page once. The next step goes on from here, and the
+            # next "open" puts it right: one wrong name must not cost the
+            # whole recording.
+            if focus["id"] in passed:
+                break
+            passed.add(focus["id"])
+        self.lines.append(f"- NEVER REACHED: {text}")
+        return f"  NEVER REACHED with {key}: {text}"
 
     def do_tab_to(self, text: str) -> str:
         return self._tab_until("Tab", text)

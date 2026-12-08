@@ -12,6 +12,8 @@ from the same reports. The sets are built once, in ``build/screen_reader/sets``:
                   answer; and one that failed to start
     empty         no reports
     many          60 websites, for page numbers
+    long          one report with more than ten of everything: issue types,
+                  pages and occurrences of a type, and images, in every status
     first-launch  the desktop app before the AI choice; AI is a stand-in
     ai-on         the desktop app with the stand-in AI set up, and the reports
 
@@ -71,6 +73,109 @@ def new_database(folder: Path) -> sqlite3.Connection:
     return connection
 
 
+def seed_long_report(connection: sqlite3.Connection, blob_dir: Path) -> None:
+    """Report 1, with page numbers on every table of rounds 2 and 3."""
+    from audit.blob_store import BlobStore
+    from audit.db import repo
+    from audit.synthesizer.findings import synthesize_findings
+    from tests.ui.conftest import _pixel_png
+
+    statuses = ("new", "new", "reviewing", "in_progress", "remediated", "accepted_risk",
+                "false_positive")  # fmt: skip
+    # Real axe rules, so the app has its own words for each: rule, criterion,
+    # level, impact, outcome, axe's sentence.
+    rules = (
+        ("image-alt", "1.1.1", "A", "critical", "failed", "Images must have alternative text"),
+        ("label", "4.1.2", "A", "critical", "failed", "Form elements must have labels"),
+        ("button-name", "4.1.2", "A", "critical", "failed", "Buttons must have discernible text"),
+        ("link-name", "2.4.4", "A", "serious", "failed", "Links must have discernible text"),
+        ("color-contrast", "1.4.3", "AA", "serious", "cant_tell",
+         "Elements must meet minimum color contrast ratio thresholds"),
+        ("html-has-lang", "3.1.1", "A", "serious", "failed", "<html> element must have a lang"),
+        ("document-title", "2.4.2", "A", "serious", "failed", "Documents must have <title>"),
+        ("list", "1.3.1", "A", "serious", "failed", "<ul> must only directly contain <li>"),
+        ("frame-title", "4.1.2", "A", "serious", "failed", "Frames must have a title"),
+        ("target-size", "2.5.8", "AA", "serious", "failed", "Targets must be 24px"),
+        ("region", None, None, "moderate", "failed", "Content must be contained by landmarks"),
+        ("heading-order", None, None, "moderate", "failed", "Heading levels should increase by 1"),
+        ("landmark-one-main", None, None, "moderate", "failed", "Document should have one main"),
+    )  # fmt: skip
+    connection.execute(
+        "INSERT INTO scans (seed_url, status, page_count, axe_pages_scanned, config_json) "
+        "VALUES ('https://shop.example/', 'completed', 24, 24, '{}')"
+    )
+    store = BlobStore(blob_dir)
+    shot, _ = store.store(_pixel_png((250, 240, 230)), "image/png")
+    for number in range(1, 25):
+        page = repo.upsert_page(
+            connection,
+            scan_id=1,
+            url_normalized=f"https://shop.example/products/{number}",
+            status_code=200,
+            title=f"Product {number}" if number != 3 else None,
+            render_mode="static",
+            html_hash=f"{number:064}",
+        )
+        for at, (rule, sc, level, impact, outcome, words) in enumerate(rules):
+            # The first rule is on every page, twice; each next one on fewer.
+            for copy in range((2 if at == 0 else 1) if number <= 24 - at * 2 else 0):
+                connection.execute(
+                    "INSERT INTO page_a11y_findings (page_id, scan_id, rule_id, wcag_sc, wcag_scs,"
+                    " wcag_level, impact, help, help_url, target_selector, target_hash,"
+                    " failure_summary, html_snippet, status, engine_outcome, screenshot_hash,"
+                    " pipeline) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'axe')",
+                    (
+                        page, rule, sc, sc, level, impact, words,
+                        f"https://dequeuniversity.com/rules/axe/4.10/{rule}",
+                        f"main > div:nth-child({copy + 1})", f"{rule}-{number}-{copy}",
+                        "Fix any of the following: " + words, f'<div class="item-{number}"></div>',
+                        statuses[(number + copy) % len(statuses)], outcome,
+                        shot if number % 3 else None,
+                    ),
+                )  # fmt: skip
+        if number <= 14:
+            png = _pixel_png((number * 15, 90, 120))
+            content_hash, stored = store.store(png, "image/png")
+            image = repo.upsert_image(
+                connection,
+                content_hash=content_hash,
+                src_url=f"https://shop.example/img/offer-{number}.png",
+                mime="image/png",
+                bytes_len=len(png),
+                width=40,
+                height=40,
+                blob_path=stored if number != 2 else None,
+                has_svg_text=number == 2,
+                scan_id=1,
+            )
+            repo.upsert_page_image(
+                connection,
+                page_id=page,
+                image_id=image,
+                alt_text=None if number <= 12 else "Shop",
+                role=None,
+                context_snippet="This week only",
+                position=0,
+                above_fold=number % 2 == 0,
+            )
+            repo.upsert_analysis(
+                connection,
+                image_id=image,
+                ocr_text=f"OFFER {number}: HALF PRICE",
+                ocr_confidence=91.0,
+                vlm_classification="essential" if number <= 12 else "logo",
+                vlm_rationale="Text that tells the price.",
+                has_text=True,
+                model_versions={"ocr": "tesseract-test", "vlm": "stub:1", "prompt": "v1-stub"},
+            )
+    synthesize_findings(connection, scan_id=1)
+    for (finding,) in connection.execute("SELECT id FROM findings").fetchall():
+        connection.execute(
+            "UPDATE findings SET status = ? WHERE id = ?",
+            (statuses[finding % len(statuses)], finding),
+        )
+
+
 def seed(name: str, folder: Path) -> None:
     """The rows each set starts with, before any scan."""
     from tests.ui._seed_evidence import (
@@ -94,6 +199,8 @@ def seed(name: str, folder: Path) -> None:
                 "VALUES ('http://failed.example/', 'failed', '{}', "
                 "'The browser could not start.', CURRENT_TIMESTAMP)"
             )
+        elif name == "long":
+            seed_long_report(connection, folder / "blobs")
         elif name == "many":
             for site in range(1, 61):
                 connection.execute(

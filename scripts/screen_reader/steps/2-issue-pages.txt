@@ -1,0 +1,31 @@
+# Round 2: the older list of an issue type's pages, and the screenshots of one page.
+data long
+open /app/scans/1/issues/axe%3Aimage-alt/pages
+tour
+open /app/scans/1/issues/axe%3Aimage-alt/pages
+tab-to Page title
+key Return
+wait 1
+tab-to Page URL
+wait 35
+open /app/scans/1/issues/axe%3Anot-a-rule/pages
+wait 1
+tour
+open /app/scans/1/issues/axe%3Aimage-alt
+tab-to 2 screenshots
+key Return
+wait 2
+tour
+wait 35
+open /app/scans/1/issues/axe%3Aimage-alt/pages/3/screenshots
+tour
+open /app/scans/1/issues/axe%3Aimage-alt/pages/999/screenshots
+wait 1
+tour
+data reports
+open /app/scans/1/issues/forms%3Aform-error-not-described/pages/1/screenshots
+tour
+open /app/scans/4/issues/axe%3Aregion
+tour
+open /app/scans/4/issues/responsive%3Aresponsive-reflow-overflow
+look

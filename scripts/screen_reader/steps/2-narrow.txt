@@ -1,0 +1,24 @@
+# Round 2: the Issues table, one issue type and one image at 335 px.
+data long
+size 335x800
+open /app/scans/1/issues
+tour
+open /app/scans/1/issues
+tab-to Filter issues
+key Return
+key Tab x2
+key space
+wait 1
+key Escape
+wait 1
+open /app/scans/1/issues/axe%3Aimage-alt
+look
+tab-to Issue guidance
+key Return
+wait 1
+look
+key Escape
+wait 1
+open /app/findings/1
+look
+size 1280x900
