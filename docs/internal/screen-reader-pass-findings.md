@@ -7,14 +7,15 @@ The place to start again if the work stopped. Kept up to date at each step.
 - **Doing now:** round 1 (step 4), on the branch `screen-reader-pass`.
 - **Done:** steps 1 and 2 (the hidden desktop and the script work). The
   recordings of round 1 before any fix are in `build/screen_reader/before-*`.
+- **In the working tree, not committed and not heard yet:** the source fixes
+  for F1 to F5, F7, F8, F10 and F11 and part of F9. Type checks pass.
 - **Next, in this order:**
-  1. Correct the two step files that stopped early (`1-reports`: the page
-     number, `1-running`: "Pause live updates") and record those parts again
-     on the old build, **before** `make frontend-build`.
-  2. Look at each screenshot, note what it shows, then read the words.
-  3. Make the fixes F1 to F9 below, with tests (not run) and a commit each.
-  4. `make frontend-build`, then `scripts/screen_reader/round.sh after-1 1`.
-  5. Fill in the tables here, update the plan's status table, and stop.
+  1. Wait for "ALL" in `build/screen_reader/before2.log` (the old build's
+     "running" and "reports" parts). Do not run `make frontend-build` before.
+  2. `make frontend-build`, then `scripts/screen_reader/round.sh after-1 1`.
+  3. Compare each `before-*` with its `after-1-*`, correct, and commit each
+     fix with its test (not run).
+  4. Fill in the tables here, update the plan's status table, and stop.
 - **Notes not in git:** `build/screen_reader/notes/` has what each screenshot
   showed (`looks.md`) and every page and state for all rounds (`states.txt`).
 - **Leave alone:** the uncommitted changes in `tests/ui/test_axcess_actions.py`,
@@ -34,3 +35,11 @@ The place to start again if the work stopped. Kept up to date at each step.
 | F7 | New scan, the sign-in checkbox | About 60 words of help as its name, then again as its description | The label wraps the help | Open |
 | F8 | New scan | Two links said "Current page" | `aria-current` on the action and the section | Open |
 | F9 | Shortcuts list | "Search everything⌘/Ctrl + KShow or hide the sidebar…" in one run | To be checked | Open |
+| F10 | New scan tabs | Right on "Public website": "Site with a sign-in…, page tab, form, …, Website address to scan after you sign in, entry". Focus left the tabs | The new tab's form takes focus as it appears | Fixed in the code, not heard |
+| F11 | New scan address | "invalid entry" while typing an address without https:// | `type="url"` and no `aria-invalid` | Fixed in the code, not heard |
+
+Kept for the round's questions: the address help read again at each pause
+while typing (a test and a comment fix the scope line as a description); the
+"You cancelled the sign-in" notice said twice (a comment fixes it as focused
+and live); "Scan not found" with no heading; the side menu button's tooltip
+words (F6); dates on hover; "1 scan" said twice in each site's row.
