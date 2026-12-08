@@ -14,15 +14,29 @@ tab-to Scan again with faster
 key Return
 wait 2
 answers-off
-# Preparing the report, and a sign-in scan while it runs.
+# A scan that cannot be stopped.
 api POST /api/scans {"url":"http://localhost:8795/","workers":1,"rps":0.1}
+answer **/api/scans/8/cancel 500 {"error":"The scan could not be stopped."}
+open /app/scans/8
+tab-to Stop scan
+key Return
+key Return
+wait 3
+answers-off
+# Preparing the report, and a sign-in scan while it runs.
 change **/api/scans/8 'progress.stage="preparing_report"'
 open /app/scans/8
 tour
 answers-off
-answer **/api/local-login-scans/8 200 {"scan_id":8,"status":"running","error":null,"browser_backgrounded":true}
-open /app/scans/8
+api POST /api/scans/8/cancel
+wait 4
+api POST /api/scans {"url":"http://localhost:8795/","workers":1,"rps":0.1}
+answer **/api/local-login-scans/9 200 {"scan_id":9,"status":"verifying_authentication","error":null,"browser_backgrounded":false}
+open /app/scans/9
 wait 3
+answers-off
+answer **/api/local-login-scans/9 200 {"scan_id":9,"status":"scanning","error":null,"browser_backgrounded":false}
+wait 4
 tour
 answers-off
 # The report asked for while the sign-in service cannot say who is asking.
@@ -30,3 +44,17 @@ change **/api/scans/3 'protection={"mode":"protected"}'
 open /app/scans/3/issues
 wait 3
 answers-off
+# Delete from the report's own page: refused, then done. (The page has read
+# /api/scans/5 by then, so only the deletion gets this answer.)
+open /app/scans/5/issues
+tab-to Delete this report
+key Return
+tab-to Delete report
+answer **/api/scans/5 500 {"detail":"The report is in use."}
+key Return
+key Return
+wait 2
+answers-off
+key Return
+key Return
+wait 2

@@ -1,0 +1,33 @@
+# Round 1: New scan's search settings, with every field they can have.
+data reports
+open /app/scans/new?url=http://localhost:8794/
+tab-to Pages to scan
+key Return
+tab-to Use a search box
+key space
+tab-to Field 1: find it by
+key Down
+wait 1
+tab-to Field 1 type
+key Down
+wait 1
+tab-to Add search field
+key Return
+wait 1
+tab-to Press a search button
+key space
+tab-to Open more pages
+key space
+wait 1
+tour
+tab-to Remove search field 2
+key Return
+wait 1
+key Tab
+# The user name a site sees: one of the list, with the line that says what is sent.
+tab-to Speed and browser window
+key Return
+tab-to Browser the site sees
+key Down x2
+wait 1
+tour

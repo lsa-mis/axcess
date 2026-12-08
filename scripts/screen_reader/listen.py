@@ -499,7 +499,10 @@ class Desktop:
             for change in changes:
                 path, _, value = change.partition("=")
                 *above, last = [int(p) if p.isdigit() else p for p in path.split(".")]
-                functools.reduce(operator.getitem, above, body)[last] = json.loads(value)
+                # A field that is not there (a scan that has ended has no
+                # "progress") is left as it is.
+                with contextlib.suppress(KeyError, IndexError, TypeError):
+                    functools.reduce(operator.getitem, above, body)[last] = json.loads(value)
             route.fulfill(response=answer, json=body)
 
         self.page.route(glob, handle)

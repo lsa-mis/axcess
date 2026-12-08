@@ -5,19 +5,15 @@
 The place to start again if the work stopped. Kept up to date at each step.
 
 - **Doing now:** round 1 (step 4), on the branch `screen-reader-pass`.
-- **Done:** steps 1 and 2 (the hidden desktop and the script work). The
-  recordings of round 1 before any fix are in `build/screen_reader/before-*`.
-- **In the working tree, not committed:** the source fixes for F1 to F5, F7 to
-  F13 and F15, with their tests in `tests/ui/test_screen_reader_pass.py` and
-  `tests/ui/test_reports_table.py`. All were heard working on this build in
-  `after-2-*` and, for the frame, New scan, the running scan and a report as it
-  opens, `after-3-*`. Tests have not been run.
+- **Done:** steps 1 to 3, and every part of round 1 listened to. Faults F1 to
+  F18 are fixed in the code and, but for F18, heard fixed.
+- **Being committed:** the fixes with their tests. Tests have not been run.
 - **Next, in this order:**
-  1. `round.sh other-1 1 reports-other new-scan-other sign-in-other scan-other`
-     plays the states of round 1 that the first eight parts did not make.
-     Look at the pictures first, then the words; fix, replay.
-  2. Commit each fix with its test (not run).
-  3. Fill in the tables here, update the plan's status table, and stop.
+  1. `search-2-search-settings` (F18) and `search-2-scan-other` (the sign-in
+     scan's note): pictures first, then the words.
+  2. Compare `search-2-reports` with `same-2-reports`: two runs, same words.
+  3. Commit each fix with its test (not run).
+  4. Fill in the tables here, update the plan's status table, and stop.
 - **Recordings:** `before-*` and `before2-*` are the old build. "Stopping a
   scan" and "Reports with page numbers" were not recorded on the old build.
   In `after-2-*` reading from the top ended early in three parts, because the

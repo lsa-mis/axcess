@@ -40,7 +40,15 @@ wait 3
 change **/api/local-sign-ins/* 'status="expired"' window_open=false
 wait 3
 answers-off
-open /app/scans/new?mode=login
+open /app/scans/new?mode=login&url=https://app.example.test/secure/
+tab-to The site owner
+key space
+tab-to Open browser
+key Return
+wait 3
+tab-to I’m signed in
+answer **/api/local-sign-ins/*/start 500 {"error":"The scan could not start."}
+key Return
 wait 2
 change **/api/local-sign-ins/* 'status="failed"' window_open=false
 wait 3
