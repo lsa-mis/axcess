@@ -20,8 +20,13 @@ report, give their score second and call it "on pages we wrote" (AGENTS.md,
 | `assets/` | Pictures, one sound clip and one silent video, all made by `tests/support/tool_comparison_assets.py`. |
 
 The site, the university and the people named on the pages are made up. The
-pages load nothing from the internet and send nothing anywhere: the forms and
-the "payment" on the dynamic page only change what is on screen.
+pages load nothing from the internet. On `dynamic.html`, the forms and the
+"payment" only change what is on screen, and nothing typed there leaves the
+page. The "Stay in touch" form on `static.html` is a real form: sending it
+opens `static.html` again with what you typed in its address, after a "?".
+The server that shows the pages receives that address, `http.server` prints
+it in the terminal, and a server on the internet may keep it in its logs.
+Type only made-up details into that form.
 
 ## Open the pages
 
