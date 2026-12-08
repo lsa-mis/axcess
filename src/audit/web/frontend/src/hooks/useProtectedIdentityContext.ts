@@ -121,6 +121,14 @@ export interface ProtectedIdentityContext {
   isReady: boolean;
   /** Use this to hide protected content while a focus/poll check is pending. */
   isChecking: boolean;
+  /**
+   * True only until the first check since this screen opened has an answer.
+   * The check repeats every 15 seconds; "Checking access…" is news once, and
+   * a screen that said it for every repeat spoke to screen reader users four
+   * times a minute (Reports, heard with Orca 2026-12-08). Only for what is
+   * said: whether content may be shown is still `isReady`.
+   */
+  isFirstCheck: boolean;
   error: unknown;
 }
 
@@ -176,6 +184,7 @@ export function useProtectedIdentityContext(): ProtectedIdentityContext {
     fingerprint,
     isReady: fingerprint !== null && !isChecking && !context.error,
     isChecking,
+    isFirstCheck: isChecking && !context.isFetchedAfterMount,
     error: context.error,
   };
 }

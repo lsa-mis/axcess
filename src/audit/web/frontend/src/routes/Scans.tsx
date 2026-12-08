@@ -2,6 +2,7 @@ import { Link, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, PlusCircle, Trash2 } from "lucide-react";
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
+import { useBriefMessage } from "../hooks/useBriefMessage";
 import { api } from "../api/client";
 import {
   protectedQueryKey,
@@ -16,7 +17,7 @@ import {
   ScanStatusBadge,
   ScanTag,
   buttonClasses,
-  relativeTime, StatusMessage } from "../components/ui";
+  relativeTime, StatusMessage, ChangeMessage } from "../components/ui";
 import { withoutUserinfo } from "../components/ReportCrumb";
 import { cn } from "../lib/cn";
 import { RULE_CHECK_HELP } from "../lib/labels";
@@ -471,6 +472,34 @@ export default function ScansRoute() {
   const sitePages = usePagedRows(sortedSites, { resetKey: `${query}|${sort.column}|${sort.direction}` });
   const protectedPages = usePagedRows(protectedScans, { param: "protectedPage" });
 
+  // After a report is deleted, say so, and put focus on its site's row. The
+  // button that was pressed is gone with its row, so focus fell to the top of
+  // the page, and nothing was said: Orca read only "Reports, document web"
+  // (heard 2026-12-08). A reader who cannot see the row go had to search for
+  // it to find out. The site's row is the closest thing still there; when its
+  // last report went, the page itself. Focus moves before the list is drawn
+  // again: a button that goes while it has focus is still described, as
+  // "invalid grayed". It is set again afterwards, because the site's row may
+  // have moved. Then the message: moving focus cuts off what is being said.
+  // SC 2.4.3 Focus Order (Level A); SC 4.1.3 Status Messages (Level AA).
+  const queryClient = useQueryClient();
+  const [deletedNote, sayDeleted] = useBriefMessage();
+  const reportDeleted = useCallback(
+    async (scanId: number, siteUrl: string, wasLast: boolean) => {
+      const focusSite = () => {
+        const toggles = document.querySelectorAll<HTMLElement>("[data-site-toggle]");
+        const row = [...toggles].find((toggle) => toggle.dataset.siteToggle === siteUrl);
+        ((!wasLast && row) || document.getElementById("main"))?.focus();
+      };
+      focusSite();
+      await queryClient.invalidateQueries({ queryKey: ["scans", "sites"] });
+      window.requestAnimationFrame(() => {
+        focusSite();
+        window.requestAnimationFrame(() => sayDeleted(`Report #${scanId} deleted.`));
+      });
+    },
+    [queryClient, sayDeleted],
+  );
   // Stable, so a site row that did not change skips re-rendering.
   const toggleSite = useCallback(
     (siteUrl: string) =>
@@ -500,6 +529,8 @@ export default function ScansRoute() {
           table's description a screen reader read all of it on every
           entry. */}
       <PageHeader title="Reports" />
+      {/* Always here, so a report's deletion is a change to its text. */}
+      <StatusMessage className="sr-only">{deletedNote}</StatusMessage>
 
       {!isLoading && !isError && <RunningScanNotice sites={sites} />}
 
@@ -540,9 +571,9 @@ export default function ScansRoute() {
           >
             {/* The order, for screen readers only: the sorted header's chip
                 shows it (SC 4.1.3, see the comment on this route). */}
-            <StatusMessage className="sr-only">
-              Sorted by {SORT_LABELS[sort.column]}, {sortWords(SORT_KINDS[sort.column], sort.direction)}.
-            </StatusMessage>
+            <ChangeMessage
+              text={`Sorted by ${SORT_LABELS[sort.column]}, ${sortWords(SORT_KINDS[sort.column], sort.direction)}.`}
+            />
             <TableRegion label="Public reports table">
               <Table
                 ruled
@@ -617,6 +648,7 @@ export default function ScansRoute() {
                         rowId={`site-row-${position}`}
                         expanded={expanded.has(site.site_url)}
                         onToggle={toggleSite}
+                        onDeleted={reportDeleted}
                       />
                     );
                   })}
@@ -628,8 +660,22 @@ export default function ScansRoute() {
         </Card>
       )}
 
-      {protectedIdentity.isChecking && (
-        <p className="mt-4 text-sm text-fg-muted" aria-live="polite">
+      {/* The first check only, or a repeat that hides the sign-in scans below
+          until it has an answer. The check repeats every 15 seconds. Where
+          there is no sign-in there is nothing to hide, and the sentence came
+          and went, spoken and flashing, four times a minute, whatever the
+          reader was doing (heard with Orca, 2026-12-08). A repeat is shown
+          but not spoken. SC 4.1.3 Status Messages (Level AA) is about news;
+          W3C COGA, "Making Content Usable"
+          (https://www.w3.org/TR/coga-usable/, paraphrased): avoid
+          interruptions. The privacy rule is unchanged: the list is still
+          drawn only once the check has passed (isReady). */}
+      {(protectedIdentity.isFirstCheck ||
+        (protectedIdentity.isChecking && protectedIdentity.fingerprint !== null)) && (
+        <p
+          className="mt-4 text-sm text-fg-muted"
+          aria-live={protectedIdentity.isFirstCheck ? "polite" : undefined}
+        >
           Checking access to sign-in scans…
         </p>
       )}
@@ -701,13 +747,14 @@ export default function ScansRoute() {
  * this table" in the comment on this route). Memoized: expanding one site
  * re-renders that site's rows, not every row on the page.
  */
-const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle }: {
+const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle, onDeleted }: {
   site: SiteGroup;
   /** Position across pages, for the row stripe. */
   index: number;
   rowId: string;
   expanded: boolean;
   onToggle: (siteUrl: string) => void;
+  onDeleted: (scanId: number, siteUrl: string, wasLast: boolean) => Promise<void>;
 }) {
   const label = siteLabel(site.site_url);
   const completed = site.most_recent_report;
@@ -724,10 +771,17 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
           {/* The site's name toggles its scans too, not only the chevron:
               the whole block is one button. Its name starts with what it
               does and then reads the visible text, so a voice-control user
-              can say what they see (SC 2.5.3). */}
+              can say what they see (SC 2.5.3). The address is whole in the
+              hidden sentence, and the shown one is hidden from screen
+              readers: it has places to break (<wbr>) after each dot and
+              slash, and Chromium puts a space at each one in a button's
+              name, so Orca read "http:/ / 127. 0. 0. 1:8795" at the start of
+              every row (heard 2026-12-08; SC 4.1.2 Name, Role, Value, Level
+              A). The words heard are still the words shown. */}
           {/* eslint-disable-next-line react/forbid-elements -- Keep: the whole row header is the disclosure button (site name and chevron) */}
           <button
             type="button"
+            data-site-toggle={site.site_url}
             aria-expanded={expanded}
             aria-controls={expanded ? site.scans.map(scanRowId).join(" ") : undefined}
             onClick={() => onToggle(site.site_url)}
@@ -741,9 +795,9 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
             </span>
             <span className="min-w-0 py-2">
               <span className="sr-only">
-                {`${expanded ? "Hide" : "Show"} all ${site.scan_count} ${site.scan_count === 1 ? "scan" : "scans"} for `}
+                {`${expanded ? "Hide" : "Show"} all ${site.scan_count} ${site.scan_count === 1 ? "scan" : "scans"} for ${label}`}
               </span>
-              <span className="block break-words font-semibold text-fg underline-offset-2 group-hover:underline" title={withoutUserinfo(site.site_url)}>
+              <span aria-hidden className="block break-words font-semibold text-fg underline-offset-2 group-hover:underline" title={withoutUserinfo(site.site_url)}>
                 <BreakableUrl text={label} />
               </span>
               {/* All the site's scans, here rather than in a column: every
@@ -843,6 +897,7 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
             reportScans={reportScans}
             first={position === 0}
             last={position === site.scans.length - 1}
+            onDeleted={() => onDeleted(scan.id, site.site_url, site.scan_count === 1)}
           />
         ))}
     </>
@@ -929,6 +984,7 @@ function ScanRow({
   reportScans,
   first,
   last,
+  onDeleted,
 }: {
   id: string;
   scan: ScanSummary;
@@ -936,6 +992,7 @@ function ScanRow({
   reportScans: readonly ScanSummary[];
   first: boolean;
   last: boolean;
+  onDeleted: () => Promise<void>;
 }) {
   const piece = (edge?: "start" | "end") => scanCardCell({ first, last, edge });
   // "Compare with" on a report, with every other report of the site: see
@@ -1040,7 +1097,7 @@ function ScanRow({
               })}
             />
           )}
-          <DeleteScanButton scan={scan} />
+          <DeleteScanButton scan={scan} onDeleted={onDeleted} />
         </div>
       </Cell>
     </tr>
@@ -1260,16 +1317,20 @@ function ProtectedReportRow({ report, index }: { report: ProtectedScanSummary; i
  * Running scans show a disabled button with a tooltip explaining why,
  * the user shouldn't have to discover the constraint by clicking.
  */
-function DeleteScanButton({ scan }: { scan: ScanSummary }) {
+function DeleteScanButton({ scan, onDeleted }: { scan: ScanSummary; onDeleted: () => Promise<void> }) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const isRunning = scan.status === "running";
 
   const mutation = useMutation({
     mutationFn: () => api.deleteScan(scan.id),
-    onSuccess: () => {
-      // Refresh the scans list. The deleted row vanishes on next render.
-      void queryClient.invalidateQueries({ queryKey: ["scans"] });
+    onSuccess: async () => {
+      // The table moves focus and refreshes itself; then everything else.
+      await onDeleted();
+      void queryClient.invalidateQueries({
+        queryKey: ["scans"],
+        predicate: (query) => query.queryKey[1] !== "sites",
+      });
     },
     onError: (err: unknown) => {
       setError(err instanceof Error ? err.message : String(err));
@@ -1295,7 +1356,7 @@ function DeleteScanButton({ scan }: { scan: ScanSummary }) {
     <>
       <Button
         variant="ghost"
-        disabled={mutation.isPending}
+        busy={mutation.isPending}
         // px-3.5: 2px less each side than the shared button's 16px (the
         // developer's request, 2026-11-16).
         className={cn(DELETE_PADDING, "text-sev-critical hover:bg-sev-critical-bg")}
@@ -1310,7 +1371,10 @@ function DeleteScanButton({ scan }: { scan: ScanSummary }) {
               "history. You cannot undo this. Axcess keeps the saved image " +
               "files, because other reports may use them.",
           );
-          if (ok) mutation.mutate();
+          if (!ok) return;
+          // Away first, so the same error is said again if this fails too.
+          setError(null);
+          mutation.mutate();
         }}
       >
         <Trash2 className="h-4 w-4" aria-hidden />

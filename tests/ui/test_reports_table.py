@@ -1,5 +1,6 @@
 """Reports navigation and table semantics, with an entirely intercepted browser origin."""
 
+import asyncio
 import re
 from pathlib import Path
 from typing import Any
@@ -144,12 +145,10 @@ async def test_reports_table_keyboard_and_columns(
     completed = table.locator("thead th").nth(1)
     await playwright_async.expect(completed).to_have_attribute("aria-sort", "descending")
     await playwright_async.expect(completed).to_contain_text("new → old")
-    # The order is still announced, in a live region, though no longer shown
-    # as a line of its own: the chip shows it.
-    order = page.get_by_role("status").filter(has_text="Sorted by")
-    await playwright_async.expect(order).to_have_text("Sorted by Scanned, newest first.")
-    box = await order.bounding_box()
-    assert box and box["width"] <= 1 and box["height"] <= 1, box
+    # No line of its own for the order: the chip shows it, and a screen
+    # reader gets it from aria-sort. Only a new order is announced
+    # (test_a_new_sort_order_is_announced).
+    await playwright_async.expect(page.get_by_text("Sorted by", exact=False)).to_have_count(0)
     await playwright_async.expect(table.locator(":scope > tbody > tr")).to_have_count(
         min(10, site_count)
     )
@@ -653,10 +652,14 @@ async def test_a_new_sort_order_is_announced(new_page: Any) -> None:
         pytest.skip("Build the frontend first")
     page = await _open_reports(new_page, [_site(index, 1) for index in reversed(range(3))])
     order = page.get_by_role("status").filter(has_text="Sorted by")
-    await playwright_async.expect(order).to_have_text("Sorted by Scanned, newest first.")
     table = page.get_by_role("table", name="Public reports by site", exact=False)
+    await playwright_async.expect(table).to_be_visible()
+    # Nothing to say before anyone has sorted.
+    await playwright_async.expect(order).to_have_count(0)
     await table.get_by_role("button", name="Pages", exact=False).click()
     await playwright_async.expect(order).to_contain_text("Sorted by Pages")
+    box = await order.bounding_box()
+    assert box and box["width"] <= 1 and box["height"] <= 1, box
     await playwright_async.expect(table.locator("thead th").nth(4)).not_to_have_attribute(
         "aria-sort", "none"
     )
@@ -952,13 +955,13 @@ async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: 
     dialog = page.get_by_role("dialog", name="Continue report #81 (staging.example)?")
     await playwright_async.expect(dialog).to_be_visible()
     await playwright_async.expect(dialog.get_by_label("User name")).to_be_focused()
-    violations = await _run_axe(page)
-    assert not violations, _render_violations(violations)
-
     # Focus opens after the sentences that say why, so they are its description.
     await playwright_async.expect(dialog).to_have_accessible_description(
         re.compile(r"start address had a user name and password")
     )
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
     # Escape closes it, sends nothing, and puts focus back on the button.
     await page.keyboard.press("Escape")
     await playwright_async.expect(dialog).to_be_hidden()
@@ -975,3 +978,63 @@ async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: 
     await dialog.get_by_label("Password").press("Enter")
     await page.wait_for_url(re.compile(r"/app/scans/81$"))
     assert sent[-1] == {"user_name": "auditor", "password": "s3cret"}
+
+
+async def test_a_deleted_report_is_said_and_focus_goes_to_its_site(new_page: Any) -> None:
+    """Deleting a report left focus on nothing, and said nothing."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    sites = [_site(index, 1) for index in reversed(range(3))]
+    page = await _open_reports(new_page, sites)
+    gone = sites[0]["scans"][0]
+
+    async def delete(route: Any) -> None:
+        # ``sites`` is the list the mocked server answers with.
+        sites[0]["scans"] = sites[0]["scans"][1:]
+        sites[0]["scan_count"] = 1
+        await route.fulfill(status=200, json={"deleted": gone["id"]})
+
+    await page.route(f"**/api/scans/{gone['id']}", delete)
+    page.on("dialog", lambda dialog: dialog.accept())
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    await table.get_by_role("button", name="Show all 2 scans for site2.example").click()
+    await table.get_by_role("button", name=f"Delete report {gone['id']}").press("Enter")
+    await playwright_async.expect(
+        page.get_by_role("status").filter(has_text="deleted")
+    ).to_have_text(f"Report #{gone['id']} deleted.")
+    await playwright_async.expect(
+        table.get_by_role("button", name=re.compile(r"^Hide all 1 scan for .*site2\.example"))
+    ).to_be_focused()
+
+
+async def test_a_report_that_is_not_deleted_keeps_focus_and_says_why(new_page: Any) -> None:
+    """The button was disabled while it waited, so focus was lost and the error with it."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    sites = [_site(index, 1) for index in reversed(range(3))]
+    page = await _open_reports(new_page, sites)
+    kept = sites[0]["scans"][0]
+    asked = 0
+    answer = asyncio.Event()
+
+    async def refuse(route: Any) -> None:
+        nonlocal asked
+        asked += 1
+        await answer.wait()
+        await route.fulfill(status=409, json={"detail": "The report is in use."})
+
+    await page.route(f"**/api/scans/{kept['id']}", refuse)
+    page.on("dialog", lambda dialog: dialog.accept())
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    await table.get_by_role("button", name="Show all 2 scans for site2.example").click()
+    button = table.get_by_role("button", name=f"Delete report {kept['id']}")
+    await button.press("Enter")
+    # Waiting: it says it is not available, keeps focus, and a press does nothing.
+    await playwright_async.expect(button).to_have_attribute("aria-disabled", "true")
+    await playwright_async.expect(button).to_be_focused()
+    await page.keyboard.press("Enter")
+    answer.set()
+    await playwright_async.expect(table.get_by_role("alert")).to_have_text("The report is in use.")
+    await playwright_async.expect(button).to_be_focused()
+    await playwright_async.expect(button).not_to_have_attribute("aria-disabled", "true")
+    assert asked == 1

@@ -177,6 +177,54 @@ async def test_the_shortcuts_list_names_the_command_key(
     )
 
 
+async def test_a_site_row_names_its_address_whole(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """A button's name had a space after each dot: "site47. example" (F2)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans", wait_until="networkidle")
+    rows = [name for name in await _browser_names(page, "button") if name.startswith("Show all")]
+    assert rows
+    for name in rows:
+        assert not re.search(r"[./] \S*[./]|/ /|\. \w", name), name
+
+
+async def test_the_sign_in_check_is_said_once(live_server: tuple[str, int], new_page: Any) -> None:
+    """ "Checking access to sign-in scans" was said every 15 seconds (F1)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.clock.install()
+    checks = 0
+
+    async def refuse(route: Any) -> None:
+        nonlocal checks
+        checks += 1
+        await route.fulfill(status=503, json={"detail": "Not set up"})
+
+    await page.route("**/api/protected-scans/identity-context", refuse)
+    await page.add_init_script(
+        """
+        window.shown = 0;
+        new MutationObserver((changes) => {
+            for (const change of changes) for (const node of change.addedNodes)
+                if (node.textContent?.startsWith("Checking access to sign-in")) window.shown += 1;
+        }).observe(document, { subtree: true, childList: true });
+        """
+    )
+    await page.goto(f"{base}/app/scans")
+    await expect(
+        page.get_by_role("table", name="Public reports by site", exact=False)
+    ).to_be_visible()
+    first = checks
+    shown = await page.evaluate("window.shown")
+    assert shown <= 1
+    await page.clock.run_for(16_000)
+    await page.wait_for_load_state("networkidle")
+    assert checks > first, "the check must still repeat: it is the privacy rule"
+    assert await page.evaluate("window.shown") == shown
+
+
 async def test_switches_and_checkboxes_are_named_by_their_label_only(
     live_server: tuple[str, int], new_page: Any
 ) -> None:
