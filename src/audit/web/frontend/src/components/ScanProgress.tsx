@@ -13,7 +13,7 @@
  * process (see ``audit.crawler.live_progress``). A page it has no record of
  * says only what the queue knows, and never claims a check ran.
  */
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Check, CircleDot, Clock3, Minus, Pause, Play, Square } from "lucide-react";
 import type {
   PageCheckState,
@@ -26,10 +26,11 @@ import type {
 import ReportHeader from "./ReportHeader";
 import { siteLabel, withoutUserinfo } from "./ReportCrumb";
 import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion } from "./table/Table";
-import { Button, Card, ChangeMessage, relativeTime, StatusMessage } from "./ui";
+import { Button, Card, ChangeMessage, relativeTime } from "./ui";
 import { cn } from "../lib/cn";
 import { CLICK_THROUGH } from "../lib/labels";
 import { checkedCountText, checkedShare, formatScanEta, type CheckedShare } from "../lib/scanProgress";
+import { exactTime } from "../lib/serverTime";
 import { CHECK_LABEL } from "../lib/terms";
 
 /**
@@ -78,7 +79,7 @@ export default function ScanProgressView({
   onToggleLiveUpdates,
 }: {
   scan: ScanDetail;
-  cancel: { mutate: () => void; isPending: boolean };
+  cancel: { mutate: () => void; isPending: boolean; error: Error | null };
   liveUpdates: boolean;
   isFetching: boolean;
   onToggleLiveUpdates: () => void;
@@ -100,6 +101,25 @@ export default function ScanProgressView({
   const columns = [...checks.map((method) => method.key), ...(documents ? ["documents"] : [])];
   const site = siteLabel(scan.seed_url);
 
+  // Progress is said each time it has moved by 10 points or more since it was
+  // last said, and when the report is being prepared, in the words the bar and
+  // the steps show. It was said once per refresh, so after almost every page,
+  // over whatever the reader was reading (heard with Orca, 2026-12-08; the
+  // developer chose every 10%). The numbers on the page are always current.
+  // SC 4.1.3 Status Messages (Level AA); W3C COGA, "Making Content Usable"
+  // (https://www.w3.org/TR/coga-usable/, paraphrased): avoid interruptions.
+  const now = preparing
+    ? "All pages are checked. Preparing the report."
+    : `${percent}% checked: ${checkedCountText(share)}. ${progress?.leased ?? 0} being checked now.`;
+  const [spoken, setSpoken] = useState(now);
+  const said = useRef({ percent, preparing });
+  useEffect(() => {
+    const last = said.current;
+    if (preparing === last.preparing && (preparing || Math.abs(percent - last.percent) < 10)) return;
+    said.current = { percent, preparing };
+    setSpoken(now);
+  }, [now, percent, preparing]);
+
   return (
     <>
       <ReportHeader
@@ -115,18 +135,12 @@ export default function ScanProgressView({
             <span aria-hidden className="mx-2 inline-block h-1 w-1 rounded-full bg-border-strong align-middle" />
             Report #{scan.id}
             <span aria-hidden className="mx-2 inline-block h-1 w-1 rounded-full bg-border-strong align-middle" />
-            <span title={scan.started_at ?? undefined}>Started {relativeTime(scan.started_at)}</span>
+            <span title={exactTime(scan.started_at)}>Started {relativeTime(scan.started_at)}</span>
           </>
         }
       />
 
-      {/* Said once per refresh, politely, in the words the bar and the
-          steps show. */}
-      <StatusMessage className="sr-only" aria-live="polite" aria-atomic="true">
-        {preparing
-          ? "All pages are checked. Preparing the report."
-          : `${percent}% checked: ${checkedCountText(share)}. ${progress?.leased ?? 0} being checked now.`}
-      </StatusMessage>
+      <ChangeMessage text={spoken} />
 
       <ProgressCard
         progress={progress}
@@ -173,7 +187,7 @@ function ProgressCard({
   discovered: number;
   completed: number;
   share: CheckedShare;
-  cancel: { mutate: () => void; isPending: boolean };
+  cancel: { mutate: () => void; isPending: boolean; error: Error | null };
   details: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -231,6 +245,15 @@ function ProgressCard({
           {cancel.isPending ? "Stopping…" : "Stop scan"}
         </Button>
       </div>
+      {/* A refused stop showed and said nothing, so the scan seemed to ignore
+          the button (heard with Orca, 2026-12-08). It goes while a new try is
+          under way, so the same answer is said again. SC 4.1.3 Status
+          Messages (Level AA). */}
+      {cancel.error && (
+        <p className="mt-3 text-sm text-sev-critical" role="alert">
+          Axcess could not stop this scan. Try again. Details: {cancel.error.message}
+        </p>
+      )}
 
       {/* The count above is the accessible version of this bar. */}
       <div aria-hidden className="mt-4 h-3 overflow-hidden rounded-full bg-surface-muted ring-1 ring-inset ring-border">
