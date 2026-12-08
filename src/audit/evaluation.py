@@ -20,6 +20,7 @@ from audit.analyzer.alfa_states import screenshot_focused
 from audit.analyzer.semantic.extractor import locate_ordinals
 from audit.extractor.html_images import locate_image_refs
 from audit.extractor.svg_text import locate_inline_svg_text
+from audit.labels import MANUAL_RESULT_LABEL
 from audit.web import image_findings_queries
 
 OUTCOMES = frozenset({"not_started", "pass", "fail", "not_tested", "needs_follow_up"})
@@ -208,7 +209,7 @@ def evaluation_completion_blockers(
         if not str(record.get(field) or "").strip()
     ]
     if missing_context:
-        blockers.append("Required context is missing: " + ", ".join(missing_context) + ".")
+        blockers.append("Still to write: " + ", ".join(missing_context) + ".")
 
     checks = list_manual_checks(conn, scan_id)
     not_started = [
@@ -225,15 +226,9 @@ def evaluation_completion_blockers(
     if not_started:
         blockers.append(_criterion_blocker(not_started, "not started"))
     if needs_follow_up:
-        blockers.append(_criterion_blocker(needs_follow_up, "still need follow-up"))
+        blockers.append(_criterion_blocker(needs_follow_up, "with the result Needs follow-up"))
     if missing_rationale:
-        blockers.append(
-            _criterion_blocker(
-                missing_rationale,
-                "have no rationale; Pass, Fail, Not tested, and Needs follow-up decisions "
-                "require one",
-            )
-        )
+        blockers.append(_criterion_blocker(missing_rationale, "without a reason"))
     return blockers
 
 
@@ -242,7 +237,7 @@ def _criterion_blocker(criteria: list[str], description: str) -> str:
 
     preview = ", ".join(criteria[:5])
     suffix = f", and {len(criteria) - 5} more" if len(criteria) > 5 else ""
-    noun = "criterion" if len(criteria) == 1 else "criteria"
+    noun = "check" if len(criteria) == 1 else "checks"
     return f"{len(criteria)} manual {noun} {description}: {preview}{suffix}."
 
 
@@ -289,6 +284,14 @@ def list_manual_check_outcomes(conn: sqlite3.Connection, scan_id: int) -> list[d
     return checks
 
 
+def _check_there_is_one(criterion_sc: str) -> None:
+    if coverage_matrix.by_sc(criterion_sc) is None:
+        raise ValueError(
+            f"There is no manual check for “{criterion_sc}”. They are for the WCAG 2.2 criteria "
+            "of Level A and AA."
+        )
+
+
 def update_manual_check(
     conn: sqlite3.Connection,
     *,
@@ -298,15 +301,12 @@ def update_manual_check(
     rationale: str,
 ) -> dict[str, Any]:
     """Persist an expert outcome after validating it against the coverage matrix."""
-    if coverage_matrix.by_sc(criterion_sc) is None:
-        raise ValueError("Unknown WCAG criterion")
+    _check_there_is_one(criterion_sc)
     if outcome not in OUTCOMES:
         raise ValueError("Unknown manual-check outcome")
     rationale = rationale.strip()
     if outcome != "not_started" and not rationale:
-        raise ValueError(
-            "A rationale is required for Pass, Fail, Not tested, and Needs follow-up decisions."
-        )
+        raise ValueError("Give a reason. Pass, Fail, Not tested and Needs follow-up need one.")
     current_evaluation = get_evaluation(conn, scan_id)
     if current_evaluation["status"] == "completed" and outcome in {
         "not_started",
@@ -314,8 +314,8 @@ def update_manual_check(
     }:
         raise EvaluationCompletionError(
             [
-                "Reopen the evaluation before setting a manual criterion to "
-                f"{outcome.replace('_', ' ')}."
+                "Set the expert review back to In progress before you set a manual check to "
+                f"{MANUAL_RESULT_LABEL[outcome]}."
             ]
         )
     evaluation_id = _ensure_evaluation_id(conn, scan_id)
@@ -357,8 +357,7 @@ def update_manual_check_outcome_only(
     rows, so callers can safely use it at a protected-report boundary.
     """
 
-    if coverage_matrix.by_sc(criterion_sc) is None:
-        raise ValueError("Unknown WCAG criterion")
+    _check_there_is_one(criterion_sc)
     if outcome not in OUTCOMES:
         raise ValueError("Unknown manual-check outcome")
     # This dedicated helper avoids reading or copying an existing public
@@ -414,14 +413,13 @@ def add_manual_evidence(
     If a page is referenced, it must belong to the report's scan. This is the
     same scope guard used by the page-evidence endpoint.
     """
-    if coverage_matrix.by_sc(criterion_sc) is None:
-        raise ValueError("Unknown WCAG criterion")
+    _check_there_is_one(criterion_sc)
     if page_id is not None:
         row = conn.execute(
             "SELECT 1 FROM pages WHERE id = ? AND scan_id = ?", (page_id, scan_id)
         ).fetchone()
         if row is None:
-            raise ValueError("Page is not part of this report")
+            raise ValueError("This page is not part of this report.")
     evaluation_id = _ensure_evaluation_id(conn, scan_id)
     conn.execute(
         "INSERT INTO manual_check_results (evaluation_report_id, criterion_sc) VALUES (?, ?) "

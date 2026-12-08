@@ -798,8 +798,9 @@ on. See [AI fix suggestions](./ai-suggestions.md).
 ### Draft export
 
 An export downloaded from the app before expert review is finished. The app
-marks it DRAFT in the file name and inside the file; command-line exports are
-not marked.
+marks it DRAFT in the file name and inside the file, and so does
+`axcess report export`. Files from the older `audit export` command are not
+marked.
 
 ### Redacted copy
 

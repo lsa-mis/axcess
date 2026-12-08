@@ -77,12 +77,6 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
 #: Routes waiting for step 9 of the plan. Each becomes an action, or moves to
 #: ``LEFT_OUT`` with a reason. This list only gets shorter.
 NOT_YET: tuple[str, ...] = (
-    # Manual checks and the expert review
-    "GET /api/scans/{scan_id:int}/evaluation",
-    "PUT /api/scans/{scan_id:int}/evaluation",
-    "GET /api/scans/{scan_id:int}/manual-checks",
-    "PATCH /api/scans/{scan_id:int}/manual-checks/{criterion_sc}",
-    "POST /api/scans/{scan_id:int}/manual-checks/{criterion_sc}/evidence",
     # Pages
     "GET /api/scans/{scan_id:int}/pages",
     "GET /api/scans/{scan_id:int}/pages/{page_id:int}",

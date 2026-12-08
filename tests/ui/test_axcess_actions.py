@@ -189,3 +189,70 @@ def test_a_finished_report_has_nothing_to_continue(
     with pytest.raises(ActionError, match="nothing left to scan") as caught:
         _do(client, "scan continue", report=seeded_db[2])
     assert caught.value.problem == Problem.REFUSED
+
+
+def test_a_person_records_the_manual_checks_and_finishes_the_review(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    scan_id = seeded_db[2]
+    with pytest.raises(ActionError, match="Still to write") as caught:
+        _do(client, "expert-review update", report=scan_id, status="complete")
+    assert caught.value.problem == Problem.REFUSED
+
+    with pytest.raises(ActionError, match="Give a reason") as caught:
+        _do(client, "manual-check set-result", report=scan_id, criterion="1.4.3", result="pass")
+    assert caught.value.problem == Problem.WRONG_INPUT
+    with pytest.raises(ActionError, match=r"no manual check for “9\.9\.9”"):
+        _do(
+            client,
+            "manual-check set-result",
+            report=scan_id,
+            criterion="9.9.9",
+            result="pass",
+            reason="Seen",
+        )
+
+    listed, _ = _do(client, "manual-check list", report=scan_id, result="not-started")
+    assert len(listed["checks"]) == listed["total"] > 0
+    for check in listed["checks"]:
+        _, lines = _do(
+            client,
+            "manual-check set-result",
+            report=scan_id,
+            criterion=check["criterion"],
+            result="pass",
+            reason="Tested by hand",
+        )
+        assert "Result: Pass" in lines
+    left, _ = _do(client, "manual-check list", report=scan_id, result="not-started")
+    assert left["checks"] == []
+
+    _do(client, "manual-check add-note", report=scan_id, criterion="1.4.3", note="Read by NVDA")
+    _, lines = _do(client, "manual-check show", report=scan_id, criterion="1.4.3")
+    assert any("Read by NVDA" in line for line in lines)
+
+    _do(client, "expert-review update", report=scan_id, reviewer="Ann", purpose="Yearly check")
+    review, lines = _do(
+        client,
+        "expert-review update",
+        report=scan_id,
+        included_scope="All pages",
+        methods_used="NVDA",
+        limitations="None known",
+        status="complete",
+    )
+    # What an update leaves out stays.
+    assert (review["reviewer"], review["status"]) == ("Ann", "completed")
+    assert lines[0] == f"Expert review of report #{scan_id}: Complete"
+    assert any("does not show that the site meets WCAG" in line for line in lines)
+
+    with pytest.raises(ActionError, match="back to In progress") as caught:
+        _do(
+            client,
+            "manual-check set-result",
+            report=scan_id,
+            criterion="1.4.3",
+            result="needs-follow-up",
+            reason="Look again",
+        )
+    assert caught.value.problem == Problem.REFUSED

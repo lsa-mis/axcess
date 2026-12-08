@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING, Any
 from audit.labels import (
     CHANGE_LABEL,
     CHECK_LABEL,
+    EXPERT_REVIEW_LABEL,
+    MANUAL_RESULT_LABEL,
     REVIEW_LANE_LABELS,
     SCAN_END_LABEL,
     SCAN_NOT_FINISHED_LABEL,
@@ -470,3 +472,81 @@ def scan_continued(_given: catalogue.OneReport, result: Any) -> Iterator[str]:
 def scan_stopped(given: catalogue.OneReport, result: Any) -> Iterator[str]:
     yield f"The scan is stopped. Report #{given.report} keeps the pages already saved."
     yield f"In the app: {result['app_address']}"
+
+
+# --------------------------------------------- manual checks, the expert review
+
+
+def manual_check_list(given: catalogue.ManualCheckList, result: Any) -> Iterator[str]:
+    counts = result["counts"]
+    said = ", ".join(f"{label} {counts[stored]:,}" for stored, label in MANUAL_RESULT_LABEL.items())
+    yield f"Manual checks in report #{given.report}: {result['total']:,}. {said}."
+    for check in result["checks"]:
+        notes = f", {_count(check['note_count'], 'note')}" if check["note_count"] else ""
+        yield (
+            f"{check['criterion']} {check['name']} (Level {check['level']}): "
+            f"{MANUAL_RESULT_LABEL[check['outcome']]}{notes}"
+        )
+    if not result["checks"]:
+        yield "No manual checks have this result."
+        return
+    yield (
+        "To see what to check: axcess manual-check show "
+        f"{given.report} {result['checks'][0]['criterion']}"
+    )
+
+
+def manual_check(_given: catalogue.ManualCheckShow, result: Any) -> Iterator[str]:
+    criterion = result["criterion"]
+    yield f"WCAG {criterion['sc']} {criterion['name']} (Level {criterion['level']})"
+    yield f"What a person must check: {_one_line(criterion['manual_check'])}"
+    if criterion["automated_check"]:
+        yield f"What Axcess checks: {_one_line(criterion['automated_check'])}"
+    yield from _manual_result(result)
+    yield f"In the app: {result['app_address']}"
+    if any(note["page_url"] for note in result["evidence"]):
+        yield PAGE_TEXT_NOTICE
+
+
+def manual_result(given: catalogue.ManualCheckSetResult, result: Any) -> Iterator[str]:
+    yield f"WCAG {given.criterion} in report #{given.report} is saved."
+    yield from _manual_result(result)
+
+
+def _manual_result(result: Any) -> Iterator[str]:
+    yield f"Result: {MANUAL_RESULT_LABEL[result['outcome']]}"
+    if result["rationale"]:
+        yield f"Reason: {_one_line(result['rationale'])}"
+    if result["tested_at"]:
+        yield f"Recorded: {_when(result['tested_at'])}"
+    for note in result["evidence"]:
+        about = text(note["page_url"]) or text(note["evidence_url"])
+        page = f" {note['app_address']}" if note["page_id"] else ""
+        yield f"Note, {_when(note['created_at'])}: {_one_line(note['note'])} {about}{page}".rstrip()
+
+
+def manual_note(given: catalogue.ManualCheckAddNote, result: Any) -> Iterator[str]:
+    yield f"The note is added to WCAG {given.criterion} in report #{given.report}."
+    yield f"In the app: {result['app_address']}"
+
+
+def expert_review(_given: Any, result: Any) -> Iterator[str]:
+    number = result["report"]
+    yield f"Expert review of report #{number}: {EXPERT_REVIEW_LABEL[result['status']]}"
+    yield f"Reviewed against: {_one_line(result['target_standard'])} {result['target_level']}"
+    for name, label in (
+        ("reviewer", "Reviewer"),
+        ("purpose", "Purpose"),
+        ("scope_included", "Included scope"),
+        ("scope_excluded", "Excluded scope"),
+        ("sample_description", "Sample"),
+        ("methods_note", "Methods used"),
+        ("limitations", "Limitations"),
+    ):
+        yield f"{label}: {_one_line(result[name]) or 'Nothing written yet'}"
+    if result["status"] == "completed":
+        yield (
+            "Saved files are not marked DRAFT when every occurrence that needs a decision has "
+            "one. This does not show that the site meets WCAG."
+        )
+    yield f"To see the manual checks: axcess manual-check list {number}"

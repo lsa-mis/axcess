@@ -246,6 +246,8 @@ repository root with `uv run axcess`:
 | `axcess issue list 12`, `issue show 12 axe:region` | A report's issue types; one with its guidance and pages |
 | `axcess occurrence list 12 --criterion 1.4.3` | Occurrences with their numbers |
 | `axcess occurrence set-status 40 fixed --reason "…"`, `image set-status 3 reviewing` | Change a status |
+| `axcess manual-check list 12`, `manual-check show 12 1.4.3`, `manual-check set-result 12 1.4.3 pass --reason "…"`, `manual-check add-note 12 1.4.3 "…"` | What a person must test; record what they found |
+| `axcess expert-review show 12`, `expert-review update 12 --reviewer "…" --status complete` | Who tested what, and how. Axcess says what is still missing |
 | `axcess scan start https://www.example.edu/ --max-pages 25`, `scan status`, `scan stop 12`, `scan continue 12` | Start a scan, see how far it is, stop it, continue one that was cut off when Axcess closed |
 | `axcess mcp` | The same actions as tools for an AI agent. The agent's program starts it. For Claude Code: `claude mcp add axcess -- uv --directory /path/to/axcess run axcess mcp` |
 
@@ -315,7 +317,8 @@ No screen in the review app calls these routes today. `api/client.ts` has
 check routes (`GET /api/scans/{id}/manual-checks`,
 `PATCH /api/scans/{id}/manual-checks/{sc}`, and
 `POST /api/scans/{id}/manual-checks/{sc}/evidence`), but nothing uses them.
-So completing the evaluation and the manual checks needs the API today.
+So a person does them with `axcess manual-check` and `axcess expert-review`
+(see the command table above), or through an AI agent with `axcess mcp`.
 
 The export menu always sends `?draft=acknowledged`, but that flag only matters
 while something is missing: once the evaluation is completed with no

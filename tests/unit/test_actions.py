@@ -174,6 +174,35 @@ def test_a_second_scan_names_the_one_that_is_running() -> None:
     assert caught.value.problem == Problem.REFUSED
 
 
+def test_a_refusal_says_everything_that_is_missing() -> None:
+    detail = {
+        "code": "evaluation_not_ready",
+        "message": "The expert review cannot be complete yet.",
+        "blockers": ["Still to write: purpose.", "2 manual checks not started: 1.1.1, 1.2.1."],
+    }
+    with pytest.raises(ActionError) as caught:
+        _run("expert-review update", _answer(409, {"detail": detail}), report=2, status="complete")
+    assert caught.value.problem == Problem.REFUSED
+    assert caught.value.message.splitlines() == [detail["message"], *detail["blockers"]]
+
+
+def test_a_criterion_without_a_manual_check_is_not_found() -> None:
+    with pytest.raises(ActionError, match=r"no manual check for “9\.9\.9”") as caught:
+        _run("manual-check show", _answer(200, {"checks": []}), report=2, criterion="9.9.9")
+    assert caught.value.problem == Problem.NOT_FOUND
+
+
+def test_an_expert_review_is_sent_only_what_changes() -> None:
+    update = _action("expert-review update").input
+    sent = update(report=2, status="complete", methods_used="NVDA").wire()
+    assert {name: value for name, value in sent.items() if name != "report"} == {
+        "status": "completed",
+        "methods_note": "NVDA",
+    }
+    with pytest.raises(ValidationError, match="at least one thing"):
+        update(report=2)
+
+
 def test_nothing_to_stop_is_not_called_stopped() -> None:
     with pytest.raises(ActionError, match="nothing was stopped") as caught:
         _run("scan stop", _answer(200, {"ok": True, "stopped": False}), report=2)

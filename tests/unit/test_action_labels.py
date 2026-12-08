@@ -10,20 +10,26 @@ import pytest
 
 from audit import labels
 from audit.actions.catalogue import (
+    EXPERT_REVIEW_BY_WORD,
     FILE_BY_WORD,
     HOW_SURE_BY_WORD,
+    MANUAL_RESULT_BY_WORD,
     STATUS_BY_WORD,
     WORD_BY_CHANGE,
     ChangeWord,
+    ExpertReviewWord,
     FileWord,
     HowSureWord,
+    ManualResultWord,
     StatusWord,
 )
+from audit.evaluation import OUTCOMES
 from audit.web.export_options import PANEL_FORMATS
 
 FRONTEND = Path(__file__).resolve().parents[2] / "src/audit/web/frontend/src"
 TERMS = FRONTEND / "lib/terms.ts"
 CHANGES = FRONTEND / "components/compare/ChangeTag.tsx"
+MANUAL_CHECKS = FRONTEND / "routes/ProtectedManualChecks.tsx"
 
 
 @pytest.mark.parametrize(
@@ -34,6 +40,7 @@ CHANGES = FRONTEND / "components/compare/ChangeTag.tsx"
         ("SCAN_END_LABEL", "SCAN_END_LABEL", TERMS),
         ("EXPORT_FORMAT_LABEL", "EXPORT_FORMAT_LABEL", TERMS),
         ("CHANGE_LABEL", "CHANGE_LABEL", CHANGES),
+        ("MANUAL_RESULT_LABEL", "OUTCOME_LABELS", MANUAL_CHECKS),
     ],
 )
 def test_labels_match_the_apps(name: str, in_app_as: str, file: Path) -> None:
@@ -55,6 +62,10 @@ def test_every_label_can_be_typed() -> None:
     assert tuple(HOW_SURE_BY_WORD) == get_args(HowSureWord)
     assert tuple(WORD_BY_CHANGE.values()) == get_args(ChangeWord)
     assert tuple(FILE_BY_WORD) == get_args(FileWord)
+    assert tuple(MANUAL_RESULT_BY_WORD) == get_args(ManualResultWord)
+    assert set(MANUAL_RESULT_BY_WORD.values()) == OUTCOMES == set(labels.MANUAL_RESULT_LABEL)
+    assert tuple(EXPERT_REVIEW_BY_WORD) == get_args(ExpertReviewWord)
+    assert set(EXPERT_REVIEW_BY_WORD.values()) == set(labels.EXPERT_REVIEW_LABEL)
 
 
 def test_every_file_the_app_offers_can_be_saved() -> None:

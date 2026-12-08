@@ -241,3 +241,26 @@ CHANGE_LABEL: dict[str, str] = {
     "remaining": "Still found",
     "resolved": "No longer found",
 }
+
+
+# --------------------------------------------------------------------------
+# Manual checks and the expert review, for the ``axcess`` command.
+# --------------------------------------------------------------------------
+
+#: What a person found for one WCAG criterion. Mirrors ``OUTCOME_LABELS`` in
+#: ``web/frontend/src/routes/ProtectedManualChecks.tsx``, the one screen with
+#: manual checks.
+MANUAL_RESULT_LABEL: dict[str, str] = {
+    "not_started": "Not started",
+    "pass": "Pass",
+    "fail": "Fail",
+    "not_tested": "Not tested",
+    "needs_follow_up": "Needs follow-up",
+}
+
+#: How far the expert review of a report is. No screen shows it yet.
+EXPERT_REVIEW_LABEL: dict[str, str] = {
+    "draft": "Draft",
+    "in_progress": "In progress",
+    "completed": "Complete",
+}

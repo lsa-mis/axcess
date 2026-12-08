@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import ValidationError
 
-from audit.actions.catalogue import Action, ActionInput, RefusedError
+from audit.actions.catalogue import Action, ActionInput, NotThereError, RefusedError
 from audit.actions.plain import hidden_reports
 from audit.config import Settings
 from audit.web.access import CLIENT_HEADER, HIDDEN_REPORTS_HEADER, is_loopback_host
@@ -179,7 +179,7 @@ def run_action(
                 given = choose(given, _send(http, "GET", path, {}, missing="Not found."))
             except RefusedError as exc:
                 said = f"{exc} {hidden_reports(hidden)}" if hidden else str(exc)
-                raise ActionError(Problem.NOT_FOUND, said) from exc
+                raise ActionError(_why(exc), said) from exc
         path, rest = action.request(given)
         missing = action.missing.format(**given.model_dump())
         if action.saves_file:
@@ -191,10 +191,14 @@ def run_action(
     try:
         result = action.result(given, answer)
     except RefusedError as exc:
-        raise ActionError(Problem.REFUSED, str(exc)) from exc
+        raise ActionError(_why(exc), str(exc)) from exc
     if not hidden:
         return result
     return {**result, "hidden_reports": hidden, "hidden_reports_note": hidden_reports(hidden)}
+
+
+def _why(refused: RefusedError) -> Problem:
+    return Problem.NOT_FOUND if isinstance(refused, NotThereError) else Problem.REFUSED
 
 
 @contextmanager
@@ -300,12 +304,15 @@ def _refusal(http: httpx.Client, response: httpx.Response, *, missing: str) -> A
 
 
 def _message(answer: Any, status_code: int) -> str:
-    """The server's own words: ``error``, ``detail``, or a validation list."""
+    """The server's own words: ``error``, ``detail``, a validation list, or a
+    message with what stands in the way (``blockers``)."""
     if isinstance(answer, dict):
         running = answer.get("running_scan_id")
         said = answer.get("error") or answer.get("detail")
         if isinstance(said, list):
             said = " ".join(str(item.get("msg", "")) for item in said if isinstance(item, dict))
+        elif isinstance(said, dict):
+            said = "\n".join([str(said.get("message", "")), *map(str, said.get("blockers", ()))])
         if isinstance(said, str) and said:
             return f"{said} It is report #{running}: /scans/{running}" if running else said
     return f"Axcess could not do this (status {status_code})."

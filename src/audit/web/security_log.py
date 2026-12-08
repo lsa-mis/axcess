@@ -76,6 +76,17 @@ _EVENTS: tuple[tuple[str, re.Pattern[str], str], ...] = tuple(
         ("POST", r"/api/a11y-findings/(?P<occurrence>\d+)/status", "status.change"),
         ("POST", r"/api/findings/(?P<image>\d+)/status", "status.change"),
         ("POST", r"/api/(?P<many>a11y-findings|findings)/bulk-status", "status.change"),
+        (
+            "PATCH",
+            _SCAN + r"/manual-checks/(?P<criterion>[\d.]+)",
+            "manual_check.change",
+        ),
+        (
+            "POST",
+            _SCAN + r"/manual-checks/(?P<criterion>[\d.]+)/evidence",
+            "manual_check.add_note",
+        ),
+        ("PUT", _SCAN + r"/evaluation", "expert_review.change"),
         ("PUT", r"/api/program-access", "setting.program_access"),
         ("POST", r"/api/open-links", "link.make"),
         ("GET", r"/open", "link.use"),

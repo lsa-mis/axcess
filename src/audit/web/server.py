@@ -3014,6 +3014,7 @@ def create_app(
                     "status",
                 )
             }
+            security_log.note(status=values["status"])
             try:
                 payload = evaluation.upsert_evaluation(conn, scan_id, values)
             except evaluation.EvaluationCompletionError as exc:
@@ -3021,7 +3022,7 @@ def create_app(
                     status_code=409,
                     detail={
                         "code": "evaluation_not_ready",
-                        "message": "The evaluation is not ready to be completed.",
+                        "message": "The expert review cannot be complete yet.",
                         "blockers": list(exc.blockers),
                     },
                 ) from exc
@@ -3048,6 +3049,7 @@ def create_app(
         with get_conn() as conn:
             _load_scan_or_404(conn, scan_id)
             _deny_legacy_protected_review(conn, scan_id)
+            security_log.note(result=body.outcome)
             try:
                 payload = evaluation.update_manual_check(
                     conn,
@@ -3061,7 +3063,7 @@ def create_app(
                     status_code=409,
                     detail={
                         "code": "evaluation_not_ready",
-                        "message": "Reopen the evaluation before making this change.",
+                        "message": "The expert review is complete.",
                         "blockers": list(exc.blockers),
                     },
                 ) from exc

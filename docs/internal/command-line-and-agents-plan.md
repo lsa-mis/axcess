@@ -593,8 +593,7 @@ these reports unasked.
 
 ### Step 9 in detail: the rest of the routes, by subject
 
-**Reports and exports (built 2026-12-08).** 11 routes; 64 are left in
-`NOT_YET`.
+**Reports and exports (built 2026-12-08).** 11 routes.
 
 - **Actions:** `report settings|compare|history|files|export`, `site list`,
   `page export`, `image export`, `scan continue`.
@@ -634,7 +633,30 @@ these reports unasked.
   `AUDIT_BLOB_DIR` and `AUDIT_LOG_DIR` as well: `AUDIT_DATA_DIR` alone does not
   move the database.
 
-**Next, in the order of `NOT_YET`:** manual checks and the expert review, pages, documents, occurrences, images, AI
+**Manual checks and the expert review (built 2026-12-08).** 5 routes; 59 are
+left in `NOT_YET`.
+
+- **Actions:** `manual-check list|show|set-result|add-note`,
+  `expert-review show|update`.
+- **The app window has no screen for these** in an ordinary report, only for a
+  sign-in scan's manual checks. The command and the agent's tools are the only
+  way to finish a review, and so to save files that are not marked DRAFT.
+  Results point to the report's own screen.
+- **An agent records what the person told it.** The instructions and the tools
+  say so: a scan's result, or the agent's own view, is never a manual result.
+  Axcess cannot check this. The person's agent program asks before each call.
+- **Who recorded it.** Axcess keeps no name with a manual result. The security
+  event log now says which program changed which criterion to what, without the
+  reason or note (`manual_check.change`, `manual_check.add_note`,
+  `expert_review.change`).
+- **A refusal lists everything that is missing**, in plain words that the
+  server gives (`src/audit/evaluation.py`).
+- **Shown** on 127.0.0.1 with the fixture site, by command: all 55 checks and
+  every occurrence decided, the review completed, and the same file saved with
+  the DRAFT mark before and without it after. Then each tool through the
+  official MCP client.
+
+**Next, in the order of `NOT_YET`:** pages, documents, occurrences, images, AI
 suggestions, New scan (with a scan that starts from a report's settings),
 sign-in scans, what Axcess checks, AI features. To decide there: how an agent
 gets a picture (`/blobs`), and whether an agent may download and remove AI
@@ -746,7 +768,7 @@ Still the developer's decision, not started:
 | 7 | MCP server over the catalogue: `axcess mcp` (`src/audit/actions/mcp_tools.py`, the `mcp` package); see "Step 7 in detail" | Built and shown, tests pass |
 | 7b | Security event log of command and MCP actions, and of the window's: `web/security_log.py`; see "Step 7b in detail" | Built and shown, tests pass |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
-| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports built and shown, tests not run. 64 routes left |
+| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review built and shown, tests not run. 59 routes left |
 | 10 | Starting the server without a window when the app is closed | Not started |
 | 11 | Each screen's state in its address | Not started |
 | 12 | Installed copies: second program, data folder, PATH | Not started |

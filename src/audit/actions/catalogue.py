@@ -25,7 +25,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from audit.actions import plain
 from audit.labels import (
     CHANGE_LABEL,
+    EXPERT_REVIEW_LABEL,
     EXPORT_FORMAT_LABEL,
+    MANUAL_RESULT_LABEL,
     REVIEW_LANE_LABELS,
     STATUS_LABEL,
 )
@@ -36,6 +38,10 @@ _PATH_FIELD = re.compile(r"\{(\w+)(?::\w+)?\}")
 
 class RefusedError(Exception):
     """The server answered, but the answer says the action was not done."""
+
+
+class NotThereError(RefusedError):
+    """What was asked for is not in the server's answer."""
 
 
 class ActionInput(BaseModel):
@@ -148,6 +154,8 @@ Limit = Field(default=50, ge=1, le=500, exclude=True, description="The most to s
 
 StatusWord = Literal["new", "reviewing", "in-progress", "fixed", "accepted-risk", "not-a-problem"]
 HowSureWord = Literal["mostly-sure", "measured", "not-sure", "for-information"]
+ManualResultWord = Literal["not-started", "pass", "fail", "not-tested", "needs-follow-up"]
+ExpertReviewWord = Literal["draft", "in-progress", "complete"]
 ChangeWord = Literal["new", "still-found", "no-longer-found"]
 FileWord = Literal[
     "issue-types",
@@ -167,6 +175,8 @@ def word(label: str) -> str:
 
 STATUS_BY_WORD = {word(label): stored for stored, label in STATUS_LABEL.items()}
 HOW_SURE_BY_WORD = {word(label): stored for stored, label in REVIEW_LANE_LABELS.items()}
+MANUAL_RESULT_BY_WORD = {word(label): stored for stored, label in MANUAL_RESULT_LABEL.items()}
+EXPERT_REVIEW_BY_WORD = {word(label): stored for stored, label in EXPERT_REVIEW_LABEL.items()}
 WORD_BY_CHANGE = {stored: word(label) for stored, label in CHANGE_LABEL.items()}
 
 #: The files a report can be saved as, by the word typed for each: the ones the
@@ -353,6 +363,110 @@ class ImageSetStatus(ActionInput):
 
     def wire(self) -> dict[str, Any]:
         return {**super().wire(), "status": STATUS_BY_WORD[self.status]}
+
+
+class ManualCheckList(ActionInput):
+    report: int = ReportNumber
+    result: ManualResultWord | None = Field(
+        default=None, exclude=True, description="Only criteria with this result."
+    )
+
+
+_A_CRITERION = "The WCAG criterion's number, such as 1.4.3."
+
+
+class ManualCheckShow(ActionInput):
+    report: int = ReportNumber
+    #: Chosen from the list here: the server has no route for one.
+    criterion: str = Field(exclude=True, min_length=1, description=_A_CRITERION)
+
+
+Criterion = Field(serialization_alias="criterion_sc", min_length=1, description=_A_CRITERION)
+
+
+class ManualCheckSetResult(ActionInput):
+    report: int = ReportNumber
+    criterion: str = Criterion
+    result: ManualResultWord = Field(
+        serialization_alias="outcome",
+        description="What a person found when they tested it. Never a guess from the scan's "
+        "results.",
+    )
+    reason: str | None = Field(
+        default=None,
+        serialization_alias="rationale",
+        max_length=12_000,
+        description="What was tested and why it has this result. Needed for every result but "
+        "not-started. Replaces the reason given before.",
+    )
+
+    def wire(self) -> dict[str, Any]:
+        return {**super().wire(), "outcome": MANUAL_RESULT_BY_WORD[self.result]}
+
+
+class ManualCheckAddNote(ActionInput):
+    report: int = ReportNumber
+    criterion: str = Criterion
+    note: str = Field(
+        min_length=1,
+        max_length=12_000,
+        description="What the person saw. It is kept: a note cannot be changed or removed.",
+    )
+    page: int | None = Field(
+        default=None,
+        serialization_alias="page_id",
+        ge=1,
+        description="The number of the report's page it is about (page_id).",
+    )
+    web_address: str | None = Field(
+        default=None,
+        serialization_alias="evidence_url",
+        max_length=4096,
+        description="The web address it is about, or where the evidence is.",
+    )
+
+
+def _review_text(setting: str, text: str, most: int = 12_000) -> Any:
+    return Field(default=None, serialization_alias=setting, max_length=most, description=text)
+
+
+class ExpertReviewUpdate(ActionInput):
+    report: int = ReportNumber
+    status: ExpertReviewWord | None = Field(
+        default=None,
+        description="How far the review is. complete: only when a person says they finished it. "
+        "It needs a result for every manual check, and a reviewer, purpose, included scope, "
+        "methods used and limitations.",
+    )
+    reviewer: str | None = _review_text("reviewer", "The person who does the review.", 256)
+    purpose: str | None = _review_text("purpose", "Why the site is reviewed.", 4000)
+    included_scope: str | None = _review_text("scope_included", "What the review covers.")
+    excluded_scope: str | None = _review_text("scope_excluded", "What it does not cover.")
+    sample: str | None = _review_text(
+        "sample_description", "Which pages were tested, and how they were chosen."
+    )
+    methods_used: str | None = _review_text(
+        "methods_note", "How it was tested: browsers, screen readers and other tools."
+    )
+    limitations: str | None = _review_text("limitations", "What could not be tested or is unsure.")
+    standard: str | None = _review_text(
+        "target_standard", "The standard it is reviewed against, such as WCAG 2.2.", 64
+    )
+    level: Literal["A", "AA", "AAA"] | None = Field(
+        default=None, serialization_alias="target_level", description="The WCAG level."
+    )
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> ExpertReviewUpdate:
+        if not self.model_dump(exclude={"report"}, exclude_none=True):
+            raise ValueError("Give at least one thing to change.")
+        return self
+
+    def wire(self) -> dict[str, Any]:
+        sent = super().wire()
+        if self.status:
+            sent["status"] = EXPERT_REVIEW_BY_WORD[self.status]
+        return sent
 
 
 def _default(setting: str) -> str:
@@ -643,6 +757,70 @@ def _report_files(given: ReportFiles, answer: Any) -> Any:
     }
 
 
+def _manual_check_list(given: ManualCheckList, answer: Any) -> Any:
+    wanted = MANUAL_RESULT_BY_WORD.get(given.result or "")
+    checks = answer["checks"]
+    counts = dict.fromkeys(MANUAL_RESULT_LABEL, 0)
+    for check in checks:
+        counts[check["outcome"]] += 1
+    return {
+        "report": given.report,
+        "expert_review_status": answer["evaluation"]["status"],
+        "total": len(checks),
+        "counts": counts,
+        # What to test is most of the size, and is in ``manual-check show``.
+        "checks": [
+            {
+                "criterion": check["criterion"]["sc"],
+                "name": check["criterion"]["name"],
+                "level": check["criterion"]["level"],
+                "outcome": check["outcome"],
+                "tested_at": check["tested_at"],
+                "note_count": len(check["evidence"]),
+            }
+            for check in checks
+            if wanted in {None, check["outcome"]}
+        ],
+        "app_address": report_address(given.report),
+    }
+
+
+def _one_manual_check(
+    given: ManualCheckShow | ManualCheckSetResult | ManualCheckAddNote, check: Any
+) -> Any:
+    return {
+        "report": given.report,
+        **check,
+        "evidence": [
+            _with_address(note, page_address(given.report, note["page_id"]))
+            if note["page_id"]
+            else note
+            for note in check["evidence"]
+        ],
+        "app_address": report_address(given.report),
+    }
+
+
+def _manual_check(given: ManualCheckShow, answer: Any) -> Any:
+    for check in answer["checks"]:
+        if check["criterion"]["sc"] == given.criterion:
+            return _one_manual_check(given, check)
+    raise NotThereError(
+        f"There is no manual check for “{given.criterion}”. They are for the WCAG 2.2 criteria "
+        "of Level A and AA."
+    )
+
+
+def _manual_note(given: ManualCheckAddNote, answer: Any) -> Any:
+    address = page_address(given.report, given.page) if given.page else report_address(given.report)
+    return {"report": given.report, "criterion": given.criterion, **_with_address(answer, address)}
+
+
+def _expert_review(given: OneReport | ExpertReviewUpdate, answer: Any) -> Any:
+    kept = {name: value for name, value in answer.items() if name not in {"id", "scan_id"}}
+    return {"report": given.report, **_with_address(kept, report_address(given.report))}
+
+
 #: Counts of images with text only. Beside a whole report they read as "nothing
 #: was found" (an agent trying the tools, 2026-12-07); ``issue list`` has both.
 _IMAGE_ONLY_COUNTS = {"finding_count", "by_severity"}
@@ -777,7 +955,7 @@ def _running_or_newest(given: ScanStatus, reports: Any) -> ScanStatus:
     if given.report is not None:
         return given
     if not reports:
-        raise RefusedError("There is no report to show.")
+        raise NotThereError("There is no report to show.")
     # Newest first, as the server lists them.
     running = [r for r in reports if r["status"] == "running"]
     return given.model_copy(update={"report": (running or reports)[0]["id"]})
@@ -794,6 +972,8 @@ GROUPS = {
     "issue": "List and show the issue types in a report.",
     "occurrence": "List occurrences and change their status. An occurrence is one place a "
     "problem appears.",
+    "manual-check": "List and record what a person found for each WCAG criterion.",
+    "expert-review": "Show and change the expert review of a report: who tested what, and how.",
     "page": "Save the list of a report's pages.",
     "image": "Save a report's images, and change the status of one that the image text check "
     "found.",
@@ -969,6 +1149,68 @@ ACTIONS: tuple[Action[Any], ...] = (
         result=_occurrence_status,
         lines=plain.occurrence_status,
         missing="There is no occurrence #{occurrence}.",
+    ),
+    Action(
+        name="manual-check list",
+        summary="List the WCAG criteria a person must test in a report, with the results so far.",
+        input=ManualCheckList,
+        method="GET",
+        path="/api/scans/{scan_id:int}/manual-checks",
+        missing=_NO_REPORT,
+        result=_manual_check_list,
+        lines=plain.manual_check_list,
+    ),
+    Action(
+        name="manual-check show",
+        summary="Show what a person must check for one WCAG criterion, with its result and notes.",
+        input=ManualCheckShow,
+        method="GET",
+        path="/api/scans/{scan_id:int}/manual-checks",
+        missing=_NO_REPORT,
+        result=_manual_check,
+        lines=plain.manual_check,
+        page_text=("evidence[].page_url",),
+    ),
+    Action(
+        name="manual-check set-result",
+        summary="Record what a person found when they tested one WCAG criterion.",
+        input=ManualCheckSetResult,
+        method="PATCH",
+        path="/api/scans/{scan_id:int}/manual-checks/{criterion_sc}",
+        missing=_NO_REPORT,
+        result=_one_manual_check,
+        lines=plain.manual_result,
+        page_text=("evidence[].page_url",),
+    ),
+    Action(
+        name="manual-check add-note",
+        summary="Add a note about one WCAG criterion. It does not change the result.",
+        input=ManualCheckAddNote,
+        method="POST",
+        path="/api/scans/{scan_id:int}/manual-checks/{criterion_sc}/evidence",
+        missing=_NO_REPORT,
+        result=_manual_note,
+        lines=plain.manual_note,
+    ),
+    Action(
+        name="expert-review show",
+        summary="Show the expert review of a report: who tested what, how, and how far it is.",
+        input=OneReport,
+        method="GET",
+        path="/api/scans/{scan_id:int}/evaluation",
+        missing=_NO_REPORT,
+        result=_expert_review,
+        lines=plain.expert_review,
+    ),
+    Action(
+        name="expert-review update",
+        summary="Change the expert review of a report. What is left out stays as it is.",
+        input=ExpertReviewUpdate,
+        method="PUT",
+        path="/api/scans/{scan_id:int}/evaluation",
+        missing=_NO_REPORT,
+        result=_expert_review,
+        lines=plain.expert_review,
     ),
     Action(
         name="page export",

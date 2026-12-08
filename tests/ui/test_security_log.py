@@ -151,6 +151,30 @@ def test_statuses_and_exports(record: Record) -> None:
     assert "what-the-person-typed" not in record.text
 
 
+def test_manual_checks_and_the_expert_review(record: Record) -> None:
+    """Axcess keeps no name with a manual result, so this says who recorded it."""
+    agent = {**PROGRAM, "X-Axcess-Client": "mcp"}
+    scan = f"/api/scans/{record.scan_id}"
+    result = {"outcome": "pass", "rationale": "what-the-person-typed"}
+    note = {"note": "what-the-person-typed"}
+    record.ask("PATCH", f"{scan}/manual-checks/1.4.3", agent, json=result)
+    record.ask("POST", f"{scan}/manual-checks/1.4.3/evidence", agent, json=note)
+    record.ask("PUT", f"{scan}/evaluation", agent, json={"status": "completed"})
+    who = {"client": "mcp", "report": record.scan_id}
+    assert [_brief(event) for event in record.events] == [
+        {
+            **who,
+            "event": "manual_check.change",
+            "done": True,
+            "criterion": "1.4.3",
+            "result": "pass",
+        },
+        {**who, "event": "manual_check.add_note", "done": True, "criterion": "1.4.3"},
+        {**who, "event": "expert_review.change", "done": False, "status": "completed"},
+    ]
+    assert "what-the-person-typed" not in record.text
+
+
 def test_a_refused_change_is_recorded_as_not_done(record: Record) -> None:
     own = {"sign_in_reports": True}
     assert record.ask("PUT", "/api/program-access", PROGRAM, json=own).status_code == 403
