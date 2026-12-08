@@ -20,12 +20,14 @@ from audit.actions.catalogue import (
     IMAGE_GROUP_BY_WORD,
     KIND_BY_WORD,
     MANUAL_RESULT_BY_WORD,
+    METHOD_BY_WORD,
     PAGE_SORT_BY_WORD,
     RATING_BY_WORD,
     STATUS_BY_WORD,
     WORD_BY_CHANGE,
     AltTextWord,
     ChangeWord,
+    CheckedByWord,
     DecisionWord,
     DocumentResultWord,
     ExpertReviewWord,
@@ -74,6 +76,9 @@ MANUAL_CHECKS = FRONTEND / "routes/ProtectedManualChecks.tsx"
         ("IMAGE_GROUP_LABEL", "IMAGE_GROUP_LABEL", TERMS),
         ("ALT_VERDICT_LABEL", "ALT_VERDICT_LABEL", TERMS),
         ("ALT_VERDICT_SOURCE_LABEL", "ALT_VERDICT_SOURCE_LABEL", TERMS),
+        ("CHECK_METHOD_LABEL", "CHECK_METHOD_LABEL", TERMS),
+        ("CHECK_METHOD_BLURB", "CHECK_METHOD_BLURB", TERMS),
+        ("FOUND_LAYER_LABEL", "FOUND_LAYER_LABEL", TERMS),
         ("SUGGESTION_STATUS_LABEL", "SUGGESTION_STATUS_LABEL", TERMS),
         ("SUGGESTION_AUDIENCE_LABEL", "SUGGESTION_AUDIENCE_LABEL", TERMS),
         ("SUGGESTION_CHECK_LABEL", "SUGGESTION_CHECK_LABEL", TERMS),
@@ -128,6 +133,8 @@ def test_every_label_can_be_typed() -> None:
     assert tuple(IMAGE_GROUP_BY_WORD) == get_args(ImageGroupWord)
     assert tuple(IMAGE_GROUP_BY_WORD.values()) == tuple(labels.IMAGE_GROUP_LABEL)
     assert tuple(ALT_TEXT_BY_WORD) == get_args(AltTextWord)
+    assert tuple(METHOD_BY_WORD) == get_args(CheckedByWord)
+    assert set(METHOD_BY_WORD.values()) == set(labels.CHECK_METHOD_LABEL) - {"not_needed"}
     assert tuple(KIND_BY_WORD) == get_args(KindWord)
     assert set(KIND_BY_WORD.values()) == set(get_args(suggest.OccurrenceKind))
     assert tuple(RATING_BY_WORD) == get_args(RatingWord)

@@ -573,3 +573,22 @@ def test_a_page_on_another_website_opens_no_sign_in(sign_in_client: TestClient) 
         answer = sign_in_client.post("/api/local-login-scans", headers=headers, json=SIGN_IN_BODY)
         assert answer.status_code == 403, headers
     assert FakeSignInSession.instances == []
+
+
+def test_what_axcess_checks_and_found(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    listed, lines = _do(client, "coverage list", wcag_version="2.2", checked_by="you-check")
+    assert listed["counts"]["you-check"] == len(listed["criteria"]) > 0
+    assert lines[-1] == "An automatic check never proves that a page meets a criterion."
+    shown, lines = _do(client, "coverage show", criterion="1.4.3")
+    assert [rule["id"] for rule in shown["rules"]] == ["color-contrast"]
+    with pytest.raises(ActionError, match=r"no criterion 9\.9\.9") as caught:
+        _do(client, "coverage show", criterion="9.9.9")
+    assert caught.value.problem == Problem.NOT_FOUND
+
+    found, _ = _do(client, "coverage found", report=seeded_db[2])
+    assert found["layers"]["total"] >= 1
+    assert _do(client, "coverage found")[0]["report"] is None
+    roadmap, lines = _do(client, "coverage roadmap")
+    assert len(lines) == len(roadmap["shipped"]) + roadmap["counts"]["planned"] + 1

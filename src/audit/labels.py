@@ -599,3 +599,34 @@ SUGGESTION_ERROR_LABEL: dict[str, str] = {
     "occurrence_gone": "This occurrence is no longer in the report.",
     "internal": "Something went wrong in Axcess. Try again.",
 }
+
+
+# --------------------------------------------------------------------------
+# What Axcess checks, for the ``axcess`` command. Each mirrors the app's of the
+# same name.
+# --------------------------------------------------------------------------
+
+CHECK_METHOD_LABEL: dict[str, str] = {
+    "automated": "Axcess checks",
+    "partial": "Axcess partly checks",
+    "ai-assisted": "AI gives hints",
+    "manual": "You check",
+    "not_needed": "No longer needed",
+}
+
+CHECK_METHOD_BLURB: dict[str, str] = {
+    "automated": "Tests it on every page. You still confirm the result.",
+    "partial": "Finds some problems. You test the rest.",
+    "ai-assisted": "Points to possible problems. You decide.",
+    "manual": "No proven check yet. You test these.",
+    "not_needed": "Removed in WCAG 2.2. Today's HTML always meets it.",
+}
+
+FOUND_LAYER_LABEL: dict[str, str] = {
+    "axe_loaded": "Rule check (axe), page as loaded",
+    "axe_click_through": "Rule check (axe), after Click-Through",
+    "alfa": "Rule check (Alfa)",
+    "probes": "Browser checks: keyboard, zoom, focus, motion, forms and page code",
+    "image": "Image text check",
+    "semantic": "AI review",
+}

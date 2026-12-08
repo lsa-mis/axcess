@@ -744,7 +744,14 @@ left in `NOT_YET`.
   the two browser windows and for the scan after them. **Not shown: a real
   sign-in**, which needs a public https site and a person at the window.
 
-**Next, in the order of `NOT_YET`:** what Axcess checks, AI features. To decide: how an agent gets a picture (`/blobs` and a document's thumbnail). Decided (the developer,
+**What Axcess checks (built 2026-12-08).** 3 routes; 13 are left in `NOT_YET`.
+
+- **Actions:** `coverage list|show|found|roadmap`. `list` and `show` read one
+  route: all 50 criteria with their rules are 48,000 characters, too much for an
+  agent that asks about one.
+- **Shown** on 127.0.0.1 by command and through the MCP client.
+
+**Next:** AI features. To decide: how an agent gets a picture (`/blobs` and a document's thumbnail). Decided (the developer,
 2026-12-08): an agent may download and remove AI models.
 
 ### Who can drive the server, and how
@@ -853,7 +860,7 @@ Still the developer's decision, not started:
 | 7 | MCP server over the catalogue: `axcess mcp` (`src/audit/actions/mcp_tools.py`, the `mcp` package); see "Step 7 in detail" | Built and shown, tests pass |
 | 7b | Security event log of command and MCP actions, and of the window's: `web/security_log.py`; see "Step 7b in detail" | Built and shown, tests pass |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
-| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review, pages and documents, occurrences and images, AI suggestions, New scan, scans with a sign-in built and shown, tests not run. 16 routes left |
+| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review, pages and documents, occurrences and images, AI suggestions, New scan, scans with a sign-in, what Axcess checks built and shown, tests not run. 13 routes left |
 | 10 | Starting the server without a window when the app is closed | Not started |
 | 11 | Each screen's state in its address | Not started |
 | 12 | Installed copies: second program, data folder, PATH | Not started |

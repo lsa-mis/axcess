@@ -19,12 +19,15 @@ from audit.labels import (
     ALT_VERDICT_SOURCE_LABEL,
     CHANGE_LABEL,
     CHECK_LABEL,
+    CHECK_METHOD_BLURB,
+    CHECK_METHOD_LABEL,
     DOCUMENT_CHECK_PROBLEM,
     DOCUMENT_REF_LABEL,
     DOCUMENT_RESULT_HELP,
     DOCUMENT_RESULT_LABEL,
     DOCUMENT_TYPE_LABEL,
     EXPERT_REVIEW_LABEL,
+    FOUND_LAYER_LABEL,
     HIDDEN_CAUSE_TERMS,
     IMAGE_GROUP_LABEL,
     IMPACT_LABEL,
@@ -1238,3 +1241,102 @@ _SIGNED_IN_SCAN = {
     "verifying_authentication": "Taking over the sign-in from the window",
     "scanning": "Scanning while signed in",
 }
+
+
+# ------------------------------------------------------------------ coverage
+
+
+def coverage_list(given: catalogue.CoverageList, result: Any) -> Iterator[str]:
+    yield f"WCAG {result['wcag_version']}, Level A and AA. How Axcess checks the criteria:"
+    for (word, count), (method, label) in zip(
+        result["counts"].items(), CHECK_METHOD_LABEL.items(), strict=False
+    ):
+        yield f"{label} ({word}): {count}. {CHECK_METHOD_BLURB[method]}"
+    for row in result["criteria"]:
+        yield f"{_criterion_name(row)}: {CHECK_METHOD_LABEL[row['method']]}. {_who_checks(row)}"
+    if result["criteria"]:
+        yield f"To see one: axcess coverage show {result['criteria'][0]['sc']}"
+    yield "An automatic check never proves that a page meets a criterion."
+
+
+def _criterion_name(row: Any) -> str:
+    return f"{row['sc']} {row['name']} (Level {row['level']})"
+
+
+def _who_checks(row: Any) -> str:
+    does = f"Axcess: {row['does']}" if row["does"] else ""
+    return f"{does} You: {row['you']}".strip() if row["you"] else does
+
+
+def coverage(_given: catalogue.CoverageShow, result: Any) -> Iterator[str]:
+    yield f"WCAG {result['wcag_version']} {_criterion_name(result)}"
+    method = result["method"]
+    yield f"{CHECK_METHOD_LABEL[method]}. {CHECK_METHOD_BLURB[method]}"
+    if result["does"]:
+        yield f"Axcess: {result['does']}"
+    if result["you"]:
+        yield f"You: {result['you']}"
+    if result["checks"]:
+        names = dict.fromkeys(CHECK_LABEL.get(check, check) for check in result["checks"])
+        yield f"Checks: {', '.join(names)}"
+    for rule in result["rules"]:
+        yield f"Rule {rule['id']}: {rule['help']} {rule['url']}"
+    if result["technical"]:
+        yield f"For developers: {result['technical']}"
+    yield f"What the criterion means (W3C): {result['understanding_url']}"
+    for guide in result["apg"]:
+        yield f"How to build it (W3C): {guide['title']} {guide['url']}"
+    yield f"In the app: {result['app_address']}"
+
+
+def coverage_found(given: catalogue.CoverageFound, result: Any) -> Iterator[str]:
+    layers = result["layers"]
+    where = (
+        f"in report #{given.report}"
+        if given.report
+        else f"in the newest complete reports ({result['scans_included']:,} of "
+        f"{result['scans_completed']:,})"
+    )
+    yield f"Occurrences {where}: {layers['total']:,}"
+    for row in layers["layers"]:
+        share = "" if row["share"] is None else f" ({row['share']:.0%})"
+        yield f"{FOUND_LAYER_LABEL[row['layer']]}: {row['count']:,}{share}"
+    if layers["excluded_not_a_problem"]:
+        yield f"Not counted, with the status Not a problem: {layers['excluded_not_a_problem']:,}"
+    estimate = result["estimate"]
+    if estimate["available"]:
+        yield (
+            f"Estimate: these are about {estimate['share']:.0%} of the problems on the pages "
+            f"({estimate['found']:,} of about {estimate['estimated_total']:,.0f}). It rests on a "
+            f"study of other websites: {estimate['source_title']}, {estimate['source_url']}"
+        )
+    else:
+        yield (
+            "No estimate of what was missed: it needs at least "
+            f"{estimate['min_sample']} occurrences from the rule check, and there are "
+            f"{estimate['axe_sample']}."
+        )
+    review = result["manual_review"]
+    if review["evaluations"]:
+        yield (
+            f"Compared with {_count(review['evaluations'], 'expert review')}: people found "
+            f"{_count(review['failed'], 'criterion', 'criteria')} not met. Axcess had found "
+            f"something for {review['found']:,} of them."
+        )
+    yield f"In the app: {result['app_address']}"
+
+
+#: The app's, on the same page (``Tracking.tsx``).
+_ROADMAP_STATUS = {"shipped": "Available", "in_progress": "In progress", "planned": "Planned"}
+
+
+def roadmap(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
+    for check in result["shipped"]:
+        yield f"{_ROADMAP_STATUS['shipped']}: {check['name']}. WCAG: {check['scs']}"
+    for item in result["roadmap"]:
+        if item["status"] != "shipped":
+            yield (
+                f"{_ROADMAP_STATUS[item['status']]}: WCAG {item['wcag']} "
+                f"{item['issue']}. {item['what']}"
+            )
+    yield f"In the app: {result['app_address']}"

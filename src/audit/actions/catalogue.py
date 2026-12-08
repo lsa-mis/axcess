@@ -40,6 +40,7 @@ from audit.labels import (
     document_reason,
 )
 from audit.scan_defaults import SCAN_DEFAULTS, SIGN_IN_DEFAULTS
+from audit.wcag_version import DEFAULT_WCAG_VERSION, WcagVersion
 
 _PATH_FIELD = re.compile(r"\{(\w+)(?::\w+)?\}")
 
@@ -190,6 +191,7 @@ ImageGroupWord = Literal["with-text", "without-alt-text", "with-alt-text"]
 AltTextWord = Literal[
     "needs-alt-text", "needs-better-alt-text", "needs-a-person-to-check", "good-alt-text"
 ]
+CheckedByWord = Literal["checks", "partly-checks", "ai-hints", "you-check"]
 KindWord = Literal["occurrence", "image-on-page"]
 RatingWord = Literal["helpful", "not-helpful", "none"]
 DocumentResultWord = Literal["mostly-sure", "not-sure", "could-not-check"]
@@ -225,6 +227,12 @@ IMAGE_GROUP_BY_WORD: dict[ImageGroupWord, str] = {
     "with-alt-text": "with_alt",
 }
 ALT_TEXT_BY_WORD = {word(label): stored for stored, label in ALT_VERDICT_LABEL.items()}
+METHOD_BY_WORD: dict[CheckedByWord, str] = {
+    "checks": "automated",
+    "partly-checks": "partial",
+    "ai-hints": "ai-assisted",
+    "you-check": "manual",
+}
 KIND_BY_WORD: dict[KindWord, str] = {"occurrence": "a11y", "image-on-page": "image"}
 RATING_BY_WORD: dict[RatingWord, str | None] = {
     "helpful": "helpful",
@@ -1183,6 +1191,37 @@ def _with_settings_of(given: ScanChoices, answer: Any) -> ScanChoices:
     return given
 
 
+CheckedBy = Field(
+    default=None,
+    exclude=True,
+    description="Only criteria that Axcess checks this way: checks, partly-checks, ai-hints "
+    "(possible problems for you to decide), or you-check (no check of its own yet).",
+)
+Version = Field(
+    default=DEFAULT_WCAG_VERSION, serialization_alias="version", description="The WCAG version."
+)
+
+
+class CoverageList(ActionInput):
+    wcag_version: WcagVersion = Version
+    checked_by: CheckedByWord | None = CheckedBy
+
+
+class CoverageShow(ActionInput):
+    #: Chosen from the list here: the server has no route for one.
+    criterion: str = Field(exclude=True, min_length=1, description=_A_CRITERION)
+    wcag_version: WcagVersion = Version
+
+
+class CoverageFound(ActionInput):
+    report: int | None = Field(
+        default=None,
+        serialization_alias="scan_id",
+        ge=1,
+        description="Only this report. Left out: the newest complete reports on this computer.",
+    )
+
+
 class AddressCheck(ActionInput):
     address: str = Field(
         serialization_alias="url", min_length=1, description="The website address to start from."
@@ -1943,6 +1982,49 @@ def _latest_suggestion(given: SuggestionFor, answer: Any) -> Any:
     return _suggestion(given, answer)
 
 
+def _coverage_list(given: CoverageList, answer: Any) -> Any:
+    method = given.checked_by and METHOD_BY_WORD[given.checked_by]
+    return {
+        "wcag_version": answer["wcag_version"],
+        "counts": {
+            typed: sum(row["method"] == stored for row in answer["criteria"])
+            for typed, stored in METHOD_BY_WORD.items()
+        },
+        # The rules of each are most of the size, and are in ``coverage show``.
+        "criteria": [
+            {name: row[name] for name in ("sc", "name", "level", "method", "checks", "does", "you")}
+            for row in answer["criteria"]
+            if method is None or row["method"] == method
+        ],
+        "app_address": "/coverage",
+    }
+
+
+def _coverage(given: CoverageShow, answer: Any) -> Any:
+    for row in answer["criteria"]:
+        if row["sc"] == given.criterion:
+            return {"wcag_version": answer["wcag_version"], **row, "app_address": "/coverage"}
+    raise NotThereError(
+        f"WCAG {answer['wcag_version']} has no criterion {given.criterion} at Level A or AA."
+    )
+
+
+def _coverage_found(given: CoverageFound, answer: Any) -> Any:
+    # Every report that could be chosen: ``report list`` has them.
+    kept = {name: value for name, value in answer.items() if name not in {"scan_id", "scans"}}
+    return {"report": given.report, **kept, "app_address": "/coverage/found"}
+
+
+def _roadmap(_given: NoInput, answer: Any) -> Any:
+    # The criteria, and what is checked now, are in ``coverage list``.
+    return {
+        "counts": answer["counts"],
+        "shipped": answer["shipped"],
+        "roadmap": answer["roadmap"],
+        "app_address": "/tracking",
+    }
+
+
 def _address_checked(given: AddressCheck, answer: Any) -> Any:
     if answer["error"]:
         raise RefusedError(answer["error"])
@@ -2029,6 +2111,7 @@ GROUPS = {
     "of those with text in them.",
     "suggestion": "Ask the AI model on this computer how to fix one occurrence, and read its "
     "answer.",
+    "coverage": "Show which WCAG criteria Axcess checks, and what a person must check.",
     "sign-in": "Scan a site that needs a sign-in. A person signs in, in a window on this computer.",
     "google-sign-in": "The Google sign-in that a scan can ask for first, to check Google files.",
     "scan": "Start, continue and stop a scan, and see how far it is.",
@@ -2638,6 +2721,47 @@ ACTIONS: tuple[Action[Any], ...] = (
         result=_suggestion,
         lines=plain.suggestion_rated,
         page_text=_SUGGESTION_PAGE_TEXT,
+    ),
+    Action(
+        name="coverage list",
+        summary="List the WCAG criteria, Level A and AA, with what Axcess checks for each and what "
+        "a person must check.",
+        input=CoverageList,
+        method="GET",
+        path="/api/coverage/checks",
+        result=_coverage_list,
+        lines=plain.coverage_list,
+    ),
+    Action(
+        name="coverage show",
+        summary="Show how Axcess checks one WCAG criterion: its rules, and what is left for a "
+        "person.",
+        input=CoverageShow,
+        method="GET",
+        path="/api/coverage/checks",
+        result=_coverage,
+        lines=plain.coverage,
+    ),
+    Action(
+        name="coverage found",
+        summary="Count which checks found the occurrences in this computer's complete reports, "
+        "and estimate how many problems they missed.",
+        input=CoverageFound,
+        method="GET",
+        path="/api/coverage/found",
+        missing=_NO_REPORT,
+        result=_coverage_found,
+        lines=plain.coverage_found,
+        page_text=("axe_rules[].help", "manual_review.scans[].seed_url"),
+    ),
+    Action(
+        name="coverage roadmap",
+        summary="Show the checks Axcess has and the ones still to be built.",
+        input=NoInput,
+        method="GET",
+        path="/api/tracking",
+        result=_roadmap,
+        lines=plain.roadmap,
     ),
     Action(
         name="sign-in open",

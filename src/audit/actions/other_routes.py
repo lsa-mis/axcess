@@ -84,10 +84,6 @@ NOT_YET: tuple[str, ...] = (
     # Pictures: how an agent gets one is the developer's to decide
     "GET /api/scans/{scan_id:int}/documents/{file_id:int}/thumbnail",
     "GET /blobs/{content_hash}",
-    # What Axcess checks, and the product roadmap
-    "GET /api/coverage/checks",
-    "GET /api/coverage/found",
-    "GET /api/tracking",
     # Settings > AI features (the desktop app only)
     "GET /api/ai/runtime",
     "POST /api/ai/runtime/start",
