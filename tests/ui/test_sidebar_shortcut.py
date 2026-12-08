@@ -19,11 +19,13 @@ async def test_shortcut_toggles_the_sidebar_and_announces_it(
     base, _ = live_server
     page = await new_page()
     await page.goto(f"{base}/app/scans", wait_until="networkidle")
-    toggle = page.get_by_role("button", name="Collapse navigation sidebar")
-    await expect(toggle).to_have_attribute("aria-keyshortcuts", "Meta+B Control+B")
+    toggle = page.get_by_role("button", name="Collapse sidebar")
+    # The name and the tooltip are the same words, so they are said once.
+    await expect(toggle).to_have_accessible_name("Collapse sidebar (Cmd/Ctrl+B)")
+    await expect(toggle).to_have_attribute("title", "Collapse sidebar (Cmd/Ctrl+B)")
 
     await page.keyboard.press("ControlOrMeta+b")
-    await expect(page.get_by_role("button", name="Expand navigation sidebar")).to_have_attribute(
+    await expect(page.get_by_role("button", name="Expand sidebar")).to_have_attribute(
         "aria-expanded", "false"
     )
     await expect(page.get_by_role("status").filter(has_text="Sidebar")).to_have_text(
@@ -50,8 +52,8 @@ async def test_shortcut_is_off_when_keyboard_shortcuts_are_off(
     stored = json.dumps(json.dumps({"shortcuts": "off"}))
     await page.add_init_script(f"localStorage.setItem('axcess.preferences', {stored})")
     await page.goto(f"{base}/app/scans", wait_until="networkidle")
-    toggle = page.get_by_role("button", name="Collapse navigation sidebar")
-    assert await toggle.get_attribute("aria-keyshortcuts") is None
+    toggle = page.get_by_role("button", name="Collapse sidebar")
+    await expect(toggle).to_have_accessible_name("Collapse sidebar")
 
     await page.keyboard.press("ControlOrMeta+b")
 

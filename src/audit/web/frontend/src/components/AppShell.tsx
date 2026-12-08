@@ -562,6 +562,8 @@ function Sidebar({
   onSearch: () => void;
 }) {
   const { pathname } = useLocation();
+  const toggleWords =
+    (collapsed ? "Expand sidebar" : "Collapse sidebar") + (toggleShortcut ? " (Cmd/Ctrl+B)" : "");
   return (
     <aside
       className={cn(
@@ -607,15 +609,8 @@ function Sidebar({
         {/* eslint-disable-next-line react/forbid-elements -- Keep: the sidebar's own control on its dark background */}
         <button
           type="button"
-          aria-label={
-            collapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar"
-          }
           aria-expanded={!collapsed}
-          aria-keyshortcuts={toggleShortcut ? "Meta+B Control+B" : undefined}
-          title={
-            (collapsed ? "Expand sidebar" : "Collapse sidebar") +
-            (toggleShortcut ? " (⌘/Ctrl+B)" : "")
-          }
+          title={toggleWords}
           onClick={onToggle}
           className="inline-flex min-h-target min-w-target shrink-0 items-center justify-center rounded-xs text-fg-muted transition-colors hover:bg-umich-blue/10 hover:text-umich-blue"
         >
@@ -624,6 +619,11 @@ function Sidebar({
           ) : (
             <PanelLeftClose className="h-5 w-5" aria-hidden />
           )}
+          {/* The same words as the tooltip, as Search's (see there), and no
+              aria-keyshortcuts beside them: a different tooltip is read after
+              the name, so Orca said the job twice and the keys twice (heard
+              2026-12-08; the developer agreed to one set of words). */}
+          <span className="sr-only">{toggleWords}</span>
         </button>
       </div>
       {/* Actions first, as one row of button tiles: New scan (filled, the
