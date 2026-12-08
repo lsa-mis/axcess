@@ -13,6 +13,13 @@ import type { ScopePreviewState } from "./useScopePreview";
  * The previous markup nested help and preview inside the `<label>`, which
  * made the accessible name a whole paragraph.
  *
+ * `aria-invalid` is always written, "false" included. The box is type="url"
+ * for the keyboard a phone shows, and the browser calls any address without
+ * "https://" invalid, so a screen reader said "invalid entry" for
+ * "example.edu", which the help asks for and Axcess accepts (heard with Orca,
+ * 2026-12-08). Only Axcess's own check decides (SC 3.3.1 Error
+ * Identification, Level A).
+ *
  * No `required`: the browser's own bubble would fight the form's alert,
  * which is announced, focused and links back here.
  *
@@ -64,7 +71,7 @@ export default function UrlHero({
         autoFocus={autoFocus}
         placeholder={placeholder}
         value={value}
-        aria-invalid={error ? true : undefined}
+        aria-invalid={Boolean(error)}
         aria-describedby={[helpId, error ? errorId : scopeId].join(" ")}
         onChange={(event) => onChange(event.target.value)}
         onBlur={onBlur}

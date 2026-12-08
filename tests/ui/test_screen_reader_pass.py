@@ -195,3 +195,36 @@ async def test_switches_and_checkboxes_are_named_by_their_label_only(
     await expect(
         page.get_by_role("checkbox", name="Use a search box to find more pages", exact=True)
     ).to_have_count(1)
+
+
+async def test_the_address_box_says_invalid_only_when_axcess_does(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The browser called "example.edu" invalid, which Axcess accepts (F11)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    url = page.get_by_role("textbox", name="Website address", exact=True)
+    await url.fill("example.edu")
+    await expect(url).to_have_attribute("aria-invalid", "false")
+
+
+async def test_changing_tab_leaves_focus_on_the_tab(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Right on a New scan tab put focus in the new form's address box (F10)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    public = page.get_by_role("tab", name="Public website", exact=True)
+    login = page.get_by_role("tab", name=re.compile(r"^Site with a sign-in"))
+    await public.focus()
+    await page.keyboard.press("ArrowRight")
+    await expect(login).to_have_attribute("aria-selected", "true")
+    await expect(
+        page.get_by_role("textbox", name="Website address to scan after you sign in")
+    ).to_be_visible()
+    await expect(login).to_be_focused()
+    await page.keyboard.press("ArrowLeft")
+    await expect(page.get_by_role("textbox", name="Website address", exact=True)).to_be_visible()
+    await expect(public).to_be_focused()

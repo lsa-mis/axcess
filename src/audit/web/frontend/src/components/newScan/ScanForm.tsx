@@ -72,6 +72,7 @@ export default function ScanForm({
   fieldIds,
   onSubmit,
   urlInputRef,
+  focusAddress,
   beforeGroups,
   afterGroups,
   actions,
@@ -91,6 +92,8 @@ export default function ScanForm({
   };
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   urlInputRef?: Ref<HTMLInputElement>;
+  /** Put focus in the address box as the form appears (the route says when). */
+  focusAddress: boolean;
   beforeGroups?: ReactNode;
   afterGroups?: ReactNode;
   /** Start (`SubmitBar`), pinned at the foot of the rail. */
@@ -159,7 +162,7 @@ export default function ScanForm({
             preview={preview}
             error={urlError}
             afterSignIn={policy.mode === "login"}
-            autoFocus
+            autoFocus={focusAddress}
             inputRef={urlInputRef}
           />
 

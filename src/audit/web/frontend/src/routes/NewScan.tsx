@@ -111,7 +111,16 @@ export default function NewScanRoute() {
   const alreadyWaiting = Boolean((location.state as { alreadyWaiting?: boolean } | null)?.alreadyWaiting);
   const [endNotice, setEndNotice] = useState<EndNotice | null>(null);
 
+  // Focus goes to the address box when New scan opens, where a reader starts.
+  // Not when they change tab: the new tab's form is a new one, its box took
+  // focus as it appeared, and one press of Right left the tabs for a text box,
+  // where Left then moved the cursor and not the tab (heard with Orca,
+  // 2026-12-08). Focus stays on the tab, as in the WAI-ARIA APG Tabs pattern
+  // (https://www.w3.org/WAI/ARIA/apg/patterns/tabs/); Tab then goes to the
+  // box. SC 3.2.1 On Focus (Level A).
+  const [tabChosen, setTabChosen] = useState(false);
   const selectMode = (next: ScanMode) => {
+    setTabChosen(true);
     const params = new URLSearchParams(searchParams);
     params.delete("scan");
     params.delete("sign_in");
@@ -621,6 +630,7 @@ export default function NewScanRoute() {
           fieldIds={FIELD_IDS}
           onSubmit={onSubmit}
           urlInputRef={urlInputRef}
+          focusAddress={!tabChosen}
           actions={
             <SubmitBar
               form={SCAN_FORM_ID}
