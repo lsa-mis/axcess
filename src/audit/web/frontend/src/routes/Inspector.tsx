@@ -1185,7 +1185,9 @@ export default function InspectorRoute() {
   // 2026-12-08): someone who removed AI does not want its name on every
   // element. Turned off keeps the answer readable, as before (W3C COGA,
   // paraphrased: preserve context). The answer is not deleted, so it is back
-  // when AI features are set up again, and Page details still shows it.
+  // when AI features are set up again. Page details still shows it, on purpose:
+  // hiding it there too, so both screens match, was offered and the developer
+  // said no (2026-12-08).
   const aiRemoved = useAiRemoved();
   const hasSaved = Boolean(!aiRemoved && saved.data && saved.data.status !== "cancelled");
   // Which of the two panels under the toolbar show (see the comment on that
