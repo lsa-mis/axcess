@@ -42,7 +42,11 @@ export default function ReportDangerZone({ scan }: { scan: ScanDetail }) {
     mutationFn: () => api.deleteScan(scan.id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["scans"] });
-      // The report is gone; Reports is where the reader goes next.
+      // The report is gone; Reports is where the reader goes next. Focus
+      // leaves this button before it goes with the page: Orca described what
+      // was left of it, "invalid grayed" (heard 2026-12-08). The main area is
+      // where AppShell puts focus for every new page.
+      document.getElementById("main")?.focus({ preventScroll: true });
       navigate("/scans", { replace: true });
     },
     onError: (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
@@ -64,7 +68,8 @@ export default function ReportDangerZone({ scan }: { scan: ScanDetail }) {
       <Button
         type="button"
         variant="ghost"
-        disabled={running || mutation.isPending}
+        disabled={running}
+        busy={mutation.isPending}
         className="mt-3 border border-sev-critical/40 text-sev-critical hover:bg-sev-critical-bg"
         onClick={() => {
           setError(null);

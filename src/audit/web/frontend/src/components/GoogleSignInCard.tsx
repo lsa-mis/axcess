@@ -189,16 +189,16 @@ export function GoogleSignInCard({
           Consistent Navigation, Level AA, applied within the card). */}
       <div className="mt-5 flex flex-wrap gap-3">
         {face !== "opening" && (
-          <Button variant="primary" onClick={() => start.mutate()} disabled={busy}>
+          <Button variant="primary" onClick={() => start.mutate()} busy={busy}>
             {start.isPending ? GOOGLE_SIGN_IN.starting : GOOGLE_SIGN_IN.start}
           </Button>
         )}
         {face === "closed" && (
-          <Button onClick={() => reopen.mutate()} disabled={busy}>
+          <Button onClick={() => reopen.mutate()} busy={busy}>
             {reopen.isPending ? GOOGLE_SIGN_IN.reopening : GOOGLE_SIGN_IN.reopen}
           </Button>
         )}
-        <Button onClick={() => cancel.mutate()} disabled={busy}>
+        <Button onClick={() => cancel.mutate()} busy={busy}>
           {cancel.isPending ? GOOGLE_SIGN_IN.cancelling : GOOGLE_SIGN_IN.cancel}
         </Button>
       </div>

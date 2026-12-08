@@ -188,7 +188,7 @@ export default function ScanDetailRoute() {
               <Button
                 type="button"
                 onClick={() => quickRetry.mutate()}
-                disabled={quickRetry.isPending}
+                busy={quickRetry.isPending}
                 aria-describedby="retry-quick-hint"
                 className="shrink-0 sm:w-56"
               >

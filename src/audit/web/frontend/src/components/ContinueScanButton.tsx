@@ -41,7 +41,10 @@ import { Button } from "./ui";
  *   (useModalDialog, as ShortcutsDialog): the browser traps focus, makes
  *   the page behind inert, closes it on Escape and returns focus to this
  *   button (WAI-ARIA APG Dialog (Modal) pattern,
- *   https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/). A real
+ *   https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/). The two
+ *   sentences above the fields are the dialog's description: focus opens on
+ *   the first field, after them, and Orca said only "User name, entry", not
+ *   whose user name or why (heard 2026-12-08). A real
  *   `<form>`, so Enter in a field sends it. The fields name their purpose
  *   for password managers (TextField's autoComplete; SC 1.3.5 and SC 3.3.8,
  *   Level AA). The password is held only while the dialog is open and is
@@ -93,6 +96,7 @@ export default function ContinueScanButton({
     "Axcess visits the pages this report had not reached yet, with the " +
     "settings it started with, and adds them to the same report.";
   const titleId = `continue-scan-${scanId}-title`;
+  const whyId = `continue-scan-${scanId}-why`;
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
@@ -102,7 +106,7 @@ export default function ContinueScanButton({
     <>
       <Button
         variant="ghost"
-        disabled={mutation.isPending}
+        busy={mutation.isPending}
         className="whitespace-nowrap px-1 text-umich-blue"
         onClick={() => {
           setError(null);
@@ -127,6 +131,7 @@ export default function ContinueScanButton({
         <dialog
           ref={dialogRef}
           aria-labelledby={titleId}
+          aria-describedby={whyId}
           onClose={closeDialog}
           // whitespace-normal: the dialog is rendered inside the table's
           // Actions cell, whose no-wrap would otherwise cut its text off.
@@ -136,12 +141,14 @@ export default function ContinueScanButton({
             <h2 id={titleId} className="text-base font-semibold">
               Continue report #{scanId} ({site})?
             </h2>
-            <p className="text-sm">{question}</p>
-            <p className="text-sm">
-              This report&rsquo;s start address had a user name and password. Axcess does not keep
-              them after a scan, so enter them again. They are used for this scan only, sent only to
-              this site, and not saved.
-            </p>
+            <div id={whyId} className="flex flex-col gap-4 text-sm">
+              <p>{question}</p>
+              <p>
+                This report&rsquo;s start address had a user name and password. Axcess does not keep
+                them after a scan, so enter them again. They are used for this scan only, sent only to
+                this site, and not saved.
+              </p>
+            </div>
             <TextField
               label="User name"
               value={userName}
@@ -164,7 +171,7 @@ export default function ContinueScanButton({
               <Button type="button" variant="secondary" onClick={closeDialog}>
                 Cancel continuing
               </Button>
-              <Button type="submit" variant="primary" disabled={mutation.isPending}>
+              <Button type="submit" variant="primary" busy={mutation.isPending}>
                 {mutation.isPending ? "Continuing…" : "Continue scan"}
               </Button>
             </div>

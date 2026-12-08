@@ -225,7 +225,7 @@ function ProgressCard({
             if (confirm("Stop this scan? Axcess will not check the pages that are still waiting."))
               cancel.mutate();
           }}
-          disabled={cancel.isPending}
+          busy={cancel.isPending}
         >
           <Square className="h-4 w-4 fill-current" aria-hidden />
           {cancel.isPending ? "Stopping…" : "Stop scan"}

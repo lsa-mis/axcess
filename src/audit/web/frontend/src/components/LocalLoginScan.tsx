@@ -353,13 +353,13 @@ export function LocalSignInCard({
           on the Google card. */}
       <div className="mt-5 flex flex-wrap gap-3">
         {step === "site" && face !== "opening" && withGoogle && (
-          <Button variant="primary" onClick={() => openGoogle.mutate()} disabled={busy}>
+          <Button variant="primary" onClick={() => openGoogle.mutate()} busy={busy}>
             {openGoogle.isPending ? SIGN_IN.openingGoogle : SIGN_IN.nextGoogle}
           </Button>
         )}
         {((step === "site" && face !== "opening" && !withGoogle) ||
           (step === "google" && googleFace !== "opening")) && (
-          <Button variant="primary" onClick={() => start.mutate()} disabled={busy}>
+          <Button variant="primary" onClick={() => start.mutate()} busy={busy}>
             {start.isPending
               ? SIGN_IN.starting
               : step === "google"
@@ -368,16 +368,16 @@ export function LocalSignInCard({
           </Button>
         )}
         {step === "site" && face === "closed" && (
-          <Button onClick={() => reopen.mutate()} disabled={busy}>
+          <Button onClick={() => reopen.mutate()} busy={busy}>
             {reopen.isPending ? SIGN_IN.reopening : SIGN_IN.reopen}
           </Button>
         )}
         {step === "google" && googleFace === "closed" && (
-          <Button onClick={() => reopenGoogle.mutate()} disabled={busy}>
+          <Button onClick={() => reopenGoogle.mutate()} busy={busy}>
             {reopenGoogle.isPending ? SIGN_IN.google.reopening : SIGN_IN.google.reopen}
           </Button>
         )}
-        <Button onClick={() => cancel.mutate()} disabled={busy}>
+        <Button onClick={() => cancel.mutate()} busy={busy}>
           {cancel.isPending ? SIGN_IN.cancelling : SIGN_IN.cancel}
         </Button>
       </div>

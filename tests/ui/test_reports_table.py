@@ -955,6 +955,10 @@ async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: 
     violations = await _run_axe(page)
     assert not violations, _render_violations(violations)
 
+    # Focus opens after the sentences that say why, so they are its description.
+    await playwright_async.expect(dialog).to_have_accessible_description(
+        re.compile(r"start address had a user name and password")
+    )
     # Escape closes it, sends nothing, and puts focus back on the button.
     await page.keyboard.press("Escape")
     await playwright_async.expect(dialog).to_be_hidden()

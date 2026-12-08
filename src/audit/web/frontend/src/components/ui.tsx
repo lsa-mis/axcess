@@ -508,10 +508,25 @@ const VARIANT_CLASSES: Record<Variant, string> = {
     "border border-transparent bg-transparent text-fg shadow-none hover:bg-surface-muted",
 };
 
-/** Flat button variants. */
+/**
+ * Flat button variants.
+ *
+ * ``busy``: the button's own request is under way. It looks and says that it
+ * is not available, and a press does nothing, but it keeps focus. Use it, not
+ * ``disabled``, while an answer is awaited: a browser takes focus away from a
+ * disabled button, so when the answer was "no", the reader was left on
+ * nothing, at the top of the page. With Orca (heard 2026-12-08), a report that
+ * could not be deleted gave only "Reports · Axcess, document web", without the
+ * error. ``disabled`` is for what cannot be done at all. SC 2.4.3 Focus Order
+ * (Level A); WAI-ARIA APG, "Focusability of disabled controls"
+ * (https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/). Several
+ * screens still do the same by hand, with ``aria-disabled`` and a check in
+ * ``onClick``: prefer this.
+ */
 type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: Variant;
   size?: Size;
+  busy?: boolean;
 };
 // forwardRef so callers that must move focus back to the trigger, a
 // disclosure closing on Escape, for one, can hold the element itself
@@ -526,11 +541,14 @@ export function buttonClasses(variant: Variant = "secondary", size: Size = "md")
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
-  function Button({ variant = "secondary", size = "md", className, ...rest }, ref) {
+  function Button({ variant = "secondary", size = "md", busy = false, className, onClick, ...rest }, ref) {
     return (
       <button
         ref={ref}
-        className={cn(buttonClasses(variant, size), className)}
+        className={cn(buttonClasses(variant, size), busy && "cursor-not-allowed opacity-60", className)}
+        {...(busy && { "aria-disabled": true })}
+        // Also stops a busy submit button, and Enter in its form.
+        onClick={busy ? (event) => event.preventDefault() : onClick}
         {...rest}
       />
     );
@@ -937,6 +955,7 @@ export function Checkbox({
   // the name; heard 2026-12-08.) SC 4.1.2 Name, Role, Value (Level A).
   const generatedId = useId();
   const inputId = id ?? generatedId;
+  const labelId = `${inputId}-label`;
   const hintId = `${inputId}-hint`;
   const errorId = `${inputId}-error`;
   const description = [hint ? hintId : null, error ? errorId : null, describedBy]
@@ -956,13 +975,13 @@ export function Checkbox({
       )}
     >
       <input
-  const labelId = `${inputId}-label`;
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
         id={inputId}
         name={name}
         disabled={disabled}
+        aria-labelledby={labelId}
         aria-invalid={error ? true : undefined}
         aria-describedby={description || undefined}
         // 22×22 visual control. Padding on the parent label provides the
@@ -982,7 +1001,6 @@ export function Checkbox({
       <span className="flex flex-col gap-0.5 text-fg">
         <span id={labelId} className="leading-snug">{label}</span>
         {hint && (
-        aria-labelledby={labelId}
           <span id={hintId} className="text-xs text-fg-muted">
             {hint}
           </span>
