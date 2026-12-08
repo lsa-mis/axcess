@@ -1,0 +1,24 @@
+# Round 1: Reports with page numbers, with no reports, with an error, and while loading.
+# Paging.
+data many
+open /app/scans
+controls
+tab-to Next
+key Return
+wait 1
+key Tab x3
+tab-to Page 1 of
+key Return
+wait 1
+# No reports, an error, still loading.
+data empty
+open /app/scans
+tour
+answer **/api/sites 500
+open /app/scans
+wait 6
+answers-off
+answer **/api/sites hang
+open /app/scans
+wait 3
+answers-off

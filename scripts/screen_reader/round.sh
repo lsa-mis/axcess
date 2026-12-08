@@ -17,12 +17,13 @@ if [ $# -eq 0 ]; then
   for f in scripts/screen_reader/steps/"$round"-*.txt; do f=${f##*/"$round"-}; set -- "$@" "${f%.txt}"; done
 fi
 for part in "$@"; do
-  [ -f $out/desktop.json ] && $py $tool stop >/dev/null 2>&1 && sleep 4
+  [ -f $out/desktop.json ] && $py $tool stop >/dev/null 2>&1
   nohup $py $tool start reports > $out/start.log 2>&1 &
   for _ in $(seq 150); do sleep 1; [ -f $out/desktop.json ] && break; done
   { echo hush; cat "scripts/screen_reader/steps/$round-$part.txt"; } \
-    | $py $tool play "$name-$part" > "$out/$name-$part.out" 2>&1
-  echo "$part: $(grep -m1 Stopped "$out/$name-$part.out" || echo finished)" >> "$log"
+    | $py $tool play "$name-$part" > "$out/$name-$part.out" 2>&1 \
+    && ended=finished || ended="FAILED, see $name-$part.out"
+  echo "$part: $(grep -m1 Stopped "$out/$name-$part.out" || echo "$ended")" >> "$log"
 done
 $py $tool stop >/dev/null 2>&1
 echo ALL >> "$log"

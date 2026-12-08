@@ -12,13 +12,13 @@ The place to start again if the work stopped. Kept up to date at each step.
   `tests/ui/test_screen_reader_pass.py` and `tests/ui/test_reports_table.py`.
   Type checks pass.
 - **Next, in this order:**
-  1. Wait for "ALL" in `build/screen_reader/before3.log` (the last of the old
-     build's recordings: before2 has "running" and "reports", before3 has
-     "stopping"). Do not run `make frontend-build` before.
-  2. `make frontend-build`, then `scripts/screen_reader/round.sh after-1 1`.
-  3. Compare each `before-*` with its `after-1-*`, correct, and commit each
-     fix with its test (not run).
-  4. Fill in the tables here, update the plan's status table, and stop.
+  1. The new build is made. `scripts/screen_reader/round.sh after-1 1 …` is
+     playing the same keys on it; wait for "ALL" in
+     `build/screen_reader/after-1.log`. The old build's recordings are
+     `before-*` and, for "running" and "reports", `before2-*`. "Stopping a
+     scan" has no recording on the old build.
+  2. Compare, correct, and commit each fix with its test (not run).
+  3. Fill in the tables here, update the plan's status table, and stop.
 - **Notes not in git:** `build/screen_reader/notes/` has what each screenshot
   showed (`looks.md`) and every page and state for all rounds (`states.txt`).
 - **Leave alone:** the uncommitted changes in `tests/ui/test_axcess_actions.py`,

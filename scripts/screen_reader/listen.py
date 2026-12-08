@@ -683,7 +683,15 @@ def main() -> None:
             raise SystemExit("No hidden desktop is running. Start it first.")
         note = json.loads(SOCKET_NOTE.read_text())
         if command == "stop":
-            os.kill(note["pid"], signal.SIGTERM)
+            # Wait until it is gone, so that a start right after finds no
+            # desktop, and clear the note of one that ended without doing so.
+            for _ in range(60):
+                try:
+                    os.kill(note["pid"], signal.SIGTERM)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.5)
+            SOCKET_NOTE.unlink(missing_ok=True)
             return
         with socket.socket(socket.AF_UNIX) as connection:
             connection.connect(note["socket"])
