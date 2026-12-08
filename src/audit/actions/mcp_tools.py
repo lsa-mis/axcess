@@ -79,6 +79,8 @@ forms, empty, and stops them from being sent.
 - A sign-in is the person's: they sign in themselves, in the window that opens. Never ask for a \
 password or a code. Start the scan only after they tell you that they are signed in. You can use \
 that report only if they allow it in the app's Settings.
+- AI models run on this computer and take a few gigabytes. Download, change or remove them \
+only when the person asks. Say the download size first.
 - Use open_screen to show the person what you mean. Addresses are in "app_address".
 """
 

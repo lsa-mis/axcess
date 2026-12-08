@@ -86,6 +86,7 @@ async def test_the_agents_program_is_told_what_to_ask_about() -> None:
         # Axcess forgets the sign-in, and the person has to sign in again.
         "sign_in_cancel",
         "google_sign_in_cancel",
+        "ai_remove",
     }
     assert {name for name, hint in hints.items() if hint.open_world_hint} == {
         # It loads the page again when the scan kept no copy.
@@ -100,6 +101,8 @@ async def test_the_agents_program_is_told_what_to_ask_about() -> None:
         "sign_in_reopen_google",
         "google_sign_in_start_scan",
         "google_sign_in_reopen_window",
+        # The AI models come from the internet.
+        "ai_download",
     }
 
 

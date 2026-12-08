@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from support.gguf import gguf
 
 from audit.ai import custom
 from audit.ai.downloader import file_path, model_present
@@ -17,22 +18,6 @@ from audit.ai.state import AIConfig
 def _no_disk_reserve(monkeypatch: pytest.MonkeyPatch) -> None:
     """The copy keeps 3 GB of disk free; test files are tiny and /tmp may be small."""
     monkeypatch.setattr(custom, "DISK_MARGIN", 0)
-
-
-def _string(value: str) -> bytes:
-    data = value.encode()
-    return struct.pack("<Q", len(data)) + data
-
-
-def gguf(architecture: str = "qwen35", name: str | None = "Tiny Model", body: bytes = b"") -> bytes:
-    """A minimal GGUF v3 header with string metadata, then ``body``."""
-    kvs = [("general.architecture", architecture)]
-    if name is not None:
-        kvs.append(("general.name", name))
-    out = b"GGUF" + struct.pack("<IQQ", 3, 0, len(kvs))
-    for key, value in kvs:
-        out += _string(key) + struct.pack("<I", 8) + _string(value)
-    return out + body
 
 
 async def _chunks(data: bytes, size: int = 7) -> AsyncIterator[bytes]:

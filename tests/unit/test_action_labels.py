@@ -25,6 +25,7 @@ from audit.actions.catalogue import (
     RATING_BY_WORD,
     STATUS_BY_WORD,
     WORD_BY_CHANGE,
+    AiSizeWord,
     AltTextWord,
     ChangeWord,
     CheckedByWord,
@@ -40,6 +41,7 @@ from audit.actions.catalogue import (
     RatingWord,
     StatusWord,
 )
+from audit.ai.catalog import load_catalog
 from audit.evaluation import OUTCOMES
 from audit.occurrence_reviews import DECISIONS
 from audit.suggest import models as suggest
@@ -84,6 +86,13 @@ MANUAL_CHECKS = FRONTEND / "routes/ProtectedManualChecks.tsx"
         ("SUGGESTION_CHECK_LABEL", "SUGGESTION_CHECK_LABEL", TERMS),
         ("SUGGESTION_OPTION_LABEL", "SUGGESTION_OPTION_LABEL", TERMS),
         ("SUGGESTION_ERROR_LABEL", "SUGGESTION_ERROR_LABEL", TERMS),
+        ("AI_STATE_LABEL", "AI_STATE_LABEL", TERMS),
+        ("AI_INSTALL_STEP_LABEL", "AI_INSTALL_STEP_LABEL", TERMS),
+        ("AI_INSTALL_STATE_LABEL", "AI_INSTALL_STATE_LABEL", TERMS),
+        ("AI_TIER_LABEL", "AI_TIER_LABEL", TERMS),
+        ("AI_TIER_DESCRIPTION", "AI_TIER_DESCRIPTION", TERMS),
+        ("AI_RUNTIME_START_LABEL", "AI_RUNTIME_START_LABEL", TERMS),
+        ("AI_ISOLATION_REASON_LABEL", "AI_ISOLATION_REASON_LABEL", TERMS),
     ],
 )
 def test_labels_match_the_apps(name: str, in_app_as: str, file: Path) -> None:
@@ -139,6 +148,7 @@ def test_every_label_can_be_typed() -> None:
     assert set(KIND_BY_WORD.values()) == set(get_args(suggest.OccurrenceKind))
     assert tuple(RATING_BY_WORD) == get_args(RatingWord)
     assert set(RATING_BY_WORD.values()) == {*get_args(suggest.Feedback), None}
+    assert get_args(AiSizeWord) == tuple(tier.id for tier in load_catalog().tiers)
 
 
 def test_every_file_the_app_offers_can_be_saved() -> None:

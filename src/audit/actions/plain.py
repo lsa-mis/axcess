@@ -15,6 +15,11 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from audit.labels import (
+    AI_INSTALL_STATE_LABEL,
+    AI_INSTALL_STEP_LABEL,
+    AI_RUNTIME_START_LABEL,
+    AI_STATE_LABEL,
+    AI_TIER_LABEL,
     ALT_VERDICT_LABEL,
     ALT_VERDICT_SOURCE_LABEL,
     CHANGE_LABEL,
@@ -1241,6 +1246,139 @@ _SIGNED_IN_SCAN = {
     "verifying_authentication": "Taking over the sign-in from the window",
     "scanning": "Scanning while signed in",
 }
+
+
+# ---------------------------------------------------------------- AI features
+
+
+def ai_status(_given: catalogue.AiStatus, result: Any) -> Iterator[str]:
+    yield AI_STATE_LABEL[result["state"]]
+    if result["reason"]:
+        yield text(result["reason"])
+    in_use = result["in_use"]
+    if in_use and result["state"] != "not_set_up":
+        yield f"Models: {_ai_in_use(in_use)}"
+    if result["memory_warning"]:
+        yield text(result["memory_warning"])
+    yield f"On the graphics card only: {'yes' if result['graphics_card_only'] else 'no'}"
+    if result["download"]["state"] not in {"idle", "done"}:
+        yield from _ai_progress(result["download"])
+    downloading = result["download"]["state"] == "running"
+    next_step = {
+        "not_set_up": "" if downloading else "To see what you can download: axcess ai models",
+        "off": "To turn it on: axcess ai turn on",
+        "stopped": "To start it again: axcess ai start",
+    }.get(result["state"])
+    if next_step:
+        yield next_step
+    yield f"In the app: {result['app_address']}"
+
+
+def _ai_in_use(in_use: Any) -> str:
+    if in_use["own_ollama"]:
+        return "your own Ollama. Axcess does not start, stop or isolate it."
+    if in_use["own_model"]:
+        text_only = "" if in_use["image_model"] else ", text only"
+        return f"your own model ({text(in_use['own_model'])}{text_only})"
+    return f"the {AI_TIER_LABEL.get(in_use['size'], text(in_use['size']))} size"
+
+
+def _gigabytes(size: int) -> str:
+    return f"{size / 1e9:.1f} GB"
+
+
+def _ai_progress(download: Any) -> Iterator[str]:
+    size = AI_TIER_LABEL.get(download["tier"] or "", "")
+    of_size = f" ({size})" if size else ""
+    yield f"Download{of_size}: {AI_INSTALL_STATE_LABEL[download['state']]}"
+    if download["total_bytes"]:
+        yield f"Done: {_gigabytes(download['done_bytes'])} of {_gigabytes(download['total_bytes'])}"
+    if download["state"] == "running" and download["step"]:
+        yield f"Now: {AI_INSTALL_STEP_LABEL[download['step']]}"
+    if download["error"]:
+        yield text(download["error"])
+    if download["state"] in {"paused", "failed"} and download["tier"]:
+        yield f"To go on with it: axcess ai download {download['tier']}"
+
+
+def ai_download(_given: Any, result: Any) -> Iterator[str]:
+    if result["state"] == "idle":
+        yield "No download is running."
+    else:
+        yield from _ai_progress(result)
+    if result["state"] == "running":
+        yield "Axcess checks each file, then turns AI on with these models."
+        yield "To see how far it is: axcess ai status"
+        yield "To pause it: axcess ai pause-download"
+    yield f"In the app: {result['app_address']}"
+
+
+def ai_models(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
+    computer = result["computer"]
+    card = computer["gpu_memory_gb"]
+    on_card = f", and {card} GB on its graphics card" if card else ""
+    yield f"This computer: {computer['memory_gb']} GB of memory{on_card}"
+    yield f"Free disk space: {_gigabytes(computer['free_disk_bytes'])}"
+    if not result["can_run_ai"]:
+        yield "Axcess has no AI program for this kind of computer, so AI stays off."
+    for size in result["sizes"]:
+        yield from _ai_size(size, result)
+    for model in result["own_models"]:
+        reads = "text and images" if model["reads_images"] else "text only"
+        yield f"Your own model: {text(model['name'])}, {reads}, {_gigabytes(model['size_bytes'])}"
+        yield f"Its model_id: {model['model_id']}"
+    if result["in_use"]:
+        yield f"Set up now: {_ai_in_use(result['in_use'])}"
+    yield "To download one, and switch to it: axcess ai download, and its size"
+    if result["own_models"]:
+        yield "To use your own model: axcess ai use-my-model, and its name or model_id"
+    yield f"In the app: {result['app_address']}"
+
+
+def _ai_size(size: Any, result: Any) -> Iterator[str]:
+    facts = [f"{size['size']}: {size['about']}"]
+    if size["downloaded"]:
+        facts.append("Downloaded.")
+    else:
+        facts.append(f"Download size: {_gigabytes(size['download_bytes'])}.")
+    facts.append(f"For computers with {size['for_memory_gb']} GB of memory or more.")
+    if size["refused"]:
+        facts.append("This computer has too little memory for it.")
+    elif not size["fits"] and not size["downloaded"]:
+        facts.append("This computer has less memory or free disk space than it is meant for.")
+    if size["size"] == result["recommended"]:
+        facts.append("Suits this computer best.")
+    yield " ".join(facts)
+
+
+def ai_turned(_given: catalogue.AiTurn, result: Any) -> Iterator[str]:
+    yield AI_STATE_LABEL["on" if result["on"] else "off"]
+    yield f"In the app: {result['app_address']}"
+
+
+def ai_graphics(_given: catalogue.AiGraphicsCardOnly, result: Any) -> Iterator[str]:
+    yield f"On the graphics card only: {'yes' if result['graphics_card_only'] else 'no'}"
+    yield "To see whether AI runs with this: axcess ai status"
+    yield f"In the app: {result['app_address']}"
+
+
+def ai_started(_given: catalogue.AiStart, result: Any) -> Iterator[str]:
+    yield AI_RUNTIME_START_LABEL[result["state"]]
+    yield f"In the app: {result['app_address']}"
+
+
+def ai_own_model_used(_given: catalogue.AiUseMyModel, result: Any) -> Iterator[str]:
+    yield f"{AI_STATE_LABEL['on']}, with {_ai_in_use(result['in_use'])}"
+    yield (
+        "Axcess cannot check where this file came from, what licence it has, or how good its "
+        "answers are. Check every answer."
+    )
+    yield f"In the app: {result['app_address']}"
+
+
+def ai_removed(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
+    yield "AI features are removed. Reports are not changed."
+    yield f"In the app: {result['app_address']}"
 
 
 # ------------------------------------------------------------------ coverage

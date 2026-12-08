@@ -41,6 +41,9 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
         # ``report compare``. The app no longer asks for this older one, which
         # knows only the images with text.
         "GET /api/scans/{scan_id:int}/diff",
+        # ``ai status`` has the settings and the download.
+        "GET /api/ai/preferences",
+        "GET /api/ai/install",
     ),
     "How a program finds the server and lets a browser in, not something a person does "
     "in the app.": (
@@ -84,16 +87,7 @@ NOT_YET: tuple[str, ...] = (
     # Pictures: how an agent gets one is the developer's to decide
     "GET /api/scans/{scan_id:int}/documents/{file_id:int}/thumbnail",
     "GET /blobs/{content_hash}",
-    # Settings > AI features (the desktop app only)
-    "GET /api/ai/runtime",
-    "POST /api/ai/runtime/start",
-    "GET /api/ai/plan",
-    "GET /api/ai/preferences",
-    "PUT /api/ai/preferences",
-    "GET /api/ai/install",
-    "POST /api/ai/install",
-    "DELETE /api/ai/install",
-    "DELETE /api/ai",
+    # Adding your own model file: it needs a path on this computer, which no
+    # tool takes. Whether the command alone does is the developer's to decide
     "PUT /api/ai/my-models",
-    "POST /api/ai/my-models/use",
 )

@@ -751,8 +751,28 @@ left in `NOT_YET`.
   agent that asks about one.
 - **Shown** on 127.0.0.1 by command and through the MCP client.
 
-**Next:** AI features. To decide: how an agent gets a picture (`/blobs` and a document's thumbnail). Decided (the developer,
-2026-12-08): an agent may download and remove AI models.
+**AI features (built 2026-12-08).** 10 routes; 3 are left in `NOT_YET`. Decided
+(the developer, 2026-12-08): an agent may download and remove AI models.
+
+- **Actions:** `ai status|models|download|pause-download|turn|start|graphics-card-only|use-my-model|remove`.
+  The server has these routes only in the desktop app, and the actions say so
+  anywhere else.
+- **`ai status` gives the one state the app shows**, put together from the setup
+  and the running service. It has the settings and the download too, so
+  `GET /api/ai/preferences` and `GET /api/ai/install` are left out.
+- **`ai use-my-model` takes a model's name**, and its image add-on is found for it.
+- **An answer may take 15 minutes** (`slow`) where a model is loaded first.
+- **Shown** on 127.0.0.1 by command and through the MCP client, with a stand-in
+  for the AI program and its downloads (`tests/ui/_fake_ai.py`). **Not shown: a
+  real download or a real model.**
+
+**To decide (the developer):**
+
+1. How an agent gets a picture: `GET /blobs/{content_hash}` and a document's
+   thumbnail. Recommended: the tool's answer holds the picture itself, as MCP
+   allows, marked as page content, and the command saves it as a file (`--to`).
+2. Adding your own model file, `PUT /api/ai/my-models`. It needs a path, which no
+   tool takes. Recommended: the command only, for a person at a terminal.
 
 ### Who can drive the server, and how
 
@@ -860,7 +880,7 @@ Still the developer's decision, not started:
 | 7 | MCP server over the catalogue: `axcess mcp` (`src/audit/actions/mcp_tools.py`, the `mcp` package); see "Step 7 in detail" | Built and shown, tests pass |
 | 7b | Security event log of command and MCP actions, and of the window's: `web/security_log.py`; see "Step 7b in detail" | Built and shown, tests pass |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
-| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review, pages and documents, occurrences and images, AI suggestions, New scan, scans with a sign-in, what Axcess checks built and shown, tests not run. 13 routes left |
+| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review, pages and documents, occurrences and images, AI suggestions, New scan, scans with a sign-in, what Axcess checks, AI features built and shown, tests not run. 3 routes left, which wait for the developer |
 | 10 | Starting the server without a window when the app is closed | Not started |
 | 11 | Each screen's state in its address | Not started |
 | 12 | Installed copies: second program, data folder, PATH | Not started |

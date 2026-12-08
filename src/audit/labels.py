@@ -630,3 +630,91 @@ FOUND_LAYER_LABEL: dict[str, str] = {
     "image": "Image text check",
     "semantic": "AI review",
 }
+
+
+# --------------------------------------------------------------------------
+# AI features (the desktop app), for the ``axcess`` command. Each mirrors the
+# app's of the same name.
+# --------------------------------------------------------------------------
+
+AI_STATE_LABEL: dict[str, str] = {
+    "not_set_up": "AI is not set up",
+    "off": "AI is off",
+    "starting": "AI is starting",
+    "on": "AI is on",
+    "stopped": "AI has stopped",
+}
+
+AI_INSTALL_STEP_LABEL: dict[str, str] = {
+    "program": "Downloading the AI program",
+    "starting": "Starting the private AI service",
+    "model": "Downloading the AI model",
+    "text_model": "Downloading the text model",
+    "vision_model": "Downloading the image model",
+    "finishing": "Finishing setup",
+}
+
+AI_INSTALL_STATE_LABEL: dict[str, str] = {
+    "idle": "Not set up",
+    "running": "Downloading",
+    "paused": "Paused",
+    "failed": "Stopped with a problem",
+    "done": "Ready",
+}
+
+AI_TIER_LABEL: dict[str, str] = {
+    "small": "Small",
+    "standard": "Standard",
+    "large": "Large",
+    "extra_large": "Extra large",
+}
+
+AI_TIER_DESCRIPTION: dict[str, str] = {
+    "small": "Fastest, but fewer usable answers than Standard.",
+    "standard": "Better answers than Small in our tests. Takes about 1.5 times as long to answer.",
+    "large": "The biggest model, three times the size of Standard, and the slowest.",
+    "extra_large": "",
+}
+
+AI_RUNTIME_START_LABEL: dict[str, str] = {
+    "started": "AI service started. It is isolated and stays on this computer.",
+    "already_running": "AI service is running. It is isolated and stays on this computer.",
+    "model_missing": (
+        "The private AI program or models are missing. Choose a size and confirm its download "
+        "below."
+    ),
+    "not_isolated": "AI was not started because Axcess could not keep it isolated.",
+    "system_ollama_not_managed": (
+        "This is your own Ollama. Axcess does not start, stop or isolate it. Choose a private "
+        "download for isolated AI."
+    ),
+    "ai_off": "AI features are off. Turn them on before starting the service.",
+    "not_desktop": "Starting AI is available only in the Axcess desktop app.",
+    "busy": "Finish or stop current work before starting the AI service.",
+}
+
+AI_ISOLATION_REASON_LABEL: dict[str, str] = {
+    "sandbox_unavailable": (
+        "This computer cannot isolate the AI service. AI was not started. Saved results still work."
+    ),
+    "network_test_failed": (
+        "The isolation check could not prove that outside connections are blocked. AI was not "
+        "started."
+    ),
+    "namespace_unreachable": (
+        "Axcess cannot reach the AI service inside its private network on this computer. AI was"
+        " not started."
+    ),
+    "runtime_failed": "The isolated AI service could not start. Check the application log.",
+    "not_enough_memory": (
+        "This computer has 8 GB of memory or less, and this size is for 16 GB or more, so AI "
+        "was not started. Choose Small in Change the AI models."
+    ),
+    "system_ollama_not_managed": (
+        "Your own Ollama is not isolated by Axcess. Axcess never starts or stops it."
+    ),
+    "gpu_only_failed": (
+        "AI could not start on the graphics card alone. The models may not fit in its memory. "
+        "Turn off “Run AI on the graphics card only” to use the computer’s memory too."  # noqa: RUF001
+    ),
+}

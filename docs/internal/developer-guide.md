@@ -259,6 +259,7 @@ repository root with `uv run axcess`:
 | `axcess scan start example.edu --settings-of 12 --max-pages 5` | Start a scan with the settings of a report. What you choose is used instead |
 | `axcess scan start example.edu --search-for "Search=parking" --search-button Go` | Use the site's search to find more pages |
 | `axcess coverage list --checked-by you-check`, `coverage show 1.4.3`, `coverage found`, `coverage roadmap` | What Axcess checks for each WCAG criterion and what a person must check; which checks found the occurrences |
+| `axcess ai status`, `ai models`, `ai download small`, `ai pause-download`, `ai turn on`, `ai start`, `ai graphics-card-only on`, `ai use-my-model NAME`, `ai remove` | The AI models on this computer, as in Settings, AI features. Only in the desktop app |
 | `axcess sign-in open app.example.edu`, `sign-in status`, `sign-in start-scan`, `sign-in reopen-window`, `sign-in cancel`, `sign-in show ID`, `sign-in scan-status 12` | A scan with a sign-in. You sign in yourself, in the window that opens, then start the scan |
 | `axcess sign-in open-google`, `sign-in reopen-google` | The second window of such a scan, when it was opened with `--google-sign-in` |
 | `axcess scan start example.edu --google-sign-in`, `google-sign-in status`, `google-sign-in start-scan`, `google-sign-in reopen-window`, `google-sign-in cancel`, `google-sign-in show ID` | A scan that checks Google files with your Google sign-in |

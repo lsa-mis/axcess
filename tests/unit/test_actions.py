@@ -37,6 +37,7 @@ from audit.config import Settings
 from audit.crawler.search import SearchConfig
 from audit.labels import document_reason
 from audit.scan_defaults import SCAN_DEFAULTS, SIGN_IN_DEFAULTS
+from audit.web.ai_api import SAMPLING_RANGES, UseMyModelRequest
 from audit.web.comparison import MAX_PAGE_SIZE
 from audit.web.launch import SERVER_FILE
 
@@ -159,6 +160,7 @@ def test_an_issue_key_stays_one_part_of_the_address() -> None:
         (404, {"detail": "Scan not found"}, Problem.NOT_FOUND, "There is no report #9."),
         (409, {"detail": "Stop the scan"}, Problem.REFUSED, "Stop the scan"),
         (422, {"detail": [{"msg": "Too big"}]}, Problem.WRONG_INPUT, "Too big"),
+        (507, {"detail": "Disk full"}, Problem.REFUSED, "Disk full"),
         (503, {"detail": "Not now"}, Problem.OTHER, "Not now"),
         (500, None, Problem.OTHER, "status 500"),
     ],
@@ -826,3 +828,86 @@ def test_the_waiting_sign_in_needs_no_id() -> None:
     with pytest.raises(ActionError, match="No sign-in is waiting") as caught:
         _run("sign-in start-scan", _answer(200, {"sign_in": None}))
     assert caught.value.problem == Problem.NOT_FOUND
+
+
+# --------------------------------------------------------------- AI features
+
+
+def _use_my_model(files: list[dict[str, Any]], model: str, **settings: Any) -> dict[str, Any]:
+    """What is sent to use ``model`` when these files were added."""
+    sent: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"my_models": files})
+        sent.append(json.loads(request.content))
+        return httpx.Response(503, json={"detail": "Sent"})
+
+    with pytest.raises(ActionError) as caught:
+        _run("ai use-my-model", handler, model=model, **settings)
+    if not sent:
+        raise caught.value
+    return sent[0]
+
+
+def _model_file(letter: str, name: str, **rest: Any) -> dict[str, Any]:
+    return {
+        "sha256": letter * 64,
+        "name": name,
+        "file": f"{letter}.gguf",
+        "kind": "model",
+        "for_model": None,
+        **rest,
+    }
+
+
+def test_your_own_model_is_found_by_name_and_keeps_its_image_addon() -> None:
+    files = [
+        _model_file("c", "Projector", kind="image_addon", for_model="a" * 64),
+        _model_file("a", "Tiny"),
+        _model_file("b", "Twin"),
+        _model_file("d", "Twin"),
+    ]
+    assert _use_my_model(files, "Tiny", temperature=0.6, top_k=20) == {
+        "model": "a" * 64,
+        "image_addon": "c" * 64,
+        "sampling": {"temp": 0.6, "top-k": 20},
+        "confirm": True,
+    }
+    plain_one = _use_my_model(files, "b.gguf")
+    assert (plain_one["image_addon"], plain_one["sampling"]) == (None, None)
+    with pytest.raises(ActionError, match="2 model files") as caught:
+        _use_my_model(files, "Twin")
+    assert caught.value.problem == Problem.REFUSED
+    with pytest.raises(ActionError, match="There are: Tiny") as caught:
+        _use_my_model(files, "Projector")
+    assert caught.value.problem == Problem.NOT_FOUND
+    with pytest.raises(ActionError, match="A person adds one in the app"):
+        _use_my_model([], "Tiny")
+
+
+def test_the_answer_settings_have_the_servers_names_and_ranges() -> None:
+    given = _action("ai use-my-model").input
+    names = [name for name in given.model_fields if name != "model"]
+    assert len(names) == len(SAMPLING_RANGES)
+    for name, (setting, (low, high)) in zip(names, SAMPLING_RANGES.items(), strict=True):
+        for value in (low, high):
+            sent = given(model="a" * 64, **{name: value}).wire()
+            assert sent["sampling"] == {setting: value}
+            UseMyModelRequest(**sent)
+        for value in (low - 1, high + 1):
+            with pytest.raises(ValidationError):
+                given(model="a" * 64, **{name: value})
+
+
+def test_loading_an_ai_model_is_given_time() -> None:
+    waited: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        waited[request.url.path] = request.extensions["timeout"]["read"]
+        return httpx.Response(200, json={"state": "started", "enabled": True, "reports": []})
+
+    _run("ai start", handler)
+    _run("ai turn", handler, state="on")
+    # The server waits three minutes for a model, for each way it can run it.
+    assert min(waited.values()) >= 600

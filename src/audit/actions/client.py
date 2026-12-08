@@ -41,8 +41,9 @@ ClientName = Literal["command-line", "mcp"]
 DEFAULT_ADDRESS = "http://127.0.0.1:8765"
 #: A large report's issue list takes many seconds to build the first time.
 _TIMEOUT = httpx.Timeout(120.0, connect=5.0)
-#: A ZIP with thousands of images is finished before its first byte is sent.
-_FILE_TIMEOUT = httpx.Timeout(900.0, connect=5.0)
+#: A ZIP with thousands of images is finished before its first byte is sent, and
+#: an AI model is loaded before the answer.
+_SLOW_TIMEOUT = httpx.Timeout(900.0, connect=5.0)
 _FILENAME = re.compile(r'filename="(\w[\w.-]{0,150})"', re.ASCII)
 
 NOT_RUNNING_MESSAGE = (
@@ -167,7 +168,7 @@ def run_action(
     with httpx.Client(
         base_url=server.address,
         headers={"X-Access-Token": server.key, CLIENT_HEADER: client},
-        timeout=_TIMEOUT,
+        timeout=_SLOW_TIMEOUT if action.slow else _TIMEOUT,
         # Never through a proxy on this computer: the key must not leave it.
         trust_env=not is_loopback_host(host),
         transport=transport,
@@ -227,6 +228,9 @@ def _send(http: httpx.Client, method: str, path: str, rest: dict[str, Any], *, m
             response = http.request(method, path, params=rest)
         else:
             response = http.request(method, path, json=rest or None)
+    if response.status_code == 204:
+        # Done, and there is nothing to say about it.
+        return None
     if response.is_success:
         return _read_json(http, response)
     raise _refusal(http, response, missing=missing)
@@ -240,7 +244,7 @@ def _save(
     missing: str,
     new_file: Callable[[str], BinaryIO],
 ) -> SavedFile:
-    with _reaching(http), http.stream("GET", path, params=rest, timeout=_FILE_TIMEOUT) as response:
+    with _reaching(http), http.stream("GET", path, params=rest, timeout=_SLOW_TIMEOUT) as response:
         if not response.is_success:
             response.read()
             raise _refusal(http, response, missing=missing)
@@ -298,6 +302,7 @@ def _refusal(http: httpx.Client, response: httpx.Response, *, missing: str) -> A
         409: Problem.REFUSED,
         422: Problem.WRONG_INPUT,
         429: Problem.REFUSED,
+        507: Problem.REFUSED,
     }.get(response.status_code, Problem.OTHER)
     message = _message(answer, response.status_code)
     if isinstance(answer, dict) and "password" in (answer.get("fields") or ()):

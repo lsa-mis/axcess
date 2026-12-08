@@ -22,7 +22,7 @@ from audit.web import server
 
 #: Lower it when step 9 turns routes into actions. Never raise it: a new route
 #: goes in the catalogue, or in ``LEFT_OUT`` with its reason.
-MOST_NOT_YET = 13
+MOST_NOT_YET = 3
 
 
 @pytest.fixture

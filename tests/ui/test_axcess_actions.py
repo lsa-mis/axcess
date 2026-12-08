@@ -11,15 +11,18 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from support.gguf import gguf
 
 from audit.actions.catalogue import ACTIONS, ScanStart
 from audit.actions.client import ActionError, Problem, Server, run_action
 from audit.actions.files import chosen
+from audit.ai import custom
 from audit.db import repo
 from audit.db.schema import connect
 from audit.web import server
 
 from . import test_fix_suggestions as suggestions
+from ._fake_ai import FakeLlamaRuntime, use_fake_ai
 from ._fake_google_sign_in import FakeGoogleSession
 from ._fake_sign_in import SIGN_IN_BODY, FakeSignInSession, local_client
 from .conftest import through
@@ -592,3 +595,92 @@ def test_what_axcess_checks_and_found(
     assert _do(client, "coverage found")[0]["report"] is None
     roadmap, lines = _do(client, "coverage roadmap")
     assert len(lines) == len(roadmap["shipped"]) + roadmap["counts"]["planned"] + 1
+
+
+@pytest.fixture
+def desktop(
+    seeded_db: tuple[Path, Path, int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[TestClient, FakeLlamaRuntime]]:
+    """The desktop app, with a stand-in for the AI program and its downloads."""
+    monkeypatch.setenv("AUDIT_DESKTOP", "1")
+    monkeypatch.setenv("AUDIT_DATA_DIR", str(tmp_path / "ai-data"))
+    monkeypatch.setattr(custom, "DISK_MARGIN", 0)
+    made = use_fake_ai(monkeypatch.setattr)
+    db_path, blob_dir, _ = seeded_db
+    with TestClient(server.create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        yield client, made[0]
+
+
+def _ai_state(client: TestClient, wanted: str) -> Any:
+    """The AI state once it is ``wanted``: a download ends in a thread."""
+    for _ in range(100):
+        status, _ = _do(client, "ai status")
+        if status["state"] == wanted:
+            break
+        time.sleep(0.02)
+    assert status["state"] == wanted
+    return status
+
+
+def test_ai_is_downloaded_paused_used_and_removed(
+    desktop: tuple[TestClient, FakeLlamaRuntime],
+) -> None:
+    client, runtime = desktop
+    listed, _ = _do(client, "ai models")
+    assert [size["size"] for size in listed["sizes"]] == ["small", "standard", "large"]
+    assert _ai_state(client, "not_set_up")["in_use"] is None
+    with pytest.raises(ActionError, match="Turn them on"):
+        _do(client, "ai start")
+
+    _do(client, "ai download", size="small")
+    with pytest.raises(ActionError, match="Pause it first") as caught:
+        _do(client, "ai download", size="standard")
+    assert caught.value.problem == Problem.REFUSED
+    paused, lines = _do(client, "ai pause-download")
+    assert paused["state"] == "paused"
+    assert "To go on with it: axcess ai download small" in lines
+    runtime.let_through.set()
+    _do(client, "ai download", size="small")
+    assert _ai_state(client, "on")["in_use"]["size"] == "small"
+
+    runtime.stop()
+    assert "To start it again: axcess ai start" in _do(client, "ai status")[1]
+    runtime.refuses = "runtime_failed"
+    with pytest.raises(ActionError, match="could not start") as caught:
+        _do(client, "ai start")
+    assert caught.value.problem == Problem.REFUSED
+    runtime.refuses = None
+    assert _do(client, "ai start")[0]["state"] == "started"
+    _do(client, "ai graphics-card-only", state="on")
+    assert _ai_state(client, "on")["graphics_card_only"] is True
+    _do(client, "ai turn", state="off")
+    assert _ai_state(client, "off")["in_use"]["size"] == "small"
+
+    assert _do(client, "ai remove")[0]["removed"] is True
+    assert _ai_state(client, "not_set_up")["in_use"] is None
+    assert runtime.downloaded == set()
+
+
+def test_a_model_file_a_person_added_is_used(
+    desktop: tuple[TestClient, FakeLlamaRuntime],
+) -> None:
+    client, runtime = desktop
+    runtime.downloaded.add("the program")
+    added = client.put(
+        "/api/ai/my-models",
+        params={"kind": "model", "name": "a.gguf"},
+        content=gguf(name="Tiny\x1b[2J", body=b"weights"),
+    )
+    assert added.status_code == 200
+    used, lines = _do(client, "ai use-my-model", model="a.gguf", temperature=0.6)
+    assert used["in_use"]["own_model"] == used["own_models"][0]["name"]
+    assert "text only" in lines[0]
+    assert "\x1b" not in "".join(lines)
+    assert _ai_state(client, "on")["in_use"]["size"] is None
+
+
+def test_ai_features_are_only_in_the_desktop_app(client: TestClient) -> None:
+    for name, given in (("ai status", {}), ("ai turn", {"state": "off"}), ("ai remove", {})):
+        with pytest.raises(ActionError, match="only in the Axcess desktop app") as caught:
+            _do(client, name, **given)
+        assert caught.value.problem == Problem.NOT_FOUND

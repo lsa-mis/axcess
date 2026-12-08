@@ -26,6 +26,9 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from audit.actions import plain
 from audit.actions.web_address import with_scheme
 from audit.labels import (
+    AI_ISOLATION_REASON_LABEL,
+    AI_RUNTIME_START_LABEL,
+    AI_TIER_DESCRIPTION,
     ALT_VERDICT_LABEL,
     CHANGE_LABEL,
     DOCUMENT_CHECK_NAME,
@@ -102,6 +105,8 @@ class Action(Generic[Given]):
     saves_file: bool = False
     #: It visits a website, so it reaches beyond this computer.
     visits_site: bool = False
+    #: It loads an AI model before it answers, which can take minutes.
+    slow: bool = False
     #: A route to read first, and how its answer completes the input. Not read
     #: when its address needs an input that was left out.
     fill: tuple[str, Callable[[Given, Any], Given]] | None = None
@@ -194,6 +199,9 @@ AltTextWord = Literal[
 CheckedByWord = Literal["checks", "partly-checks", "ai-hints", "you-check"]
 KindWord = Literal["occurrence", "image-on-page"]
 RatingWord = Literal["helpful", "not-helpful", "none"]
+#: The sizes offered (``audit.ai.catalog``).
+AiSizeWord = Literal["small", "standard", "large"]
+OnOffWord = Literal["on", "off"]
 DocumentResultWord = Literal["mostly-sure", "not-sure", "could-not-check"]
 ChangeWord = Literal["new", "still-found", "no-longer-found"]
 FileWord = Literal[
@@ -447,6 +455,84 @@ ImageId = Field(
 
 class NoInput(ActionInput):
     pass
+
+
+class AiStatus(ActionInput):
+    #: The setup, which the running service does not know (``_with_ai_setup``).
+    _setup: dict[str, Any] = PrivateAttr(default_factory=dict)
+
+
+class AiStart(ActionInput):
+    def wire(self) -> dict[str, Any]:
+        return {"confirm": True}
+
+
+class AiTurn(ActionInput):
+    state: OnOffWord = Field(
+        description="Turning it off keeps the models, stops only Axcess's own AI service, and "
+        "needs current AI work to be finished first."
+    )
+
+    def wire(self) -> dict[str, Any]:
+        return {"enabled": self.state == "on"}
+
+
+class AiGraphicsCardOnly(ActionInput):
+    state: OnOffWord = Field(
+        description="On: faster when the models fit in the graphics card's memory, and AI does "
+        "not start when they do not. Off: what does not fit there uses the computer's memory."
+    )
+
+    def wire(self) -> dict[str, Any]:
+        return {"gpu_only": self.state == "on"}
+
+
+class AiDownload(ActionInput):
+    size: AiSizeWord = Field(serialization_alias="tier", description="The size of the AI models.")
+
+
+def _answer_setting(low: float, high: float, what: str) -> Any:
+    """One of the model maker's settings. The ranges are the server's
+    (``SAMPLING_RANGES``)."""
+    return Field(
+        default=None, exclude=True, ge=low, le=high, description=f"{what}, {low:g} to {high:g}."
+    )
+
+
+class AiUseMyModel(ActionInput):
+    model: str = Field(
+        min_length=1,
+        description="The name or model_id of a model file that was added to Axcess before.",
+    )
+    temperature: float | None = _answer_setting(0, 2, "Randomness")
+    top_p: float | None = _answer_setting(0, 1, "Word choice by share")
+    top_k: int | None = _answer_setting(0, 1000, "Word choice by count")
+    min_p: float | None = _answer_setting(0, 1, "Least likely word kept")
+    presence_penalty: float | None = _answer_setting(
+        -2, 2, "How much to avoid words it has used (presence penalty)"
+    )
+    repeat_penalty: float | None = _answer_setting(
+        0, 2, "How much to avoid repeating itself (repeat penalty)"
+    )
+    #: The file that lets this model look at images, if one was added with it.
+    _image_addon: str | None = PrivateAttr(default=None)
+
+    def wire(self) -> dict[str, Any]:
+        settings = {
+            "temp": self.temperature,
+            "top-p": self.top_p,
+            "top-k": self.top_k,
+            "min-p": self.min_p,
+            "presence-penalty": self.presence_penalty,
+            "repeat-penalty": self.repeat_penalty,
+        }
+        chosen = {name: value for name, value in settings.items() if value is not None}
+        return {
+            "model": self.model,
+            "image_addon": self._image_addon,
+            "sampling": chosen or None,
+            "confirm": True,
+        }
 
 
 SuggestionNumber = Field(
@@ -2025,6 +2111,155 @@ def _roadmap(_given: NoInput, answer: Any) -> Any:
     }
 
 
+AI_FEATURES = "/settings/ai"
+
+
+def _with_ai_setup(given: AiStatus, setup: Any) -> AiStatus:
+    given._setup = setup
+    return given
+
+
+def _ai_in_use(setup: Any) -> dict[str, Any] | None:
+    """The models AI is set up with, without the service's own addresses."""
+    current = setup["current"]
+    if current is None:
+        return None
+    own = current["custom_model"]
+    files = {file["sha256"]: file["name"] for file in setup["my_models"]}
+    return {
+        "own_ollama": current["source"] == "system",
+        "size": None if current["tier"] == "custom" else current["tier"],
+        "own_model": files.get(own["gguf"]["sha256"], own["tag"]) if own else None,
+        "text_model": current["text_model"],
+        "image_model": current["vision_model"] or None,
+    }
+
+
+def _ai_status(given: AiStatus, running: Any) -> Any:
+    """The one state the app shows (``AiStatus.tsx``), from the setup and the service."""
+    setup = given._setup
+    in_use = _ai_in_use(setup)
+    ready = in_use is not None and (
+        in_use["own_ollama"]
+        or in_use["own_model"] is not None
+        or any(size["id"] == in_use["size"] and size["installed"] for size in setup["tiers"])
+    )
+    if in_use is None or not ready:
+        state = "not_set_up"
+    elif not setup["preferences"]["enabled"]:
+        state = "off"
+    elif in_use["own_ollama"] or (running["running"] and running["isolated"]):
+        state = "on"
+    else:
+        state = "starting" if running["starting"] else "stopped"
+    reason = running["reason"] if state == "stopped" else None
+    return {
+        "state": state,
+        "reason": reason and AI_ISOLATION_REASON_LABEL.get(reason, reason),
+        "memory_warning": running["memory_warning"],
+        "in_use": in_use,
+        "graphics_card_only": setup["preferences"]["gpu_only"],
+        "download": setup["install"],
+        "app_address": AI_FEATURES,
+    }
+
+
+def _ai_models(_given: ActionInput, setup: Any) -> Any:
+    addons = {file["for_model"] for file in setup["my_models"] if file["kind"] == "image_addon"}
+    return {
+        "computer": setup["hardware"],
+        "can_run_ai": setup["program"]["available_for_this_computer"],
+        "recommended": setup["recommended"],
+        "sizes": [
+            {
+                "size": size["id"],
+                "about": AI_TIER_DESCRIPTION[size["id"]],
+                "for_memory_gb": size["min_memory_gb"],
+                "download_bytes": size["download_bytes"],
+                "fits": size["fits"],
+                "refused": size["refused"],
+                "downloaded": size["installed"],
+                "text_model": size["text"],
+                "image_model": size["vision"],
+            }
+            for size in setup["tiers"]
+        ],
+        "in_use": _ai_in_use(setup),
+        "own_models": [
+            {
+                "model_id": file["sha256"],
+                "name": file["name"],
+                "file": file["file"],
+                "size_bytes": file["size"],
+                "reads_images": file["sha256"] in addons,
+            }
+            for file in setup["my_models"]
+            if file["kind"] == "model"
+        ],
+        "app_address": AI_FEATURES,
+    }
+
+
+def _ai_started(_given: AiStart, answer: Any) -> Any:
+    state = answer["state"]
+    if state not in {"started", "already_running"}:
+        # The app's words for this one point at its own screen ("below").
+        why = (
+            "The AI program or models are missing. Choose a size and download it."
+            if state == "model_missing"
+            else AI_ISOLATION_REASON_LABEL.get(answer["reason"]) or AI_RUNTIME_START_LABEL[state]
+        )
+        raise RefusedError(why)
+    return {"state": state, "app_address": AI_FEATURES}
+
+
+def _ai_turned(_given: AiTurn, answer: Any) -> Any:
+    return {"on": answer["enabled"], "app_address": AI_FEATURES}
+
+
+def _ai_graphics(_given: AiGraphicsCardOnly, answer: Any) -> Any:
+    # Not whether AI is on: the server starts it again, and says nothing here
+    # when that fails. ``ai status`` does.
+    return {"graphics_card_only": answer["gpu_only"], "app_address": AI_FEATURES}
+
+
+def _ai_download(_given: ActionInput, answer: Any) -> Any:
+    return _with_address(answer, AI_FEATURES)
+
+
+def _ai_removed(_given: NoInput, _answer: None) -> Any:
+    return {"removed": True, "app_address": AI_FEATURES}
+
+
+def _my_model(given: AiUseMyModel, setup: Any) -> AiUseMyModel:
+    """The file that was meant, and the image add-on that was added with it."""
+    files = setup["my_models"]
+    models = [file for file in files if file["kind"] == "model"]
+    if not models:
+        raise NotThereError(
+            "No model file has been added to Axcess. A person adds one in the app: Settings, AI "
+            "features, Your own model."
+        )
+    meant = [file for file in models if given.model in (file["sha256"], file["name"], file["file"])]
+    if not meant:
+        raise NotThereError(
+            f"No model file that was added is called “{given.model}”. There are: "
+            f"{', '.join(file['name'] for file in models)}."
+        )
+    if len(meant) > 1:
+        raise RefusedError(
+            f"{len(meant)} model files are called “{given.model}”. Use the model_id of the one "
+            "you mean."
+        )
+    chosen = meant[0]["sha256"]
+    found = given.model_copy(update={"model": chosen})
+    found._image_addon = next(
+        (f["sha256"] for f in files if f["kind"] == "image_addon" and f["for_model"] == chosen),
+        None,
+    )
+    return found
+
+
 def _address_checked(given: AddressCheck, answer: Any) -> Any:
     if answer["error"]:
         raise RefusedError(answer["error"])
@@ -2111,6 +2346,8 @@ GROUPS = {
     "of those with text in them.",
     "suggestion": "Ask the AI model on this computer how to fix one occurrence, and read its "
     "answer.",
+    "ai": "See, download, start and remove the AI models that run on this computer. Only in the "
+    "desktop app.",
     "coverage": "Show which WCAG criteria Axcess checks, and what a person must check.",
     "sign-in": "Scan a site that needs a sign-in. A person signs in, in a window on this computer.",
     "google-sign-in": "The Google sign-in that a scan can ask for first, to check Google files.",
@@ -2125,6 +2362,10 @@ _NO_SUGGESTION = "Report #{report} has no AI suggestion #{suggestion}, or there 
 _SIGN_IN_ENDED = (
     "This sign-in has ended. Axcess keeps a sign-in only while it runs, and for 30 minutes after "
     "its window was closed."
+)
+_NO_AI_HERE = (
+    "AI features are set up this way only in the Axcess desktop app. On a shared server, the "
+    "administrator sets them up."
 )
 _FILL_SIGN_IN = ("/api/local-sign-ins/current", _the_waiting_one)
 _FILL_GOOGLE_SIGN_IN = ("/api/google-sign-ins/current", _the_waiting_one)
@@ -2721,6 +2962,115 @@ ACTIONS: tuple[Action[Any], ...] = (
         result=_suggestion,
         lines=plain.suggestion_rated,
         page_text=_SUGGESTION_PAGE_TEXT,
+    ),
+    Action(
+        name="ai status",
+        summary="Say whether AI is on, which models it uses, and how far a download is.",
+        input=AiStatus,
+        method="GET",
+        path="/api/ai/runtime",
+        missing=_NO_AI_HERE,
+        fill=("/api/ai/plan", _with_ai_setup),
+        result=_ai_status,
+        lines=plain.ai_status,
+    ),
+    Action(
+        name="ai models",
+        summary="List the sizes of AI models with their download size, the one that suits this "
+        "computer, and the model files a person added.",
+        input=NoInput,
+        method="GET",
+        path="/api/ai/plan",
+        missing=_NO_AI_HERE,
+        result=_ai_models,
+        lines=plain.ai_models,
+    ),
+    Action(
+        name="ai download",
+        summary="Download the AI models of one size, a few gigabytes, then turn AI on with them. "
+        "It also goes on with a download that was paused. It answers at once, and the download "
+        "goes on.",
+        input=AiDownload,
+        method="POST",
+        path="/api/ai/install",
+        missing=_NO_AI_HERE,
+        result=_ai_download,
+        lines=plain.ai_download,
+        visits_site=True,
+    ),
+    Action(
+        name="ai pause-download",
+        summary="Pause the download of AI models. What is already downloaded is kept.",
+        input=NoInput,
+        method="DELETE",
+        path="/api/ai/install",
+        missing=_NO_AI_HERE,
+        result=_ai_download,
+        lines=plain.ai_download,
+    ),
+    Action(
+        name="ai turn",
+        summary="Turn AI on or off. It downloads nothing and deletes nothing.",
+        input=AiTurn,
+        method="PUT",
+        path="/api/ai/preferences",
+        missing=_NO_AI_HERE,
+        result=_ai_turned,
+        lines=plain.ai_turned,
+        slow=True,
+    ),
+    Action(
+        name="ai start",
+        summary="Start the AI service again when AI is on and the service has stopped.",
+        input=AiStart,
+        method="POST",
+        path="/api/ai/runtime/start",
+        missing=_NO_AI_HERE,
+        result=_ai_started,
+        lines=plain.ai_started,
+        slow=True,
+    ),
+    Action(
+        name="ai graphics-card-only",
+        summary="Choose whether AI runs on the graphics card only. AI that is running starts "
+        "again, so look at its status afterwards.",
+        input=AiGraphicsCardOnly,
+        method="PUT",
+        path="/api/ai/preferences",
+        missing=_NO_AI_HERE,
+        result=_ai_graphics,
+        lines=plain.ai_graphics,
+        slow=True,
+    ),
+    Action(
+        name="ai use-my-model",
+        summary="Use a model file that a person added to Axcess, instead of a size. Leave its "
+        "answer settings out for the most predictable answers, or copy them from the model's own "
+        "page.",
+        input=AiUseMyModel,
+        method="POST",
+        path="/api/ai/my-models/use",
+        missing=_NO_AI_HERE,
+        fill=("/api/ai/plan", _my_model),
+        result=_ai_models,
+        lines=plain.ai_own_model_used,
+        slow=True,
+    ),
+    Action(
+        name="ai remove",
+        summary="Turn AI off and delete the AI program, models and model files that Axcess keeps. "
+        "Reports are not changed.",
+        input=NoInput,
+        method="DELETE",
+        path="/api/ai",
+        missing=_NO_AI_HERE,
+        result=_ai_removed,
+        lines=plain.ai_removed,
+        confirm=lambda _given: (
+            "Remove AI features? This turns AI off and deletes the AI files Axcess keeps: what it "
+            "downloaded, and its copies of your own model files. Reports are not changed."
+        ),
+        for_good=True,
     ),
     Action(
         name="coverage list",
