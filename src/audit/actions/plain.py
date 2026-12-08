@@ -196,9 +196,7 @@ def report_settings(_given: catalogue.OneReport, result: Any) -> Iterator[str]:
     search = result["site_search"]
     yield f"Site search: {'On' if search else 'Off'}"
     if result["sign_in_scan"]:
-        yield "It was a sign-in scan. Start such a scan in the app."
-    if result["google_sign_in"]:
-        yield "It was signed in to Google for the document check."
+        yield "It was a sign-in scan. To make another: axcess sign-in open ADDRESS"
     yield f"In the app: {result['app_address']}"
     yield PAGE_TEXT_NOTICE
 
@@ -509,8 +507,12 @@ def _changed(what: str, result: Any) -> Iterator[str]:
 # -------------------------------------------------------------------- scans
 
 
-def scan_started(_given: catalogue.ScanStart, result: Any) -> Iterator[str]:
+def scan_started(_given: Any, result: Any) -> Iterator[str]:
     number = result["scan_id"]
+    if number is None:
+        yield "The scan has not started yet: it waits for a person to sign in to Google."
+        yield from google_sign_in(_given, result["google_sign_in"])
+        return
     yield f"The scan has started. It makes report #{number}."
     yield f"To see how far it is: axcess scan status {number}"
     yield f"In the app: {result['app_address']}"
@@ -1138,3 +1140,101 @@ def _can(state: Any, what: str, how: str = "") -> str:
         return f"{what}: can be used. {how}".rstrip()
     reason = state.get("reason") or "It is not installed."
     return f"{what}: cannot be used. {text(reason)}"
+
+
+# ------------------------------------------------------------------ sign-ins
+
+
+def sign_in(_given: Any, result: Any) -> Iterator[str]:
+    yield from _sign_in_lines("sign-in", result)
+
+
+def google_sign_in(_given: Any, result: Any) -> Iterator[str]:
+    yield from _sign_in_lines("google-sign-in", result)
+
+
+def current_sign_in(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
+    waiting = result["sign_in"]
+    if waiting is None:
+        yield "No sign-in is waiting."
+        return
+    # Only a sign-in to a site says which site it is.
+    yield from _sign_in_lines("sign-in" if "site" in waiting else "google-sign-in", waiting)
+
+
+def _sign_in_lines(group: str, result: Any) -> Iterator[str]:
+    """Where a sign-in stands and what to do next, as the app's card says it."""
+    what = "Google sign-in" if group == "google-sign-in" else "Sign-in"
+    where = f" to {text(result['site'])}" if result.get("site") else ""
+    yield f"{what}{where}: {_SIGN_IN_STATUS[result['status']]}"
+    if result["error"]:
+        yield text(result["error"])
+    if result["already_waiting"]:
+        yield (
+            "It was already waiting. Axcess keeps one at a time, so no new window was opened. Its "
+            f"scan would start at {text(result['address'])}"
+        )
+    waiting = result["status"] == "awaiting_authentication"
+    google = result.get("google")
+    if waiting or result["status"] == "opening_browser":
+        yield f"ID: {result['sign_in_id']}"
+    if result["status"] == "opening_browser":
+        yield f"To see when it is open, and what to do then: axcess {group} status"
+    if waiting:
+        yield from _window(result["window_open"], f"axcess {group} reopen-window")
+        if google:
+            yield f"Google sign-in: {_SIGN_IN_STATUS[google['status']]}"
+            if google["error"]:
+                yield text(google["error"])
+            if google["status"] == "awaiting_authentication":
+                yield from _window(google["window_open"], "axcess sign-in reopen-google")
+        if group == "sign-in" and result["needs_google"] and not google:
+            yield "When you are signed in to the site, go on to Google: axcess sign-in open-google"
+        else:
+            yield f"When you are signed in: axcess {group} start-scan"
+        yield (
+            "When no window is open, Axcess keeps the sign-in for "
+            f"{result['keep_minutes']} minutes, then forgets it."
+        )
+    if waiting or result["status"] == "opening_browser":
+        yield f"To cancel it: axcess {group} cancel"
+        yield f"In the app: {result['app_address']}"
+
+
+def _window(is_open: bool, reopen: str) -> Iterator[str]:
+    if is_open:
+        yield "Its window is open on this computer. Sign in there, with every step it asks for."
+    else:
+        yield f"Its window is closed. Axcess has kept the sign-in. To open it again: {reopen}"
+
+
+_SIGN_IN_STATUS = {
+    "opening_browser": "Opening the window",
+    "awaiting_authentication": "Waiting for you",
+    "cancelled": "Cancelled. Axcess closed the window and forgot the sign-in.",
+    "expired": "Ended. It was not used in time, so Axcess forgot it.",
+    "failed": "The window could not be opened",
+}
+
+
+def signed_in_scan_started(given: Any, result: Any) -> Iterator[str]:
+    yield from scan_started(given, result)
+    yield (
+        "It is a report made with a sign-in. This command and AI agents can use it only if you "
+        "allow it in the app: Settings, Command and AI agents."
+    )
+
+
+def sign_in_scan(_given: catalogue.OneReport, result: Any) -> Iterator[str]:
+    status = result["status"]
+    said = _SIGNED_IN_SCAN.get(status) or SCAN_STATUS_LABEL.get(status, text(status))
+    yield f"Report #{result['scan_id']}: {said}"
+    if result["error"]:
+        yield text(result["error"])
+    yield f"In the app: {result['app_address']}"
+
+
+_SIGNED_IN_SCAN = {
+    "verifying_authentication": "Taking over the sign-in from the window",
+    "scanning": "Scanning while signed in",
+}

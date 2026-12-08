@@ -76,6 +76,9 @@ what the person told you. The scan's results, and what you think of them, are ne
 some problems, and a person must check the rest.
 - Scan only sites the person owns or may test. By default a scan presses the submit buttons of \
 forms, empty, and stops them from being sent.
+- A sign-in is the person's: they sign in themselves, in the window that opens. Never ask for a \
+password or a code. Start the scan only after they tell you that they are signed in. You can use \
+that report only if they allow it in the app's Settings.
 - Use open_screen to show the person what you mean. Addresses are in "app_address".
 """
 

@@ -15,9 +15,10 @@ turned into the stored values (``false_positive``) by each input's ``wire``.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Generic, Literal, TypeVar
+from functools import partial
+from typing import Any, Generic, Literal, Self, TypeVar
 from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
@@ -38,7 +39,7 @@ from audit.labels import (
     SUGGESTION_ERROR_LABEL,
     document_reason,
 )
-from audit.scan_defaults import SCAN_DEFAULTS
+from audit.scan_defaults import SCAN_DEFAULTS, SIGN_IN_DEFAULTS
 
 _PATH_FIELD = re.compile(r"\{(\w+)(?::\w+)?\}")
 
@@ -826,40 +827,39 @@ class ExpertReviewUpdate(ActionInput):
         return sent
 
 
-def _default(setting: str) -> str:
+def _default(setting: str, defaults: Mapping[str, Any]) -> str:
     """The default, in words, for a choice's help: from the one set of them."""
-    value = SCAN_DEFAULTS[setting]
+    value = defaults[setting]
     if isinstance(value, bool):
         # A ``skip_*`` setting that is on means the check is off.
         return "On" if value != setting.startswith("skip_") else "Off"
     return f"{value:,}" if isinstance(value, int) else str(value)
 
 
-def _choice(setting: str, text: str, **limits: Any) -> Any:
+def _choice(
+    setting: str, text: str, defaults: Mapping[str, Any] = SCAN_DEFAULTS, **limits: Any
+) -> Any:
     """An optional choice of New scan. Left out, the server's default applies."""
     return Field(
         default=None,
         serialization_alias=setting,
-        description=f"{text} Default: {_default(setting)}.",
+        description=f"{text} Default: {_default(setting, defaults)}.",
         **limits,
     )
+
+
+_sign_in_choice = partial(_choice, defaults=SIGN_IN_DEFAULTS)
 
 
 # A comment, not a docstring: a model's docstring is in its JSON schema, where an
 # agent reads it.
 #
-# New scan's choices for a public website, under the same words.
+# New scan's choices, under the same words, for both kinds of scan.
 #
 # The checks are named for what they do, so each can be turned on or off
 # (``--keyboard-check``, ``--no-keyboard-check``); ``wire`` turns them into
-# the server's ``skip_*`` settings. One part of New scan is not here yet
-# (plan, step 9): the Google sign-in, which a person finishes in a window.
-class ScanStart(ActionInput):
-    address: str = Field(
-        serialization_alias="url",
-        min_length=1,
-        description="The website address to start from, such as https://www.example.edu/.",
-    )
+# the server's ``skip_*`` settings.
+class ScanChoices(ActionInput):
     settings_of: int | None = Field(
         default=None,
         serialization_alias="scan_id",
@@ -913,6 +913,12 @@ class ScanStart(ActionInput):
         "skip_documents",
         "Check the documents the pages link to. Downloads each one once, also from other sites, "
         "and keeps the result, not the file.",
+    )
+    google_sign_in: bool | None = _choice(
+        "google_sign_in",
+        "A person first signs in to Google, in a window on this computer, so that the document "
+        "check can also open Google files that need it. It changes nothing in them. When the scan "
+        "ends, Axcess signs out and deletes that browser's data.",
     )
     image_text_check: bool | None = _choice("skip_ocr", "Read text inside images (OCR).")
     ai_image_check: bool | None = _choice(
@@ -982,7 +988,7 @@ class ScanStart(ActionInput):
     _stored: dict[str, Any] = PrivateAttr(default_factory=dict)
 
     @model_validator(mode="after")
-    def _a_whole_search(self) -> ScanStart:
+    def _a_whole_search(self) -> Self:
         for typed in (*(self.search_for or ()), *(self.search_choose or ())):
             if not all(_search_words(typed)):
                 raise ValueError(f"Write a label, =, and the words: Search=parking, not {typed}.")
@@ -993,11 +999,13 @@ class ScanStart(ActionInput):
         return self
 
     @model_validator(mode="after")
-    def _no_two_answers(self) -> ScanStart:
+    def _no_two_answers(self) -> Self:
         if self.every_page and self.max_pages is not None:
             raise ValueError("Choose a page limit or every page, not both.")
         if self.send_empty_forms and self.form_check is False:
             raise ValueError("Sending empty forms needs the form check.")
+        if self.google_sign_in and self.document_check is False:
+            raise ValueError("The Google sign-in is for the document check. Keep that check on.")
         return self
 
     def wire(self) -> dict[str, Any]:
@@ -1017,9 +1025,9 @@ class ScanStart(ActionInput):
             stored.pop("all_pages", None)
         if self.form_check is False:
             stored.pop("send_empty_forms", None)
-        sent = {**stored, **sent}
-        sent["url"] = with_scheme(self.address)
-        return sent
+        if self.document_check is False:
+            stored.pop("google_sign_in", None)
+        return {**stored, **sent}
 
     def _search(self) -> dict[str, Any]:
         fields = []
@@ -1044,6 +1052,92 @@ class ScanStart(ActionInput):
         }
 
 
+class ScanStart(ScanChoices):
+    address: str = Field(
+        serialization_alias="url",
+        min_length=1,
+        description="The website address to start from, such as https://www.example.edu/.",
+    )
+
+    def wire(self) -> dict[str, Any]:
+        return {**super().wire(), "url": with_scheme(self.address)}
+
+
+# The five choices with another default, or that mean more behind a sign-in, are
+# written again (``SIGN_IN_DEFAULTS``, and ``SIGN_IN_NOTES`` in the form).
+class SignInOpen(ScanChoices):
+    address: str = Field(
+        serialization_alias="seed_url",
+        min_length=1,
+        description="The https:// address to start from. The sign-in window opens there.",
+    )
+    ignore_robots: bool | None = _sign_in_choice(
+        "ignore_robots", "Visit pages the site's robots.txt asks scanners to skip."
+    )
+    form_check: bool | None = _sign_in_choice(
+        "skip_forms",
+        "Check that forms describe their errors. Presses each form's submit button once, as the "
+        "person signed in, with nothing typed, and stops the form from being sent.",
+    )
+    send_empty_forms: bool | None = _sign_in_choice(
+        "send_empty_forms",
+        "Let the form check send empty forms to the site, from the account of the person signed "
+        "in. Only on a site you own or a test site.",
+    )
+    image_text_check: bool | None = _sign_in_choice(
+        "skip_ocr",
+        "Read text inside images (OCR). Choosing it allows Axcess to save images from signed-in "
+        "pages, and their text, on this computer.",
+    )
+    requests_per_second: float | None = _sign_in_choice(
+        "rps", "Page requests per second.", ge=0.1, le=5
+    )
+    workers: int | None = _sign_in_choice(
+        "workers", "How many pages to work on at once.", ge=1, le=8
+    )
+
+    @model_validator(mode="after")
+    def _images_first(self) -> Self:
+        if self.ai_image_check and not self.image_text_check:
+            raise ValueError("The AI image check needs the image text check. Choose both.")
+        return self
+
+    def wire(self) -> dict[str, Any]:
+        sent = {**super().wire(), "seed_url": with_scheme(self.address)}
+        # The form's two boxes. The first is the question that the command asks
+        # and that an agent's program puts to the person (``confirm``). The
+        # second is choosing the check that saves the images.
+        return {
+            **sent,
+            "authorization_acknowledged": True,
+            "image_analysis_acknowledged": bool(self.image_text_check),
+        }
+
+
+class WaitingSignIn(ActionInput):
+    sign_in: str | None = Field(
+        default=None,
+        serialization_alias="sign_in_id",
+        description="The sign-in's ID. Left out: the one that is waiting.",
+    )
+
+
+class OneSignIn(ActionInput):
+    sign_in: str = Field(
+        serialization_alias="sign_in_id",
+        min_length=1,
+        description="The sign-in's ID (sign_in_id), from when it was opened.",
+    )
+
+
+def _the_waiting_one(given: WaitingSignIn, answer: Any) -> WaitingSignIn:
+    if given.sign_in is not None:
+        return given
+    if answer["sign_in"] is None:
+        raise NotThereError("No sign-in is waiting.")
+    return given.model_copy(update={"sign_in": answer["sign_in"]["sign_in_id"]})
+
+
 #: The choices that came with a name the person picked or typed for the browser.
 #: The server never gives that name back (``audit.web.scan_settings``).
 _BROWSER_CHOICES = {"chrome", "axcess"}
@@ -1063,19 +1157,28 @@ def _search_target(typed: str) -> dict[str, str]:
     }
 
 
-def _with_settings_of(given: ScanStart, answer: Any) -> ScanStart:
+def _with_settings_of(given: ScanChoices, answer: Any) -> ScanChoices:
     stored = answer["settings"]
-    if answer["mode"] == "login":
-        raise RefusedError(f"Report #{given.settings_of} was a scan with a sign-in.")
+    signed_in = isinstance(given, SignInOpen)
+    if (answer["mode"] == "login") != signed_in:
+        raise RefusedError(
+            f"The scan of report #{given.settings_of} was made "
+            f"{'without' if signed_in else 'with'} a sign-in to the site, so its settings are for "
+            "the other kind of scan."
+        )
+    if signed_in and not stored["skip_ocr"] and given.image_text_check is None:
+        raise RefusedError(
+            f"The scan of report #{given.settings_of} saved images from signed-in pages, and "
+            "their text. Say again whether this one may: choose the image text check, or no "
+            "image text check."
+        )
     if stored["user_agent_choice"] not in _BROWSER_CHOICES and given.browser_name is None:
         raise RefusedError(
             f"The scan of report #{given.settings_of} sent a browser name that Axcess does not "
             "repeat. Choose one (browser name)."
         )
     given._stored = {
-        name: value
-        for name, value in stored.items()
-        if name not in {"url", "user_agent", "google_sign_in"}
+        name: value for name, value in stored.items() if name not in {"url", "user_agent"}
     }
     return given
 
@@ -1111,8 +1214,8 @@ def _report_list(given: ReportList, answer: Any) -> Any:
 def _report_settings(given: OneReport, answer: Any) -> Any:
     """The settings as ``scan start`` takes them, so a scan can be repeated."""
     stored = answer["settings"]
-    choices = {}
-    for name, field in ScanStart.model_fields.items():
+    choices = {"address": stored["url"]}
+    for name, field in ScanChoices.model_fields.items():
         setting = field.serialization_alias or name
         if setting not in stored:
             continue
@@ -1126,7 +1229,6 @@ def _report_settings(given: OneReport, answer: Any) -> Any:
     return {
         "report": given.report,
         "sign_in_scan": answer["mode"] == "login",
-        "google_sign_in": stored["google_sign_in"],
         "site_search": stored["search"],
         "choices": choices,
         "app_address": report_address(given.report),
@@ -1858,7 +1960,33 @@ def _sign_in_ready(_given: NoInput, answer: Any) -> Any:
 
 
 def _started(_given: ActionInput, answer: Any) -> Any:
+    waiting = answer.get("google_sign_in")
+    if waiting:
+        return {"scan_id": None, "google_sign_in": _sign_in(_given, waiting)}
     return _with_address(answer, report_address(answer["scan_id"]))
+
+
+NEW_SCAN = "/scans/new"
+
+
+def _sign_in(_given: ActionInput, answer: Any) -> Any:
+    """A sign-in as a program needs it: no scan settings, only the address."""
+    settings = answer.get("settings")
+    kept = {name: value for name, value in answer.items() if name != "settings"}
+    return {
+        **kept,
+        "address": settings and settings["url"],
+        "needs_google": bool(settings and settings["google_sign_in"]),
+        "app_address": NEW_SCAN,
+    }
+
+
+def _current_sign_in(given: NoInput, answer: Any) -> Any:
+    return {"sign_in": answer["sign_in"] and _sign_in(given, answer["sign_in"])}
+
+
+def _sign_in_scan(given: OneReport, answer: Any) -> Any:
+    return _with_address(answer, report_address(given.report))
 
 
 def _stopped(given: OneReport, answer: Any) -> Any:
@@ -1901,6 +2029,8 @@ GROUPS = {
     "of those with text in them.",
     "suggestion": "Ask the AI model on this computer how to fix one occurrence, and read its "
     "answer.",
+    "sign-in": "Scan a site that needs a sign-in. A person signs in, in a window on this computer.",
+    "google-sign-in": "The Google sign-in that a scan can ask for first, to check Google files.",
     "scan": "Start, continue and stop a scan, and see how far it is.",
 }
 
@@ -1909,6 +2039,12 @@ _NO_PAGE = "Report #{report} has no page #{page}, or there is no such report."
 _NO_IMAGE = "Report #{report} has no image with image_id {image_id}, or there is no such report."
 _NO_IMAGE_NUMBER = "There is no image #{image}."
 _NO_SUGGESTION = "Report #{report} has no AI suggestion #{suggestion}, or there is no such report."
+_SIGN_IN_ENDED = (
+    "This sign-in has ended. Axcess keeps a sign-in only while it runs, and for 30 minutes after "
+    "its window was closed."
+)
+_FILL_SIGN_IN = ("/api/local-sign-ins/current", _the_waiting_one)
+_FILL_GOOGLE_SIGN_IN = ("/api/google-sign-ins/current", _the_waiting_one)
 _SUGGESTION_PAGE_TEXT = ("answer",)
 _NO_DOCUMENT = "Report #{report} has no document #{document}, or there is no such report."
 _NOT_ON_PAGE = "Report #{report} has no document #{document} on page #{page}."
@@ -2502,6 +2638,175 @@ ACTIONS: tuple[Action[Any], ...] = (
         result=_suggestion,
         lines=plain.suggestion_rated,
         page_text=_SUGGESTION_PAGE_TEXT,
+    ),
+    Action(
+        name="sign-in open",
+        summary="Open a browser window on this computer, where a person signs in to the site to "
+        "scan. The scan starts later, when they say they are signed in. Only when the site owner "
+        "allows it, with a test account that has only the access it needs.",
+        input=SignInOpen,
+        method="POST",
+        path="/api/local-login-scans",
+        missing="There is no report #{settings_of} to take settings from.",
+        fill=("/api/scans/{scan_id:int}/settings", _with_settings_of),
+        confirm=lambda _given: (
+            "Does the site owner allow this scan, and will you sign in with a test account that "
+            "has only the access it needs? You type your password into the website, never into "
+            "Axcess."
+        ),
+        result=_sign_in,
+        lines=plain.sign_in,
+        visits_site=True,
+    ),
+    Action(
+        name="sign-in status",
+        summary="Show the sign-in that is waiting on this computer, if there is one.",
+        input=NoInput,
+        method="GET",
+        path="/api/local-sign-ins/current",
+        result=_current_sign_in,
+        lines=plain.current_sign_in,
+    ),
+    Action(
+        name="sign-in show",
+        summary="Show one sign-in by its ID, also when it has ended, with the reason.",
+        input=OneSignIn,
+        method="GET",
+        path="/api/local-sign-ins/{sign_in_id}",
+        missing=_SIGN_IN_ENDED,
+        result=_sign_in,
+        lines=plain.sign_in,
+    ),
+    Action(
+        name="sign-in start-scan",
+        summary="Start the scan, once the person has said that they are signed in. It makes a new "
+        "report.",
+        input=WaitingSignIn,
+        method="POST",
+        path="/api/local-sign-ins/{sign_in_id}/start",
+        missing=_SIGN_IN_ENDED,
+        fill=_FILL_SIGN_IN,
+        result=_started,
+        lines=plain.signed_in_scan_started,
+        visits_site=True,
+    ),
+    Action(
+        name="sign-in reopen-window",
+        summary="Open the sign-in window again after it was closed. Axcess has kept the sign-in.",
+        input=WaitingSignIn,
+        method="POST",
+        path="/api/local-sign-ins/{sign_in_id}/reopen",
+        missing=_SIGN_IN_ENDED,
+        fill=_FILL_SIGN_IN,
+        result=_sign_in,
+        lines=plain.sign_in,
+        visits_site=True,
+    ),
+    Action(
+        name="sign-in open-google",
+        summary="Open the second window, where the person signs in to Google, for a scan that "
+        "asked for it. Do this when they are signed in to the site.",
+        input=WaitingSignIn,
+        method="POST",
+        path="/api/local-sign-ins/{sign_in_id}/google",
+        missing=_SIGN_IN_ENDED,
+        fill=_FILL_SIGN_IN,
+        result=_sign_in,
+        lines=plain.sign_in,
+        visits_site=True,
+    ),
+    Action(
+        name="sign-in reopen-google",
+        summary="Open the second window, for Google, again after it was closed.",
+        input=WaitingSignIn,
+        method="POST",
+        path="/api/local-sign-ins/{sign_in_id}/google/reopen",
+        missing=_SIGN_IN_ENDED,
+        fill=_FILL_SIGN_IN,
+        result=_sign_in,
+        lines=plain.sign_in,
+        visits_site=True,
+    ),
+    Action(
+        name="sign-in cancel",
+        summary="Cancel a sign-in. Axcess closes its windows and forgets it. No scan is made.",
+        input=WaitingSignIn,
+        method="POST",
+        path="/api/local-sign-ins/{sign_in_id}/cancel",
+        missing=_SIGN_IN_ENDED,
+        fill=_FILL_SIGN_IN,
+        result=_sign_in,
+        lines=plain.sign_in,
+        for_good=True,
+    ),
+    Action(
+        name="sign-in scan-status",
+        summary="Say whether a scan that started from a sign-in is still signed in, and what went "
+        "wrong if it ended.",
+        input=OneReport,
+        method="GET",
+        path="/api/local-login-scans/{scan_id:int}",
+        missing="There is no report #{report}, or the person does not let programs use reports "
+        "made with a sign-in (in the app: Settings, Command and AI agents).",
+        result=_sign_in_scan,
+        lines=plain.sign_in_scan,
+    ),
+    Action(
+        name="google-sign-in status",
+        summary="Show the Google sign-in that is waiting on this computer, if there is one.",
+        input=NoInput,
+        method="GET",
+        path="/api/google-sign-ins/current",
+        result=_current_sign_in,
+        lines=plain.current_sign_in,
+    ),
+    Action(
+        name="google-sign-in show",
+        summary="Show one Google sign-in by its ID, also when it has ended, with the reason.",
+        input=OneSignIn,
+        method="GET",
+        path="/api/google-sign-ins/{sign_in_id}",
+        missing=_SIGN_IN_ENDED,
+        result=_sign_in,
+        lines=plain.google_sign_in,
+    ),
+    Action(
+        name="google-sign-in start-scan",
+        summary="Start the scan, once the person has said that they are signed in to Google. It "
+        "makes a new report.",
+        input=WaitingSignIn,
+        method="POST",
+        path="/api/google-sign-ins/{sign_in_id}/start",
+        missing=_SIGN_IN_ENDED,
+        fill=_FILL_GOOGLE_SIGN_IN,
+        result=_started,
+        lines=plain.signed_in_scan_started,
+        visits_site=True,
+    ),
+    Action(
+        name="google-sign-in reopen-window",
+        summary="Open the Google window again after it was closed. Axcess has kept the sign-in.",
+        input=WaitingSignIn,
+        method="POST",
+        path="/api/google-sign-ins/{sign_in_id}/reopen",
+        missing=_SIGN_IN_ENDED,
+        fill=_FILL_GOOGLE_SIGN_IN,
+        result=_sign_in,
+        lines=plain.google_sign_in,
+        visits_site=True,
+    ),
+    Action(
+        name="google-sign-in cancel",
+        summary="Cancel a Google sign-in. Axcess signs out of Google and deletes that browser's "
+        "data. No scan is made.",
+        input=WaitingSignIn,
+        method="POST",
+        path="/api/google-sign-ins/{sign_in_id}/cancel",
+        missing=_SIGN_IN_ENDED,
+        fill=_FILL_GOOGLE_SIGN_IN,
+        result=_sign_in,
+        lines=plain.google_sign_in,
+        for_good=True,
     ),
     Action(
         name="scan start",

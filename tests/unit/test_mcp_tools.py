@@ -83,12 +83,23 @@ async def test_the_agents_program_is_told_what_to_ask_about() -> None:
     assert {name for name, hint in hints.items() if hint.destructive_hint} == {
         "report_delete",
         "scan_stop",
+        # Axcess forgets the sign-in, and the person has to sign in again.
+        "sign_in_cancel",
+        "google_sign_in_cancel",
     }
     assert {name for name, hint in hints.items() if hint.open_world_hint} == {
         # It loads the page again when the scan kept no copy.
         "page_code",
         "scan_start",
         "scan_continue",
+        # A window on a website, or the scan after it.
+        "sign_in_open",
+        "sign_in_start_scan",
+        "sign_in_reopen_window",
+        "sign_in_open_google",
+        "sign_in_reopen_google",
+        "google_sign_in_start_scan",
+        "google_sign_in_reopen_window",
     }
 
 

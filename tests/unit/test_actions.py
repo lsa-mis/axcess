@@ -21,6 +21,7 @@ from audit.actions.catalogue import (
     ReportCompare,
     ReportExport,
     ScanStart,
+    SignInOpen,
 )
 from audit.actions.client import (
     ActionError,
@@ -35,6 +36,7 @@ from audit.actions.plain import text
 from audit.config import Settings
 from audit.crawler.search import SearchConfig
 from audit.labels import document_reason
+from audit.scan_defaults import SCAN_DEFAULTS, SIGN_IN_DEFAULTS
 from audit.web.comparison import MAX_PAGE_SIZE
 from audit.web.launch import SERVER_FILE
 
@@ -755,3 +757,72 @@ def test_a_part_of_a_site_is_not_asked_for_as_the_whole() -> None:
     check = _action("scan check-address").input
     assert check(address="a.test/b").wire() == {"url": "https://a.test/b"}
     assert check(address="a.test/b", whole_site=True).wire()["whole_host"] == "1"
+
+
+# ------------------------------------------------------------------ sign-ins
+
+
+def test_choosing_to_read_images_is_the_yes_to_saving_them() -> None:
+    sent = SignInOpen(address="a.test").wire()
+    assert sent == {
+        "seed_url": "https://a.test",
+        "authorization_acknowledged": True,
+        "image_analysis_acknowledged": False,
+    }
+    sent = SignInOpen(address="a.test", image_text_check=True).wire()
+    assert (sent["skip_ocr"], sent["image_analysis_acknowledged"]) == (False, True)
+    with pytest.raises(ValidationError, match="Choose both"):
+        SignInOpen(address="a.test", ai_image_check=True)
+
+
+def test_a_sign_in_scans_choices_have_its_own_defaults() -> None:
+    """Each choice whose default differs is described again."""
+    for setting in SIGN_IN_DEFAULTS:
+        if SIGN_IN_DEFAULTS[setting] == SCAN_DEFAULTS[setting]:
+            continue
+        (name,) = [
+            name
+            for name, field in SignInOpen.model_fields.items()
+            if field.serialization_alias == setting
+        ]
+        field = SignInOpen.model_fields[name]
+        assert field.description != ScanStart.model_fields[name].description, name
+
+
+def _open_like(stored: dict[str, Any], **choices: Any) -> Any:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=stored)
+        return httpx.Response(201, json={"sign_in_id": "x", **json.loads(request.content)})
+
+    return _run("sign-in open", handler, address="a.test", settings_of=2, **choices)
+
+
+def test_the_yes_to_saving_images_is_not_taken_from_a_report() -> None:
+    stored = {**_stored_settings(skip_ocr=False), "mode": "login"}
+    with pytest.raises(ActionError, match="Say again"):
+        _open_like(stored)
+    assert _open_like(stored, image_text_check=True)["image_analysis_acknowledged"] is True
+    assert _open_like(stored, image_text_check=False)["skip_ocr"] is True
+    with pytest.raises(ActionError, match="without a sign-in"):
+        _open_like(_stored_settings())
+
+
+def test_the_waiting_sign_in_needs_no_id() -> None:
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(f"{request.method} {request.url.path}")
+        if request.method == "GET":
+            return httpx.Response(200, json={"sign_in": {"sign_in_id": "waiting"}})
+        return httpx.Response(201, json={"scan_id": 3})
+
+    _run("sign-in start-scan", handler)
+    _run("sign-in start-scan", handler, sign_in="mine")
+    assert [path for path in asked if path.startswith("POST")] == [
+        "POST /api/local-sign-ins/waiting/start",
+        "POST /api/local-sign-ins/mine/start",
+    ]
+    with pytest.raises(ActionError, match="No sign-in is waiting") as caught:
+        _run("sign-in start-scan", _answer(200, {"sign_in": None}))
+    assert caught.value.problem == Problem.NOT_FOUND

@@ -84,22 +84,6 @@ NOT_YET: tuple[str, ...] = (
     # Pictures: how an agent gets one is the developer's to decide
     "GET /api/scans/{scan_id:int}/documents/{file_id:int}/thumbnail",
     "GET /blobs/{content_hash}",
-    # Sign-in scans and the Google sign-in: started here, finished by a person
-    # in a window
-    "POST /api/local-login-scans",
-    "GET /api/local-login-scans/{scan_id:int}",
-    "GET /api/local-sign-ins/current",
-    "GET /api/local-sign-ins/{sign_in_id}",
-    "POST /api/local-sign-ins/{sign_in_id}/start",
-    "POST /api/local-sign-ins/{sign_in_id}/reopen",
-    "POST /api/local-sign-ins/{sign_in_id}/cancel",
-    "POST /api/local-sign-ins/{sign_in_id}/google",
-    "POST /api/local-sign-ins/{sign_in_id}/google/reopen",
-    "GET /api/google-sign-ins/current",
-    "GET /api/google-sign-ins/{sign_in_id}",
-    "POST /api/google-sign-ins/{sign_in_id}/start",
-    "POST /api/google-sign-ins/{sign_in_id}/reopen",
-    "POST /api/google-sign-ins/{sign_in_id}/cancel",
     # What Axcess checks, and the product roadmap
     "GET /api/coverage/checks",
     "GET /api/coverage/found",

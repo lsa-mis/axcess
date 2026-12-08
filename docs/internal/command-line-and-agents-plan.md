@@ -719,8 +719,32 @@ left in `NOT_YET`.
   a search with a drop-down list finds, and the same scan again with
   `--settings-of`.
 
-**Next, in the order of `NOT_YET`:** sign-in scans, what Axcess checks, AI
-features. To decide: how an agent gets a picture (`/blobs` and a document's thumbnail). Decided (the developer,
+**Scans with a sign-in (built 2026-12-08).** 14 routes; 16 are left in `NOT_YET`.
+
+- **Actions:** `sign-in open|status|show|start-scan|reopen-window|open-google|`
+  `reopen-google|cancel|scan-status`, and
+  `google-sign-in status|show|start-scan|reopen-window|cancel` for a public scan
+  with `--google-sign-in`.
+- **The person signs in, in the window on this computer.** No password or code is
+  an input. An agent is told to start the scan only after the person says that
+  they are signed in. Axcess cannot check that; for Google it asks Google.
+- **The sign-in needs no ID**: one waits at a time, and the action reads which.
+- **New scan's two boxes.** "The site owner allows this scan" is the question the
+  command asks first (`--yes`); an agent's program puts the tool's own words to
+  the person. "Save images from signed-in pages" is choosing the image text
+  check, and is never taken from an older report (`--settings-of`).
+- **The report stays the person's.** An agent can start such a scan and cannot
+  read its report until the person allows that (step 8).
+- **Server change: the Origin check of these routes.** They refused a change
+  without Axcess's own web origin, which no program sends. A program (its key or
+  mark in a header) that sends no origin is now let through. A page on another
+  website is still refused: its browser sends its origin, and the gate checks
+  that first.
+- **Shown** on 127.0.0.1 by command and through the MCP client with stand-ins for
+  the two browser windows and for the scan after them. **Not shown: a real
+  sign-in**, which needs a public https site and a person at the window.
+
+**Next, in the order of `NOT_YET`:** what Axcess checks, AI features. To decide: how an agent gets a picture (`/blobs` and a document's thumbnail). Decided (the developer,
 2026-12-08): an agent may download and remove AI models.
 
 ### Who can drive the server, and how
@@ -829,7 +853,7 @@ Still the developer's decision, not started:
 | 7 | MCP server over the catalogue: `axcess mcp` (`src/audit/actions/mcp_tools.py`, the `mcp` package); see "Step 7 in detail" | Built and shown, tests pass |
 | 7b | Security event log of command and MCP actions, and of the window's: `web/security_log.py`; see "Step 7b in detail" | Built and shown, tests pass |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
-| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review, pages and documents, occurrences and images, AI suggestions, New scan built and shown, tests not run. 30 routes left |
+| 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review, pages and documents, occurrences and images, AI suggestions, New scan, scans with a sign-in built and shown, tests not run. 16 routes left |
 | 10 | Starting the server without a window when the app is closed | Not started |
 | 11 | Each screen's state in its address | Not started |
 | 12 | Installed copies: second program, data folder, PATH | Not started |

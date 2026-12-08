@@ -261,6 +261,13 @@ class OccurrenceReviewResponse(BaseModel):
     updated_at: str
 
 
+#: As the form says it, for a program that sends another address.
+_SIGN_IN_ADDRESS = (
+    "The address of a scan with a sign-in must start with https:// and be a public website's, "
+    "with no user name or password and nothing after a ? or #."
+)
+
+
 class LocalLoginScanRequest(BaseModel):
     """Local-only manual-login scan input, never credentials or browser state."""
 
@@ -333,12 +340,12 @@ class LocalLoginScanRequest(BaseModel):
     @model_validator(mode="after")
     def validate_local_login_scope(self) -> LocalLoginScanRequest:
         if not self.authorization_acknowledged:
-            raise ValueError("authorization acknowledgement is required")
+            raise ValueError("Confirm that the site owner allows this accessibility scan.")
         try:
             parsed = urlsplit(self.seed_url)
             _ = normalize_exact_https_origin(f"{parsed.scheme}://{parsed.netloc}")
         except ValueError as exc:
-            raise ValueError("seed URL must use an exact public HTTPS host") from exc
+            raise ValueError(_SIGN_IN_ADDRESS) from exc
         if (
             parsed.scheme.lower() != "https"
             or not parsed.hostname
@@ -347,9 +354,9 @@ class LocalLoginScanRequest(BaseModel):
             or parsed.query
             or parsed.fragment
         ):
-            raise ValueError("seed URL must be HTTPS with no credentials, query, or fragment")
+            raise ValueError(_SIGN_IN_ADDRESS)
         if not self.skip_vlm and self.skip_ocr:
-            raise ValueError("VLM classification requires OCR image analysis")
+            raise ValueError("The AI image check needs the check that reads text in images.")
         if self.google_sign_in and self.skip_documents:
             # Only the document check uses the Google sign-in; without it a
             # Google window would open for nothing.
@@ -365,7 +372,10 @@ class LocalLoginScanRequest(BaseModel):
         if refusal_ua is not None:
             raise ValueError(refusal_ua[1])
         if (not self.skip_ocr or not self.skip_vlm) and not self.image_analysis_acknowledged:
-            raise ValueError("local protected-image storage acknowledgement is required")
+            raise ValueError(
+                "Confirm that Axcess may save images from signed-in pages, and their text, on "
+                "this computer."
+            )
         if self.search:
             # Name the single setting at fault. The combined message could
             # not distinguish an unusable engine from a page URL outside the
@@ -5564,6 +5574,12 @@ def _require_local_login_request(request: Request, *, mutation: bool) -> None:
     if not mutation:
         return
     origin = request.headers.get("origin", "")
+    if not origin and request.scope.get(PROGRAM_SCOPE_KEY):
+        # The ``axcess`` command or an agent's, which the gate let in with its
+        # key in a header. The check below is against a page on another website:
+        # a browser sends such a page's origin, and never lets it add the
+        # header that marks a program (``audit.web.access``).
+        return
     try:
         parsed_origin = urlsplit(origin)
         origin_host = parsed_origin.hostname or ""

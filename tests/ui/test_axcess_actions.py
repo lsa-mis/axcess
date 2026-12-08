@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +17,11 @@ from audit.actions.client import ActionError, Problem, Server, run_action
 from audit.actions.files import chosen
 from audit.db import repo
 from audit.db.schema import connect
+from audit.web import server
 
 from . import test_fix_suggestions as suggestions
+from ._fake_google_sign_in import FakeGoogleSession
+from ._fake_sign_in import SIGN_IN_BODY, FakeSignInSession, local_client
 from .conftest import through
 from .test_documents_route import _seed_documents
 from .test_report_images import _Stub as AltCheckStub
@@ -62,7 +67,7 @@ def _do(
     result = run_action(
         action,
         asked,
-        Server("http://testserver", ""),
+        Server(str(client.base_url).rstrip("/"), ""),
         client="command-line",
         new_file=new_file,
         transport=through(client),
@@ -458,3 +463,113 @@ def test_new_scan_says_what_it_would_cover_and_can_use(client: TestClient) -> No
     for name in ("scan alfa-ready", "scan ai-ready", "scan sign-in-ready"):
         _, lines = _do(client, name)
         assert all("can be used" in line or "cannot be used" in line for line in lines)
+
+
+@pytest.fixture
+def sign_in_client(
+    seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> Iterator[TestClient]:
+    """The app on this computer, with stand-ins for the windows and the scans."""
+
+    async def no_scan(*_args: Any, **_options: Any) -> None:
+        pass
+
+    db_path, blob_dir, _ = seeded_db
+    for fake in (FakeSignInSession, FakeGoogleSession):
+        monkeypatch.setattr(fake, "instances", [])
+    monkeypatch.setattr(FakeGoogleSession, "signed_in", False)
+    monkeypatch.setattr(server, "ManualAuthenticationSession", FakeSignInSession)
+    monkeypatch.setattr(server, "GoogleBrowserSession", FakeGoogleSession)
+    monkeypatch.setattr(server, "_run_local_login_background", no_scan)
+    monkeypatch.setattr(server, "_run_background_crawl", no_scan)
+    with local_client(server.create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        yield client
+
+
+def _waiting(client: TestClient, group: str) -> Any:
+    """The sign-in once its window, which opens in a task, is open."""
+    for _ in range(100):
+        waiting = _do(client, f"{group} status")[0]["sign_in"]
+        google = waiting.get("google") or {"status": "awaiting_authentication"}
+        if waiting["status"] == google["status"] == "awaiting_authentication":
+            break
+        time.sleep(0.02)
+    return waiting
+
+
+def test_a_person_signs_in_and_the_scan_starts(sign_in_client: TestClient) -> None:
+    assert _do(sign_in_client, "sign-in status")[1] == ["No sign-in is waiting."]
+    with pytest.raises(ActionError, match="must start with https://"):
+        _do(sign_in_client, "sign-in open", address="http://app.example.test/")
+
+    opened, _ = _do(sign_in_client, "sign-in open", address="app.example.test/a/", max_pages=5)
+    assert _waiting(sign_in_client, "sign-in")["window_open"] is True
+    FakeSignInSession.instances[0].close_window()
+    _, lines = _do(sign_in_client, "sign-in status")
+    assert any("axcess sign-in reopen-window" in line for line in lines)
+    _do(sign_in_client, "sign-in reopen-window")
+    started, lines = _do(sign_in_client, "sign-in start-scan")
+    assert "Settings, Command and AI agents" in lines[-1]
+    _do(sign_in_client, "sign-in scan-status", report=started["scan_id"])
+    with pytest.raises(ActionError, match="has ended"):
+        _do(sign_in_client, "sign-in show", sign_in=opened["sign_in_id"])
+    # The report itself stays the person's until they allow it.
+    with pytest.raises(ActionError, match="made with a sign-in"):
+        _do(sign_in_client, "report show", report=started["scan_id"])
+
+
+def test_a_sign_in_scan_can_sign_in_to_google_next(
+    sign_in_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _do(sign_in_client, "sign-in open", address="app.example.test", google_sign_in=True)
+    _waiting(sign_in_client, "sign-in")
+    with pytest.raises(ActionError, match="Sign in to Google first"):
+        _do(sign_in_client, "sign-in start-scan")
+    _, lines = _do(sign_in_client, "sign-in status")
+    assert any("axcess sign-in open-google" in line for line in lines)
+    _do(sign_in_client, "sign-in open-google")
+    _waiting(sign_in_client, "sign-in")
+    FakeGoogleSession.instances[0].close_window()
+    _do(sign_in_client, "sign-in reopen-google")
+    with pytest.raises(ActionError, match="not signed in yet"):
+        _do(sign_in_client, "sign-in start-scan")
+    cancelled, _ = _do(sign_in_client, "sign-in cancel")
+    assert cancelled["status"] == "cancelled"
+    ended, _ = _do(sign_in_client, "sign-in show", sign_in=cancelled["sign_in_id"])
+    assert ended["status"] == "cancelled"
+
+
+def test_a_public_scan_can_wait_for_a_google_sign_in(
+    sign_in_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given = {"address": "example.test", "google_sign_in": True}
+    asked, lines = _do(sign_in_client, "scan start", **given)
+    assert asked["scan_id"] is None
+    assert "has not started yet" in lines[0]
+    _waiting(sign_in_client, "google-sign-in")
+    FakeGoogleSession.instances[0].close_window()
+    _do(sign_in_client, "google-sign-in reopen-window")
+    _do(sign_in_client, "google-sign-in cancel")
+    ended, _ = _do(
+        sign_in_client, "google-sign-in show", sign_in=asked["google_sign_in"]["sign_in_id"]
+    )
+    assert ended["status"] == "cancelled"
+
+    _do(sign_in_client, "scan start", **given)
+    _waiting(sign_in_client, "google-sign-in")
+    monkeypatch.setattr(FakeGoogleSession, "signed_in", True)
+    started, _ = _do(sign_in_client, "google-sign-in start-scan")
+    assert started["scan_id"]
+
+
+def test_a_page_on_another_website_opens_no_sign_in(sign_in_client: TestClient) -> None:
+    """A program needs no Origin. A page has one, and cannot mark itself as a
+    program without the browser asking the server first."""
+    for headers in (
+        {},
+        {"origin": "https://evil.example"},
+        {"origin": "https://evil.example", "x-axcess-client": "mcp"},
+    ):
+        answer = sign_in_client.post("/api/local-login-scans", headers=headers, json=SIGN_IN_BODY)
+        assert answer.status_code == 403, headers
+    assert FakeSignInSession.instances == []
