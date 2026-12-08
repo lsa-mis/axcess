@@ -1,4 +1,4 @@
-.PHONY: real-pages help site site-install site-dev site-check site-test setup run run-stable serve protected-maintenance test test-unit test-integration test-ui quality-gate detection-evals suggest-eval lint lint-fix typecheck migrate migrate-rollback fetch-models fixture-site a11y-check clean frontend-install frontend-lint frontend-build frontend-dev alfa-install desktop-install desktop-setup desktop-run desktop-test desktop-backend desktop-browsers desktop-ocr desktop-package
+.PHONY: real-pages skills-check help site site-install site-dev site-check site-test setup run run-stable serve protected-maintenance test test-unit test-integration test-ui quality-gate detection-evals suggest-eval lint lint-fix typecheck migrate migrate-rollback fetch-models fixture-site a11y-check clean frontend-install frontend-lint frontend-build frontend-dev alfa-install desktop-install desktop-setup desktop-run desktop-test desktop-backend desktop-browsers desktop-ocr desktop-package
 
 PY := uv run
 DB := data/audit.db
@@ -6,6 +6,9 @@ MIGRATIONS := src/audit/db/migrations
 FRONTEND := src/audit/web/frontend
 FRONTEND_DEPS := $(FRONTEND)/node_modules/.package-lock.json
 ALFA_RUNNER := src/audit/alfa_runner
+# The agent skills' own tests. `make lint`, `make test` and CI leave them out;
+# `make skills-check` runs them (AGENTS.md, "Agent skills", rule 7).
+SKILL_TESTS := $(wildcard tests/*/test_skill_*.py)
 DESKTOP := desktop
 HOST ?= 127.0.0.1
 PORT ?= 8765
@@ -160,6 +163,11 @@ test-integration: ## Run integration tests only
 real-pages: ## Score the form error and document checks on their labelled real pages and files (visits outside sites)
 	AXCESS_REAL_PAGES=1 $(PY) pytest tests/real_pages -s -p no:randomly
 
+skills-check: frontend-build ## Lint and test the agent skills in skills/ (not part of lint, test or CI: run it before you change a skill or move its pinned version)
+	$(PY) ruff check skills $(SKILL_TESTS)
+	$(PY) ruff format --check skills $(SKILL_TESTS)
+	AXCESS_SKILL_TESTS=1 $(PY) pytest $(SKILL_TESTS)
+
 test-ui: ## Run UI tests (Playwright + axe-core)
 	$(PY) pytest tests/ui -m ui
 
@@ -179,13 +187,13 @@ a11y-check: ## Run axe-core accessibility checks against the UI
 	$(PY) pytest tests/ui -m ui -k axe
 
 lint: ## Check lint + format
-	$(PY) ruff check src tests scripts skills
-	$(PY) ruff format --check src tests scripts skills
+	$(PY) ruff check src tests scripts
+	$(PY) ruff format --check src tests scripts
 	cd $(FRONTEND) && npm run lint
 
 lint-fix: ## Apply lint + format fixes
-	$(PY) ruff check --fix src tests scripts skills
-	$(PY) ruff format src tests scripts skills
+	$(PY) ruff check --fix src tests scripts
+	$(PY) ruff format src tests scripts
 	cd $(FRONTEND) && npm run lint:fix
 
 typecheck: site-check ## Run mypy strict on src/, and type-check the frontend and public site

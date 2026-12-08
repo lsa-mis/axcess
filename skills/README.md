@@ -85,18 +85,24 @@ Use the New scan form in Axcess for these:
 
 It runs on macOS and Linux. It has been checked on macOS only. Windows is not supported.
 
-## For people who change Axcess
+## If you change Axcess, you can leave this folder alone
+
+The skills are not part of the product. Nothing in this folder is built or shipped with Axcess. `make lint`, `make test` and the checks GitHub runs on pull requests (CI) leave out the skills and their tests. A pull request that changes only skill files (this folder, the `test_skill_*.py` tests and `.claude-plugin/`) starts none of those checks. The public site leaves them out too: its build reads nothing from this folder, and a change here does not publish the site again.
+
+A skill talks to an Axcess that it installed itself, at one fixed version (see "The pinned version" below). So a change you make to Axcess, the New scan form included, reaches a skill only when someone moves that version. You do not need to read, update or test anything here.
+
+## For people who change the skills
 
 **The skill runs the form's own code.** `axcess-scan/scripts/form_policy.mjs` bundles these files from the installed Axcess and calls their functions, so the skill sends what the form sends:
 
 - `src/audit/web/frontend/src/components/newScan/scanPolicy.ts`, `copy.ts` and `userAgents.ts`
 - `src/audit/web/frontend/src/lib/terms.ts`, `labels.ts` and `scanProgress.ts`
 
-If you rename or remove something those files export, the skill stops with a message that names it. `REQUIRED` in `form_policy.mjs` lists every name it uses.
+If a newer Axcess renames or removes something those files export, the skill stops with a message that names it. `REQUIRED` in `form_policy.mjs` lists every name it uses.
 
-**A few rules are copied, because they live in screen components.** Each copy is marked `Mirrors:` in the scripts, with the file it comes from: `ChecksGroup.tsx`, `LocalAiGroup.tsx`, `SpeedGroup.tsx`, `ScanSummaryCard.tsx`, `LocalLoginScan.tsx`, `ReportSummary.tsx`, `ScanProgress.tsx`, `MethodCoverageLedger.tsx`, the WCAG criterion cell in `routes/Issues.tsx`, and `_heading` in `src/audit/exports/fix_brief.py`. Change one of those and you change the copy too.
+**A few rules are copied, because they live in screen components.** Each copy is marked `Mirrors:` in the scripts, with the file it comes from: `ChecksGroup.tsx`, `LocalAiGroup.tsx`, `SpeedGroup.tsx`, `ScanSummaryCard.tsx`, `LocalLoginScan.tsx`, `ReportSummary.tsx`, `ScanProgress.tsx`, `MethodCoverageLedger.tsx`, the WCAG criterion cell in `routes/Issues.tsx`, and `_heading` in `src/audit/exports/fix_brief.py`. The copies must match those files as they are at the pinned version.
 
-**The tests that keep the two in step:**
+**One check, run on request.** `make skills-check` lints this folder and runs the four tests below. Nothing else runs them. Run it before you change a skill or move the pinned version, and say in your pull request that it passed, and on which commit. A pull request that changes only skill files shows no checks from GitHub, so that sentence is its only record of a check.
 
 | Test | What it proves |
 |---|---|
@@ -105,7 +111,9 @@ If you rename or remove something those files export, the skill stops with a mes
 | `tests/ui/test_skill_sign_in_routes.py` | The sign-in commands work against the real routes |
 | `tests/integration/test_skill_scan_fixture_site.py` | A public scan of the local fixture site, start to summary |
 
-**The pinned version.** `PINNED_COMMIT` in `axcess-scan/scripts/axcess_env.py` is the commit of `main` that an install downloads. Move it when the skill needs a newer Axcess, after the tests above pass at that commit. Release tags are not used, because the release workflow deletes old ones.
+The check compares the skill with the Axcess code in your checkout. A person who uses the skill gets the pinned version instead, so run the check on a checkout whose Axcess code is the pinned commit.
+
+**The pinned version.** `PINNED_COMMIT` in `axcess-scan/scripts/axcess_env.py` is the commit of `main` that an install downloads. To make the skill follow a newer Axcess, merge `main` into your branch, run `make skills-check`, update the copied rules until it passes, and set `PINNED_COMMIT` to that commit of `main`. Release tags are not used, because the release workflow deletes old ones.
 
 **Adding a skill.** Give it its own folder here with a `SKILL.md`. Reuse `axcess_env.py` for the instance and for requests, so every skill talks to this computer only. Keep to the four facts at the top of this page, and to the "Agent skills" section of `AGENTS.md`.
 

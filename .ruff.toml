@@ -1,6 +1,9 @@
 target-version = "py311"
 line-length = 100
-extend-exclude = ["data", ".venv", "build", "dist"]
+# The agent-skill tests (test_skill_*.py) are linted with the skills, by
+# `make skills-check`, not by `make lint` or CI (AGENTS.md, "Agent skills",
+# rule 7). Ruff still lints a file that is named on its command line.
+extend-exclude = ["data", ".venv", "build", "dist", "test_skill_*.py"]
 
 [lint]
 select = [

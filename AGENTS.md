@@ -138,10 +138,11 @@ other Asana project on behalf of this repo.
   pure/domain behavior, crawl pipelines, and server/UI routes.
 - `skills/` holds agent skills that work a local Axcess from chat, and is
   itself the installable plugin (`skills/.claude-plugin/plugin.json`).
-  `skills/axcess-scan/` starts scans. Its `scripts/form_policy.mjs` runs the
-  New scan form's own code, so a change to what `scanPolicy.ts`, `copy.ts`,
-  `userAgents.ts`, `lib/terms.ts`, `lib/labels.ts` or `lib/scanProgress.ts`
-  export can break it. See `skills/README.md` and "Agent skills" below.
+  `skills/axcess-scan/` starts scans. It is not part of the product: nothing
+  in it is built or shipped, it runs the New scan form's code from an Axcess
+  it installs itself at a pinned commit, and `make lint`, `make test`, CI and
+  the public site build leave it and its tests out. Product work never needs
+  to read or change it. See `skills/README.md` and "Agent skills" below.
 
 Existing product constraints are load-bearing:
 
@@ -282,15 +283,38 @@ the app's existing routes. These rules hold for every skill.
    none of the agent's Axcess settings (`AUDIT_` variables), so a model
    service or webhook set there cannot receive scan content.
 6. **The scan skill sends what the form sends.** `form_policy.mjs` runs the
-   form's own code and mirrors a few component rules, each marked "Mirrors:".
-   When you change the New scan form, the sign-in card or the report summary,
-   update those mirrors and keep `tests/ui/test_skill_form_parity.py` true.
-   Do not give a skill its own defaults, limits or labels.
-7. **Skills use the interface's words** (`docs/plain-language.md`) and never
+   form's own code, taken from the Axcess the skill installed (the commit
+   that `PINNED_COMMIT` in `axcess_env.py` names), and mirrors a few
+   component rules, each marked "Mirrors:". Do not give a skill its own
+   defaults, limits or labels.
+7. **Skills stay out of building** (the developer's decision, 2026-12-07).
+   A skill is for an agent to install and use. It is not part of the
+   product. Nothing in `skills/` is built or shipped, and `make lint`,
+   `make test`, the merge gates and CI leave out the skills and their tests
+   (files named `test_skill_*.py`). A change that touches only skill files
+   (`skills/`, `test_skill_*.py`, `.claude-plugin/`) starts no CI run at
+   all (`paths-ignore` in `.github/workflows/ci.yml`). The public site
+   leaves them out too. Its build (`make site`, and the same steps in CI
+   and in the Pages deploy) reads nothing from `skills/`, and a change to a
+   skill does not publish the site again. Keep it so: do not make the site
+   build read, check or wait for a skill. When you change the product, the
+   New scan form included, do not read, update or test `skills/`. A change
+   on `main` reaches a skill only when `PINNED_COMMIT` moves.
+
+   The skills have one check of their own, `make skills-check`. Run it
+   before you change `skills/` or move the pin. It compares the skill with
+   the product code in the checkout, so run it on a checkout whose product
+   code is the pinned commit. To make the skill follow a newer Axcess, merge
+   `main`, update the mirrors until the check passes, and set
+   `PINNED_COMMIT` to that commit of `main`. Say in the pull request that the
+   check passed, and on which commit. A pull request that changes only skill
+   files shows no checks from GitHub, so that sentence is its only record of
+   a check.
+8. **Skills use the interface's words** (`docs/plain-language.md`) and never
    claim that a scan shows a site meets WCAG.
 
-`skills/README.md` lists the skills, the tests that guard them, and the
-pinned Axcess version an install downloads.
+`skills/README.md` lists the skills, their tests, and the pinned Axcess
+version an install downloads.
 
 ## Implementation rules
 
@@ -511,6 +535,9 @@ make lint
 make typecheck
 make frontend-build
 ```
+
+The agent skills are not part of these gates. They have their own check,
+`make skills-check` ("Agent skills", rule 7).
 
 Use `make test` when the change crosses crawler, storage, or UI boundaries.
 Do not run external crawls, pull models, or expose a network listener without
