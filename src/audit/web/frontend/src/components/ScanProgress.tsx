@@ -26,7 +26,7 @@ import type {
 import ReportHeader from "./ReportHeader";
 import { siteLabel, withoutUserinfo } from "./ReportCrumb";
 import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion } from "./table/Table";
-import { Button, Card, relativeTime, StatusMessage } from "./ui";
+import { Button, Card, ChangeMessage, relativeTime, StatusMessage } from "./ui";
 import { cn } from "../lib/cn";
 import { CLICK_THROUGH } from "../lib/labels";
 import { checkedCountText, checkedShare, formatScanEta, type CheckedShare } from "../lib/scanProgress";
@@ -354,13 +354,25 @@ function ProgressDetails({
         <h3 id="progress-live-title" className="text-sm font-semibold text-fg">
           Live updates
         </h3>
-        <StatusMessage className="mt-1 text-sm text-fg-muted" aria-live="polite">
+        {/* Shown, not live: it changes twice every 2 seconds, and as a status
+            Orca read "Checking for new scan activity… On. This page checks
+            every 2 seconds." over and over while these details were open
+            (heard 2026-12-08). Only the reader's own change is said, below:
+            paused, or on again (SC 4.1.3 Status Messages, Level AA). */}
+        <p className="mt-1 text-sm text-fg-muted">
           {!liveUpdates
             ? "Live updates paused. The scan continues in the background."
             : isFetching
               ? "Checking for new scan activity…"
               : "On. This page checks every 2 seconds."}
-        </StatusMessage>
+        </p>
+        <ChangeMessage
+          text={
+            liveUpdates
+              ? "Live updates are on."
+              : "Live updates are paused. The scan continues in the background."
+          }
+        />
         <Button variant="secondary" className="mt-2" onClick={onToggleLiveUpdates}>
           {liveUpdates ? <Pause className="h-4 w-4" aria-hidden /> : <Play className="h-4 w-4" aria-hidden />}
           {liveUpdates ? "Pause live updates" : "Resume live updates"}

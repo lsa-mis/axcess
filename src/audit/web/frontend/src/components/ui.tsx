@@ -1,6 +1,7 @@
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { parseServerTime } from "../lib/serverTime";
 import { createElement, forwardRef, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useBriefMessage } from "../hooks/useBriefMessage";
 import { Check, ChevronDown, ChevronRight, ScanEye } from "lucide-react";
 import { Link } from "react-router";
 import { cn } from "../lib/cn";
@@ -1748,3 +1749,26 @@ export const StatusMessage = forwardRef<HTMLElement, StatusMessageProps>(functio
   );
   return createElement(as, { ...rest, ref, role: "status" }, inner);
 });
+
+/**
+ * Says `text` when it changes, to a screen reader only, and is empty before
+ * and after (`useBriefMessage` says why it does not stay).
+ *
+ * For a fact the page already shows another way, whose *change* a screen
+ * reader would miss: a table's new order, which the sorted header shows and
+ * `aria-sort` gives. Nothing is said on arrival: "Sorted by Scanned, newest
+ * first." was spoken on every visit to Reports, over the page's own name,
+ * before anyone had sorted anything (heard with Orca, 2026-12-08). A variant
+ * of StatusMessage rather than a prop on it: StatusMessage shows what it is
+ * given, and this one must not.
+ */
+export function ChangeMessage({ text }: { text: string }) {
+  const [message, say] = useBriefMessage();
+  const last = useRef(text);
+  useEffect(() => {
+    if (text === last.current) return;
+    last.current = text;
+    say(text);
+  }, [text, say]);
+  return <StatusMessage className="sr-only">{message}</StatusMessage>;
+}

@@ -228,3 +228,42 @@ async def test_changing_tab_leaves_focus_on_the_tab(
     await page.keyboard.press("ArrowLeft")
     await expect(page.get_by_role("textbox", name="Website address", exact=True)).to_be_visible()
     await expect(public).to_be_focused()
+
+
+async def test_pausing_live_updates_stops_them(live_server: tuple[str, int], new_page: Any) -> None:
+    """A paused scan page kept changing, and said so, every 15 seconds (F12)."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.clock.install()
+    response = await page.request.get(f"{base}/api/scans/{scan_id}")
+    payload = await response.json()
+    payload["status"] = "running"
+    asked = 0
+
+    async def serve(route: Any) -> None:
+        nonlocal asked
+        asked += 1
+        await route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
+
+    await page.route(f"**/api/scans/{scan_id}", serve)
+    await page.goto(f"{base}/app/scans/{scan_id}")
+    await page.get_by_role("button", name="Show details", exact=True).click()
+    # The line that changes with every check is shown and is not a live region.
+    line = page.get_by_text(re.compile(r"^(On\. This page checks|Checking for new scan activity)"))
+    await expect(line).to_be_visible()
+    assert await line.evaluate("el => el.closest('[role=status], [aria-live]') === null")
+
+    await page.get_by_role("button", name="Pause live updates").click()
+    await expect(page.get_by_role("status").filter(has_text="paused")).to_have_text(
+        "Live updates are paused. The scan continues in the background."
+    )
+    await page.wait_for_load_state("networkidle")
+    paused_at = asked
+    for _ in range(3):
+        await page.clock.run_for(16_000)
+        await page.wait_for_load_state("networkidle")
+    assert asked == paused_at
+    await page.get_by_role("button", name="Resume live updates").click()
+    await page.clock.run_for(3_000)
+    await page.wait_for_load_state("networkidle")
+    assert asked > paused_at
