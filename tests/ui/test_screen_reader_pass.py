@@ -601,6 +601,18 @@ async def test_saving_an_images_status_keeps_focus_on_the_button(
     await expect(save).to_be_disabled()
 
 
+async def test_an_images_page_does_not_scroll_sideways_when_narrow(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The status menu and its label needed 361 px side by side (F32)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 320, "height": 800})
+    await page.goto(f"{base}/app/findings/1", wait_until="networkidle")
+    await expect(page.get_by_role("button", name="Save status", exact=True)).to_be_visible()
+    wide, shown = await page.locator("#main").evaluate("el => [el.scrollWidth, el.clientWidth]")
+    assert wide <= shown
+
+
 async def test_a_criterion_takes_focus_and_gives_it_back(
     seeded_db: tuple[Path, Path, int], live_server: tuple[str, int], new_page: Any
 ) -> None:

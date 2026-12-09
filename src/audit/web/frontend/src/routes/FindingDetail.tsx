@@ -283,6 +283,10 @@ export default function FindingDetailRoute() {
               <Select
                 id="status-select"
                 label="Change status to:"
+                // Side by side they need 361 px, so the whole page scrolled
+                // sideways at 320 px (SC 1.4.10 Reflow, Level AA). The label
+                // goes above the menu only where the two do not fit.
+                stacked="when-narrow"
                 value={status ?? data.status}
                 onChange={(next) => setStatus(next as FindingStatus)}
                 options={STATUS_OPTIONS.map((s) => ({ value: s, label: STATUS_OPTION_LABEL[s] }))}

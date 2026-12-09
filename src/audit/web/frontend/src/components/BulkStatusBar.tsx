@@ -68,6 +68,10 @@ export function BulkStatusBar({
       <Select
         id={`bulk-status-${kind}-${findingIds[0] ?? "empty"}`}
         label="New status for all:"
+        // At 320 px the longest status ran out of its box and was cut off by
+        // the card. Above the menu, the label leaves it room (SC 1.4.10
+        // Reflow, Level AA).
+        stacked="when-narrow"
         value={target}
         onChange={(next) => setTarget(next as FindingStatus)}
         disabled={mutation.isPending || findingIds.length === 0}
