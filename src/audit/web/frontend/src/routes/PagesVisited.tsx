@@ -6,7 +6,7 @@ import { ApiError, api } from "../api/client";
 import type { ScanPageRow, ScanPagesSort } from "../api/types";
 import FileDownload from "../components/FileDownload";
 import ReportHeader, { ReportMeta } from "../components/ReportHeader";
-import ReportUnavailable from "../components/ReportUnavailable";
+import ReportUnavailable, { PageUnavailable } from "../components/ReportUnavailable";
 import { PagedTable } from "../components/TablePagination";
 import {
   Cell,
@@ -179,11 +179,20 @@ export default function PagesVisitedRoute() {
     if (error instanceof ApiError && error.status === 404) {
       return <ReportUnavailable error={error} />;
     }
+    // The same screen as Documents' list that cannot load: a heading, the
+    // reason, the server's details and a way on. It was one red sentence in
+    // an alert, with no heading, so moving by heading found nothing (heard
+    // 2026-12-09). SC 2.4.6 Headings and Labels and SC 4.1.3 Status Messages
+    // (both Level AA).
     return (
-      <Card className="p-4 text-sm text-sev-critical" role="alert">
-        The list of pages visited could not load. Nothing in the saved report has changed. Reload
-        the page to try again.
-      </Card>
+      <PageUnavailable
+        title="The list of pages visited could not load"
+        message={`Nothing in the saved report has changed. Reload the page to try again.${
+          error instanceof Error && error.message ? ` Details: ${error.message}` : ""
+        }`}
+        to="/scans"
+        goTo="Go to Reports"
+      />
     );
   }
   if (!scanQuery.data || !pagesQuery.data) {

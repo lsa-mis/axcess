@@ -27,12 +27,11 @@ open /app/scans/3/pages/7
 tab-to Copy
 key Return
 wait 1
-tab-to Who the suggestion is for
-key Return
-key Down
+# The two audiences are toggle buttons in a group, not a menu.
+back-to For content editors
 key Return
 wait 1
-tab-to Yes
+tab-to Helpful
 answer **/api/scans/3/suggestions/5/feedback 500
 key Return
 wait 2
@@ -45,7 +44,7 @@ tour
 answers-off
 answer **/api/suggestions/status* 200 {"enabled":false,"reason":"model_missing","service":"ollama","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":["made-up-text"],"queue_length":0,"scan_running":false}
 open /app/scans/3/pages/7
-tab-to Suggest
+look
 answers-off
 answer **/api/suggestions/status* 200 {"enabled":false,"reason":"database_update_needed","service":"private","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":[],"queue_length":0,"scan_running":false}
 open /app/scans/3/pages/7

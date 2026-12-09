@@ -13,6 +13,7 @@ key Tab
 tab-to Filter images
 key Return
 key Tab
+key Down
 key space
 wait 1
 key Escape

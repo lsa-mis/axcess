@@ -2,10 +2,11 @@ import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Crosshair, ExternalLink, ImageOff, ScanEye } from "lucide-react";
 import { useLocation, useParams } from "react-router";
-import { ApiError, api, blobUrl } from "../api/client";
+import { api, blobUrl } from "../api/client";
 import AlfaEvidenceNote from "../components/AlfaEvidenceNote";
 import FixSuggestion, { SuggestionsBlockedNote } from "../components/FixSuggestion";
 import ReportHeader, { ReportMeta } from "../components/ReportHeader";
+import { ItemUnavailable } from "../components/ReportUnavailable";
 import { Card, ElementCode, StatusChip } from "../components/ui";
 import { httpStatusLabel, renderModeLabel } from "../lib/pageLabels";
 import { findingLocation } from "../lib/findingLocation";
@@ -57,22 +58,25 @@ export default function PageEvidenceRoute() {
     return () => window.cancelAnimationFrame(frame);
   }, [hash, data, scanData]);
 
-  // 404 is the only failure that means what the old single sentence claimed.
-  // Everything else — a database behind on migrations is the one that bites in
-  // practice — is the server failing, and saying "not part of this report"
-  // sends the reader hunting for a link they did not break.
+  // 404 is the only failure that means "not part of this report". Everything
+  // else (a database behind on migrations is the one that bites in practice)
+  // is the server failing, and saying "not part of this report" sends the
+  // reader hunting for a link they did not break.
+  //
+  // The same screen as a missing image or document (ItemUnavailable): a
+  // heading, the reason and a way back. It was one red sentence in an alert
+  // card, with no heading, which Orca read as "invalid, grayed, This
+  // page's details could not load…" (heard 2026-12-09). "Scanned page", not
+  // "page", so the words cannot be taken for this page of Axcess. SC 2.4.6
+  // Headings and Labels and SC 4.1.3 Status Messages (both Level AA).
   if (error)
     return (
-      <Card className="p-4 text-sm text-sev-critical" role="alert">
-        {error instanceof ApiError && error.status === 404 ? (
-          "This page is not part of this report. Check the link, or go back to the Issues table."
-        ) : (
-          <>
-            This page&rsquo;s details could not load. Reload the page to try again. Details:{" "}
-            {error instanceof Error ? error.message : String(error)}
-          </>
-        )}
-      </Card>
+      <ItemUnavailable
+        error={error}
+        thing="scanned page"
+        to={`/scans/${scan}/pages`}
+        goTo="Go to Pages visited"
+      />
     );
   if (!scanData || !data) return <div className="text-fg-muted">Loading page details…</div>;
 

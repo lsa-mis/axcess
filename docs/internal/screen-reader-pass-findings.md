@@ -19,11 +19,16 @@ The place to start again if the work stopped.
 - **Done (2026-12-08):** steps 1 to 5 of the plan, on the branch
   `screen-reader-pass`. Rounds 1 and 2 are listened to, fixed and heard again.
   Round 1's questions are answered, built and heard.
-- **Waiting for the developer:** "Round 2's questions", below.
-- **Next:** round 3 (step 6), in a new chat. Start with "Still open".
+- **Done (2026-12-09):** round 2's ten questions, answered "as recommended"
+  by the developer, built and heard (see "Round 2's questions").
+- **In progress (2026-12-09): round 3 (step 6).** Every part is heard on the
+  old build (`before-r3-*`, and with corrected steps `before2-r3-*`). The
+  fixes are in the source and **not yet built**. Next: `make
+  frontend-build`, then `scripts/screen_reader/round.sh after-r3 3`, and
+  compare.
 - **Not done:** the tests for the fixes are written and have **not been run**.
-- **To play a part again:** `scripts/screen_reader/round.sh NAME 2 issues`.
-  The words go to `build/screen_reader/NAME-issues/record.md`. `build/` is
+- **To play a part again:** `scripts/screen_reader/round.sh NAME 3 documents`.
+  The words go to `build/screen_reader/NAME-documents/record.md`. `build/` is
   not in git, so the recordings are only on the computer that made them.
   Round 2's old build: `before-r2-*`, `before2-r2-*`, `before3-r2-*`. The
   fixed build: `after3-r2-*`. After the last change (F32): `after4-r2-*`,

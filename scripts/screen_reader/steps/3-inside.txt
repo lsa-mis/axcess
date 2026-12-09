@@ -17,33 +17,31 @@ wait 1
 open /app/scans/1/documents
 tab-to What was checked
 key Return
-key Tab x3
-tab-to What
+key Down x10
+tab-to What "Mostly sure"
 key Return
-key Tab x3
+key Down x10
 data reports
 open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
 wait 3
-tab-to Page state
-key Return
-key Down x4
-key Escape
-wait 1
+# No page-state picker: the made-up report has no page states (see the
+# findings, "States of round 3 that were not made").
 tab-to Issue guidance
 key Return
+key Down x8
 key Tab x3
-tab-to Scan evidence
+# Scan evidence is above Issue guidance; there is no AI analysis with AI off.
+back-to Scan evidence
 key Return
+key Down x8
 key Tab x3
-tab-to AI analysis
-key Return
-key Tab x2
 tab-to Manual review
 key Return
+key Down x8
 key Tab x3
 tab-to Element information
 key Return
-key Tab x3
+key Down x8
 open /app/scans/1/pages/1
 tab-to How Axcess loaded
 key Return

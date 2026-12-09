@@ -29,7 +29,7 @@ import {
   SummaryNumbers,
   SummaryStat,
 } from "../components/ReportSummary";
-import ReportUnavailable from "../components/ReportUnavailable";
+import ReportUnavailable, { PageUnavailable } from "../components/ReportUnavailable";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
 import {
   ActiveFilters,
@@ -59,7 +59,7 @@ import {
   type Sort,
   type SortKind,
 } from "../components/table/sort";
-import { Card, withReturnTrail, StatusMessage } from "../components/ui";
+import { Card, ChangeMessage, withReturnTrail, StatusMessage } from "../components/ui";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { dayKey } from "../lib/days";
 import { dateRangeValue, parseDateRange } from "../components/table/FilterDate";
@@ -476,11 +476,19 @@ export default function DocumentsRoute() {
     if (error instanceof ApiError && error.status === 404) {
       return <ReportUnavailable error={error} />;
     }
+    // The card every report screen uses when it cannot load (round 1's
+    // answer 3, built in round 2): a heading, the reason, and a way on. It
+    // was one red sentence in a card, with no heading and no next step, and
+    // focus on nothing (heard 2026-12-09). The heading keeps this screen's
+    // own words. SC 2.4.6 Headings and Labels (Level AA); SC 4.1.3 Status
+    // Messages (Level AA).
     return (
-      <Card className="p-4 text-sm text-sev-critical" role="alert">
-        The list of documents could not load. Nothing in the saved report has changed. Reload the
-        page to try again.
-      </Card>
+      <PageUnavailable
+        title="The list of documents could not load"
+        message={`Nothing in the saved report has changed. Reload the page to try again.${error instanceof Error ? ` Details: ${error.message}` : ""}`}
+        to="/scans"
+        goTo="Go to Reports"
+      />
     );
   }
   if (!scanQuery.data || !filesQuery.data) {
@@ -542,10 +550,25 @@ export default function DocumentsRoute() {
         </SummaryNumbers>
       )}
 
-      {/* The order, said to a screen reader on every change, as on Issues. */}
-      <StatusMessage className="sr-only">
-        {describeSort(sort)}.
-      </StatusMessage>
+      {/* The order, said to a screen reader when it changes, as on Issues
+          (`ChangeMessage`). It was a status message that held the order all
+          the time, so Orca said "Recommended order: Mostly sure first, then
+          Not sure, then Could not check." each time the tab opened, before
+          anyone had sorted (heard 2026-12-09, as on Reports in round 1). SC
+          4.1.3 Status Messages (Level AA) is about changes. */}
+      <ChangeMessage text={`${describeSort(sort)}.`} />
+      {/* How many a search or a filter left, said when it changes, in
+          Issues' words. The line "0 of 39 shown" and "No documents match"
+          were shown and never said: the pager speaks only while there is
+          more than one page, so a search that left one page, or none, was
+          silent (heard 2026-12-09). With several pages left, the pager's
+          range is said too, as on Issues. SC 4.1.3 Status Messages (Level
+          AA); SC 3.2.4 Consistent Identification (Level AA). */}
+      {data.recorded && data.total > 0 && (
+        <ChangeMessage
+          text={`${rows.length} of ${all.length} ${all.length === 1 ? "document" : "documents"} shown${hasFilter ? ", filtered" : ""}.`}
+        />
+      )}
 
       {/* No overflow-hidden: it would clip the Filter menu's panel, as on Issues. */}
       <Card>

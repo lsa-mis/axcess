@@ -1,0 +1,6 @@
+# Round 3: plain HTML pages, to tell our faults from Orca's and Chromium's.
+# A label and a note on its own line inside a dt: A is ours as built (a flex
+# span, then a block span), B a plain span then a block span, C a space
+# between the two.
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-dl.html
+tour

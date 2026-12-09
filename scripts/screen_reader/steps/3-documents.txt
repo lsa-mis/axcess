@@ -6,7 +6,8 @@ look
 tour
 table
 open /app/scans/1/documents
-tab-to Document
+# Not "Document": the tab "Documents" starts with it.
+tab-to Hosted on
 key Return
 wait 1
 key Return

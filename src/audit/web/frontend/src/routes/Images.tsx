@@ -32,7 +32,8 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { ActiveFilters, FilterMenu, activeFilterItems, type FilterGroup } from "../components/table/FilterMenu";
-import { Button, Card, HelpTip, withReturnTrail, StatusMessage } from "../components/ui";
+import { Button, Card, ChangeMessage, HelpTip, withReturnTrail, StatusMessage } from "../components/ui";
+import ReportUnavailable, { PageUnavailable } from "../components/ReportUnavailable";
 import { usePreferences } from "../hooks/usePreferences";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { ALT_VERDICT_COUNT_LABEL, ALT_VERDICT_LABEL, IMAGE_GROUP_LABEL } from "../lib/terms";
@@ -196,6 +197,39 @@ export default function ImagesRoute() {
       }
     : null;
 
+  // The line under the bar ("14 images. The ones that need alt text come
+  // first.") is said when a group, a filter or a search changes it, and not
+  // when the list first arrives: it was "Loading images…" until then, so the
+  // change was said as the page opened, before anyone had done anything
+  // (heard 2026-12-09, as F26 on other tables). The message starts once a
+  // list has been shown, and keeps the last line while the next one loads.
+  // SC 4.1.3 Status Messages (Level AA) is about changes.
+  const countLine = data
+    ? pages > 1
+      ? "The ones that need alt text come first."
+      : `${plural(data.total, "image", "images")}. The ones that need alt text come first.`
+    : null;
+  const lastCountLine = useRef<string | null>(null);
+  if (countLine) lastCountLine.current = countLine;
+
+  // A list that cannot load: the card every report screen uses (round 1's
+  // answer 3). It was a red box over a table that said "Loading images…"
+  // for ever, and neither was said (heard 2026-12-09; F27 on other lists).
+  // SC 4.1.3 Status Messages (Level AA); SC 2.4.6 Headings and Labels
+  // (Level AA).
+  if (imagesQuery.error && !data) {
+    return imagesQuery.error instanceof ApiError && imagesQuery.error.status === 404 ? (
+      <ReportUnavailable error={imagesQuery.error} />
+    ) : (
+      <PageUnavailable
+        title="The images could not load"
+        message={`Nothing in the saved report has changed. Reload the page to try again.${imagesQuery.error instanceof Error ? ` Details: ${imagesQuery.error.message}` : ""}`}
+        to="/scans"
+        goTo="Go to Reports"
+      />
+    );
+  }
+
   return (
     <>
       <ReportHeader
@@ -318,8 +352,10 @@ export default function ImagesRoute() {
           split for the chosen group is on the verdict filter's choices, as
           counts, the way the Issues Filter menu counts its choices. */}
 
+      {/* A list that was shown and then could not load again (a new group,
+          filter or search) keeps the last list, with this line over it. */}
       {imagesQuery.error && (
-        <Card className="mb-4 border-sev-critical/30 bg-sev-critical-bg p-4 text-sm text-sev-critical">
+        <Card className="mb-4 border-sev-critical/30 bg-sev-critical-bg p-4 text-sm text-sev-critical" role="alert">
           The images could not be loaded. {imagesQuery.error instanceof Error ? imagesQuery.error.message : ""}
         </Card>
       )}
@@ -379,20 +415,27 @@ export default function ImagesRoute() {
             or fewer images (a search, a small report) this line is the only
             place that says, and announces, how many match (SC 4.1.3 Status
             Messages, Level AA). It stays mounted, as a live region must. */}
-        <TableStatus>
-          {data
-            ? pages > 1
-              ? "The ones that need alt text come first."
-              : `${plural(data.total, "image", "images")}. The ones that need alt text come first.`
-            : "Loading images…"}
-        </TableStatus>
+        <TableStatus announce={false}>{countLine ?? "Loading images…"}</TableStatus>
+        {lastCountLine.current !== null && <ChangeMessage text={countLine ?? lastCountLine.current} />}
         {data && !data.check_available && aiOffNotice === "on" && (
           // The line under the note spans the table; only the text is held to
           // a reading width (SC 1.4.8 Visual Presentation, Level AAA), so the
           // line is not cut short where the text ends. Hidden by "Don't show
           // again", the line goes; each row still says the check is off.
           <div className="border-b border-border px-4 py-2">
-            <AltCheckOff onHidden={() => tableCard.current?.focus()} />
+            <AltCheckOff
+              onHidden={() => {
+                tableCard.current?.focus();
+                // What the press did. The note went, focus moved to the
+                // table, and Orca said only "clickable" (heard 2026-12-09).
+                // Said after the focus move, which cuts off what is being
+                // said (AppShell). SC 4.1.3 Status Messages (Level AA).
+                window.setTimeout(
+                  () => setAnnouncement("The message is hidden. Each row still says that the local AI check is off."),
+                  250,
+                );
+              }}
+            />
           </div>
         )}
         {data && data.rows.length === 0 ? (

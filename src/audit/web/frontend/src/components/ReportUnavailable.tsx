@@ -99,3 +99,35 @@ export function IssueTypeUnavailable({ error, scanId }: { error: unknown; scanId
     />
   );
 }
+
+/**
+ * One item of a report that cannot be shown: an image or a document of its
+ * tab. "Image not found" or "This image could not load", with the reason and
+ * a way back to its tab. The two pages had one copy each: a card that was
+ * never said for "not found", and one red sentence with no heading for any
+ * other failure, with focus on nothing (heard 2026-12-09). Round 1's answer
+ * 3: a heading, the reason and a next step. SC 2.4.6 Headings and Labels and
+ * SC 4.1.3 Status Messages (both Level AA).
+ */
+export function ItemUnavailable({ error, thing, to, goTo }: {
+  error: unknown;
+  /** "image" or "document": the word in the title and the message. */
+  thing: string;
+  to: string;
+  goTo: string;
+}) {
+  const missing = error instanceof ApiError && error.status === 404;
+  const details = error instanceof Error ? ` Details: ${error.message}` : "";
+  return (
+    <PageUnavailable
+      title={missing ? `${thing[0].toUpperCase()}${thing.slice(1)} not found` : `This ${thing} could not load`}
+      message={
+        missing
+          ? `This ${thing} is not part of this report. The link may be out of date.`
+          : `Nothing in the saved report has changed. Reload the page to try again.${details}`
+      }
+      to={to}
+      goTo={goTo}
+    />
+  );
+}

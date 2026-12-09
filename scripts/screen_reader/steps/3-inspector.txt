@@ -1,6 +1,7 @@
 # Round 3: the page inspector. The saved copy of a page with occurrences, the
-# HTML view, the element stepper, the side parts, a review; then a page with
-# no saved copy, and one that cannot be shown.
+# HTML view, the element stepper, the side parts, a review; then one that
+# cannot be shown. Never a page with no saved copy: Axcess's server then loads
+# the live page from the web (it did, from example.com, on 2026-12-09).
 data reports
 open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
 wait 3
@@ -18,9 +19,10 @@ key Return
 wait 1
 key Return
 wait 1
-tab-to HTML view
+back-to HTML view
 key Return
 wait 2
+key Tab
 key Tab
 open /app/scans/3/pages/7/inspect?issue=responsive%3Aresponsive-reflow-overflow
 wait 3
@@ -28,6 +30,8 @@ look
 tour
 open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
 wait 3
+tab-to Manual review
+key Return
 tab-to Review this element
 key Return
 wait 1
@@ -43,13 +47,9 @@ tab-to Save review
 key Return
 wait 2
 key Tab
-open /app/scans/1/pages/1/inspect?issue=forms%3Aform-error-not-described
-wait 3
-look
-tour
 open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
 wait 3
-tab-to Page state
+tab-to Issue guidance
 wait 35
 answer **/api/scans/3/pages/7/inspect* 500
 open /app/scans/3/pages/7/inspect?issue=axe%3Aregion

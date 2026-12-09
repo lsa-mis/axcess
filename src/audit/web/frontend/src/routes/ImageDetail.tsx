@@ -16,7 +16,8 @@ import {
 } from "../components/ImageParts";
 import AppearsOnPagesTable from "../components/AppearsOnPagesTable";
 import ReportHeader from "../components/ReportHeader";
-import { AltTag, Button, Card, EmptyState, ExternalLinkButton, LinkButton, StatusMessage } from "../components/ui";
+import { AltTag, Button, Card, ExternalLinkButton, StatusMessage } from "../components/ui";
+import { ItemUnavailable } from "../components/ReportUnavailable";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { ALT_VERDICT_LABEL, OPENS_NEW_WINDOW } from "../lib/terms";
 
@@ -105,25 +106,7 @@ export default function ImageDetailRoute() {
 
   const error = scanQuery.error ?? imageQuery.error;
   if (error) {
-    if (error instanceof ApiError && error.status === 404) {
-      return (
-        <EmptyState
-          level={1}
-          title="Image not found"
-          message="This image is not part of this report. The link may be out of date."
-          action={
-            <LinkButton to={`/scans/${id}/images`} variant="primary">
-              Go to Images
-            </LinkButton>
-          }
-        />
-      );
-    }
-    return (
-      <Card className="p-4 text-sm text-sev-critical" role="alert">
-        This image could not load. Nothing in the saved report has changed. Reload the page to try again.
-      </Card>
-    );
+    return <ItemUnavailable error={error} thing="image" to={`/scans/${id}/images`} goTo="Go to Images" />;
   }
   if (!scanQuery.data || !imageQuery.data) {
     return (

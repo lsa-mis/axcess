@@ -18,6 +18,7 @@ import {
   TableStatus,
 } from "./table/Table";
 import { compareText, sortWords, type Sort, type SortKind } from "./table/sort";
+import { ChangeMessage } from "./ui";
 
 /** One page a thing appears on: what the table needs of an image's or a document's page row. */
 export interface AppearsOnPage {
@@ -130,6 +131,10 @@ export default function AppearsOnPagesTable<P extends AppearsOnPage>({
   if (pages.length === 0) {
     return <TableEmpty>{emptyText}</TableEmpty>;
   }
+  const said =
+    (cut ? `Showing the first ${pages.length.toLocaleString()} of ${total.toLocaleString()} pages. ` : "") +
+    (needle ? `${visible.length} of ${pages.length} page${pages.length === 1 ? "" : "s"} match. ` : "") +
+    `Sorted by ${sort.column}, ${sortWords(SORT_KINDS[sort.column], sort.direction)}.`;
   return (
     <PagedTable
       pagination={{ label: paginationLabel, noun: "pages", ...paged }}
@@ -139,12 +144,17 @@ export default function AppearsOnPagesTable<P extends AppearsOnPage>({
         </TableBar>
       )}
     >
-      <TableStatus>
-        {cut ? `Showing the first ${pages.length.toLocaleString()} of ${total.toLocaleString()} pages. ` : ""}
-        {needle ? `${visible.length} of ${pages.length} page${pages.length === 1 ? "" : "s"} match. ` : ""}
-        Sorted by {sort.column}, {sortWords(SORT_KINDS[sort.column], sort.direction)}.
+      {/* The line says the order and the search's count; a screen reader
+          hears those when they change. Not the last column's own status
+          ("Checking which links are hidden…"): with it in the spoken text,
+          its end changed the line, and opening a document said "Sorted by
+          Page URL, A to Z." though nobody had sorted (heard 2026-12-09). SC
+          4.1.3 Status Messages (Level AA) is about changes. */}
+      <TableStatus announce={false}>
+        {said}
         {last.status ? ` ${last.status}` : ""}
       </TableStatus>
+      <ChangeMessage text={said} />
       {visible.length === 0 ? (
         <TableEmpty>No pages match that search.</TableEmpty>
       ) : (
@@ -170,8 +180,15 @@ export default function AppearsOnPagesTable<P extends AppearsOnPage>({
                 const index = offset + rowIndex;
                 return (
                   <Row key={page.page_id} index={index} className="align-top">
-                    <RowHeader className="text-right font-normal tabular-nums text-fg-muted">{index + 1}</RowHeader>
-                    <Cell className="min-w-[12rem] font-semibold text-fg">
+                    {/* The row is named by its page, as on an issue type's
+                        pages (IssuePagesTable). Its number was the row's
+                        header, so moving down a column said "2 row header"
+                        and moving along a row said "1" before every cell
+                        (heard 2026-12-09; round 2's F28 there). SC 1.3.1 Info
+                        and Relationships (Level A); technique H63. The two
+                        cells look as they did. */}
+                    <Cell className="text-right tabular-nums text-fg-muted">{index + 1}</Cell>
+                    <RowHeader className="min-w-[12rem] text-fg">
                       {/* Laid out as the issue type's page title link is
                           (IssuePagesTable): 44 px tall, the negative margin
                           using the cell's own padding (SC 2.5.5 Target Size
@@ -184,7 +201,7 @@ export default function AppearsOnPagesTable<P extends AppearsOnPage>({
                         <PageName title={page.page_title} url={page.page_url} />
                         <span className="sr-only">{linkNote}</span>
                       </Link>
-                    </Cell>
+                    </RowHeader>
                     <Cell className="min-w-[14rem] max-w-md break-all text-xs text-fg-muted">{page.page_url}</Cell>
                     <Cell className={`${lastColumnWidth} max-w-sm text-sm`}>{last.cell(page)}</Cell>
                   </Row>

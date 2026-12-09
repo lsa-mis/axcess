@@ -913,3 +913,76 @@ async def test_a_loading_issue_type_has_no_code_name_for_a_heading(
     await page.route("**/api/scans/*/issues/*", lambda route: None)
     await page.goto(f"{base}/app/scans/{scan_id}/issues/axe:image-alt")
     await expect(page.get_by_role("heading", level=1)).to_have_text("Loading this issue type…")
+
+
+# Round 3 (2026-12-09): the report's Pages visited, Images and Documents, and
+# one page, image or document of them.
+
+
+async def test_a_list_or_item_that_cannot_load_has_a_heading_and_a_way_back(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """They were one red sentence in an alert, no heading, read as "invalid, grayed"."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    for path, api, title, back in (
+        (f"scans/{scan_id}/documents", f"**/api/scans/{scan_id}/documents?*",
+         "The list of documents could not load", "Go to Reports"),
+        (f"scans/{scan_id}/documents/1", f"**/api/scans/{scan_id}/documents/1",
+         "This document could not load", "Go to Documents"),
+        (f"scans/{scan_id}/images", f"**/api/scans/{scan_id}/images?*",
+         "The images could not load", "Go to Reports"),
+        (f"scans/{scan_id}/images/1", f"**/api/scans/{scan_id}/images/1",
+         "This image could not load", "Go to Images"),
+        (f"scans/{scan_id}/pages/1", f"**/api/scans/{scan_id}/pages/1",
+         "This scanned page could not load", "Go to Pages visited"),
+        (f"scans/{scan_id}/pages", f"**/api/scans/{scan_id}/pages?*",
+         "The list of pages visited could not load", "Go to Reports"),
+    ):
+        await page.route(
+            api, lambda route: route.fulfill(status=500, json={"detail": "Made-up failure."})
+        )
+        await page.goto(f"{base}/app/{path}", wait_until="networkidle")
+        main = page.get_by_role("main")
+        await expect(main.get_by_role("heading", level=1)).to_have_text(title)
+        await expect(main.get_by_role("status").filter(has_text=title)).to_contain_text(
+            "Made-up failure."
+        )
+        await expect(main.get_by_role("link", name=back, exact=True)).to_be_visible()
+        await expect(page.get_by_role("alert")).to_have_count(0)
+        await page.unroute(api)
+    for path, title in (
+        (f"scans/{scan_id}/documents/999999", "Document not found"),
+        (f"scans/{scan_id}/images/999999", "Image not found"),
+        (f"scans/{scan_id}/pages/999999", "Scanned page not found"),
+    ):
+        await page.goto(f"{base}/app/{path}", wait_until="networkidle")
+        await expect(page.get_by_role("heading", level=1)).to_have_text(title)
+
+
+async def test_images_and_documents_say_their_count_only_when_it_changes(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Images said its count, and Documents its order, as each page opened."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    spoken = page.get_by_role("status").filter(has_text=re.compile("Sorted by| shown|images"))
+    for path in (f"scans/{scan_id}/images", f"scans/{scan_id}/documents"):
+        await page.goto(f"{base}/app/{path}", wait_until="networkidle")
+        await page.evaluate("new Promise((done) => setTimeout(done, 1500))")
+        await expect(spoken).to_have_count(0)
+
+
+async def test_an_images_pages_are_rows_named_by_page(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Each row's header was its number: "2 row header" down the column."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/{scan_id}/images", wait_until="networkidle")
+    await page.get_by_role("table").get_by_role("link").first.click()
+    await expect(page).to_have_title(re.compile("^Image · Axcess$"))
+    table = page.get_by_role("table", name=re.compile("^Pages .* appears on$"))
+    header = table.get_by_role("rowheader").first
+    await expect(header.get_by_role("link")).to_be_visible()
+    assert not re.fullmatch(r"\d+", (await header.inner_text()).strip())

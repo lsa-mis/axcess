@@ -892,6 +892,11 @@ function routeTitle(pathname: string): string {
     [/^\/scans\/\d+\/issues\/[^/]+\/pages\/?$/, "Pages with this issue type"],
     [/^\/scans\/\d+\/issues\/[^/]+\/?$/, "Issue evidence"],
     [/^\/scans\/\d+\/issues\/?$/, "Accessibility issues"],
+    // One image of the Images tab: the trail's word (ReportCrumb). It had
+    // no line here, so its window was "Page not found · Axcess" and Orca
+    // said "Page not found page loaded" (heard 2026-12-09). SC 2.4.2 Page
+    // Titled (Level A).
+    [/^\/scans\/\d+\/images\/\d+\/?$/, "Image"],
     [/^\/scans\/\d+\/images\/?$/, "Images and alt text"],
     [/^\/scans\/\d+\/findings\/grouped\/?$/, "Images, grouped by issue type"],
     [/^\/scans\/\d+\/findings\/?$/, "Images"],

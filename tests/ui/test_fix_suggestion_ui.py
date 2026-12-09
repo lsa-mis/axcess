@@ -439,7 +439,8 @@ async def test_writing_status_is_short_polite_and_keeps_focus(
             arg=await status.element_handle(),
             timeout=10000,
         )
-        assert await status.get_attribute("aria-live") == "polite"
+        # A status role is polite by itself; the message is said on change.
+        assert await status.get_attribute("aria-live") in (None, "polite")
         assert await card.get_by_role("heading", name="AI suggestion").evaluate(
             "el => el === document.activeElement"
         )
@@ -574,5 +575,25 @@ async def test_ready_answer_takes_focus_only_if_person_waited(
         await page.wait_for_timeout(300)
         target = lead if stay else elsewhere
         assert await target.evaluate("el => el === document.activeElement")
+    finally:
+        await page.context.close()
+
+
+@pytest.mark.parametrize("suggest_server", ["guidance"], indirect=True)
+async def test_a_saved_suggestion_is_not_said_as_the_page_opens(
+    suggest_server: tuple[str, int, int, int], new_page: Any
+) -> None:
+    """Orca said "Ready." once for every saved suggestion as Page details opened."""
+    base, scan_id, page_id, finding_id = suggest_server
+    page = await new_page()
+    try:
+        address = f"{base}/app/scans/{scan_id}/pages/{page_id}"
+        await page.goto(address, wait_until="networkidle")
+        card = page.locator(f"#finding-{finding_id}")
+        await card.get_by_role("button", name="Suggest a fix (AI)").click()
+        await card.get_by_role("link", name=re.compile("^Read guidance")).wait_for(timeout=15000)
+        await page.goto(address, wait_until="networkidle")
+        await card.get_by_role("link", name=re.compile("^Read guidance")).wait_for(timeout=15000)
+        assert await card.get_by_role("status").filter(has_text="Ready").count() == 0
     finally:
         await page.context.close()

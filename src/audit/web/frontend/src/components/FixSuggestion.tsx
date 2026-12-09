@@ -21,6 +21,7 @@ import { OPENS_NEW_WINDOW,
   AI_RUNTIME_START_LABEL,
 } from "../lib/terms";
 import { useAiSetup } from "../hooks/useAiSetup";
+import { useBriefMessage } from "../hooks/useBriefMessage";
 import { parseServerTime } from "../lib/serverTime";
 import { AiStatus } from "./AiStatus";
 import Tabs from "./Tabs";
@@ -269,6 +270,21 @@ export default function FixSuggestion({
     (leadRef.current ?? headingRef.current)?.focus();
   }, [record?.status]);
 
+  // Says the status when it changes after the page has its first answer:
+  // "Waiting to start" after Suggest, then "Writing", "Ready." or the
+  // failure. Not the status a saved suggestion already had when the page
+  // opened (see the comment on the message below).
+  const [said, say] = useBriefMessage();
+  const sentence = record ? statusSentence(record, availability) : null;
+  const lastSentence = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (record === undefined) return;
+    const was = lastSentence.current;
+    lastSentence.current = sentence;
+    if (was === undefined || was === sentence || sentence === null) return;
+    say(sentence);
+  }, [record, sentence, say]);
+
   const actionError = ask.error ?? stop.error;
   const errorText = actionError
     ? actionError instanceof ApiError
@@ -356,16 +372,18 @@ export default function FixSuggestion({
         Written by AI on this computer. It can be wrong. Check it before you use it.
       </p>
 
-      {/* One live region for every status. Visible while waiting or after a
-          failure; read to screen readers only once ready, where the answer
-          below shows it. */}
-      <StatusMessage
-        aria-live="polite"
-        aria-atomic="true"
-        className={record.status === "ready" ? "sr-only" : "mt-2 text-sm text-fg"}
-      >
-        {statusSentence(record, availability)}
-      </StatusMessage>
+      {/* The status is shown while waiting or after a failure, and not once
+          ready, where the answer below shows it. It is said when it changes,
+          from one short message for every status (`said`, above). It was a
+          live region holding the sentence, so it was said as the page
+          opened, once for every occurrence with a suggestion: "Ready. Ready.
+          Ready." on Page details, before anything had changed (heard with
+          Orca, 2026-12-09). SC 4.1.3 Status Messages (Level AA) is about
+          changes. The visible words are as they were. */}
+      {record.status !== "ready" && (
+        <p className="mt-2 text-sm text-fg">{statusSentence(record, availability)}</p>
+      )}
+      <StatusMessage className="sr-only">{said}</StatusMessage>
 
       {waiting && <TimeSoFar since={record.created_at} />}
       {/* "Stop this suggestion", not a bare "Stop": a button says what it

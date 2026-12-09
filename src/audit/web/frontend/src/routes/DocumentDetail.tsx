@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
 import { ExternalLink } from "lucide-react";
-import { ApiError, api } from "../api/client";
+import { api } from "../api/client";
 import type { DocumentPage, LinkedFileRow, PageHiddenLinks } from "../api/types";
 import { HIDDEN_CAUSE_TERMS } from "../../../../rules/hidden_at_load.js";
 import {
@@ -19,8 +19,9 @@ import {
 import { FactTile } from "../components/IssueEvidence";
 import AppearsOnPagesTable from "../components/AppearsOnPagesTable";
 import ReportHeader from "../components/ReportHeader";
+import { ItemUnavailable } from "../components/ReportUnavailable";
 import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion } from "../components/table/Table";
-import { Card, EmptyState, ExternalLinkButton, LinkButton, StatusMessage } from "../components/ui";
+import { Card, ExternalLinkButton, StatusMessage } from "../components/ui";
 import { useScanQuery } from "../hooks/useScanQuery";
 import {
   LINKED_FILE_CHECK_NAME,
@@ -93,26 +94,7 @@ export default function DocumentDetailRoute() {
 
   const error = scanQuery.error ?? documentQuery.error;
   if (error) {
-    if (error instanceof ApiError && error.status === 404) {
-      return (
-        <EmptyState
-          level={1}
-          title="Document not found"
-          message="This document is not part of this report. The link may be out of date."
-          action={
-            <LinkButton to={`/scans/${id}/documents`} variant="primary">
-              Go to Documents
-            </LinkButton>
-          }
-        />
-      );
-    }
-    return (
-      <Card className="p-4 text-sm text-sev-critical" role="alert">
-        This document could not load. Nothing in the saved report has changed. Reload the page to
-        try again.
-      </Card>
-    );
+    return <ItemUnavailable error={error} thing="document" to={`/scans/${id}/documents`} goTo="Go to Documents" />;
   }
   if (!scanQuery.data || !documentQuery.data) {
     return (
