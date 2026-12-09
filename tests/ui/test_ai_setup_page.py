@@ -385,6 +385,26 @@ async def test_remove_by_keyboard_confirms_and_announces(new_page: Any, server_s
         await page.context.close()
 
 
+async def test_keep_them_returns_focus_to_remove(new_page: Any, server_set_up: str) -> None:
+    """Round 4: "Keep them" closed the question and focus fell to nothing."""
+    page = await new_page()
+    try:
+        await page.goto(f"{server_set_up}/app/settings/ai")
+        await page.get_by_role("heading", name=ON).wait_for()
+        await _tab_to(page, "Change the AI models")
+        await page.keyboard.press("Enter")
+        await _tab_to(page, "Remove AI features")
+        await page.keyboard.press("Enter")
+        await page.get_by_role("button", name="Yes, remove AI features").wait_for()
+        await page.keyboard.press("Tab")
+        await page.keyboard.press("Enter")
+        remove = page.get_by_role("button", name="Remove AI features")
+        await remove.wait_for()
+        assert await remove.evaluate("e => e === document.activeElement")
+    finally:
+        await page.context.close()
+
+
 async def test_private_runtime_start_by_keyboard_preserves_focus_and_announces(
     new_page: Any, server_set_up: str
 ) -> None:

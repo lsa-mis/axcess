@@ -123,10 +123,6 @@ answer **/api/program-access 500
 open /app/settings
 wait 2
 look
-tab-to Don
-focusmode
-key Right
-wait 2
 answers-off
 open /app/settings
 tab-to Reset to defaults

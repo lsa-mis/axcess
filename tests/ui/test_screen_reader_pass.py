@@ -1299,3 +1299,35 @@ async def test_the_current_view_fill_covers_only_its_own_tab_at_320_px(
     assert current and first and fill
     assert first["y"] < current["y"], "the tabs should be on two lines at 320 px"
     assert abs(fill["y"] - current["y"]) < 2 and abs(fill["height"] - current["height"]) < 2
+
+
+async def test_the_pairing_code_stays_when_the_identity_check_repeats(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Round 4: the 15-second identity check wiped the code and the certificate ID."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _sign_in_answers(page)
+    await page.route(
+        "**/api/protected-scans/70/agent-enrollments",
+        lambda route: route.fulfill(
+            json={
+                "enrollment_id": "e1",
+                "pairing_code": "MADE-UP-CODE-1234",
+                "expires_at": "2099-01-01 15:05:00",
+                "companion_command": "axcess-helper pair --report 70",
+                "companion_run_command": "axcess-helper scan --report 70",
+            }
+        ),
+    )
+    await page.goto(f"{base}/app/scans/70/protected", wait_until="networkidle")
+    await page.get_by_label("Helper app certificate ID (SHA-256 fingerprint)").fill("AA:BB:CC")
+    await page.get_by_role("button", name="Create pairing code").click()
+    code = page.get_by_text("MADE-UP-CODE-1234")
+    await expect(code).to_be_visible()
+    # A tab that becomes visible asks for the identity check again, as the
+    # 15-second repeat does.
+    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    await page.wait_for_load_state("networkidle")
+    await expect(page.get_by_role("heading", name="Sign-in scan", level=1)).to_be_visible()
+    await expect(code).to_be_visible()

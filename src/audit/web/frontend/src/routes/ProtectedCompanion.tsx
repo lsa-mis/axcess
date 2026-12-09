@@ -254,9 +254,18 @@ export default function ProtectedCompanionRoute() {
     visiblePairing,
   ]);
 
+  // Clear the pairing code and certificate ID when the person is no longer
+  // known (the check failed) or is someone else, not while the 15-second
+  // check simply repeats. The identity hook keeps the fingerprint through a
+  // repeat "so that a normal polling cycle does not itself look like an
+  // identity change"; clearing on `!isReady` did exactly that, and the code
+  // vanished from the screen within 15 seconds of being created, with no
+  // message (heard with Orca, round 4, 2026-12-09). The code is still not on
+  // screen during a check: the page shows only "Checking…" until it ends.
+  // SC 2.2.1 Timing Adjustable (Level A).
   useEffect(() => {
     if (
-      !protectedIdentity.isReady ||
+      identityFingerprint === null ||
       (pairing !== null && pairingIdentityFingerprint !== identityFingerprint) ||
       (certificateIdentityFingerprint !== null &&
         certificateIdentityFingerprint !== identityFingerprint)
@@ -273,7 +282,6 @@ export default function ProtectedCompanionRoute() {
     identityFingerprint,
     pairing,
     pairingIdentityFingerprint,
-    protectedIdentity.isReady,
   ]);
 
   // `useMutation` returns a fresh result object on every render, so depending

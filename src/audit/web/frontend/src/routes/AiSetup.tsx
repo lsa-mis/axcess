@@ -171,6 +171,8 @@ function AiSetupPage({
   const [message, setMessage] = useState("");
   const [modelsMessage, setModelsMessage] = useState("");
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const removeRef = useRef<HTMLButtonElement>(null);
+  const keepChosen = useRef(false);
 
   const refresh = () => {
     // The service's own line ("AI service is running") too: without it, it
@@ -265,8 +267,19 @@ function AiSetupPage({
     onError: () => setModelsMessage("AI features could not be removed. Try again."),
   });
 
+  // The question opens with focus on its first answer. "Keep them" closes
+  // it and puts focus back on "Remove AI features", the button that opened
+  // it: the question's buttons leave the page, and focus fell to nothing
+  // (heard with Orca, round 4, 2026-12-09). SC 2.4.3 Focus Order (Level A);
+  // the WAI-ARIA Authoring Practices dialog pattern returns focus to the
+  // control that opened it (https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/),
+  // which this inline question follows.
   useEffect(() => {
     if (confirmRemove) confirmRef.current?.focus();
+    else if (keepChosen.current) {
+      keepChosen.current = false;
+      removeRef.current?.focus();
+    }
   }, [confirmRemove]);
 
   // Announce a change of step or state, never each byte.
@@ -539,7 +552,7 @@ function AiSetupPage({
 
       {(current || hasDownload) && !running && !confirmRemove && (
         <div className="mt-4">
-          <Button type="button" onClick={() => setConfirmRemove(true)}>
+          <Button ref={removeRef} type="button" onClick={() => setConfirmRemove(true)}>
             <Trash2 className="h-4 w-4" aria-hidden />
             Remove AI features
           </Button>
@@ -563,7 +576,13 @@ function AiSetupPage({
             >
               Yes, remove AI features
             </Button>
-            <Button type="button" onClick={() => setConfirmRemove(false)}>
+            <Button
+              type="button"
+              onClick={() => {
+                keepChosen.current = true;
+                setConfirmRemove(false);
+              }}
+            >
               Keep them
             </Button>
           </div>
