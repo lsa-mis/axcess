@@ -366,7 +366,11 @@ async def test_compare_scans_keyboard_filters_trend_and_axe(
     ).to_have_attribute("aria-current", "page")
     # One request for every group: the page sorts, filters and pages them.
     assert requests[-1]["page_size"] == ["500"]
-    status = page.get_by_role("status").filter(has_text=re.compile(r"issue types? shown"))
+    # The line that is shown; a screen reader hears its changes from a status
+    # of its own (TableStatus).
+    status = page.locator("main p:not([role=status])").filter(
+        has_text=re.compile(r"issue types? shown")
+    )
     await playwright_async.expect(status).to_contain_text("12 of 12 issue types shown")
 
     # A number is a filter, and says so by its pressed state. It is the
@@ -551,9 +555,9 @@ async def test_issue_filters_announce_results_and_keep_large_targets(
     # Every "How sure" value shown: the logo row is For information.
     await page.goto(f"{base}/app/scans/{scan_id}/issues?{ALL_HOW_SURE}", wait_until="networkidle")
     # The sort line is a status region of its own; this one reports
-    # how many groups the filters left.
+    # how many groups the filters left, when that changes.
     status = page.get_by_role("status").filter(has_text=re.compile(r"issue types? shown"))
-    await playwright_async.expect(status).to_contain_text("issue types shown")
+    await playwright_async.expect(status).to_have_count(0)
     search = page.get_by_label("Search issues")
     await search.fill("logo")
     await page.wait_for_url("**q=logo*")
@@ -576,7 +580,7 @@ async def test_issue_table_recommended_order_is_lane_first_and_headers_sort_flat
     Priority used to be the one header that grouped by type while the others
     sorted flat. The lane-first order is now its own order, the default. It
     has no row-group header rows between the types: the Type cell names each
-    row's type, and the live status line reads the count of each.
+    row's type.
     """
     base, scan_id = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
@@ -590,11 +594,11 @@ async def test_issue_table_recommended_order_is_lane_first_and_headers_sort_flat
     lane_order = ["Mostly sure", "Measured", "Not sure", "For information"]
 
     async def assert_recommended() -> None:
-        # Said to a screen reader, but no visible line over the table in the
+        # In the table's own name, but no visible line over the table in the
         # default order (removed at the developer's request, 2026-11-02):
         # the How sure column shows the grouping.
         await playwright_async.expect(
-            page.get_by_role("status").filter(has_text="Recommended order")
+            page.get_by_role("table", name=re.compile(r"Recommended order: Mostly sure"))
         ).to_have_count(1)
         await playwright_async.expect(
             page.locator("main p:not([role=status])").filter(has_text="Recommended order")
@@ -608,18 +612,14 @@ async def test_issue_table_recommended_order_is_lane_first_and_headers_sort_flat
             for cell in await issues.locator("tbody tr > td:nth-child(2)").all_inner_texts()
         ]
         assert lanes and lanes == sorted(lanes, key=lane_order.index), lanes
-        await playwright_async.expect(
-            page.get_by_role("status").filter(has_text=re.compile(r"issue types? shown"))
-        ).to_have_text(
-            re.compile(
-                r"issue types shown, filtered: Mostly sure \d+, Measured \d+, "
-                r"Not sure \d+, For information \d+$"
-            )
-        )
         sorted_headers = issues.locator("thead th[aria-sort]:not([aria-sort='none'])")
         await playwright_async.expect(sorted_headers).to_have_count(0)
 
     await assert_recommended()
+    # Nothing is said on arrival: nobody has sorted or filtered yet.
+    await playwright_async.expect(
+        page.get_by_role("status").filter(has_text=re.compile(r"Recommended order|types? shown"))
+    ).to_have_count(0)
     # A link saved before the change named the lane-first order this way.
     await page.goto(
         f"{base}/app/scans/{scan_id}/issues?sort=priority_desc&{ALL_HOW_SURE}",
@@ -653,6 +653,9 @@ async def test_issue_table_recommended_order_is_lane_first_and_headers_sort_flat
             await page.wait_for_url("**sort=score_asc*")
 
     await back.click()
+    await playwright_async.expect(
+        page.get_by_role("status").filter(has_text="Recommended order")
+    ).to_have_count(1)
     await page.wait_for_url(re.compile(r"/issues\?type=[^&]+$"))
     await assert_recommended()
     # The pressed button is gone; focus lands on the table it reordered.
@@ -785,11 +788,8 @@ async def test_issue_table_finding_types_help_text_and_middle_alignment(
         "Image text check"
     )
 
-    # No row-group header rows split the types; the live status counts each.
+    # No row-group header rows split the types.
     await playwright_async.expect(table.locator("th[scope='rowgroup']")).to_have_count(0)
-    await playwright_async.expect(
-        page.get_by_role("status").filter(has_text=re.compile(r"issue types? shown"))
-    ).to_contain_text("Mostly sure")
 
     # The glossary defines both sets of words, closed until asked for, under
     # real headings, each term drawn as the chip the table uses.
@@ -1148,8 +1148,8 @@ async def test_inspector_has_one_full_trail_and_no_report_tabs(
     await playwright_async.expect(
         page.get_by_role("navigation", name="Report views")
     ).to_have_count(0)
-    inspector = page.get_by_role(
-        "link", name="opens the saved copy with this issue type marked", exact=False
+    inspector = (
+        page.get_by_role("table", name="Pages with").get_by_role("rowheader").get_by_role("link")
     )
     await inspector.first.click()
     await page.wait_for_url("**/inspect?**")

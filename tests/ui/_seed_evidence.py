@@ -102,3 +102,28 @@ def add_landmark_finding(db_path: Path, scan_id: int) -> None:
             """,
             (page_id, scan_id),
         )
+
+
+def add_rule_check_findings(db_path: Path, scan_id: int) -> None:
+    """One axe ``image-alt`` occurrence (WCAG 1.1.1) on each page, and a rule check that ran.
+
+    The older lists of rule checks show nothing without both.
+    """
+    with sqlite3.connect(db_path) as conn:
+        pages = conn.execute(
+            "SELECT id FROM pages WHERE scan_id = ? ORDER BY id", (scan_id,)
+        ).fetchall()
+        conn.executemany(
+            """
+            INSERT INTO page_a11y_findings (
+                page_id, scan_id, rule_id, wcag_sc, wcag_scs, wcag_level, impact, help,
+                target_selector, target_hash, html_snippet, status, created_at, updated_at,
+                engine_outcome, pipeline
+            ) VALUES (?, ?, 'image-alt', '1.1.1', '1.1.1', 'A', 'critical',
+                      'Images must have alternative text', 'img', 'seeded-image-alt',
+                      '<img src="a.png">', 'new', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+                      'failed', 'axe')
+            """,
+            [(page_id, scan_id) for (page_id,) in pages],
+        )
+        conn.execute("UPDATE scans SET axe_pages_scanned = ? WHERE id = ?", (len(pages), scan_id))

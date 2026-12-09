@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
+
+from ._seed_evidence import add_rule_check_findings
 
 pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 
@@ -534,3 +537,212 @@ async def test_the_image_consent_is_under_its_switch(
     await expect(
         page.get_by_role("checkbox", name=re.compile("^Save images from signed-in pages"))
     ).to_be_focused()
+
+
+# Round 2: working through issues.
+
+
+async def _hold_then_refuse(page: Any, address: str) -> None:
+    """Refuse the request, late enough for a button to show that it waits."""
+
+    async def refuse(route: Any) -> None:
+        await page.wait_for_timeout(300)
+        await route.fulfill(status=500, json={"detail": "Made-up failure."})
+
+    await page.route(address, refuse)
+
+
+async def test_one_status_for_a_group_keeps_focus_when_refused_and_when_saved(
+    seeded_db: tuple[Path, Path, int], live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The pressed button was disabled while it waited, so focus was lost (F21)."""
+    add_rule_check_findings(seeded_db[0], seeded_db[2])
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    for path, api in (
+        ("findings/grouped", "**/api/findings/bulk-status"),
+        ("a11y/by-rule", "**/api/a11y-findings/bulk-status"),
+    ):
+        await page.goto(f"{base}/app/scans/{scan_id}/{path}", wait_until="networkidle")
+        button = page.get_by_role("button", name=re.compile("^Change status of")).first
+        await _hold_then_refuse(page, api)
+        await button.focus()
+        await page.keyboard.press("Enter")
+        await expect(page.get_by_text("Made-up failure.")).to_be_visible()
+        await expect(button).to_be_focused()
+        await page.unroute(api)
+        await page.keyboard.press("Enter")
+        await expect(page.get_by_text(re.compile("^Status changed for"))).to_be_visible()
+        await expect(button).to_be_focused()
+
+
+async def test_saving_an_images_status_keeps_focus_on_the_button(
+    live_server: tuple[str, int], new_page: Any, choose_option: Any
+) -> None:
+    """Save became unavailable as it did its work, and lost focus (F22)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/findings/1", wait_until="networkidle")
+    save = page.get_by_role("button", name="Save status", exact=True)
+    await expect(save).to_be_disabled()
+    await choose_option(page, "Change status to:", "in_progress")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    await save.press("Enter")
+    await expect(page.get_by_role("status").filter(has_text="Status")).to_have_text(
+        "Status not changed"
+    )
+    await expect(save).to_be_focused()
+    await choose_option(page, "Change status to:", "reviewing")
+    await save.press("Enter")
+    await expect(
+        page.get_by_role("status").filter(has_text="Status changed to Reviewing")
+    ).to_be_visible()
+    await expect(save).to_be_focused()
+    await expect(save).to_be_disabled()
+
+
+async def test_a_criterion_takes_focus_and_gives_it_back(
+    seeded_db: tuple[Path, Path, int], live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Opening a criterion, and going back, left the reader on nothing (F25)."""
+    add_rule_check_findings(seeded_db[0], seeded_db[2])
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/{scan_id}/a11y", wait_until="networkidle")
+    criterion = page.get_by_role("link", name="WCAG 1.1.1", exact=True)
+    await criterion.press("Enter")
+    await expect(
+        page.get_by_role("heading", name=re.compile(r"^WCAG 1\.1\.1"), level=2)
+    ).to_be_focused()
+    back = page.get_by_role("link", name="Back to all WCAG criteria", exact=True)
+    await back.press("Enter")
+    await expect(criterion).to_be_focused()
+
+
+async def test_a_rows_status_is_saved_without_losing_focus(
+    seeded_db: tuple[Path, Path, int], live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The row's menu lost focus as it saved, and showed the old status (F23)."""
+    add_rule_check_findings(seeded_db[0], seeded_db[2])
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+
+    async def slow(route: Any) -> None:
+        await page.wait_for_timeout(300)
+        await route.continue_()
+
+    await page.route("**/api/a11y-findings/*/status", slow)
+    await page.goto(f"{base}/app/scans/{scan_id}/a11y?wcag_sc=1.1.1", wait_until="networkidle")
+    menu = page.get_by_role("combobox", name=re.compile("^Status for occurrence")).first
+    await menu.press("ArrowDown")
+    await menu.press("ArrowDown")
+    await menu.press("Enter")
+    await expect(menu).to_have_attribute("aria-disabled", "true")
+    await expect(menu).to_have_attribute("data-value", "reviewing")
+    await expect(page.get_by_text("Status saved")).to_be_visible()
+    await expect(menu).to_be_focused()
+    await expect(menu).to_have_attribute("data-value", "reviewing")
+
+
+async def test_clearing_the_filters_goes_back_to_the_filter_button(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The pressed button went with the line it was in (F24)."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    for path, name in (
+        (f"scans/{scan_id}/issues?conformance=A", "Filter issues"),
+        ("tracking?view=ai", "Filter criteria"),
+        (f"scans/{scan_id}/findings?severity=critical", "Filter images"),
+    ):
+        await page.goto(f"{base}/app/{path}", wait_until="networkidle")
+        await page.get_by_role("button", name="Clear filters", exact=True).press("Enter")
+        await expect(page.get_by_role("button", name=name, exact=True)).to_be_focused()
+
+
+async def test_a_table_speaks_when_it_changes_and_not_on_arrival(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Its order and range were said as the page opened, some of them twice (F26)."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    spoken = page.get_by_role("status").filter(has_text=re.compile("Showing|Sorted by|shown"))
+    await page.goto(f"{base}/app/scans/{scan_id}/issues?sort=score_desc", wait_until="networkidle")
+    await expect(page.get_by_role("table", name="Accessibility issue types")).to_be_visible()
+    await expect(spoken).to_have_count(0)
+    await page.goto(f"{base}/app/tracking?sort=name", wait_until="networkidle")
+    await expect(page.get_by_text("Sorted by WCAG criterion, A to Z.")).to_be_visible()
+    await expect(page.get_by_text(re.compile("^Showing 1\\u201310 of"))).to_have_count(2)
+    await page.evaluate("new Promise((done) => setTimeout(done, 6000))")
+    await expect(spoken).to_have_count(0)
+    await page.get_by_role("button", name="Next page of criteria", exact=True).first.press("Enter")
+    await expect(page.get_by_role("status").filter(has_text="Page 2 of")).to_have_count(1)
+    await expect(spoken).to_have_count(0, timeout=8_000)
+
+
+async def test_a_page_that_cannot_load_says_so_and_nothing_else(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """They said "Loading…" for ever, "Issue type not found" or "0 rows" (F27)."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    report = "This report could not load"
+    for path, api, title in (
+        (f"scans/{scan_id}/issues", f"**/api/scans/{scan_id}/issues?*", report),
+        (f"scans/{scan_id}/issues/axe:x", f"**/api/scans/{scan_id}/issues/**", report),
+        (f"scans/{scan_id}/a11y", f"**/api/scans/{scan_id}/a11y", report),
+        (f"scans/{scan_id}/a11y/by-rule", f"**/api/scans/{scan_id}/a11y/by-rule?*", report),
+        (f"scans/{scan_id}/findings", f"**/api/scans/{scan_id}/findings?*", report),
+        (f"scans/{scan_id}/findings/grouped", f"**/api/scans/{scan_id}/findings/grouped?*", report),
+        ("findings/1", "**/api/findings/1", report),
+        ("tracking", "**/api/tracking", "The product roadmap could not load"),
+    ):
+        await page.route(
+            api, lambda route: route.fulfill(status=500, json={"detail": "Made-up failure."})
+        )
+        await page.goto(f"{base}/app/{path}", wait_until="networkidle")
+        alert = page.get_by_role("main").get_by_role("alert")
+        await expect(alert.get_by_role("heading", level=1)).to_have_text(title)
+        await expect(alert).to_contain_text("Made-up failure.")
+        await expect(page.get_by_role("table")).to_have_count(0)
+        await page.unroute(api)
+    for path, title in (
+        (f"scans/{scan_id}/issues/axe:not-a-rule", "Issue type not found"),
+        ("findings/999999", "Image not found"),
+    ):
+        await page.goto(f"{base}/app/{path}", wait_until="networkidle")
+        await expect(page.get_by_role("alert").get_by_role("heading", level=1)).to_have_text(title)
+
+
+async def test_rows_groups_and_columns_are_named_for_what_they_hold(
+    seeded_db: tuple[Path, Path, int], live_server: tuple[str, int], new_page: Any
+) -> None:
+    """A row was named by its number or by nothing, a group had no heading, and
+    a column's name held its "?" button's words (F28, F29, F30)."""
+    add_rule_check_findings(seeded_db[0], seeded_db[2])
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    await expect(page.get_by_role("columnheader", name="How sure", exact=True)).to_have_count(1)
+
+    await page.goto(f"{base}/app/scans/{scan_id}/issues/axe:image-alt", wait_until="networkidle")
+    for name in await page.get_by_role("rowheader").all_inner_texts():
+        assert not name.strip().isdigit(), name
+
+    for path, row in (
+        ("findings", r"^Image #\d+$"),
+        ("findings/grouped", r"Image #\d+$"),
+        ("a11y/by-rule", r"occurrence \d+$"),
+        ("a11y?wcag_sc=1.1.1", r"occurrence \d+$"),
+    ):
+        await page.goto(f"{base}/app/scans/{scan_id}/{path}", wait_until="networkidle")
+        await expect(page.get_by_role("rowheader").first).to_be_visible()
+        names = await _browser_names(page, "rowheader")
+        assert names, path
+        assert all(re.search(row, name) for name in names), names
+
+    for path in ("findings/grouped", "a11y/by-rule"):
+        await page.goto(f"{base}/app/scans/{scan_id}/{path}", wait_until="networkidle")
+        groups = page.get_by_role("heading", level=2).get_by_role("button", expanded=True)
+        await expect(groups.first).to_be_visible()

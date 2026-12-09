@@ -564,8 +564,8 @@ export function SortHeader<K extends string>({
   // the question with every value: "How sure What does “How sure” mean?
   // column header Mostly sure" (Orca, 2026-12-08). Rejected: the "?" outside
   // the header cell, which has nowhere to go in a table row; and HTML's own
-  // ``abbr`` on ``th``, meant for this, which Chromium does not give to screen
-  // readers. SC 1.3.1 Info and Relationships (Level A).
+  // ``abbr`` on ``th``, meant for this, which Orca with Chromium did not use
+  // (tried on a plain page the same day). SC 1.3.1 Info and Relationships (Level A).
   const buttonId = useId();
   useFitToLines(button, help != null, `${active}-${sort?.direction}-${typeof children === "string" ? children : column}`);
   const Arrow = !sort || !active ? ArrowUpDown : sort.direction === "asc" ? ArrowUp : ArrowDown;

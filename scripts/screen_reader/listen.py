@@ -447,7 +447,7 @@ class Desktop:
         passed: set[Any] = set()
         for count in range(1, 200):
             said, focus = self.press(key, picture=False)
-            if focus.get("name", "").startswith(text):
+            if focus.get("name", "").strip().startswith(text):
                 self.lines.append(f"  - screenshot: `{self.shot()}`")
                 return f"  after {count}: {' | '.join(said) or '(nothing)'}   [{focus['text']}]"
             # Round the page once. The next step goes on from here, and the

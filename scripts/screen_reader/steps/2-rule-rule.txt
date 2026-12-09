@@ -25,7 +25,9 @@ key space
 wait 1
 key Escape
 wait 1
-tab-to button-name
+tab-to Clear filters
+key Return
+wait 1
 open /app/scans/1/a11y/by-rule?status=nothing
 wait 1
 data reports

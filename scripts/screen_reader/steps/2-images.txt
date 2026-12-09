@@ -20,7 +20,7 @@ tab-to Clear filters
 key Return
 wait 1
 open /app/scans/1/findings
-tab-to Page, alt text
+tab-to Search images
 type zzzz
 wait 1
 key ctrl+a

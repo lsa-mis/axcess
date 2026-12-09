@@ -28,7 +28,7 @@ answers-off
 open /app/scans/1/a11y?wcag_sc=1.1.1
 tab-to Status for occurrence
 wait 35
-back-to ← Back
+back-to Back to all
 key Return
 wait 2
 key Tab

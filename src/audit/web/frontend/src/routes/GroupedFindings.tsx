@@ -485,6 +485,8 @@ function FindingRow({
                   className="ml-2 text-2xs text-fg-muted underline underline-offset-2"
                 >
                   Page details
+                  {/* Which page, as PageActionLinks says it (components/ui.tsx). */}
+                  <span className="sr-only"> for {occ.page_url}</span>
                 </Link>
                 <span className="ml-2 text-fg-muted">
                   Alt text:{" "}

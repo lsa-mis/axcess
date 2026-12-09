@@ -17,7 +17,9 @@ async def all_pages_text(page: Any, cells: Any, label: str) -> list[str]:
     pager = page.get_by_role("navigation", name=f"{label}: page controls", exact=True)
     previous = pager.get_by_role("button", name=f"Previous page of {label.lower()}")
     next_button = pager.get_by_role("button", name=f"Next page of {label.lower()}")
-    status = pager.get_by_role("status")
+    # The line that is shown. The status beside it speaks a change and is then
+    # emptied (ChangeMessage in components/ui.tsx).
+    status = pager.locator("p:not([role=status])")
 
     async def enabled(button: Any) -> bool:
         return bool(await button.count()) and await button.get_attribute("aria-disabled") != "true"

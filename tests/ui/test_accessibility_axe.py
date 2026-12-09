@@ -595,9 +595,10 @@ async def test_issue_list_reaches_exact_locations_without_sideways_scrolling(
     await first_row.click()
     await page.wait_for_url("**/issues/**")
     await playwright_async.expect(
-        page.get_by_role(
-            "link", name="opens the saved copy with this issue type marked", exact=False
-        ).first
+        page.get_by_role("table", name="Pages with")
+        .get_by_role("rowheader")
+        .get_by_role("link")
+        .first
     ).to_be_attached()
     # The protected-identity context refreshes every 15 seconds even
     # on public report routes. That security check must not unmount a
@@ -1941,7 +1942,9 @@ async def test_pages_visited_list_says_which_pages_failed_and_passes_axe(
         await sort.focus()
         await page.keyboard.press("Enter")
         await playwright_async.expect(
-            page.get_by_text("Sorted by Issue occurrences, highest first.")
+            page.locator("main p:not([role=status])").filter(
+                has_text="Sorted by Issue occurrences, highest first."
+            )
         ).to_be_visible()
         await playwright_async.expect(sort).to_be_focused()
         await playwright_async.expect(rows.nth(0).get_by_role("rowheader")).to_contain_text("Home")

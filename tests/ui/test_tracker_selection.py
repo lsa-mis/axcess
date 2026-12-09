@@ -59,7 +59,9 @@ async def test_tracker_selection(client: TestClient, new_page: Any, choose_filte
         "All": "",
     }
     # The table's own status line, not the pager's ("Showing 1-10 of ...").
-    shown = page.get_by_role("status").filter(has_text=re.compile(r"^Showing \d+ of \d+ rows"))
+    shown = page.locator("main p:not([role=status])").filter(
+        has_text=re.compile(r"^Showing \d+ of \d+ rows")
+    )
     for label, value in views.items():
         await choose_filter(page, "Section", value)
         await playwright_async.expect(filter_button).to_be_focused()
