@@ -926,18 +926,42 @@ async def test_a_list_or_item_that_cannot_load_has_a_heading_and_a_way_back(
     base, scan_id = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
     for path, api, title, back in (
-        (f"scans/{scan_id}/documents", f"**/api/scans/{scan_id}/documents?*",
-         "The list of documents could not load", "Go to Reports"),
-        (f"scans/{scan_id}/documents/1", f"**/api/scans/{scan_id}/documents/1",
-         "This document could not load", "Go to Documents"),
-        (f"scans/{scan_id}/images", f"**/api/scans/{scan_id}/images?*",
-         "The images could not load", "Go to Reports"),
-        (f"scans/{scan_id}/images/1", f"**/api/scans/{scan_id}/images/1",
-         "This image could not load", "Go to Images"),
-        (f"scans/{scan_id}/pages/1", f"**/api/scans/{scan_id}/pages/1",
-         "This scanned page could not load", "Go to Pages visited"),
-        (f"scans/{scan_id}/pages", f"**/api/scans/{scan_id}/pages?*",
-         "The list of pages visited could not load", "Go to Reports"),
+        (
+            f"scans/{scan_id}/documents",
+            f"**/api/scans/{scan_id}/documents?*",
+            "The list of documents could not load",
+            "Go to Reports",
+        ),
+        (
+            f"scans/{scan_id}/documents/1",
+            f"**/api/scans/{scan_id}/documents/1",
+            "This document could not load",
+            "Go to Documents",
+        ),
+        (
+            f"scans/{scan_id}/images",
+            f"**/api/scans/{scan_id}/images?*",
+            "The images could not load",
+            "Go to Reports",
+        ),
+        (
+            f"scans/{scan_id}/images/1",
+            f"**/api/scans/{scan_id}/images/1",
+            "This image could not load",
+            "Go to Images",
+        ),
+        (
+            f"scans/{scan_id}/pages/1",
+            f"**/api/scans/{scan_id}/pages/1",
+            "This scanned page could not load",
+            "Go to Pages visited",
+        ),
+        (
+            f"scans/{scan_id}/pages",
+            f"**/api/scans/{scan_id}/pages?*",
+            "The list of pages visited could not load",
+            "Go to Reports",
+        ),
     ):
         await page.route(
             api, lambda route: route.fulfill(status=500, json={"detail": "Made-up failure."})

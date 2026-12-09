@@ -541,12 +541,17 @@ function ReadySuggestion({
       <AboutSuggestion record={record} />
 
       <div className="flex flex-wrap items-center gap-2">
+        {/* `busy`, not `disabled`, while the answer is saved, as every other
+            button that waits (F17). Disabled, the pressed button lost focus,
+            and when the server refused, Orca said "Axcess could not save
+            your answer. Try again." with focus on nothing (heard 2026-12-09).
+            SC 2.4.3 Focus Order (Level A). */}
         <div role="group" aria-label="Was this suggestion helpful?" className="flex flex-wrap gap-2">
           <Button
             type="button"
             aria-pressed={record.feedback === "helpful"}
             onClick={() => toggle("helpful")}
-            disabled={feedback.isPending}
+            busy={feedback.isPending}
           >
             {record.feedback === "helpful" && <Check className="h-4 w-4" aria-hidden />}
             Helpful
@@ -555,7 +560,7 @@ function ReadySuggestion({
             type="button"
             aria-pressed={record.feedback === "not_helpful"}
             onClick={() => toggle("not_helpful")}
-            disabled={feedback.isPending}
+            busy={feedback.isPending}
           >
             {record.feedback === "not_helpful" && <Check className="h-4 w-4" aria-hidden />}
             Not helpful

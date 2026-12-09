@@ -414,7 +414,10 @@ export default function ImagesRoute() {
             pager is drawn only when there is more than one page, so with 25
             or fewer images (a search, a small report) this line is the only
             place that says, and announces, how many match (SC 4.1.3 Status
-            Messages, Level AA). It stays mounted, as a live region must. */}
+            Messages, Level AA). The line itself is not a live region: it
+            said "14 images. The ones that need alt text come first." every
+            time the page opened (heard 2026-12-09). A `ChangeMessage` says it
+            when it changes, from the first answer on. */}
         <TableStatus announce={false}>{countLine ?? "Loading images…"}</TableStatus>
         {lastCountLine.current !== null && <ChangeMessage text={countLine ?? lastCountLine.current} />}
         {data && !data.check_available && aiOffNotice === "on" && (

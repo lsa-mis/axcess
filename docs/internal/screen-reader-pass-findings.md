@@ -19,20 +19,20 @@ The place to start again if the work stopped.
 - **Done (2026-12-08):** steps 1 to 5 of the plan, on the branch
   `screen-reader-pass`. Rounds 1 and 2 are listened to, fixed and heard again.
   Round 1's questions are answered, built and heard.
-- **Done (2026-12-09):** round 2's ten questions, answered "as recommended"
-  by the developer, built and heard (see "Round 2's questions").
-- **In progress (2026-12-09): round 3 (step 6).** Every part is heard on the
-  old build (`before-r3-*`, and with corrected steps `before2-r3-*`). The
-  fixes are in the source and **not yet built**. Next: `make
-  frontend-build`, then `scripts/screen_reader/round.sh after-r3 3`, and
-  compare.
+- **Done (2026-12-09):** round 2's ten questions, answered "as recommended",
+  built and heard. Round 3 (step 6): listened to on the old build, 11 faults
+  fixed (F33 to F43) and heard again on the fixed build. 770 controls found,
+  770 heard.
+- **Waiting for the developer:** "Round 3's questions", below.
+- **Next:** round 4 (step 7), in a new chat. Start with "Still open".
 - **Not done:** the tests for the fixes are written and have **not been run**.
 - **To play a part again:** `scripts/screen_reader/round.sh NAME 3 documents`.
   The words go to `build/screen_reader/NAME-documents/record.md`. `build/` is
   not in git, so the recordings are only on the computer that made them.
-  Round 2's old build: `before-r2-*`, `before2-r2-*`, `before3-r2-*`. The
-  fixed build: `after3-r2-*`. After the last change (F32): `after4-r2-*`,
-  `after6-r2-inside`, and for Reports `after4-r1-*` and `after5-r1-*`.
+  Round 3's old build: `before-r3-*`, `before2-r3-*`, `before-r3b-*`,
+  `before-r3c-*`. The fixed build: `after-r3-*`, `after2-r3-inside`,
+  `after-r3b-*`, `after-r3c-*`. Round 2's answers: `before-answers-*`,
+  `after-answers-*`, `again-answers-*`.
 - **Do not build while a part is playing.** The app serves the built files.
 - **Do not switch on your own Orca while a part is playing.** Your Orca ends
   the hidden one. The script then stops and says so.
@@ -114,6 +114,32 @@ rounds 3 and 4.
 card. "Read everything" stopped in front of it on four pages of four, and Orca
 read the whole card again each time the reader moved into it. The card is now
 plain, and a short message says it once.
+
+## Round 3: what was wrong, and what is said now
+
+Pages visited, Page details, the Page inspector, Images, one image,
+Documents, one document, and a fix suggestion (AI) with made-up answers from
+the AI service. All causes are in our code. Old build: `before-r3-*` and,
+with corrected steps, `before2-r3-*`, `before-r3b-*`, `before-r3c-*`. Fixed
+build: `after-r3-*`, `after2-r3-inside`, `after-r3b-*`, `after-r3c-*`.
+
+| No. | Screen and step | Shown | Said before | Kind, effect | Cause | Said after | Standard |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| F33 | Documents: opening the page | The table; its order line | "Loading documents…, Recommended order: Mostly sure first, then Not sure, then Could not check." on every opening, in the middle of the side menu | Too much. Slows | The order line was a message of its own that spoke when it appeared (round 2's F5, left for round 3) | Nothing about the order on opening. "Back to recommended order" says "Recommended order: Mostly sure first, …" | 4.1.3 |
+| F34 | Documents: search and filter | The rows; "18 of 39 shown" | Search "zzzz": nothing. Search "permit": "Text unselected." A filter: "checked, Showing 1–10 of 18 documents · Page 1 of 2" | Not said. Slows | Documents had no count message; Issues has one | "0 of 39 documents shown, filtered.", "1 of 39 documents shown, filtered.", "checked, 18 of 39 documents shown, filtered.", and after Clear filters "39 of 39 documents shown." | 4.1.3 |
+| F35 | One document: opening it | The document | "Loading page…, Sorted by Page URL, A to Z." | Too much. Slows | The pages table's line held the hidden-links check's progress, and its end changed the line | Nothing about the order on opening | 4.1.3 |
+| F36 | One image or document: the pages it appears on | A row number, then the page | "1 row header Page title column header, row 2, column 2, Home, opens the saved copy … marked, link" | Wrong. Slows | The row's number was its header (F28 on the other tables) | "row header, row 2, column 2, Home, opens the saved copy … marked, link"; along a row: "Product 1, opens the saved copy with offer-1.png marked row header Row number column header 1" | 1.3.1 |
+| F37 | A list or item that cannot load: Documents, one document, Images, one image, Pages visited, Page details | One red sentence in a card. Images: the same, and Orca said nothing of it | Images: "Loading page…" only. Page details: "invalid, grayed, This page’s details could not load. Reload the page to try again. Details: Made-up failure." Pages visited: "The list of pages visited could not load. Nothing in the saved report has changed. Reload the page to try again." Page 999: "This page is not part of this report. Check the link, or go back to the Issues table." No heading on any | Not said, wrong. **Blocks** (Images) | Each screen had its own red card, with `role="alert"` and no heading | "This scanned page could not load. Nothing in the saved report has changed. Reload the page to try again. Details: Made-up failure.", once; then "heading 1" and a "Go to Pages visited" link. The same card on the others ("The images could not load", "This image could not load", "The list of documents could not load", "This document could not load", "The list of pages visited could not load"; "Image not found", "Document not found", "Scanned page not found") | 4.1.3, 1.3.1, 2.4.6 |
+| F38 | Images: opening the page | The count line | "14 images. The ones that need alt text come first." on every opening | Too much. Slows | The count line was a live region | Nothing on opening. A group button: "pressed, 12 images. The ones that need alt text come first." | 4.1.3 |
+| F39 | Images: "Don’t show again" on the message that the local AI check is off | The message goes | "clickable". Focus went to the table's card, which Orca names by all its text | Not said. Slows | The button goes with its message, and nothing said so | "The message is hidden. Each row still says that the local AI check is off." Focus goes to the same card | 4.1.3 |
+| F40 | One image: the window title | "Image #2" | "Page not found · Axcess" for every image | Wrong. Slows | The address of one image had no title | "Image · Axcess" (see "Round 3's questions", 2) | 2.4.2 |
+| F41 | Page details with fix suggestions (AI) | "AI suggestion" under each occurrence | On opening: "Ready." two or three times, or "Waiting to start. 1 ahead of it." twice, in the middle of the side menu | Too much. Slows | Each suggestion's status was a live region that held the sentence | Nothing on opening; the status is read where it is shown, and said when it changes | 4.1.3 |
+| F42 | Page details: "Helpful" on a suggestion, refused | "Axcess could not save your answer. Try again." | "Axcess could not save your answer. Try again." and focus on nothing | Lost focus. Slows | The button was `disabled` while it saved (F17) | "Axcess could not save your answer. Try again."; focus stays on "Helpful" (`after-r3b`) | 2.4.3 |
+| F43 | Page inspector: "Previous element" back to the first element (and "Next element" to the last) | The button turns grey | "Flagged element 1 of 6: Heading level 1, “Image gallery”", then focus on nothing; the next Return did nothing | Lost focus. Slows | The button became `disabled` under the reader's focus | The same words; focus stays on the grey button, which says it is unavailable (`after-r3c`), as the tables' page buttons do | 2.4.3 |
+
+The 35 seconds alone: Documents, one document, Images, one image, Pages
+visited, Page details and the Page inspector, on the old and the fixed
+build, with focus on a control. Nothing was said and focus stayed.
 
 ## Coverage of round 1
 
@@ -235,8 +261,59 @@ page-number area, which focus can be put in or which holds controls.
 | More than 200 images in one table | The made-up report has 14. See "Still open" |
 | Links to scanned sites, "About this rule", "Give feedback" | Listened to, not used: they leave this computer |
 
-Rounds 3 and 4: nothing listened to yet. Their pages and states are in
-[the list](screen-reader-pass-states.md).
+## Coverage of round 3
+
+Counted as in rounds 1 and 2, on the fixed build (`after-r3-*`,
+`after2-r3-inside`, `after-r3c-previous`). "Found" counts a control again on
+each page and state where it is shown. Not counted as controls: the unnamed
+page area (30), and the parts that a link or a button can put focus in but
+that do nothing themselves: an occurrence's card on Page details or a table's
+card (21), a suggestion's "AI suggestion" heading and first line (20), a
+table's region or page-number area (5).
+
+| | Controls |
+| --- | --- |
+| Found | 770 |
+| Heard | 770 (769 in the parts above, and "Previous element" in its own part) |
+| Left out | 0 |
+
+Every choice of each menu was heard: the image filter's verdicts, the
+document filter's 15 choices and its dates, a suggestion's two audiences.
+What is inside each part that opens was read line by line
+(`after2-r3-inside`): "What was checked", the labels' meanings, the
+inspector's four sections and "How Axcess loaded this page". Not opened:
+a suggestion's "About this suggestion" (its button was heard). One sort per
+table was pressed (the other sort buttons were heard, not pressed).
+
+| Page | State | Found | Heard | Left out |
+| --- | --- | --- | --- | --- |
+| Pages visited | 24 pages; a 404 page; a page that did not load; no pages | 57; 35; 20; 12 | all | – |
+| Pages visited | Sort, page 2, download (saved, refused), could not load, waiting, report not found | by key steps | all | – |
+| Page details | Grouped occurrences and a screenshot; 9 occurrences and 7 images | 15; 20 | all | – |
+| Page details | A 404 page; a page that did not load; not found | 13; 13; 13 | all | – |
+| Page details | Could not load, waiting | by key steps | all | – |
+| Page details, fix suggestion (AI) | Ready, under 9 occurrences; models missing | 110; 20 | all | – |
+| Page details, fix suggestion (AI) | Offered, waiting, failed, audiences, copy, feedback refused, database not updated, could not load | by key steps | all | – |
+| Page inspector | One issue; another issue | 24; 24 | 23; 24 | "Previous element" on the first element, where it is unavailable. Heard in `after-r3c-previous` |
+| Page inspector | Next element, highlights, HTML view, sections open, could not load | by key steps | all | – |
+| Images | 14 images; 2 images | 36; 24 | all | – |
+| Images | Group buttons, filter, search, no match, hide the message, ZIP (saved, refused), could not load, report not found | by key steps | all | – |
+| One image | Two images; not found | 20 and 19; 14 | all | – |
+| Documents | 39 documents; a report that did not look for them | 49; 17 | all | – |
+| Documents | Sort, filter, search, no match, page 2, could not load, report not found | by key steps | all | – |
+| One document | Five kinds (checked, problems, could not check, not a PDF, another site); not found | 18 to 22; 14 | all | – |
+| 320 px | Pages visited; the inspector; Documents | 28; 17; 43 | all | – |
+
+### States of round 3 that were not made
+
+| State | Why |
+| --- | --- |
+| The inspector's page-state picker | The made-up reports have no page states. Round 4, with a report made for it |
+| A saved copy that is missing | It loads the live page from the scanned site (see "How the listening went wrong") |
+| More than 200 images, and a real AI suggestion | The made-up report has 14 images; no AI model is run (one model at a time on this computer) |
+| "Start AI again" and "Choose an AI download" on a failed suggestion | They start or download AI. Seen in the code, not pressed |
+| Sign-in reports' Pages visited, images and documents | Round 4, with the other sign-in pages |
+| Opening an image, a document or a live page | They leave Axcess or this computer. Their links were heard |
 
 ## Differences that are not ours (nothing changed)
 
@@ -270,6 +347,25 @@ Seen only in our app, with the page's accessibility information correct:
   build). Not repeated on demand, and not understood.
 - Sometimes Orca loses its place and says nothing for several keys. It
   happened on the old and the new build and did not repeat.
+
+Round 3 (2026-12-09), the same:
+
+- Words in two parts that are shown one above the other run together:
+  "Mostly sureit has accessibility problems" (Documents' numbers), "Some
+  content sits outside any page region(region)". A plain page
+  (`build/screen_reader/plain-dl.html`, part `3-plain`) does the same in every
+  form tried, with a space in the source too: "Could not checkfor problems C",
+  "Heading E2 pages", "Link FAppears only after G". Our markup was not
+  changed for it.
+- "Rows reordered" after a sort, and "Could not find current location." after
+  the page a reader was on is replaced: Orca's own words.
+- After a download, Chromium says "Download complete: (a long code)" and
+  "This dialog is not currently focused. Press Alt-Shift A to focus this
+  dialog." Our own message follows.
+- On Page details with suggestions, Orca read the whole page as it opened,
+  and then said nothing on Tab, while focus moved, on the old and the fixed
+  build. Played again from the top of the page (`3-suggest-again`), every key
+  was said.
 
 ## Round 1's questions, and what was built
 
@@ -315,12 +411,20 @@ is safe there: the button that was pressed is still on the page.
   sentence. Use `ReportUnavailable`. `ProtectedCompanion` still has raw dates
   on hover. Use `exactTime`.
 - For later rounds: buttons that are still `disabled` while they wait, in
-  `ProtectedManualChecks`, `AiSetup`, `ProtectedCompanion` and
-  `FixSuggestion`. Use `busy` (F17).
-- For round 3: Documents still says its order from a message of its own that
-  stays on the page. Use `ChangeMessage` (F5). Pages visited and Images got the
-  new shared table messages, and Compare (round 4) too. They have **not been
-  heard** since.
+  `ProtectedManualChecks`, `AiSetup`, `ProtectedCompanion`, and in
+  `FixSuggestion` "Suggest a fix (AI)", "Try again", "Stop this suggestion"
+  and "Suggest again" (not heard: they need a running AI). Use `busy` (F17).
+  "Helpful" and "Not helpful" were heard and changed (F42).
+- Pages visited: the sort button is said with its old words and its new
+  state, "Page load result problems last. sorted descending", then "Sorted
+  by Page load result, problems first." (old and fixed build). Documents and
+  Issues say the new words. Not understood; try it on a plain page in round 4.
+- One image, and the Documents number hint: a hint that wraps on screen is
+  said one line at a time with Down, and its first line twice ("Or press a
+  number key: 0 New, … 4"). A plain page where it does not wrap says it once.
+  Not tried with a plain page that wraps.
+- Page inspector: "Show highlights" says "Flagged element 1 of 6" twice and
+  goes back to the first element, wherever the reader was.
 - "Clear filters" says the Filter button's old name first: "Filter images 1
   active, … Filter images". Focus moves in the same moment as the count goes.
 - The list of all images draws only the rows near the screen when there are
@@ -330,50 +434,73 @@ is safe there: the button that was pressed is still on the page.
   the column's name, and not its two buttons. Tab and reading still reach them.
   Every row below is shorter for it (F29).
 
-## Round 2's questions
+## Round 2's questions, and what was built
+
+The developer answered "yes to all, as recommended" (2026-12-09); for
+question 4, count only this criterion. Each was heard on the build before
+and after (`before-answers-answers`, `after-answers-answers`, and
+`again-answers-answers-again` for 7 and 10 with more keys).
+
+| No. | Question | Said before | Said after |
+| --- | --- | --- | --- |
+| 1 | A group's status that was not saved | "Change status of all 12, button, Made-up failure." | "Change status of all 12, button, The status was not changed. Try again. Details: Made-up failure." |
+| 2 | An old "Status changed for 10" after a cancelled change | (Seen) The old message stayed beside the button | (Seen) It goes when a new change starts |
+| 3 | Filtering images by group, or rules, to one status | "selected" (and nothing, when the number of groups was the same) | "selected, 2 issue types with the status New." and "12 issue types with the status New." |
+| 4 | The status filter on one WCAG criterion | "New 51, Reviewing 30, …" (counts of every criterion) | "New 13, Reviewing 8, In progress 8, Fixed 7, Accepted risk 6, Not a problem (false positive) 6" |
+| 5 | Delete the report from Issues | "Reports page loaded", then nothing | "Reports page loaded", then "Report #1 deleted." |
+| 6 | Window titles of an issue type's pages | "Issue evidence · Axcess", "Pages with this issue type · Axcess", "Issue screenshots · Axcess" | "Images have no alt text for screen readers, Issue evidence · Axcess", and the same for the other two |
+| 7 | The number keys on one image | Line by line: "Or press a number key: 0 New, 1 Reviewing, 2 In progress, 3 Fixed, 4" | Line by line: "…Accepted risk, 5 Not a problem (false positive). With a screen reader, use", "the menu." |
+| 8 | Focus ring on a group's card | (Seen) Cut off by the card | (Seen) Drawn inside the card |
+| 9 | A page with no title | "Untitled, link" | "Untitled, /products/3, link" |
+| 10 | While an issue type loads | "axe:image-alt, heading 1" | "Loading this issue type…, heading 1" |
+
+On question 7, Orca says the first line of the hint twice when Down reaches
+it in the app (the hint wraps there). On a plain page that does not wrap,
+it says the line once. Not changed; see "Still open".
+
+## Round 3's questions
 
 Each changes visible words, the layout, or something decided before. Nothing
 here is built.
 
-1. **A group's status that was not saved.** The message is the server's own
-   words ("Made-up failure."). Say "The status was not changed. Try again.
-   Details: …", as Delete does? *Recommended.*
-2. **After a cancelled change**, "Status changed for 10" from the change before
-   is still beside the button. Take it away when a new change starts?
-   *Recommended.*
-3. **Filtering rule checks by rule or images by group.** The line says "12 issue
-   types." before and after, so nothing is said when the number is the same. Say
-   "12 issue types with the status Reviewing."? *Recommended.*
-4. **The status filter on one WCAG criterion** shows counts for every criterion
-   ("Reviewing 30" leads to 8 occurrences). Count only this criterion, or leave
-   the counts out? *Recommended: count only this criterion.*
-5. **After "Delete report" on Issues**, Reports opens and nothing says that the
-   report is gone. Show and say "Report #1 deleted", as the Reports table does?
-   *Recommended.*
-6. **Page names.** Every issue type's window is called "Issue evidence", its
-   pages "Pages with this issue type", and its screenshots "Issue screenshots".
-   Put the issue type first ("Images have no alt text for screen readers,
-   Issue evidence")? *Recommended (SC 2.4.2).*
-7. **"Or press a number key: 0 New, 1 Reviewing…"** does not work while a screen
-   reader is in Browse mode, where digits go to headings. Leave the keys and add
-   "With a screen reader, use the menu."? *Recommended.*
-8. **Focus ring on a group's card** (images by group, rule checks by rule): the
-   card cuts it off, on the old build too. Draw it inside the card?
-   *Recommended (SC 2.4.7).*
-9. **Pages with no title** are all links called "Untitled". Add the end of the
-   address ("Untitled, /products/3")? *Recommended (SC 2.4.4).*
-10. **While an issue type loads**, its heading is a code name
-    ("axe:image-alt"). Show "Loading this issue type…" instead? *Recommended.*
+1. **A page that did not load** (a 404, or no answer) says on Page details "No
+   accessibility problems found on this page" and "No check found a problem
+   on this page". Pages visited says "Not checked" for the same page. Say
+   instead, at the top, "This page did not load (Page not found, HTTP 404),
+   so it was not checked"? *Recommended: it is untrue now, for everyone.*
+2. **Window titles of one item.** Every document is "Document · Axcess",
+   every image "Image · Axcess" (it was "Page not found · Axcess", F40), every
+   page "Page details · Axcess" and "Page inspector · Axcess". Put the item
+   first, as for issue types ("permit-form.pdf, Document · Axcess", "Image
+   #2, Image · Axcess", "Gallery, Page details · Axcess")? *Recommended
+   (SC 2.4.2).*
+3. **The back link in a 320 px window** on Page details shows "‹ _ Report #":
+   the site's name is cut to nothing and the number is cut off. Orca says
+   "Back to Report #3". Show only "‹ Report #3" when it does not fit?
+   *Recommended (SC 1.4.10).*
+4. **"Loaded at 2026-12-08T16:42:43"** in "How Axcess loaded this page" is the
+   computer's form of the time, read out as such. Show it as the other dates
+   in Axcess are shown? *Recommended (plain language).*
+5. **"(run make migrate)"** in the note that AI fix suggestions cannot run: a
+   command, shown to everyone who opens Page details. Say "Axcess must update
+   its database first. Whoever runs Axcess can do this with the command make
+   migrate."? *Recommended.*
+6. **"Copy Option 2: Matches nearby code code"** is a copy button's whole
+   name (the option is called "Matches nearby code"). Name them "Copy the
+   code of option 2", "Copy the styles of option 2"? *Recommended.*
 
-**Words that did change**, because a failure was shown as something else (F27):
-Issues, the lists of images and rule checks, one image and Product roadmap now
-show the card that round 1 made for reports. New titles are "Image not found"
-and "The product roadmap could not load".
+**Words that did change**, because a failure was shown as something else or
+not at all (F37), as in round 2: new titles are "The images could not load",
+"This image could not load", "The list of documents could not load", "This
+document could not load", "The list of pages visited could not load", "This
+scanned page could not load", "Document not found" and "Scanned page not
+found", each with a "Go to …" button. "Scanned page", not "page", so it is
+not taken for the page of Axcess. Undo or change any of them?
 
 ## Tests
 
 Written for the fixes, and **not run**: `tests/ui/test_screen_reader_pass.py`
-(new, 27 tests: 18 for round 1, 9 for round 2), and changes in:
+(39 tests; the last 3 are round 3's), and changes in:
 
 - round 1: `test_reports_table.py`, `test_accessibility_axe.py`,
   `test_control_label_case.py`, `test_sidebar_shortcut.py`,
@@ -383,9 +510,14 @@ Written for the fixes, and **not run**: `tests/ui/test_screen_reader_pass.py`
   `test_accessibility_axe.py`, `test_documents_route.py`,
   `test_reports_table.py`, and the helpers `_paging.py` and
   `_seed_evidence.py`
+- round 2's questions: `tests/ui/golden/api_contract.json` (the criterion's
+  own counts)
+- round 3: `test_fix_suggestion_ui.py` (a saved suggestion is not said on
+  opening; refused feedback keeps focus; the status test no longer asks for
+  `aria-live` on the status) and `test_inspector_stepping.py` (focus stays on
+  "Next element" at the last element)
 
-Lint, type checks and the frontend
-build pass.
+Lint, type checks and the frontend build pass.
 There is no test for the other buttons that now use `busy`, beyond Delete.
 
 ## How the listening went wrong
@@ -406,3 +538,22 @@ There is no test for the other buttons that now use `busy`, beyond Delete.
   `before3-r2`).
 - Round 2's made-up report does not fill the "Issue occurrences (axe)" number,
   which shows 0. That is the data, not a fault.
+- **Round 3: one page loaded from outside this computer.** A step opened the
+  Page inspector for a made-up page with no saved copy (report 1, page 1).
+  The Axcess server then loaded the live page, `http://example.com/`, and
+  showed it ("A copy Axcess loaded from the live site just now"). It was an
+  outside request that the developer had not approved. The step was removed;
+  the inspector is now played only on report 3, whose pages are on this
+  computer. That is also why "a saved copy that is missing" is not covered.
+- Round 3's first steps did not find some controls (a menu that is a group
+  of buttons, a button called "Helpful" and not "Yes", the inspector's
+  sections in another order). Return was then pressed on whatever had focus.
+  The old build was recorded again with corrected steps (`before2-r3-*`)
+  before anything was built.
+- For Page details, Pages visited and the suggestions, Orca's words were read
+  before the screenshots on the old build (the run was still going); the
+  screenshots were then looked at and agreed with the words. Everywhere else
+  the screenshots came first.
+- In the first suggestion recording Orca read the whole page as it opened,
+  then said nothing on Tab, on both builds. It was played again from the top
+  of the page (`suggest-again`).

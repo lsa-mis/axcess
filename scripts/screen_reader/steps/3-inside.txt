@@ -15,11 +15,15 @@ key Tab x40
 key Escape
 wait 1
 open /app/scans/1/documents
+# Return on a button leaves Orca in Focus mode, where Down does nothing:
+# Insert+a goes back to Browse mode, to read what opened line by line.
 tab-to What was checked
 key Return
+key Insert+a
 key Down x10
 tab-to What "Mostly sure"
 key Return
+key Insert+a
 key Down x10
 data reports
 open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
@@ -28,19 +32,20 @@ wait 3
 # findings, "States of round 3 that were not made").
 tab-to Issue guidance
 key Return
+key Insert+a
 key Down x8
-key Tab x3
 # Scan evidence is above Issue guidance; there is no AI analysis with AI off.
 back-to Scan evidence
 key Return
+key Insert+a
 key Down x8
-key Tab x3
 tab-to Manual review
 key Return
+key Insert+a
 key Down x8
-key Tab x3
 tab-to Element information
 key Return
+key Insert+a
 key Down x8
 open /app/scans/1/pages/1
 tab-to How Axcess loaded

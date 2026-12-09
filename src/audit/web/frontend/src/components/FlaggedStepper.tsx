@@ -140,12 +140,19 @@ export default function FlaggedStepper({
       <span className="inline-flex flex-wrap items-center gap-2">
         {many ? (
           <>
+            {/* At either end the button is `busy` (aria-disabled), not
+                `disabled`, as the tables' Previous and Next page are
+                (TablePagination). Disabled, it dropped focus the moment the
+                reader reached the first element: Orca said "Flagged element
+                1 of 6: Heading level 1, “Image gallery”" and focus was on
+                nothing, so the next Return did nothing (heard 2026-12-09).
+                It looks as it did. SC 2.4.3 Focus Order (Level A). */}
             <Button
               type="button"
               variant="secondary"
               size="sm"
               className="min-h-target"
-              disabled={index === 0}
+              busy={index === 0}
               onClick={() => onGo(index - 1)}
             >
               <ChevronUp className="h-4 w-4" aria-hidden />
@@ -156,7 +163,7 @@ export default function FlaggedStepper({
               variant="secondary"
               size="sm"
               className="min-h-target"
-              disabled={index === count - 1}
+              busy={index === count - 1}
               onClick={() => onGo(index + 1)}
             >
               Next element

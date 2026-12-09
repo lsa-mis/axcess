@@ -597,3 +597,28 @@ async def test_a_saved_suggestion_is_not_said_as_the_page_opens(
         assert await card.get_by_role("status").filter(has_text="Ready").count() == 0
     finally:
         await page.context.close()
+
+
+@pytest.mark.parametrize("suggest_server", ["guidance"], indirect=True)
+async def test_refused_feedback_keeps_focus_on_its_button(
+    suggest_server: tuple[str, int, int, int], new_page: Any
+) -> None:
+    """The button was disabled while it saved, so a refusal left focus on nothing."""
+    base, scan_id, page_id, finding_id = suggest_server
+    page = await new_page()
+    try:
+        await page.goto(f"{base}/app/scans/{scan_id}/pages/{page_id}", wait_until="networkidle")
+        card = page.locator(f"#finding-{finding_id}")
+        await card.get_by_role("button", name="Suggest a fix (AI)").click()
+        helpful = card.get_by_role("button", name="Helpful", exact=True)
+        await helpful.wait_for(timeout=15000)
+        await page.route(
+            "**/suggestions/*/feedback",
+            lambda route: route.fulfill(status=500, json={"detail": "Made-up failure."}),
+        )
+        await helpful.focus()
+        await page.keyboard.press("Enter")
+        await card.get_by_role("alert").filter(has_text="could not save your answer").wait_for()
+        assert await helpful.evaluate("el => el === document.activeElement")
+    finally:
+        await page.context.close()

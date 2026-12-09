@@ -1,0 +1,13 @@
+# Round 3: the inspector's "Previous element", which is unavailable on the
+# first element and was not reached by the other parts.
+data reports
+open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
+wait 3
+tab-to Next element
+key Return
+wait 1
+key shift+Tab
+key Return
+wait 1
+key Return
+wait 1

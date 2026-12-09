@@ -121,6 +121,10 @@ async def test_previous_and_next_step_through_the_rendered_page(
         await following.click()
         await assert_on(3)
         await playwright_async.expect(following).to_be_disabled()
+        # Unavailable at the end, but it keeps focus: a disabled button
+        # dropped it, and the next key press did nothing (heard with Orca,
+        # 2026-12-09).
+        assert await following.evaluate("el => el === document.activeElement")
         await previous.click()
         await assert_on(2)
 

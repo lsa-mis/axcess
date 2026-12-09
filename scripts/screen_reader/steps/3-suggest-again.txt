@@ -1,0 +1,20 @@
+# Round 3: the audience switch and the feedback buttons again, after Orca has
+# stopped reading the page: in 3-suggest, Orca read the whole page as it
+# opened and then said nothing on Tab, on the old build and the fixed one.
+data reports
+answer **/api/suggestions/status* 200 {"enabled":true,"reason":"ready","service":"private","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":[],"queue_length":0,"scan_running":false}
+answer **/api/scans/3/occurrences/*/*/suggestion 200 {"id":5,"scan_id":3,"page_id":7,"occurrence_kind":"a11y","occurrence_id":20,"audience_default":"developer","text_model":"made-up-text","vision_model":null,"check_outcome":null,"feedback":null,"created_at":"2026-12-09 09:00:00","finished_at":null,"status":"ready","result":{"version":2,"summary":"Give the page one main landmark.","developer":{"change_sentence":"Wrap the page content in a main element.","options":[{"kind":"minimal","label":"Smallest change","after_html":"<main><div class=\"item\"></div></main>","css":null,"check_outcome":"passed"},{"kind":"matches_pattern","label":"Matches the rest of the site","after_html":"<main id=\"content\"><div class=\"item\"></div></main>","css":".item{margin:0}","check_outcome":"not_checked"}]},"editor":{"steps":["Ask a developer to add a main landmark."],"paste_text":[],"needs_developer":true},"before_html":"<div class=\"item\"></div>","confidence":"likely","needs_manual_check":false,"manual_check_reason":null,"check_rule_id":"region","help_url":null},"error_code":null,"error_detail":null,"queue_position":null}
+open /app/scans/3/pages/7
+wait 3
+key ctrl+Home
+tab-to For content editors
+key Return
+wait 1
+key Return
+wait 1
+tab-to Helpful
+answer **/api/scans/3/suggestions/5/feedback 500
+key Return
+wait 2
+key Tab
+answers-off

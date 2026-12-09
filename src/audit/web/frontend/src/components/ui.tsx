@@ -511,8 +511,9 @@ const VARIANT_CLASSES: Record<Variant, string> = {
 /**
  * Flat button variants.
  *
- * ``busy``: the button's own request is under way. It looks and says that it
- * is not available, and a press does nothing, but it keeps focus. Use it, not
+ * ``busy``: the button's own request is under way, or it has just come to
+ * the end of what it steps through (FlaggedStepper). It looks and says that
+ * it is not available, and a press does nothing, but it keeps focus. Use it, not
  * ``disabled``, while an answer is awaited: a browser takes focus away from a
  * disabled button, so when the answer was "no", the reader was left on
  * nothing, at the top of the page. With Orca (heard 2026-12-08), a report that
