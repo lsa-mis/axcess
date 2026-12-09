@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { CheckCriterion, CheckMethod, CoverageChecks, WcagVersion } from "../../api/types";
 import { cn } from "../../lib/cn";
@@ -54,6 +54,11 @@ export default function ChecksView({ foundBySc }: { foundBySc: Map<string, numbe
   const { data, isLoading, error } = useQuery({
     queryKey: ["coverage-checks", version],
     queryFn: () => api.getCoverageChecks(version),
+    // The other version's criteria stay on screen while these load, so the
+    // "WCAG version" menu, with focus on it, is not taken away. The same
+    // fault as "Reports to count" in FoundView (round 4, 2026-12-09). SC
+    // 2.4.3 Focus Order (Level A).
+    placeholderData: keepPreviousData,
   });
 
   const set = (updates: Record<string, string>) => {
@@ -263,7 +268,7 @@ function Checks({
                                 W3C's own title, quoted as written. */}
                             <span className="sr-only">
                               . <span data-official-title="">{c.name}</span>. {CHECK_METHOD_LABEL[c.method]}.
-                              {inFilter ? " Not in your filter." : ""}
+                              {inFilter ? "" : " Not in your filter."}
                             </span>
                           </Button>
                         );

@@ -279,7 +279,10 @@ async def test_copy_fix_brief_puts_its_markdown_on_the_clipboard(
     done = "Copied the fix brief. Paste it into your coding agent."
     await expect(page.get_by_role("status").filter(has_text="Copied")).to_have_text(done)
     await expect(panel).to_contain_text(done)
-    await expect(copy).to_have_accessible_description(re.compile(re.escape(done) + "$"))
+    # Said once, by the live region: as part of the description too, each
+    # step made Orca read the whole description again, and "Copied" was not
+    # said (screen reader pass, round 4).
+    await expect(copy).not_to_have_accessible_description(re.compile(re.escape(done)))
 
     copied = await page.evaluate("navigator.clipboard.readText()")
     served = await (
@@ -420,6 +423,18 @@ async def test_panel_stays_beside_the_content_when_the_header_wraps(
     assert panel is not None and main is not None
     assert panel["x"] >= main["x"]
     assert panel["x"] + panel["width"] <= main["x"] + main["width"]
+
+
+async def test_panel_stays_on_screen_at_320_px(live_server: tuple[str, int], new_page: Any) -> None:
+    """Screen reader pass, round 4: at 320 px it ran off the right edge of the screen."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 320, "height": 800})
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    await page.get_by_role("button", name="Export").click()
+    panel = await page.get_by_role("group", name=f"Export Report #{scan_id}").bounding_box()
+    assert panel is not None
+    assert panel["x"] >= 0
+    assert panel["x"] + panel["width"] <= 320
 
 
 async def test_missing_sizes_are_explained_and_downloads_still_offered(

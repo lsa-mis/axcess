@@ -57,7 +57,10 @@ export default function AiWelcome() {
       </div>
       {choice.isPending && <StatusMessage>Saving your choice…</StatusMessage>}
       {choice.error && <p role="alert">
-        {choice.error instanceof Error ? choice.error.message : "Your choice could not be saved."}
+        {/* What failed first, then the server's reason: it said only
+            "Made-up failure." (round 4, 2026-12-09). SC 3.3.1 Error
+            Identification (Level A). */}
+        Your choice could not be saved.{choice.error instanceof Error ? ` ${choice.error.message}` : ""}
       </p>}
     </Card>
   </div>;

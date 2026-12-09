@@ -1,0 +1,10 @@
+# Round 4: "read everything" stops after "banner" on Settings, About and
+# a page that is not found, where the top bar shows nothing. Plain pages: (a)
+# a banner with only hidden children, (b) the same, sticky and blurred, as
+# built, (c) sticky and blurred, with no children.
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-banner-a.html
+tour
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-banner-b.html
+tour
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-banner-c.html
+tour

@@ -462,3 +462,47 @@ async def test_saved_verify_changes_link_lands_on_what_changed(
     )
     await expect(tab).to_have_attribute("aria-current", "page")
     await expect(tab).to_have_attribute("href", f"/app/scans/{third}/compare")
+
+
+async def test_a_list_of_reports_that_fails_is_said(
+    live_server: tuple[str, int], three_reports: tuple[int, int, int], new_page: Any
+) -> None:
+    """Screen reader pass, round 4: Orca said "Loading the list of reports…", then nothing."""
+    base, _ = live_server
+    _, second, third = three_reports
+    page = await new_page(viewport={"width": 1280, "height": 800})
+    await page.route(
+        "**/api/scans/*/history*",
+        lambda route: route.fulfill(status=500, json={"detail": "Made-up failure."}),
+    )
+    await page.goto(f"{base}/app/scans/{third}/compare?compare_to={second}")
+    await expect(
+        _panel(page, third).get_by_role("status").filter(has_text="could not load")
+    ).to_have_text("The list of reports could not load. Try again later.")
+
+
+async def test_changed_settings_are_named_in_plain_words(
+    live_server: tuple[str, int], three_reports: tuple[int, int, int], new_page: Any
+) -> None:
+    """Screen reader pass, round 4: "alfa capture" and "alfa focus screenshots" were shown."""
+    base, _ = live_server
+    _, second, third = three_reports
+
+    async def with_settings(route: Any) -> None:
+        answer = await route.fetch()
+        body = await answer.json()
+        body["settings_changed"] = ["alfa_capture", "alfa_focus_screenshots", "read_sitemaps"]
+        await route.fulfill(response=answer, json=body)
+
+    page = await new_page(viewport={"width": 1280, "height": 800})
+    await page.route(f"**/api/scans/{third}/comparison?*", with_settings)
+    await page.goto(
+        f"{base}/app/scans/{third}/compare/changes?compare_to={second}", wait_until="networkidle"
+    )
+    await page.get_by_role("button", name=re.compile("^What was checked in each report")).click()
+    line = page.get_by_role("listitem").filter(has_text="3 settings:")
+    await expect(line).to_contain_text("Rule check (Alfa) in page states")
+    await expect(line).to_contain_text("screenshots with focus on the element")
+    await expect(line).to_contain_text("list of pages (sitemap)")
+    await expect(line).not_to_contain_text("alfa capture")
+    await expect(line).not_to_contain_text("read sitemaps")

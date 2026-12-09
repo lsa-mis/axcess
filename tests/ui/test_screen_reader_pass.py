@@ -1123,3 +1123,179 @@ async def test_the_database_note_says_whose_job_the_command_is(
         )
     ).to_be_visible()
     await expect(page.get_by_text("(run make migrate)")).to_have_count(0)
+
+
+# Round 4 (2026-12-09): the sign-in report pages.
+
+
+async def test_sign_in_pages_that_cannot_open_have_a_heading_and_a_way_back(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """They said one red sentence in an alert, with no heading and nothing to press."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    pages = ("protected", "protected/issues", "protected/manual-checks")
+    for path in pages:
+        await page.goto(f"{base}/app/scans/0/{path}", wait_until="networkidle")
+        await expect(page.get_by_role("heading", level=1)).to_have_text("Report not found")
+        await expect(page.get_by_role("link", name="Go to Reports", exact=True)).to_be_visible()
+        await expect(page.get_by_role("alert")).to_have_count(0)
+    identity = "**/api/protected-scans/identity-context"
+    await page.route(
+        identity, lambda route: route.fulfill(status=403, json={"detail": "Made-up refusal."})
+    )
+    for path in pages:
+        await page.goto(f"{base}/app/scans/70/{path}", wait_until="networkidle")
+        await expect(page.get_by_role("heading", level=1)).to_have_text(
+            "Axcess could not confirm your access"
+        )
+        await expect(page.get_by_role("alert")).to_have_count(0)
+    await page.unroute(identity)
+    await page.route(identity, lambda route: route.fulfill(json={"subject_fingerprint": "x"}))
+    await page.route(
+        "**/api/protected-scans/70**",
+        lambda route: route.fulfill(status=500, json={"detail": "Made-up failure."}),
+    )
+    for path in pages:
+        await page.goto(f"{base}/app/scans/70/{path}", wait_until="networkidle")
+        await expect(page.get_by_role("heading", level=1)).to_have_text(
+            "This report could not load"
+        )
+        await expect(page.get_by_role("main").get_by_role("status")).to_contain_text(
+            "Made-up failure."
+        )
+
+
+# Round 4 (2026-12-09): Coverage.
+
+
+async def test_a_criterion_square_says_not_in_your_filter_only_outside_it(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Every square said "Not in your filter." with no filter on, and none outside one."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/coverage", wait_until="networkidle")
+    squares = page.get_by_role("button", name=re.compile(r"^\d\.\d+\.\d+ (A|AA|AAA) "))
+    await expect(squares.first).to_be_visible()
+    await expect(squares.filter(has_text="Not in your filter")).to_have_count(0)
+    await page.get_by_role("button", name=re.compile("^Show only You check")).click()
+    outside = squares.filter(has_text="Not in your filter")
+    await expect(outside.first).to_be_attached()
+    for name in await _browser_names(page, "button"):
+        if re.match(r"^\d\.\d+\.\d+ ", name):
+            assert ("You check." in name) != name.endswith("Not in your filter."), name
+
+
+async def test_reports_to_count_keeps_focus_when_the_counts_change(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """A new choice put the page back to "Counting your reports" and took the menu away."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/coverage/found", wait_until="networkidle")
+    menu = page.get_by_role("combobox", name="Reports to count")
+    await menu.focus()
+    await menu.select_option(str(scan_id))
+    await expect(page.get_by_role("status").filter(has_text="Counting 1 report")).to_be_visible()
+    await expect(menu).to_be_focused()
+
+
+_SIGN_IN_SCAN = {
+    "scan_id": 70, "protection_status": "completed", "target_owner": "Made-up team",
+    "environment": "staging", "data_classification": "sensitive",
+    "authorized_by": "made-up-approval", "authorization_acknowledged": True,
+    "least_privilege_account_acknowledged": True, "target_origin_count": 1,
+    "auth_origin_count": 1, "cdn_origin_count": 0, "target_scope_fingerprint": "abc123",
+    "auth_scope_fingerprint": "def456", "cdn_scope_fingerprint": None, "allow_local_ai": False,
+    "local_ai_acknowledged": False, "cleanup_at": "2026-12-23 14:05:00",
+    "evidence_purged_at": None, "key_destroyed_at": None, "is_evidence_available": True,
+    "created_at": "2026-12-09 14:05:00", "updated_at": "2026-12-09 14:09:30",
+    "progress": {
+        "pages_indexed": 12, "issue_occurrences": 31, "axe_occurrences": 20,
+        "alfa_failed_occurrences": 6, "alfa_review_occurrences": 3, "probe_occurrences": 2,
+    },
+}  # fmt: skip
+
+
+_SIGN_IN_CHECKS = {
+    "scan_id": 70,
+    "checks": [
+        {
+            "criterion": {
+                "sc": "2.1.1", "name": "Keyboard", "level": "A", "method": "manual",
+                "manual_check": "Use every control.",
+            },
+            "outcome": "pass", "tested_at": "2026-12-09 14:20:00",
+            "updated_at": "2026-12-09 14:20:00",
+        }
+    ],
+}  # fmt: skip
+
+
+async def _sign_in_answers(page: Any) -> None:
+    """Stand-in answers for the sign-in scan API: the test server has no sign-in proxy."""
+    await page.route(
+        "**/api/protected-scans/identity-context",
+        lambda route: route.fulfill(json={"subject_fingerprint": "x"}),
+    )
+    await page.route(
+        "**/api/protected-scans/70/companion",
+        lambda route: route.fulfill(json={"companion": None}),
+    )
+    await page.route(
+        "**/api/protected-scans/70/manual-checks",
+        lambda route: route.fulfill(json=_SIGN_IN_CHECKS),
+    )
+    await page.route("**/api/protected-scans/70", lambda route: route.fulfill(json=_SIGN_IN_SCAN))
+
+
+async def test_sign_in_pages_say_only_news(live_server: tuple[str, int], new_page: Any) -> None:
+    """Said every few seconds: "Refreshing counts…"; and each check's "Last saved" on opening."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _sign_in_answers(page)
+    await page.goto(f"{base}/app/scans/70/protected", wait_until="networkidle")
+    await expect(page.get_by_role("heading", name="Sign-in scan", level=1)).to_be_visible()
+    await expect(page.get_by_role("status").filter(has_text="Refreshing counts")).to_have_count(0)
+    await page.goto(f"{base}/app/scans/70/protected/manual-checks", wait_until="networkidle")
+    saved = page.get_by_text(re.compile(r"^Last saved "))
+    await expect(saved).to_be_visible()
+    assert not re.search(r"\d{4}-\d{2}-\d{2}", await saved.inner_text())
+    live = page.locator("[aria-live], [role=status], [role=alert]")
+    for region in await live.all():
+        assert "Last saved" not in await region.inner_text()
+
+
+async def test_a_sign_in_action_that_fails_says_what_failed(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Only the server's reason was shown and said: "Made-up failure."."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _sign_in_answers(page)
+    await page.route(
+        "**/api/protected-scans/70/exports/redacted",
+        lambda route: route.fulfill(status=500, json={"detail": "Made-up failure."}),
+    )
+    await page.goto(f"{base}/app/scans/70/protected", wait_until="networkidle")
+    await page.get_by_role("button", name="Download redacted summary").click()
+    await expect(page.get_by_role("alert")).to_have_text(
+        "Axcess could not download the redacted summary. Made-up failure."
+    )
+
+
+async def test_the_current_view_fill_covers_only_its_own_tab_at_320_px(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Round 4: with the tabs on two lines, the fill covered a tab on each line."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 320, "height": 800})
+    await page.goto(f"{base}/app/scans/{scan_id}/compare", wait_until="networkidle")
+    views = page.get_by_role("navigation", name="Report views")
+    current = await views.get_by_role("link", name="Compare reports").bounding_box()
+    first = await views.get_by_role("link", name="Issues").bounding_box()
+    fill = await views.locator("li[aria-hidden]").bounding_box()
+    assert current and first and fill
+    assert first["y"] < current["y"], "the tabs should be on two lines at 320 px"
+    assert abs(fill["y"] - current["y"]) < 2 and abs(fill["height"] - current["height"]) < 2

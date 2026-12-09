@@ -5,6 +5,7 @@ data ai-on
 open /app/settings/ai
 wait 3
 tab-to Small
+focusmode
 key Down
 wait 1
 key Down
@@ -35,6 +36,10 @@ key Return
 wait 3
 open /app/settings/ai
 wait 3
+# The download from above is still running: pause it, so Remove AI is offered.
+tab-to Pause download
+key Return
+wait 2
 tab-to Remove AI
 key Return
 wait 1
@@ -56,8 +61,11 @@ open /app/settings/ai
 wait 3
 look
 tour
-tab-to Your own model
-key Down
+# Tab reaches only the chosen radio button: Up from the first goes round to
+# the last, Your own model.
+tab-to Small
+focusmode
+key Up
 wait 2
 look
 tour

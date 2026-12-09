@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { api } from "../api/client";
+import ReportUnavailable, { BadSignInScanNumber } from "../components/ReportUnavailable";
 import { Card, LinkButton, PageHeader } from "../components/ui";
 import {
   protectedQueryKey,
@@ -70,7 +71,7 @@ export default function ProtectedIssueIndexRoute() {
   const paged = usePagedRows(groups, { resetKey });
 
   if (!Number.isSafeInteger(id) || id <= 0) {
-    return <p role="alert" className="text-sm text-sev-critical">This sign-in scan number is not valid. Check the address, or open the report from Reports.</p>;
+    return <BadSignInScanNumber />;
   }
   if (protectedIdentity.isChecking) {
     return (
@@ -80,17 +81,9 @@ export default function ProtectedIssueIndexRoute() {
     );
   }
   if (protectedIdentity.error || !protectedIdentity.isReady) {
-    return (
-      <Card
-        className="border-sev-critical/40 bg-sev-critical-bg p-4 text-sm text-sev-critical"
-        role="alert"
-      >
-        {protectedIdentity.error instanceof Error
-          ? protectedIdentity.error.message
-          : "Axcess could not confirm your access to sign-in scans. Try again, or ask your administrator."}
-      </Card>
-    );
+    return <ReportUnavailable error={protectedIdentity.error} access />;
   }
+  if (index.error) return <ReportUnavailable error={index.error} />;
 
   return (
     <>
@@ -106,11 +99,6 @@ export default function ProtectedIssueIndexRoute() {
       />
 
       {(index.isLoading || index.isFetching) && <p aria-live="polite" className="text-sm text-fg-muted">Loading sign-in scan issues…</p>}
-      {index.error && (
-        <Card className="border-sev-critical/40 bg-sev-critical-bg p-4 text-sm text-sev-critical" role="alert">
-          {index.error instanceof Error ? index.error.message : "Axcess could not load the sign-in scan issues. Try again later."}
-        </Card>
-      )}
       {!index.isFetching && index.data && (
         <>
           <Card className="mb-4 border-umich-blue/30 bg-umich-blue/5 p-4 text-sm text-fg">

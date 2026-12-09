@@ -298,6 +298,29 @@ async def _open_change(page: Any) -> None:
     await page.get_by_text("Change the AI models", exact=True).click()
 
 
+async def test_a_size_is_named_by_its_title_and_described_once(new_page: Any, server: str) -> None:
+    """Screen reader pass, round 4: the whole explanation was the radio's name and its
+    description, so reading the page said half of it twice."""
+    page = await new_page()
+    try:
+        await page.goto(f"{server}/app/settings/ai")
+        group = page.get_by_role("group", name="Choose the AI models")
+        await group.wait_for()
+        own = group.get_by_role("radio", name="Your own model", exact=True)
+        await expect(own).to_have_accessible_description(
+            "A model file (GGUF) on this computer, to try a model that is not one of the sizes. "
+            "Nothing is downloaded."
+        )
+        for radio in await group.get_by_role("radio").all():
+            name = await radio.evaluate("r => r.labels[0].innerText")
+            label = await radio.get_attribute("aria-labelledby")
+            assert label and "download" not in (
+                await page.locator(f"[id='{label}']").inner_text()
+            ), name
+    finally:
+        await page.close()
+
+
 async def test_choose_a_size_by_keyboard_without_downloading(new_page: Any, server: str) -> None:
     page = await new_page()
     try:

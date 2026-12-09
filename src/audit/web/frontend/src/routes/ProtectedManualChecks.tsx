@@ -1,10 +1,11 @@
 import { useEffect, useId, useState } from "react";
-import { serverDate } from "../lib/serverTime";
+import { exactTime } from "../lib/serverTime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClipboardCheck, LockKeyhole, ShieldCheck } from "lucide-react";
 import { Link, useParams } from "react-router";
 import { api } from "../api/client";
-import { Button, Card, LinkButton, PageHeader, Select } from "../components/ui";
+import ReportUnavailable, { BadSignInScanNumber } from "../components/ReportUnavailable";
+import { Button, Card, LinkButton, PageHeader, Select, StatusMessage } from "../components/ui";
 import {
   protectedMutationKey,
   protectedQueryKey,
@@ -57,11 +58,7 @@ export default function ProtectedManualChecksRoute() {
   });
 
   if (!validId) {
-    return (
-      <Card className="border-sev-critical/40 bg-sev-critical-bg p-4 text-sm text-sev-critical" role="alert">
-        This sign-in scan number is not valid. Check the address, or open the report from Reports.
-      </Card>
-    );
+    return <BadSignInScanNumber />;
   }
   if (protectedIdentity.isChecking) {
     return (
@@ -71,16 +68,7 @@ export default function ProtectedManualChecksRoute() {
     );
   }
   if (protectedIdentity.error || !protectedIdentity.isReady) {
-    return (
-      <Card
-        className="border-sev-critical/40 bg-sev-critical-bg p-4 text-sm text-sev-critical"
-        role="alert"
-      >
-        {protectedIdentity.error instanceof Error
-          ? protectedIdentity.error.message
-          : "Axcess could not confirm your access to sign-in scans. Try again, or ask your administrator."}
-      </Card>
-    );
+    return <ReportUnavailable error={protectedIdentity.error} access />;
   }
   if (
     protectedScan.isLoading ||
@@ -91,14 +79,7 @@ export default function ProtectedManualChecksRoute() {
     return <p className="text-sm text-fg-muted" aria-live="polite">Loading manual checks…</p>;
   }
   if (protectedScan.error || manualChecks.error || !protectedScan.data || !manualChecks.data) {
-    const error = protectedScan.error ?? manualChecks.error;
-    return (
-      <Card className="border-sev-critical/40 bg-sev-critical-bg p-4 text-sm text-sev-critical" role="alert">
-        {error instanceof Error
-          ? error.message
-          : "Axcess could not load the manual checks. Check that you have access to sign-in scans."}
-      </Card>
-    );
+    return <ReportUnavailable error={protectedScan.error ?? manualChecks.error} />;
   }
 
   // Keep Accessible Authentication first. The remaining matrix is still
@@ -273,27 +254,33 @@ function ProtectedManualCheckCard({
             label,
           }))}
         />
-        <Button type="submit" disabled={save.isPending}>
+        <Button type="submit" busy={save.isPending}>
           {save.isPending ? "Saving…" : "Save result"}
         </Button>
       </form>
 
-      <div id={statusId} className="mt-3 text-sm" aria-live="polite">
+      {/* The line under the box describes it; only a save's result is
+          said, once, from a live region of its own. The line itself was
+          the live region: every card said "No result saved yet." or "Last
+          saved …" as the page opened, and again after each identity check
+          (round 4, 2026-12-09). SC 4.1.3 Status Messages (Level AA). */}
+      <div id={statusId} className="mt-3 text-sm">
         {error ? (
-          <p className="text-sev-critical" role="alert">Could not save this result: {error}</p>
-        ) : message ? (
-          <p className="text-fg-muted">{message}</p>
+          <p className="text-sev-critical">Could not save this result: {error}</p>
         ) : (
           <p className="text-fg-muted">
-            {check.tested_at ? `Last saved ${displayTime(check.tested_at)}.` : "No result saved yet."}
+            {message ??
+              (check.tested_at ? `Last saved ${displayTime(check.tested_at)}.` : "No result saved yet.")}
           </p>
         )}
       </div>
+      <StatusMessage className="sr-only">
+        {error ? `Could not save this result: ${error}` : message ?? ""}
+      </StatusMessage>
     </Card>
   );
 }
 
 function displayTime(value: string): string {
-  const date = serverDate(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return exactTime(value) ?? value;
 }

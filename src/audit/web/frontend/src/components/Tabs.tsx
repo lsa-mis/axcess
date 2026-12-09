@@ -131,10 +131,18 @@ export default function Tabs({
   );
 }
 
-type Slot = { left: number; width: number };
+/**
+ * Where the active chip is in its row: across and down. The fill used only
+ * `left` and `width` and stretched from the row's top to its bottom, so when
+ * the chips wrapped onto two lines (320 px) it covered a chip on each line,
+ * and the other chip's dark text sat on the dark fill (round 4 of the screen
+ * reader pass, 2026-12-09; SC 1.4.3 Contrast (Minimum), Level AA).
+ */
+type Slot = { left: number; top: number; width: number; height: number };
 /** The last measured active slot per row, so a re-mounted row can slide from it. */
 const lastSlot = new Map<string, Slot>();
 
+const fillTransform = (s: Slot) => `translate(${s.left}px, ${s.top}px)`;
 const pointerTransform = (s: Slot) => `translateX(${s.left + s.width / 2}px) translateX(-50%) rotate(45deg)`;
 
 /** Slide the fill and the pointer from the previous slot to the current one. */
@@ -144,8 +152,8 @@ function slideFrom(fill: HTMLElement | null, pointer: HTMLElement | null, from: 
   const timing: KeyframeAnimationOptions = { duration: 300, easing: "cubic-bezier(0.2, 0, 0, 1)" };
   fill.animate(
     [
-      { transform: `translateX(${from.left}px)`, width: `${from.width}px` },
-      { transform: `translateX(${to.left}px)`, width: `${to.width}px` },
+      { transform: fillTransform(from), width: `${from.width}px`, height: `${from.height}px` },
+      { transform: fillTransform(to), width: `${to.width}px`, height: `${to.height}px` },
     ],
     timing,
   );
@@ -195,11 +203,14 @@ function NavTabs({
       }
       const t = track.getBoundingClientRect();
       const c = chip.getBoundingClientRect();
-      const next = { left: c.left - t.left, width: c.width };
+      const next = { left: c.left - t.left, top: c.top - t.top, width: c.width, height: c.height };
       const from = lastSlot.get(label);
       lastSlot.set(label, next);
       setSlot(next);
-      if (from && (from.left !== next.left || from.width !== next.width)) {
+      if (
+        from &&
+        (from.left !== next.left || from.top !== next.top || from.width !== next.width || from.height !== next.height)
+      ) {
         slideFrom(fillRef.current, pointerRef.current, from, next);
       }
     };
@@ -219,8 +230,8 @@ function NavTabs({
           <li
             ref={fillRef}
             aria-hidden
-            className="pointer-events-none absolute top-1 bottom-1 left-0 rounded-2xs bg-umich-blue"
-            style={{ width: slot.width, transform: `translateX(${slot.left}px)` }}
+            className="pointer-events-none absolute left-0 top-0 rounded-2xs bg-umich-blue"
+            style={{ width: slot.width, height: slot.height, transform: fillTransform(slot) }}
           />
         )}
         {items.map((item) => {

@@ -409,8 +409,16 @@ function ReportPane({
                 Go back<span className="sr-only"> in the {name.toLowerCase()} panel</span>
               </span>
             </Button>
+            {/* The failure in the same live region as "Loading the list of
+                reports…", so it is said in its place. It was a plain
+                paragraph: Orca said "Loading the list of reports…" and then
+                nothing, and the picker and "See what changed" were gone
+                without a word (round 4, 2026-12-09). SC 4.1.3 Status
+                Messages (Level AA). */}
             {history.failed ? (
-              <p className="text-sm text-fg-muted">The list of reports could not load. Try again later.</p>
+              <StatusMessage className="text-sm text-fg-muted">
+                The list of reports could not load. Try again later.
+              </StatusMessage>
             ) : !history.points ? (
               <StatusMessage className="text-sm text-fg-muted">Loading the list of reports…</StatusMessage>
             ) : options.length > 1 ? (

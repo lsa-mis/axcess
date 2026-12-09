@@ -16,14 +16,18 @@ wait 3
 tab-to Report
 key Down
 key Up
+key Down
 tab-to Show this report
-tab-to Go back
 key Return
-wait 2
+wait 3
+key Tab
+back-to Go back in the report
+key Return
+wait 3
 key Tab
 open /app/scans/4/compare?compare_to=3
 wait 3
-tab-to Close
+tab-to Close report
 key Return
 wait 2
 key Tab
@@ -53,8 +57,14 @@ key Escape
 wait 1
 key Tab
 open /app/scans/4/compare/changes?compare_to=3
-tab-to Chart measure
-key Right
+tab-to Issue occurrences
+key Return
+wait 1
+tab-to Report #4, 25 days ago
+key Return
+wait 1
+key Tab
+key Escape
 wait 1
 tab-to Show as data table
 key Return
@@ -89,7 +99,7 @@ tab-to Clear filters
 key Return
 wait 1
 open /app/scans/4/compare/changes?compare_to=3
-tab-to Difference
+tab-to Change new first
 key Return
 wait 1
 key Tab

@@ -27,9 +27,12 @@ wait 1
 key Return
 wait 4
 key Tab
-answer **/api/scans/6 500 {"detail":"The report is in use."}
+answer DELETE **/api/scans/6 500 {"detail":"The report is in use."}
 open /app/scans/6/issues
 tab-to Delete this report
+key Return
+wait 1
+key Tab
 key Return
 wait 1
 key Return
@@ -38,11 +41,17 @@ key Tab
 answers-off
 # The question turned off in Settings: one key deletes.
 open /app/settings
-tab-to Ask before deleting
-key Down
+# "Ask before deleting": its radio buttons are named On and Off, so count.
+tab-to Reset to defaults
+key Tab x21
+focusmode
+key Right
 wait 1
 open /app/scans/1/issues
 tab-to Delete this report
+key Return
+wait 1
+key Tab
 key Return
 wait 4
 key Tab

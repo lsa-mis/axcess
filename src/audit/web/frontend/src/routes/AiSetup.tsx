@@ -287,6 +287,29 @@ function AiSetupPage({
   }, [status.state, status.step, status.error]);
 
   const running = status.state === "running";
+  // The download button and "Pause download" take each other's place, so
+  // the one under focus goes away when it is pressed. Focus follows to the
+  // one that replaces it. Until round 4 (2026-12-09) it fell to the page:
+  // Orca said "leaving main content." and not "Download started.". SC 2.4.3
+  // Focus Order (Level A).
+  const actionRef = useRef<HTMLButtonElement>(null);
+  const actionHadFocus = useRef(false);
+  const actionFocus = {
+    ref: actionRef,
+    onFocus: () => {
+      actionHadFocus.current = true;
+    },
+    // Focus moving to another element clears it; a button taken away
+    // under focus moves it nowhere (no relatedTarget), which keeps it.
+    onBlur: (event: React.FocusEvent) => {
+      if (event.relatedTarget) actionHadFocus.current = false;
+    },
+  };
+  useEffect(() => {
+    if (actionHadFocus.current && document.activeElement === document.body) {
+      actionRef.current?.focus();
+    }
+  }, [running]);
   const current = plan.current;
   const chosenTier = plan.tiers.find((t) => t.id === chosen);
   const hasDownload =
@@ -429,7 +452,7 @@ function AiSetupPage({
 
           <div className="mt-4">
             {running ? (
-              <Button type="button" onClick={() => pause.mutate()} disabled={pause.isPending}>
+              <Button type="button" onClick={() => pause.mutate()} busy={pause.isPending} {...actionFocus}>
                 <Pause className="h-4 w-4" aria-hidden />
                 Pause download
               </Button>
@@ -479,8 +502,10 @@ function AiSetupPage({
                     type="button"
                     variant="primary"
                     aria-describedby={`${headingId}-download`}
+                    {...actionFocus}
                     onClick={() => start.mutate(chosenTier.id)}
-                    disabled={start.isPending || !plan.program.available_for_this_computer}
+                    busy={start.isPending}
+                    disabled={!plan.program.available_for_this_computer}
                   >
                     {status.state === "paused" && status.tier === chosenTier.id ? (
                       <Play className="h-4 w-4" aria-hidden />
@@ -534,7 +559,7 @@ function AiSetupPage({
               type="button"
               variant="danger"
               onClick={() => remove.mutate()}
-              disabled={remove.isPending}
+              busy={remove.isPending}
             >
               Yes, remove AI features
             </Button>
@@ -1141,10 +1166,19 @@ function ModelOption({
         value={value}
         checked={checked}
         onChange={onChoose}
+        // Named by its title only; the description is its description. The
+        // label around the whole box keeps the box one large target, but
+        // as the name it held the description too, so Orca said it twice
+        // when reading the page ("… 1.6 GB download. … For computers with
+        // 8 GB of memory or more. 1.6 GB download.", round 4, 2026-12-09).
+        // aria-labelledby names the radio from one part of its label;
+        // WCAG technique ARIA16, SC 2.5.3 Label in Name (Level A) still
+        // holds, since the title is the start of the visible label.
+        aria-labelledby={`${id}-title`}
         aria-describedby={`${id}-desc`}
         className="row-span-2 mt-1 h-4 w-4 shrink-0 accent-umich-blue"
       />
-      <span className="text-sm font-semibold text-fg">
+      <span id={`${id}-title`} className="text-sm font-semibold text-fg">
         {title}
         {note}
       </span>

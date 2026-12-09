@@ -445,7 +445,7 @@ class Desktop:
             return {"id": "question", "name": "", "text": "the browser's own question window"}
         found = self.cdp.send(
             "Runtime.evaluate",
-            {"expression": "document.activeElement", "objectGroup": "focus"},
+            {"expression": _FOCUSED, "objectGroup": "focus"},
         )["result"]
         if "objectId" not in found:
             return {"id": None, "text": "nothing"}
@@ -522,6 +522,15 @@ class Desktop:
             for said, focus in (self.press(key) for _ in range(int(times or 1)))
         )
 
+    def do_focusmode(self, _rest: str) -> str:
+        """Orca's focus mode, where arrow keys reach the page. Tab onto a
+        radio button leaves Orca in browse mode, where Right and Left move by
+        letter ("m", "a") and change nothing (round 4, Settings)."""
+        if not self.reading:
+            return "  (already in focus mode)"
+        said, _focus = self.press("Insert+a", picture=False)
+        return "  " + (" | ".join(said) or "(nothing)")
+
     def _tab_until(self, key: str, text: str) -> str:
         passed: set[Any] = set()
         for count in range(1, 200):
@@ -584,9 +593,17 @@ class Desktop:
         return f"  {answer.status} {answer.text()[:600]}"
 
     def do_answer(self, rest: str) -> None:
+        # "answer DELETE **/api/scans/6 500": one method only, so the page
+        # still loads and only the deletion fails.
+        method = None
+        if rest.split(" ", 1)[0].isupper():
+            method, rest = rest.split(" ", 1)
         glob, status, *body = rest.split(" ", 2)
 
         def handle(route: Any) -> None:
+            if method and route.request.method != method:
+                route.fallback()
+                return
             if status != "hang":
                 route.fulfill(
                     status=int(status),
@@ -794,6 +811,19 @@ _VISIBLE_TEXT = """() => {
   return found;
 }"""
 
+
+# The focused element, inside a frame of the app's own (a Compare panel) too.
+# "document.activeElement" stops at the frame, so every control inside it was
+# "Iframe", one place: a Tab search ended at the frame's second control, and
+# the tour counted the controls behind it as not reached (round 4,
+# 2026-12-09).
+_FOCUSED = """(() => {
+  let here = document.activeElement;
+  while (here && here.tagName === "IFRAME" && here.contentDocument?.activeElement) {
+    here = here.contentDocument.activeElement;
+  }
+  return here;
+})()"""
 
 _WATCH = """() => {
   window.__changes = [];

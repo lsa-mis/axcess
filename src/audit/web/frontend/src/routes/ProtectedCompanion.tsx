@@ -28,7 +28,7 @@
  * the view is closed.
  */
 import { useEffect, useRef, useState } from "react";
-import { parseServerTime, serverDate } from "../lib/serverTime";
+import { exactTime, parseServerTime } from "../lib/serverTime";
 import { flushSync } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -44,11 +44,12 @@ import {
 } from "lucide-react";
 import { Link, useParams } from "react-router";
 import { api } from "../api/client";
+import ReportUnavailable, { BadSignInScanNumber } from "../components/ReportUnavailable";
 import {
   Button,
   Card,
   LinkButton,
-  PageHeader, StatusMessage } from "../components/ui";
+  PageHeader } from "../components/ui";
 import ProtectedScanSteps, {
   type ProtectedScanStage,
 } from "../components/ProtectedScanSteps";
@@ -99,14 +100,13 @@ const STATUS_COPY: Record<
   },
 };
 
+/** The shared form of a time ("Dec 23, 2026, 2:05 PM"). Until round 4
+ *  (2026-12-09) each date here also had the server's own text on hover
+ *  ("2026-12-23 14:05:00"), which says the same thing in a form a reader
+ *  should not need. */
 function displayTime(value: string | null): string {
   if (!value) return "Not recorded";
-  const date = serverDate(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
+  return exactTime(value) ?? value;
 }
 
 function ProgressMetric({
@@ -206,6 +206,11 @@ export default function ProtectedCompanionRoute() {
     if (actionError) alertRef.current?.focus();
   }, [actionError]);
 
+  // Each failure says what could not be done, then the server's reason, as
+  // the Export menu does ("Axcess could not download …"). Until round 4
+  // (2026-12-09) only the reason was shown and said: "Made-up failure."
+  // Plain language (docs/plain-language.md); SC 3.3.1 Error Identification
+  // (Level A).
   const enroll = useMutation({
     mutationKey: protectedMutationKey("agent-enrollment", identityFingerprint, id),
     mutationFn: () =>
@@ -227,7 +232,7 @@ export default function ProtectedCompanionRoute() {
       setPairingIdentityFingerprint(identityFingerprint);
     },
     onError: (error: unknown) =>
-      setActionError(error instanceof Error ? error.message : String(error)),
+      setActionError(`Axcess could not create the pairing code. ${error instanceof Error ? error.message : String(error)}`),
   });
 
   useEffect(() => {
@@ -318,7 +323,7 @@ export default function ProtectedCompanionRoute() {
       });
     },
     onError: (error: unknown) =>
-      setActionError(error instanceof Error ? error.message : String(error)),
+      setActionError(`Axcess could not prepare the sign-in. ${error instanceof Error ? error.message : String(error)}`),
   });
 
   const downloadRedactedExport = useMutation({
@@ -333,7 +338,7 @@ export default function ProtectedCompanionRoute() {
       );
     },
     onError: (error: unknown) =>
-      setActionError(error instanceof Error ? error.message : String(error)),
+      setActionError(`Axcess could not download the redacted summary. ${error instanceof Error ? error.message : String(error)}`),
   });
   const stopProtectedScan = useMutation({
     mutationKey: protectedMutationKey("scan-stop", identityFingerprint, id),
@@ -358,7 +363,7 @@ export default function ProtectedCompanionRoute() {
       void result;
     },
     onError: (error: unknown) =>
-      setActionError(error instanceof Error ? error.message : String(error)),
+      setActionError(`Axcess could not stop the sign-in scan. ${error instanceof Error ? error.message : String(error)}`),
   });
 
   useEffect(() => {
@@ -410,14 +415,7 @@ export default function ProtectedCompanionRoute() {
   }, [resetEnroll, queryClient]);
 
   if (!Number.isSafeInteger(id) || id <= 0) {
-    return (
-      <>
-        <ProtectedCompanionHeader />
-        <Card className="border-sev-critical/40 bg-sev-critical-bg p-4 text-sm text-sev-critical" role="alert">
-          This sign-in scan number is not valid. Check the address, or open the report from Reports.
-        </Card>
-      </>
-    );
+    return <BadSignInScanNumber />;
   }
   if (protectedIdentity.isChecking) {
     return (
@@ -430,19 +428,7 @@ export default function ProtectedCompanionRoute() {
     );
   }
   if (protectedIdentity.error || !protectedIdentity.isReady) {
-    return (
-      <>
-        <ProtectedCompanionHeader scanId={id} />
-        <Card
-          className="border-sev-critical/40 bg-sev-critical-bg p-4 text-sm text-sev-critical"
-          role="alert"
-        >
-          {protectedIdentity.error instanceof Error
-            ? protectedIdentity.error.message
-            : "Axcess could not confirm your access to sign-in scans. Try again, or ask your administrator."}
-        </Card>
-      </>
-    );
+    return <ReportUnavailable error={protectedIdentity.error} access />;
   }
   if (protectedScan.isLoading) {
     return (
@@ -453,16 +439,7 @@ export default function ProtectedCompanionRoute() {
     );
   }
   if (protectedScan.error || !protectedScan.data) {
-    return (
-      <>
-        <ProtectedCompanionHeader scanId={id} />
-        <Card className="border-sev-critical/40 bg-sev-critical-bg p-4 text-sm text-sev-critical" role="alert">
-          {protectedScan.error instanceof Error
-            ? protectedScan.error.message
-            : "Axcess could not load this sign-in scan. Check that you opened it through the protected sign-in scan address."}
-        </Card>
-      </>
-    );
+    return <ReportUnavailable error={protectedScan.error} />;
   }
 
   const scan = protectedScan.data;
@@ -512,7 +489,7 @@ export default function ProtectedCompanionRoute() {
             <Button
               type="button"
               variant="secondary"
-              disabled={stopProtectedScan.isPending}
+              busy={stopProtectedScan.isPending}
               onClick={() => {
                 if (window.confirm("Stop this sign-in scan? The helper app’s certificate will stop working for this report.")) {
                   setActionError(null);
@@ -542,10 +519,14 @@ export default function ProtectedCompanionRoute() {
               The counts update while the helper app runs. Page addresses, element locators (CSS selectors), and page text stay on the computer that runs the helper app.
             </p>
           </div>
+          {/* Shown, not said. The counts are asked for again every few
+              seconds, and as a live region this was said each time: eleven
+              times in 35 seconds, over whatever the reader was reading
+              (round 4, 2026-12-09). The counts are read where they are.
+              SC 4.1.3 Status Messages (Level AA) asks for a status to be
+              said; a repeat of the same fetch is not news. */}
           {protectedScan.isFetching && (
-            <StatusMessage as="span" className="text-xs text-fg-muted">
-              Refreshing counts…
-            </StatusMessage>
+            <span className="text-xs text-fg-muted">Refreshing counts…</span>
           )}
         </div>
         <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -652,12 +633,8 @@ export default function ProtectedCompanionRoute() {
                   <Button
                     type="button"
                     variant="primary"
-                    disabled={
-                      enroll.isPending ||
-                      pairedCompanion.isLoading ||
-                      !mayStart ||
-                      !visibleCertificateFingerprint.trim()
-                    }
+                    busy={enroll.isPending || pairedCompanion.isLoading}
+                    disabled={!mayStart || !visibleCertificateFingerprint.trim()}
                     onClick={() => {
                       setActionError(null);
                       setMessage(null);
@@ -727,7 +704,8 @@ export default function ProtectedCompanionRoute() {
               <Button
                 type="button"
                 variant="primary"
-                disabled={startCompanion.isPending || !mayStart || !claimedCompanion}
+                busy={startCompanion.isPending}
+                disabled={!mayStart || !claimedCompanion}
                 onClick={() => {
                   setActionError(null);
                   setMessage(null);
@@ -785,7 +763,7 @@ export default function ProtectedCompanionRoute() {
             <dl className="mt-4 space-y-3 text-sm">
               <div>
                 <dt className="font-medium text-fg">Scheduled deletion</dt>
-                <dd className="text-fg-muted" title={scan.cleanup_at}>{displayTime(scan.cleanup_at)}</dd>
+                <dd className="text-fg-muted">{displayTime(scan.cleanup_at)}</dd>
               </div>
               <div>
                 <dt className="font-medium text-fg">Detailed results and attachments</dt>
@@ -798,13 +776,13 @@ export default function ProtectedCompanionRoute() {
               {scan.evidence_purged_at && (
                 <div>
                   <dt className="font-medium text-fg">Detailed results deleted</dt>
-                  <dd className="text-fg-muted" title={scan.evidence_purged_at}>{displayTime(scan.evidence_purged_at)}</dd>
+                  <dd className="text-fg-muted">{displayTime(scan.evidence_purged_at)}</dd>
                 </div>
               )}
               {scan.key_destroyed_at && (
                 <div>
                   <dt className="font-medium text-fg">Encryption key deleted</dt>
-                  <dd className="text-fg-muted" title={scan.key_destroyed_at}>{displayTime(scan.key_destroyed_at)}</dd>
+                  <dd className="text-fg-muted">{displayTime(scan.key_destroyed_at)}</dd>
                 </div>
               )}
             </dl>
@@ -854,7 +832,8 @@ export default function ProtectedCompanionRoute() {
               <Button
                 type="button"
                 variant="secondary"
-                disabled={downloadRedactedExport.isPending || !mayExport}
+                busy={downloadRedactedExport.isPending}
+                disabled={!mayExport}
                 onClick={() => {
                   setActionError(null);
                   setMessage(null);
@@ -949,7 +928,7 @@ function PairingCode({
         </div>
         <div>
           <dt className="text-xs font-semibold text-fg-subtle">Expires</dt>
-          <dd className="mt-1 text-sm text-fg-muted" title={pairing.expires_at}>{displayTime(pairing.expires_at)}</dd>
+          <dd className="mt-1 text-sm text-fg-muted">{displayTime(pairing.expires_at)}</dd>
         </div>
         <div>
           <dt className="text-xs font-semibold text-fg-subtle">Helper app command (to pair)</dt>

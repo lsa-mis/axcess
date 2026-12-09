@@ -310,7 +310,7 @@ export default function FixSuggestion({
     if (!standalone) {
       return (
         <div className="mt-3 flex flex-col items-start gap-1.5">
-          <Button type="button" onClick={() => ask.mutate()} disabled={ask.isPending}>
+          <Button type="button" onClick={() => ask.mutate()} busy={ask.isPending}>
             <Sparkles className="h-4 w-4" aria-hidden />
             Suggest a fix (AI)
           </Button>
@@ -338,7 +338,7 @@ export default function FixSuggestion({
           The AI on this computer can write a fix for this occurrence. It can take a few
           minutes, and it can be wrong, so check it before you use it.
         </p>
-        <Button className="mt-3" type="button" onClick={() => ask.mutate()} disabled={ask.isPending}>
+        <Button className="mt-3" type="button" onClick={() => ask.mutate()} busy={ask.isPending}>
           <Sparkles className="h-4 w-4" aria-hidden />
           Suggest a fix (AI)
         </Button>
@@ -392,7 +392,7 @@ export default function FixSuggestion({
           and while writing: both end the same request. */}
       {waiting && (
         <div className="mt-2">
-          <Button type="button" onClick={() => stop.mutate(record.id)} disabled={stop.isPending}>
+          <Button type="button" onClick={() => stop.mutate(record.id)} busy={stop.isPending}>
             Stop this suggestion
           </Button>
         </div>
@@ -427,7 +427,7 @@ export default function FixSuggestion({
               Start AI again
             </Button>
           )}
-          <Button type="button" onClick={() => ask.mutate()} disabled={ask.isPending}>
+          <Button type="button" onClick={() => ask.mutate()} busy={ask.isPending}>
             Try again
           </Button>
         </div>
@@ -566,7 +566,7 @@ function ReadySuggestion({
             Not helpful
           </Button>
         </div>
-        {canAsk && <Button type="button" variant="ghost" onClick={onAskAgain} disabled={asking}>
+        {canAsk && <Button type="button" variant="ghost" onClick={onAskAgain} busy={asking}>
           Suggest again
         </Button>}
       </div>

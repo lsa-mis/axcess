@@ -20,8 +20,9 @@ key Down
 wait 2
 key Down
 wait 2
-key Up
-wait 2
+key Return
+wait 3
+key Tab
 key Tab
 open /app/scans/1/pages/1/inspect
 wait 3

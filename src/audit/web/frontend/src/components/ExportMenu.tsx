@@ -138,7 +138,8 @@ import { Button, Checkbox, StatusMessage } from "./ui";
  * brief's row, because it acts rather than goes somewhere, with a verb and
  * an object as its words ("Copy fix brief"). It fetches the same URL as the
  * download, so a refused or failed export says why in words, and its result
- * ("Copied", or why not) is said in the row and in the live region. The
+ * ("Copied", or why not) is shown in the row and said by the live region,
+ * and is not part of the button's description (see the button). The
  * button's words never change to "Copied": a voice-control user says the
  * words they see, and they must still work a second time.
  * - It writes a `ClipboardItem` whose text is still being fetched, so the
@@ -229,11 +230,16 @@ export default function ExportMenu({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const focusFirstOnOpen = useRef(false);
-  // Which edge of the button the panel hangs from. It hangs from the right
-  // edge, as the header's last action; but when the header wraps, the button
-  // starts a line of its own at the left, and a right-hung panel reached
-  // back under the sidebar, where half of it could not be seen or clicked.
-  const [hangLeft, setHangLeft] = useState(false);
+  // Where the panel's left edge sits, from the button's box's left edge. It
+  // hangs from the button's right edge, as the header's last action; but
+  // when the header wraps, the button starts a line of its own at the left,
+  // and a right-hung panel reached back under the sidebar, where half of it
+  // could not be seen or clicked. Then it moves right, as far as it must.
+  // At 320 px it fits on neither side of the button: hung from the left
+  // edge, it ran off the right of the screen ("Remove private detai…",
+  // round 4 of the screen reader pass, 2026-12-09), so it also stops 1 rem
+  // short of the window's right edge. SC 1.4.10 Reflow (Level AA).
+  const [panelLeft, setPanelLeft] = useState<number | null>(null);
 
   // Rendering every format to measure it takes a second or two on a large
   // scan, so it waits until someone opens the panel. The downloads never
@@ -255,10 +261,14 @@ export default function ExportMenu({
   useLayoutEffect(() => {
     if (!open) return;
     const place = () => {
+      const box = containerRef.current?.getBoundingClientRect();
       const button = buttonRef.current?.getBoundingClientRect();
       const panelWidth = panelRef.current?.offsetWidth ?? 0;
       const leftBound = containerRef.current?.closest("main")?.getBoundingClientRect().left ?? 0;
-      if (button) setHangLeft(button.right - panelWidth < leftBound);
+      const rightBound = document.documentElement.clientWidth - 16;
+      if (!box || !button) return;
+      const left = Math.max(leftBound, Math.min(button.right - panelWidth, rightBound - panelWidth));
+      setPanelLeft(left - box.left);
     };
     place();
     window.addEventListener("resize", place);
@@ -445,8 +455,9 @@ export default function ExportMenu({
         hidden={!open}
         className={cn(
           "absolute z-30 mt-1.5 w-[23rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xs border border-border bg-surface-raised shadow-raised",
-          hangLeft ? "left-0" : "right-0",
+          panelLeft === null && "right-0",
         )}
+        style={panelLeft === null ? undefined : { left: panelLeft }}
       >
         <div className="border-b border-border px-4 pb-3 pt-3.5">
           <h2 id={headingId} className="text-base font-semibold leading-6 text-fg">
@@ -618,7 +629,13 @@ function CopyBriefRow({
         type="button"
         size="sm"
         className="min-h-target"
-        aria-describedby={[hintId, limitsId, state && stateId].filter(Boolean).join(" ")}
+        // The hint and the limits only, not the copy's progress: the
+        // progress is said once by the menu's live region. While it was
+        // part of the description too, each change made Orca read the whole
+        // long description again ("Copying the fix brief… Puts the same
+        // Markdown…"), and "Copied the fix brief" was not said at all
+        // (round 4, 2026-12-09). SC 4.1.3 Status Messages (Level AA).
+        aria-describedby={`${hintId} ${limitsId}`}
         aria-disabled={state?.kind === "copying" || undefined}
         onClick={onCopy}
         onKeyDown={onKeyDown}

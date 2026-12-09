@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { serverDate } from "../lib/serverTime";
+import { exactTime } from "../lib/serverTime";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, FileCode2, Layers, Loader2 } from "lucide-react";
@@ -1269,6 +1269,7 @@ export default function InspectorRoute() {
   const { page: pageInfo, render } = data;
   const displayTitle = pageInfo.title || pageInfo.url;
   const liveUrl = pageInfo.url;
+  const savedAt = exactTime(pageInfo.captured_at);
   const status = render.status_code != null && render.status_code !== 200 ? ` (server code ${render.status_code})` : "";
   // The line under the page address, only when the page on screen is not
   // what a reader assumes: a saved copy the server answered normally. A page
@@ -1388,7 +1389,10 @@ export default function InspectorRoute() {
               href={liveUrl}
               target="_blank"
               rel="noopener noreferrer"
-              title={pageInfo.captured_at ? `Saved ${serverDate(pageInfo.captured_at).toLocaleString()}` : undefined}
+              // In the shared form of a time ("Dec 9, 2026, 3:37 PM"), as
+              // "Loaded at" on Page details. It was the browser's default
+              // form, with seconds: "Saved 12/9/2026, 3:37:23 PM" (round 4).
+              title={savedAt ? `Saved ${savedAt}` : undefined}
               // A 44 px tall target, as every control here (SC 2.5.5 Target
               // Size (Enhanced), Level AAA); a negative margin keeps the
               // line's own height. The address wraps anywhere inside it.

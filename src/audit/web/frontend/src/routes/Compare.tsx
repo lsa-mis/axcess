@@ -600,6 +600,30 @@ const SETTING_NAMES: Record<string, string> = {
   // The New scan label, word for word.
   user_agent: "Browser the site sees (user agent)",
   resumable: "Resume after a stop",
+  // Recorded by the scan, not chosen in New scan. Until round 4 (2026-12-09)
+  // they had no name here and showed as their keys: "4 settings: alfa
+  // capture, Rule check (Alfa), alfa focus screenshots, Maximum pages".
+  // Plain language (docs/plain-language.md); SC 3.1.3 Unusual Words (Level
+  // AAA), which this repo meets.
+  read_sitemaps: "Use the site’s list of pages (sitemap)",
+  start_url: "Start address",
+  start_address_sign_in: "Sign-in in the start address",
+  blocked_url_patterns: "Addresses to skip",
+  excluded_scopes: "Parts of the site to skip",
+  concurrency_per_host: "Requests at once to one site",
+  axe_core_version: `${CHECK_LABEL.axe} version`,
+  alfa_timeout_s: `${CHECK_LABEL.alfa} time limit`,
+  alfa_concurrency: `${CHECK_LABEL.alfa} pages at once`,
+  alfa_capture: `${CHECK_LABEL.alfa} in page states`,
+  alfa_focus_screenshots: `${CHECK_LABEL.alfa} screenshots with focus on the element`,
+  form_send_empty_forms: "Send empty forms to the site",
+  interaction_safety_version: "Click-Through safety rules",
+  interaction_max_clicks: "Click-Through: most clicks on a page",
+  interaction_max_repeated: "Click-Through: most clicks on controls of one kind",
+  interaction_max_depth: "Click-Through: most clicks in a row",
+  capture_screenshots: "Screenshots",
+  linked_files_enabled: "Documents the pages link to",
+  google_sign_in: "Sign in to Google for Google files",
 };
 
 function settingName(key: string): string {

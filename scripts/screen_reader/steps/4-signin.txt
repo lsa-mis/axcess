@@ -14,14 +14,14 @@ open /app/scans/70/protected
 tab-to Helper app certificate
 type AA:BB:CC
 key Tab
-answer **/api/protected-scans/70/agent-enrollments 200 {"enrollment_id":"e1","pairing_code":"MADE-UP-CODE-1234","expires_at":"2026-12-09 15:05:00","companion_command":"axcess-helper pair --report 70","companion_run_command":"axcess-helper scan --report 70"}
+answer **/api/protected-scans/70/agent-enrollments 200 {"enrollment_id":"e1","pairing_code":"MADE-UP-CODE-1234","expires_at":"2027-01-01 15:05:00","companion_command":"axcess-helper pair --report 70","companion_run_command":"axcess-helper scan --report 70"}
 key Return
 wait 2
 look
 key Tab
 key Tab
 key Tab
-tab-to Hide
+tab-to I entered it
 key Return
 wait 1
 open /app/scans/70/protected
@@ -61,13 +61,13 @@ answer **/api/protected-scans/70/companion 200 {"companion":{"enrollment_id":"e1
 answer **/api/protected-scans/70 200 {"scan_id":70,"protection_status":"authentication_required","target_owner":"Made-up team","environment":"staging","data_classification":"sensitive","authorized_by":"made-up-approval","authorization_acknowledged":true,"least_privilege_account_acknowledged":true,"target_origin_count":1,"auth_origin_count":1,"cdn_origin_count":0,"target_scope_fingerprint":"abc123","auth_scope_fingerprint":"def456","cdn_scope_fingerprint":null,"allow_local_ai":false,"local_ai_acknowledged":false,"cleanup_at":"2026-12-23 14:05:00","evidence_purged_at":null,"key_destroyed_at":null,"is_evidence_available":true,"created_at":"2026-12-09 14:05:00","updated_at":"2026-12-09 14:09:30","progress":{"pages_indexed":12,"issue_occurrences":31,"axe_occurrences":20,"alfa_failed_occurrences":6,"alfa_review_occurrences":3,"probe_occurrences":2}}
 answer **/api/protected-scans/70/companion-start 200 {"ok":true,"protection_status":"authentication_required"}
 open /app/scans/70/protected
-tab-to Open the browser
+tab-to Prepare sign-in
 key Return
 wait 2
 key Tab
 answer **/api/protected-scans/70/companion-start 500
 open /app/scans/70/protected
-tab-to Open the browser
+tab-to Prepare sign-in
 key Return
 wait 2
 key Tab

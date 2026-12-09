@@ -20,6 +20,7 @@ key Return
 wait 2
 open /app/settings
 tab-to Match device
+focusmode
 key Right
 wait 1
 key Right
@@ -27,68 +28,89 @@ wait 1
 key Left x2
 wait 1
 key Tab
+focusmode
 key Right
 wait 1
 key Left
 key Tab
+focusmode
 key Right
 key Left
 key Tab
+focusmode
 key Right
 key Right
 key Left x2
 key Tab
+focusmode
 key Right x4
 key Left x4
 key Tab
+focusmode
 key Right x2
 key Left x2
 key Tab
+focusmode
 key Right x2
 key Left x2
 key Tab
+focusmode
 key Right
 key Left
 key Tab
+focusmode
 key Right
 key Left
 key Tab
+focusmode
 key Right x2
 key Left x2
 key Tab
+focusmode
 key Right x2
 key Left x2
 key Tab
+focusmode
 key Left x2
 key Right
 key Tab
+focusmode
 key Right x2
 key Left x2
 key Tab
+focusmode
 key Right x2
 key Left x2
 key Tab
-key Right
-key Left
-key Tab
-key Right x2
-key Left x2
-key Tab
-key Right
-key Left
-key Tab
-key Right x2
-key Left x2
-key Tab
-key Right x2
-key Left x2
-key Tab
+focusmode
 key Right
 key Left
 key Tab
+focusmode
+key Right x2
+key Left x2
+key Tab
+focusmode
 key Right
 key Left
 key Tab
+focusmode
+key Right x2
+key Left x2
+key Tab
+focusmode
+key Right x2
+key Left x2
+key Tab
+focusmode
+key Right
+key Left
+key Tab
+focusmode
+key Right
+key Left
+key Tab
+focusmode
 key Right
 wait 2
 key Left
@@ -102,6 +124,7 @@ open /app/settings
 wait 2
 look
 tab-to Don
+focusmode
 key Right
 wait 2
 answers-off

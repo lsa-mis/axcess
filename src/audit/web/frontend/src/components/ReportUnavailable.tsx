@@ -131,3 +131,22 @@ export function ItemUnavailable({ error, thing, to, goTo }: {
     />
   );
 }
+
+/**
+ * A sign-in scan address whose number is not a report number, such as
+ * /scans/0/protected. The three sign-in pages each said this as one red
+ * sentence with no heading and nothing to press, and the sign-in scan page put
+ * it under its own heading (round 4, 2026-12-09). The same screen as a report
+ * that is not there, with the same words they had. SC 2.4.6 Headings and
+ * Labels and SC 3.2.4 Consistent Identification (both Level AA).
+ */
+export function BadSignInScanNumber() {
+  return (
+    <PageUnavailable
+      title="Report not found"
+      message="This sign-in scan number is not valid. Check the address, or open the report from Reports."
+      to="/scans"
+      goTo="Go to Reports"
+    />
+  );
+}

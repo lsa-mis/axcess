@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { api } from "../../api/client";
 import type { CoverageFound } from "../../api/types";
@@ -32,6 +32,14 @@ export default function FoundView() {
     queryKey: ["coverage-found", report ?? "all"],
     queryFn: () => api.getCoverageFound(report),
     refetchOnWindowFocus: "always",
+    // The last counts stay on screen while the next ones load, so "Reports
+    // to count" stays where it is, with focus on it, and the line under it
+    // says the new counts when they come. Until round 4 (2026-12-09) a new
+    // choice put the whole page back to "Counting your reports": the menu
+    // went, with focus in it, and Orca said "invalid grayed … Not in a
+    // document", then nothing was focused. SC 2.4.3 Focus Order (Level A)
+    // and SC 3.2.2 On Input (Level A).
+    placeholderData: keepPreviousData,
   });
   const set = (updates: Record<string, string>) => {
     const next = new URLSearchParams(params);
