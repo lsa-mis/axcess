@@ -16,18 +16,20 @@ Read these limits first:
 
 The place to start again if the work stopped.
 
-- **Done (2026-12-08):** steps 1 to 4 of the plan. Round 1 is listened to,
-  fixed and heard again, on the branch `screen-reader-pass`. The developer
-  answered round 1's questions, and the answers are built and heard (below).
-- **Being done:** round 2 (step 5). The old build has been listened to on
-  every round 2 page (recordings `before-r2-*` and `before2-r2-*`), and the
-  fixes are in the code, but the new build has **not been heard yet**. Next:
-  `make frontend-build`, play every `2-*` part as `after-r2`, compare, write
-  the round 2 tables here, and change the tests that pin the old words.
+- **Done (2026-12-08):** steps 1 to 4 of the plan, on the branch
+  `screen-reader-pass`. Round 1's questions are answered, built and heard.
+- **Being done:** round 2 (step 5). The old build is recorded and the faults
+  are fixed. The fixed build is being heard (`after3-r2-*`). Heard and right so
+  far: one image's status, a row's status, Product roadmap, one issue type.
+- **Next:** hear the other parts, then Reports again (it shares the changed
+  parts), then the coverage of round 2 and the questions.
 - **Not done:** the tests for the fixes are written and have **not been run**.
-- **To play a part again:** `scripts/screen_reader/round.sh NAME 1 reports`.
-  The words go to `build/screen_reader/NAME-reports/record.md`. `build/` is
+- **To play a part again:** `scripts/screen_reader/round.sh NAME 2 issues`.
+  The words go to `build/screen_reader/NAME-issues/record.md`. `build/` is
   not in git, so the recordings are only on the computer that made them.
+  Round 2's old build: `before-r2-*`, `before2-r2-*`, `before3-r2-*`; the fixed
+  build: `after3-r2-*`.
+- **Do not build while a part is playing.** The app serves the built files.
 - **Do not switch on your own Orca while a part is playing.** Your Orca ends
   the hidden one. The script then stops and says so.
 
@@ -69,6 +71,41 @@ while the answers below were built.
 
 F6, the side menu button, is question 7 below.
 
+## Round 2: what was wrong, and what is said now
+
+The same table for Issues, one issue type and its pages, the older lists of
+images and rule checks, one image, and Product roadmap. All causes are in our
+code. Rows F21 to F25 are one fault in five places: what was pressed goes away,
+or becomes unavailable, and focus goes with it.
+
+| No. | Screen and step | Shown | Said before | Kind, effect | Cause | Said after | Standard |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| F21 | Images by group and rule checks by rule: "Change status of all 12", refused | A red message beside the button | "Images, grouped by issue type · Axcess, document web, Browse mode". In one of two recordings the error was not said at all. Focus on nothing | Not said, lost focus. **Blocks** | The button was `disabled` while it waited. Both screens had their own copy of it | "main content, Changing…, button grayed, … Change status of all 12, Made-up failure."; focus stays | 2.4.3, 4.1.3 |
+| F22 | One image: "Save status", then cancel the reason | "Status not changed" | "Image details · Axcess, document web, Browse mode", without the message. After a status was saved, focus was on nothing too | Not said, lost focus. **Blocks** | The button was `disabled` as soon as there was nothing new to save, which is what a save leads to | "main content, Save status, button grayed, Browse mode, Status not changed"; focus stays | 2.4.3, 4.1.3 |
+| F23 | Rule checks for one criterion: choose a status in a row | The new status, "Status saved" | "Status for occurrence 1, combo box, New, opens listbox, Status saved", after Reviewing was chosen. Focus on nothing | Wrong, lost focus. Slows | The menu was `disabled` while it saved, and showed the old status until the list came back | "Status for occurrence 1, combo box, Reviewing, opens listbox, Status saved"; focus stays | 2.4.3, 4.1.2 |
+| F24 | Any table: "Clear filters" | All rows; the filter line goes | "14 images." Focus on nothing, so the next Tab started elsewhere | Lost focus. Slows | The button goes with its line | "Filter images 1 active, collapsed button, … Filter images, collapsed, 14 images." Focus is on the Filter button (see "Still open" on "1 active") | 2.4.3 |
+| F25 | Rule checks: open "WCAG 1.1.1", and go back | The criterion's list; then all criteria | "Loading…, Showing 1–10 of 48 occurrences · Page 1 of 5", and not which criterion. Going back: nothing. Focus on nothing both times | Not said, lost focus. Slows | Only the end of the address changes, so the app did not treat it as a new page | @@F25@@ | 2.4.3 |
+| F26 | Opening Issues, an issue type, or Product roadmap | The page | Issue type: "Images have no alt text for screen readers, Showing 1–10 of 24 pages · Page 1 of 3, Sorted by Issue occurrences, highest first., Showing 1–10 of 24 pages · Page 1 of 3, Issue evidence page loaded" | Too much. Slows | The shown lines for order and range were live regions | "Images have no alt text for screen readers, Issue evidence page loaded". A sort, filter or page turn is still said | 4.1.3, usability |
+| F27 | A page that could not load | One criterion: an empty list. All criteria, rules, grouped images: "Loading…" for ever. An issue type: "Issue type not found… may have been fixed". Roadmap: "Showing 0 of 0 rows". One image: one red sentence | The same untrue words, or nothing. Issues: "No more headings." | Wrong, not said. **Blocks** | A failure was shown as "not found", as an empty list, or not at all | "This report could not load. Nothing in the saved report has changed. Reload the page to try again. Details: Made-up failure." once, then "This report could not load, heading 1" and "Go to Reports" | 4.1.3, 1.3.1, 2.4.6 |
+| F28 | Tables: what a row is about | Page names, image numbers | An issue type's pages: "1 row header, Checked by a person column header, Not checked yet". Images and rule checks: no row name at all | Wrong, not said. Slows | The row's number was its header, or nothing was | "Product 1 row header, Checked by a person column header, Not checked yet"; "Image #2 row header, …"; "Product 1 , opens in the page inspector, occurrence 1 row header, Status column header, …" | 1.3.1 |
+| F29 | Issues: moving along a row | "Mostly sure" under "How sure" | "How sure What does “How sure” mean? column header, Mostly sure" | Too much. Slows | The "?" beside the title was part of the column's name | "How sure column header, Mostly sure" | 1.3.1 |
+| F30 | Grouped images and rules: H, next heading | One card for each group | Only the page's title | Not said. Slows | The cards had no headings | "CRITICAL Essential image, missing alt 12 images · 12 occurrences, expanded button heading 2" | 1.3.1, 2.4.6 |
+| F31 | Names of links and boxes | "Open live page ↗", "Page details", "Open the evidence for this occurrence" in every row; a search box; two status chips | "Open live page ↗ of Product 1"; "Page details", alike in every row; the box was only "Search"; "1 New1 Reviewing"; "Product 1 , opens the saved copy with this issue type marked" as the link's name | Wrong. Minor | Signs inside names, names without their page, no words between chips | "Open live page of Product 1"; "Page details for https://shop.example/products/2"; "Search images"; "1 New,1 Reviewing"; "Product 1, link, Opens the saved copy with this issue type marked." | 2.4.4, 4.1.2 |
+
+@@WAIT35@@
+
+**What is shared now.** One bar for "one status for a whole group"
+(`BulkStatusBar`), one message for a table's range (in `PagedTable`), one way
+back from "Clear filters" (in `ActiveFilters`), and one card for a page that
+cannot load (`PageUnavailable`). So Reports, Images, Documents, Pages visited
+and Compare changed too. @@REPORTS@@
+
+**A fault of round 1's own.** "Report not found" was an alert around the whole
+card. "Read everything" stopped in front of it on four pages of four, and Orca
+read the whole card again each time the reader moved into it. The card is now
+plain, and a short message says it once.
+
+@@COVERAGE@@
 ## Coverage of round 1
 
 Each control counted once, where it is the same component with the same job

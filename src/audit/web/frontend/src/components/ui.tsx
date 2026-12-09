@@ -1634,7 +1634,8 @@ export function PageActionLinks({
             the words after it instead: the arrow stood in the middle of the
             link's name, "Open live page ↗ of Product 1" (heard with Orca,
             2026-12-08). */}
-        Open live page <span aria-hidden>↗</span>
+        Open live page
+        <span aria-hidden className="whitespace-pre"> ↗</span>
         <span className="sr-only"> of {display} ({OPENS_NEW_WINDOW})</span>
       </a>
       {scanId != null && (
