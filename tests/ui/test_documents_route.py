@@ -1050,7 +1050,8 @@ async def test_a_documents_page_passes_axe_and_the_aaa_checks(
     body = await response.json()
     form = next(f["file_id"] for f in body["files"] if f["name"] == "permit-form.pdf")
     await page.goto(f"{base}/app/scans/{scan_id}/documents/{form}", wait_until="networkidle")
-    assert await page.title() == "Document · Axcess"
+    # The file's name first (round 3 of the screen reader pass, question 2).
+    await expect(page).to_have_title("permit-form.pdf, Document · Axcess")
     # The file opens in a new tab, and its name and the new tab are said.
     opener = page.get_by_role("link", name=re.compile(r"^Open the file permit-form\.pdf \("))
     await expect(opener).to_have_attribute("href", "http://example.com/files/permit-form.pdf")

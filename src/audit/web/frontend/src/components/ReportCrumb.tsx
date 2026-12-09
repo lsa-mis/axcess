@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "../api/client";
 import { cn } from "../lib/cn";
@@ -138,23 +138,6 @@ export function reportRouteMatch(
 function issueScopeKey(pathname: string): string | null {
   const key = pathname.match(/^\/scans\/\d+\/issues\/([^/]+)(?:\/|$)/)?.[1];
   return key ? decodeURIComponent(key) : null;
-}
-
-/**
- * The name of the issue type an address is about ("Images have no alt text
- * for screen readers"), once it has loaded; null elsewhere and until then.
- * The same request the issue type's own pages and the trail make, so it is
- * read from their cache. AppShell puts it first in the window title.
- */
-export function useIssueTypeName(pathname: string): string | null {
-  const key = issueScopeKey(pathname);
-  const scanId = reportRouteMatch(pathname)?.scanId ?? null;
-  const { data } = useQuery({
-    queryKey: ["issue-detail", scanId, key, "occurrences_desc"],
-    queryFn: () => api.getIssueDetail(scanId as number, key as string, "occurrences_desc"),
-    enabled: key != null && scanId != null,
-  });
-  return key != null && scanId != null ? data?.row.title ?? null : null;
 }
 
 /** The file ID in a route scoped to one document of the Documents tab, or null. */
@@ -330,18 +313,17 @@ function pageName(title: string | null | undefined, url: string | null | undefin
 }
 
 /**
- * The trail for the current location, with every crumb that names one thing
- * carrying that thing's name once it has loaded.
+ * The names of the things a list of subjects points to, once loaded: an
+ * issue type's title, a page's title (or address), a document's file name,
+ * an image's name. The same requests, with the same keys, as the routes that
+ * show them, so on those routes each is read from cache. The trail names its
+ * crumbs with it, and the window title its own subject (useTitleSubjectName):
+ * one lookup, so the two cannot name one thing differently.
  */
-export function useReportTrail(): {
-  match: ReturnType<typeof reportRouteMatch>;
-  trail: Crumb[];
-} {
-  const { pathname } = useLocation();
-  const [params] = useSearchParams();
-  const match = reportRouteMatch(pathname);
-  const trail = trailFor(pathname, params);
-  const subjects = trail.flatMap((crumb) => (crumb.subject ? [crumb.subject] : []));
+function useSubjectNames(
+  subjects: CrumbSubject[],
+  enabled: boolean,
+): (subject: CrumbSubject) => string | null {
   // Every issue the trail passes through, for its title, page count, and the
   // titles of its pages. Same key and sort the issue routes use, so this is a
   // cache hit rather than a second request. Usually one issue.
@@ -359,7 +341,7 @@ export function useReportTrail(): {
     queries: issueKeys.map((subject) => ({
       queryKey: ["issue-detail", subject.scanId, subject.key, "occurrences_desc"],
       queryFn: () => api.getIssueDetail(subject.scanId, subject.key, "occurrences_desc"),
-      enabled: match != null,
+      enabled,
     })),
   });
   // Pages the trail names directly. The same key the page evidence and
@@ -375,7 +357,7 @@ export function useReportTrail(): {
     queries: pageKeys.map((subject) => ({
       queryKey: ["page-evidence", subject.scanId, subject.pageId],
       queryFn: () => api.getPageEvidence(subject.scanId, subject.pageId),
-      enabled: match != null,
+      enabled,
     })),
   });
   // Documents the trail names: the same key the document's own page loads,
@@ -391,7 +373,7 @@ export function useReportTrail(): {
     queries: documentKeys.map((subject) => ({
       queryKey: ["scan-document", subject.scanId, subject.fileId],
       queryFn: () => api.getScanDocument(subject.scanId, subject.fileId),
-      enabled: match != null,
+      enabled,
       retry: false,
     })),
   });
@@ -408,7 +390,7 @@ export function useReportTrail(): {
     queries: imageKeys.map((subject) => ({
       queryKey: ["report-image", subject.scanId, subject.imageId],
       queryFn: () => api.getReportImage(subject.scanId, subject.imageId),
-      enabled: match != null,
+      enabled,
       retry: false,
     })),
   });
@@ -452,6 +434,49 @@ export function useReportTrail(): {
       }
     }
   };
+  return nameOf;
+}
+
+/**
+ * The name of the one thing an address shows, for the window title, or null
+ * (elsewhere, and until it has loaded). AppShell puts it first: "Images have
+ * no alt text for screen readers, Issue evidence · Axcess" (an issue type's
+ * three pages: its evidence, its pages, its screenshots), "permit-form.pdf,
+ * Document · Axcess", "offer-2.png, Image · Axcess", "Gallery, Page details ·
+ * Axcess", "Gallery, Page inspector · Axcess". Each item's window was the
+ * kind alone, alike for every document, image or page, so two windows or two
+ * places in the history could not be told apart (the developer's choices of
+ * 2026-12-09: issue types in round 2, the rest in round 3). SC 2.4.2 Page
+ * Titled (Level A). A page is named by its title alone, as in the inspector's
+ * crumb: the kind follows in the window title.
+ */
+export function useTitleSubjectName(pathname: string): string | null {
+  const subject = subjectFor(pathname);
+  const own: CrumbSubject | null = !subject
+    ? null
+    : subject.kind === "issuePages" || subject.kind === "issuePageScreenshots"
+      ? { kind: "issue", scanId: subject.scanId, key: subject.key }
+      : subject.kind === "page"
+        ? { ...subject, view: "inspect" }
+        : subject;
+  const nameOf = useSubjectNames(own ? [own] : [], own != null);
+  return own ? nameOf(own) : null;
+}
+
+/**
+ * The trail for the current location, with every crumb that names one thing
+ * carrying that thing's name once it has loaded.
+ */
+export function useReportTrail(): {
+  match: ReturnType<typeof reportRouteMatch>;
+  trail: Crumb[];
+} {
+  const { pathname } = useLocation();
+  const [params] = useSearchParams();
+  const match = reportRouteMatch(pathname);
+  const trail = trailFor(pathname, params);
+  const subjects = trail.flatMap((crumb) => (crumb.subject ? [crumb.subject] : []));
+  const nameOf = useSubjectNames(subjects, match != null);
   // Until a name lands the placeholder (or the link's own label) holds the
   // place, so the trail is never empty and never jumps in length twice.
   const labelled = trail.map((crumb) => {
@@ -547,7 +572,7 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
         : report && current
           ? {
               to: report.reportTo,
-              label: <ReportName site={report.site} id={report.id} cap={null} />,
+              label: <CompactReportName site={report.site} id={report.id} />,
               title: report.site ? `${report.site} · Report #${report.id}` : `Report #${report.id}`,
             }
           : { to: "/scans", label: <span className="truncate">Reports</span>, title: "Reports" };
@@ -647,6 +672,40 @@ function ReportName({
       </CrumbText>
       <span className="shrink-0 whitespace-pre"> <ScanTag id={id} /></span>
     </>
+  );
+}
+
+/**
+ * The report in the phone's back link: "‹ shop.example Report #3" when the
+ * site's whole name fits, else "‹ Report #3".
+ *
+ * At 320 px the link has room for little more than the number. Cut like a
+ * long crumb, the site shrank to a stub and the number was cut off too:
+ * "‹ _ Report #" (round 3 of the screen reader pass). The number is what
+ * tells two reports of one site apart, so it always shows whole, and the
+ * site shows whole or not at all (the developer's answer of 2026-12-09; SC
+ * 1.4.10 Reflow, Level AA). Done in CSS, with no measuring: the box is one
+ * line tall and wraps, the number is laid out first (`order-first`) and drawn
+ * last (`flex-row-reverse`, packed to the left by `justify-end`), so when the
+ * site does not fit beside it, the site moves to the hidden second line.
+ * There it is still read, in its place before the number ("Back to
+ * shop.example Report #3"), and the name still contains the visible words
+ * (SC 2.5.3 Label in Name, Level A). The space after the site is kept with
+ * `whitespace-pre`: Chromium dropped a plain one ("Back tolocalhost", heard
+ * 2026-12-09). Rejected: measuring the width in a script, which needs a
+ * second drawing and a resize listener for the same result.
+ */
+function CompactReportName({ site, id }: { site: string; id: number }) {
+  return (
+    <span className="flex h-5 min-w-0 flex-row-reverse flex-wrap items-center justify-end overflow-hidden">
+      {site && (
+        <span className="min-w-0 max-w-full truncate">
+          {site}
+          <span className="whitespace-pre"> </span>
+        </span>
+      )}
+      <ScanTag id={id} className="order-first" />
+    </span>
   );
 }
 

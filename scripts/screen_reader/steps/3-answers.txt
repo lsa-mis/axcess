@@ -1,0 +1,76 @@
+# Round 3's questions, heard before and after they were built: a page that did
+# not load (1), the window titles of one item (2), the back link at 320 px (3),
+# "Loaded at" (4), the note that the database needs an update (5), and the
+# names of the copy buttons (6).
+data reports
+# 1. A 404 page, and one that did not answer.
+open /app/scans/3/pages/8
+look
+# Orca can lose its place while "Loading page…" gives way to the page: start
+# reading again from the top.
+wait 2
+key ctrl+Home
+key 1
+key Down x4
+key h
+key Down x2
+open /app/scans/6/pages/19
+look
+# Orca can lose its place while "Loading page…" gives way to the page: start
+# reading again from the top.
+wait 2
+key ctrl+Home
+key 1
+key Down x4
+key h
+key Down x2
+# 2. Page details, the inspector, a page with no title.
+open /app/scans/3/pages/7
+open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
+wait 3
+# 4. "Loaded at", read line by line.
+open /app/scans/3/pages/7
+tab-to How Axcess loaded
+key Return
+key Down x6
+# 5. The note that AI fix suggestions need a database update.
+answer **/api/suggestions/status* 200 {"enabled":false,"reason":"database_update_needed","service":"private","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":[],"queue_length":0,"scan_running":false}
+open /app/scans/3/pages/7
+look
+# Orca can lose its place while "Loading page…" gives way to the page: start
+# reading again from the top.
+wait 2
+key ctrl+Home
+key 1
+key Down x8
+answers-off
+# 6. The copy buttons of a ready suggestion with two options.
+answer **/api/suggestions/status* 200 {"enabled":true,"reason":"ready","service":"private","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":[],"queue_length":0,"scan_running":false}
+answer **/api/scans/3/occurrences/*/*/suggestion 200 {"id":5,"scan_id":3,"page_id":7,"occurrence_kind":"a11y","occurrence_id":20,"audience_default":"developer","text_model":"made-up-text","vision_model":null,"check_outcome":null,"feedback":null,"created_at":"2026-12-09 09:00:00","finished_at":null,"status":"ready","result":{"version":2,"summary":"Give the page one main landmark.","developer":{"change_sentence":"Wrap the page content in a main element.","options":[{"kind":"minimal","label":"Smallest change","after_html":"<main><div class=\"item\"></div></main>","css":null,"check_outcome":"passed"},{"kind":"matches_pattern","label":"Matches the rest of the site","after_html":"<main id=\"content\"><div class=\"item\"></div></main>","css":".item{margin:0}","check_outcome":"not_checked"}]},"editor":{"steps":["Ask a developer to add a main landmark."],"paste_text":[],"needs_developer":true},"before_html":"<div class=\"item\"></div>","confidence":"likely","needs_manual_check":false,"manual_check_reason":null,"check_rule_id":"region","help_url":null},"error_code":null,"error_detail":null,"queue_position":null}
+open /app/scans/3/pages/7
+wait 3
+key ctrl+Home
+tab-to Copy
+look
+key Tab
+key Tab
+key Tab
+key Return
+wait 1
+answers-off
+# 3. The back link at 320 px, and at 600 px where the site's name fits.
+size 320x800
+open /app/scans/3/pages/7
+look
+tab-to Back to
+size 600x800
+open /app/scans/3/pages/7
+look
+tab-to Back to
+size 1280x900
+# 2. One image and one document.
+data long
+open /app/scans/1/images/2
+open /app/scans/1/issues/axe%3Aimage-alt
+data documents
+open /app/scans/1/documents/2

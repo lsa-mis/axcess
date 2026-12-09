@@ -1005,8 +1005,121 @@ async def test_an_images_pages_are_rows_named_by_page(
     page = await new_page(viewport={"width": 1280, "height": 900})
     await page.goto(f"{base}/app/scans/{scan_id}/images", wait_until="networkidle")
     await page.get_by_role("table").get_by_role("link").first.click()
-    await expect(page).to_have_title(re.compile("^Image · Axcess$"))
+    # The image's own name first, the words of its heading (round 3's question 2).
+    heading = (await page.get_by_role("heading", level=1).inner_text()).strip()
+    await expect(page).to_have_title(f"{heading}, Image · Axcess")
     table = page.get_by_role("table", name=re.compile("^Pages .* appears on$"))
     header = table.get_by_role("rowheader").first
     await expect(header.get_by_role("link")).to_be_visible()
     assert not re.fullmatch(r"\d+", (await header.inner_text()).strip())
+
+
+# --- Round 3's questions, answered "as recommended" (2026-12-09) ------------
+
+
+async def _first_page_id(page: Any, base: str, scan_id: int) -> int:
+    answer = await page.request.get(f"{base}/api/scans/{scan_id}/pages?limit=1")
+    return int((await answer.json())["pages"][0]["page_id"])
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"), [(404, "Page not found, HTTP 404"), (None, "no answer")]
+)
+async def test_a_page_that_did_not_load_says_it_was_not_checked(
+    live_server: tuple[str, int], new_page: Any, status: int | None, reason: str
+) -> None:
+    """Question 1: it said "No accessibility problems found on this page"."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    page_id = await _first_page_id(page, base, scan_id)
+
+    async def did_not_load(route: Any) -> None:
+        answer = await route.fetch()
+        body = await answer.json()
+        body["page"]["status_code"] = status
+        body["a11y_findings"] = []
+        await route.fulfill(response=answer, json=body)
+
+    await page.route(re.compile(rf"/api/scans/{scan_id}/pages/{page_id}$"), did_not_load)
+    await page.goto(f"{base}/app/scans/{scan_id}/pages/{page_id}", wait_until="networkidle")
+    main = page.locator("main")
+    await expect(
+        main.get_by_text(f"This page did not load ({reason}), so it was not checked")
+    ).to_be_visible()
+    await expect(main.get_by_text("No accessibility problems found")).to_have_count(0)
+    await expect(main.get_by_text("No check found a problem")).to_have_count(0)
+
+
+async def test_page_details_and_the_inspector_put_the_page_in_the_window_title(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 2: every page's window was "Page details · Axcess"."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    page_id = await _first_page_id(page, base, scan_id)
+    answer = await page.request.get(f"{base}/api/scans/{scan_id}/pages/{page_id}")
+    title = (await answer.json())["page"]["title"]
+    await page.goto(f"{base}/app/scans/{scan_id}/pages/{page_id}", wait_until="networkidle")
+    await expect(page).to_have_title(f"{title}, Page details · Axcess")
+
+
+async def test_the_narrow_back_link_shows_the_report_number_whole(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 3: at 320 px it showed "< _ Report #", the site cut to a stub."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 320, "height": 800})
+    page_id = await _first_page_id(page, base, scan_id)
+    await page.goto(f"{base}/app/scans/{scan_id}/pages/{page_id}", wait_until="networkidle")
+    back = page.get_by_role("navigation", name="Breadcrumb").get_by_role("link")
+    await expect(back).to_have_accessible_name(re.compile(rf"^Back to .*Report #{scan_id}$"))
+    tag = back.get_by_text(f"Report #{scan_id}", exact=True)
+    link_box = await back.bounding_box()
+    tag_box = await tag.bounding_box()
+    assert link_box and tag_box
+    # The number is drawn whole, inside the link, on its one line.
+    assert tag_box["x"] + tag_box["width"] <= link_box["x"] + link_box["width"] + 0.5
+    assert link_box["y"] <= tag_box["y"] <= link_box["y"] + link_box["height"]
+    # The site is shown whole or not at all: never cut to a stub.
+    site = back.get_by_text("example.com", exact=True)
+    site_box = await site.bounding_box()
+    if site_box and site_box["y"] < tag_box["y"] + tag_box["height"] / 2:
+        assert await site.evaluate("e => e.scrollWidth <= e.clientWidth")
+
+
+async def test_loaded_at_is_in_the_readers_own_date_form(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 4: "Loaded at 2026-12-08T16:42:43", read out as the server wrote it."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    page_id = await _first_page_id(page, base, scan_id)
+    await page.goto(f"{base}/app/scans/{scan_id}/pages/{page_id}", wait_until="networkidle")
+    await page.get_by_text("How Axcess loaded this page").click()
+    when = page.locator("dt", has_text="Loaded at").locator("xpath=following-sibling::dd")
+    await expect(when).to_be_visible()
+    assert not re.search(r"\d{4}-\d{2}-\d{2}", await when.inner_text())
+
+
+async def test_the_database_note_says_whose_job_the_command_is(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 5: "(run make migrate)" was the whole explanation."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    page_id = await _first_page_id(page, base, scan_id)
+    status = {
+        "enabled": False, "reason": "database_update_needed", "service": "private",
+        "text_model": "t", "vision_model": "v", "missing_models": [], "queue_length": 0,
+        "scan_running": False,
+    }  # fmt: skip
+    await page.route("**/api/suggestions/status*", lambda route: route.fulfill(json=status))
+    await page.goto(f"{base}/app/scans/{scan_id}/pages/{page_id}", wait_until="networkidle")
+    await expect(
+        page.get_by_text(
+            "Axcess must update its database first. Whoever runs Axcess can do this with the "
+            "command make migrate.",
+            exact=False,
+        )
+    ).to_be_visible()
+    await expect(page.get_by_text("(run make migrate)")).to_have_count(0)

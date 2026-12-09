@@ -234,6 +234,10 @@ async def test_suggestion_works_by_keyboard_and_passes_axe(
     await card.get_by_text("Add a label linked to the search field by its existing id.").wait_for()
     await card.get_by_text("Option 1: Smallest change", exact=True).wait_for()
     await card.get_by_text("Option 2: Matches nearby code", exact=True).wait_for()
+    # Each copy button says which option, by number, and not the whole label
+    # twice over ("Copy Option 2: Matches nearby code code").
+    await card.get_by_role("button", name="Copy the code of option 1", exact=True).wait_for()
+    await card.get_by_role("button", name="Copy the code of option 2", exact=True).wait_for()
     assert (
         await card.get_by_text("The rule check passed on the suggested code", exact=False).count()
         == 2

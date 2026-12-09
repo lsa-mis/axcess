@@ -23,8 +23,10 @@ The place to start again if the work stopped.
   built and heard. Round 3 (step 6): listened to on the old build, 11 faults
   fixed (F33 to F43) and heard again on the fixed build. 770 controls found,
   770 heard.
-- **Waiting for the developer:** "Round 3's questions", below.
-- **Next:** round 4 (step 7), in a new chat. Start with "Still open".
+- **Done (2026-12-09):** round 3's six questions, answered "all as
+  recommended", built and heard (`after-r3q-answers`). Question 3 did not
+  hold: the number is still cut at 320 px (see there).
+- **Now:** round 4 and the desktop window (step 7), started 2026-12-09.
 - **Not done:** the tests for the fixes are written and have **not been run**.
 - **To play a part again:** `scripts/screen_reader/round.sh NAME 3 documents`.
   The words go to `build/screen_reader/NAME-documents/record.md`. `build/` is
@@ -458,44 +460,38 @@ On question 7, Orca says the first line of the hint twice when Down reaches
 it in the app (the hint wraps there). On a plain page that does not wrap,
 it says the line once. Not changed; see "Still open".
 
-## Round 3's questions
+## Round 3's questions, and what was built
 
-Each changes visible words, the layout, or something decided before. Nothing
-here is built.
+The developer answered "all as recommended" (2026-12-09), and kept the new
+titles of F37. Each was heard on the build before and after, with the same
+keys (`before2-r3q-answers`, `after-r3q-answers`; steps `3-answers.txt`).
 
-1. **A page that did not load** (a 404, or no answer) says on Page details "No
-   accessibility problems found on this page" and "No check found a problem
-   on this page". Pages visited says "Not checked" for the same page. Say
-   instead, at the top, "This page did not load (Page not found, HTTP 404),
-   so it was not checked"? *Recommended: it is untrue now, for everyone.*
-2. **Window titles of one item.** Every document is "Document · Axcess",
-   every image "Image · Axcess" (it was "Page not found · Axcess", F40), every
-   page "Page details · Axcess" and "Page inspector · Axcess". Put the item
-   first, as for issue types ("permit-form.pdf, Document · Axcess", "Image
-   #2, Image · Axcess", "Gallery, Page details · Axcess")? *Recommended
-   (SC 2.4.2).*
-3. **The back link in a 320 px window** on Page details shows "‹ _ Report #":
-   the site's name is cut to nothing and the number is cut off. Orca says
-   "Back to Report #3". Show only "‹ Report #3" when it does not fit?
-   *Recommended (SC 1.4.10).*
-4. **"Loaded at 2026-12-08T16:42:43"** in "How Axcess loaded this page" is the
-   computer's form of the time, read out as such. Show it as the other dates
-   in Axcess are shown? *Recommended (plain language).*
-5. **"(run make migrate)"** in the note that AI fix suggestions cannot run: a
-   command, shown to everyone who opens Page details. Say "Axcess must update
-   its database first. Whoever runs Axcess can do this with the command make
-   migrate."? *Recommended.*
-6. **"Copy Option 2: Matches nearby code code"** is a copy button's whole
-   name (the option is called "Matches nearby code"). Name them "Copy the
-   code of option 2", "Copy the styles of option 2"? *Recommended.*
+| No. | Question | Said before | Said after |
+| --- | --- | --- | --- |
+| 1 | A page that did not load | "No accessibility problems found on this page", then "No check found a problem on this page. That does not mean the page passes, …" | "This page did not load (Page not found, HTTP 404), so it was not checked", then "No check ran on this page, because it did not load. The load result is under “How Axcess loaded this page”, below." For a page with no answer: "(no answer)" |
+| 2 | Window titles of one item | "Page details · Axcess", "Page inspector · Axcess", "Image · Axcess", "Document · Axcess" | "Error response, Page details · Axcess", "localhost:9, Page details · Axcess", "Gallery, Page inspector · Axcess", "offer-2.png, Image · Axcess", "permit-form.pdf, Document · Axcess" |
+| 3 | The back link in a 320 px window | (Seen) "‹ _ Report #". Said: "Back to localhost:8794 Report #3" | (Seen) "‹ Report ·": the site goes, but the number is still cut (see below). At 600 px "‹ localhost:8794 Report #3". Said: the same words as before |
+| 4 | "Loaded at" | "2026-12-08T16:42:49" | "Dec 8, 2026, 11:42 AM" |
+| 5 | "(run make migrate)" | "… needs an update first (run make migrate)." | "AI fix suggestions are turned on, but cannot run yet. Axcess must update its database first. Whoever runs Axcess can do this with the command make migrate." |
+| 6 | The copy buttons' names | "Copy Option 1: Smallest change code", "Copy Option 2: Matches nearby code code", "Copy Option 2: Matches nearby code styles" | "Copy the code of option 1", "Copy the code of option 2", "Copy the styles of option 2" |
 
-**Words that did change**, because a failure was shown as something else or
-not at all (F37), as in round 2: new titles are "The images could not load",
-"This image could not load", "The list of documents could not load", "This
-document could not load", "The list of pages visited could not load", "This
-scanned page could not load", "Document not found" and "Scanned page not
-found", each with a "Go to …" button. "Scanned page", not "page", so it is
-not taken for the page of Axcess. Undo or change any of them?
+- **Question 2:** the question's example, "Image #2", was wrong. An image is
+  named by its file name everywhere else (its heading, the trail), so the
+  title uses that: "offer-2.png, Image · Axcess". The title and the trail now
+  take the name from one lookup (`useTitleSubjectName` in `ReportCrumb.tsx`).
+  Orca says the title it finds as the page starts to load, which is sometimes
+  still the kind alone ("Finished loading Image · Axcess"): the name comes
+  with the data a moment later. The window title itself is right.
+- **Question 3 did not hold.** At 320 px the top bar gives the back link
+  about 90 px, beside the menu button and "New scan", and "Report #3" alone
+  needs about 12 px more. The site now shows whole or not at all, so there is
+  no stub, but the number is still cut. Making room changes the top bar's
+  layout: see "Round 4's questions".
+- **Question 1:** the crawler checks only a page that answered with a success
+  (2xx); for any other answer it logs "no check ran on it". Pages visited
+  still shows 0 occurrences, not "Not checked", for a page that answered with
+  an error (only a page with no answer says "Not checked"): see "Round 4's
+  questions".
 
 ## Tests
 
@@ -512,6 +508,11 @@ Written for the fixes, and **not run**: `tests/ui/test_screen_reader_pass.py`
   `_seed_evidence.py`
 - round 2's questions: `tests/ui/golden/api_contract.json` (the criterion's
   own counts)
+- round 3's questions: 5 tests at the end of `test_screen_reader_pass.py`
+  (a page that did not load, Page details' title, the narrow back link,
+  "Loaded at", the database note), and changed titles and names in
+  `test_screen_reader_pass.py`, `test_documents_route.py` and
+  `test_fix_suggestion_ui.py`
 - round 3: `test_fix_suggestion_ui.py` (a saved suggestion is not said on
   opening; refused feedback keeps focus; the status test no longer asks for
   `aria-live` on the status) and `test_inspector_stepping.py` (focus stays on

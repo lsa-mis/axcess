@@ -11,6 +11,24 @@ export function httpStatusLabel(status: number | null): string {
   return `Server response code ${status} (HTTP)`;
 }
 
+/**
+ * Why no check ran on a page, or null when it loaded and was checked.
+ *
+ * The crawler checks only a page that answered with a success (2xx,
+ * `FetchResult.is_ok`); for any other answer, or none, it logs "no check ran
+ * on it" (orchestrator `_log_page_checks_not_run`). Page details said "No
+ * accessibility problems found on this page" for such a page, which is
+ * untrue: nothing looked (round 3 of the screen reader pass, the
+ * developer's answer of 2026-12-09). The reason uses the load result's own
+ * words, with its brackets turned into a comma so they do not nest:
+ * "This page did not load (Page not found, HTTP 404), so it was not checked".
+ */
+export function notCheckedSentence(status: number | null): string | null {
+  if (status != null && status >= 200 && status < 300) return null;
+  const why = status == null ? "no answer" : httpStatusLabel(status).replace(/ \((.+)\)$/, ", $1");
+  return `This page did not load (${why}), so it was not checked`;
+}
+
 export function renderModeLabel(mode: string): string {
   if (mode === "js") return "Opened in a real browser";
   if (mode === "static") return "Page code read without a browser (fast scan)";

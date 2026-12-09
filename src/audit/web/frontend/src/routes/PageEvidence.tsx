@@ -8,7 +8,8 @@ import FixSuggestion, { SuggestionsBlockedNote } from "../components/FixSuggesti
 import ReportHeader, { ReportMeta } from "../components/ReportHeader";
 import { ItemUnavailable } from "../components/ReportUnavailable";
 import { Card, ElementCode, StatusChip } from "../components/ui";
-import { httpStatusLabel, renderModeLabel } from "../lib/pageLabels";
+import { httpStatusLabel, notCheckedSentence, renderModeLabel } from "../lib/pageLabels";
+import { exactTime } from "../lib/serverTime";
 import { findingLocation } from "../lib/findingLocation";
 import type { DetectionPipeline, PageEvidence, SuggestionAvailability } from "../api/types";
 import { OPENS_NEW_WINDOW, CHECK_LABEL, REVIEW_TYPE_LABEL } from "../lib/terms";
@@ -84,6 +85,11 @@ export default function PageEvidenceRoute() {
   const needsDecision = findings.filter((f) => f.engine_outcome === "cant_tell").length;
   const failed = findings.length - needsDecision;
   const withoutAlt = data.image_occurrences.filter((i) => i.alt_text === null).length;
+  // A page that did not load was never checked, so it is said first, where
+  // the counts are, and not "No accessibility problems found" (see
+  // notCheckedSentence). Only with no occurrences, which is always so for
+  // such a page; occurrences, if any ever came, would still be shown.
+  const notChecked = findings.length === 0 ? notCheckedSentence(data.page.status_code) : null;
 
   // Only group when a click actually revealed something: on a page where
   // nothing was, a lone "At page load" heading would divide nothing.
@@ -115,10 +121,11 @@ export default function PageEvidenceRoute() {
         meta={
           <ReportMeta
             counts={
-              findings.length === 0
+              notChecked ??
+              (findings.length === 0
                 ? "No accessibility problems found on this page"
                 : `${findings.length} occurrence${findings.length === 1 ? "" : "s"}` +
-                  ` · ${data.image_occurrences.length} image${data.image_occurrences.length === 1 ? "" : "s"} checked`
+                  ` · ${data.image_occurrences.length} image${data.image_occurrences.length === 1 ? "" : "s"} checked`)
             }
             note={data.page.url_normalized}
           />
@@ -158,7 +165,12 @@ export default function PageEvidenceRoute() {
         <h2 className="mb-2.5 text-base font-semibold text-fg">
           {findings.length === 0 ? "Accessibility checks" : "Issue occurrences"}
         </h2>
-        {findings.length === 0 ? (
+        {notChecked ? (
+          <Card className="p-4 text-sm text-fg-muted">
+            No check ran on this page, because it did not load. The load result is under
+            &ldquo;How Axcess loaded this page&rdquo;, below.
+          </Card>
+        ) : findings.length === 0 ? (
           <Card className="p-4 text-sm text-fg-muted">
             No check found a problem on this page. That does not mean the page passes,
             because some checks may not have run. See what was checked, above the
@@ -296,7 +308,12 @@ export default function PageEvidenceRoute() {
           </div>
           <div>
             <dt className="font-semibold text-fg-muted">Loaded at</dt>
-            <dd className="text-fg">{data.page.fetched_at ?? "Not recorded"}</dd>
+            {/* The reader's own date form, as every other exact time in
+                Axcess (exactTime). The server's form, "2026-12-08T16:42:43",
+                was shown and read aloud digit by digit (round 3 of the screen
+                reader pass; the developer's answer of 2026-12-09). Plain
+                language rules, docs/plain-language.md. */}
+            <dd className="text-fg">{exactTime(data.page.fetched_at) ?? "Not recorded"}</dd>
           </div>
         </dl>
       </details>

@@ -637,12 +637,12 @@ function DeveloperPanel({ record, leadRef }: {
               <div className="min-w-0">
                 <p className="text-2xs font-semibold text-fg-subtle">After</p>
                 <pre className={CODE_BOX}>{option.after_html}</pre>
-                <CopyButton value={option.after_html} name={`${SUGGESTION_OPTION_LABEL[option.kind]} code`} />
+                <CopyButton value={option.after_html} name={`the code of option ${OPTION_NUMBER[option.kind]}`} />
               </div>
               {option.css && <div className="min-w-0">
                 <p className="text-2xs font-semibold text-fg-subtle">Suggested styles (CSS)</p>
                 <pre className={CODE_BOX}>{option.css}</pre>
-                <CopyButton value={option.css} name={`${SUGGESTION_OPTION_LABEL[option.kind]} styles`} />
+                <CopyButton value={option.css} name={`the styles of option ${OPTION_NUMBER[option.kind]}`} />
               </div>}
               <CheckOutcome record={record} outcome={option.check_outcome} showUnchecked />
             </li>
@@ -775,6 +775,20 @@ function GuidanceLink({ record }: { record: SuggestionRecord }) {
 }
 
 /**
+ * The number in each option's label ("Option 2: Matches nearby code"), for
+ * its copy buttons: "Copy the code of option 2", "Copy the styles of option
+ * 2". The whole label made "Copy Option 2: Matches nearby code code", read
+ * out as one name (round 3 of the screen reader pass; the developer's answer
+ * of 2026-12-09). The number alone is enough beside the option's heading, and
+ * it stays short in the list of buttons (SC 2.4.6 Headings and Labels, Level
+ * AA).
+ */
+const OPTION_NUMBER: Record<keyof typeof SUGGESTION_OPTION_LABEL, number> = {
+  minimal: 1,
+  matches_pattern: 2,
+};
+
+/**
  * Copies one piece of the suggestion. The visible word is "Copy"; the
  * hidden rest names what is copied, so the accessible name contains the
  * visible text (SC 2.5.3 Label in Name, Level A). The "Copied" confirmation
@@ -897,8 +911,12 @@ export function SuggestionsBlockedNote({
   if (status.reason === "database_update_needed") {
     return (
       <Card className={`${className} p-4 text-sm text-fg-muted`}>
-        AI fix suggestions are turned on, but cannot run because the Axcess database needs an
-        update first (run make migrate).
+        {/* The command is said as whose job it is: everyone who opens Page
+            details sees this, and most cannot run a command (the
+            developer's answer of 2026-12-09; plain language,
+            docs/plain-language.md). */}
+        AI fix suggestions are turned on, but cannot run yet. Axcess must update its database
+        first. Whoever runs Axcess can do this with the command make migrate.
       </Card>
     );
   }
