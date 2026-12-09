@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeft, Layers } from "lucide-react";
 import { api, blobUrl } from "../api/client";
+import ReportUnavailable from "../components/ReportUnavailable";
 import { PagedTable } from "../components/TablePagination";
 import { TableBar, TableSearch, TableStatus } from "../components/table/Table";
 import { ActiveFilters, FilterMenu, activeFilterItems, type FilterGroup } from "../components/table/FilterMenu";
@@ -23,17 +24,9 @@ import type {
   FindingStatus,
   Severity,
 } from "../api/types";
-import { STATUS_OPTION_LABEL } from "../lib/terms";
+import { STATUS_OPTIONS, STATUS_OPTION_LABEL } from "../lib/terms";
 
 const SEVERITIES: Severity[] = ["critical", "major", "minor", "info"];
-const STATUSES: FindingStatus[] = [
-  "new",
-  "reviewing",
-  "in_progress",
-  "remediated",
-  "accepted_risk",
-  "false_positive",
-];
 const CLASSES: Classification[] = [
   "essential",
   "informational",
@@ -93,7 +86,7 @@ export default function FindingsRoute() {
       value: filter.status ?? "",
       options: [
         { value: "", label: "All" },
-        ...STATUSES.map((value) => ({ value, label: STATUS_OPTION_LABEL[value] })),
+        ...STATUS_OPTIONS.map((value) => ({ value, label: STATUS_OPTION_LABEL[value] })),
       ],
     },
     {
@@ -127,6 +120,8 @@ export default function FindingsRoute() {
     },
   };
 
+  if (error) return <ReportUnavailable error={error} />;
+
   return (
     <>
       <PageHeader
@@ -158,12 +153,6 @@ export default function FindingsRoute() {
         }
       />
 
-      {error && (
-        <Card className="mb-4 border-sev-critical/30 bg-sev-critical-bg p-4 text-sm text-sev-critical">
-          {error instanceof Error ? error.message : String(error)}
-        </Card>
-      )}
-
       {/* The search, the Filter menu and the pager in one bar over the
           list. The card stays up when nothing matches, so the filter that
           emptied the list is still there to undo. */}
@@ -176,7 +165,7 @@ export default function FindingsRoute() {
               footer={<ActiveFilters items={activeFilterItems(filters)} onClear={resetFilters} />}
             >
               <TableSearch
-                label="Search"
+                label="Search images"
                 placeholder="Page, alt text, or image text"
                 value={filter.q ?? ""}
                 onChange={(v) => setParam("q", v)}
@@ -311,7 +300,7 @@ function FindingsTable({
                       2026-10-30: the two were taller than the fixed row, so the
                       chip ran into the next row's link. It has its own column
                       now (see COLUMNS). */}
-                  <div role="cell">
+                  <div role="rowheader">
                     <Link to={`/findings/${f.id}`} className="inline-flex min-h-target items-center text-xs font-semibold">
                       Image #{f.id}
                     </Link>

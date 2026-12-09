@@ -1,7 +1,7 @@
 import AlfaEvidenceNote from "../components/AlfaEvidenceNote";
 import ImpactChip from "../components/ImpactChip";
 import { Link, useParams, useSearchParams } from "react-router";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   ChevronDown,
   ChevronRight,
@@ -12,7 +12,6 @@ import {
 import { useMemo, useState } from "react";
 import { api } from "../api/client";
 import {
-  Button,
   Card,
   ElementCode,
   EmptyState,
@@ -20,19 +19,22 @@ import {
   PageHeader,
   PageLink,
   pageEvidencePath,
-  Select,
-  StatCard, StatusMessage } from "../components/ui";
+  StatCard,
+} from "../components/ui";
+import { BulkStatusBar } from "../components/BulkStatusBar";
 import { withoutUserinfo } from "../components/ReportCrumb";
 import type {
   A11yRuleGroup,
   A11yRuleGroupFinding,
   FindingStatus,
 } from "../api/types";
+import ReportUnavailable from "../components/ReportUnavailable";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
 import {
   Cell,
   ColumnHeader,
   Row,
+  RowHeader,
   Table,
   TableBar,
   TableHead,
@@ -40,18 +42,8 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { ActiveFilters, FilterMenu, activeFilterItems, type FilterGroup } from "../components/table/FilterMenu";
-import { requestStatusRationale } from "../statusDecision";
 import { useScanQuery } from "../hooks/useScanQuery";
-import { CHECK_LABEL, OPENS_NEW_WINDOW, REVIEW_TYPE_LABEL, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
-
-const STATUS_OPTIONS: FindingStatus[] = [
-  "new",
-  "reviewing",
-  "in_progress",
-  "remediated",
-  "accepted_risk",
-  "false_positive",
-];
+import { CHECK_LABEL, OPENS_NEW_WINDOW, REVIEW_TYPE_LABEL, STATUS_LABEL, STATUS_OPTIONS, STATUS_OPTION_LABEL } from "../lib/terms";
 
 /**
  * WCAG DOM-engine findings, grouped by rule, the actionable cut.
@@ -72,7 +64,7 @@ export default function A11yByRuleRoute() {
   ) as FindingStatus | "";
 
   const { data: scan, error: scanError } = useScanQuery(id);
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ["a11y-by-rule", id, status],
     queryFn: () => api.getA11yByRule(id, status || undefined),
     // A new status keeps this scan's groups on screen while it loads, so
@@ -88,12 +80,11 @@ export default function A11yByRuleRoute() {
     setParams(next);
   };
 
-  if (scanError) {
-    return (
-      <Card className="p-4 text-sm text-sev-critical">
-        {scanError instanceof Error ? scanError.message : String(scanError)}
-      </Card>
-    );
+  // The groups too: until 2026-12-08, groups that did not load said "Loading…"
+  // for ever.
+  const failed = scanError ?? error;
+  if (failed) {
+    return <ReportUnavailable error={failed} />;
   }
   if (!scan || !data || isLoading) {
     return <div className="text-fg-muted">Loading…</div>;
@@ -232,45 +223,51 @@ function RuleGroupCard({
 
   return (
     <Card className="overflow-hidden">
-      {/* eslint-disable-next-line react/forbid-elements -- Convert: a card-header disclosure, the job of Disclosure in ui.tsx */}
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="flex min-h-target w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-muted/60"
-      >
-        <span className="flex items-center gap-3">
-          {open ? (
-            <ChevronDown className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
-          ) : (
-            <ChevronRight className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
-          )}
-          {group.impact && <ImpactChip value={group.impact} />}
-          <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-fg-muted">
-            {CHECK_LABEL[group.pipeline] ?? group.pipeline}
+      {/* A heading round the button, as on Issues (Disclosure in ui.tsx) and
+          in the WAI-ARIA APG accordion pattern: someone who moves by heading
+          found the page's title and none of its groups (heard with Orca,
+          2026-12-08). SC 1.3.1 Info and Relationships (Level A). */}
+      <h2>
+        {/* eslint-disable-next-line react/forbid-elements -- Convert: a card-header disclosure, the job of Disclosure in ui.tsx */}
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="flex min-h-target w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-muted/60"
+        >
+          <span className="flex items-center gap-3">
+            {open ? (
+              <ChevronDown className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
+            ) : (
+              <ChevronRight className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
+            )}
+            {group.impact && <ImpactChip value={group.impact} />}
+            <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-fg-muted">
+              {CHECK_LABEL[group.pipeline] ?? group.pipeline}
+            </span>
+            {group.pipeline === "alfa" && group.outcome_group && (
+              <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${group.outcome_group === "failed" ? "bg-sev-critical-bg text-sev-critical" : "bg-sev-minor-bg text-sev-minor"}`}>
+                {group.outcome_group === "failed" ? "Failed a standard test (ACT)" : `${REVIEW_TYPE_LABEL.expert_review} (Alfa cannot tell)`}
+              </span>
+            )}
+            <code className="font-mono text-base font-semibold text-fg">
+              {group.rule_id}
+            </code>
+            {group.wcag_sc && (
+              <span className="text-sm text-fg-muted">
+                WCAG {group.wcag_sc}
+                {group.wcag_level && ` · Level ${group.wcag_level}`}
+              </span>
+            )}
           </span>
-          {group.pipeline === "alfa" && group.outcome_group && (
-            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${group.outcome_group === "failed" ? "bg-sev-critical-bg text-sev-critical" : "bg-sev-minor-bg text-sev-minor"}`}>
-              {group.outcome_group === "failed" ? "Failed a standard test (ACT)" : `${REVIEW_TYPE_LABEL.expert_review} (Alfa cannot tell)`}
-            </span>
-          )}
-          <code className="font-mono text-base font-semibold text-fg">
-            {group.rule_id}
-          </code>
-          {group.wcag_sc && (
-            <span className="text-sm text-fg-muted">
-              WCAG {group.wcag_sc}
-              {group.wcag_level && ` · Level ${group.wcag_level}`}
-            </span>
-          )}
-        </span>
-        <span className="text-sm text-fg-muted">
-          <strong className="text-fg">{group.violation_count}</strong>{" "}
-          occurrence{group.violation_count !== 1 ? "s" : ""} on{" "}
-          <strong className="text-fg">{group.page_count}</strong> page
-          {group.page_count !== 1 ? "s" : ""}
-        </span>
-      </button>
+          <span className="text-sm text-fg-muted">
+            <strong className="text-fg">{group.violation_count}</strong>{" "}
+            occurrence{group.violation_count !== 1 ? "s" : ""} on{" "}
+            <strong className="text-fg">{group.page_count}</strong> page
+            {group.page_count !== 1 ? "s" : ""}
+          </span>
+        </button>
+      </h2>
 
       {open && (
         <div className="border-t border-border px-4 py-3">
@@ -331,10 +328,11 @@ function RuleGroupCard({
             </p>
           )}
 
-          <RuleBulkBar
+          <BulkStatusBar
             scanId={scanId}
             findingIds={group.findings.map((f) => f.id)}
-            ruleId={group.rule_id}
+            groupLabel={group.rule_id}
+            kind="rule"
           />
 
           <PagedTable pagination={{ label: `${group.rule_id} occurrences`, noun: "occurrences", ...paged }}>
@@ -381,8 +379,10 @@ function FindingRow({
 }) {
   return (
     <Row index={index}>
-      <Cell className="max-w-xs">
+      {/* Named by the page and its occurrence: why, routes/A11y.tsx. */}
+      <RowHeader className="max-w-xs font-normal" aria-labelledby={`occurrence-${finding.id}`}>
         <PageLink
+          linkId={`occurrence-${finding.id}`}
           pageId={finding.page_id}
           scanId={scanId}
           pageUrl={finding.page_url}
@@ -394,7 +394,7 @@ function FindingRow({
           context={ruleId}
           backTo={`/scans/${scanId}/a11y/by-rule`}
         />
-      </Cell>
+      </RowHeader>
       <Cell>
         {/* The code, not the locator: why, ElementCode in components/ui.tsx. */}
         <ElementCode snippet={finding.html_snippet} />
@@ -418,70 +418,5 @@ function FindingRow({
       </Cell>
       <Cell className="text-xs">{STATUS_LABEL[finding.status]}</Cell>
     </Row>
-  );
-}
-
-function RuleBulkBar({
-  scanId,
-  findingIds,
-  ruleId,
-}: {
-  scanId: number;
-  findingIds: number[];
-  ruleId: string;
-}) {
-  const qc = useQueryClient();
-  const [target, setTarget] = useState<FindingStatus>("reviewing");
-  const mutation = useMutation({
-    mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
-      api.bulkSetA11yStatus(findingIds, next, rationale || undefined),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["a11y-by-rule", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-rollup", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-drill", scanId] });
-    },
-  });
-  const onApply = () => {
-    const rationale = requestStatusRationale(
-      target,
-      `all ${findingIds.length} occurrences of "${ruleId}"`,
-    );
-    if (rationale === null) return;
-    mutation.mutate({ next: target, rationale });
-  };
-
-  return (
-    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xs border border-border bg-surface-muted/40 px-3 py-2 text-sm">
-      <Select
-        id={`rule-bulk-${ruleId}`}
-        label="New status for all:"
-        value={target}
-        onChange={(next) => setTarget(next as FindingStatus)}
-        disabled={mutation.isPending || findingIds.length === 0}
-        options={STATUS_OPTIONS.map((s) => ({ value: s, label: STATUS_OPTION_LABEL[s] }))}
-      />
-      <Button
-        type="button"
-        variant="primary"
-        onClick={onApply}
-        disabled={mutation.isPending || findingIds.length === 0}
-      >
-        {mutation.isPending
-          ? "Changing…"
-          : `Change status of all ${findingIds.length}`}
-      </Button>
-      {mutation.isSuccess && (
-        <StatusMessage as="span" className="text-xs text-fg-subtle">
-          Status changed for {mutation.data?.updated ?? 0}
-        </StatusMessage>
-      )}
-      {mutation.isError && (
-        <span className="text-xs text-sev-critical" role="alert">
-          {mutation.error instanceof Error
-            ? mutation.error.message
-            : "Status not changed. Try again."}
-        </span>
-      )}
-    </div>
   );
 }

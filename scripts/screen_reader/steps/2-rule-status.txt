@@ -1,0 +1,34 @@
+# Round 2: one occurrence's status in the rule check table: done, with a reason, cancelled, refused. Back to all criteria.
+data long
+open /app/scans/1/a11y?wcag_sc=1.1.1
+tab-to Status for occurrence
+key Down x2
+key Return
+wait 2
+key Tab
+key shift+Tab
+key Down x2
+key Return
+wait 1
+key Escape
+wait 1
+key Down x2
+key Return
+wait 1
+type Seen by the shop team
+key Return
+wait 2
+answer **/api/a11y-findings/*/status 500
+key Down
+key Home
+key Return
+wait 2
+key Tab
+answers-off
+open /app/scans/1/a11y?wcag_sc=1.1.1
+tab-to Status for occurrence
+wait 35
+back-to ← Back
+key Return
+wait 2
+key Tab

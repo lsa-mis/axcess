@@ -1,10 +1,11 @@
 import { Link, useLocation, useParams } from "react-router";
+import ReportUnavailable, { IssueTypeUnavailable } from "../components/ReportUnavailable";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import ConformanceBadge from "../components/ConformanceBadge";
 import IssuePagesTable from "../components/IssuePagesTable";
 import ReportHeader from "../components/ReportHeader";
-import { Card, EmptyState, LinkButton, StatusMessage } from "../components/ui";
+import { Card, StatusMessage } from "../components/ui";
 import { useScanQuery } from "../hooks/useScanQuery";
 
 export { ISSUE_PAGES_VIEW, issueInspectorPath } from "../components/IssuePagesTable";
@@ -34,28 +35,10 @@ export default function IssuePagesRoute() {
   });
 
   if (scanQuery.error) {
-    return (
-      <Card className="p-4 text-sm text-sev-critical" role="alert">
-        This report could not load. Nothing in the saved report has changed.
-        Reload the page to try again.
-      </Card>
-    );
+    return <ReportUnavailable error={scanQuery.error} />;
   }
   if (detailQuery.error) {
-    return (
-      <EmptyState
-        title="Issue type not found"
-        message={
-          "This issue type is not part of this report. It may have been fixed, " +
-          "or the link may be out of date. Go back to the Issues table to find it."
-        }
-        action={
-          <LinkButton to={`/scans/${id}/issues`} variant="primary">
-            Back to the Issues table
-          </LinkButton>
-        }
-      />
-    );
+    return <IssueTypeUnavailable error={detailQuery.error} scanId={id} />;
   }
   if (!scanQuery.data || !detailQuery.data) {
     return <StatusMessage className="text-sm text-fg-muted">Loading pages…</StatusMessage>;
@@ -104,6 +87,7 @@ export default function IssuePagesRoute() {
         <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-border bg-surface-muted px-4 py-3">
           <h2 className="text-base font-semibold">
             Pages with this issue type
+            <span className="sr-only">: </span>
             <span className="ml-2 text-sm font-normal text-fg-muted">
               {pages.length} page{pages.length !== 1 ? "s" : ""}
             </span>

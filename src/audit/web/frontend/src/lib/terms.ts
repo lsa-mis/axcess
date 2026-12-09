@@ -68,6 +68,9 @@ export const STATUS_OPTION_LABEL: Record<FindingStatus, string> = {
   false_positive: "Not a problem (false positive)",
 };
 
+/** The statuses, in the order every status menu and filter lists them. */
+export const STATUS_OPTIONS = Object.keys(STATUS_LABEL) as FindingStatus[];
+
 /**
  * The three "How sure" values, as the Issues table's "How sure" column names
  * them: how sure Axcess is that an issue type is a real problem. (They were

@@ -1,4 +1,6 @@
+import { useEffect, useRef } from "react";
 import AlfaEvidenceNote from "../components/AlfaEvidenceNote";
+import ReportUnavailable from "../components/ReportUnavailable";
 import ImpactChip from "../components/ImpactChip";
 import { Link, useParams, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -24,6 +26,7 @@ import {
   Cell,
   ColumnHeader,
   Row,
+  RowHeader,
   Table,
   TableBar,
   TableEmpty,
@@ -34,16 +37,10 @@ import {
 import { ActiveFilters, FilterMenu, activeFilterItems, type FilterGroup } from "../components/table/FilterMenu";
 import { requestStatusRationale } from "../statusDecision";
 import { useScanQuery } from "../hooks/useScanQuery";
-import { CHECK_LABEL, OPENS_NEW_WINDOW, REVIEW_TYPE_LABEL, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
+import { CHECK_LABEL, OPENS_NEW_WINDOW, REVIEW_TYPE_LABEL, STATUS_LABEL, STATUS_OPTIONS, STATUS_OPTION_LABEL } from "../lib/terms";
 
-const STATUS_OPTIONS: FindingStatus[] = [
-  "new",
-  "reviewing",
-  "in_progress",
-  "remediated",
-  "accepted_risk",
-  "false_positive",
-];
+const DRILL_HEADING_ID = "wcag-criterion";
+const criterionLinkId = (wcagSc: string) => `wcag-criterion-${wcagSc}`;
 
 /**
  * Per-scan WCAG DOM-engine view, segregated by success criterion.
@@ -60,6 +57,15 @@ const STATUS_OPTIONS: FindingStatus[] = [
  *     each row carrying the page URL and the failing element's
  *     selector and HTML snippet.
  *
+ * Moving between the two modes keeps the address's path, so the app does not
+ * treat it as a new page and nothing was said: the link that was pressed was
+ * gone, and the reader was on nothing (heard with Orca, 2026-12-08). So focus
+ * goes to the criterion's heading, and, on the way back, to the criterion the
+ * reader came from, which is where they were in the list. Not on arrival: the
+ * page's own name is read then. Rejected: a path of its own for a criterion,
+ * which would change addresses people have kept. SC 2.4.3 Focus Order
+ * (Level A).
+ *
  * Evidence stays attributable to the engine that produced it. Neither an
  * automated pass nor an Alfa `cantTell` outcome is a conformance verdict.
  */
@@ -75,13 +81,21 @@ export default function A11yRoute() {
     STATUS_OPTIONS.includes(rawStatus as FindingStatus) ? rawStatus : ""
   ) as FindingStatus | "";
 
+  const shownSc = useRef(wcagSc);
+  useEffect(() => {
+    const left = shownSc.current;
+    if (left === wcagSc) return;
+    shownSc.current = wcagSc;
+    document.getElementById(wcagSc ? DRILL_HEADING_ID : criterionLinkId(left ?? ""))?.focus();
+  }, [wcagSc]);
+
   const { data: scan, error: scanError } = useScanQuery(id);
-  const { data: rollup, isLoading: rollupLoading } = useQuery({
+  const { data: rollup, isLoading: rollupLoading, error: rollupError } = useQuery({
     queryKey: ["a11y-rollup", id],
     queryFn: () => api.getA11yRollup(id),
     enabled: Number.isFinite(id),
   });
-  const { data: drill, isLoading: drillLoading } = useQuery({
+  const { data: drill, isLoading: drillLoading, error: drillError } = useQuery({
     queryKey: ["a11y-drill", id, wcagSc, status],
     queryFn: () => api.getA11yFindings(id, wcagSc, status || undefined),
     enabled: Number.isFinite(id) && wcagSc !== null,
@@ -94,12 +108,11 @@ export default function A11yRoute() {
     setParams(next);
   };
 
-  if (scanError) {
-    return (
-      <Card className="p-4 text-sm text-sev-critical">
-        {scanError instanceof Error ? scanError.message : String(scanError)}
-      </Card>
-    );
+  // Any part that did not load: until 2026-12-08 a failed list said "Loading…"
+  // for ever, or "No occurrences for this WCAG criterion", which nobody knew.
+  const failed = scanError ?? rollupError ?? (wcagSc ? drillError : null);
+  if (failed) {
+    return <ReportUnavailable error={failed} />;
   }
   if (!scan || !rollup || rollupLoading) {
     return <div className="text-fg-muted">Loading…</div>;
@@ -247,6 +260,7 @@ function SCGroupCard({ scanId, group }: { scanId: number; group: A11ySCGroup }) 
         <h3 className="text-lg font-semibold">
           {group.wcag_sc ? (
             <Link
+              id={criterionLinkId(group.wcag_sc)}
               to={`/scans/${scanId}/a11y?${linkParams}`}
               className="inline-flex min-h-target items-center text-umich-blue underline underline-offset-2"
             >
@@ -352,7 +366,7 @@ function DrillDownView({
   return (
     <>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-lg font-semibold">
+        <h2 id={DRILL_HEADING_ID} tabIndex={-1} className="scroll-mt-20 text-lg font-semibold">
           {wcagSc ? `WCAG ${wcagSc}` : "Best practice (no WCAG criterion)"}
           {group && (
             <span className="ml-2 text-sm font-normal text-fg-muted">
@@ -367,7 +381,7 @@ function DrillDownView({
           to={`/scans/${scanId}/a11y`}
           className="text-sm text-umich-blue underline underline-offset-2"
         >
-          ← Back to all WCAG criteria
+          <span aria-hidden>← </span>Back to all WCAG criteria
         </Link>
       </div>
 
@@ -456,8 +470,14 @@ function DrillDownView({
                           <span className="text-fg-muted">Does not apply</span>
                         )}
                       </Cell>
-                      <Cell className="max-w-xs">
+                      {/* The page and its occurrence name the row, so each other
+                          cell is heard with what it is about (SC 1.3.1 Info and
+                          Relationships, Level A; technique H63). The name is the
+                          page's link alone, not the address and the two links
+                          under it. */}
+                      <RowHeader className="max-w-xs font-normal" aria-labelledby={`occurrence-${f.id}`}>
                         <PageLink
+                          linkId={`occurrence-${f.id}`}
                           pageId={f.page_id}
                           scanId={scanId}
                           pageUrl={f.page_url}
@@ -469,12 +489,18 @@ function DrillDownView({
                           context={f.rule_id}
                           backTo={`/scans/${scanId}/a11y?wcag_sc=${wcagSc}`}
                         />
-                      </Cell>
+                      </RowHeader>
                       <Cell>
                         {/* The code, not the locator: why, ElementCode in components/ui.tsx. */}
                         <ElementCode snippet={f.html_snippet} />
                         <AlfaEvidenceNote evidence={f} />
-                        <Link className="report-link inline-flex min-h-target items-center text-xs" to={pageEvidencePath({ scanId, pageId: f.page_id, origin: "Rule check issues by WCAG criterion", backTo: `/scans/${scanId}/a11y?wcag_sc=${wcagSc}`, hash: `#finding-${f.id}` })}>Open the evidence for this occurrence</Link>
+                        <Link className="report-link inline-flex min-h-target items-center text-xs" to={pageEvidencePath({ scanId, pageId: f.page_id, origin: "Rule check issues by WCAG criterion", backTo: `/scans/${scanId}/a11y?wcag_sc=${wcagSc}`, hash: `#finding-${f.id}` })}>
+                          Open the evidence for this occurrence
+                          {/* Which occurrence: as in routes/A11yByRule.tsx. */}
+                          <span className="sr-only">
+                            {" "}on {f.page_title?.trim() || f.page_url}, occurrence {f.id}
+                          </span>
+                        </Link>
                         {f.failure_summary && (
                           <div className="mt-1 text-2xs text-fg-muted">
                             {f.failure_summary}
@@ -524,10 +550,14 @@ function StatusCell({
   const mutation = useMutation({
     mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
       api.setA11yStatus(findingId, next, rationale || undefined),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["a11y-rollup", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-drill", scanId] });
-    },
+    // Saved once the row shows it: until then the box shows the choice that is
+    // being saved, so it never goes back to the old status for a moment (Orca
+    // read "New" after Reviewing was chosen, 2026-12-08).
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ["a11y-rollup", scanId] }),
+        qc.invalidateQueries({ queryKey: ["a11y-drill", scanId] }),
+      ]),
   });
   return (
     <div className="flex flex-col gap-1">
@@ -535,7 +565,7 @@ function StatusCell({
         hideLabel
         id={`status-${findingId}`}
         label={`Status for occurrence ${findingId}`}
-        value={current}
+        value={mutation.isPending ? mutation.variables.next : current}
         onChange={(next) => {
           const rationale = requestStatusRationale(
             next as FindingStatus,
@@ -547,7 +577,7 @@ function StatusCell({
           if (rationale === null) return;
           mutation.mutate({ next: next as FindingStatus, rationale });
         }}
-        disabled={mutation.isPending}
+        busy={mutation.isPending}
         options={STATUS_OPTIONS.map((s) => ({ value: s, label: STATUS_OPTION_LABEL[s] }))}
       />
       {mutation.isError ? (

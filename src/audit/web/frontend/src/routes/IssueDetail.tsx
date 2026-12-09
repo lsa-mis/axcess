@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useLocation, useParams } from "react-router";
+import ReportUnavailable, { IssueTypeUnavailable } from "../components/ReportUnavailable";
 import { BookOpenText } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import ReportHeader from "../components/ReportHeader";
 import IssueEvidence, { IssueGuidanceDialog, issuePageLaneLabel } from "../components/IssueEvidence";
-import { Button, Card, EmptyState, LinkButton } from "../components/ui";
+import { Button, StatusMessage } from "../components/ui";
 import ConformanceBadge from "../components/ConformanceBadge";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { REVIEW_LANE_HELP, alsoWcagText } from "../lib/labels";
@@ -37,30 +38,13 @@ export default function IssueDetailRoute() {
   });
 
   if (scanError) {
-    return (
-      <Card className="p-4 text-sm text-sev-critical">
-        {scanError instanceof Error ? scanError.message : String(scanError)}
-      </Card>
-    );
+    return <ReportUnavailable error={scanError} />;
   }
   if (detailError) {
-    return (
-      <EmptyState
-        title="Issue type not found"
-        message={
-          "This issue type is not part of this report. It may have been fixed, " +
-          "or the link may be out of date. Go back to the Issues table to find it."
-        }
-        action={
-          <LinkButton to={`/scans/${id}/issues`} variant="primary">
-            Back to the Issues table
-          </LinkButton>
-        }
-      />
-    );
+    return <IssueTypeUnavailable error={detailError} scanId={id} />;
   }
   if (!scan) {
-    return <div className="text-fg-muted">Loading this issue type…</div>;
+    return <StatusMessage className="text-fg-muted">Loading this issue type…</StatusMessage>;
   }
 
   const row = detail?.row;

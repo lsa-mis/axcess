@@ -1,0 +1,55 @@
+# Round 2: one image's status, by menu and by number key: done, with a reason, cancelled, refused, slow.
+data long
+open /app/findings/1
+tab-to Change status to
+key Down x2
+key Return
+key Tab
+key Return
+wait 2
+key Tab
+key shift+Tab
+wait 6
+open /app/findings/1
+tab-to Change status to
+key Down x2
+key Return
+key Tab
+key Return
+wait 1
+key Escape
+wait 1
+key Return
+wait 1
+type Seen by the shop team
+key Return
+wait 2
+key Tab
+key shift+Tab
+answer **/api/findings/1/status 500
+back-to Change status to
+key Down
+key Home
+key Return
+key Tab
+key Return
+wait 2
+key Tab
+key shift+Tab
+wait 6
+answers-off
+# The number keys. In Browse mode Orca uses 1 to 6 to move by heading, so Insert+A first.
+open /app/findings/1
+tab-to Back to images
+key Insert+a
+key 1
+wait 2
+key 3
+wait 1
+key Escape
+wait 1
+key 3
+wait 1
+type Checked again
+key Return
+wait 6

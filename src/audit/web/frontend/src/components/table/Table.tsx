@@ -16,7 +16,7 @@ import {
 import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, Search } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { ariaSort, nextSort, sortChip, type Sort, type SortKind } from "./sort";
-import { StatusMessage } from "../ui";
+import { ChangeMessage } from "../ui";
 
 /*
  * The one table design, laid out top to bottom the way every table reads:
@@ -77,7 +77,10 @@ export function TableBar({
   footer?: ReactNode;
 }) {
   return (
-    <div className={cn("border-b border-border bg-surface-subtle", CARD_EDGE)}>
+    <div
+      data-table-bar=""
+      className={cn("border-b border-border bg-surface-subtle", CARD_EDGE)}
+    >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 py-3">
         {children && (
           <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-2 has-[[type=search]]:basis-80">
@@ -187,17 +190,26 @@ export function TableSearch({
   );
 }
 
+/** What a status line is made of: text, or nothing. */
+type Word = string | number | false | null;
+
 /**
  * The line under the bar that says how the table is ordered and
- * filtered. It is a polite live region and it is visible, so a sort or a
- * filter is confirmed to everyone, not only to a screen reader. `actions`
- * sit beside it, outside the live region, so their names are not read out
- * with every change.
+ * filtered. It is visible, and a screen reader hears it when it changes, so a
+ * sort or a filter is confirmed to everyone. `actions` sit beside it and are
+ * not read out with the change.
  *
- * `announce={false}` drops the live region, for a table that shows this
- * line only some of the time: a live region added to the page with its words
- * already in it is not read out, so such a table keeps its own live region
- * mounted all the time instead (the Issues table, routes/Issues.tsx).
+ * The line itself is plain text; `ChangeMessage` says the change. The line
+ * was a live region until 2026-12-08, and Orca said it as soon as the page
+ * opened, twice on Product roadmap ("Sorted by Number, lowest first."), over
+ * the page's own name, though nobody had sorted anything. SC 4.1.3 Status
+ * Messages (Level AA) is about changes. The words are text only, so the two
+ * cannot differ.
+ *
+ * `announce={false}` leaves out the spoken part, for a table that shows this
+ * line only some of the time: `ChangeMessage` speaks only if it was there
+ * before the change, so such a table keeps its own one on the page all the
+ * time instead (the Issues table, routes/Issues.tsx).
  */
 export function TableStatus({
   children,
@@ -205,7 +217,7 @@ export function TableStatus({
   announce = true,
   className,
 }: {
-  children: ReactNode;
+  children: Word | Word[];
   actions?: ReactNode;
   announce?: boolean;
   className?: string;
@@ -218,13 +230,8 @@ export function TableStatus({
         className,
       )}
     >
-      {announce ? (
-        <StatusMessage aria-live="polite">
-          {children}
-        </StatusMessage>
-      ) : (
-        <p>{children}</p>
-      )}
+      <p>{children}</p>
+      {announce && <ChangeMessage text={[children].flat().filter((word) => word != null && word !== false).join("")} />}
       {actions}
     </div>
   );
@@ -552,6 +559,14 @@ export function SortHeader<K extends string>({
   // (Level A); aria-describedby for a description is ARIA's own job
   // (https://www.w3.org/TR/wai-aria-1.2/#aria-describedby).
   const descriptionId = useId();
+  // With a "?", the header's name is the sort button's words alone. Its name
+  // is otherwise everything in it, so a screen reader moving along a row said
+  // the question with every value: "How sure What does “How sure” mean?
+  // column header Mostly sure" (Orca, 2026-12-08). Rejected: the "?" outside
+  // the header cell, which has nowhere to go in a table row; and HTML's own
+  // ``abbr`` on ``th``, meant for this, which Chromium does not give to screen
+  // readers. SC 1.3.1 Info and Relationships (Level A).
+  const buttonId = useId();
   useFitToLines(button, help != null, `${active}-${sort?.direction}-${typeof children === "string" ? children : column}`);
   const Arrow = !sort || !active ? ArrowUpDown : sort.direction === "asc" ? ArrowUp : ArrowDown;
   const words = wrap === "words";
@@ -580,6 +595,7 @@ export function SortHeader<K extends string>({
   return (
     <th
       scope="col"
+      aria-labelledby={help ? buttonId : undefined}
       aria-sort={sort ? ariaSort(active, sort.direction) : "none"}
       className={cn(
         // 16px at the sides, as the body cells (Cell, RowHeader), with the
@@ -617,6 +633,7 @@ export function SortHeader<K extends string>({
     return (
       <button
         ref={button}
+        id={buttonId}
         type="button"
         title={hint}
         aria-describedby={descriptionId}

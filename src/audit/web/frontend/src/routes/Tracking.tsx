@@ -3,7 +3,8 @@ import { useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
-import { Card, EmptyState, PageHeader, StatusMessage } from "../components/ui";
+import { PageUnavailable } from "../components/ReportUnavailable";
+import { Card, ChangeMessage, EmptyState, PageHeader } from "../components/ui";
 import {
   Cell,
   ColumnHeader,
@@ -176,20 +177,29 @@ export default function TrackingRoute() {
   const shippedKey = useMemo(() => shipped.map((p) => p.pipeline).join(","), [shipped]);
   const pipelines = usePagedRows(shipped, { param: "pipelinesPage", resetKey: shippedKey });
 
+  const shown = isLoading
+    ? "Loading the roadmap…"
+    : `Showing ${rows.length} of ${allRows.length} rows${filterSummary ? ` · ${filterSummary}` : ""}`;
+
+  // Nothing but what went wrong: the page used to go on under the error and
+  // say "Showing 0 of 0 rows" and "0 checks use fixed rules", which is not so.
+  if (error && !data) {
+    return (
+      <PageUnavailable
+        title="The product roadmap could not load"
+        message={`Reload the page to try again. Details: ${error.message}`}
+        to="/scans"
+        goTo="Go to Reports"
+      />
+    );
+  }
+
   return (
     <>
       <PageHeader
         title="Product roadmap"
         subtitle="What Axcess checks today, and what is planned. Axcess builds this page from its own code, so it matches what Axcess really does."
       />
-
-      {error && (
-        <Card className="mb-4 border-sev-critical-bg p-4">
-          <p className="text-sm text-sev-critical" role="alert">
-            {error instanceof Error ? error.message : String(error)}
-          </p>
-        </Card>
-      )}
 
       <section aria-labelledby="roadmap-h" className="mb-8">
         <h2 id="roadmap-h" className="mb-1 text-base font-semibold text-fg">
@@ -218,11 +228,10 @@ export default function TrackingRoute() {
           >
             <TableStatus
               actions={
-                <StatusMessage>
-                  {isLoading
-                    ? "Loading the roadmap…"
-                    : `Showing ${rows.length} of ${allRows.length} rows${filterSummary ? ` · ${filterSummary}` : ""}`}
-                </StatusMessage>
+                <>
+                  <p>{shown}</p>
+                  <ChangeMessage text={shown} />
+                </>
               }
             >
               Sorted by {SORT_LABELS[sort]}, {sortWords(SORT_KINDS[sort], dir)}.

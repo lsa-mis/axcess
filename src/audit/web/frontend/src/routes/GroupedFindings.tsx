@@ -1,30 +1,32 @@
 import { Link, useParams, useSearchParams } from "react-router";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Info, Lightbulb } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, blobUrl } from "../api/client";
 import {
-  Button,
   Card,
   EmptyState,
   LinkButton,
   PageHeader,
   pageEvidencePath,
-  Select,
   SeverityChip,
   StatCard,
-  StatusChip, StatusMessage } from "../components/ui";
+  StatusChip,
+} from "../components/ui";
+import { BulkStatusBar } from "../components/BulkStatusBar";
 import { withoutUserinfo } from "../components/ReportCrumb";
 import type {
   FindingStatus,
   FindingsGroup,
   GroupedFinding,
 } from "../api/types";
+import ReportUnavailable from "../components/ReportUnavailable";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
 import {
   Cell,
   ColumnHeader,
   Row,
+  RowHeader,
   Table,
   TableBar,
   TableHead,
@@ -32,18 +34,8 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { ActiveFilters, FilterMenu, activeFilterItems, type FilterGroup } from "../components/table/FilterMenu";
-import { requestStatusRationale } from "../statusDecision";
 import { useScanQuery } from "../hooks/useScanQuery";
-import { OPENS_NEW_WINDOW, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
-
-const STATUS_OPTIONS: FindingStatus[] = [
-  "new",
-  "reviewing",
-  "in_progress",
-  "remediated",
-  "accepted_risk",
-  "false_positive",
-];
+import { OPENS_NEW_WINDOW, STATUS_LABEL, STATUS_OPTIONS, STATUS_OPTION_LABEL } from "../lib/terms";
 
 /**
  * Image-of-text findings, grouped by remediation key.
@@ -68,7 +60,7 @@ export default function GroupedFindingsRoute() {
   ) as FindingStatus | "";
 
   const { data: scan, error: scanError } = useScanQuery(id);
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ["grouped-findings", id, status],
     queryFn: () => api.getGroupedFindings(id, status || undefined),
     // A new status keeps this scan's groups on screen while it loads, so
@@ -84,12 +76,11 @@ export default function GroupedFindingsRoute() {
     setParams(next);
   };
 
-  if (scanError) {
-    return (
-      <Card className="p-4 text-sm text-sev-critical">
-        {scanError instanceof Error ? scanError.message : String(scanError)}
-      </Card>
-    );
+  // The groups too: until 2026-12-08, groups that did not load said "Loading…"
+  // for ever.
+  const failed = scanError ?? error;
+  if (failed) {
+    return <ReportUnavailable error={failed} />;
   }
   if (!scan || !data || isLoading) {
     return <div className="text-fg-muted">Loading…</div>;
@@ -226,30 +217,36 @@ function GroupCard({
 
   return (
     <Card className="overflow-hidden">
-      {/* eslint-disable-next-line react/forbid-elements -- Convert: a card-header disclosure, the job of Disclosure in ui.tsx */}
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="flex min-h-target w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-muted/60"
-      >
-        <span className="flex items-center gap-3">
-          {open ? (
-            <ChevronDown className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
-          ) : (
-            <ChevronRight className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
-          )}
-          <SeverityChip value={group.worst_severity} />
-          <span className="text-base font-semibold text-fg">{group.label}</span>
-        </span>
-        <span className="text-sm text-fg-muted">
-          <strong className="text-fg">{group.finding_count}</strong>{" "}
-          image{group.finding_count !== 1 ? "s" : ""}
-          {" · "}
-          <strong className="text-fg">{group.occurrence_count}</strong>{" "}
-          occurrence{group.occurrence_count !== 1 ? "s" : ""}
-        </span>
-      </button>
+      {/* A heading round the button, as on Issues (Disclosure in ui.tsx) and
+          in the WAI-ARIA APG accordion pattern: someone who moves by heading
+          found the page's title and none of its groups (heard with Orca,
+          2026-12-08). SC 1.3.1 Info and Relationships (Level A). */}
+      <h2>
+        {/* eslint-disable-next-line react/forbid-elements -- Convert: a card-header disclosure, the job of Disclosure in ui.tsx */}
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="flex min-h-target w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-muted/60"
+        >
+          <span className="flex items-center gap-3">
+            {open ? (
+              <ChevronDown className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
+            ) : (
+              <ChevronRight className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
+            )}
+            <SeverityChip value={group.worst_severity} />
+            <span className="text-base font-semibold text-fg">{group.label}</span>
+          </span>
+          <span className="text-sm text-fg-muted">
+            <strong className="text-fg">{group.finding_count}</strong>{" "}
+            image{group.finding_count !== 1 ? "s" : ""}
+            {" · "}
+            <strong className="text-fg">{group.occurrence_count}</strong>{" "}
+            occurrence{group.occurrence_count !== 1 ? "s" : ""}
+          </span>
+        </button>
+      </h2>
 
       {open && (
         <div className="border-t border-border px-4 py-3">
@@ -296,91 +293,6 @@ function GroupCard({
         </div>
       )}
     </Card>
-  );
-}
-
-/**
- * Bulk-status action row.
- *
- * Reused by both the image-of-text grouped view and the WCAG axe
- * grouped view (once that lands), switch by `kind`. The destructive
- * transitions (`accepted_risk`, `false_positive`, `remediated`) get a
- * rationale prompt naming exactly how many findings the action will touch and
- * which group. `in_progress` also requires rationale because it now means the
- * expert confirmed an open barrier. UD #5 (Tolerance for Error) applies more
- * here than for single-finding edits because the blast radius is bigger.
- */
-function BulkStatusBar({
-  scanId,
-  findingIds,
-  groupLabel,
-  kind,
-}: {
-  scanId: number;
-  findingIds: number[];
-  groupLabel: string;
-  kind: "image" | "axe";
-}) {
-  const qc = useQueryClient();
-  const [target, setTarget] = useState<FindingStatus>("reviewing");
-  const mutation = useMutation({
-    mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
-      kind === "image"
-        ? api.bulkSetStatus(findingIds, next, rationale || undefined)
-        : api.bulkSetA11yStatus(findingIds, next, rationale || undefined),
-    onSuccess: () => {
-      // Refresh the grouped view so counts + status breakdowns update.
-      // Also bust the scan/finding caches because the per-finding
-      // detail page and the flat table share state with this view.
-      void qc.invalidateQueries({ queryKey: ["grouped-findings", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-rollup", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-drill", scanId] });
-      void qc.invalidateQueries({ queryKey: ["findings", scanId] });
-      void qc.invalidateQueries({ queryKey: ["scan", scanId] });
-    },
-  });
-  const onApply = () => {
-    const rationale = requestStatusRationale(
-      target,
-      `all ${findingIds.length} images in "${groupLabel}"`,
-    );
-    if (rationale === null) return;
-    mutation.mutate({ next: target, rationale });
-  };
-
-  return (
-    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xs border border-border bg-surface-muted/40 px-3 py-2 text-sm">
-      <Select
-        id={`bulk-status-${findingIds[0] ?? "empty"}`}
-        label="New status for all:"
-        value={target}
-        onChange={(next) => setTarget(next as FindingStatus)}
-        disabled={mutation.isPending || findingIds.length === 0}
-        options={STATUS_OPTIONS.map((s) => ({ value: s, label: STATUS_OPTION_LABEL[s] }))}
-      />
-      <Button
-        type="button"
-        variant="primary"
-        onClick={onApply}
-        disabled={mutation.isPending || findingIds.length === 0}
-      >
-        {mutation.isPending
-          ? "Changing…"
-          : `Change status of all ${findingIds.length}`}
-      </Button>
-      {mutation.isSuccess && (
-        <StatusMessage as="span" className="text-xs text-fg-subtle">
-          Status changed for {mutation.data?.updated ?? 0}
-        </StatusMessage>
-      )}
-      {mutation.isError && (
-        <span className="text-xs text-sev-critical" role="alert">
-          {mutation.error instanceof Error
-            ? mutation.error.message
-            : "Status not changed. Try again."}
-        </span>
-      )}
-    </div>
   );
 }
 
@@ -440,7 +352,9 @@ function FindingRow({
   const [showPages, setShowPages] = useState(false);
   return (
     <Row index={index}>
-      <Cell>
+      {/* The image names its row (SC 1.3.1 Info and Relationships, Level A;
+          technique H63). */}
+      <RowHeader>
         {/* The row's one way to the image's page: the picture and its name,
             "Image #12", inside one link (WCAG technique H2, combining
             adjacent image and text links for the same resource). The
@@ -490,7 +404,7 @@ function FindingRow({
           )}
           <span>Image #{finding.id}</span>
         </Link>
-      </Cell>
+      </RowHeader>
       <Cell>
         {finding.ocr_text ? (
           <>

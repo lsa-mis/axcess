@@ -142,6 +142,7 @@ export function FilterMenu({
       <button
         ref={button}
         type="button"
+        data-filter-button=""
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((current) => !current)}
@@ -271,6 +272,12 @@ export function activeFilterItems(groups: readonly FilterGroup[]): string[] {
  * What the table is filtered by, written out, with the way to undo it. It
  * sits under the bar whenever anything narrows the table, so the state is
  * never shown only by the Filter button's fill.
+ *
+ * Pressing "Clear filters" takes this line away, and the button with it, so
+ * focus goes to the Filter button above it: left alone it fell to the page,
+ * and the next Tab started from the top (heard with Orca, 2026-12-08). The
+ * Filter button, not the table: it is where the reader was working, and its
+ * name now says that nothing is on. SC 2.4.3 Focus Order (Level A).
  */
 export function ActiveFilters({ items, onClear }: { items: readonly string[]; onClear: () => void }) {
   if (items.length === 0) return null;
@@ -281,7 +288,13 @@ export function ActiveFilters({ items, onClear }: { items: readonly string[]; on
       </p>
       <button
         type="button"
-        onClick={onClear}
+        onClick={(event) => {
+          event.currentTarget
+            .closest("[data-table-bar]")
+            ?.querySelector<HTMLElement>("[data-filter-button]")
+            ?.focus();
+          onClear();
+        }}
         className="min-h-target rounded-xs px-1 font-semibold text-umich-blue underline underline-offset-2 hover:text-umich-blue-600 focus-visible:outline-none focus-visible:shadow-focus"
       >
         Clear filters

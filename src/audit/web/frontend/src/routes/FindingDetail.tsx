@@ -2,7 +2,8 @@ import { useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
-import { api, blobUrl } from "../api/client";
+import { ApiError, api, blobUrl } from "../api/client";
+import ReportUnavailable, { PageUnavailable } from "../components/ReportUnavailable";
 import {
   AltTag,
   Button,
@@ -27,16 +28,7 @@ import {
 import { requestStatusRationale } from "../statusDecision";
 import { usePreferences } from "../hooks/usePreferences";
 import { messageDuration } from "../lib/preferences";
-import { STATUS_HELP, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
-
-const STATUSES: FindingStatus[] = [
-  "new",
-  "reviewing",
-  "in_progress",
-  "remediated",
-  "accepted_risk",
-  "false_positive",
-];
+import { STATUS_HELP, STATUS_LABEL, STATUS_OPTIONS, STATUS_OPTION_LABEL } from "../lib/terms";
 
 // 0-5 shortcuts on the detail page for one-key status changes.
 const STATUS_KEY_MAP: Record<string, FindingStatus> = {
@@ -128,10 +120,15 @@ export default function FindingDetailRoute() {
   const paged = usePagedRows(occurrences, { resetKey });
 
   if (error) {
-    return (
-      <Card className="p-4 text-sm text-sev-critical">
-        {error instanceof Error ? error.message : String(error)}
-      </Card>
+    return error instanceof ApiError && error.status === 404 ? (
+      <PageUnavailable
+        title="Image not found"
+        message="This image is not in Axcess. Its report may have been deleted, or the link may be out of date."
+        to="/scans"
+        goTo="Go to Reports"
+      />
+    ) : (
+      <ReportUnavailable error={error} />
     );
   }
   if (isLoading || !data) {
@@ -152,6 +149,8 @@ export default function FindingDetailRoute() {
         title={
           <div className="flex items-center gap-3">
             <SeverityChip value={data.severity} />
+            {/* Keeps the two apart in the heading's words ("MAJORImage #1"). */}
+            <span className="sr-only">: </span>
             <span>Image #{data.id}</span>
           </div>
         }
@@ -286,13 +285,20 @@ export default function FindingDetailRoute() {
                 label="Change status to:"
                 value={status ?? data.status}
                 onChange={(next) => setStatus(next as FindingStatus)}
-                options={STATUSES.map((s) => ({ value: s, label: STATUS_OPTION_LABEL[s] }))}
+                options={STATUS_OPTIONS.map((s) => ({ value: s, label: STATUS_OPTION_LABEL[s] }))}
               />
+              {/* `busy`, not `disabled`, also with nothing new to save. A saved
+                  status makes the button unavailable at once, so it lost focus
+                  each time it did its work, and "Status not changed" after a
+                  cancelled reason was never said (heard with Orca,
+                  2026-12-08). It looks as it did, and Tab now stops on it,
+                  where it says it is not available (SC 2.4.3 Focus Order,
+                  Level A). */}
               <Button
                 variant="primary"
                 size="lg"
                 onClick={() => status && attemptSave(status)}
-                disabled={save.isPending || status === data.status}
+                busy={save.isPending || status === data.status}
               >
                 Save status
               </Button>

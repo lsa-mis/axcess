@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { Button, StatusMessage } from "./ui";
+import { Button, ChangeMessage } from "./ui";
 import { TableBar, TableFoot } from "./table/Table";
 import { useTablePageSize } from "../hooks/usePreferences";
 
@@ -188,9 +188,11 @@ export type TablePaginationProps = {
  * a second way to do something (SC 3.2.4 Consistent Identification, Level
  * AA). What keeps two copies from getting in each other's way:
  *
- * - Only the top pager announces the range. The end pager shows the same
- *   words but is not a live region, so a page turn is read once, not twice
- *   (SC 4.1.3 Status Messages, Level AA).
+ * - Only the top pager announces the range, so a page turn is read once, not
+ *   twice (SC 4.1.3 Status Messages, Level AA), and only when it changes:
+ *   while the shown line was itself a live region, Orca said "Showing 1–10
+ *   of 24 pages · Page 1 of 3" on opening a screen, twice on an issue type's,
+ *   before the page's own name (heard 2026-12-08).
  * - Each is a navigation landmark, so their names differ ("Issues: page
  *   controls" and "Issues: page controls under the table"); two landmarks
  *   of one kind need different names to be told apart in a screen
@@ -238,12 +240,7 @@ export function TablePagination({
     // now; why it does is in the comment above this component.
     if (end) document.getElementById(pagerId)?.focus();
   };
-  const where = (
-    <>
-      Showing {first.toLocaleString()}–{last.toLocaleString()} of {total.toLocaleString()} {noun} · Page{" "}
-      {page} of {pages}
-    </>
-  );
+  const where = `Showing ${first.toLocaleString()}–${last.toLocaleString()} of ${total.toLocaleString()} ${noun} · Page ${page} of ${pages}`;
   const pager = (
     <nav
       id={end ? undefined : pagerId}
@@ -255,13 +252,8 @@ export function TablePagination({
       aria-label={end ? `${label}: page controls under the table` : `${label}: page controls`}
       className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-xs focus:outline-none focus-visible:shadow-focus"
     >
-      {end ? (
-        <p className="text-sm text-fg-muted">{where}</p>
-      ) : (
-        <StatusMessage aria-live="polite" aria-atomic="true" className="text-sm text-fg-muted">
-          {where}
-        </StatusMessage>
-      )}
+      <p className="text-sm text-fg-muted">{where}</p>
+      {!end && <ChangeMessage text={where} />}
       <ul className="flex flex-wrap items-center gap-2">
         <li>
           <Button

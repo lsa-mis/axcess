@@ -2,7 +2,8 @@ import { Fragment, memo, useMemo, useRef, type ReactNode, type Ref } from "react
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { Card, withReturnTrail, StatusMessage } from "../components/ui";
+import ReportUnavailable from "../components/ReportUnavailable";
+import { Card, ChangeMessage, withReturnTrail, StatusMessage } from "../components/ui";
 import SharedColumnHelp from "../components/table/ColumnHelp";
 // The same helper the topbar trail uses.
 import { siteLabel } from "../components/ReportCrumb";
@@ -222,12 +223,7 @@ export default function IssuesRoute() {
 
   const error = scanQuery.error ?? issuesQuery.error;
   if (error) {
-    return (
-      <Card className="p-4 text-sm text-sev-critical" role="alert">
-        The Issues table could not load. Nothing in the saved report has changed.
-        Reload the page to try again.
-      </Card>
-    );
+    return <ReportUnavailable error={error} />;
   }
   if (!scanQuery.data || !issuesQuery.data) {
     return <StatusMessage className="text-sm text-fg-muted">Loading issues…</StatusMessage>;
@@ -288,16 +284,24 @@ export default function IssuesRoute() {
           search box got no confirmation that anything had happened (SC
           4.1.3). Visually hidden because the status line under the bar
           already shows the filtered count — this is the same fact, routed
-          to the people the visual update skips. */}
-      <StatusMessage className="sr-only">
-        {issuesQuery.isFetching
+          to the people the visual update skips.
+
+          Said only when it changes, and then gone (`ChangeMessage`): opening
+          the page said this count twice, then the order, then the page
+          numbers (heard with Orca, 2026-12-08). "Updating" is for rows that
+          are being replaced, not for a check in the background that changes
+          nothing. */}
+      <ChangeMessage
+        text={
+          issuesQuery.isPlaceholderData
           ? "Updating issues…"
           : `${rows.length} of ${data.total_unfiltered} ${data.total_unfiltered === 1 ? "issue type" : "issue types"} shown` +
             (hasFilter ? ", filtered" : "") +
             // By "How sure" value too, so a reader hears how many are Mostly
             // sure without walking the How sure column.
-            (rows.length > 0 ? `: ${laneSummary(rows)}` : "")}
-      </StatusMessage>
+            (rows.length > 0 ? `: ${laneSummary(rows)}` : "")
+        }
+      />
 
       {/* No ``overflow-hidden``: it would clip the Filter menu's panel on a
           short, filtered table. The table scrolls in its own region. */}
@@ -340,14 +344,13 @@ export default function IssuesRoute() {
               Usable": do not take away the way back).
 
               The order is still said to a screen reader on every change, by
-              the live region under this comment, which stays on the page
-              whether or not the line shows; the line itself is not a live
+              the message under this comment, which is empty between changes
+              (`ChangeMessage`: left there, it was read a second time beside
+              the line); the line itself is not a live
               region (`announce={false}`), so nothing is read twice (SC 4.1.3
               Status Messages, Level AA). The table's caption says the order
               too. */}
-          <StatusMessage className="sr-only">
-            {describeSort(sort)}.
-          </StatusMessage>
+          <ChangeMessage text={`${describeSort(sort)}.`} />
           {(sort || hasFilter) && (
             <TableStatus
               announce={false}

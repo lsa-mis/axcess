@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useId, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { ScanEye } from "lucide-react";
 import { PagedTable, usePagedRows } from "./TablePagination";
@@ -17,9 +17,9 @@ import {
   TableStatus,
 } from "./table/Table";
 import { compareText, sortWords, type Sort, type SortKind } from "./table/sort";
-import { CheckedChip, withReturnTrail, StatusMessage } from "./ui";
+import { ChangeMessage, CheckedChip, withReturnTrail } from "./ui";
 import type { IssuePage, IssueRow } from "../api/types";
-import { STATUS_LABEL } from "../lib/terms";
+import { STATUS_LABEL, STATUS_OPTIONS } from "../lib/terms";
 
 /** The trail label for the pages view; ReportCrumb shows the same words. */
 // "Pages" and not "Pages with this issue type": the trail already names
@@ -55,15 +55,6 @@ export function issueInspectorPath({
   params.set("back", backTo);
   return `/scans/${scanId}/pages/${pageId}/inspect?${params.toString()}`;
 }
-
-const STATUS_LABELS_ORDER = [
-  "new",
-  "reviewing",
-  "in_progress",
-  "remediated",
-  "accepted_risk",
-  "false_positive",
-] as const;
 
 type SortColumn =
   | "Page title"
@@ -188,6 +179,7 @@ export default function IssuePagesTable({
   const isInformational = row.review_lane === "informational";
   const [sort, setSort] = useState<PagesSort>(DEFAULT_PAGES_SORT);
   const [query, setQuery] = useState("");
+  const linkHintId = useId();
   const needle = query.trim().toLowerCase();
 
   const visible = useMemo(
@@ -195,6 +187,7 @@ export default function IssuePagesTable({
     [pages, needle, sort],
   );
   // A new search or sort starts the table over at page 1.
+  const found = `${visible.length} of ${pages.length} page${pages.length === 1 ? "" : "s"} match.`;
   const paged = usePagedRows(visible, { resetKey: `${needle}|${sort.column}|${sort.direction}` });
   const offset = (paged.page - 1) * paged.pageSize;
   const sortProps = { sort, onSort: setSort };
@@ -212,18 +205,12 @@ export default function IssuePagesTable({
         {/* No visible "Sorted by Issue occurrences, highest first." line
             since 2026-11-27 (the developer removed it): the sorted column's
             header already shows the order ("high → low") and carries
-            aria-sort. A change of order is still announced, by this live
-            region, which stays in the page (SC 4.1.3 Status Messages, Level
-            AA). A search's match count still shows, because nothing else
+            aria-sort. A change of order is still announced, and only a
+            change (`ChangeMessage`; SC 4.1.3 Status Messages, Level AA). A search's match count still shows, because nothing else
             says how many rows a search left. */}
-        <StatusMessage className="sr-only">
-          Sorted by {describeSort(sort)}.
-        </StatusMessage>
-        {needle && (
-          <TableStatus>
-            {visible.length} of {pages.length} page{pages.length === 1 ? "" : "s"} match.
-          </TableStatus>
-        )}
+        <ChangeMessage text={`Sorted by ${describeSort(sort)}.`} />
+        <ChangeMessage text={needle ? found : ""} />
+        {needle && <TableStatus announce={false}>{found}</TableStatus>}
         {visible.length === 0 ? (
           <TableEmpty>
             {pages.length === 0
@@ -232,6 +219,9 @@ export default function IssuePagesTable({
           </TableEmpty>
         ) : (
           <TableRegion label="Pages table">
+            <span id={linkHintId} hidden>
+              Opens the saved copy with this issue type marked.
+            </span>
             <Table className="min-w-[44rem]" caption={`Pages with ${row.title}`}>
               <TableHead>
                 <tr>
@@ -287,6 +277,7 @@ export default function IssuePagesTable({
                     origin={origin}
                     backTo={backTo}
                     isInformational={isInformational}
+                    linkHintId={linkHintId}
                   />
                 ))}
               </tbody>
@@ -311,6 +302,7 @@ const IssuePageRow = memo(function IssuePageRow({
   origin,
   backTo,
   isInformational,
+  linkHintId,
 }: {
   page: IssuePage;
   /** Position across pages: the row number, and the row stripe. */
@@ -320,6 +312,8 @@ const IssuePageRow = memo(function IssuePageRow({
   origin: string;
   backTo: string;
   isInformational: boolean;
+  /** The element that says what a page's link opens, once for the table. */
+  linkHintId: string;
 }) {
   const label = page.page_title?.trim() || page.page_url;
   const shots = page.screenshot_hashes.length;
@@ -330,23 +324,32 @@ const IssuePageRow = memo(function IssuePageRow({
   );
   return (
     <Row index={index}>
-      <RowHeader className="text-right font-normal tabular-nums text-fg-muted">{index + 1}</RowHeader>
-      <Cell className="min-w-[12rem] font-semibold text-fg">
+      {/* The page's title names the row, not its number: the number was the
+          row header, so moving down the Status column Orca said "3 row
+          header" and never which page it was (heard 2026-12-08). Technique
+          H63, SC 1.3.1 Info and Relationships (Level A). */}
+      <Cell numeric className="text-fg-muted">{index + 1}</Cell>
+      <RowHeader className="min-w-[12rem] text-fg">
         {/* The title opens the inspector with this issue outlined on the page.
             At least 44 px tall, and laid out as the shared PageLink is (see
             its comment): a link alone in its cell is not in a sentence, so
             the SC 2.5.5 Target Size (Enhanced), Level AAA, inline exception
             does not cover it. The negative margin lets the target's padding
-            use the cell's own, so rows are no taller than before. */}
+            use the cell's own, so rows are no taller than before.
+
+            What the link opens is its description, not more words in its
+            name: the name is now part of the row header, which a screen
+            reader says with each row. `SortHeader` does the same, for the
+            same reason. */}
         <Link
           to={issueInspectorPath({ scanId, pageId: page.page_id, issueKey, origin, backTo })}
+          aria-describedby={linkHintId}
           className="-my-2.5 inline-flex min-h-target items-start gap-1 py-2.5 text-umich-blue underline underline-offset-2"
         >
           <ScanEye className="mt-0.5 h-5 w-5 shrink-0 text-fg-subtle" aria-hidden />
           <span>{page.page_title?.trim() || <span className="font-normal">Untitled</span>}</span>
-          <span className="sr-only">, opens the saved copy with this issue type marked</span>
         </Link>
-      </Cell>
+      </RowHeader>
       <Cell className="min-w-[14rem] max-w-md break-all text-xs text-fg-muted">{page.page_url}</Cell>
       <Cell numeric>
         {page.occurrence_count}
@@ -364,9 +367,7 @@ const IssuePageRow = memo(function IssuePageRow({
       {!isInformational && (
         <Cell>
           <div className="flex flex-wrap gap-1">
-            {STATUS_LABELS_ORDER.map((s) => {
-              const n = page.status_summary[s] ?? 0;
-              if (!n) return null;
+            {STATUS_OPTIONS.filter((s) => page.status_summary[s]).map((s, position) => {
               const isOpen = s === "new" || s === "reviewing" || s === "in_progress";
               return (
                 <span
@@ -378,7 +379,9 @@ const IssuePageRow = memo(function IssuePageRow({
                         "inline-block rounded-xs bg-surface-muted px-1.5 py-0.5 text-2xs text-fg-muted"
                   }
                 >
-                  {n} {STATUS_LABEL[s]}
+                  {/* Without it, "1 New" and "1 Reviewing" are read as "1 New1 Reviewing". */}
+                  {position > 0 && <span className="sr-only">, </span>}
+                  {page.status_summary[s]} {STATUS_LABEL[s]}
                 </span>
               );
             })}

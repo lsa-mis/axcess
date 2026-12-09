@@ -1,10 +1,11 @@
 import { Link, useLocation, useParams } from "react-router";
+import ReportUnavailable, { IssueTypeUnavailable, PageUnavailable } from "../components/ReportUnavailable";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { api, blobUrl } from "../api/client";
 import ConformanceBadge from "../components/ConformanceBadge";
 import ReportHeader from "../components/ReportHeader";
-import { Card, EmptyState, LinkButton, pageEvidencePath, StatusMessage } from "../components/ui";
+import { Card, pageEvidencePath, StatusMessage } from "../components/ui";
 import { issueInspectorPath } from "./IssuePages";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { OPENS_NEW_WINDOW } from "../lib/terms";
@@ -41,28 +42,23 @@ export default function IssuePageScreenshotsRoute() {
   });
 
   if (scanQuery.error) {
-    return (
-      <Card className="p-4 text-sm text-sev-critical" role="alert">
-        This report could not load. Nothing in the saved report has changed.
-        Reload the page to try again.
-      </Card>
-    );
+    return <ReportUnavailable error={scanQuery.error} />;
   }
   const pagesPath = `/scans/${id}/issues/${encodeURIComponent(key)}/pages`;
   const found = detailQuery.data?.pages.find((candidate) => candidate.page_id === page);
-  if (detailQuery.error || (detailQuery.data && !found)) {
+  if (detailQuery.error) {
+    return <IssueTypeUnavailable error={detailQuery.error} scanId={id} />;
+  }
+  if (detailQuery.data && !found) {
     return (
-      <EmptyState
+      <PageUnavailable
         title="Screenshots not found"
         message={
           "This page does not have this issue type in this report. It may have been fixed, " +
           "or the link may be out of date."
         }
-        action={
-          <LinkButton to={pagesPath} variant="primary">
-            Back to pages with this issue type
-          </LinkButton>
-        }
+        to={pagesPath}
+        goTo="Back to pages with this issue type"
       />
     );
   }

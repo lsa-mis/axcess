@@ -38,6 +38,22 @@ export default function ReportUnavailable({ error, access = false }: {
           "This report could not load",
           `Nothing in the saved report has changed. Reload the page to try again.${details ? ` Details: ${details}` : ""}`,
         ];
+  return <PageUnavailable title={title} message={message} to="/scans" goTo="Go to Reports" />;
+}
+
+/**
+ * The same card for one page of a report that is there: an issue type or a
+ * page's screenshots that are not part of it. Until 2026-12-08 those cards
+ * said nothing when they appeared, and their heading was an h2 with no h1
+ * above it.
+ */
+export function PageUnavailable({ title, message, to, goTo }: {
+  title: string;
+  message: string;
+  to: string;
+  /** The button's words: the place it goes. */
+  goTo: string;
+}) {
   return (
     <div role="alert">
       <EmptyState
@@ -45,11 +61,31 @@ export default function ReportUnavailable({ error, access = false }: {
         title={title}
         message={message}
         action={
-          <LinkButton to="/scans" variant="primary">
-            Go to Reports
+          <LinkButton to={to} variant="primary">
+            {goTo}
           </LinkButton>
         }
       />
     </div>
+  );
+}
+
+/**
+ * An issue type's details that did not load. "Not found" only when the server
+ * said so: until 2026-12-08 any failure said the issue type "may have been
+ * fixed", which nobody knew.
+ */
+export function IssueTypeUnavailable({ error, scanId }: { error: unknown; scanId: number }) {
+  if (!(error instanceof ApiError && error.status === 404)) return <ReportUnavailable error={error} />;
+  return (
+    <PageUnavailable
+      title="Issue type not found"
+      message={
+        "This issue type is not part of this report. It may have been fixed, " +
+        "or the link may be out of date. Go back to the Issues table to find it."
+      }
+      to={`/scans/${scanId}/issues`}
+      goTo="Back to the Issues table"
+    />
   );
 }

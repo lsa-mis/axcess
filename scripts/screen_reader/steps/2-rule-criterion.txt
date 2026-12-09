@@ -19,29 +19,6 @@ key space
 wait 1
 key Escape
 wait 1
-open /app/scans/1/a11y?wcag_sc=1.1.1
-tab-to Status of
-key Down
-wait 2
-key Tab
-key shift+Tab
-key Down
-wait 1
-key Escape
-wait 1
-key Down
-wait 1
-type Seen by the shop team
-key Return
-wait 2
-answer **/api/a11y-findings/*/status 500
-key Up
-wait 2
-key Tab
-answers-off
-open /app/scans/1/a11y?wcag_sc=1.1.1
-tab-to Status of
-wait 35
 open /app/scans/1/a11y?wcag_sc=9.9.9
 tour
 data reports

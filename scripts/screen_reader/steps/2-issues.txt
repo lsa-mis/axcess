@@ -25,7 +25,7 @@ key BackSpace
 wait 1
 tab-to Filter issues
 key Return
-key Tab x14
+key Tab x13
 key Escape
 wait 1
 key Return

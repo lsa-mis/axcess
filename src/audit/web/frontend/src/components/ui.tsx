@@ -1102,6 +1102,11 @@ const TYPEAHEAD_RESET_MS = 500;
  *
  * `data-value` on the trigger and on each option carries the raw value, so
  * tests and tooling can pick an option without depending on its wording.
+ *
+ * `busy` is `Button`'s: the choice is being saved, so the box cannot be
+ * opened, but it keeps focus. With `disabled`, a status saved from a table row
+ * left the reader on nothing (heard with Orca, 2026-12-08). SC 2.4.3 Focus
+ * Order (Level A).
  */
 export function Select({
   label,
@@ -1114,6 +1119,7 @@ export function Select({
   id,
   className,
   disabled = false,
+  busy = false,
   "aria-describedby": extraDescribedBy,
 }: {
   label: string;
@@ -1126,6 +1132,7 @@ export function Select({
   id?: string;
   className?: string;
   disabled?: boolean;
+  busy?: boolean;
   "aria-describedby"?: string;
 }) {
   const generated = useId();
@@ -1161,6 +1168,7 @@ export function Select({
   const last = () => move(options.length, -1);
 
   const openAt = (index: number) => {
+    if (busy) return;
     setActive(enabled(index) ? index : first());
     setOpen(true);
   };
@@ -1292,12 +1300,13 @@ export function Select({
           aria-describedby={describedBy || undefined}
           data-value={value}
           disabled={disabled}
+          aria-disabled={busy || undefined}
           onClick={() => (open ? setOpen(false) : openAt(selectedIndex))}
           onKeyDown={onKeyDown}
           // Clicks in the list keep focus here (see its onMouseDown), so a
           // blur means focus really went elsewhere.
           onBlur={() => setOpen(false)}
-          className="min-h-target w-full rounded-xs border border-border-strong bg-surface py-2.5 pl-3 pr-9 text-left text-sm font-semibold text-fg shadow-sm transition-colors hover:border-umich-blue hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
+          className="min-h-target w-full rounded-xs border border-border-strong bg-surface py-2.5 pl-3 pr-9 text-left text-sm font-semibold text-fg shadow-sm transition-colors hover:border-umich-blue hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
         >
           {/* Every option is laid out invisibly in the same cell, so the box
               is as wide as its longest option, as a native select is, and
@@ -1438,6 +1447,7 @@ export function PageLink({
   contextTo,
   backTo,
   actions = true,
+  linkId,
 }: {
   pageId: number;
   /** Report scope required for the in-app inspector route. */
@@ -1469,6 +1479,12 @@ export function PageLink({
    * Actions column turns this off and puts PageActionLinks there instead.
    */
   actions?: boolean;
+  /**
+   * An id for the page's own link, so a table whose rows are named by the
+   * page can take the row's name from it (`aria-labelledby` on the row
+   * header) without the address and the other links in the cell.
+   */
+  linkId?: string;
 }) {
   const display = pageTitle?.trim() || pageUrl;
   // Screen-reader-only context, so each link names where it goes by itself:
@@ -1509,6 +1525,7 @@ export function PageLink({
     <div className="min-w-0">
       {inspectTo ? (
         <Link
+          id={linkId}
           to={inspectTo}
           className="inline-flex min-h-target items-start gap-1 break-words py-2.5 text-umich-blue underline underline-offset-2"
         >
@@ -1613,7 +1630,11 @@ export function PageActionLinks({
       )}
     >
       <a href={pageUrl} target="_blank" rel="noopener noreferrer" className={link}>
-        Open live page ↗
+        {/* The arrow shows that the link leaves Axcess. A screen reader gets
+            the words after it instead: the arrow stood in the middle of the
+            link's name, "Open live page ↗ of Product 1" (heard with Orca,
+            2026-12-08). */}
+        Open live page <span aria-hidden>↗</span>
         <span className="sr-only"> of {display} ({OPENS_NEW_WINDOW})</span>
       </a>
       {scanId != null && (
