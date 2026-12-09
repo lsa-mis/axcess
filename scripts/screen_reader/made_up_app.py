@@ -14,6 +14,9 @@ from the same reports. The sets are built once, in ``build/screen_reader/sets``:
     many          60 websites, for page numbers
     long          one report with more than ten of everything: issue types,
                   pages and occurrences of a type, and images, in every status
+    documents     the test suite's report with its documents (Documents tab),
+                  30 more PDFs for page numbers, and saved copies of the pages
+                  that link to them
     first-launch  the desktop app before the AI choice; AI is a stand-in
     ai-on         the desktop app with the stand-in AI set up, and the reports
 
@@ -176,6 +179,50 @@ def seed_long_report(connection: sqlite3.Connection, blob_dir: Path) -> None:
         )
 
 
+def seed_documents(database: Path, blob_dir: Path, scan: int) -> None:
+    """Report 1 with the test suite's documents, saved copies of the two pages
+    that link to them, and 30 more PDFs, so the Documents table has pages."""
+    from audit.db import linked_files as store
+    from tests.ui.test_documents_route import (
+        ABOUT,
+        HOME,
+        _file,
+        _page_id,
+        _save_copy,
+        _seed_documents,
+    )
+
+    _seed_documents(database, scan, blob_dir)
+    with sqlite3.connect(database) as connection:
+        home = _page_id(connection, scan, HOME)
+        for number in range(1, 31):
+            _file(
+                connection,
+                scan,
+                f"http://example.com/files/leaflet-{number:02}.pdf",
+                "pdf",
+                store.CheckResult(
+                    ("mostly_sure", "not_sure")[number % 2],
+                    failed_checks=["no_title"] if number % 2 else ["not_tagged"],
+                    http_status=200,
+                ),
+                [(home, "link", f"Leaflet {number} (PDF)", None)],
+            )
+    links = {
+        HOME: ["no-title.pdf", "permit-form.pdf", "welcome-guide.docx", "report.xlsx",
+               "missing.pdf", *(f"leaflet-{n:02}.pdf" for n in range(1, 31))],
+        ABOUT: ["budget.xls"],
+    }  # fmt: skip
+    for url, files in links.items():
+        items = "".join(f'<li><a href="/files/{f}">{f}</a></li>' for f in files)
+        frame = '<iframe title="Course map" src="/files/map.pdf"></iframe>' if url == HOME else ""
+        html = (
+            '<!doctype html><html lang="en"><title>Home</title>'
+            f"<main><h1>Files</h1><ul>{items}</ul>{frame}</main>"
+        )
+        _save_copy(database, scan, url, html.encode())
+
+
 def seed(name: str, folder: Path) -> None:
     """The rows each set starts with, before any scan."""
     from tests.ui._seed_evidence import (
@@ -199,6 +246,10 @@ def seed(name: str, folder: Path) -> None:
                 "VALUES ('http://failed.example/', 'failed', '{}', "
                 "'The browser could not start.', CURRENT_TIMESTAMP)"
             )
+        elif name == "documents":
+            scan = _seed(connection, folder / "blobs")
+            connection.commit()
+            seed_documents(folder / "audit.db", folder / "blobs", scan)
         elif name == "long":
             seed_long_report(connection, folder / "blobs")
         elif name == "many":

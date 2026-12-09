@@ -1,0 +1,54 @@
+# Round 3: Documents. 39 files, sort, back to the recommended order, filter,
+# search, no match, page numbers; a report that did not look for them.
+data documents
+open /app/scans/1/documents
+look
+tour
+table
+open /app/scans/1/documents
+tab-to Document
+key Return
+wait 1
+key Return
+wait 1
+tab-to Back to recommended order
+key Return
+wait 1
+key Tab
+open /app/scans/1/documents
+tab-to Filter documents
+key Return
+key Tab
+key space
+wait 1
+key Escape
+wait 1
+tab-to Clear filters
+key Return
+wait 1
+open /app/scans/1/documents
+tab-to Search documents
+type zzzz
+wait 1
+key ctrl+a
+type permit
+wait 1
+key Tab
+open /app/scans/1/documents
+tab-to Next page
+key Return
+wait 1
+key Tab
+open /app/scans/1/documents
+tab-to What was checked
+wait 35
+answer **/api/scans/1/documents?* 500
+open /app/scans/1/documents
+wait 3
+answers-off
+open /app/scans/99/documents
+wait 3
+data reports
+open /app/scans/3/documents
+look
+tour

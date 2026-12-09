@@ -17,8 +17,8 @@
  * copy said "DOM states", "interaction states", "Click-Through states" and
  * "views opened by clicking"; those should not reach a reader.
  */
-import type { FindingType, ReviewLane, UnvisitedCounts, WcagRef } from "../api/types";
-import { REVIEW_TYPE_LABEL } from "./terms";
+import type { FindingStatus, FindingType, ReviewLane, UnvisitedCounts, WcagRef } from "../api/types";
+import { REVIEW_TYPE_LABEL, STATUS_LABEL } from "./terms";
 
 export const CLICK_THROUGH = "Click-Through";
 /** Page states reached by operating a control. Lower case, for use
@@ -282,3 +282,18 @@ export const COLUMN_QUESTION = {
   "Where it shows": "where the problem shows up",
   Priority: "which issue types to look at first",
 } as const;
+
+/**
+ * The line under a grouped list's Filter menu (images by group, rule checks
+ * by rule): "12 issue types." or "3 issue types with the status Reviewing."
+ *
+ * With the status in it, a filter that leaves the number as it was is still
+ * a change to the line, so a screen reader still says it. It said "12 issue
+ * types." before and after, and so nothing (heard 2026-12-08; the
+ * developer's choice, 2026-12-09). SC 4.1.3 Status Messages (Level AA). One
+ * function for both screens, which had one copy each.
+ */
+export function issueTypeCountLine(count: number, status: FindingStatus | ""): string {
+  const types = `${count.toLocaleString()} ${count === 1 ? "issue type" : "issue types"}`;
+  return status ? `${types} with the status ${STATUS_LABEL[status]}.` : `${types}.`;
+}

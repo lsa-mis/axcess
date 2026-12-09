@@ -20,7 +20,7 @@ import { FRAMED, reportPaneLocation } from "../lib/framed";
 import { Button, LinkButton, StatusMessage } from "./ui";
 import BrandMark from "./BrandMark";
 import CommandPalette from "./CommandPalette";
-import ReportCrumb, { reportRouteMatch, useReportTrail } from "./ReportCrumb";
+import ReportCrumb, { reportRouteMatch, useIssueTypeName, useReportTrail } from "./ReportCrumb";
 import { useBriefMessage } from "../hooks/useBriefMessage";
 import { useScrollRestoration } from "../hooks/useScrollRestoration";
 import { useSwipeNavigation } from "../hooks/useSwipeNavigation";
@@ -129,6 +129,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const previousPath = useRef(pathname);
   const routeLabel = routeTitle(pathname);
   const reportMatch = reportRouteMatch(pathname);
+  const issueTypeName = useIssueTypeName(pathname);
 
   // Two-finger swipe back/forward in the desktop app, which has no browser
   // gesture of its own; a no-op in a browser tab, which does.
@@ -188,8 +189,18 @@ export default function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [navigate, saySidebar, shortcutsOn, sidebarCollapsed, toggleSidebar]);
 
+  // An issue type's three pages (its evidence, its pages, its screenshots)
+  // put the type first: "Images have no alt text for screen readers, Issue
+  // evidence · Axcess". Each was only "Issue evidence", alike for every
+  // type, so two windows or two places in the history could not be told
+  // apart (the developer's choice, 2026-12-09). SC 2.4.2 Page Titled (Level
+  // A). Until the name has loaded, the page's kind alone. "… page loaded"
+  // keeps the kind alone: the heading, read next, names the type.
   useEffect(() => {
-    document.title = `${routeLabel} · Axcess`;
+    document.title = `${issueTypeName ? `${issueTypeName}, ` : ""}${routeLabel} · Axcess`;
+  }, [issueTypeName, routeLabel]);
+
+  useEffect(() => {
     setMobileNavOpen(false);
     if (previousPath.current !== pathname) {
       // `preventScroll` is the whole point: <main> starts below the topbar,

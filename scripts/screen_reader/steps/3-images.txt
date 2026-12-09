@@ -1,0 +1,51 @@
+# Round 3: Images (the tab). Groups, filter, search, no match, the local AI
+# note, a suggestion that cannot be made, the ZIP, could not load.
+data long
+open /app/scans/1/images
+look
+tour
+table
+open /app/scans/1/images
+tab-to Images without alt text
+key Return
+wait 1
+key Tab
+tab-to Filter images
+key Return
+key Tab
+key space
+wait 1
+key Escape
+wait 1
+tab-to Clear filters
+key Return
+wait 1
+open /app/scans/1/images
+tab-to Search images
+type zzzz
+wait 1
+key ctrl+a
+type offer 1
+wait 1
+key Tab
+open /app/scans/1/images
+tab-to Don
+key Return
+wait 1
+key Tab
+open /app/scans/1/images
+tab-to Download images
+key Return
+wait 3
+tab-to Image
+wait 35
+answer **/api/scans/1/images?* 500
+open /app/scans/1/images
+wait 3
+answers-off
+open /app/scans/99/images
+wait 3
+data reports
+open /app/scans/3/images
+look
+tour

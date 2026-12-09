@@ -257,13 +257,8 @@ def findings_for_sc(
     """
     # Both `page_a11y_findings` and `pages` carry a `scan_id` column —
     # qualify the alias so the SQL doesn't go ambiguous after the JOIN.
-    clauses: list[str] = ["a.scan_id = ?"]
-    params: list[Any] = [scan_id]
-    if wcag_sc is None:
-        clauses.append("a.wcag_sc IS NULL")
-    else:
-        clauses.append("a.wcag_sc = ?")
-        params.append(wcag_sc)
+    clauses: list[str] = ["a.scan_id = ?", _sc_clause(wcag_sc)]
+    params: list[Any] = [scan_id, *([] if wcag_sc is None else [wcag_sc])]
     if status is not None and status in _STATUSES:
         clauses.append("a.status = ?")
         params.append(status)
@@ -443,17 +438,44 @@ def grouped_by_rule(
     )
 
 
-def by_status(conn: sqlite3.Connection, scan_id: int) -> dict[str, int]:
-    """Violation counts grouped by triage status, for the filter bar."""
+def _sc_clause(wcag_sc: str | None) -> str:
+    """The one criterion's rows: ``None`` is best practice (no criterion).
+
+    Shared by the drill-down list and its status counts, so the two always
+    count the same rows. Its one parameter, when there is one, is ``wcag_sc``.
+    """
+    return "a.wcag_sc IS NULL" if wcag_sc is None else "a.wcag_sc = ?"
+
+
+def by_status(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    *,
+    one_sc: bool = False,
+    wcag_sc: str | None = None,
+) -> dict[str, int]:
+    """Violation counts grouped by triage status, for the filter bar.
+
+    With ``one_sc``, only the rows of one criterion (``wcag_sc``, or best
+    practice when it is ``None``), as ``findings_for_sc`` lists them. The
+    status filter on one criterion showed the whole report's counts until
+    2026-12-09: "Reviewing 30" led to 8 occurrences.
+    """
     out: dict[str, int] = dict.fromkeys(_STATUSES, 0)
+    where = "a.scan_id = ?"
+    params: list[Any] = [scan_id]
+    if one_sc:
+        where += " AND " + _sc_clause(wcag_sc)
+        params += [] if wcag_sc is None else [wcag_sc]
+    # Only `where`, built from the fixed strings above, is put in the SQL.
     rows = conn.execute(
-        """
-        SELECT status, COUNT(*) AS n
-          FROM page_a11y_findings
-         WHERE scan_id = ?
-         GROUP BY status
-        """,
-        (scan_id,),
+        f"""
+        SELECT a.status, COUNT(*) AS n
+          FROM page_a11y_findings a
+         WHERE {where}
+         GROUP BY a.status
+        """,  # noqa: S608
+        tuple(params),
     ).fetchall()
     for row in rows:
         out[row["status"]] = int(row["n"])

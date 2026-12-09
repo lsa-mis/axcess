@@ -100,6 +100,15 @@ export default function A11yRoute() {
     queryFn: () => api.getA11yFindings(id, wcagSc, status || undefined),
     enabled: Number.isFinite(id) && wcagSc !== null,
   });
+  // The status filter's counts are this criterion's own (the drill answer's
+  // `by_status`), not the whole report's: "Reviewing 30" led to 8
+  // occurrences of WCAG 1.1.1 (heard 2026-12-08; the developer chose this on
+  // 2026-12-09). They do not depend on the status chosen, so the last ones
+  // stay in the menu while a new status loads, instead of going and coming
+  // back under the reader.
+  const lastCounts = useRef<{ sc: string | null; counts: Record<FindingStatus, number> } | null>(null);
+  if (drill?.by_status) lastCounts.current = { sc: wcagSc, counts: drill.by_status };
+  const drillCounts = lastCounts.current?.sc === wcagSc ? lastCounts.current.counts : undefined;
 
   const setStatusParam = (value: FindingStatus | "") => {
     const next = new URLSearchParams(params);
@@ -192,7 +201,7 @@ export default function A11yRoute() {
           group={rollup.groups.find((g) => g.wcag_sc === wcagSc) ?? null}
           status={status}
           onStatusFilterChange={setStatusParam}
-          statusCounts={rollup.by_status}
+          statusCounts={drillCounts}
         />
       ) : rollup.groups.length === 0 ? (
         <EmptyState
@@ -342,7 +351,7 @@ function DrillDownView({
   group: A11ySCGroup | null;
   status: FindingStatus | "";
   onStatusFilterChange: (value: FindingStatus | "") => void;
-  statusCounts: Record<FindingStatus, number>;
+  statusCounts: Record<FindingStatus, number> | undefined;
 }) {
   // A new SC or status filter starts the table over at page 1.
   const paged = usePagedRows(drill, { resetKey: `${wcagSc}|${status}` });
@@ -358,7 +367,7 @@ function DrillDownView({
         ...STATUS_OPTIONS.map((s) => ({
           value: s,
           label: STATUS_OPTION_LABEL[s],
-          count: statusCounts[s] ?? 0,
+          count: statusCounts?.[s],
         })),
       ],
     },

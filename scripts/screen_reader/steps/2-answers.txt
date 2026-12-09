@@ -1,0 +1,84 @@
+# Round 2's ten questions, as the developer answered them (2026-12-09): the
+# same keys on the build before and after they were built.
+data long
+# 8: the focus ring on a group's card (seen in the screenshot).
+open /app/scans/1/findings/grouped
+tab-to CRITICAL
+# 3: filter images by group to one status. The count line should change.
+tab-to Filter images
+key Return
+key Tab
+key r
+key space
+wait 1
+key Escape
+wait 1
+# 2 and 1: a group's status saved, then a change cancelled, then one refused.
+open /app/scans/1/findings/grouped
+tab-to Change status of all 12
+key Return
+wait 2
+key shift+Tab
+key Down x2
+wait 1
+key Tab
+key Return
+wait 1
+key Escape
+wait 1
+key Tab
+key shift+Tab
+answer **/api/findings/bulk-status 500
+key Return
+wait 1
+type Seen again
+key Return
+wait 2
+key Tab
+key shift+Tab
+answers-off
+# 8 and 3 for rule checks by rule.
+open /app/scans/1/a11y/by-rule
+tab-to Critical
+tab-to Filter issues
+key Return
+key Tab
+key r
+key space
+wait 1
+key Escape
+wait 1
+# 4: the status filter's counts on one criterion, every choice.
+open /app/scans/1/a11y?wcag_sc=1.1.1
+tab-to Filter issues
+key Return
+key Tab
+key Down x7
+key Escape
+wait 1
+# 6: the window titles of an issue type's three pages; 9: a page with no title.
+open /app/scans/1/issues/axe%3Aimage-alt
+open /app/scans/1/issues/axe%3Aimage-alt/pages
+tab-to Untitled
+open /app/scans/1/issues/axe%3Aimage-alt/pages/1/screenshots
+open /app/scans/1/images/3
+tab-to Untitled
+# 10: the heading while an issue type loads.
+answer **/api/scans/1/issues/axe%3Aimage-alt* hang
+open /app/scans/1/issues/axe%3Aimage-alt
+key h
+answers-off
+# 7: the number keys on one image.
+open /app/findings/1
+tab-to Save status
+key Down x3
+# 5: delete the report from Issues; Reports opens.
+open /app/scans/1/issues
+tab-to Delete this report
+key Return
+tab-to Delete report
+key Return
+wait 1
+key Return
+wait 4
+key Tab

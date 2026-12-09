@@ -63,7 +63,13 @@ export default function IssueDetailRoute() {
         // A" in front of it. At the start of the line, not the end, so it
         // reads "Level A, WCAG 4.1.2 Name, Role, Value", the order the
         // Issues table's Level filter and badge column use.
-        title={row?.title ?? key}
+        //
+        // While the issue type loads, the heading says so. It was the
+        // type's code name ("axe:image-alt"), which a screen reader read out
+        // as the page's heading (heard 2026-12-08; the developer's choice,
+        // 2026-12-09). Plain language, SC 2.4.6 Headings and Labels (Level
+        // AA).
+        title={row?.title ?? "Loading this issue type…"}
         // Three lines under the heading, left-aligned with it (the
         // developer's layout, 2026-11-27): the level and criterion, then
         // How sure on its own line, then "Issue guidance".

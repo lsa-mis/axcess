@@ -313,6 +313,13 @@ export default function FindingDetailRoute() {
               <span className="font-semibold text-fg">{STATUS_OPTION_LABEL[status ?? data.status]}:</span>{" "}
               {STATUS_HELP[status ?? data.status]}
             </p>
+            {/* The number keys do not reach the page while a screen reader
+                reads it (Orca's Browse mode, NVDA's browse mode): there a
+                digit moves to a heading of that level. So the line says
+                what to use instead, rather than leave a reader pressing keys
+                that do something else (heard with Orca 2026-12-08; the
+                developer's choice, 2026-12-09). The keys stay for everyone
+                else. */}
             <p className="mt-2 text-2xs text-fg-muted">
               Or press a number key:{" "}
               {Object.entries(STATUS_KEY_MAP).map(([key, value], index) => (
@@ -321,7 +328,7 @@ export default function FindingDetailRoute() {
                   <kbd>{key}</kbd> {STATUS_OPTION_LABEL[value]}
                 </span>
               ))}
-              .
+              . With a screen reader, use the menu.
             </p>
           </Card>
         </div>

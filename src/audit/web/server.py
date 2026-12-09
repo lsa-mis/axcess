@@ -3705,6 +3705,7 @@ def create_app(
         """
         from audit.web import a11y_queries
 
+        criterion = None if wcag_sc == "" else wcag_sc
         with get_conn() as conn:
             _load_scan_or_404(conn, scan_id)
             rows = a11y_queries.findings_for_sc(
@@ -3712,12 +3713,15 @@ def create_app(
                 scan_id,
                 # An empty-string query param means "best-practice (NULL SC)".
                 # `None` means "client didn't ask for a drill-down."
-                wcag_sc=None if wcag_sc == "" else wcag_sc,
+                wcag_sc=criterion,
                 status=status if status else None,
                 limit=limit,
                 offset=offset,
             )
-        return JSONResponse({"findings": rows})
+            # Every status of this criterion, whatever the filter, for the
+            # counts in its status filter.
+            counts = a11y_queries.by_status(conn, scan_id, one_sc=True, wcag_sc=criterion)
+        return JSONResponse({"findings": rows, "by_status": counts})
 
     @app.get("/api/findings/{finding_id:int}")
     def api_finding_detail(finding_id: int) -> JSONResponse:

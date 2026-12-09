@@ -740,7 +740,8 @@ export const api = {
     const params = new URLSearchParams();
     if (wcagSc !== undefined) params.set("wcag_sc", wcagSc ?? "");
     if (status) params.set("status", status);
-    return request<{ findings: A11yDrillFinding[] }>(
+    // `by_status` counts every status of this criterion, whatever `status`.
+    return request<{ findings: A11yDrillFinding[]; by_status: Record<FindingStatus, number> }>(
       `/api/scans/${scanId}/a11y/findings?${params}`,
     );
   },

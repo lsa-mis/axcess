@@ -55,6 +55,12 @@ export function BulkStatusBar({
     },
   });
   const onApply = () => {
+    // A new change takes away what the last one said: after a cancelled
+    // reason, "Status changed for 10" from the change before stayed beside
+    // the button, as if this one had worked (heard 2026-12-08; the
+    // developer's choice, 2026-12-09). SC 4.1.3 Status Messages (Level AA):
+    // a message must be true of now.
+    mutation.reset();
     const rationale = requestStatusRationale(
       target,
       `all ${findingIds.length} ${noun} "${groupLabel}"`,
@@ -91,11 +97,17 @@ export function BulkStatusBar({
           Status changed for {mutation.data?.updated ?? 0}
         </StatusMessage>
       )}
+      {/* What happened and what to do, then the server's own words, as
+          Delete says it ("The report was not deleted. Try again. Details:
+          …"). It was the server's words alone, such as "Made-up failure.",
+          which do not say that nothing changed (the developer's choice,
+          2026-12-09). Plain language: lead with the main point. */}
       {mutation.isError && (
         <span className="text-xs text-sev-critical" role="alert">
-          {mutation.error instanceof Error
-            ? mutation.error.message
-            : "Status not changed. Try again."}
+          The status was not changed. Try again.
+          {mutation.error instanceof Error && mutation.error.message
+            ? ` Details: ${mutation.error.message}`
+            : ""}
         </span>
       )}
     </div>

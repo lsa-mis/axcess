@@ -1,0 +1,50 @@
+# Round 3: every choice of each menu, and what is inside the parts that open.
+data long
+open /app/scans/1/images
+tab-to Filter images
+key Return
+key Tab
+key Down x6
+key Escape
+wait 1
+data documents
+open /app/scans/1/documents
+tab-to Filter documents
+key Return
+key Tab x40
+key Escape
+wait 1
+open /app/scans/1/documents
+tab-to What was checked
+key Return
+key Tab x3
+tab-to What
+key Return
+key Tab x3
+data reports
+open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
+wait 3
+tab-to Page state
+key Return
+key Down x4
+key Escape
+wait 1
+tab-to Issue guidance
+key Return
+key Tab x3
+tab-to Scan evidence
+key Return
+key Tab x3
+tab-to AI analysis
+key Return
+key Tab x2
+tab-to Manual review
+key Return
+key Tab x3
+tab-to Element information
+key Return
+key Tab x3
+open /app/scans/1/pages/1
+tab-to How Axcess loaded
+key Return
+key Down x6

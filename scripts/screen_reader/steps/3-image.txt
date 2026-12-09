@@ -1,0 +1,27 @@
+# Round 3: one image of the Images tab. A file, a graphic in the page code,
+# the larger picture, not found, could not load.
+data long
+open /app/scans/1/images/1
+look
+tour
+table
+open /app/scans/1/images/1
+tab-to View larger image
+key Return
+wait 1
+key Tab
+key Escape
+wait 1
+open /app/scans/1/images/2
+look
+tour
+open /app/scans/1/images/999
+look
+tour
+answer **/api/scans/1/images/1 500
+open /app/scans/1/images/1
+wait 3
+answers-off
+open /app/scans/1/images/1
+tab-to Open the image
+wait 35

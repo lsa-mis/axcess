@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "../api/client";
 import { cn } from "../lib/cn";
@@ -138,6 +138,23 @@ export function reportRouteMatch(
 function issueScopeKey(pathname: string): string | null {
   const key = pathname.match(/^\/scans\/\d+\/issues\/([^/]+)(?:\/|$)/)?.[1];
   return key ? decodeURIComponent(key) : null;
+}
+
+/**
+ * The name of the issue type an address is about ("Images have no alt text
+ * for screen readers"), once it has loaded; null elsewhere and until then.
+ * The same request the issue type's own pages and the trail make, so it is
+ * read from their cache. AppShell puts it first in the window title.
+ */
+export function useIssueTypeName(pathname: string): string | null {
+  const key = issueScopeKey(pathname);
+  const scanId = reportRouteMatch(pathname)?.scanId ?? null;
+  const { data } = useQuery({
+    queryKey: ["issue-detail", scanId, key, "occurrences_desc"],
+    queryFn: () => api.getIssueDetail(scanId as number, key as string, "occurrences_desc"),
+    enabled: key != null && scanId != null,
+  });
+  return key != null && scanId != null ? data?.row.title ?? null : null;
 }
 
 /** The file ID in a route scoped to one document of the Documents tab, or null. */

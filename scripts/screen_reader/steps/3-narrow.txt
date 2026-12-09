@@ -1,0 +1,21 @@
+# Round 3 at 320 px: the controls that differ in a narrow window.
+data reports
+size 320x800
+open /app/scans/3/pages
+look
+tour
+open /app/scans/3/pages/7
+look
+open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
+wait 3
+look
+tour
+open /app/scans/3/images
+look
+data documents
+size 320x800
+open /app/scans/1/documents
+look
+tour
+open /app/scans/1/documents/2
+look

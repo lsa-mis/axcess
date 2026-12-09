@@ -548,6 +548,21 @@
   box-shadow: 0 0 0 8px rgb(var(--c-umich-maize)) !important;
 }
 
+/* A ring drawn inside the control, for a button that fills a card which
+   clips what is outside it (overflow-hidden): a group's card on Images by
+   group and Rule checks by rule. Outside, two of its four sides were cut
+   off, on every build (seen 2026-12-08; the developer's choice, 2026-12-09).
+   SC 2.4.7 Focus Visible (Level AA) and SC 1.4.11 Non-text Contrast (Level
+   AA). The strong setting keeps its navy ring and maize halo, both inside. */
+.focus-inset:focus-visible {
+  outline-offset: -3px;
+}
+:root[data-focus="strong"] .focus-inset:focus-visible,
+:root[data-focus="always"] .focus-inset:focus:not([tabindex="-1"]) {
+  outline-offset: -3px !important;
+  box-shadow: inset 0 0 0 8px rgb(var(--c-umich-maize)) !important;
+}
+
 /* Table density: the vertical padding of every data cell. Default is the
    cells' own padding (Table.tsx); Tight still leaves room between lines of
    a wrapped cell, and Roomy adds a clear gap between rows. */

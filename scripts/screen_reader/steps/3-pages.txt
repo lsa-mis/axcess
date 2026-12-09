@@ -1,0 +1,48 @@
+# Round 3: Pages visited. 24 pages, a page with no title, page numbers, sort,
+# the download; then a report with a 404 page and one that did not load.
+data long
+open /app/scans/1/pages
+look
+tour
+table
+open /app/scans/1/pages
+tab-to Page load result
+key Return
+wait 1
+key Return
+wait 1
+tab-to Next page
+key Return
+wait 1
+key Tab
+open /app/scans/1/pages?page=2
+open /app/scans/1/pages
+tab-to Download list of pages
+key Return
+wait 2
+answer **/api/scans/1/pages/export* 500
+answer **/pages.csv* 500
+key Return
+wait 2
+answers-off
+tab-to Open live page
+wait 35
+answer **/api/scans/1/pages?* 500
+open /app/scans/1/pages
+wait 3
+answer **/api/scans/1/pages?* hang
+open /app/scans/1/pages
+wait 2
+answers-off
+open /app/scans/99/pages
+wait 3
+data reports
+open /app/scans/3/pages
+look
+tour
+open /app/scans/6/pages
+look
+tour
+open /app/scans/2/pages
+look
+tour

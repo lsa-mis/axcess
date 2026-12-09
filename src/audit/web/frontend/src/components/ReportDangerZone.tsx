@@ -47,7 +47,8 @@ export default function ReportDangerZone({ scan }: { scan: ScanDetail }) {
       // was left of it, "invalid grayed" (heard 2026-12-08). The main area is
       // where AppShell puts focus for every new page.
       document.getElementById("main")?.focus({ preventScroll: true });
-      navigate("/scans", { replace: true });
+      // Reports shows and says which report went (routes/Scans.tsx).
+      navigate("/scans", { replace: true, state: { deletedReport: scan.id } });
     },
     onError: (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
   });

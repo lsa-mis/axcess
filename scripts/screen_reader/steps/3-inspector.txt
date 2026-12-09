@@ -1,0 +1,60 @@
+# Round 3: the page inspector. The saved copy of a page with occurrences, the
+# HTML view, the element stepper, the side parts, a review; then a page with
+# no saved copy, and one that cannot be shown.
+data reports
+open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
+wait 3
+look
+tour
+open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
+wait 3
+tab-to Next
+key Return
+wait 1
+key Return
+wait 1
+tab-to Hide highlights
+key Return
+wait 1
+key Return
+wait 1
+tab-to HTML view
+key Return
+wait 2
+key Tab
+open /app/scans/3/pages/7/inspect?issue=responsive%3Aresponsive-reflow-overflow
+wait 3
+look
+tour
+open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
+wait 3
+tab-to Review this element
+key Return
+wait 1
+key Tab x6
+key Escape
+wait 1
+key Return
+wait 1
+key Down
+tab-to Issue notes
+type Checked by hand
+tab-to Save review
+key Return
+wait 2
+key Tab
+open /app/scans/1/pages/1/inspect?issue=forms%3Aform-error-not-described
+wait 3
+look
+tour
+open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
+wait 3
+tab-to Page state
+wait 35
+answer **/api/scans/3/pages/7/inspect* 500
+open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
+wait 3
+answer **/api/scans/3/pages/7/inspect* hang
+open /app/scans/3/pages/7/inspect?issue=axe%3Aregion
+wait 2
+answers-off

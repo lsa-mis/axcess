@@ -1,0 +1,32 @@
+# Round 3: one page's details. A page with grouped occurrences and a
+# screenshot, a page with images, a 404 page, one that did not load, none.
+data reports
+open /app/scans/1/pages/1
+look
+tour
+open /app/scans/1/pages/1
+tab-to How Axcess loaded
+key Return
+key Tab
+open /app/scans/3/pages/7
+look
+tour
+open /app/scans/3/pages/8
+look
+tour
+open /app/scans/6/pages/19
+look
+tour
+open /app/scans/1/pages/999
+look
+tour
+answer **/api/scans/1/pages/1 500
+open /app/scans/1/pages/1
+wait 3
+answer **/api/scans/1/pages/1 hang
+open /app/scans/1/pages/1
+wait 2
+answers-off
+open /app/scans/3/pages/7
+tab-to Page details
+wait 35

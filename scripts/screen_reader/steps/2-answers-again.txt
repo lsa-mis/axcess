@@ -1,0 +1,21 @@
+# Round 2's questions 7 and 10 again, with more keys: Down stayed on the
+# number keys' first line, and "h" found no heading while the type loaded.
+data long
+open /app/findings/1
+tab-to Save status
+key Down x6
+key Up
+key KP_Add
+wait 3
+answer **/api/scans/1/issues/axe%3Aimage-alt* hang
+open /app/scans/1/issues/axe%3Aimage-alt
+wait 2
+key ctrl+Home
+key h
+key h
+key Insert+a
+tab-to Loading
+answers-off
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-kbd.html
+key ctrl+Home
+key Down x6

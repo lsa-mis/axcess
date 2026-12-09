@@ -1,0 +1,58 @@
+# Round 3: a fix suggestion (AI) on one page's details, with stand-in answers
+# for the AI service: offered, waiting, running, failed, ready, and each note
+# that says why it cannot be used. Nothing here reaches an AI model.
+data reports
+answer **/api/suggestions/status* 200 {"enabled":true,"reason":"ready","service":"private","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":[],"queue_length":0,"scan_running":false}
+answer **/api/scans/3/occurrences/*/*/suggestion 200 null
+open /app/scans/3/pages/7
+tab-to Suggest a fix
+answers-off
+answer **/api/suggestions/status* 200 {"enabled":true,"reason":"ready","service":"private","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":[],"queue_length":0,"scan_running":false}
+answer **/api/scans/3/occurrences/*/*/suggestion 200 {"id":5,"scan_id":3,"page_id":7,"occurrence_kind":"a11y","occurrence_id":20,"audience_default":"developer","text_model":"made-up-text","vision_model":null,"check_outcome":null,"feedback":null,"created_at":"2026-12-09 09:00:00","finished_at":null,"status":"queued","result":null,"error_code":null,"error_detail":null,"queue_position":2}
+open /app/scans/3/pages/7
+tab-to Stop this suggestion
+wait 4
+answers-off
+answer **/api/suggestions/status* 200 {"enabled":true,"reason":"ready","service":"private","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":[],"queue_length":0,"scan_running":false}
+answer **/api/scans/3/occurrences/*/*/suggestion 200 {"id":5,"scan_id":3,"page_id":7,"occurrence_kind":"a11y","occurrence_id":20,"audience_default":"developer","text_model":"made-up-text","vision_model":null,"check_outcome":null,"feedback":null,"created_at":"2026-12-09 09:00:00","finished_at":null,"status":"failed","result":null,"error_code":"model_unavailable","error_detail":"The AI service did not answer.","queue_position":null}
+open /app/scans/3/pages/7
+tab-to Try again
+answers-off
+answer **/api/suggestions/status* 200 {"enabled":true,"reason":"ready","service":"private","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":[],"queue_length":0,"scan_running":false}
+answer **/api/scans/3/occurrences/*/*/suggestion 200 {"id":5,"scan_id":3,"page_id":7,"occurrence_kind":"a11y","occurrence_id":20,"audience_default":"developer","text_model":"made-up-text","vision_model":null,"check_outcome":null,"feedback":null,"created_at":"2026-12-09 09:00:00","finished_at":null,"status":"ready","result":{"version":2,"summary":"Give the page one main landmark.","developer":{"change_sentence":"Wrap the page content in a main element.","options":[{"kind":"minimal","label":"Smallest change","after_html":"<main><div class=\"item\"></div></main>","css":null,"check_outcome":"passed"},{"kind":"matches_pattern","label":"Matches the rest of the site","after_html":"<main id=\"content\"><div class=\"item\"></div></main>","css":".item{margin:0}","check_outcome":"not_checked"}]},"editor":{"steps":["Ask a developer to add a main landmark."],"paste_text":[],"needs_developer":true},"before_html":"<div class=\"item\"></div>","confidence":"likely","needs_manual_check":false,"manual_check_reason":null,"check_rule_id":"region","help_url":null},"error_code":null,"error_detail":null,"queue_position":null}
+open /app/scans/3/pages/7
+look
+tour
+open /app/scans/3/pages/7
+tab-to Copy
+key Return
+wait 1
+tab-to Who the suggestion is for
+key Return
+key Down
+key Return
+wait 1
+tab-to Yes
+answer **/api/scans/3/suggestions/5/feedback 500
+key Return
+wait 2
+key Tab
+answers-off
+answer **/api/suggestions/status* 200 {"enabled":false,"reason":"model_missing","service":"private","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":["made-up-text"],"queue_length":0,"scan_running":false}
+open /app/scans/3/pages/7
+look
+tour
+answers-off
+answer **/api/suggestions/status* 200 {"enabled":false,"reason":"model_missing","service":"ollama","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":["made-up-text"],"queue_length":0,"scan_running":false}
+open /app/scans/3/pages/7
+tab-to Suggest
+answers-off
+answer **/api/suggestions/status* 200 {"enabled":false,"reason":"database_update_needed","service":"private","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":[],"queue_length":0,"scan_running":false}
+open /app/scans/3/pages/7
+look
+answers-off
+answer **/api/suggestions/status* 200 {"enabled":true,"reason":"ready","service":"private","text_model":"made-up-text","vision_model":"made-up-vision","missing_models":[],"queue_length":0,"scan_running":false}
+answer **/api/scans/3/occurrences/*/*/suggestion 500
+open /app/scans/3/pages/7
+look
+answers-off

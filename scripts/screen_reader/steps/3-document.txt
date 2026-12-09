@@ -1,0 +1,37 @@
+# Round 3: one document. A PDF with problems, a form linked from two pages
+# (one link shown after a click), one with a picture of its first page, a
+# Word file, one that could not be checked, not found, could not load.
+data documents
+open /app/scans/1/documents/1
+look
+tour
+table
+open /app/scans/1/documents/2
+look
+tour
+table 2
+open /app/scans/1/documents/3
+look
+tour
+open /app/scans/1/documents/4
+look
+tour
+open /app/scans/1/documents/9
+look
+tour
+open /app/scans/1/documents/2
+tab-to Home
+key Return
+wait 4
+look
+tour
+open /app/scans/1/documents/999
+look
+tour
+answer **/api/scans/1/documents/1 500
+open /app/scans/1/documents/1
+wait 3
+answers-off
+open /app/scans/1/documents/1
+tab-to Open the file
+wait 35

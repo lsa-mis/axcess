@@ -762,3 +762,154 @@ async def test_rows_groups_and_columns_are_named_for_what_they_hold(
         await page.goto(f"{base}/app/scans/{scan_id}/{path}", wait_until="networkidle")
         groups = page.get_by_role("heading", level=2).get_by_role("button", expanded=True)
         await expect(groups.first).to_be_visible()
+
+
+# Round 2's questions, as the developer answered them (2026-12-09).
+
+
+async def test_a_group_status_says_what_happened_and_drops_an_old_message(
+    seeded_db: tuple[Path, Path, int], live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Questions 1 and 2: the server's words alone; a message left from the change before."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/{scan_id}/findings/grouped", wait_until="networkidle")
+    button = page.get_by_role("button", name=re.compile("^Change status of")).first
+    await button.press("Enter")
+    done = page.get_by_text(re.compile("^Status changed for"))
+    await expect(done).to_be_visible()
+    menu = page.get_by_role("combobox", name="New status for all:").first
+    await menu.press("ArrowDown")
+    await menu.press("ArrowDown")
+    await menu.press("Enter")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    await button.press("Enter")
+    await expect(done).to_have_count(0)
+    await _hold_then_refuse(page, "**/api/findings/bulk-status")
+    page.once("dialog", lambda dialog: dialog.accept("Seen again"))
+    await button.press("Enter")
+    await expect(page.get_by_role("alert").filter(has_text="Made-up failure.")).to_have_text(
+        "The status was not changed. Try again. Details: Made-up failure."
+    )
+
+
+async def test_a_grouped_list_names_the_status_it_is_filtered_by(
+    seeded_db: tuple[Path, Path, int], live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 3: the same number before and after a filter was not said."""
+    add_rule_check_findings(seeded_db[0], seeded_db[2])
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    for path in ("findings/grouped", "a11y/by-rule"):
+        await page.goto(
+            f"{base}/app/scans/{scan_id}/{path}?status=reviewing", wait_until="networkidle"
+        )
+        await expect(
+            page.get_by_text(re.compile(r"^\d+ issue types? with the status Reviewing\.$"))
+        ).to_be_visible()
+
+
+def test_a_criterions_status_counts_are_its_own(
+    seeded_db: tuple[Path, Path, int], client: Any
+) -> None:
+    """Question 4: the counts were the whole report's ("Reviewing 30" led to 8)."""
+    add_rule_check_findings(seeded_db[0], seeded_db[2])
+    scan_id = seeded_db[2]
+    whole = client.get(f"/api/scans/{scan_id}/a11y").json()["by_status"]
+    one = client.get(f"/api/scans/{scan_id}/a11y/findings?wcag_sc=1.1.1").json()
+    assert sum(one["by_status"].values()) == len(one["findings"])
+    assert sum(one["by_status"].values()) < sum(whole.values())
+    filtered = client.get(f"/api/scans/{scan_id}/a11y/findings?wcag_sc=1.1.1&status=new").json()
+    assert filtered["by_status"] == one["by_status"]
+
+
+async def test_deleting_a_report_from_its_page_is_said_on_reports(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 5: Reports opened, and nothing said which report had gone."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    await page.get_by_role("button", name="Delete this report", exact=True).click()
+    page.once("dialog", lambda dialog: dialog.accept())
+    await page.get_by_role("button", name="Delete report", exact=True).click()
+    note = page.get_by_role("status").filter(has_text=f"Report #{scan_id} deleted.")
+    await expect(note).to_be_visible()
+    await page.reload(wait_until="networkidle")
+    await page.evaluate("new Promise((done) => setTimeout(done, 1500))")
+    await expect(note).to_have_count(0)
+
+
+async def test_an_issue_types_pages_put_its_name_in_the_window_title(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 6: every issue type's window was "Issue evidence"."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    link = page.get_by_role("table").get_by_role("link").first
+    name = (await link.inner_text()).strip()
+    await link.click()
+    await expect(page).to_have_title(f"{name}, Issue evidence · Axcess")
+
+
+async def test_the_number_keys_say_what_a_screen_reader_uses(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 7: in Browse mode a digit goes to a heading, not to the page."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/findings/1", wait_until="networkidle")
+    await expect(page.get_by_text(re.compile("^Or press a number key:"))).to_contain_text(
+        "With a screen reader, use the menu."
+    )
+
+
+async def test_a_group_cards_focus_ring_is_drawn_inside_it(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 8: the card cut the ring off."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/{scan_id}/findings/grouped", wait_until="networkidle")
+    card = page.get_by_role("heading", level=2).get_by_role("button").first
+    await card.focus()
+    await page.keyboard.press("Shift+Tab")
+    await page.keyboard.press("Tab")
+    assert await card.evaluate("el => getComputedStyle(el).outlineOffset") == "-3px"
+
+
+async def test_a_page_with_no_title_is_named_by_its_address(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 9: every page with no title was a link called "Untitled"."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    href = await page.get_by_role("table").get_by_role("link").first.get_attribute("href")
+    assert href
+    issue = href.split("?")[0].rstrip("/")
+
+    async def untitled(route: Any) -> None:
+        answer = await route.fetch()
+        body = await answer.json()
+        body["pages"][0]["page_title"] = None
+        await route.fulfill(response=answer, json=body)
+
+    await page.route(re.compile(r"/api/scans/\d+/issues/[^/?]+(\?|$)"), untitled)
+    await page.goto(f"{base}{issue}/pages", wait_until="networkidle")
+    # The row's first cell after its header is the page's address.
+    url = await page.locator("tbody tr").first.locator("td").first.inner_text()
+    address = await page.evaluate("u => new URL(u).pathname + new URL(u).search", url)
+    await expect(page.get_by_role("link", name=f"Untitled, {address}")).to_be_visible()
+
+
+async def test_a_loading_issue_type_has_no_code_name_for_a_heading(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 10: the heading was "axe:image-alt" until the type loaded."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.route("**/api/scans/*/issues/*", lambda route: None)
+    await page.goto(f"{base}/app/scans/{scan_id}/issues/axe:image-alt")
+    await expect(page.get_by_role("heading", level=1)).to_have_text("Loading this issue type…")

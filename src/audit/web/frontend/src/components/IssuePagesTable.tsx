@@ -347,7 +347,7 @@ const IssuePageRow = memo(function IssuePageRow({
           className="-my-2.5 inline-flex min-h-target items-start gap-1 py-2.5 text-umich-blue underline underline-offset-2"
         >
           <ScanEye className="mt-0.5 h-5 w-5 shrink-0 text-fg-subtle" aria-hidden />
-          <span>{page.page_title?.trim() || <span className="font-normal">Untitled</span>}</span>
+          <PageName title={page.page_title} url={page.page_url} />
         </Link>
       </RowHeader>
       <Cell className="min-w-[14rem] max-w-md break-all text-xs text-fg-muted">{page.page_url}</Cell>
@@ -396,3 +396,32 @@ const IssuePageRow = memo(function IssuePageRow({
     </Row>
   );
 });
+
+/**
+ * A page's name in a link to it: its title, or "Untitled" and the end of
+ * its address ("Untitled, /products/3") when it has none. Every page with no
+ * title was a link called "Untitled", so a list of links, or the row headers,
+ * could not tell them apart (heard 2026-12-08; the developer's choice,
+ * 2026-12-09). SC 2.4.4 Link Purpose (In Context), Level A. Shared by the
+ * issue type's pages and an image's or a document's pages
+ * (AppearsOnPagesTable).
+ */
+export function PageName({ title, url }: { title: string | null | undefined; url: string }) {
+  const named = title?.trim();
+  if (named) return <span>{named}</span>;
+  return (
+    <span>
+      <span className="font-normal">Untitled</span>, {addressEnd(url)}
+    </span>
+  );
+}
+
+/** The path and query of an address ("/products/3"), or all of it if it does not parse. */
+function addressEnd(url: string): string {
+  try {
+    const { pathname, search } = new URL(url);
+    return `${pathname}${search}`;
+  } catch {
+    return url;
+  }
+}

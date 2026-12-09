@@ -1075,6 +1075,14 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "by_status": {
+        "accepted_risk": "integer",
+        "false_positive": "integer",
+        "in_progress": "integer",
+        "new": "integer",
+        "remediated": "integer",
+        "reviewing": "integer"
+      },
       "findings": [
         {
           "engine_evidence_json": "null",
@@ -1103,6 +1111,14 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "by_status": {
+        "accepted_risk": "integer",
+        "false_positive": "integer",
+        "in_progress": "integer",
+        "new": "integer",
+        "remediated": "integer",
+        "reviewing": "integer"
+      },
       "findings": [
         {
           "engine_evidence_json": "string",

@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Info, Lightbulb } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, blobUrl } from "../api/client";
+import { issueTypeCountLine } from "../lib/labels";
 import {
   Card,
   EmptyState,
@@ -160,7 +161,7 @@ export default function GroupedFindingsRoute() {
           />
         </TableBar>
         <TableStatus className="border-b-0">
-          {groups.length.toLocaleString()} {groups.length === 1 ? "issue type" : "issue types"}.
+          {issueTypeCountLine(groups.length, status)}
         </TableStatus>
       </Card>
 
@@ -227,7 +228,7 @@ function GroupCard({
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          className="flex min-h-target w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-muted/60"
+          className="focus-inset flex min-h-target w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-muted/60"
         >
           <span className="flex items-center gap-3">
             {open ? (

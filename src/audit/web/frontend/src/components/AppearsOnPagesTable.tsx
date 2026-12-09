@@ -2,6 +2,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { ScanEye } from "lucide-react";
 import { PagedTable, usePagedRows } from "./TablePagination";
+import { PageName } from "./IssuePagesTable";
 import {
   Cell,
   ColumnHeader,
@@ -180,7 +181,7 @@ export default function AppearsOnPagesTable<P extends AppearsOnPage>({
                         className="-my-2.5 inline-flex min-h-target items-start gap-1 py-2.5 text-umich-blue underline underline-offset-2"
                       >
                         <ScanEye className="mt-0.5 h-5 w-5 shrink-0 text-fg-subtle" aria-hidden />
-                        <span>{page.page_title?.trim() || <span className="font-normal">Untitled</span>}</span>
+                        <PageName title={page.page_title} url={page.page_url} />
                         <span className="sr-only">{linkNote}</span>
                       </Link>
                     </Cell>

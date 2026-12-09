@@ -1,4 +1,4 @@
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, PlusCircle, Trash2 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -372,6 +372,9 @@ const REMEMBERED_VIEW = ["open", "sort"] as const;
 /** How often Reports refreshes while a scan is running. */
 const RUNNING_REFRESH_MS = 5_000;
 
+/** After AppShell's "Reports page loaded" (said 250 ms after the page opens). */
+const SAID_AFTER_PAGE_MS = 1_000;
+
 export default function ScansRoute() {
   // The view lives in the URL, not in component state: the order
   // (`?sort=`), the search (`?q=`), the sites opened (`?open=`, one per
@@ -485,6 +488,26 @@ export default function ScansRoute() {
   // SC 2.4.3 Focus Order (Level A); SC 4.1.3 Status Messages (Level AA).
   const queryClient = useQueryClient();
   const [deletedNote, sayDeleted] = useBriefMessage();
+  // A report deleted from its own page ("Delete report" at the end of
+  // Issues) opens Reports, and this line says which one went, on screen and
+  // to a screen reader. Nothing did: the report was simply not in the list,
+  // which a reader learns only by looking for it (heard 2026-12-08; the
+  // developer's choice, 2026-12-09). It is said after "Reports page loaded"
+  // (AppShell), and stays on screen, since the reader did not see the row
+  // go. The address's state is cleared once it is shown, so a reload does
+  // not say it again. SC 4.1.3 Status Messages (Level AA).
+  const location = useLocation();
+  const navigate = useNavigate();
+  const deletedElsewhere = (location.state as { deletedReport?: number } | null)?.deletedReport;
+  const [elsewhereNote, setElsewhereNote] = useState("");
+  useEffect(() => {
+    if (deletedElsewhere === undefined) return;
+    const timer = window.setTimeout(() => {
+      setElsewhereNote(`Report #${deletedElsewhere} deleted.`);
+      navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+    }, SAID_AFTER_PAGE_MS);
+    return () => window.clearTimeout(timer);
+  }, [deletedElsewhere, location.pathname, location.search, navigate]);
   // Why a report was not deleted, above the table. It was beside the button,
   // in the last column, where the table's edge cut it off ("The rep"; the
   // developer asked for this place, 2026-12-08). It names the report, since it
@@ -542,6 +565,7 @@ export default function ScansRoute() {
       <PageHeader title="Reports" />
       {/* Always here, so a report's deletion is a change to its text. */}
       <StatusMessage className="sr-only">{deletedNote}</StatusMessage>
+      <StatusMessage className="mb-4 text-sm text-fg">{elsewhereNote}</StatusMessage>
 
       {!isLoading && !isError && <RunningScanNotice sites={sites} />}
 
