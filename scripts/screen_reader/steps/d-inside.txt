@@ -1,0 +1,55 @@
+# The desktop app's own window (Electron), step 7 of the plan: 2-inside.txt
+# played again, without its "data" line: the window is started on that
+# set (START=electron:SET). 720 px, the window's narrowest, stands for 335 px.
+# Round 2: what is inside the parts that open: Issues' folded sections, the
+# guidance window, and every choice of each menu.
+open /app/scans/1/issues
+tab-to What was checked
+key Return
+tab-to How this scan ran
+key Return
+tab-to What "Mostly sure"
+key Return
+tab-to Delete this report
+key Return
+tour
+open /app/scans/1/issues/axe%3Aimage-alt
+tab-to Issue guidance
+key Return
+wait 1
+key Tab x6
+key Escape
+wait 1
+open /app/findings/1
+tab-to Change status to
+key Down x7
+key Escape
+wait 1
+open /app/scans/1/findings
+tab-to Filter images
+key Return
+key Tab
+key r x18
+key Escape
+wait 1
+open /app/scans/1/a11y?wcag_sc=1.1.1
+tab-to Filter issues
+key Return
+key Tab
+key r x7
+key Escape
+wait 1
+open /app/tracking
+tab-to Filter criteria
+key Return
+key Tab
+key r x4
+key Escape
+wait 1
+open /app/tracking?view=ai
+tab-to Filter criteria
+key Return
+key Tab
+key r x8
+key x x4
+key Escape

@@ -1,0 +1,122 @@
+# Round 4: Compare reports and What changed. Reports 3 and 4 are the same site
+# (4 also ran Alfa, so one setting differs); report 1 is alone on its site.
+data reports
+open /app/scans/4/compare
+look
+tour
+open /app/scans/1/compare
+look
+tour
+open /app/scans/4/compare?compare_to=3
+wait 3
+look
+tour
+open /app/scans/4/compare?compare_to=3
+wait 3
+tab-to Report
+key Down
+key Up
+tab-to Show this report
+tab-to Go back
+key Return
+wait 2
+key Tab
+open /app/scans/4/compare?compare_to=3
+wait 3
+tab-to Close
+key Return
+wait 2
+key Tab
+answer **/api/scans/*/history* hang
+open /app/scans/4/compare?compare_to=3
+wait 3
+answers-off
+answer **/api/scans/*/history* 500
+open /app/scans/4/compare?compare_to=3
+wait 3
+look
+answers-off
+open /app/scans/4/compare?compare_to=3
+wait 3
+tab-to See what changed
+wait 35
+# What changed: report 4 against report 3.
+open /app/scans/4/compare/changes?compare_to=3
+look
+tour
+table
+open /app/scans/4/compare/changes?compare_to=3
+tab-to What do these terms mean
+key Return
+wait 2
+key Escape
+wait 1
+key Tab
+open /app/scans/4/compare/changes?compare_to=3
+tab-to Chart measure
+key Right
+wait 1
+tab-to Show as data table
+key Return
+wait 1
+key Tab
+open /app/scans/4/compare/changes?compare_to=3
+tab-to New
+key Return
+wait 1
+key Tab
+key Return
+wait 1
+key Tab
+key Return
+wait 1
+open /app/scans/4/compare/changes?compare_to=3
+tab-to Search issues
+type zzzz
+wait 1
+key ctrl+a
+type alt
+wait 1
+open /app/scans/4/compare/changes?compare_to=3
+tab-to Filter issues
+key Return
+key Tab
+key space
+wait 1
+key Escape
+wait 1
+tab-to Clear filters
+key Return
+wait 1
+open /app/scans/4/compare/changes?compare_to=3
+tab-to Difference
+key Return
+wait 1
+key Tab
+open /app/scans/4/compare/changes?compare_to=3
+tab-to What was checked in each report
+key Return
+key Insert+a
+key Down x20
+open /app/scans/4/compare/changes?compare_to=3
+tab-to What do these terms mean
+wait 35
+# The first report of a site, and failures.
+open /app/scans/3/compare/changes
+look
+tour
+answer **/api/scans/4/comparison* hang
+open /app/scans/4/compare/changes?compare_to=3
+wait 3
+answers-off
+answer **/api/scans/4/comparison* 500
+open /app/scans/4/compare/changes?compare_to=3
+wait 3
+look
+tour
+answers-off
+answer **/api/scans/*/history* 500
+open /app/scans/4/compare/changes?compare_to=3
+wait 3
+look
+answers-off

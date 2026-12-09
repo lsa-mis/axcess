@@ -1,0 +1,26 @@
+# The desktop app's own window (Electron), step 7 of the plan: 2-rule-criterion.txt
+# played again, without its "data" line: the window is started on that
+# set (START=electron:SET). 720 px, the window's narrowest, stands for 335 px.
+# The rest of the part, on another set, is left out here.
+# Round 2: the rule checks by WCAG criterion, and the occurrences of one criterion.
+open /app/scans/1/a11y
+tour
+open /app/scans/1/a11y
+tab-to WCAG 1.1.1
+key Return
+wait 2
+key Tab
+open /app/scans/1/a11y?wcag_sc=1.1.1
+tour
+table
+open /app/scans/1/a11y?wcag_sc=1.1.1
+tab-to Filter issues
+key Return
+key Tab
+key r x2
+key space
+wait 1
+key Escape
+wait 1
+open /app/scans/1/a11y?wcag_sc=9.9.9
+tour

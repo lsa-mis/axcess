@@ -1,0 +1,24 @@
+# Round 4: "read everything" stopped at "banner" on the pages whose top bar is
+# empty (the survey). A plain page with an empty banner first; then each page
+# read again after it has settled.
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-banner.html
+wait 2
+tour
+data reports
+open /app/about
+wait 3
+tour
+open /app/coverage
+wait 3
+tour
+open /app/settings
+wait 3
+tour
+data ai-on
+open /app/settings/ai
+wait 3
+tour
+data first-launch
+open /app/welcome/ai
+wait 3
+tour

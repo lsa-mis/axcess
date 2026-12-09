@@ -1,0 +1,15 @@
+# Round 4: About and Not found, used and left alone. About's links leave
+# Axcess: heard, not pressed.
+data reports
+open /app/about
+tab-to Axcess website
+wait 35
+open /app/no-such-page
+tab-to reports
+key Return
+wait 2
+key Tab
+open /app/scans/99/compare
+wait 3
+look
+tour

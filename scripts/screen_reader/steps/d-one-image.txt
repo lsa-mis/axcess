@@ -1,0 +1,20 @@
+# The desktop app's own window (Electron), step 7 of the plan: 2-one-image.txt
+# played again, without its "data" line: the window is started on that
+# set (START=electron:SET). 720 px, the window's narrowest, stands for 335 px.
+# Round 2: one image: its evidence, its status by menu and by number key, refused, slow, left alone.
+open /app/findings/1
+tour
+table
+open /app/findings/1
+tab-to Change status to
+wait 35
+open /app/findings/2
+tour
+answer **/api/findings/1 500
+open /app/findings/1
+wait 8
+tour
+answers-off
+open /app/findings/999
+wait 2
+tour

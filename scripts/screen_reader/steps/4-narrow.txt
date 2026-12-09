@@ -1,0 +1,30 @@
+# Round 4 at 320 px: the pages of this round where controls differ in a
+# narrow window.
+data reports
+size 320x800
+open /app/scans/4/compare?compare_to=3
+wait 3
+look
+tour
+open /app/scans/4/compare/changes?compare_to=3
+wait 2
+look
+tour
+open /app/coverage
+wait 2
+look
+tour
+open /app/settings
+look
+open /app/scans/3/issues
+tab-to Export report
+key Return
+wait 2
+look
+key Tab x3
+key Escape
+data ai-on
+size 320x800
+open /app/settings/ai
+wait 3
+look

@@ -1,0 +1,57 @@
+# Round 4: the Export menu of Issues. Every choice, redact, a download (saved
+# in the hidden browser), copying the fix brief, a refused download, closing.
+data reports
+open /app/scans/3/issues
+tab-to Export report
+key Return
+wait 2
+key Tab x10
+key shift+Tab x9
+key space
+wait 2
+key Tab
+key Return
+wait 3
+key Tab
+open /app/scans/3/issues
+tab-to Export report
+key Return
+wait 2
+tab-to Copy fix brief
+key Return
+wait 2
+key Tab
+answer **/api/scans/3/export/** 500
+open /app/scans/3/issues
+tab-to Export report
+key Return
+wait 2
+tab-to Written report
+key Return
+wait 3
+key Tab
+answers-off
+open /app/scans/3/issues
+tab-to Export report
+key Return
+wait 2
+key Tab
+key Escape
+wait 1
+key Return
+wait 2
+tab-to Written report
+wait 35
+answer **/api/scans/3/exports* hang
+open /app/scans/3/issues
+tab-to Export report
+key Return
+wait 3
+answers-off
+answer **/api/scans/3/exports* 500
+open /app/scans/3/issues
+tab-to Export report
+key Return
+wait 3
+look
+answers-off

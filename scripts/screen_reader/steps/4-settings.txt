@@ -1,0 +1,110 @@
+# Round 4: Settings. Each group's choices, the presets twice, reset, the
+# setting for sign-in reports (saved, refused, unreadable), left alone.
+data reports
+open /app/settings
+tab-to Low vision
+key Return
+wait 2
+key Return
+wait 2
+key Tab
+key Return
+wait 2
+key Tab
+key Return
+wait 2
+key Tab
+key Return
+wait 2
+key Return
+wait 2
+open /app/settings
+tab-to Match device
+key Right
+wait 1
+key Right
+wait 1
+key Left x2
+wait 1
+key Tab
+key Right
+wait 1
+key Left
+key Tab
+key Right
+key Left
+key Tab
+key Right
+key Right
+key Left x2
+key Tab
+key Right x4
+key Left x4
+key Tab
+key Right x2
+key Left x2
+key Tab
+key Right x2
+key Left x2
+key Tab
+key Right
+key Left
+key Tab
+key Right
+key Left
+key Tab
+key Right x2
+key Left x2
+key Tab
+key Right x2
+key Left x2
+key Tab
+key Left x2
+key Right
+key Tab
+key Right x2
+key Left x2
+key Tab
+key Right x2
+key Left x2
+key Tab
+key Right
+key Left
+key Tab
+key Right x2
+key Left x2
+key Tab
+key Right
+key Left
+key Tab
+key Right x2
+key Left x2
+key Tab
+key Right x2
+key Left x2
+key Tab
+key Right
+key Left
+key Tab
+key Right
+key Left
+key Tab
+key Right
+wait 2
+key Left
+wait 2
+tab-to Reset to defaults
+key Return
+wait 2
+key Tab
+answer **/api/program-access 500
+open /app/settings
+wait 2
+look
+tab-to Don
+key Right
+wait 2
+answers-off
+open /app/settings
+tab-to Reset to defaults
+wait 35

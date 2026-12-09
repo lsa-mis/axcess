@@ -1,0 +1,70 @@
+# The desktop app's own window (Electron), step 7 of the plan: 1-frame.txt
+# played again, without its "data" line: the window is started on that
+# set (START=electron:SET). 720 px, the window's narrowest, stands for 335 px.
+# Round 1: the frame. Skip link, side menu (open, folded, narrow), search, shortcuts, moving between pages.
+open /app/about
+# The skip link, then the first Tab after it.
+key ctrl+Home
+key Return
+key Tab
+# From one page to another with the menu, with a shortcut, and back.
+back-to Coverage
+key Return
+wait 1
+key alt+1
+wait 1
+key alt+Left
+wait 1
+# Fold the menu with its button, read it folded, unfold it.
+open /app/about
+back-to Collapse
+key Return
+key Tab x7
+key ctrl+b
+key ctrl+b
+# Search: open with its button; move; filter; no match; change a setting; close.
+back-to Search
+key Return
+key Down x3
+key Up
+type localhost
+key Down x2
+key ctrl+a
+type zzzz
+key ctrl+a
+type dark
+key Down x3
+key Return
+key Tab x3
+key Escape
+wait 1
+# Search with the shortcut, from a field, then open a result.
+open /app/scans
+tab-to Search sites
+key ctrl+k
+key Escape
+wait 1
+key ctrl+k
+type about
+key Return
+wait 1
+# The list of shortcuts.
+open /app/about
+tab-to Settings
+key question
+key Tab x2
+key Escape
+wait 1
+# Narrow: the menu.
+size 720x800
+open /app/about
+key ctrl+Home
+tab-to Open menu
+key Return
+key Tab x7
+key Escape
+key Return
+tab-to Reports
+key Return
+wait 1
+size 1280x900

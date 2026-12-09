@@ -1,0 +1,27 @@
+# The desktop app's own window (Electron), step 7 of the plan: 2-issue-pages.txt
+# played again, without its "data" line: the window is started on that
+# set (START=electron:SET). 720 px, the window's narrowest, stands for 335 px.
+# The rest of the part, on another set, is left out here.
+# Round 2: the older list of an issue type's pages, and the screenshots of one page.
+open /app/scans/1/issues/axe%3Aimage-alt/pages
+tour
+open /app/scans/1/issues/axe%3Aimage-alt/pages
+tab-to Page title
+key Return
+wait 1
+tab-to Page URL
+wait 35
+open /app/scans/1/issues/axe%3Anot-a-rule/pages
+wait 1
+tour
+open /app/scans/1/issues/axe%3Aimage-alt
+tab-to 2 screenshots
+key Return
+wait 2
+tour
+wait 35
+open /app/scans/1/issues/axe%3Aimage-alt/pages/3/screenshots
+tour
+open /app/scans/1/issues/axe%3Aimage-alt/pages/999/screenshots
+wait 1
+tour

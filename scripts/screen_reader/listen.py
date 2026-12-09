@@ -3,6 +3,7 @@
 Why and how it is used: docs/internal/screen-reader-pass-plan.md.
 
     uv run python scripts/screen_reader/listen.py start      # stays running; stop with Ctrl+C
+    uv run python scripts/screen_reader/listen.py start electron:reports   # the desktop window
     uv run python scripts/screen_reader/listen.py play NAME < steps.txt
     uv run python scripts/screen_reader/listen.py stop
 
@@ -10,6 +11,13 @@ Why and how it is used: docs/internal/screen-reader-pass-plan.md.
 a home folder of its own, and runs Orca, a silent speech engine, Chromium and
 Axcess on made-up data (``made_up_app.py``) inside it. It never touches the
 person's own desktop, Orca or ``data/audit.db``.
+
+``start electron:SET`` opens the desktop app's own window (Electron, run from
+``desktop/``) in place of Chromium. It is given a copy of the made-up SET as
+its data folder, with the AI choice already made (AI off), and starts its own
+server, from this project's Python, not through ``uv``, which could download.
+Links it would open in the person's browser go to a stub that does nothing.
+``data`` cannot change its set: start it again instead.
 
 ``play`` sends steps, one a line, and writes ``build/screen_reader/NAME/``:
 ``record.md`` (each key, Orca's words, what has focus, the screenshot) and the
@@ -26,6 +34,7 @@ screenshots. The steps:
     table [N]          the Nth table: across the header, first and last row, down a column
     controls           list every control from Chromium's accessibility tree
     wait SECONDS       record what is said while nothing is pressed
+    watch SECONDS      the same, and list what on the page changed meanwhile
     size 320x800       resize the window
     api METHOD /path [JSON]          change the made-up data through the server
     answer GLOB STATUS [JSON]        answer matching requests here (``hang``: never)
@@ -223,6 +232,8 @@ def inside(data: str) -> None:
 
 class Desktop:
     def __init__(self, data: str, orca: subprocess.Popen[bytes]) -> None:
+        self.electron = data.startswith("electron:")
+        data = data.removeprefix("electron:")
         self.orca = orca
         self.app: subprocess.Popen[bytes] | None = None
         self.address = ""
@@ -255,6 +266,10 @@ class Desktop:
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as playwright:
+            if self.electron:
+                self.page, context = self.open_electron(playwright)
+                self._served(context)
+                return
             context = playwright.chromium.launch_persistent_context(
                 str(DESKTOP / "chromium"),
                 headless=False,
@@ -270,29 +285,91 @@ class Desktop:
                 ],
             )
             self.page = context.pages[0]
-            self.page.wait_for_load_state()
-            self.cdp = context.new_cdp_session(self.page)
-            self.cdp.send("Accessibility.enable")
-            # A browser's own question ("Delete this report?") stays open until
-            # a key answers it. Playwright closes it at once unless listened to.
-            self.asking = False
-            self.page.on("dialog", lambda _dialog: None)
-            self.cdp.send("Page.enable")
-            self.cdp.on("Page.javascriptDialogOpening", lambda _event: self._asked(True))
-            self.cdp.on("Page.javascriptDialogClosed", lambda _event: self._asked(False))
-            self.settle(1.5, 15)
-            listener = socket.socket(socket.AF_UNIX)
-            address = f"{os.environ[MARK]}/play"
-            listener.bind(address)
-            listener.listen()
-            SOCKET_NOTE.write_text(json.dumps({"socket": address, "pid": os.getpid()}))
-            print("Ready.", flush=True)
-            while True:
-                connection, _ = listener.accept()
-                with connection, connection.makefile("rw") as stream:
-                    request = json.loads(stream.readline())
-                    with contextlib.suppress(BrokenPipeError):
-                        self.play(request["name"], request["steps"], stream)
+            self._served(context)
+
+    def _served(self, context: Any) -> None:
+        """Listen to the page in the window, and answer ``play`` until stopped."""
+        self.page.wait_for_load_state()
+        self.cdp = context.new_cdp_session(self.page)
+        self.cdp.send("Accessibility.enable")
+        # A browser's own question ("Delete this report?") stays open until
+        # a key answers it. Playwright closes it at once unless listened to.
+        self.asking = False
+        self.page.on("dialog", lambda _dialog: None)
+        self.cdp.send("Page.enable")
+        self.cdp.on("Page.javascriptDialogOpening", lambda _event: self._asked(True))
+        self.cdp.on("Page.javascriptDialogClosed", lambda _event: self._asked(False))
+        self.settle(1.5, 15)
+        listener = socket.socket(socket.AF_UNIX)
+        address = f"{os.environ[MARK]}/play"
+        listener.bind(address)
+        listener.listen()
+        SOCKET_NOTE.write_text(json.dumps({"socket": address, "pid": os.getpid()}))
+        print("Ready.", flush=True)
+        while True:
+            connection, _ = listener.accept()
+            with connection, connection.makefile("rw") as stream:
+                request = json.loads(stream.readline())
+                with contextlib.suppress(BrokenPipeError):
+                    self.play(request["name"], request["steps"], stream)
+
+    def open_electron(self, playwright: Any) -> tuple[Any, Any]:
+        """The desktop app's window, on a copy of the made-up data, joined over CDP."""
+        if self.app:
+            # Its own server starts on the same data; this one is not needed.
+            self.app.terminate()
+            self.app.wait(20)
+        # Electron's place for the app's data, from package.json's productName.
+        data = Path(os.environ["XDG_CONFIG_HOME"]) / "Axcess" / "data"
+        shutil.rmtree(data, ignore_errors=True)
+        shutil.copytree(
+            DESKTOP / "data", data, ignore=shutil.ignore_patterns("server.json", "logs")
+        )
+        (data / "ai").mkdir(exist_ok=True)
+        (data / "ai" / "preferences.json").write_text(
+            '{"enabled": false, "choice_recorded": true, "gpu_only": false}'
+        )
+        stubs = DESKTOP / "stubs"
+        stubs.mkdir(exist_ok=True)
+        # main.cjs runs "$AXCESS_UV_EXECUTABLE run python -m audit.desktop_server …".
+        python = stubs / "uv"
+        python.write_text(f'#!/bin/sh\nshift 2\nexec {sys.executable} "$@"\n')
+        for name in ("xdg-open", "gio", "gvfs-open"):
+            (stubs / name).write_text("#!/bin/sh\nexit 0\n")
+        for stub in stubs.iterdir():
+            stub.chmod(0o755)
+        port = 9333
+        electron = ROOT / "desktop" / "node_modules" / "electron" / "dist" / "electron"
+        self.app = _program(
+            "electron",
+            str(electron),
+            str(ROOT / "desktop"),
+            f"--remote-debugging-port={port}",
+            "--force-renderer-accessibility",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
+            env={
+                **os.environ,
+                "PATH": f"{stubs}:{os.environ['PATH']}",
+                "AXCESS_UV_EXECUTABLE": str(python),
+                "AXCESS_DISABLE_UPDATE_CHECK": "1",
+                "UV_OFFLINE": "1",
+            },
+        )
+        until = time.monotonic() + 300
+        while True:
+            if self.app.poll() is not None or time.monotonic() > until:
+                raise RuntimeError(f"The desktop app did not start; see {DESKTOP / 'electron.log'}")
+            with contextlib.suppress(Exception):
+                browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+                for context in browser.contexts:
+                    for page in context.pages:
+                        if page.url.startswith("http://127.0.0.1") and "/app/" in page.url:
+                            page.wait_for_load_state()
+                            self.address = page.url.split("/app/")[0]
+                            self.link = page.url
+                            return page, context
+                browser.close()
+            time.sleep(1)
 
     def play(self, name: str, steps: list[str], stream: Any) -> None:
         self.folder = OUT / name
@@ -416,6 +493,8 @@ class Desktop:
     # Steps. Each returns what ``play`` prints.
 
     def do_data(self, name: str) -> None:
+        if self.electron:
+            raise RuntimeError("The desktop window keeps its data: start it again with another set")
         if not self.reading:
             self.press("Insert+a", picture=False)
         self.start_app(name)
@@ -473,6 +552,16 @@ class Desktop:
     def do_wait(self, seconds: str) -> str:
         self.page.wait_for_timeout(float(seconds) * 1000)
         return "  " + (" | ".join(self.note(f"wait {seconds}s")[0]) or "(nothing)")
+
+    def do_watch(self, seconds: str) -> str:
+        """What changes on the page while nothing is pressed: a change can
+        stop Orca's "read everything"."""
+        self.page.evaluate(_WATCH)
+        self.page.wait_for_timeout(float(seconds) * 1000)
+        changed = self.page.evaluate("window.__changes.splice(0)")
+        said = self.note(f"watch {seconds}s")[0]
+        self.lines += [f"  - changed: {change}" for change in changed[:40]]
+        return f"  {' | '.join(said) or '(nothing)'}; {len(changed)} changes"
 
     def do_size(self, size: str) -> None:
         width, height = size.split("x")
@@ -703,6 +792,25 @@ _VISIBLE_TEXT = """() => {
     found.push(text);
   }
   return found;
+}"""
+
+
+_WATCH = """() => {
+  window.__changes = [];
+  const name = (node) => {
+    const element = node.nodeType === 1 ? node : node.parentElement;
+    if (!element) return "?";
+    const id = element.id ? `#${element.id}` : "";
+    const text = (element.textContent || "").trim().slice(0, 40);
+    const kind = String(element.className).slice(0, 40);
+    return `${element.tagName.toLowerCase()}${id}.${kind} “${text}”`;
+  };
+  new MutationObserver((records) => {
+    for (const record of records) {
+      const what = record.attributeName ? ` ${record.attributeName}` : "";
+      window.__changes.push(`${record.type}${what}: ${name(record.target)}`);
+    }
+  }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 }"""
 
 

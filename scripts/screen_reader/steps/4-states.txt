@@ -1,0 +1,29 @@
+# Round 4: the Page inspector's page-state picker, left from round 3. The set
+# "states" is one scan, on this computer, of the fixture site's notifications
+# menu, with Click-Through, so its page has saved page states. Its pages are
+# on this computer, so the inspector never loads an outside page.
+data states
+open /app/scans/1/pages
+look
+tour
+open /app/scans/1/pages/1
+look
+tour
+open /app/scans/1/pages/1/inspect
+wait 3
+look
+tour
+open /app/scans/1/pages/1/inspect
+wait 3
+tab-to Page state
+key Down
+wait 2
+key Down
+wait 2
+key Up
+wait 2
+key Tab
+open /app/scans/1/pages/1/inspect
+wait 3
+tab-to Page state
+wait 35

@@ -1,0 +1,98 @@
+# Round 4: What Axcess checks and What Axcess found. The version menu, the
+# type tiles, search, the criterion squares, the panel, the parts that open;
+# the reports menu, Group by, open every group; loading, error, no reports.
+data reports
+open /app/coverage
+tab-to WCAG version
+key Down
+wait 2
+key Up
+wait 2
+tab-to Axcess partly checks
+key Return
+wait 2
+key Return
+wait 2
+open /app/coverage
+tab-to For example
+type contrast
+wait 2
+key ctrl+a
+type zzzz
+wait 2
+open /app/coverage?criterion=1.4.3
+wait 2
+look
+tab-to 1.4.3
+key Right
+wait 1
+key Return
+wait 2
+key Down
+wait 1
+tab-to Details for developers
+key Return
+key Insert+a
+key Down x8
+open /app/coverage
+tab-to Numbers for each criterion
+key Return
+key Insert+a
+key Down x8
+open /app/coverage
+tab-to Rule check (axe)
+key Return
+key Insert+a
+key Down x6
+open /app/coverage?criterion=4.1.1
+wait 2
+look
+open /app/coverage
+tab-to WCAG version
+wait 35
+answer **/api/coverage/checks* hang
+open /app/coverage
+wait 3
+answers-off
+answer **/api/coverage/checks* 500
+open /app/coverage
+wait 3
+look
+tour
+answers-off
+open /app/coverage/found
+tab-to Reports to count
+key Down
+wait 2
+key Down
+wait 2
+tab-to Group by
+key Down
+wait 2
+key Down
+wait 2
+key Down
+wait 2
+tab-to Open every group
+key Return
+wait 2
+key Return
+wait 2
+open /app/coverage/found
+tab-to Keyboard
+key Return
+wait 1
+key Tab
+open /app/coverage/found
+tab-to Reports to count
+wait 35
+answer **/api/coverage/found* hang
+open /app/coverage/found
+wait 3
+answers-off
+answer **/api/coverage/found* 500
+open /app/coverage/found
+wait 3
+look
+tour
+answers-off

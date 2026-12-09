@@ -1,0 +1,12 @@
+# Round 4: what changes on Settings and What Axcess checks while nothing is
+# pressed. On both, "read everything" stops early, even after a wait.
+data reports
+open /app/settings
+wait 3
+watch 5
+open /app/coverage
+wait 3
+watch 5
+open /app/about
+wait 3
+watch 5

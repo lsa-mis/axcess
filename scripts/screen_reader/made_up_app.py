@@ -19,6 +19,9 @@ from the same reports. The sets are built once, in ``build/screen_reader/sets``:
                   that link to them
     first-launch  the desktop app before the AI choice; AI is a stand-in
     ai-on         the desktop app with the stand-in AI set up, and the reports
+    states        one real scan, on this computer, of the fixture site's
+                  notifications menu, so Click-Through saves page states for
+                  the Page inspector's page-state picker
 
 Two copies of the fixture site are served: a quick one, and a slow one for
 listening to a scan while it runs. The sign-in windows are the test suite's
@@ -269,7 +272,7 @@ def seed(name: str, folder: Path) -> None:
         connection.close()
 
 
-def add_real_scans(server: Any, database: Path) -> None:
+def add_real_scans(server: Any, database: Path, states_only: bool = False) -> None:
     """Scan the fixture site as a person would: through the app's own server."""
     import httpx
 
@@ -303,6 +306,9 @@ def add_real_scans(server: Any, database: Path) -> None:
             raise RuntimeError(f"The scan of {url} did not finish")
 
         site = f"http://localhost:{QUICK_SITE}/"
+        if states_only:
+            scan(f"{site}interaction/notifications_menu.html", max_pages=1)
+            return
         scan(site, max_pages=6)
         scan(site, max_pages=14, scan_engine="both")
         scan(f"http://localhost:{SLOW_SITE}/", stop_after_pages=2, workers=1)
@@ -375,6 +381,8 @@ def main() -> None:
             raise SystemExit("The server did not start")
         if building and name in ("reports", "ai-on"):
             add_real_scans(running, folder / "audit.db")
+        if building and name == "states":
+            add_real_scans(running, folder / "audit.db", states_only=True)
         if building:
             copy = SETS / f"{name}.part"
             shutil.rmtree(copy, ignore_errors=True)

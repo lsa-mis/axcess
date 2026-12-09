@@ -1,0 +1,140 @@
+# Round 4: the sign-in report pages, with stand-in answers for the server's
+# sign-in API (the made-up app has no trusted sign-in proxy). Nothing here
+# reaches a helper app, a proxy or a website. Every status, the pairing code,
+# the issue index, manual checks, failures, and 35 seconds with focus on a
+# control while the identity check repeats every 15 seconds.
+data reports
+answer **/api/protected-scans/identity-context 200 {"subject_fingerprint":"made-up-person"}
+answer **/api/protected-scans/70/companion 200 {"companion":null}
+answer **/api/protected-scans/70 200 {"scan_id":70,"protection_status":"awaiting_authentication","target_owner":"Made-up team","environment":"staging","data_classification":"sensitive","authorized_by":"made-up-approval","authorization_acknowledged":true,"least_privilege_account_acknowledged":true,"target_origin_count":1,"auth_origin_count":1,"cdn_origin_count":0,"target_scope_fingerprint":"abc123","auth_scope_fingerprint":"def456","cdn_scope_fingerprint":null,"allow_local_ai":false,"local_ai_acknowledged":false,"cleanup_at":"2026-12-23 14:05:00","evidence_purged_at":null,"key_destroyed_at":null,"is_evidence_available":true,"created_at":"2026-12-09 14:05:00","updated_at":"2026-12-09 14:09:30","progress":{"pages_indexed":12,"issue_occurrences":31,"axe_occurrences":20,"alfa_failed_occurrences":6,"alfa_review_occurrences":3,"probe_occurrences":2}}
+open /app/scans/70/protected
+look
+tour
+open /app/scans/70/protected
+tab-to Helper app certificate
+type AA:BB:CC
+key Tab
+answer **/api/protected-scans/70/agent-enrollments 200 {"enrollment_id":"e1","pairing_code":"MADE-UP-CODE-1234","expires_at":"2026-12-09 15:05:00","companion_command":"axcess-helper pair --report 70","companion_run_command":"axcess-helper scan --report 70"}
+key Return
+wait 2
+look
+key Tab
+key Tab
+key Tab
+tab-to Hide
+key Return
+wait 1
+open /app/scans/70/protected
+tab-to Stop sign-in scan
+wait 35
+answers-off
+answer **/api/protected-scans/identity-context 200 {"subject_fingerprint":"made-up-person"}
+answer **/api/protected-scans/70/companion 200 {"companion":{"enrollment_id":"e1","status":"claimed","companion_run_command":"axcess-helper scan --report 70"}}
+answer **/api/protected-scans/70 200 {"scan_id":70,"protection_status":"authentication_required","target_owner":"Made-up team","environment":"staging","data_classification":"sensitive","authorized_by":"made-up-approval","authorization_acknowledged":true,"least_privilege_account_acknowledged":true,"target_origin_count":1,"auth_origin_count":1,"cdn_origin_count":0,"target_scope_fingerprint":"abc123","auth_scope_fingerprint":"def456","cdn_scope_fingerprint":null,"allow_local_ai":false,"local_ai_acknowledged":false,"cleanup_at":"2026-12-23 14:05:00","evidence_purged_at":null,"key_destroyed_at":null,"is_evidence_available":true,"created_at":"2026-12-09 14:05:00","updated_at":"2026-12-09 14:09:30","progress":{"pages_indexed":12,"issue_occurrences":31,"axe_occurrences":20,"alfa_failed_occurrences":6,"alfa_review_occurrences":3,"probe_occurrences":2}}
+open /app/scans/70/protected
+look
+tour
+answers-off
+answer **/api/protected-scans/identity-context 200 {"subject_fingerprint":"made-up-person"}
+answer **/api/protected-scans/70/companion 200 {"companion":{"enrollment_id":"e1","status":"claimed","companion_run_command":"axcess-helper scan --report 70"}}
+answer **/api/protected-scans/70 200 {"scan_id":70,"protection_status":"running","target_owner":"Made-up team","environment":"staging","data_classification":"sensitive","authorized_by":"made-up-approval","authorization_acknowledged":true,"least_privilege_account_acknowledged":true,"target_origin_count":1,"auth_origin_count":1,"cdn_origin_count":0,"target_scope_fingerprint":"abc123","auth_scope_fingerprint":"def456","cdn_scope_fingerprint":null,"allow_local_ai":false,"local_ai_acknowledged":false,"cleanup_at":"2026-12-23 14:05:00","evidence_purged_at":null,"key_destroyed_at":null,"is_evidence_available":true,"created_at":"2026-12-09 14:05:00","updated_at":"2026-12-09 14:09:30","progress":{"pages_indexed":12,"issue_occurrences":31,"axe_occurrences":20,"alfa_failed_occurrences":6,"alfa_review_occurrences":3,"probe_occurrences":2}}
+open /app/scans/70/protected
+look
+tour
+answers-off
+answer **/api/protected-scans/identity-context 200 {"subject_fingerprint":"made-up-person"}
+answer **/api/protected-scans/70/companion 200 {"companion":null}
+answer **/api/protected-scans/70 200 {"scan_id":70,"protection_status":"failed","target_owner":"Made-up team","environment":"staging","data_classification":"sensitive","authorized_by":"made-up-approval","authorization_acknowledged":true,"least_privilege_account_acknowledged":true,"target_origin_count":1,"auth_origin_count":1,"cdn_origin_count":0,"target_scope_fingerprint":"abc123","auth_scope_fingerprint":"def456","cdn_scope_fingerprint":null,"allow_local_ai":false,"local_ai_acknowledged":false,"cleanup_at":"2026-12-23 14:05:00","evidence_purged_at":null,"key_destroyed_at":null,"is_evidence_available":true,"created_at":"2026-12-09 14:05:00","updated_at":"2026-12-09 14:09:30","progress":{"pages_indexed":12,"issue_occurrences":31,"axe_occurrences":20,"alfa_failed_occurrences":6,"alfa_review_occurrences":3,"probe_occurrences":2}}
+open /app/scans/70/protected
+look
+tour
+answers-off
+answer **/api/protected-scans/identity-context 200 {"subject_fingerprint":"made-up-person"}
+answer **/api/protected-scans/70/companion 200 {"companion":{"enrollment_id":"e1","status":"claimed","companion_run_command":"axcess-helper scan --report 70"}}
+answer **/api/protected-scans/70 200 {"scan_id":70,"protection_status":"interrupted","target_owner":"Made-up team","environment":"staging","data_classification":"sensitive","authorized_by":"made-up-approval","authorization_acknowledged":true,"least_privilege_account_acknowledged":true,"target_origin_count":1,"auth_origin_count":1,"cdn_origin_count":0,"target_scope_fingerprint":"abc123","auth_scope_fingerprint":"def456","cdn_scope_fingerprint":null,"allow_local_ai":false,"local_ai_acknowledged":false,"cleanup_at":"2026-12-23 14:05:00","evidence_purged_at":null,"key_destroyed_at":null,"is_evidence_available":true,"created_at":"2026-12-09 14:05:00","updated_at":"2026-12-09 14:09:30","progress":{"pages_indexed":12,"issue_occurrences":31,"axe_occurrences":20,"alfa_failed_occurrences":6,"alfa_review_occurrences":3,"probe_occurrences":2}}
+open /app/scans/70/protected
+look
+tour
+answers-off
+answer **/api/protected-scans/identity-context 200 {"subject_fingerprint":"made-up-person"}
+answer **/api/protected-scans/70/companion 200 {"companion":{"enrollment_id":"e1","status":"claimed","companion_run_command":"axcess-helper scan --report 70"}}
+answer **/api/protected-scans/70 200 {"scan_id":70,"protection_status":"authentication_required","target_owner":"Made-up team","environment":"staging","data_classification":"sensitive","authorized_by":"made-up-approval","authorization_acknowledged":true,"least_privilege_account_acknowledged":true,"target_origin_count":1,"auth_origin_count":1,"cdn_origin_count":0,"target_scope_fingerprint":"abc123","auth_scope_fingerprint":"def456","cdn_scope_fingerprint":null,"allow_local_ai":false,"local_ai_acknowledged":false,"cleanup_at":"2026-12-23 14:05:00","evidence_purged_at":null,"key_destroyed_at":null,"is_evidence_available":true,"created_at":"2026-12-09 14:05:00","updated_at":"2026-12-09 14:09:30","progress":{"pages_indexed":12,"issue_occurrences":31,"axe_occurrences":20,"alfa_failed_occurrences":6,"alfa_review_occurrences":3,"probe_occurrences":2}}
+answer **/api/protected-scans/70/companion-start 200 {"ok":true,"protection_status":"authentication_required"}
+open /app/scans/70/protected
+tab-to Open the browser
+key Return
+wait 2
+key Tab
+answer **/api/protected-scans/70/companion-start 500
+open /app/scans/70/protected
+tab-to Open the browser
+key Return
+wait 2
+key Tab
+answer **/api/protected-scans/70/stop 200 {"scan_id":70,"protection_status":"interrupted","target_owner":"Made-up team","environment":"staging","data_classification":"sensitive","authorized_by":"made-up-approval","authorization_acknowledged":true,"least_privilege_account_acknowledged":true,"target_origin_count":1,"auth_origin_count":1,"cdn_origin_count":0,"target_scope_fingerprint":"abc123","auth_scope_fingerprint":"def456","cdn_scope_fingerprint":null,"allow_local_ai":false,"local_ai_acknowledged":false,"cleanup_at":"2026-12-23 14:05:00","evidence_purged_at":null,"key_destroyed_at":null,"is_evidence_available":true,"created_at":"2026-12-09 14:05:00","updated_at":"2026-12-09 14:09:30","progress":{"pages_indexed":12,"issue_occurrences":31,"axe_occurrences":20,"alfa_failed_occurrences":6,"alfa_review_occurrences":3,"probe_occurrences":2}}
+open /app/scans/70/protected
+tab-to Stop sign-in scan
+key Return
+wait 1
+key Return
+wait 2
+key Tab
+answers-off
+answer **/api/protected-scans/identity-context 200 {"subject_fingerprint":"made-up-person"}
+answer **/api/protected-scans/70/companion 200 {"companion":{"enrollment_id":"e1","status":"claimed","companion_run_command":"axcess-helper scan --report 70"}}
+answer **/api/protected-scans/70 200 {"scan_id":70,"protection_status":"completed","target_owner":"Made-up team","environment":"staging","data_classification":"sensitive","authorized_by":"made-up-approval","authorization_acknowledged":true,"least_privilege_account_acknowledged":true,"target_origin_count":1,"auth_origin_count":1,"cdn_origin_count":0,"target_scope_fingerprint":"abc123","auth_scope_fingerprint":"def456","cdn_scope_fingerprint":null,"allow_local_ai":false,"local_ai_acknowledged":false,"cleanup_at":"2026-12-23 14:05:00","evidence_purged_at":null,"key_destroyed_at":null,"is_evidence_available":true,"created_at":"2026-12-09 14:05:00","updated_at":"2026-12-09 14:09:30","progress":{"pages_indexed":12,"issue_occurrences":31,"axe_occurrences":20,"alfa_failed_occurrences":6,"alfa_review_occurrences":3,"probe_occurrences":2}}
+answer **/api/protected-scans/70/issue-index 200 {"scan_id":70,"groups":[{"source_layer":"axe","rule_id":"image-alt","wcag_sc":"1.1.1","wcag_level":"A","impact":"critical","engine_outcome":"failed","occurrence_count":12,"page_count":5},{"source_layer":"alfa","rule_id":"sia-r62","wcag_sc":"1.4.1","wcag_level":"A","impact":null,"engine_outcome":"cant_tell","occurrence_count":3,"page_count":2},{"source_layer":"keyboard","rule_id":"focus-trap","wcag_sc":"2.1.2","wcag_level":"A","impact":"serious","engine_outcome":"failed","occurrence_count":1,"page_count":1}],"manual_verification_required":true,"evidence_available":true}
+answer **/api/protected-scans/70/manual-checks 200 {"scan_id":70,"checks":[{"criterion":{"sc":"1.1.1","name":"Non-text Content","level":"A","method":"partial","manual_check":"Check that each image has a text alternative that serves the same purpose."},"outcome":"not_started","tested_at":null,"updated_at":null},{"criterion":{"sc":"2.1.1","name":"Keyboard","level":"A","method":"manual","manual_check":"Use every control with the keyboard alone."},"outcome":"pass","tested_at":"2026-12-09 14:20:00","updated_at":"2026-12-09 14:20:00"}]}
+open /app/scans/70/protected
+look
+tour
+open /app/scans/70/protected
+tab-to Download
+answer **/api/protected-scans/70/exports/redacted 500
+key Return
+wait 2
+key Tab
+open /app/scans/70/protected/issues
+look
+tour
+table
+open /app/scans/70/protected/manual-checks
+look
+tour
+open /app/scans/70/protected/manual-checks
+tab-to Result
+key Down
+key Down
+answer **/api/protected-scans/70/manual-checks/* 500
+tab-to Save
+key Return
+wait 2
+key Tab
+open /app/scans/70/protected/manual-checks
+tab-to Save
+wait 35
+answers-off
+answer **/api/protected-scans/identity-context 403
+open /app/scans/70/protected
+look
+tour
+answers-off
+answer **/api/protected-scans/identity-context 200 {"subject_fingerprint":"made-up-person"}
+open /app/scans/0/protected
+look
+tour
+answer **/api/protected-scans/70 404
+open /app/scans/70/protected
+look
+answers-off
+answer **/api/protected-scans/identity-context 200 {"subject_fingerprint":"made-up-person"}
+answer **/api/protected-scans/70 200 {"scan_id":70,"protection_status":"completed","target_owner":"Made-up team","environment":"staging","data_classification":"sensitive","authorized_by":"made-up-approval","authorization_acknowledged":true,"least_privilege_account_acknowledged":true,"target_origin_count":1,"auth_origin_count":1,"cdn_origin_count":0,"target_scope_fingerprint":"abc123","auth_scope_fingerprint":"def456","cdn_scope_fingerprint":null,"allow_local_ai":false,"local_ai_acknowledged":false,"cleanup_at":"2026-12-23 14:05:00","evidence_purged_at":null,"key_destroyed_at":null,"is_evidence_available":true,"created_at":"2026-12-09 14:05:00","updated_at":"2026-12-09 14:09:30","progress":{"pages_indexed":12,"issue_occurrences":31,"axe_occurrences":20,"alfa_failed_occurrences":6,"alfa_review_occurrences":3,"probe_occurrences":2}}
+answer **/api/protected-scans/70/issue-index 500
+answer **/api/protected-scans/70/manual-checks 500
+open /app/scans/70/protected/issues
+look
+tour
+open /app/scans/70/protected/manual-checks
+look
+tour
+answers-off

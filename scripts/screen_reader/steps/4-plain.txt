@@ -1,0 +1,23 @@
+# Round 4: plain HTML pages for two oddities left from round 3 ("Still open"),
+# to tell our faults from Orca's and Chromium's. A hint that wraps (A as built,
+# with keys and spans; B plain words), and a sort button whose words change
+# (A: the chip is a new element; B: its text changes; C: no chip).
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-wrap.html
+key ctrl+Home
+key Down x8
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-sort.html
+tab-to Load result
+key Return
+wait 1
+key Return
+wait 1
+key Tab
+key Return
+wait 1
+key Return
+wait 1
+key Tab
+key Return
+wait 1
+key Return
+wait 1

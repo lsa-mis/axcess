@@ -1,0 +1,25 @@
+# The desktop app's own window (Electron), step 7 of the plan: 2-lists-failed.txt
+# played again, without its "data" line: the window is started on that
+# set (START=electron:SET). 720 px, the window's narrowest, stands for 335 px.
+# Round 2: the older lists when they cannot load, and an image's pages in a group.
+answer **/api/scans/1/a11y 500
+open /app/scans/1/a11y
+wait 8
+answers-off
+answer **/api/scans/1/a11y/findings* 500
+open /app/scans/1/a11y?wcag_sc=1.1.1
+wait 8
+answers-off
+answer **/api/scans/1/a11y/by-rule* 500
+open /app/scans/1/a11y/by-rule
+wait 8
+answers-off
+answer **/api/scans/1/findings/grouped* 500
+open /app/scans/1/findings/grouped
+wait 8
+answers-off
+open /app/scans/1/findings/grouped
+tab-to 1 page with this image
+key Return
+wait 1
+key Tab x2

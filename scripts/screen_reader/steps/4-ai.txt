@@ -1,0 +1,84 @@
+# Round 4: AI features (desktop app, stand-in AI: it downloads nothing and
+# stops at a quarter). The sizes, the parts that open, a download, pausing,
+# resuming, removing AI (kept, then done), failures; and the welcome.
+data ai-on
+open /app/settings/ai
+wait 3
+tab-to Small
+key Down
+wait 1
+key Down
+wait 1
+key Down
+wait 1
+key Up x3
+wait 1
+tab-to Model names
+key Return
+key Insert+a
+key Down x10
+open /app/settings/ai
+wait 3
+tab-to Download
+key Return
+wait 4
+look
+tour
+open /app/settings/ai
+wait 3
+tab-to Pause
+key Return
+wait 3
+key Tab
+tab-to Resume
+key Return
+wait 3
+open /app/settings/ai
+wait 3
+tab-to Remove AI
+key Return
+wait 1
+key Tab
+key Return
+wait 2
+key Tab
+open /app/settings/ai
+wait 3
+tab-to Remove AI
+key Return
+wait 1
+tab-to Yes, remove
+key Return
+wait 3
+key Tab
+look
+open /app/settings/ai
+wait 3
+look
+tour
+tab-to Your own model
+key Down
+wait 2
+look
+tour
+open /app/settings/ai
+wait 3
+tab-to Back to Settings
+wait 35
+answer **/api/ai/plan* 404
+open /app/settings/ai
+wait 3
+look
+answers-off
+answer **/api/ai/plan* 500
+open /app/settings/ai
+wait 3
+look
+answers-off
+answer **/api/ai/plan* hang
+open /app/settings/ai
+wait 3
+answers-off
+open /app/settings
+look
+tour

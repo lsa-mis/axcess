@@ -1,0 +1,37 @@
+# Round 4: every page of this round read four ways, to list its controls
+# before the key steps are written: What Axcess checks (both views), Settings,
+# AI setup, About, Not found, Issues' Export menu.
+data reports
+open /app/coverage
+look
+tour
+open /app/coverage/found
+look
+tour
+open /app/settings
+look
+tour
+open /app/about
+look
+tour
+open /app/no-such-page
+look
+tour
+open /app/scans/3/issues
+tab-to Export report
+key Return
+wait 2
+look
+tour
+data ai-on
+open /app/settings/ai
+look
+tour
+data first-launch
+open /app/welcome/ai
+look
+tour
+data empty
+open /app/coverage/found
+look
+tour

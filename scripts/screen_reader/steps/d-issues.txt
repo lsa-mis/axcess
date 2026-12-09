@@ -1,0 +1,60 @@
+# The desktop app's own window (Electron), step 7 of the plan: 2-issues.txt
+# played again, without its "data" line: the window is started on that
+# set (START=electron:SET). 720 px, the window's narrowest, stands for 335 px.
+# Round 2: the Issues table. Read it, sort, search, filter, page numbers, the closed sections, left alone.
+open /app/scans/1/issues
+tour
+table
+open /app/scans/1/issues
+tab-to Issue occurrences
+key Return
+wait 1
+key Return
+wait 1
+back-to Back to recommended
+key Return
+wait 1
+key Tab
+open /app/scans/1/issues
+tab-to Search issues
+type image
+wait 1
+key ctrl+a
+type zzzz
+wait 1
+key ctrl+a
+key BackSpace
+wait 1
+tab-to Filter issues
+key Return
+key Tab x13
+key Escape
+wait 1
+key Return
+key Tab x2
+key space
+wait 1
+key space
+wait 1
+key space
+wait 1
+key Escape
+wait 1
+tab-to Clear filters
+key Return
+wait 1
+key Tab
+open /app/scans/1/issues
+tab-to Next page
+key Return
+wait 1
+key Tab
+key shift+Tab
+open /app/scans/1/issues
+tab-to What was checked
+key Return
+wait 1
+key Tab
+open /app/scans/1/issues
+tab-to Delete this report
+wait 35

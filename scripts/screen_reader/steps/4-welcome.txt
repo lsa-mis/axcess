@@ -1,0 +1,25 @@
+# Round 4: the AI welcome of the desktop app's first start: refused, then
+# each choice.
+data first-launch
+answer **/api/ai/preferences 500
+open /app/welcome/ai
+tab-to Continue without AI
+key Return
+wait 3
+key Tab
+answers-off
+open /app/welcome/ai
+tab-to Continue without AI
+key Return
+wait 4
+key Tab
+data first-launch
+open /app/welcome/ai
+tab-to Set up AI features
+key Return
+wait 4
+key Tab
+data first-launch
+open /app/welcome/ai
+tab-to Set up AI features
+wait 35
