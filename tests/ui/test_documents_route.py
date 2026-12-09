@@ -1423,7 +1423,8 @@ async def test_a_long_list_has_the_pager_under_the_table_too(
     assert table_box and end_box
     assert end_box["y"] >= table_box["y"] + table_box["height"], (table_box, end_box)
     await end.get_by_role("button", name="Next page of documents").click()
-    await expect(top.get_by_role("status")).to_contain_text("Page 2 of 2")
+    await expect(page.get_by_role("status").filter(has_text="Page 2 of 2")).to_have_count(1)
+    await expect(top).to_contain_text("Page 2 of 2")
     await expect(top).to_be_focused()
 
 

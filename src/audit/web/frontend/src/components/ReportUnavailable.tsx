@@ -1,5 +1,7 @@
+import { useEffect } from "react";
 import { ApiError } from "../api/client";
-import { EmptyState, LinkButton } from "./ui";
+import { useBriefMessage } from "../hooks/useBriefMessage";
+import { EmptyState, LinkButton, StatusMessage } from "./ui";
 
 /**
  * The whole page when a report cannot be shown: what happened as the page's
@@ -13,9 +15,13 @@ import { EmptyState, LinkButton } from "./ui";
  * (2026-12-08). SC 2.4.6 Headings and Labels and SC 3.2.4 Consistent
  * Identification (both Level AA).
  *
- * An alert, as the red sentence was: the page arrives after "Loading
- * report…", and focus is already elsewhere (SC 4.1.3 Status Messages, Level
- * AA).
+ * It is also said when it appears, because it arrives after "Loading
+ * report…", when focus is already elsewhere (SC 4.1.3 Status Messages, Level
+ * AA): the title and the sentence, once, from a message of its own. Rejected:
+ * the whole card as an alert, as it was for a day. An alert is for a short
+ * message, not for a page with a heading and a button: Orca read all of it
+ * again each time the reader moved into the card, and "read everything"
+ * stopped in front of it (heard 2026-12-08).
  */
 export default function ReportUnavailable({ error, access = false }: {
   error: unknown;
@@ -54,8 +60,10 @@ export function PageUnavailable({ title, message, to, goTo }: {
   /** The button's words: the place it goes. */
   goTo: string;
 }) {
+  const [said, say] = useBriefMessage();
+  useEffect(() => say(`${title}. ${message}`), [title, message, say]);
   return (
-    <div role="alert">
+    <>
       <EmptyState
         level={1}
         title={title}
@@ -66,7 +74,9 @@ export function PageUnavailable({ title, message, to, goTo }: {
           </LinkButton>
         }
       />
-    </div>
+      {/* After the card, so the page still starts with its heading. */}
+      <StatusMessage className="sr-only">{said}</StatusMessage>
+    </>
   );
 }
 

@@ -984,8 +984,9 @@ async def test_pager_under_the_table_turns_the_page_and_returns_focus_to_the_top
     # Under the last row, and saying the same range in words.
     region_box, end_box = await region.bounding_box(), await end.bounding_box()
     assert region_box and end_box and end_box["y"] >= region_box["y"] + region_box["height"] - 1
-    await playwright_async.expect(top.get_by_role("status")).to_have_count(1)
-    await playwright_async.expect(end.get_by_role("status")).to_have_count(0)
+    # Nothing is said on arrival.
+    said = page.get_by_role("status").filter(has_text="Showing")
+    await playwright_async.expect(said).to_have_count(0)
     await playwright_async.expect(end).to_contain_text(
         "Showing 1\u201310 of 12 issue types · Page 1 of 2"
     )
@@ -995,7 +996,8 @@ async def test_pager_under_the_table_turns_the_page_and_returns_focus_to_the_top
     await page.keyboard.press("Enter")
     await page.wait_for_url("**page=2*")
     await playwright_async.expect(top).to_be_focused()
-    await playwright_async.expect(top.get_by_role("status")).to_have_text(
+    # Said once for the two pagers.
+    await playwright_async.expect(said).to_have_text(
         "Showing 11\u201312 of 12 issue types · Page 2 of 2"
     )
     top_box = await top.bounding_box()

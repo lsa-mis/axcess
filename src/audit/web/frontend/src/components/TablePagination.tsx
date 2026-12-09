@@ -116,6 +116,19 @@ export function usePagedRows<T>(
   };
 }
 
+/** Where the reader is in the rows, in words: "Showing 11–20 of 24 pages · Page 2 of 3". */
+function range({
+  page,
+  pages,
+  total,
+  pageSize,
+  noun,
+}: Pick<TablePaginationProps, "page" | "pages" | "total" | "pageSize" | "noun">): string {
+  const first = (page - 1) * pageSize + 1;
+  const last = Math.min(page * pageSize, total);
+  return `Showing ${first.toLocaleString()}–${last.toLocaleString()} of ${total.toLocaleString()} ${noun} · Page ${page} of ${pages}`;
+}
+
 /**
  * The page buttons to show: every page when there are few, otherwise the
  * first, the last, and the current page with its neighbours, with a gap
@@ -188,11 +201,8 @@ export type TablePaginationProps = {
  * a second way to do something (SC 3.2.4 Consistent Identification, Level
  * AA). What keeps two copies from getting in each other's way:
  *
- * - Only the top pager announces the range, so a page turn is read once, not
- *   twice (SC 4.1.3 Status Messages, Level AA), and only when it changes:
- *   while the shown line was itself a live region, Orca said "Showing 1–10
- *   of 24 pages · Page 1 of 3" on opening a screen, twice on an issue type's,
- *   before the page's own name (heard 2026-12-08).
+ * - Neither pager is a live region: `PagedTable` says the range, once for
+ *   the two of them, when it changes (SC 4.1.3 Status Messages, Level AA).
  * - Each is a navigation landmark, so their names differ ("Issues: page
  *   controls" and "Issues: page controls under the table"); two landmarks
  *   of one kind need different names to be told apart in a screen
@@ -230,8 +240,7 @@ export function TablePagination({
 }: TablePaginationProps) {
   if (pages <= 1) return null;
   const end = place === "end";
-  const first = (page - 1) * pageSize + 1;
-  const last = Math.min(page * pageSize, total);
+  const where = range({ page, pages, total, pageSize, noun });
   const name = label.toLowerCase();
   const go = (next: number) => {
     if (disabled || next < 1 || next > pages || next === page) return;
@@ -240,7 +249,6 @@ export function TablePagination({
     // now; why it does is in the comment above this component.
     if (end) document.getElementById(pagerId)?.focus();
   };
-  const where = `Showing ${first.toLocaleString()}–${last.toLocaleString()} of ${total.toLocaleString()} ${noun} · Page ${page} of ${pages}`;
   const pager = (
     <nav
       id={end ? undefined : pagerId}
@@ -253,7 +261,6 @@ export function TablePagination({
       className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-xs focus:outline-none focus-visible:shadow-focus"
     >
       <p className="text-sm text-fg-muted">{where}</p>
-      {!end && <ChangeMessage text={where} />}
       <ul className="flex flex-wrap items-center gap-2">
         <li>
           <Button
@@ -327,6 +334,14 @@ export function TablePagination({
  * different names, a page turn from the end pager moves focus to the top
  * one) is in the comment on `TablePagination`, above, and is unchanged.
  *
+ * It also says the range to a screen reader when it changes: a page turn, or
+ * the pager coming back when a search is cleared. It does not speak the first
+ * time a pager is shown. While the pager's own line was a live region, Orca
+ * said "Showing 1–10 of 24 pages · Page 1 of 3" on opening a screen, twice on
+ * an issue type's, before the page's own name (heard 2026-12-08). The message
+ * is here and not in the pager, because the pager goes while there is one
+ * page, and what is not on the page cannot speak.
+ *
  * `top` draws the bar over the table and is given the top pager, or null
  * when there is one page or no `pagination`. A screen with search or
  * filters passes its own `top`, which draws its `TableBar` (or a toolbar
@@ -353,9 +368,14 @@ export function PagedTable({
   children: ReactNode;
 }) {
   const pager = pagination && pagination.pages > 1 ? <TablePagination {...pagination} /> : null;
+  const said = pagination && pagination.pages > 1 ? range(pagination) : "";
+  const [shown, setShown] = useState(said !== "");
+  if (said && !shown) setShown(true);
   return (
     <>
       {top ? top(pager) : pager && <TableBar pager={pager} />}
+      {/* Not first or last in the card: those round its corners (CARD_EDGE). */}
+      {shown && <ChangeMessage text={said} />}
       {children}
       {pagination && <TablePagination {...pagination} place="end" />}
     </>

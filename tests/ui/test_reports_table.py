@@ -287,9 +287,11 @@ async def test_reports_table_keyboard_and_columns(
         await next_page.focus()
         await page.keyboard.press("Enter")
         await playwright_async.expect(next_page).to_be_focused()
-        await playwright_async.expect(pagination.get_by_role("status")).to_contain_text(
-            f"Showing 11\u201320 of {site_count} sites"
-        )
+        shown = f"Showing 11\u201320 of {site_count} sites"
+        await playwright_async.expect(pagination).to_contain_text(shown)
+        await playwright_async.expect(
+            page.get_by_role("status").filter(has_text=shown)
+        ).to_have_count(1)
         await playwright_async.expect(numbered.nth(1)).to_have_attribute("aria-current", "page")
         await pagination.get_by_role("button", name="Page 3 of public reports").click()
         await playwright_async.expect(table.locator(":scope > tbody > tr")).to_have_count(3)

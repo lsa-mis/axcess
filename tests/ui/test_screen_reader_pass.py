@@ -701,9 +701,13 @@ async def test_a_page_that_cannot_load_says_so_and_nothing_else(
             api, lambda route: route.fulfill(status=500, json={"detail": "Made-up failure."})
         )
         await page.goto(f"{base}/app/{path}", wait_until="networkidle")
-        alert = page.get_by_role("main").get_by_role("alert")
-        await expect(alert.get_by_role("heading", level=1)).to_have_text(title)
-        await expect(alert).to_contain_text("Made-up failure.")
+        main = page.get_by_role("main")
+        await expect(main.get_by_role("heading", level=1)).to_have_text(title)
+        # Said once as it appears, and the card itself is not a live region.
+        await expect(main.get_by_role("status").filter(has_text=title)).to_contain_text(
+            "Made-up failure."
+        )
+        await expect(page.get_by_role("alert")).to_have_count(0)
         await expect(page.get_by_role("table")).to_have_count(0)
         await page.unroute(api)
     for path, title in (
@@ -711,7 +715,7 @@ async def test_a_page_that_cannot_load_says_so_and_nothing_else(
         ("findings/999999", "Image not found"),
     ):
         await page.goto(f"{base}/app/{path}", wait_until="networkidle")
-        await expect(page.get_by_role("alert").get_by_role("heading", level=1)).to_have_text(title)
+        await expect(page.get_by_role("heading", level=1)).to_have_text(title)
 
 
 async def test_rows_groups_and_columns_are_named_for_what_they_hold(
