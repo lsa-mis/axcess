@@ -16,19 +16,18 @@ Read these limits first:
 
 The place to start again if the work stopped.
 
-- **Done (2026-12-08):** steps 1 to 4 of the plan, on the branch
-  `screen-reader-pass`. Round 1's questions are answered, built and heard.
-- **Being done:** round 2 (step 5). The old build is recorded and the faults
-  are fixed. The fixed build is being heard (`after3-r2-*`). Heard and right so
-  far: one image's status, a row's status, Product roadmap, one issue type.
-- **Next:** hear the other parts, then Reports again (it shares the changed
-  parts), then the coverage of round 2 and the questions.
+- **Done (2026-12-08):** steps 1 to 5 of the plan, on the branch
+  `screen-reader-pass`. Rounds 1 and 2 are listened to, fixed and heard again.
+  Round 1's questions are answered, built and heard.
+- **Waiting for the developer:** "Round 2's questions", below.
+- **Next:** round 3 (step 6), in a new chat. Start with "Still open".
 - **Not done:** the tests for the fixes are written and have **not been run**.
 - **To play a part again:** `scripts/screen_reader/round.sh NAME 2 issues`.
   The words go to `build/screen_reader/NAME-issues/record.md`. `build/` is
   not in git, so the recordings are only on the computer that made them.
-  Round 2's old build: `before-r2-*`, `before2-r2-*`, `before3-r2-*`; the fixed
-  build: `after3-r2-*`.
+  Round 2's old build: `before-r2-*`, `before2-r2-*`, `before3-r2-*`. The
+  fixed build: `after3-r2-*`. After the last change (F32): `after4-r2-*`,
+  `after6-r2-inside`, and for Reports `after4-r1-*` and `after5-r1-*`.
 - **Do not build while a part is playing.** The app serves the built files.
 - **Do not switch on your own Orca while a part is playing.** Your Orca ends
   the hidden one. The script then stops and says so.
@@ -91,21 +90,26 @@ or becomes unavailable, and focus goes with it.
 | F29 | Issues: moving along a row | "Mostly sure" under "How sure" | "How sure What does “How sure” mean? column header, Mostly sure" | Too much. Slows | The "?" beside the title was part of the column's name | "How sure column header, Mostly sure" | 1.3.1 |
 | F30 | Grouped images and rules: H, next heading | One card for each group | Only the page's title | Not said. Slows | The cards had no headings | "CRITICAL Essential image, missing alt 12 images · 12 occurrences, expanded button heading 2" | 1.3.1, 2.4.6 |
 | F31 | Names of links and boxes | "Open live page ↗", "Page details", "Open the evidence for this occurrence" in every row; a search box; two status chips | "Open live page ↗ of Product 1"; "Page details", alike in every row; the box was only "Search"; "1 New1 Reviewing"; "Product 1 , opens the saved copy with this issue type marked" as the link's name | Wrong. Minor | Signs inside names, names without their page, no words between chips | "Open live page of Product 1"; "Page details for https://shop.example/products/2"; "Search images"; "1 New,1 Reviewing"; "Product 1, link, Opens the saved copy with this issue type marked." | 2.4.4, 4.1.2 |
+| F32 | One image in a 335 px window | The whole page scrolls sideways | (Seen, not heard) | Layout. Minor | The status menu and its label needed 361 px side by side | The label is above the menu where the two do not fit, also in the group bar | 1.4.10 |
 
-@@WAIT35@@
+The 35 seconds alone (F1, F12, F20): ten screens, with focus on a control.
+Nothing was said and focus stayed, on the old and the fixed build. Not left
+alone: the list of all WCAG criteria, which is the same page as one criterion.
 
 **What is shared now.** One bar for "one status for a whole group"
 (`BulkStatusBar`), one message for a table's range (in `PagedTable`), one way
 back from "Clear filters" (in `ActiveFilters`), and one card for a page that
 cannot load (`PageUnavailable`). So Reports, Images, Documents, Pages visited
-and Compare changed too. @@REPORTS@@
+and Compare changed too. Reports was played again on the final build (a site
+open, page numbers, empty, could not load, delete, "Report not found"): round
+1's words are still said, and a page turn is said once. The others are for
+rounds 3 and 4.
 
 **A fault of round 1's own.** "Report not found" was an alert around the whole
 card. "Read everything" stopped in front of it on four pages of four, and Orca
 read the whole card again each time the reader moved into it. The card is now
 plain, and a short message says it once.
 
-@@COVERAGE@@
 ## Coverage of round 1
 
 Each control counted once, where it is the same component with the same job
@@ -168,7 +172,65 @@ Tab keys landed on the report. Its controls are those of any running scan.
 | The AI welcome, and a report inside Compare | Round 4 |
 | "Give feedback", "See how to set up sign-in scans", links to scanned sites | Listened to, not used: they leave this computer |
 
-Rounds 2 to 4: nothing listened to yet. Their pages and states are in
+## Coverage of round 2
+
+Counted as in round 1: each control once, numbers made alike.
+
+| | Controls |
+| --- | --- |
+| Found | 233 |
+| Heard | 233 |
+| Left out | 0 |
+
+The six choices of a status menu were heard too, and are not in the number.
+The choices inside "Export report" are not in it either: round 4.
+
+Per page and state, on the fixed build. "Found" counts repeats. What was not
+heard is never a control: it is the unnamed page area, a table's region or a
+page-number area, which focus can be put in or which holds controls.
+
+| Page | State | Found | Heard | Left out |
+| --- | --- | --- | --- | --- |
+| Issues | 14 issue types, two pages | 53 | 51 | the page area, the table's region |
+| Issues | Could not load; no issues | 12; 22 | 11; 21 | the page area |
+| Issues | "In an image"; sorted, filtered and searched from the address | 38; 41 | 36; 39 | the page area, the table's region |
+| Issues | 335 px | 47 | 45 | the page area, the table's region |
+| Issues | Sections and menus open | 68 | 67 | the page area |
+| Issues | Waiting, sort, search, filter, page numbers, delete (cancelled, refused, done) | by key steps | all | – |
+| An issue type | 24 pages; a type in another report | 49; 33 | 48; 32 | the page area |
+| An issue type | Not found; could not load | 13; 13 | 12; 12 | the page area |
+| An issue type | Guidance, search, sort, page numbers | by key steps | all | – |
+| An issue type's pages | 24 pages; not found | 50; 14 | 49; 13 | the page area |
+| Screenshots | Two; none; before and after; not found | 16; 16; 16; 14 | 15; 15; 15; 13 | the page area |
+| Images, one table | 14 images | 44 | 43 | the page area |
+| Images, one table | Filter, search, no match, could not load | by key steps | all | – |
+| Images by group | Two groups, both open | 55 | 51 | the page area, 2 regions, 1 page-number area |
+| Images by group | Group status (saved, cancelled, no reason, refused), pages of an image, could not load | by key steps | all | – |
+| One image | A file; a graphic in the page code | 20; 20 | 18; 19 | the page area, the table's region |
+| One image | Could not load; not found | 11; 11 | 10; 10 | the page area |
+| One image | Status saved, cancelled, refused, by number key; 335 px | by key steps | all | – |
+| Rule checks by criterion | All; none ran | 34; 15 | 33; 14 | the page area |
+| Rule checks by criterion | One criterion; one that is not there | 83; 17 | 81; 16 | the page area, 1 page-number area |
+| Rule checks by criterion | Opening and going back, filter, a row's status, could not load | by key steps | all | – |
+| Rule checks by rule | 12 rules, two open; none ran | 141; 15 | 136; 14 | the page area, 2 regions, 2 page-number areas |
+| Rule checks by rule | Group status (saved, refused), filter, could not load | by key steps | all | – |
+| Product roadmap | Both tables; could not load | 36; 11 | 33; 10 | the page area, 1 region, 1 page-number area |
+| Product roadmap | Sort, filter, page numbers | by key steps | all | – |
+
+### States of round 2 that were not made
+
+| State | Why |
+| --- | --- |
+| The Export menu on Issues | Round 4. Its button was heard |
+| Sign-in reports | Round 4, with the other sign-in pages |
+| "Stop the scan before you delete this report" | Not made. One sentence beside a button that was heard |
+| "Dismiss message" beside a saved status | It needs the setting "keep messages until I dismiss them" (Settings, round 4) |
+| "No images have this status", "No issues have this status", "Show all statuses" | Every status has an occurrence in the made-up report. The same empty card was heard with other words |
+| "N pages could not be loaded", "The same element is also on N other pages" | Not in the made-up report. Plain sentences |
+| More than 200 images in one table | The made-up report has 14. See "Still open" |
+| Links to scanned sites, "About this rule", "Give feedback" | Listened to, not used: they leave this computer |
+
+Rounds 3 and 4: nothing listened to yet. Their pages and states are in
 [the list](screen-reader-pass-states.md).
 
 ## Differences that are not ours (nothing changed)
@@ -181,6 +243,17 @@ Shown on a plain HTML page too, so they are Orca's or Chromium's:
   feedback(opens in a new tab)".
 - A tab is not said to be "selected". Regions and headings are "clickable".
 - The last cell of a table row can have the wrong position.
+- Opening a window (`dialog`) reads all of it: "Issue guidance" is about 400
+  words. Control stops it.
+- In a window that scrolls, one Tab lands on the window itself, with a ring
+  round it, and nothing is said. The arrow keys scroll it from there.
+- "Read everything" can stop early, at "banner", when content arrives while
+  Orca still reads the page it just opened. It happened on both builds, and on
+  a plain page on 1 of 2 tries. Starting it again reads on.
+- M, next landmark, can stay for ever on the top bar in a narrow window, where
+  the trail is on the same line as the menu button. A plain page does the same.
+- Words directly in a `p` with `role="alert"` are skipped when reading on.
+- A short column name in `abbr` is not used.
 
 Seen only in our app, with the page's accessibility information correct:
 
@@ -232,28 +305,81 @@ is safe there: the button that was pressed is still on the page.
   reader there can lose focus. It is on purpose, for privacy (a comment in
   `useProtectedIdentityContext.ts`), so it was not changed. The "Axcess could
   not confirm your access" card does the same.
-- "Report not found" is an alert, so Orca reads the whole card each time the
-  reader moves into it, then the heading or button.
 - For later rounds: the sign-in report pages (`ProtectedManualChecks`,
   `ProtectedIssueIndex`, `ProtectedCompanion`) still show an error as one
   sentence. Use `ReportUnavailable`. `ProtectedCompanion` still has raw dates
   on hover. Use `exactTime`.
 - For later rounds: buttons that are still `disabled` while they wait, in
-  `ProtectedManualChecks`, `AiSetup`, `ProtectedCompanion`, `FindingDetail`,
-  `GroupedFindings`, `FixSuggestion`, `A11y` and `A11yByRule`. Use `busy`
-  (F17).
-- For later rounds: "Sorted by…" messages that stay on the page, in Issues,
-  Documents, Tracking, Pages visited and the two lists of pages. Use
-  `ChangeMessage` (F5).
+  `ProtectedManualChecks`, `AiSetup`, `ProtectedCompanion` and
+  `FixSuggestion`. Use `busy` (F17).
+- For round 3: Documents still says its order from a message of its own that
+  stays on the page. Use `ChangeMessage` (F5). Pages visited and Images got the
+  new shared table messages, and Compare (round 4) too. They have **not been
+  heard** since.
+- "Clear filters" says the Filter button's old name first: "Filter images 1
+  active, … Filter images". Focus moves in the same moment as the count goes.
+- The list of all images draws only the rows near the screen when there are
+  many (up to 200 a page). A screen reader may then count too few rows. Not
+  heard: the made-up report has 14.
+- On a column with a "?", moving cell by cell along the header row says only
+  the column's name, and not its two buttons. Tab and reading still reach them.
+  Every row below is shorter for it (F29).
+
+## Round 2's questions
+
+Each changes visible words, the layout, or something decided before. Nothing
+here is built.
+
+1. **A group's status that was not saved.** The message is the server's own
+   words ("Made-up failure."). Say "The status was not changed. Try again.
+   Details: …", as Delete does? *Recommended.*
+2. **After a cancelled change**, "Status changed for 10" from the change before
+   is still beside the button. Take it away when a new change starts?
+   *Recommended.*
+3. **Filtering rule checks by rule or images by group.** The line says "12 issue
+   types." before and after, so nothing is said when the number is the same. Say
+   "12 issue types with the status Reviewing."? *Recommended.*
+4. **The status filter on one WCAG criterion** shows counts for every criterion
+   ("Reviewing 30" leads to 8 occurrences). Count only this criterion, or leave
+   the counts out? *Recommended: count only this criterion.*
+5. **After "Delete report" on Issues**, Reports opens and nothing says that the
+   report is gone. Show and say "Report #1 deleted", as the Reports table does?
+   *Recommended.*
+6. **Page names.** Every issue type's window is called "Issue evidence", its
+   pages "Pages with this issue type", and its screenshots "Issue screenshots".
+   Put the issue type first ("Images have no alt text for screen readers,
+   Issue evidence")? *Recommended (SC 2.4.2).*
+7. **"Or press a number key: 0 New, 1 Reviewing…"** does not work while a screen
+   reader is in Browse mode, where digits go to headings. Leave the keys and add
+   "With a screen reader, use the menu."? *Recommended.*
+8. **Focus ring on a group's card** (images by group, rule checks by rule): the
+   card cuts it off, on the old build too. Draw it inside the card?
+   *Recommended (SC 2.4.7).*
+9. **Pages with no title** are all links called "Untitled". Add the end of the
+   address ("Untitled, /products/3")? *Recommended (SC 2.4.4).*
+10. **While an issue type loads**, its heading is a code name
+    ("axe:image-alt"). Show "Loading this issue type…" instead? *Recommended.*
+
+**Words that did change**, because a failure was shown as something else (F27):
+Issues, the lists of images and rule checks, one image and Product roadmap now
+show the card that round 1 made for reports. New titles are "Image not found"
+and "The product roadmap could not load".
 
 ## Tests
 
 Written for the fixes, and **not run**: `tests/ui/test_screen_reader_pass.py`
-(new, 18 tests), and changes in `tests/ui/test_reports_table.py`,
-`tests/ui/test_accessibility_axe.py`, `tests/ui/test_control_label_case.py`,
-`tests/ui/test_sidebar_shortcut.py`, `tests/ui/test_new_scan_form.py`,
-`tests/ui/test_new_scan_sign_in.py` and
-`tests/ui/test_new_scan_google_sign_in.py`. Lint, type checks and the frontend
+(new, 27 tests: 18 for round 1, 9 for round 2), and changes in:
+
+- round 1: `test_reports_table.py`, `test_accessibility_axe.py`,
+  `test_control_label_case.py`, `test_sidebar_shortcut.py`,
+  `test_new_scan_form.py`, `test_new_scan_sign_in.py` and
+  `test_new_scan_google_sign_in.py`, all in `tests/ui`
+- round 2: `test_tracker_selection.py`, `test_report_workflow.py`,
+  `test_accessibility_axe.py`, `test_documents_route.py`,
+  `test_reports_table.py`, and the helpers `_paging.py` and
+  `_seed_evidence.py`
+
+Lint, type checks and the frontend
 build pass.
 There is no test for the other buttons that now use `busy`, beyond Delete.
 
@@ -267,3 +393,11 @@ There is no test for the other buttons that now use `busy`, beyond Delete.
   on, which ends the hidden one. It was played again, and the script now stops.
 - There is no recording of the old build for "stopping a scan" or for Reports
   with page numbers. No fix depends on them.
+- Round 2's first fixed build was heard, and two of its own fixes were wrong:
+  clearing a search said nothing, and the landmark key stopped on a hidden
+  message before the card. Both were put right and heard again (`after3-r2`).
+- Some of round 2's steps did not find their control on the old build, so the
+  old build has three sets of recordings (`before-r2`, `before2-r2`,
+  `before3-r2`).
+- Round 2's made-up report does not fill the "Issue occurrences (axe)" number,
+  which shows 0. That is the data, not a fault.

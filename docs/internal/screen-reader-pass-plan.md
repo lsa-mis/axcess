@@ -249,7 +249,7 @@ Before that, someone should spend half an hour with NVDA on Windows on round
 | 2. The script | On the Reports page it lists every control, plays the keys, and writes words, focus and a screenshot for each. Two runs give the same words. | Done 2026-12-08: `listen.py` and `round.sh`. 4 of 736 lines differed, in timing only |
 | 3. The list | Every page and state is in the coverage table, with a way to make each state. | Done 2026-12-08: [the list](screen-reader-pass-states.md), read from the code |
 | 4. Round 1 | Found equals heard plus left out; compared, fixed, and heard again. | Done 2026-12-08: 208 found, 200 heard, 8 left out. The questions are answered, built and heard. The tests are not run |
-| 5. Round 2 | The same. | Being done: old build recorded, faults fixed, the fixed build is being heard |
+| 5. Round 2 | The same. | Done 2026-12-08: 233 found, 233 heard. 12 faults fixed and heard again (F32 seen, not heard). Questions for the developer are in the findings. The tests are not run |
 | 6. Round 3 | The same. | Not started |
 | 7. Round 4, and the desktop window | The same. | Not started |
 | 8. The task by ear | Three tasks tried; what was found is fixed or listed. | Not started |

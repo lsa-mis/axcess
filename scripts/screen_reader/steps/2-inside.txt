@@ -6,7 +6,7 @@ tab-to What was checked
 key Return
 tab-to How this scan ran
 key Return
-tab-to What “Mostly sure
+tab-to What "Mostly sure"
 key Return
 tab-to Delete this report
 key Return

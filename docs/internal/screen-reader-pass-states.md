@@ -196,7 +196,7 @@ all under ProtectedReportGate; tabs Issues / Images / Documents / "Compare repor
 | Route | State | How to make it |
 |---|---|---|
 | /scans/:id/issues | Loading "Loading issues…" | Slow GET /api/scans/{id}/issues |
-| /issues | Error "The Issues table could not load. Nothing in the saved report has changed. Reload the page to try again." | GET /issues or /scans/{id} fails |
+| /issues | Error card "This report could not load" + "Go to Reports" | GET /issues or /scans/{id} fails |
 | /issues | Summary numbers: Issue types, Issue occurrences, Pages visited ("of N" when coverage.pages_found, "N pages could not be loaded" when error_count > 0, link "List the pages visited") | Normal; blocked notice also shows here |
 | /issues | Empty "Axcess found no issues. That does not mean the site meets WCAG, because some checks may not have run. See “What was checked”, below this table." | issues rows [] |
 | /issues | "No issues match these filters. Clear a filter to see more results." | Filters or search yielding none |
@@ -210,7 +210,7 @@ all under ProtectedReportGate; tabs Issues / Images / Documents / "Compare repor
 | /issues | Delete: window.confirm, then DELETE /api/scans/{id}, goes to /scans; error "The report was not deleted. Try again. Details: …" | "Delete report" |
 | /issues | Delete disabled, "Stop the scan before you delete this report." | status running |
 | /scans/:id/issues/:issueKey | Loading "Loading this issue type…" / "Loading pages…" | GET /api/scans/{id}/issues/{key}?sort=occurrences_desc |
-| issue detail | Scan error card; "Issue type not found" + "Back to the Issues table" (404); "The details of this issue type could not load. Nothing in the saved report has changed. Reload the page to try again." | The matching GET failing, 404 for a bad key |
+| issue detail | Scan error card; "Issue type not found" + "Back to the Issues table" (404); "This report could not load" + "Go to Reports" | The matching GET failing, 404 for a bad key |
 | issue detail | Header with title, conformance badge (hidden when informational), "WCAG x.y name (also …)", How-sure label; "Issue guidance" button opens a dialog (What it is / What Axcess found, WCAG level, Priority, Occurrences, Affects, Difficulty, Who fixes it, How to confirm, How to fix, "Done when") closed with X | Press it |
 | issue detail | Pages table: "Search pages" ("N of M pages match."), columns Page title, Page URL, Occurrences, Screenshots ("No screenshots" or "N screenshots" link), Status (N <status> chips; hidden when informational), "Checked by a person" | Default sort Occurrences desc; paging |
 | issue detail | "No pages have this issue type." / "No pages match that search." | Empty data / search |
@@ -223,7 +223,7 @@ all under ProtectedReportGate; tabs Issues / Images / Documents / "Compare repor
 | findings | Filter "Filter images", search "Page, alt text, or image text" | ?severity=critical/major/minor/info; ?status=new/reviewing/in_progress/remediated/accepted_risk/false_positive; ?classification=essential/informational/logo/decorative/no_meaningful_text; ?q=; ?page= (200 per page) |
 | findings | Status line "N images." / "Loading…" | — |
 | findings | "No images match / Clear a filter or shorten your search." | No matches |
-| findings | Red card with message | GET /api/scans/{id}/findings fails |
+| findings | Error card "This report could not load" | GET /api/scans/{id}/findings fails |
 | findings | Row cells "SVG", "No image", "No text found", "Not classified", "Does not apply" | Data variety |
 | /findings/grouped | Header "Images, grouped by issue type"; stats Images / Issue types / Issue occurrences / Pages scanned; "N issue types."; "Filter images" | ?status= |
 | grouped | Loading "Loading…"; scan error card | — |
@@ -241,14 +241,14 @@ all under ProtectedReportGate; tabs Issues / Images / Documents / "Compare repor
 | /a11y/by-rule | Header "Rule check issues by rule", button "Group by WCAG criterion", card "How this page groups issues", stats, "Filter issues" | ?status= |
 | by-rule | "No issues have this status" / "The rule checks found no issues to review" ("No rule check ran in this scan. Start a new scan and choose Rule check (axe), Rule check (Alfa), or both." or "The rule checks you chose found nothing to keep. A person still needs to test the site by hand…") | Empty data. GET /api/scans/{id}/a11y/by-rule |
 | by-rule | Rule cards open/close; status breakdown; bulk bar (as Grouped); paged occurrences table | POST /api/a11y-findings/bulk-status |
-| /findings/:findingId (no gate) | Loading "Loading…"; error card | GET /api/findings/{id} fails |
+| /findings/:findingId (no gate) | Loading "Loading…"; error card; "Image not found" + "Go to Reports" (404) | GET /api/findings/{id} fails |
 | finding detail | Crumbs Reports / Report #N / Images / Image #N; "Back to images"; severity chip; "WCAG x" | Normal |
 | finding detail | Image card variants: "Graphic in the page code (inline SVG) — It is part of the page itself, so Axcess has no image file to show."; the image; "No saved image file" | has_svg_text / no file |
 | finding detail | "What Axcess found": OCR text with confidence %, "No text found", alt text, "Image type, suggested by AI (vision model)" with rationale, "Suggested fix" | Data variety |
 | finding detail | Status card: "Change status to:" select, "Save status" (disabled when unchanged or saving), help sentence, hint "Or press a number key: 0 New, 1 …, 5 Not a problem (false positive)" | Keys 0 to 5 outside inputs |
 | finding detail | Toasts "Status changed to X", "Status not saved. Try again.", "Status not changed"; "Dismiss message" button if Settings message timing is "never" | Change a status; reason statuses use window.prompt |
 | finding detail | Table "Appears on N page(s)": Page, Alt text on that page, Visible without scrolling, Actions; paged | Normal |
-| /tracking (unlinked) | Title "Product roadmap"; "Loading the roadmap…"; error card | GET /api/tracking |
+| /tracking (unlinked) | Title "Product roadmap"; "Loading the roadmap…"; error card "The product roadmap could not load" | GET /api/tracking |
 | tracking | Table "Roadmap" with filters Section ?view=current/future/ai ("Checked now", "Not checked yet", "AI reviews"), Progress ?status= (Shipped / In progress / Planned, view=ai only), Kind of check ?method= (view=current only), ?sort=sc/name/level/method, ?dir=desc, paging; "Showing X of Y rows · filters"; "No rows match" | Query params |
 | tracking | Second table "Checks that run today" (Check, Tool, WCAG criteria checked, Uses AI?), paged, "Loading…" | Same API |
 
