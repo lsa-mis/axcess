@@ -201,10 +201,22 @@ app".
   from source used a server the command started (link made and used), left
   it running when closed, and without one started its own, which the command
   then used and which ended with the window.
-- **Not shown here**: the packaged programs, the AppImage mount, macOS's
-  password prompt and signing, and Windows' `Path`. `verify-packaged.cjs`
-  checks the packaged command on all three systems in the desktop build; the
-  terminal setting and the AppImage are checked by unit tests only.
+- **Shown with the Linux AppImage the desktop build made (2026-12-10)**, run
+  with an empty environment and a throwaway home folder: the command, run
+  through the AppImage mount as the terminal script runs it, found
+  `~/.config/Axcess/data`, started the server from the AppImage in the
+  background (6 s) and listed reports; that server kept running after the
+  command's mount ended. Settings' "The axcess command in your terminal",
+  turned on in the browser, wrote `~/.local/bin/axcess` and said the folder
+  is not on PATH; that script then ran `report list` (1.9 s), `--help` and an
+  MCP `initialize`; turned off, the file went. A program asking the same was
+  refused (403), and the security log has all three. At 320 px the row's
+  file paths ran past the card; fixed (they wrap) and seen again.
+- **Shown by the desktop build on macOS and Linux**: `verify-packaged.cjs`
+  ran the packaged command's help, a report list through a background
+  server, and MCP.
+- **Not shown**: macOS's password prompt and signing, and Windows' `Path`
+  (unit tests only); the Windows packaged check is in the desktop build.
 
 ## What is left out, and why
 
