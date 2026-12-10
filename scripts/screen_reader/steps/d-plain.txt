@@ -1,0 +1,11 @@
+# Step 7: Orca in the desktop window (Electron) on a plain page, to tell
+# Orca's own behaviour from the app's. Opened twice, each time Tab x10.
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-electron.html
+key Tab x10
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-electron.html
+wait 5
+key Tab x10
+open /app/about
+key Tab x12
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-electron.html
+key Tab x10

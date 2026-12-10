@@ -526,6 +526,14 @@ class Desktop:
         self.settle(1.2, 60)
         self.note(f"open {path}")
         self.lines.append(f"  - window title: {self.page.title()}")
+        if self.electron:
+            # In the desktop window Orca read the whole page as it opened, while
+            # the app was still filling it, and then said nothing for most keys
+            # (step 7, d-after-long-issues: 200 of 228 Tabs). A plain page did
+            # not (d-plain). Stop that reading before the next key.
+            self.settle(3)
+            self.press("Control_L", picture=False)
+            self.heard()
 
     def do_key(self, rest: str) -> str:
         key, _, times = rest.partition(" x")
