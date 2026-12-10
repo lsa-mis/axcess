@@ -194,7 +194,7 @@ export default function SettingsRoute() {
                   value={terminal.state.added ? "on" : "off"}
                   onChange={(value) => terminal.change(value === "on")}
                 />
-                <StatusMessage className="px-4 pb-3 text-xs text-fg">
+                <StatusMessage className="px-4 pb-3 text-xs text-fg [overflow-wrap:anywhere]">
                   {terminal.working
                     ? "Changing it. On a Mac, macOS may ask for your password."
                     : (terminal.state.note ?? "")}
@@ -311,7 +311,12 @@ function SettingRow({
         <p id={`${id}-label`} className="text-sm font-semibold text-fg">
           {row.label}
         </p>
-        <p id={`${id}-desc`} className="mt-0.5 max-w-measure text-xs text-fg-muted">
+        {/* A word wider than the column, such as the file path in the
+            terminal command's row, breaks to fit: at 320 px that path ran
+            past the card and was cut off (seen 2026-12-10). Ordinary words
+            never break, so the other rows look as before. SC 1.4.10
+            Reflow, Level AA. */}
+        <p id={`${id}-desc`} className="mt-0.5 max-w-measure text-xs text-fg-muted [overflow-wrap:anywhere]">
           {row.description}
         </p>
       </div>
