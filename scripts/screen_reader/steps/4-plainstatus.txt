@@ -1,0 +1,13 @@
+# Step 8: the New scan form said only "Will scan" when its line changed from
+# "Checking the address…". The same status on a plain page: A as built, B
+# with aria-atomic, C the line as one text.
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-status.html
+tab-to Start A
+key Return
+wait 3
+key Tab
+key Return
+wait 3
+key Tab
+key Return
+wait 3

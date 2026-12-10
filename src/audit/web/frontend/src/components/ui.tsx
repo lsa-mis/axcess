@@ -1771,6 +1771,17 @@ type StatusMessageProps = ComponentPropsWithoutRef<"p"> & {
  * `has-[>:empty]:sr-only`, not `empty:sr-only`, since the status itself
  * is never empty.
  *
+ * The status says aria-atomic="true", so a message is read whole. WAI-ARIA
+ * gives role="status" that value already, but Orca with Chromium did not
+ * use it: when New scan's line changed from "Checking the address…" to
+ * "Will scan localhost:8794/ and every page under it.", whose words are in
+ * a <strong> and a <span>, Orca said "Will scan" and nothing more (heard in
+ * step 8, the task by ear, 2026-12-10). A plain page did the same, and with
+ * aria-atomic said the whole line. A message is one thing to say, so the
+ * whole of it is read. WAI-ARIA 1.2, role "status"
+ * (https://www.w3.org/TR/wai-aria-1.2/#status) and aria-atomic; SC 4.1.3
+ * Status Messages (Level AA).
+ *
  * New rather than extended: no shared status component existed. Loading
  * is a whole waiting screen with a spinner (it now uses this one), and
  * StatusChip is an occurrence's workflow label, not a live message.
@@ -1788,7 +1799,7 @@ export const StatusMessage = forwardRef<HTMLElement, StatusMessageProps>(functio
     { role: "paragraph", className: innerClassName ?? (as === "div" ? "block" : "inline-block") },
     children,
   );
-  return createElement(as, { ...rest, ref, role: "status" }, inner);
+  return createElement(as, { "aria-atomic": true, ...rest, ref, role: "status" }, inner);
 });
 
 /**

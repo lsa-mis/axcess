@@ -26,10 +26,15 @@ export default function ScopeLine({
 }) {
   // Idle says where the answer will appear. It is there from the first
   // render, so the status region has nothing to announce until it changes.
+  // Its inner line is a flex box like every other state's, though it has no
+  // icon: when the first address changed it from an inline block to a flex
+  // box, Chromium made a new object for it, and Orca said only "Will scan"
+  // (heard in step 8, 2026-12-10; see StatusMessage). SC 4.1.3 Status
+  // Messages (Level AA).
   if (state === "idle") {
     return (
-      <StatusMessage id={id} className="text-sm font-semibold text-umich-blue">
-        {SUMMARY.siteEmpty}
+      <StatusMessage id={id} className="text-sm font-semibold text-umich-blue" innerClassName="flex items-start gap-2">
+        <span>{SUMMARY.siteEmpty}</span>
       </StatusMessage>
     );
   }

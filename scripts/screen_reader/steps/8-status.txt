@@ -1,0 +1,20 @@
+# Step 8: New scan's "Will scan" line was said as "Will scan" alone after
+# "Checking the address…". Typed two addresses, and a second status message
+# (Coverage's count) to hear the shared StatusMessage elsewhere.
+data reports
+open /app/scans/new
+tab-to Website address
+focusmode
+type localhost:8794/
+wait 3
+key ctrl+a
+type example.edu/section/
+wait 3
+key BackSpace
+wait 3
+open /app/coverage
+tab-to Show only Axcess partly
+key Return
+wait 2
+key Return
+wait 2

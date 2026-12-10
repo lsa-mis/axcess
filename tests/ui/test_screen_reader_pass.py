@@ -1549,3 +1549,29 @@ async def test_each_principles_squares_are_one_tab_stop_moved_by_arrow_keys(
     await expect(squares.first).to_have_attribute("aria-pressed", "true")
     await page.keyboard.press("Tab")
     await expect(grids.nth(1).locator('button[tabindex="0"]')).to_be_focused()
+
+
+# --- Step 8, the task by ear (2026-12-10) ---
+
+
+async def test_new_scans_line_is_one_status_read_whole(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Orca said only "Will scan" when the line changed from "Checking the address…"."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    line = page.get_by_role("status").filter(has_text="Enter a website address")
+    await expect(line).to_have_attribute("aria-atomic", "true")
+    # The inner line is a flex box in every state, so the first address
+    # changes its text and does not make a new object of it.
+    inner = line.locator('[role="paragraph"]')
+    assert await inner.evaluate("e => getComputedStyle(e).display") == "flex"
+    await page.get_by_label("Website address").fill("localhost:8794/")
+    ready = page.get_by_role("status").filter(has_text="Will scan")
+    await expect(ready).to_contain_text("and every page under it")
+    await expect(ready).to_have_attribute("aria-atomic", "true")
+    assert (
+        await ready.locator('[role="paragraph"]').evaluate("e => getComputedStyle(e).display")
+        == "flex"
+    )
