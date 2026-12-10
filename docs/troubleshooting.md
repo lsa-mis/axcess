@@ -193,10 +193,8 @@ changed between these reports** on Compare reports.
   and share a start address. Old `/diff` links open What changed.
 - **A panel of Compare reports is blank.** Behind a reverse proxy, the
   proxy may block frames. See [Hosting](./hosting.md#framing-headers-behind-a-proxy).
-- **The command-line image diff.** `audit crawl` picks the earlier scan for
-  its image findings by itself, and ignores the port on `localhost` addresses.
-  To choose it yourself, pass `--compare-to <id>` to `audit crawl` or
-  `audit synthesize`.
+- **Comparing from a terminal.** `axcess report compare <new id>` compares
+  with the report before it; add `--earlier <id>` to choose the earlier one.
 
 ## Old "running" scans clutter the list
 

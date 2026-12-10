@@ -168,73 +168,41 @@ while you code:
 
 ## Running scans from the command line
 
-The `audit` command is installed by `make setup`. Run it from the repository
-root with `uv run audit`, after `make migrate` has created the database. To
-try a crawl without touching a real site, run `make fixture-site` and crawl
+Scans are started with the `axcess` command (next section), through the
+server, as the app does: `uv run axcess scan start URL`. Its options are New
+scan's choices, with the same defaults (`src/audit/rules/scan_defaults.json`);
+`uv run axcess scan start --help` lists them, such as `--max-pages`,
+`--ignore-robots`, `--click-through` / `--no-click-through` and the checks to
+run. `axcess scan status` follows a running scan, `axcess scan stop` stops it
+and `axcess scan continue 12` carries on one that was stopped. To try a scan
+without touching a real site, run `make fixture-site` and scan
 `http://127.0.0.1:8000/`.
+
+The `audit` command, installed by `make setup`, now only runs the server and
+looks after hosted sign-in scans:
 
 | Command | What it does |
 | --- | --- |
-| `audit crawl URL` | Crawls and checks a site, stores a new report, or resumes an interrupted crawl of the same URL |
-| `audit status` | Shows the latest report's status, pages, and errors. Its findings count covers image-of-text findings only. |
-| `audit export [SCAN_ID] --format FORMAT` | Writes a report to a file. Formats are `csv` (the default), `json`, `jira`, `markdown`, `xlsx`, and `its`. |
-| `audit synthesize [SCAN_ID]` | Recomputes image-of-text findings without crawling again |
 | `audit serve` | Serves the review app, by default at `http://127.0.0.1:8765/`, and prints a one-time link that opens it |
 | `audit protected-maintenance` | Runs the retention cleanup for protected reports |
 | `audit protected-companion pair` or `run` | The companion commands for [protected scans](protected-scans.md) |
 
-`audit export` writes to `data/exports/scan_<id>.<ext>` unless you pass
-`--output`, and it defaults to the latest report. It does no draft labeling,
-and it refuses protected reports. The audit report format is available only
-from the app.
-
-Useful `audit crawl` flags:
-
-| Flag | Default | What it does |
-| --- | --- | --- |
-| `--max-pages`, `-n` | 2,500 | Stops after this many fetched pages |
-| `--max-depth`, `-d` | 10 | Limits how many links deep the crawl goes |
-| `--engine` | axe | The rule check: axe, alfa, or both |
-| `--workers` | 8 | How many pages to scan at once |
-| `--skip-documents` | Off | Skips the document check (linked PDF and Office files) |
-| `--skip-forms` | Off | Skips the form error check, which presses each form's submit button |
-| `--check-vlm`, `--check-semantic`, `--check-visual` | Off | Run the AI image check, the AI language checks and the visual check |
-| `--whole-host` | Off | Crawls the whole host instead of the start URL's path |
-| `--include-subdomain` | Off | Follows links onto subdomains |
-| `--rps` | 2.0 | Maximum requests per second per host |
-| `--block TEXT` | Sign-out and delete patterns | Adds a URL substring never to visit. Repeatable. |
-| `--exclude PREFIX` | None | Adds a URL or path prefix never to visit. Repeatable. |
-| `--allow-session-ending-urls` | Off | Drops the built-in blocklist (`/logout`, `/delete`, `/remove`, `/signout`, `/sign-out`, `/log-out`) and ignores any `--block` patterns |
-| `--ignore-robots` | Off | Skips robots.txt, for authorized testing only |
-| `--static-only` | Off | Fetches without a browser and renders only script-only pages and bot challenges. The browser checks skip every page it does not render. |
-| `--skip-interaction` | Off | Skips the click-through check of menus, tabs, and dialogs |
-| `--no-store-rendered` | Off | Keeps no copy of each page's rendered HTML. The page inspector then renders the live page on demand. |
-| `--skip-screenshots` | Off | Skips the outlined element screenshots |
-| `--axe-level` | AA | Sets the axe-core level: A, AA, or AAA |
-| `--wcag-version` | 2.1 | The WCAG version the level is checked against: 2.1, the current U-M standard, or 2.2. Applies to axe-core and Alfa. |
-| `--compare-to SCAN_ID` | The last report of the same site (a completed scan, or a stopped or failed one that saved pages) | The report to compare image findings against |
-
-Each check also has an off switch: `--skip-axe`, `--skip-keyboard`,
-`--skip-responsive`, `--skip-focus`, `--skip-visual`, `--skip-ocr`,
-`--skip-vlm`, and `--skip-semantic`. `--skip-synthesize` skips the image
-finding synthesis at the end, and `--semantic-criteria 2.4.4,3.3.2` narrows
-the AI language checks. Run `uv run audit crawl --help` for the full list.
-
-The command line differs from the app's New scan form in a few ways:
-
-- Both build the scan through the same code (`new_scan_form` and
-  `build_crawl_config` in `src/audit/web/scan_settings.py`), so the same
-  choices make the same scan. Their defaults are one file,
-  `src/audit/rules/scan_defaults.json`. If the AI service is not reachable,
-  the model-based passes you turned on are skipped with a warning and the
-  crawl continues.
-- Ctrl-C interrupts the crawl. Run the same command again to resume it.
+Its `crawl`, `export`, `status` and `synthesize` commands were removed on
+2026-12-10 (plan step 13): they wrote the database themselves, a second way to
+do what the server does. What they did is now `axcess scan start`,
+`axcess report export`, `axcess scan status` and `axcess report list`. Two
+things went with them: the `markdown` evidence inventory file (the API still
+has it, `/api/scans/{id}/export/markdown`) and recomputing a report's image
+findings without a new scan (`synthesize`), which no route does.
 
 ## The `axcess` command
 
 `axcess` does what the app window does, through the running server. It never
-opens the database. Start the server first (`make run`), then run it from the
-repository root with `uv run axcess`:
+opens the database. Run it from the repository root with `uv run axcess`. If no
+server is running, it starts one in the background, without a window, with
+this folder's settings (`make run` has the same), which stops by itself after
+30 minutes unused. In the desktop app the same command is built in; see
+[the desktop app](../desktop-app.md#the-axcess-command-in-the-installed-app).
 
 | Command | What it does |
 | --- | --- |
@@ -339,8 +307,8 @@ So a person does them with `axcess manual-check` and `axcess expert-review`
 
 The export menu always sends `?draft=acknowledged`, but that flag only matters
 while something is missing: once the evaluation is completed with no
-blockers, the same menu downloads a final export. The CLI's `audit export`
-skips this check and writes unlabeled files whatever the evaluation state.
+blockers, the same menu downloads a final export. `axcess report export` asks
+the same route, so its files are labelled the same way.
 
 ### Swap the OCR backend
 

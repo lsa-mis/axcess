@@ -118,9 +118,12 @@ The link works once, for 10 minutes. Your browser then stays let in until
 Axcess stops. To open it again, run `uv run axcess open` in a second terminal.
 
 To [crawl](./docs/glossary.md#crawl) a site from the command line, run
-`uv run audit crawl https://www.example.edu/ --max-pages 25`, then
-`uv run audit --help` for every option. The [contributing guide](./CONTRIBUTING.md)
-covers quality checks and how to propose changes.
+`uv run axcess scan start https://www.example.edu/ --max-pages 25`, then
+`uv run axcess --help` for every action. If Axcess is not running, the command
+starts it in the background. In the desktop app, turn on **Settings > Command
+and AI agents > The axcess command in your terminal** to type `axcess`
+anywhere. The [contributing guide](./CONTRIBUTING.md) covers quality checks
+and how to propose changes.
 
 ### Desktop builds and releases (for developers)
 

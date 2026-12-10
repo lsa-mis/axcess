@@ -185,8 +185,8 @@ class CrawlConfig:
     model_socket: str | None = None
     # Windows private service: model name -> its own server's URL.
     model_routes: dict[str, str] | None = None
-    # Synthesis, toggle off with ``--skip-synthesize`` if the caller wants
-    # to run ``audit synthesize`` manually against the same scan later.
+    # Synthesis of image findings at the end of the crawl. Off only for a
+    # caller that runs ``synthesize_findings`` itself later.
     synthesize_enabled: bool = True
     # Explicit override for the diff's ``compare_to`` scan id. ``None`` means
     # auto-discover the most-recent completed scan of the same logical site
@@ -410,7 +410,7 @@ class CrawlConfig:
 
     def __post_init__(self) -> None:
         # Every way a scan is made (the app, a sign-in scan, Continue scan,
-        # ``audit crawl``, a test) passes through here, so the sign-in is
+        # the ``axcess`` command, a test) passes through here, so the sign-in is
         # taken out of the address once, before anything stores or logs it.
         # The config is frozen; ``object.__setattr__`` is the dataclass way
         # to settle a field while it is being made.

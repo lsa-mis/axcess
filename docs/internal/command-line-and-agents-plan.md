@@ -939,4 +939,4 @@ Still the developer's decision, not started:
 | 10 | Starting the server without a window when the app is closed; see "Steps 10 and 12 as built" | Built and shown from source on Linux, tests not run |
 | 11 | Each screen's state in its address | Not started |
 | 12 | Installed copies: second program, data folder, PATH; see "Steps 10 and 12 as built" | Built; packaged command checked by the desktop build on each system; tests not run |
-| 13 | Remove the old `crawl`, `export`, `status`, `synthesize` commands | Not started |
+| 13 | Remove the old `crawl`, `export`, `status`, `synthesize` commands. Removed 2026-12-10, after step 10, with their tests (`test_cli_scan_settings.py`, two CLI export tests) and every doc that taught them. Gone with them: the `markdown` evidence file from a terminal (the API keeps it) and recomputing image findings without a new scan (`synthesize`), which no route does | Done, tests not run |

@@ -26,7 +26,7 @@ form fields they bound, so the form and the server agree on one range.
 
 So does the one builder that turns the form into a scan's settings
 (``build_crawl_config``), for the app, a sign-in scan, a continued scan and
-``audit crawl`` alike. New scan's defaults are ``audit.scan_defaults``.
+the ``axcess`` command alike. New scan's defaults are ``audit.scan_defaults``.
 """
 
 from __future__ import annotations
@@ -288,10 +288,11 @@ def new_scan_form(
     """A scan's choices, with the default (``SCAN_DEFAULTS``) for each left out.
 
     For a scan started in the app or with ``axcess scan start``
-    (``api_create_scan``) and one started with ``audit crawl``, so the same
-    choices give the same scan. ``audit crawl`` used to keep its own: on
+    (``api_create_scan``), so the same choices give the same scan. The old
+    ``audit crawl`` kept its own until step 2 of the command-line plan: on
     2026-12-04 it scanned 4 pages at once where the app scans 8, and sent
-    Axcess's own browser name where the app sends Chrome's.
+    Axcess's own browser name where the app sends Chrome's. It was removed in
+    step 13 (2026-12-10).
 
     ``body`` holds the choices made; one sent as null counts as left out. The
     rest are already checked by the caller: ``url``, ``search``,
