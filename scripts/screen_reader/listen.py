@@ -586,9 +586,28 @@ class Desktop:
 
     def do_size(self, size: str) -> None:
         width, height = size.split("x")
-        window = self.cdp.send("Browser.getWindowForTarget")["windowId"]
         bounds = {"windowState": "normal", "width": int(width), "height": int(height)}
-        self.cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": bounds})
+        try:
+            window = self.cdp.send("Browser.getWindowForTarget")["windowId"]
+            self.cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": bounds})
+        except Exception:
+            # Electron's page session has no Browser domain: size the window
+            # itself, in the hidden display, as a person would.
+            subprocess.run(
+                [
+                    "xdotool",
+                    "search",
+                    "--onlyvisible",
+                    "--class",
+                    "electron|axcess",
+                    "windowsize",
+                    "%@",
+                    width,
+                    height,
+                ],
+                check=False,
+                capture_output=True,
+            )
         self.settle(1)
         real = self.page.evaluate("[innerWidth, innerHeight]")
         self.note(f"size {size} (the page is {real[0]} by {real[1]})")
