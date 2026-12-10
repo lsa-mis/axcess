@@ -1347,3 +1347,205 @@ async def test_the_progress_card_is_not_said_again_at_each_refresh(
     await expect(card).to_be_visible()
     await expect(card).not_to_have_attribute("aria-live", re.compile(".+"))
     await expect(card.locator("[aria-live], [role=status], [role=alert]")).to_have_count(0)
+
+
+# --- Round 4's questions, answered "all as recommended" (2026-12-10) ---
+
+
+async def test_a_sign_in_page_stays_on_view_while_the_same_person_is_checked_again(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 1: every repeat of the check hid the page behind "Checking…"."""
+    import asyncio
+
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _sign_in_answers(page)
+    held: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+    asked = 0
+
+    async def identity(route: Any) -> None:
+        nonlocal asked
+        asked += 1
+        if asked == 1:
+            await route.fulfill(json={"subject_fingerprint": "x"})
+            return
+        held.set_result(route)
+
+    await page.route("**/api/protected-scans/identity-context", identity)
+    await page.goto(f"{base}/app/scans/70/protected/manual-checks", wait_until="networkidle")
+    heading = page.get_by_role("heading", level=1)
+    await expect(heading).to_be_visible()
+    save = page.get_by_role("button", name=re.compile("^Save"))
+    await save.first.focus()
+    # A tab that becomes visible asks again, as the 15-second repeat does.
+    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    pending = await asyncio.wait_for(held, timeout=10)
+    await expect(page.get_by_text("Checking that you can open this sign-in scan")).to_have_count(0)
+    await expect(heading).to_be_visible()
+    await expect(save.first).to_be_focused()
+    # A check that fails still hides the page at once.
+    await pending.fulfill(status=403, json={"detail": "No."})
+    await expect(
+        page.get_by_role("heading", name="Axcess could not confirm your access", level=1)
+    ).to_be_visible()
+
+
+async def test_the_sign_in_issues_name_each_rule_in_plain_words(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 2: the rule column showed only code names, such as "image-alt"."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _sign_in_answers(page)
+    group = {
+        "source_layer": "axe", "rule_id": "image-alt",
+        "title": "Images have no alt text for screen readers", "wcag_sc": "1.1.1",
+        "wcag_level": "A", "impact": "critical", "engine_outcome": "failed",
+        "occurrence_count": 12, "page_count": 5,
+    }  # fmt: skip
+    unnamed = {**group, "source_layer": "alfa", "rule_id": "sia-r62", "title": None}
+    await page.route(
+        "**/api/protected-scans/70/issue-index",
+        lambda route: route.fulfill(
+            json={
+                "scan_id": 70,
+                "groups": [group, unnamed],
+                "manual_verification_required": True,
+                "evidence_available": True,
+            }
+        ),
+    )
+    await page.goto(f"{base}/app/scans/70/protected/issues", wait_until="networkidle")
+    rows = page.get_by_role("table").get_by_role("row")
+    await expect(rows.nth(1).get_by_role("cell").nth(1)).to_have_text(
+        "Images have no alt text for screen readers (image-alt)"
+    )
+    await expect(rows.nth(2).get_by_role("cell").nth(1)).to_have_text("sia-r62")
+
+
+@pytest.mark.parametrize("width", [320, 400])
+async def test_new_scan_gives_the_top_bar_room_below_360_px(
+    live_server: tuple[str, int], new_page: Any, width: int
+) -> None:
+    """Question 3: at 320 px "New scan" covered the end of the "axcess" logo."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": width, "height": 800})
+    await page.goto(f"{base}/app/scans", wait_until="networkidle")
+    bar = page.get_by_role("banner")
+    new_scan = bar.get_by_role("link", name="Start a new scan")
+    await expect(new_scan).to_be_visible()
+    word = new_scan.get_by_text("New scan", exact=True)
+    word_box = await word.bounding_box()
+    assert word_box
+    # Hidden from sight only below 360 px; still the link's text.
+    assert (word_box["width"] <= 1) == (width < 360)
+    link_box = await new_scan.bounding_box()
+    logo_box = await bar.get_by_text("axcess", exact=True).bounding_box()
+    assert link_box and logo_box
+    assert link_box["height"] >= 44 and link_box["width"] >= 44
+    assert logo_box["x"] + logo_box["width"] <= link_box["x"]
+
+
+async def test_a_page_that_answered_with_an_error_is_not_checked_in_pages_visited(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 4: a 404 page showed 0 occurrences, as if it was checked and passed."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+
+    async def first_is_404(route: Any) -> None:
+        answer = await route.fetch()
+        body = await answer.json()
+        body["pages"][0].update(status_code=404, load_result="error_status")
+        await route.fulfill(response=answer, json=body)
+
+    await page.route(re.compile(rf"/api/scans/{scan_id}/pages\?"), first_is_404)
+    await page.goto(f"{base}/app/scans/{scan_id}/pages", wait_until="networkidle")
+    row = page.get_by_role("table").get_by_role("row").nth(1)
+    await expect(row).to_contain_text("Page not found (HTTP 404)")
+    await expect(row.get_by_text("Not checked", exact=True)).to_have_count(3)
+
+
+async def test_the_estimate_says_which_occurrences_it_counts(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 5: "Rule check (axe): 46 occurrences" beside "These reports have 3"."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+
+    async def too_few(route: Any) -> None:
+        answer = await route.fetch()
+        body = await answer.json()
+        body["estimate"].update(available=False, axe_sample=3, rate_floor=0.1)
+        await route.fulfill(response=answer, json=body)
+
+    await page.route(re.compile(r"/api/coverage/found"), too_few)
+    await page.goto(f"{base}/app/coverage/found", wait_until="networkidle")
+    heading = page.get_by_role("heading", name=re.compile("Estimated share"))
+    estimate = page.locator("section", has=heading)
+    await expect(estimate).to_contain_text(
+        "under the WCAG criteria it is built on: those where the rule check (axe) found at "
+        "least 10% of the problems"
+    )
+    await expect(estimate).to_contain_text("3 of them. Other rule check occurrences do not count")
+
+
+async def test_open_every_group_keeps_its_name_and_says_its_state(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 6: it renamed itself "Close every group", and the first press said nothing."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    rules = [
+        {"rule_id": "image-alt", "help": "Images must have alternate text",
+         "category": "text-alternatives", "criteria": ["1.1.1"], "loaded": 3, "click_through": 0},
+        {"rule_id": "label", "help": "Form elements must have labels", "category": "forms",
+         "criteria": ["4.1.2"], "loaded": 2, "click_through": 1},
+    ]  # fmt: skip
+
+    async def with_rules(route: Any) -> None:
+        answer = await route.fetch()
+        body = await answer.json()
+        body["axe_rules"] = rules
+        await route.fulfill(response=answer, json=body)
+
+    await page.route(re.compile(r"/api/coverage/found"), with_rules)
+    await page.goto(f"{base}/app/coverage/found", wait_until="networkidle")
+    button = page.get_by_role("button", name="Open every group", exact=True)
+    await expect(button).to_have_attribute("aria-expanded", "false")
+    await button.click()
+    await expect(button).to_have_attribute("aria-expanded", "true")
+    await expect(page.get_by_role("button", name="Close every group")).to_have_count(0)
+    await button.click()
+    await expect(button).to_have_attribute("aria-expanded", "false")
+
+
+async def test_each_principles_squares_are_one_tab_stop_moved_by_arrow_keys(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Question 7: each of the 49 squares was a Tab stop."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/coverage", wait_until="networkidle")
+    grids = page.get_by_role("grid")
+    await expect(grids).to_have_count(4)
+    await expect(grids.first).to_have_accessible_name(re.compile("^Perceivable"))
+    await expect(page.locator('[role=grid] button[tabindex="0"]')).to_have_count(4)
+    first = grids.first
+    squares = first.get_by_role("button")
+    names = [await s.get_attribute("data-sc") for s in await squares.all()]
+    across = await first.get_by_role("row").first.get_by_role("gridcell").count()
+    await squares.first.focus()
+    await page.keyboard.press("ArrowRight")
+    await expect(first.locator(f'[data-sc="{names[1]}"]')).to_be_focused()
+    await page.keyboard.press("ArrowDown")
+    below = names[min(1 + across, len(names) - 1)]
+    await expect(first.locator(f'[data-sc="{below}"]')).to_be_focused()
+    await page.keyboard.press("Control+Home")
+    await expect(squares.first).to_be_focused()
+    # Return still chooses; Tab then leaves for the next principle's grid.
+    await page.keyboard.press("Return")
+    await expect(squares.first).to_have_attribute("aria-pressed", "true")
+    await page.keyboard.press("Tab")
+    await expect(grids.nth(1).locator('button[tabindex="0"]')).to_be_focused()

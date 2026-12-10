@@ -299,6 +299,8 @@ def test_estimate_waits_for_a_big_enough_sample() -> None:
     assert small.available is False
     assert small.share is None
     assert small.axe_sample == 10
+    # The screen says what the sample counts with this, not a copy of it.
+    assert small.rate_floor == share.RATE_FLOOR
 
     big = share.estimate_share(
         Counter({"1.4.3": 83, "4.1.2": 54}), Counter({"1.4.3": 90, "4.1.2": 60, "2.4.7": 5})

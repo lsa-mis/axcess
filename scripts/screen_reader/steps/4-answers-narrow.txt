@@ -1,0 +1,9 @@
+# Round 4's questions, 3: the narrow + button's name, by Tab from the top.
+data reports
+size 320x800
+open /app/scans
+key ctrl+Home
+key Tab x3
+open /app/scans/3/pages/7
+key ctrl+Home
+key Tab x3

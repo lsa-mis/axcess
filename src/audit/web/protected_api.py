@@ -45,6 +45,8 @@ from audit.protected.models import (
     validate_certificate_fingerprint,
 )
 from audit.protected.repository import (
+    PROTECTED_SAFE_HELP,
+    PROTECTED_SAFE_SUMMARY,
     AgentEnrollmentError,
     ProtectedDataError,
     acquire_protected_run_lease,
@@ -64,6 +66,7 @@ from audit.protected.repository import (
     set_protected_scan_status,
 )
 from audit.wcag_version import DEFAULT_WCAG_VERSION
+from audit.web import issues
 from audit.web.protected_auth import (
     ProtectedIdentity,
     protected_identity_context_fingerprint,
@@ -474,7 +477,8 @@ def build_protected_router(
                 """,
                 (scan_id,),
             ).fetchall()
-        groups = [_protected_issue_group_payload(row) for row in rows]
+            titles = _plain_rule_titles(conn, scan_id)
+        groups = [_protected_issue_group_payload(row, titles) for row in rows]
         return {
             "scan_id": scan_id,
             "groups": groups,
@@ -1177,7 +1181,36 @@ def _protected_manual_check_payload(check: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _protected_issue_group_payload(row: sqlite3.Row) -> dict[str, Any]:
+def _plain_rule_titles(conn: sqlite3.Connection, scan_id: int) -> dict[str, str]:
+    """The Issues table's plain name of each rule group in this scan, by issue key.
+
+    The sign-in issues showed code names such as "image-alt", where Issues
+    says "Images have no alt text for screen readers" (heard with Orca, round
+    4; the developer chose this, 2026-12-10). The names come from
+    ``issues.list_issues``, so the two tables cannot drift apart. A sign-in
+    scan saves fixed words in place of each occurrence's help and summary,
+    so a title is never page text; a title built from those words names
+    nothing and is left out, and the table then shows the code name.
+    """
+    return {
+        row.issue_key: row.title
+        for row in issues.list_issues(conn, scan_id)
+        if PROTECTED_SAFE_HELP not in row.title and PROTECTED_SAFE_SUMMARY not in row.title
+    }
+
+
+def _protected_issue_key(pipeline: str, rule_id: str, outcome: str) -> str:
+    """The Issues table's key for a group, as ``issues._axe_issue_rows`` makes it."""
+    if pipeline == "alfa":
+        return f"alfa:{rule_id}:{outcome or 'failed'}"
+    if pipeline == "axe" and outcome == "cant_tell":
+        return f"axe:{rule_id}{issues.AXE_CANT_TELL_SUFFIX}"
+    return f"{pipeline}:{rule_id}"
+
+
+def _protected_issue_group_payload(
+    row: sqlite3.Row, titles: dict[str, str] | None = None
+) -> dict[str, Any]:
     """Whitelist one aggregate row; never reflect ordinary evidence fields."""
 
     pipeline = str(row["pipeline"] or "")
@@ -1186,13 +1219,23 @@ def _protected_issue_group_payload(row: sqlite3.Row) -> dict[str, Any]:
     level = str(row["wcag_level"] or "")
     impact = str(row["impact"] or "")
     outcome = str(row["engine_outcome"] or "")
-    return {
-        "source_layer": pipeline
+    source_layer = (
+        pipeline
         if pipeline in {"axe", "alfa", "keyboard", "responsive", "focus", "protected_image"}
-        else "unavailable",
-        "rule_id": (
-            rule_id if re.fullmatch(r"[a-z0-9][a-z0-9_.:-]{0,127}", rule_id) else "unavailable"
-        ),
+        else "unavailable"
+    )
+    safe_rule_id = (
+        rule_id if re.fullmatch(r"[a-z0-9][a-z0-9_.:-]{0,127}", rule_id) else "unavailable"
+    )
+    title = (
+        (titles or {}).get(_protected_issue_key(pipeline, rule_id, outcome))
+        if "unavailable" not in (source_layer, safe_rule_id)
+        else None
+    )
+    return {
+        "source_layer": source_layer,
+        "rule_id": safe_rule_id,
+        "title": title,
         "wcag_sc": wcag_sc if re.fullmatch(r"\d\.\d\.\d", wcag_sc) else None,
         "wcag_level": level if level in {"A", "AA", "AAA"} else None,
         "impact": impact if impact in {"critical", "serious", "moderate", "minor"} else None,

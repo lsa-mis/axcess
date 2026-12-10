@@ -1,0 +1,5 @@
+# Round 4's questions, 4: Pages visited at 1280 px, once Not checked may wrap.
+data reports
+open /app/scans/3/pages
+look
+table

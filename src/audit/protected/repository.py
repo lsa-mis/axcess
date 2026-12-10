@@ -846,6 +846,14 @@ def record_protected_audit_event(
         return _insert_audit_event(conn, event=event)
 
 
+#: The fixed words a sign-in scan saves in place of each occurrence's rule
+#: help and failure summary: the helper app never sends page text. The
+#: sign-in issue index uses them to tell an Issues title built from these
+#: words, which names nothing, from a real rule name.
+PROTECTED_SAFE_HELP = "Automated protected-scan evidence; manual verification is required."
+PROTECTED_SAFE_SUMMARY = "Detected in an authenticated browser session; verify manually."
+
+
 def record_protected_page_index(
     conn: sqlite3.Connection,
     *,
@@ -865,9 +873,9 @@ def record_protected_page_index(
     """
     _require_active_protected_scan(conn, scan_id)
     page_alias = f"protected://report/{scan_id}/page/{page.page_key[:24]}"
-    safe_help = "Automated protected-scan evidence; manual verification is required."
+    safe_help = PROTECTED_SAFE_HELP
     safe_selector = "Protected evidence is not retained in the ordinary index."
-    safe_summary = "Detected in an authenticated browser session; verify manually."
+    safe_summary = PROTECTED_SAFE_SUMMARY
 
     # The companion is normally serial, but a valid mTLS client could retry
     # concurrently after a transport failure. Take SQLite's writer lock while

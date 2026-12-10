@@ -292,12 +292,29 @@ function AxeBreakdown({ rules }: { rules: AxeRule[] }) {
               { value: "rule", label: "Rule only" },
             ]}
           />
+          {/* One name, "Open every group", with its state in aria-expanded
+              and in the same turning arrow as each group's own button: open
+              (expanded) when every group is open, and pressing it then
+              closes them all. It used to rename itself "Close every group";
+              a screen reader said nothing at the first press, as focus
+              stayed on a control whose name had changed (heard with Orca,
+              round 4). The developer chose this on 2026-12-10. Rejected:
+              keeping the two names and saying "All groups open." once,
+              a second message for what the state already says. WAI-ARIA
+              Authoring Practices, Disclosure pattern
+              (https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/); SC 4.1.2
+              Name, Role, Value (Level A). */}
           {groupBy !== "rule" && (
             <Button
               type="button"
+              aria-expanded={allOpen}
               onClick={() => setOpen(Object.fromEntries(groups.map((g) => [g.id, !allOpen])))}
             >
-              {allOpen ? "Close every group" : "Open every group"}
+              <ChevronRight
+                aria-hidden
+                className={cn("h-4 w-4 transition-transform motion-reduce:transition-none", allOpen && "rotate-90")}
+              />
+              Open every group
             </Button>
           )}
         </div>
@@ -368,6 +385,17 @@ function AxeBreakdown({ rules }: { rules: AxeRule[] }) {
  * The estimate: one text column on the card's left edge, in reading order:
  * the answer (or why there is none), what an estimate is, and its source.
  * Every paragraph shares one measure, so the lines start and end together.
+ *
+ * "Not enough data" says which occurrences it counts. It said "These reports
+ * have 3" under "Rule check (axe): 46 occurrences", and read as a
+ * contradiction (heard with Orca, round 4). Both are right: the estimate
+ * counts only axe occurrences under the criteria it divides by, those with a
+ * catch rate of at least `rate_floor` in Deque's study (`issue_share.py`).
+ * The developer chose (2026-12-10) to say what each counts; the counts
+ * cannot be made one without changing the estimate. Plain-language rule 5
+ * (text accurate to the code); W3C COGA, "Making Content Usable"
+ * (https://www.w3.org/TR/coga-usable/), objective 3, use clear and
+ * understandable content (paraphrased).
  */
 function Estimate({ data, report }: { data: CoverageFound; report: number | undefined }) {
   const est = data.estimate;
@@ -393,8 +421,11 @@ function Estimate({ data, report }: { data: CoverageFound; report: number | unde
           <div className="flex flex-col gap-1">
             <p className="text-base font-semibold text-fg">Not enough data for an estimate yet</p>
             <p className="text-base leading-7 text-fg-muted">
-              It needs at least {est.min_sample} rule check (axe) occurrences.{" "}
-              {data.scans_included === 1 ? "This report has" : "These reports have"} {formatCount(est.axe_sample)}.{" "}
+              It needs at least {est.min_sample} rule check (axe) occurrences under the WCAG criteria it is
+              built on: those where the rule check (axe) found at least {percent(est.rate_floor)} of the problems
+              in Deque&apos;s audit study.{" "}
+              {data.scans_included === 1 ? "This report has" : "These reports have"} {formatCount(est.axe_sample)} of
+              them. Other rule check occurrences do not count toward it.{" "}
               {report ? "Choose all completed reports, or run more scans." : "Run more scans to reach it."}
             </p>
           </div>

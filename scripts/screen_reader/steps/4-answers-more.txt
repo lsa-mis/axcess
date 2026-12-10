@@ -1,0 +1,16 @@
+# Round 4's questions, 3 and 5, heard by moving to them: the "+" button's
+# name at 320 px, and the estimate's sentence (reading everything stopped
+# early on Coverage, on both builds).
+data reports
+size 320x800
+open /app/scans
+key shift+Tab
+open /app/scans/3/pages/7
+key shift+Tab
+key shift+Tab
+size 1280x900
+open /app/coverage/found
+wait 2
+key ctrl+Home
+key 3 x2
+key Down x6

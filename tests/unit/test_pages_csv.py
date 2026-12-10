@@ -46,7 +46,14 @@ def test_rows_keep_the_order_given_and_the_lists_words() -> None:
     assert out[0] == list(COLUMNS)
     assert [r[1] for r in out[1:]] == ["http://a.test/down", "http://a.test/gone", "http://a.test/"]
     assert out[1][2:7] == ["Could not be loaded", "", "Not checked", "Not checked", "Not checked"]
-    assert out[2][2:7] == ["Page not found (HTTP 404)", "404", "3", "2", "1"]
+    # An error answer is not checked either (round 4's questions, 4).
+    assert out[2][2:7] == [
+        "Page not found (HTTP 404)",
+        "404",
+        "Not checked",
+        "Not checked",
+        "Not checked",
+    ]
     assert out[3][0] == "Home"
     assert out[3][7] == "http://h:8765/app/scans/5/pages/9"
 

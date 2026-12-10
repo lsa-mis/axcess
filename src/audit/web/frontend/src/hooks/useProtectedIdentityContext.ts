@@ -126,9 +126,33 @@ export interface ProtectedIdentityContext {
    * The check repeats every 15 seconds; "Checking access…" is news once, and
    * a screen that said it for every repeat spoke to screen reader users four
    * times a minute (Reports, heard with Orca 2026-12-08). Only for what is
-   * said: whether content may be shown is still `isReady`.
+   * said: whether content may be shown is `isReady` or `mayShow`.
    */
   isFirstCheck: boolean;
+  /**
+   * True when a sign-in report's screen may stay on view: the check has
+   * passed, or it is repeating for the person it last confirmed. False
+   * during the first check since this screen opened, and as soon as a check
+   * fails. A new person is a new fingerprint: the screens' data is keyed on
+   * it, and the old person's data is cleared (above), so only the new
+   * person's data can then be drawn.
+   *
+   * Why: the three sign-in screens were hidden behind "Checking that you can
+   * open this sign-in scan…" at every repeat, four times a minute. A screen
+   * reader lost its place and focus each time: in 35 seconds focus fell to
+   * nothing twice, and reading the whole page reached 15 of its 120 pieces
+   * of text (heard with Orca, round 4, 2026-12-09). The developer chose
+   * (2026-12-10) to keep the screen on view during a repeat. The cost,
+   * accepted: after a sign-in proxy switches people, the old person's screen
+   * can stay on view until the check answers, usually under a second.
+   * Rejected: hiding the screen at every repeat (the old way), for that
+   * second. The screens' data queries use this flag too: switched off and
+   * on at every repeat, a query fetches again, and Manual checks showed
+   * "Loading manual checks…" in place of the page. The server checks the
+   * person on every request (`_browser_identity` in `protected_api.py`).
+   * SC 2.2.1 Timing Adjustable and SC 2.4.3 Focus Order (both Level A).
+   */
+  mayShow: boolean;
   error: unknown;
 }
 
@@ -136,8 +160,10 @@ export interface ProtectedIdentityContext {
  * Verify the current proxy identity before a protected view reads report
  * data. The browser does not cache this response: it is refreshed on mount,
  * focus, reconnect, and a deliberately modest interval. While a refresh is
- * pending consumers must gate protected content, avoiding a stale frame when
- * a shared tab's identity-aware proxy session changes users.
+ * pending consumers hide protected content until the first check since they
+ * opened has passed; after that they keep it on view through a repeat for the
+ * same person (`mayShow`), and the stale frame after a shared tab's proxy
+ * session changes users lasts only until the check answers.
  */
 export function useProtectedIdentityContext(): ProtectedIdentityContext {
   const queryClient = useQueryClient();
@@ -185,6 +211,7 @@ export function useProtectedIdentityContext(): ProtectedIdentityContext {
     isReady: fingerprint !== null && !isChecking && !context.error,
     isChecking,
     isFirstCheck: isChecking && !context.isFetchedAfterMount,
+    mayShow: fingerprint !== null && context.isFetchedAfterMount,
     error: context.error,
   };
 }

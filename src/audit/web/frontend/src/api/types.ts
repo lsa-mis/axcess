@@ -793,6 +793,8 @@ export interface ProtectedIssueIndexGroup {
     | "protected_image"
     | "unavailable";
   rule_id: string;
+  /** The rule's plain name, as the Issues table gives it; null when none is known. */
+  title: string | null;
   wcag_sc: string | null;
   wcag_level: "A" | "AA" | "AAA" | null;
   impact: "critical" | "serious" | "moderate" | "minor" | null;
@@ -1390,6 +1392,8 @@ export interface CoverageFound {
     available: boolean;
     axe_sample: number;
     min_sample: number;
+    /** The catch rate in Deque's study a criterion needs for its axe occurrences to count in axe_sample. */
+    rate_floor: number;
     found: number;
     estimated_total: number | null;
     share: number | null;

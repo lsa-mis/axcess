@@ -152,12 +152,12 @@ export default function ProtectedCompanionRoute() {
   const [message, setMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const visiblePairing =
-    protectedIdentity.isReady &&
+    protectedIdentity.mayShow &&
     pairingIdentityFingerprint === identityFingerprint
       ? pairing
       : null;
   const visibleCertificateFingerprint =
-    protectedIdentity.isReady &&
+    protectedIdentity.mayShow &&
     certificateIdentityFingerprint === identityFingerprint
       ? certificateFingerprint
       : "";
@@ -166,7 +166,7 @@ export default function ProtectedCompanionRoute() {
     queryKey: protectedQueryKey("scan", identityFingerprint, id),
     queryFn: () => api.getProtectedScan(id),
     enabled:
-      Number.isSafeInteger(id) && id > 0 && protectedIdentity.isReady,
+      Number.isSafeInteger(id) && id > 0 && protectedIdentity.mayShow,
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: "always",
@@ -184,7 +184,7 @@ export default function ProtectedCompanionRoute() {
     queryKey: protectedQueryKey("companion", identityFingerprint, id),
     queryFn: () => api.getProtectedCompanion(id),
     enabled:
-      Number.isSafeInteger(id) && id > 0 && protectedIdentity.isReady,
+      Number.isSafeInteger(id) && id > 0 && protectedIdentity.mayShow,
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: "always",
@@ -260,9 +260,10 @@ export default function ProtectedCompanionRoute() {
   // repeat "so that a normal polling cycle does not itself look like an
   // identity change"; clearing on `!isReady` did exactly that, and the code
   // vanished from the screen within 15 seconds of being created, with no
-  // message (heard with Orca, round 4, 2026-12-09). The code is still not on
-  // screen during a check: the page shows only "Checking…" until it ends.
-  // SC 2.2.1 Timing Adjustable (Level A).
+  // message (heard with Orca, round 4, 2026-12-09). During a repeat of the
+  // check the page, and the code with it, stays on screen (`mayShow`, the
+  // developer's choice of 2026-12-10); during the first check since the page
+  // opened it shows only "Checking…". SC 2.2.1 Timing Adjustable (Level A).
   useEffect(() => {
     if (
       identityFingerprint === null ||
@@ -425,7 +426,7 @@ export default function ProtectedCompanionRoute() {
   if (!Number.isSafeInteger(id) || id <= 0) {
     return <BadSignInScanNumber />;
   }
-  if (protectedIdentity.isChecking) {
+  if (protectedIdentity.isChecking && !protectedIdentity.mayShow) {
     return (
       <>
         <ProtectedCompanionHeader scanId={id} />
@@ -435,7 +436,7 @@ export default function ProtectedCompanionRoute() {
       </>
     );
   }
-  if (protectedIdentity.error || !protectedIdentity.isReady) {
+  if (!protectedIdentity.mayShow) {
     return <ReportUnavailable error={protectedIdentity.error} access />;
   }
   if (protectedScan.isLoading) {

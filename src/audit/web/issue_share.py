@@ -155,6 +155,10 @@ class EstimateShare(BaseModel):
     available: bool
     axe_sample: int
     min_sample: int
+    #: The catch rate a criterion needs for its axe occurrences to count in
+    #: ``axe_sample`` (:data:`RATE_FLOOR`), so the screen can say what the
+    #: sample counts without a copy of the number.
+    rate_floor: float
     found: int
     estimated_total: float | None
     share: float | None
@@ -377,6 +381,7 @@ def estimate_share(axe_found: Counter[str], found: Counter[str]) -> EstimateShar
         available=available,
         axe_sample=sample,
         min_sample=MIN_ESTIMATE_SAMPLE,
+        rate_floor=RATE_FLOOR,
         found=sum(found_bucket.values()),
         estimated_total=total if available else None,
         share=_share(counted, total) if available else None,

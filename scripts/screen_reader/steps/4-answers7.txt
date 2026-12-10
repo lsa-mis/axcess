@@ -1,0 +1,25 @@
+# Question 7 of 4-answers.txt alone: Coverage's squares.
+data reports
+# 7. The squares: Tab from the search box across the map, then the arrow keys.
+open /app/coverage?criterion=1.4.3
+wait 2
+look
+tab-to Find a criterion
+tab-to Details for developers
+open /app/coverage?criterion=1.4.3
+wait 2
+tab-to 1.4.3
+key Right
+key Down
+key Left
+key Up
+key End
+key Home
+key ctrl+End
+key ctrl+Home
+key Right
+key Return
+wait 2
+key Tab
+key shift+Tab
+key shift+Tab

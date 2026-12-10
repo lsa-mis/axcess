@@ -1478,8 +1478,10 @@ def coverage_found(given: catalogue.CoverageFound, result: Any) -> Iterator[str]
     else:
         yield (
             "No estimate of what was missed: it needs at least "
-            f"{estimate['min_sample']} occurrences from the rule check, and there are "
-            f"{estimate['axe_sample']}."
+            f"{estimate['min_sample']} occurrences from the rule check under the WCAG "
+            "criteria it is built on (those where the rule check found at least "
+            f"{estimate['rate_floor']:.0%} of the problems in Deque's audit study), and there are "
+            f"{estimate['axe_sample']}. Other rule check occurrences do not count toward it."
         )
     review = result["manual_review"]
     if review["evaluations"]:

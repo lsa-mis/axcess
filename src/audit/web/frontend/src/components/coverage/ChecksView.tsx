@@ -12,6 +12,7 @@ import {
   STUDY_CHECK_LABEL,
 } from "../../lib/terms";
 import { PUBLIC_DEFAULTS } from "../newScan/scanPolicy";
+import { CriterionGrid } from "./CriterionGrid";
 import Loading from "../Loading";
 import { Button, Card, Disclosure, Select, StatusMessage } from "../ui";
 import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion, TableSearch } from "../table/Table";
@@ -214,7 +215,10 @@ function Checks({
                 const n = rows.filter(matches).length;
                 return (
                   <div key={principle} className="flex flex-col gap-2">
-                    <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-fg-muted">
+                    <h3
+                      id={`principle-${principle}-h`}
+                      className="text-xs font-semibold uppercase tracking-[0.08em] text-fg-muted"
+                    >
                       {principle}{" "}
                       <span className="font-normal normal-case tracking-normal">
                         · {filtering ? `${n} of ${rows.length} shown` : `${rows.length} criteria`}
@@ -229,20 +233,27 @@ function Checks({
                         filter a square loses its fill (its symbol stays) and gets
                         a dashed border, but its text keeps full contrast: an
                         earlier version faded the whole square to 30% and failed
-                        SC 1.4.3 Contrast (Minimum), Level AA (axe, 13 Nov 2026). */}
-                    <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(5.25rem,1fr))]">
-                      {rows.map((c) => {
+                        SC 1.4.3 Contrast (Minimum), Level AA (axe, 13 Nov 2026).
+                        The squares of one principle are one Tab stop, moved
+                        through with the arrow keys (CriterionGrid). */}
+                    <CriterionGrid
+                      criteria={rows}
+                      labelledBy={`principle-${principle}-h`}
+                      selectedSc={selected.sc}
+                      renderSquare={(c, tabIndex, ref) => {
                         const on = c.sc === selected.sc;
                         const inFilter = matches(c);
                         return (
                           <Button
-                            key={c.sc}
+                            ref={ref}
                             type="button"
                             variant="ghost"
+                            tabIndex={tabIndex}
+                            data-sc={c.sc}
                             aria-pressed={on}
                             onClick={() => set({ criterion: c.sc })}
                             className={cn(
-                              "relative h-auto min-h-16 flex-col items-start justify-start gap-1.5 border px-2.5 pb-2 pt-3 text-left",
+                              "relative h-auto min-h-16 w-full flex-col items-start justify-start gap-1.5 border px-2.5 pb-2 pt-3 text-left",
                               // Filled with its kind's step, the text in that
                               // step's own ink (coverageParts.tsx). The border
                               // keeps the near-white step visible on the card.
@@ -272,8 +283,8 @@ function Checks({
                             </span>
                           </Button>
                         );
-                      })}
-                    </div>
+                      }}
+                    />
                   </div>
                 );
               })}

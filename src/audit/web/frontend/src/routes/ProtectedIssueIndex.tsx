@@ -57,7 +57,7 @@ export default function ProtectedIssueIndexRoute() {
     ),
     queryFn: () => api.getProtectedIssueIndex(id),
     enabled:
-      Number.isSafeInteger(id) && id > 0 && protectedIdentity.isReady,
+      Number.isSafeInteger(id) && id > 0 && protectedIdentity.mayShow,
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: "always",
@@ -73,14 +73,14 @@ export default function ProtectedIssueIndexRoute() {
   if (!Number.isSafeInteger(id) || id <= 0) {
     return <BadSignInScanNumber />;
   }
-  if (protectedIdentity.isChecking) {
+  if (protectedIdentity.isChecking && !protectedIdentity.mayShow) {
     return (
       <p aria-live="polite" className="text-sm text-fg-muted">
         Checking that you can open this sign-in scan…
       </p>
     );
   }
-  if (protectedIdentity.error || !protectedIdentity.isReady) {
+  if (!protectedIdentity.mayShow) {
     return <ReportUnavailable error={protectedIdentity.error} access />;
   }
   if (index.error) return <ReportUnavailable error={index.error} />;
@@ -164,7 +164,22 @@ function IssueRow({ group, index }: { group: ProtectedIssueIndexGroup; index: nu
   return (
     <Row index={index}>
       <Cell className="text-fg">{SOURCE_LABEL[group.source_layer]}</Cell>
-      <Cell className="font-mono text-xs text-fg">{group.rule_id}</Cell>
+      {/* The plain name first, as the Issues table says it, and the code name
+          after it in parentheses for developers. Code names alone ("image-alt")
+          were what a reader heard (Orca, round 4); the developer chose plain
+          names on 2026-12-10. Where the server knows no plain name, the code
+          name stands alone. Repo plain-language rule 3 (plain phrase first,
+          technical term in parentheses); WCAG 2.2 SC 3.1.3 Unusual Words
+          (Level AAA). */}
+      <Cell className="text-fg">
+        {group.title ? (
+          <>
+            {group.title} <span className="font-mono text-xs">({group.rule_id})</span>
+          </>
+        ) : (
+          <span className="font-mono text-xs">{group.rule_id}</span>
+        )}
+      </Cell>
       <Cell className="text-fg">{group.wcag_sc ? `${group.wcag_sc}${group.wcag_level ? ` (Level ${group.wcag_level})` : ""}` : "Does not apply"}</Cell>
       <Cell className="text-fg">{result}</Cell>
       <Cell numeric className="text-fg">{group.occurrence_count.toLocaleString()}</Cell>

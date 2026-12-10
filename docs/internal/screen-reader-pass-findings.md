@@ -36,6 +36,10 @@ The place to start again if the work stopped.
   round 2's report screens played in it. 767 controls found, 767 heard.
   One fault (F63), fixed and heard again. The script needed three fixes to
   start the window, size it and keep Orca speaking in it.
+- **Done (2026-12-10):** round 4's seven questions, answered "all as
+  recommended", built and heard (`before-r4q-*`, `after-r4q-*`,
+  `after2-r4q-answers-pages`). Question 7 became 4 Tab stops, one for each
+  principle, not 1 (see there).
 - **Next:** steps 8 and 9.
 - **Not done:** the tests for the fixes are written and have **not been run**.
 - **To play a part again:** `scripts/screen_reader/round.sh NAME 3 documents`.
@@ -191,8 +195,8 @@ other screens, and 320 px. All causes are in our code. Old build:
 The 35 seconds alone, with focus on a control: Compare reports, What
 changed, Coverage, Settings, the Page inspector with page states and AI
 features said nothing, and focus stayed, on the old and the fixed build.
-The sign-in scan page still loses focus every 15 seconds: see "Round 4's
-questions", 1.
+The sign-in scan page then still lost focus every 15 seconds; it no longer
+does (see "Round 4's questions, and what was built", 1).
 
 ## Coverage of round 1
 
@@ -511,19 +515,20 @@ is safe there: the button that was pressed is still on the page.
 - After a deletion, focus moves before the list is drawn again, so the site's
   row can be said with its old count ("2 scans") just before "Report #4
   deleted." Moving focus later brought back "invalid grayed", which is worse.
-- The sign-in pages are taken away and put back every 15 seconds: see
-  "Round 4's questions", 1. Settled in round 4: their errors use
-  `ReportUnavailable` (F48), their dates `exactTime` (F50), and their
-  buttons `busy` (F46).
+- Settled: the sign-in pages are no longer taken away and put back every
+  15 seconds (round 4's questions, 1). Their errors use `ReportUnavailable`
+  (F48), their dates `exactTime` (F50), and their buttons `busy` (F46).
+  Reports' "Sign-in scans" list still hides itself at each repeat.
 - `FixSuggestion`'s "Suggest a fix (AI)", "Try again", "Stop this
   suggestion" and "Suggest again" now use `busy` (F17), but were not heard:
   they need a running AI.
-- Coverage: the 49 criterion squares are 49 Tab stops before the panel.
+- Settled: Coverage's squares are one Tab stop for each principle, moved
+  through with the arrow keys (round 4's questions, 7).
 - Coverage: when "Reports to count" changes to a report with no
   occurrences, "Group by" goes while the reader moves to it, and focus falls
   to nothing for one Tab.
-- "Open every group" changes its own name to "Close every group", and the
-  first press says nothing else.
+- Settled: "Open every group" keeps its name and says "expanded" or
+  "collapsed" (round 4's questions, 6).
 - Coverage and What Axcess found: a list that cannot load is one sentence
   with no heading.
 - A failed download (Export, Pages visited) is said twice: in the button's
@@ -678,10 +683,66 @@ Asked once, at the end of round 4. The first option is the one recommended.
    Authoring Practices, grid pattern). Or keep them, since each opens its
    criterion.
 
+## Round 4's questions, and what was built
+
+The developer answered "all as recommended" (2026-12-10). Each was heard on
+the build before and after, with the same keys (`before-r4q-answers`,
+`before-r4q-answers7`; `after-r4q-answers`, `after-r4q-answers-more`,
+`after-r4q-answers-narrow`, `after2-r4q-answers-pages`; steps
+`4-answers*.txt`). The sign-in pages used stand-in answers, as in round 4.
+The server's changes (2 and 5) were live in the old recording too; the old
+screens ignore the new fields.
+
+| No. | Question | Said before | Said after |
+| --- | --- | --- | --- |
+| 1 | The sign-in pages through the 15-second check | 35 seconds with focus on a control, on the sign-in scan, its issues and its manual checks: "Checking that you can open this sign-in scan…" twice, and focus on nothing each time. By heading, Orca went back to heading 1 halfway down the sign-in scan | Nothing in 35 seconds, and focus still on "Stop sign-in scan", "Record manual WCAG checks" and "Save result". By heading, every heading to the last, then "Wrapping to top" |
+| 2 | Rule names on the sign-in issues | "Rule column header image-alt", "focus-trap" | "Rule column header Images have no alt text for screen readers (image-alt)", "Keyboard exit blocked in both directions (focus-trap)"; a rule with no plain name keeps its code: "sia-r62" |
+| 3 | The top bar at 320 px | (Seen) "axces" cut by "New scan"; the back link "‹ Report" with the number cut | (Seen) "axcess" whole, "‹ Report #3" whole, "New scan" shows its "+" only. Said: "Start a new scan, link", as before |
+| 4 | "Not checked" in Pages visited | A 404 page: "Issue occurrences column header 0", and 0 for images and page states | "Issue occurrences column header Not checked", and the same for the other two counts. The CSV download says "Not checked" too |
+| 5 | The estimate's count | (Seen) "It needs at least 50 rule check (axe) occurrences. These reports have 3." under "Rule check (axe): 46 occurrences by type" | "It needs at least 50 rule check (axe) occurrences under the WCAG criteria it is built on: those where the rule check (axe) found at least 10% of the problems in Deque's audit study. These reports have 3 of them. Other rule check occurrences do not count toward it." The `axcess` command says the same |
+| 6 | "Open every group" | First Return: nothing (the name changed to "Close every group"); second Return: "Open every group" | "Open every group, collapsed button"; Return: "expanded"; Return: "collapsed" |
+| 7 | Coverage's squares | 53 Tabs from "Find a criterion" to "Details for developers", every square said on the way; the arrow keys only moved Orca's reading place | One Tab stop for each principle: "PERCEIVABLE · 20 criteria, table with 4 rows 5 columns, row 3, column 4, 1.4.3 AA. Contrast (Minimum). Axcess partly checks. toggle button pressed". Right: "column 5, 1.4.4 …"; Down: "row 4, 1.4.13 …"; Home, End, Ctrl+Home and Ctrl+End move along the row and to the ends; Return: "pressed, Showing 1.2.1 …"; Tab: "leaving table. OPERABLE · 17 criteria …" |
+
+- **Question 1.** A repeat check for the same person now keeps the page, and
+  its data, on screen (`mayShow` in `useProtectedIdentityContext.ts`); the
+  first check after opening still shows "Checking…", and a check that fails
+  hides the page at once. The screens' data queries follow the same flag:
+  turned off and on at each repeat, Manual checks fetched again and showed
+  "Loading manual checks…" in place of the page. The server checks the person
+  on every request. Reports' own "Sign-in scans" list still hides itself at
+  each repeat: it was not in the question (see "Questions after step 8").
+- **Question 1, corrected.** Round 4 said a read of the whole sign-in page
+  "reached 15 of 120 pieces of text" because of the check. That was wrong.
+  "Read everything" stopped at "banner" on the sign-in scan and Manual checks
+  on both builds (107 and 31 pieces not said), and on Manual checks with
+  nothing on the page changing for 20 seconds (`probe-r4q-why2`). It is the
+  stop at "banner" already listed under "Differences that are not ours".
+- **Question 2.** The names come from the Issues table's own titles
+  (`issues.list_issues`), so the two cannot differ. A sign-in scan saves fixed
+  words in place of each occurrence's help and summary; a title built from
+  them names nothing and is left out (`_plain_rule_titles`). The heard table
+  used a stand-in answer, so the server's part is shown by its unit test only.
+- **Question 4.** "Not checked" on one line in three columns pushed the table
+  past 1280 px (seen in `after-r4q-answers`). It may now wrap, and the table
+  fits again (`after2-r4q-answers-pages`).
+- **Question 5.** The two counts cannot be made one: the estimate counts only
+  axe occurrences under the criteria it divides by. The server now sends that
+  floor (`rate_floor`), so the words cannot drift from the number.
+- **Question 7.** One grid for each principle, not one for the map: a grid
+  holds only rows, and each principle's heading sits between its squares. So
+  the map is 4 Tab stops, not 1. Orca calls a grid a "table". In the first
+  recording, one Left said nothing, though focus moved; played again
+  (`again-r4q-gridagain`), and on a plain page with the same grid
+  (`plain-r4q-plaingrid`), every Left was said. In that first recording
+  every principle's Tab stop was its last square, and the Tabs into it said
+  nothing: Orca's reading place had passed over the squares before the Tabs
+  (Orca moves focus as it reads). Opened again, the Tab stop was the chosen
+  square.
+
 ## Tests
 
 Written for the fixes, and **not run**: `tests/ui/test_screen_reader_pass.py`
-(51 tests; the last 12 are round 4's), and changes in:
+(58 tests; 12 are round 4's, and the last 7 its questions'), and changes in:
 
 - round 1: `test_reports_table.py`, `test_accessibility_axe.py`,
   `test_control_label_case.py`, `test_sidebar_shortcut.py`,
@@ -711,6 +772,16 @@ Written for the fixes, and **not run**: `tests/ui/test_screen_reader_pass.py`
   plain names); `test_export_panel.py` (the copy brief's description, the
   panel at 320 px); `test_ai_setup_page.py` (a size named by its title,
   "Keep them" returning focus)
+
+- round 4's questions: 7 tests at the end of `test_screen_reader_pass.py`
+  (a sign-in page through a repeat check and a failed one, plain rule
+  names, the top bar at 320 and 400 px, "Not checked" for a 404 page, the
+  estimate's words, "Open every group", the grid's Tab stops and arrow
+  keys); `tests/unit/test_protected_issue_titles.py` (the sign-in titles);
+  `rate_floor` in `tests/unit/test_issue_share.py`; "Not checked" for an
+  error page in `tests/unit/test_pages_csv.py` and
+  `tests/ui/test_pages_visited_route.py`; `rate_floor` in
+  `tests/ui/golden/api_contract.json`
 
 Lint, type checks and the frontend build pass.
 There is no test for the other buttons that now use `busy`, beyond Delete,
@@ -775,6 +846,14 @@ page state with an issue type that marks no element.
   (`before3-r4-settings`); round 4 changed no Settings code.
 - Round 4: the screenshots of Coverage, Settings and the deletion part were
   looked at after their words, on the old build, while the run went on.
+- Round 4's questions: the step "tab-to For example" never found the
+  search box, whose name is "Find a criterion" ("For example" is its
+  placeholder). Question 7 was played again alone on the old build
+  (`before-r4q-answers7`) before anything was built.
+- Round 4's questions: the estimate's sentence (5) was not reached by
+  reading everything on either build (the stop at "banner"). The old
+  build's words were seen, not heard; the fixed build's were heard by
+  heading and Down (`after-r4q-answers-more`).
 - **The desktop window would not start.** Its backend applies the database
   updates (migrations) as it starts, and stopped at "table scans already
   exists": the made-up app runs each update's SQL itself. The script now

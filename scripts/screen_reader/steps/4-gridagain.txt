@@ -1,0 +1,16 @@
+# Round 4's questions, 7: Left said nothing once in the criterion grid (fixed
+# build), and Left was said every time on a plain page. The app again.
+data reports
+open /app/coverage?criterion=1.4.3
+wait 2
+tab-to 1.4.3
+key Right
+key Down
+key Left
+key Up
+key Left
+key Left
+key Down
+key Left
+key Right
+key Left

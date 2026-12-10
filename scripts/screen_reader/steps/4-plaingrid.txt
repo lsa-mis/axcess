@@ -1,0 +1,13 @@
+# Round 4's questions, 7: on the fixed build Left said nothing once in the
+# criterion grid. The same grid on a plain HTML page, the same keys.
+open file:///var/home/me/Development/axcess/build/screen_reader/plain-grid.html
+tab-to Find
+key Tab
+key Right
+key Down
+key Left
+key Up
+key Left
+key Left
+key Down
+key Left

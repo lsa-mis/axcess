@@ -37,7 +37,7 @@ export default function ProtectedManualChecksRoute() {
   const protectedScan = useQuery({
     queryKey: protectedQueryKey("scan", protectedIdentity.fingerprint, id),
     queryFn: () => api.getProtectedScan(id),
-    enabled: validId && protectedIdentity.isReady,
+    enabled: validId && protectedIdentity.mayShow,
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: "always",
@@ -50,7 +50,7 @@ export default function ProtectedManualChecksRoute() {
       id,
     ),
     queryFn: () => api.getProtectedManualChecks(id),
-    enabled: validId && protectedIdentity.isReady,
+    enabled: validId && protectedIdentity.mayShow,
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: "always",
@@ -60,14 +60,14 @@ export default function ProtectedManualChecksRoute() {
   if (!validId) {
     return <BadSignInScanNumber />;
   }
-  if (protectedIdentity.isChecking) {
+  if (protectedIdentity.isChecking && !protectedIdentity.mayShow) {
     return (
       <p className="text-sm text-fg-muted" aria-live="polite">
         Checking that you can open this sign-in scan…
       </p>
     );
   }
-  if (protectedIdentity.error || !protectedIdentity.isReady) {
+  if (!protectedIdentity.mayShow) {
     return <ReportUnavailable error={protectedIdentity.error} access />;
   }
   if (

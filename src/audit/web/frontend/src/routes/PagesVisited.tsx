@@ -118,7 +118,11 @@ function plural(count: number, one: string, many: string): string {
  * striped row would need its 7:1 contrast checked again in every theme (SC
  * 1.4.6 Contrast (Enhanced), Level AAA). Its counts read "Not checked", not
  * "0": no check ran on a page that did not load, and "0" would read as a
- * clean result, the very confusion this list exists to remove.
+ * clean result, the very confusion this list exists to remove. That holds
+ * for a page that answered with an error ("Page not found (HTTP 404)") as
+ * much as for one with no answer: the crawler checks only a page that
+ * answered with success, and the error pages' "0" was heard as a pass (Orca,
+ * round 3; the developer chose "Not checked" for both on 2026-12-10).
  *
  * A page's address does not break inside a word, so a site with long
  * addresses makes the table wider than the screen. It then scrolls sideways
@@ -415,9 +419,16 @@ function PageRow({
   backTo: string;
 }) {
   const failed = row.load_result !== "loaded";
-  const checked = row.load_result !== "not_loaded";
+  // A page that answered with an error is not checked either: the crawler
+  // checks only a page that loaded (see the comment on this route).
+  const checked = !failed;
   const display = row.title?.trim() || row.url;
-  const count = (value: number) => (checked ? value.toLocaleString() : <span className="text-fg-muted">Not checked</span>);
+  // "Not checked" may wrap, though a number cell does not: on one line in
+  // three columns it pushed the table past 1280 px, where this list fits
+  // without sideways scrolling for short addresses (seen, round 4's
+  // questions, 4).
+  const count = (value: number) =>
+    checked ? value.toLocaleString() : <span className="whitespace-normal text-fg-muted">Not checked</span>;
   return (
     <Row index={index}>
       <RowHeader className="min-w-[12rem] max-w-md font-normal">

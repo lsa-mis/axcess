@@ -804,13 +804,23 @@ function TopBar({
       <div className="hidden min-w-0 flex-1 md:block">
         <ReportCrumb />
       </div>
-      {/* The same New scan button as the sidebar's, word and all, at every
-          width: a plus sign alone said less than the button everywhere
+      {/* The same New scan button as the sidebar's, word and all, from
+          360 px up: a plus sign alone says less than the button everywhere
           else, and words are what people know (W3C COGA, "Making Content
-          Usable"; repo rule: Interface language rule 8). The trail and the
-          logo give up the width it takes. */}
+          Usable", https://www.w3.org/TR/coga-usable/; repo rule: Interface
+          language rule 8). Below 360 px the word is hidden from sight only
+          (sr-only, WCAG technique C7) and the "+" stays: at 320 px the word
+          covered the end of the "axcess" logo and cut the back link to
+          "Report #" (round 4; round 3, question 3). The developer chose this
+          on 2026-12-10; it gives the logo and the trail about 90 px.
+          Rejected: moving New scan into the side menu at that width, one
+          more step to the app's main action. The accessible name, "Start a
+          new scan", is unchanged and still holds the visible words where
+          they show (SC 2.5.3 Label in Name, Level A); the button stays 44 px
+          high and 52 px wide (SC 2.5.5 Target Size (Enhanced), Level AAA).
+          SC 1.4.10 Reflow (Level AA). */}
       <div className="ml-auto flex shrink-0 items-center gap-2 md:hidden">
-        <NewScanAction iconOnly={false} />
+        <NewScanAction iconOnly={false} labelClassName="max-[359px]:sr-only" />
       </div>
       {children}
     </header>

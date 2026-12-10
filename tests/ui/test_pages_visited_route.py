@@ -181,6 +181,8 @@ def test_csv_holds_every_page_in_the_lists_order(
     assert first[7].endswith(f"/app/scans/{scan_id}/pages/{down}")
     gone = next(r for r in rows if r[1] == "http://example.com/gone")
     assert (gone[2], gone[3]) == ("Page not found (HTTP 404)", "404")
+    # An error answer reads "Not checked" too: no check ran on it.
+    assert gone[4:7] == ["Not checked", "Not checked", "Not checked"]
     home = next(r for r in rows if r[1] == "http://example.com/")
     assert (home[0], home[5]) == ("Home", "2")
 

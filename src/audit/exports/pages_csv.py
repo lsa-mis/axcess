@@ -11,9 +11,10 @@ the same words as the list:
 * "Page load result" uses the words the list shows
   (``web/frontend/src/lib/pageLabels.ts``, ``pageLoadLabel``), mirrored in
   ``load_result_label`` below. Keep the two in step;
-* a page that could not be loaded reads "Not checked" in its count columns,
-  not 0, as in the list: no check ran on it, and 0 would read as a clean
-  result. A spreadsheet's SUM skips the text, so totals still add up.
+* a page that could not be loaded, or answered with an error, reads "Not
+  checked" in its count columns, not 0, as in the list: no check ran on it,
+  and 0 would read as a clean result. A spreadsheet's SUM skips the text,
+  so totals still add up.
 
 The server's status code has its own column too, as a plain number, so a
 reader can sort or filter by it.
@@ -98,7 +99,7 @@ def render_pages_csv(rows: Iterable[ScanPageRow], *, scan_id: int, app_base_url:
     writer.writerow(COLUMNS)
     base = app_base_url.rstrip("/")
     for row in rows:
-        checked = row.load_result != "not_loaded"
+        checked = row.load_result == "loaded"
 
         def count(value: int, checked: bool = checked) -> str:
             return str(value) if checked else NOT_CHECKED
