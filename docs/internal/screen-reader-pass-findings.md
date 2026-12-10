@@ -28,12 +28,15 @@ The place to start again if the work stopped.
   hold: the number is still cut at 320 px (see there).
 - **Done (2026-12-09):** round 4 (step 7): listened to on the old build,
   19 faults fixed (F44 to F62) and heard again on the fixed build, except
-  F62, which was found on the fixed build and is fixed in the source; it
-  is built and heard after the desktop window parts. 639
+  F62, which was found on the fixed build, fixed and heard again
+  (`after3-r4-states`). 639
   controls found, 639 heard. Seven questions for the developer ("Round 4's
   questions").
-- **Now:** the desktop window parts of step 7 (`d-after-*`), then steps 8
-  and 9.
+- **Done (2026-12-09):** the desktop window (step 7): round 1's frame and
+  round 2's report screens played in it. 767 controls found, 767 heard.
+  One fault (F63), fixed and heard again. The script needed three fixes to
+  start the window, size it and keep Orca speaking in it.
+- **Next:** steps 8 and 9.
 - **Not done:** the tests for the fixes are written and have **not been run**.
 - **To play a part again:** `scripts/screen_reader/round.sh NAME 3 documents`.
   The words go to `build/screen_reader/NAME-documents/record.md`. `build/` is
@@ -183,7 +186,7 @@ other screens, and 320 px. All causes are in our code. Old build:
 | F59 | AI features: "Keep them" on "Remove AI features?" | The question closes | Nothing, and focus on nothing | Lost focus. Slows | The question's buttons left the page | "Remove AI features, button", with focus on it | 2.4.3 |
 | F60 | AI features: each size | Title, then a line under it | "Small (suggested for this computer) Fastest, but fewer usable answers … 1.6 GB download., selected radio button, Fastest, but fewer usable answers …" | Too much. Slows | The radio was named by all its text, and described by the line too | "Small (suggested for this computer), selected radio button, Fastest, but fewer usable answers …" | 4.1.2 |
 | F61 | First-launch AI welcome: a choice that is not saved | The server's words | "Made-up failure." | Not said what failed | Only the server's message was shown | "Your choice could not be saved. Made-up failure." | 3.3.1 |
-| F62 | Page inspector: a saved page state | "A copy the scan saved", and under it "Axcess loaded this page just now" | "… Axcess loaded this page just now. This issue type has no element to mark." | Wrong. Slows | The line knew only one kind of saved copy | "This is the copy the scan saved. …" (see "Where this stands") | Plain-language rule 5 |
+| F62 | Page inspector: a saved page state | "A copy the scan saved", and under it "Axcess loaded this page just now" | "… Axcess loaded this page just now. This issue type has no element to mark." | Wrong. Slows | The line knew only one kind of saved copy | "This is the copy the scan saved. This issue type has no element to mark." (`after3-r4-states`) | Plain-language rule 5 |
 
 The 35 seconds alone, with focus on a control: Compare reports, What
 changed, Coverage, Settings, the Page inspector with page states and AI
@@ -603,6 +606,37 @@ keys (`before2-r3q-answers`, `after-r3q-answers`; steps `3-answers.txt`).
   an error (only a page with no answer says "Not checked"): see "Round 4's
   questions".
 
+## The desktop window (step 7)
+
+The desktop app's own window (Electron), started by the script on a copy of
+the made-up sets (`START=electron:SET`), with nothing downloaded or opened
+outside. Round 1's frame and round 2's report screens were played again in
+it (steps `d-*.txt`); 720 px, the window's narrowest, stands for the narrow
+screens. Recordings: `d-after-frame`, `d-after-long-*`, `d-after2-frame`,
+`d-after3-*`, and a plain page in the window, `d-plain-plain`.
+
+On Tab, the window says what the browser says for the same steps
+(`after3-r2-*`, compared phrase by phrase): the only differences are links
+already visited, screens changed since round 2, and "opens in your web
+browser" for outside links.
+
+| No. | Screen and step | Shown | Said before | Kind, effect | Cause | Said after | Standard |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| F63 | Every screen, desktop window: "Give feedback" | The link | "Give feedback (opens in a new tab), link", described as "Give feedback (opens in your web browser)" | Wrong. Slows | The name had "opens in a new tab" written in; the title used the shared phrase | "Give feedback (opens in your web browser), link" (`d-after2-frame`). In the browser it is still "opens in a new tab" | 3.2.4 |
+
+| | Controls |
+| --- | --- |
+| Found | 767 |
+| Heard | 767 |
+| Left out | 0 |
+
+Counted as in round 4, once in each part by name, not counting the areas
+that Tab can stop on without being a control (a table's region, page
+controls, the guidance window: 15). "Clear filters" on Images, on the
+status filter and on one rule was not reached: the steps, copied from round 2, typed "r"
+into a filter that is no longer a menu, so no filter was on. It was heard in
+the browser in round 3.
+
 ## Round 4's questions
 
 Asked once, at the end of round 4. The first option is the one recommended.
@@ -741,3 +775,18 @@ page state with an issue type that marks no element.
   (`before3-r4-settings`); round 4 changed no Settings code.
 - Round 4: the screenshots of Coverage, Settings and the deletion part were
   looked at after their words, on the old build, while the run went on.
+- **The desktop window would not start.** Its backend applies the database
+  updates (migrations) as it starts, and stopped at "table scans already
+  exists": the made-up app runs each update's SQL itself. The script now
+  records them as applied in the window's copy. Resizing also failed
+  (Electron has no "Browser" commands for a page); the script now sizes the
+  window with xdotool.
+- **The desktop window was mostly silent.** On Issues, Orca said nothing on
+  200 of 228 Tabs. It happened after Orca read the whole page as it opened
+  while the app was still filling it; a plain page in the window was said in
+  full (`d-plain-plain`). The script now presses Control after each opening
+  in the window, and the same part said all 213 Tabs.
+- In the desktop window, Orca said "Focus mode is sticky" at the first
+  opening of some parts. Its reading keys (H, M, F, Ctrl+Home) then said
+  nothing on One image and at the start of the frame. Tab and the arrow keys
+  were said. Not understood, and not tried on a plain page.
