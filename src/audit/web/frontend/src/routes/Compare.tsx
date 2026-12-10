@@ -590,6 +590,11 @@ const SETTING_NAMES: Record<string, string> = {
   max_depth: "Maximum link depth",
   whole_host: "Whole website",
   allow_subdomains: "Subdomains",
+  // Changes only between a report from before 2026-12-10, which followed
+  // every address in the start address's domain (all of umich.edu), and a
+  // newer one, which follows only addresses under the start host (only
+  // *.bus.umich.edu). See ``url_policy.SubdomainRule``.
+  subdomain_rule: "Which subdomains were followed",
   ignore_robots: "robots.txt",
   browser_only: "Use a browser for every page",
   js_eager: "Use a browser for every page",

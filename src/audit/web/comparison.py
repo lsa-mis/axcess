@@ -716,6 +716,12 @@ def compare_reports(
     # 2.2; compare what each scan actually ran, not whether the key exists.
     for cfg in (old_cfg, new_cfg):
         cfg["wcag_version"] = stored_wcag_version(cfg)
+        # Likewise a report stored before the subdomain rule followed the
+        # whole registrable domain. With subdomains off the rule did nothing,
+        # so it is not a difference between two reports.
+        cfg["subdomain_rule"] = (
+            url_policy.stored_subdomain_rule(cfg) if cfg.get("allow_subdomains") else None
+        )
     # Do not echo configuration values: search inputs and provider fields can
     # contain private data. Only report names of changed detection settings.
     changed = sorted(

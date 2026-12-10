@@ -72,7 +72,7 @@ from audit.crawler.search import SearchConfig, SearchExplorer, search_url_allowe
 from audit.crawler.sitemap import read_site_sitemaps
 from audit.crawler.start_sign_in import StartSignIn, split_start_address, strip_userinfo
 from audit.crawler.style_snapshot import SheetRef, StoredStyles, StyleSnapshot
-from audit.crawler.url_policy import HostScope
+from audit.crawler.url_policy import HostScope, SubdomainRule, stored_subdomain_rule
 from audit.db import crawl_coverage, queue, repo
 from audit.db.reports import end_scan
 from audit.db.schema import write_batch
@@ -136,6 +136,12 @@ class CrawlConfig:
     # browser-only (signed-in) scan, which makes no anonymous HTTP requests.
     read_sitemaps: bool = True
     allow_subdomains: bool = False
+    # Which hosts ``allow_subdomains`` reaches (``url_policy.SubdomainRule``):
+    # the start host and the hosts under it. Stored in ``config_json``; a
+    # stored scan without it followed the whole registrable domain, and a
+    # crawl that takes over an existing row keeps that row's rule, as it
+    # keeps its WCAG version.
+    subdomain_rule: SubdomainRule = "start_host"
     rps: float = 2.0
     ignore_robots: bool = False
     # Never fetch a URL containing one of these, case-insensitively. Ported
@@ -432,6 +438,8 @@ class CrawlConfig:
         # of the stored config.
         if not is_wcag_version(self.wcag_version):
             raise ValueError(f"wcag_version must be one of {', '.join(WCAG_VERSIONS)}")
+        if self.subdomain_rule not in ("start_host", "registrable_domain"):
+            raise ValueError("subdomain_rule must be start_host or registrable_domain")
 
 
 @dataclass
@@ -554,13 +562,16 @@ async def run_crawl(
     # the canonical normalize pass. Scope then reads the normalized path.
     seed_with_slash = url_policy.normalize_seed_url(config.seed_url)
     normalized_seed = url_policy.normalize(seed_with_slash)
-    scope = url_policy.build_scope(normalized_seed, whole_host=config.whole_host)
 
     scan_id = _ensure_scan(conn, normalized_seed, config)
-    # A crawl that took over an existing row runs the WCAG version that row
-    # started with; ``_ensure_scan`` kept it in the stored config. Read it
-    # back so every engine below uses the version the report will claim.
-    config = replace(config, wcag_version=_stored_scan_wcag_version(conn, scan_id))
+    # A crawl that took over an existing row runs the WCAG version and the
+    # subdomain rule that row started with; ``_ensure_scan`` kept them in the
+    # stored config. Read them back so every engine below uses the version
+    # the report will claim, and the scope covers what the report covered.
+    config = _keep_stored_fixed_settings(conn, scan_id, config)
+    scope = url_policy.build_scope(
+        normalized_seed, whole_host=config.whole_host, subdomain_rule=config.subdomain_rule
+    )
     queue.reclaim_expired(conn)
     # Continuing a scan that was cut off mid-run gives its failed pages
     # another go. A failed job keeps its dedupe key, so nothing else ever
@@ -992,7 +1003,7 @@ def _config_json_taking_over(conn: sqlite3.Connection, scan_id: int, config: Cra
     programs may use it (``audit.web.program_access``). Continue scan always
     goes on without the Google sign-in, which ended with the first run.
     """
-    new = json.loads(config_json_for_scan(_keep_stored_wcag_version(conn, scan_id, config)))
+    new = json.loads(config_json_for_scan(_keep_stored_fixed_settings(conn, scan_id, config)))
     row = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
     try:
         stored = json.loads(row["config_json"] or "{}") if row is not None else {}
@@ -1004,22 +1015,26 @@ def _config_json_taking_over(conn: sqlite3.Connection, scan_id: int, config: Cra
     return json.dumps(new, sort_keys=True)
 
 
-def _stored_scan_wcag_version(conn: sqlite3.Connection, scan_id: int) -> WcagVersion:
-    """The WCAG version recorded on ``scans.config_json`` for ``scan_id``."""
-    row = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
-    return stored_wcag_version(row["config_json"] if row is not None else None)
-
-
-def _keep_stored_wcag_version(
+def _keep_stored_fixed_settings(
     conn: sqlite3.Connection, scan_id: int, config: CrawlConfig
 ) -> CrawlConfig:
-    """``config`` carrying the WCAG version of the row it is taking over.
+    """``config`` carrying the WCAG version and subdomain rule of its row.
 
-    A scan's version is fixed when the scan starts: its evidence so far was
-    gathered under that rule set, and a resumed crawl must not continue it
-    under another one. A row stored before the setting existed ran 2.2.
+    Both are fixed when the scan starts: its evidence so far was gathered
+    under that rule set and that scope, and a resumed crawl must not
+    continue it under another one. A row stored before a setting existed
+    reads as what it ran: WCAG 2.2, and the whole registrable domain.
     """
-    return replace(config, wcag_version=_stored_scan_wcag_version(conn, scan_id))
+    row = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    try:
+        stored = json.loads(row["config_json"] or "{}") if row is not None else {}
+    except (TypeError, ValueError):
+        stored = {}
+    return replace(
+        config,
+        wcag_version=stored_wcag_version(stored),
+        subdomain_rule=stored_subdomain_rule(stored),
+    )
 
 
 def config_json_for_scan(config: CrawlConfig) -> str:
@@ -1037,6 +1052,8 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             "max_depth": config.max_depth,
             "read_sitemaps": config.read_sitemaps,
             "allow_subdomains": config.allow_subdomains,
+            # Readers go through ``url_policy.stored_subdomain_rule``.
+            "subdomain_rule": config.subdomain_rule,
             # Scope as chosen, so "Edit settings and retry" can put it back.
             # Older rows omit it and read as False, the form's default.
             "whole_host": config.whole_host,
@@ -1513,7 +1530,9 @@ def build_search_explorer(
         )
     if not search_url_allowed(config.search, config.seed_url, whole_host=config.whole_host):
         raise ValueError("Search page must be inside the scan scope.")
-    scope = url_policy.build_scope(config.seed_url, whole_host=config.whole_host)
+    scope = url_policy.build_scope(
+        config.seed_url, whole_host=config.whole_host, subdomain_rule=config.subdomain_rule
+    )
 
     def can_visit(url: str) -> bool:
         try:

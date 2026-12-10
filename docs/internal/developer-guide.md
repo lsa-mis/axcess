@@ -451,8 +451,11 @@ The review app is the React app; there are no server-rendered pages.
   `reason_code`; `info` for what Axcess skips by design, such as a type it
   does not check). `check.plan` at scan start lists what runs. Sign-in
   scans leave out the page address and keep only the error's type.
-- **"The crawler followed too many links."** Check `allow_subdomains` in the
-  scan's settings:
+- **"The crawler followed too many links."** Check `allow_subdomains` and
+  `subdomain_rule` in the scan's settings. With subdomains on, a scan follows
+  hosts under its start host (`bus.umich.edu` reaches `*.bus.umich.edu`); no
+  `subdomain_rule` means a report from before 2026-12-10, which followed every
+  host in the registrable domain (`*.umich.edu`):
   `sqlite3 data/audit.db "SELECT config_json FROM scans WHERE id=<id>"`. The
   whole-host setting is not recorded there, so compare the stored page URLs
   with the start URL's path. Queued jobs outside the scope are dropped when a
