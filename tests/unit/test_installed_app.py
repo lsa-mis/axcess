@@ -354,11 +354,19 @@ def test_a_request_keeps_the_server_running(monkeypatch: pytest.MonkeyPatch) -> 
 
     asker = threading.Thread(target=asking, daemon=True)
     asker.start()
-    server.stop_when_idle(_App, 0.5, check_every_s=0.01)
-    time.sleep(0.2)
-    assert not server.should_exit
-    stop.set()
-    asker.join()
+    watcher = server.stop_when_idle(_App, 0.5, check_every_s=0.01)
+    try:
+        time.sleep(0.2)
+        assert not server.should_exit
+    finally:
+        stop.set()
+        asker.join()
+        # End the watcher before this test's stand-in ``start_deadline`` is
+        # undone. Left running, it found the server idle 0.5 s later, started
+        # the real 25 s deadline, and ``os._exit(1)`` ended the whole pytest
+        # run partway through a later test, with no summary (2026-12-10).
+        server.should_exit = True
+        watcher.join(timeout=2)
 
 
 def test_a_second_server_on_the_same_reports_ends_with_its_own_code(
