@@ -1817,7 +1817,12 @@ export default function InspectorRoute() {
               )}
               {!hasTarget && fileId == null && (
                 <span>
-                  {render.source === "stored"
+                  {/* A page state's copy is saved by the scan too, so it
+                      is said as one: "state" read as a live load, under
+                      the line "A copy the scan saved" (heard with Orca,
+                      round 4, 2026-12-09). Repo plain-language rule 5:
+                      text must match what the code does. */}
+                  {render.source === "stored" || render.source === "state"
                     ? "This is the copy the scan saved. This issue type has no element to mark."
                     : "Axcess loaded this page just now. This issue type has no element to mark."}
                 </span>
