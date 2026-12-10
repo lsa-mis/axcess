@@ -26,11 +26,21 @@ The place to start again if the work stopped.
 - **Done (2026-12-09):** round 3's six questions, answered "all as
   recommended", built and heard (`after-r3q-answers`). Question 3 did not
   hold: the number is still cut at 320 px (see there).
-- **Now:** round 4 and the desktop window (step 7), started 2026-12-09.
+- **Done (2026-12-09):** round 4 (step 7): listened to on the old build,
+  19 faults fixed (F44 to F62) and heard again on the fixed build, except
+  F62, which was found on the fixed build and is fixed in the source; it
+  is built and heard after the desktop window parts. 639
+  controls found, 639 heard. Seven questions for the developer ("Round 4's
+  questions").
+- **Now:** the desktop window parts of step 7 (`d-after-*`), then steps 8
+  and 9.
 - **Not done:** the tests for the fixes are written and have **not been run**.
 - **To play a part again:** `scripts/screen_reader/round.sh NAME 3 documents`.
   The words go to `build/screen_reader/NAME-documents/record.md`. `build/` is
   not in git, so the recordings are only on the computer that made them.
+  Round 4's old build: `before-r4-*`, `before2-r4-*`, `before3-r4-*`. The
+  fixed build: `after-r4-*`, `after2-r4-signin`. The desktop window:
+  `d-after-frame`, `d-after-long-*`.
   Round 3's old build: `before-r3-*`, `before2-r3-*`, `before-r3b-*`,
   `before-r3c-*`. The fixed build: `after-r3-*`, `after2-r3-inside`,
   `after-r3b-*`, `after-r3c-*`. Round 2's answers: `before-answers-*`,
@@ -142,6 +152,44 @@ build: `after-r3-*`, `after2-r3-inside`, `after-r3b-*`, `after-r3c-*`.
 The 35 seconds alone: Documents, one document, Images, one image, Pages
 visited, Page details and the Page inspector, on the old and the fixed
 build, with focus on a control. Nothing was said and focus stayed.
+
+## Round 4: what was wrong, and what is said now
+
+Compare reports and What changed, Coverage, Settings, Export, deleting a
+report, the sign-in report pages (with stand-in answers for the sign-in API),
+the Page inspector's page states, AI features, the first-launch AI welcome,
+other screens, and 320 px. All causes are in our code. Old build:
+`before-r4-*` and, with corrected steps, `before2-r4-*` and
+`before3-r4-settings`, `before3-r4-pairing`. Fixed build: `after-r4-*` and
+`after2-r4-signin`.
+
+| No. | Screen and step | Shown | Said before | Kind, effect | Cause | Said after | Standard |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| F44 | Sign-in scan: 35 seconds with focus on a control, and while a scan runs | The counts; "Refreshing counts…" for a moment | "Refreshing counts…" 11 times in 35 seconds (28 times in the part), over whatever was being read; while a scan ran, the whole progress card again at each refresh | Too much. Slows | "Refreshing counts…" was a live region, and so was the whole card while a scan ran | Not said on its own. After the first fix the card still read itself 3 times; it is no longer a live region (`after2-r4-signin`) | 4.1.3 |
+| F45 | Sign-in scan: "Create pairing code" | The one-time code, for a moment | "Pairing code created. It appears below, only in this browser tab." Then the code and the certificate ID were gone from the screen within 15 seconds, and nothing said so | Lost content. **Blocks** pairing for anyone who needs more than a few seconds | The page cleared both whenever the 15-second identity check ran, though the check keeps the person's fingerprint so that a repeat "does not itself look like an identity change" | The code is still there after the check repeats (seen at 16 seconds, `after-r4-pairing`), and "I entered it, hide pairing code" is reached. It is still cleared when the check fails or the person changes | 2.2.1 |
+| F46 | Sign-in scan: "Prepare sign-in", "Stop sign-in scan", "Create pairing code", "Download redacted summary" | The button greys while it waits | "Prepare sign-in, Ready for you to sign in. …", then focus on nothing | Lost focus. Slows | The buttons were `disabled` while they waited (F17) | "Ready for you to sign in. …" with focus still on "Prepare sign-in"; "Sign-in scan stopped. …" with focus on "Stop sign-in scan" | 2.4.3 |
+| F47 | Sign-in scan: an action that fails | The server's words | "notification, Made-up failure." | Not said what failed. Slows | Only the server's message was shown | "Axcess could not prepare the sign-in. Made-up failure."; the same for creating the code, downloading the summary and stopping | 3.3.1 |
+| F48 | Sign-in pages that cannot open: a bad number, the identity check failed, the report could not load | One sentence | "This sign-in scan number is not valid." and "Made-up failure.", with no heading | Not said where. Slows | The sign-in pages had their own one-line errors (F37 on the others) | "Report not found, heading 1, This sign-in scan number is not valid. Check the address, or open the report from Reports.", then "Go to Reports". "Axcess could not confirm your access, heading 1" and "This report could not load, heading 1" | 1.3.1, 2.4.6 |
+| F49 | Manual checks (sign-in): opening the page | "No result saved yet." or "Last saved …" under each box | "No result saved yet. Last saved 12/9/2026, 9:20:00 AM." on opening, and again after each identity check | Too much. Slows | The line under each box was a live region | Nothing on opening; the line is the box's description. A save says its result once: "Could not save this result: Made-up failure." | 4.1.3 |
+| F50 | Dates on the sign-in scan, manual checks and the Page inspector | "12/9/2026, 3:37:23 PM" | "Saved 12/9/2026, 3:37:23 PM" | Not the same form as elsewhere | Each screen wrote its own date | "Saved Dec 9, 2026, 3:37 PM", the shared form (`exactTime`) | 3.2.4 |
+| F51 | Coverage, What Axcess found: "Reports to count" | The counts change | "invalid grayed, opens listbox, Not in a document.", then focus on nothing | Lost focus. Slows | The menu was taken away while the new counts loaded | Focus stays on the menu, and its new choice is said | 2.4.3 |
+| F52 | Coverage, What Axcess checks: each criterion square | 49 squares | "1.1.1 A. Non-text Content. Axcess partly checks. Not in your filter." on every square, with no filter on (504 times in the part) | Wrong. Slows | The condition was the wrong way round | No "Not in your filter." without a filter | 1.3.1 |
+| F53 | Compare reports: the list of reports fails | "The list of reports could not load. Try again later." | "Loading the list of reports…" only | Not said. Slows | The failure line was not a status | "The list of reports could not load. Try again later." | 4.1.3 |
+| F54 | What changed: settings that differ | Their names | "4 settings: alfa capture, Rule check (Alfa), alfa focus screenshots, Maximum pages." | Not plain. Slows | 19 settings had no plain name, so their code names were shown | "Rule check (Alfa) in page states, Rule check (Alfa), Rule check (Alfa) screenshots with focus on the element, Maximum pages" | 3.1.3 |
+| F55 | Export: "Copy fix brief" | "Copied" for a moment | "Copying the fix brief…", then the long description again; "Copied" never said | Not said. Slows | The button's state was put in its description | "Copying the fix brief… Copied the fix brief. Paste it into your coding agent." | 4.1.3 |
+| F56 | Export at 320 px | The panel runs off the right edge | (Seen) | Cut off | The panel hung from the button's left edge | (Seen) The panel fits the screen | 1.4.10 |
+| F57 | The report's views at 320 px | The tabs on two lines | (Seen) The current tab's fill covers "Issues" and "Documents" | Hard to read | The fill used only a left and a width | (Seen) The fill covers only the current tab | 1.4.3 |
+| F58 | AI features: "Download and set up", "Pause download", "Resume download" | The button changes | "leaving main content.", then focus on nothing | Lost focus. Slows | The button was replaced by another | Focus moves to the new button: "Pause download, button", "Resume download, button, … Download paused. What is already downloaded is kept." | 2.4.3 |
+| F59 | AI features: "Keep them" on "Remove AI features?" | The question closes | Nothing, and focus on nothing | Lost focus. Slows | The question's buttons left the page | "Remove AI features, button", with focus on it | 2.4.3 |
+| F60 | AI features: each size | Title, then a line under it | "Small (suggested for this computer) Fastest, but fewer usable answers … 1.6 GB download., selected radio button, Fastest, but fewer usable answers …" | Too much. Slows | The radio was named by all its text, and described by the line too | "Small (suggested for this computer), selected radio button, Fastest, but fewer usable answers …" | 4.1.2 |
+| F61 | First-launch AI welcome: a choice that is not saved | The server's words | "Made-up failure." | Not said what failed | Only the server's message was shown | "Your choice could not be saved. Made-up failure." | 3.3.1 |
+| F62 | Page inspector: a saved page state | "A copy the scan saved", and under it "Axcess loaded this page just now" | "… Axcess loaded this page just now. This issue type has no element to mark." | Wrong. Slows | The line knew only one kind of saved copy | "This is the copy the scan saved. …" (see "Where this stands") | Plain-language rule 5 |
+
+The 35 seconds alone, with focus on a control: Compare reports, What
+changed, Coverage, Settings, the Page inspector with page states and AI
+features said nothing, and focus stayed, on the old and the fixed build.
+The sign-in scan page still loses focus every 15 seconds: see "Round 4's
+questions", 1.
 
 ## Coverage of round 1
 
@@ -317,6 +365,51 @@ table was pressed (the other sort buttons were heard, not pressed).
 | Sign-in reports' Pages visited, images and documents | Round 4, with the other sign-in pages |
 | Opening an image, a document or a live page | They leave Axcess or this computer. Their links were heard |
 
+## Coverage of round 4
+
+Counted on the fixed build (`after-r4-*`), and for Settings on the old build
+(`before3-r4-settings`): round 4 changed no Settings code, and on the fixed
+build Orca lost its place as Settings opened (see "How the listening went
+wrong"). Counted differently from rounds 1 to 3: a control is counted once
+in each part, by its name, not again on each page and state. It is heard
+when Orca said words as it got focus or as it was read. Not counted: the
+unnamed page area, a card or an alert that focus is put on, and the
+browser's own question window.
+
+| | Controls |
+| --- | --- |
+| Found | 639 |
+| Heard | 639 |
+| Left out | 0 |
+
+| Part | What was played | Found | Heard |
+| --- | --- | --- | --- |
+| Compare reports, What changed | Both panels, Close, choose a report, the history failing and waiting, the change filters, the trend, the data table | 91 | 91 |
+| Coverage | The WCAG version menu, the type tiles, search, the criterion squares and their panel, the parts that open; Reports to count, Group by, Open every group; loading, error, no reports | 93 | 93 |
+| Settings | Every preset; every radio group, by focus mode and the arrow keys; Reset to defaults; the command-and-agents setting failing to load | 54 | 54 |
+| Export | The panel, Remove private details, each download, Copy fix brief | 25 | 25 |
+| Deleting a report | From Issues and from Reports, Cancel, refused ("The report is in use."), "Ask before deleting" off | 76 | 76 |
+| Sign-in report pages | Every status (waiting, sign-in needed, running, failed, interrupted, stopped), the pairing code, Prepare sign-in, Stop, the download, the issue index, manual checks, each failure, a bad number | 28 | 28 |
+| Pairing code | The code, then the identity check repeating | 6 | 6 |
+| Page inspector, page states | The state picker, each state, the views | 28 | 28 |
+| AI features | Each size, Your own model, model names, download, pause, resume, Remove AI, Keep them | 71 | 71 |
+| First-launch AI welcome | Each choice, a choice not saved | 12 | 12 |
+| Other screens | About, a page that does not exist, a report that does not exist | 13 | 13 |
+| 320 px | Reports, Issues, the views, Export, Settings | 142 | 142 |
+
+Every choice of each menu was heard, except Coverage's "Reports to count",
+where two of its five choices were heard (the rest are the same kind of
+choice). The parts that open in each step file were opened and read.
+
+### States of round 4 that were not made
+
+| State | Why |
+| --- | --- |
+| A real sign-in: the helper app, a trusted sign-in proxy, a site that asks for a password | Not on this computer, and it would reach a website. The sign-in pages were played with stand-in answers |
+| A real AI download | It downloads gigabytes. Stand-in answers for the AI service |
+| Pages visited, images and documents of a sign-in report | Not played. The stand-in answers cover three sign-in pages only: the sign-in scan, its issues and its manual checks |
+| A report with more than one page state on a page | The made-up report has one state after a click |
+
 ## Differences that are not ours (nothing changed)
 
 Shown on a plain HTML page too, so they are Orca's or Chromium's:
@@ -369,6 +462,19 @@ Round 3 (2026-12-09), the same:
   build. Played again from the top of the page (`3-suggest-again`), every key
   was said.
 
+Round 4 (2026-12-09), the same:
+
+- After Return on a page-state choice, Orca says the old choice first ("Page
+  state, combo box, At page load"), then the new state loads. The menu's
+  value is already the new one.
+- Opening Settings as the first page of a fresh hidden desktop, Orca twice
+  read the whole page, put focus on a radio button near the end, and then
+  said nothing for every key ("Insert+a: Not in a document."). Opened later
+  in a part, Settings was said in full every time.
+- The "Read everything" stop at "banner" was tried on three plain pages
+  (`build/screen_reader/plain-banner-a.html`, `-b`, `-c`, part `4-banner`).
+  All three read on past "banner", so it is still not explained.
+
 ## Round 1's questions, and what was built
 
 The developer answered on 2026-12-08: yes to all, and "say them once" for 6.
@@ -402,21 +508,25 @@ is safe there: the button that was pressed is still on the page.
 - After a deletion, focus moves before the list is drawn again, so the site's
   row can be said with its old count ("2 scans") just before "Report #4
   deleted." Moving focus later brought back "invalid grayed", which is worse.
-- **A question for round 4.** On a server with sign-in scans switched on, the
-  list of sign-in scans in Reports, and the sign-in report pages, are taken
-  away and put back every 15 seconds while Axcess checks who is signed in. A
-  reader there can lose focus. It is on purpose, for privacy (a comment in
-  `useProtectedIdentityContext.ts`), so it was not changed. The "Axcess could
-  not confirm your access" card does the same.
-- For later rounds: the sign-in report pages (`ProtectedManualChecks`,
-  `ProtectedIssueIndex`, `ProtectedCompanion`) still show an error as one
-  sentence. Use `ReportUnavailable`. `ProtectedCompanion` still has raw dates
-  on hover. Use `exactTime`.
-- For later rounds: buttons that are still `disabled` while they wait, in
-  `ProtectedManualChecks`, `AiSetup`, `ProtectedCompanion`, and in
-  `FixSuggestion` "Suggest a fix (AI)", "Try again", "Stop this suggestion"
-  and "Suggest again" (not heard: they need a running AI). Use `busy` (F17).
-  "Helpful" and "Not helpful" were heard and changed (F42).
+- The sign-in pages are taken away and put back every 15 seconds: see
+  "Round 4's questions", 1. Settled in round 4: their errors use
+  `ReportUnavailable` (F48), their dates `exactTime` (F50), and their
+  buttons `busy` (F46).
+- `FixSuggestion`'s "Suggest a fix (AI)", "Try again", "Stop this
+  suggestion" and "Suggest again" now use `busy` (F17), but were not heard:
+  they need a running AI.
+- Coverage: the 49 criterion squares are 49 Tab stops before the panel.
+- Coverage: when "Reports to count" changes to a report with no
+  occurrences, "Group by" goes while the reader moves to it, and focus falls
+  to nothing for one Tab.
+- "Open every group" changes its own name to "Close every group", and the
+  first press says nothing else.
+- Coverage and What Axcess found: a list that cannot load is one sentence
+  with no heading.
+- A failed download (Export, Pages visited) is said twice: in the button's
+  description and in the message.
+- Compare reports: pressing "No longer found" says only "pressed".
+- Compare reports: Escape does not close "Close report #4 details".
 - Pages visited: the sort button is said with its old words and its new
   state, "Page load result problems last. sorted descending", then "Sorted
   by Page load result, problems first." (old and fixed build). Documents and
@@ -493,10 +603,51 @@ keys (`before2-r3q-answers`, `after-r3q-answers`; steps `3-answers.txt`).
   an error (only a page with no answer says "Not checked"): see "Round 4's
   questions".
 
+## Round 4's questions
+
+Asked once, at the end of round 4. The first option is the one recommended.
+
+1. **The sign-in pages lose focus every 15 seconds.** While Axcess checks
+   who is signed in, the sign-in scan, its issues and its manual checks are
+   replaced by "Checking that you can open this sign-in scan…" and put
+   back. A reader there loses focus and the place where they were reading:
+   in the 35 seconds alone, focus fell to nothing twice, and a read of the
+   whole page reached 15 of 120 pieces of text. Recommended: keep the page
+   on screen while the same person is checked again, and hide it only when
+   the check fails or finds someone else (what F45 now does for the pairing
+   code). The cost: after a proxy switches people, the old page can stay on
+   screen until the check answers, usually under a second. Or keep it as it
+   is, for privacy (`useProtectedIdentityContext.ts`).
+2. **Rule names on the sign-in issues.** The table shows code names such
+   as "image-alt". Recommended: the server sends the same plain names as the
+   Issues table ("Images have no alt text for screen readers"). That changes
+   the sign-in issue index's answer.
+3. **The top bar at 320 px.** "New scan" covers the end of the "axcess"
+   logo, and the back link still cuts "Report #3" (round 3, question 3).
+   Recommended: below about 360 px, "New scan" shows only its "+", with
+   "New scan" kept as its text for screen readers (WCAG technique C7). That
+   gives the logo and the back link about 90 px. Or move "New scan" into
+   the side menu at that width.
+4. **"Not checked" in Pages visited.** A page that answered with an error
+   shows 0 occurrences, as if it was checked and passed. Recommended: "Not
+   checked" for every page no check ran on, as for a page with no answer.
+5. **What Axcess found contradicts itself.** For the same reports it says
+   "Rule check (axe): 46 occurrences" and, in the estimate, "These reports
+   have 3". Recommended: find out which count each uses and make them one,
+   or say what each counts. Not a screen reader fault.
+6. **"Open every group" renames itself.** It becomes "Close every group",
+   and the first press says nothing else. Recommended: keep one name and
+   say its state with `aria-expanded` (WAI-ARIA Authoring Practices,
+   disclosure pattern); or say "All groups open." once.
+7. **Coverage's 49 squares.** Each is a Tab stop. Recommended: one Tab stop
+   for the grid, with the arrow keys moving between squares (WAI-ARIA
+   Authoring Practices, grid pattern). Or keep them, since each opens its
+   criterion.
+
 ## Tests
 
 Written for the fixes, and **not run**: `tests/ui/test_screen_reader_pass.py`
-(39 tests; the last 3 are round 3's), and changes in:
+(51 tests; the last 12 are round 4's), and changes in:
 
 - round 1: `test_reports_table.py`, `test_accessibility_axe.py`,
   `test_control_label_case.py`, `test_sidebar_shortcut.py`,
@@ -518,8 +669,19 @@ Written for the fixes, and **not run**: `tests/ui/test_screen_reader_pass.py`
   `aria-live` on the status) and `test_inspector_stepping.py` (focus stays on
   "Next element" at the last element)
 
+- round 4: in `test_screen_reader_pass.py`, the sign-in pages that cannot
+  open, "Not in your filter", "Reports to count" keeping focus, the sign-in
+  pages saying only news, a sign-in action that fails, the 320 px tab fill,
+  the pairing code through the identity check, and the progress card;
+  `test_compare_side_by_side.py` (the list of reports failing, the settings'
+  plain names); `test_export_panel.py` (the copy brief's description, the
+  panel at 320 px); `test_ai_setup_page.py` (a size named by its title,
+  "Keep them" returning focus)
+
 Lint, type checks and the frontend build pass.
-There is no test for the other buttons that now use `busy`, beyond Delete.
+There is no test for the other buttons that now use `busy`, beyond Delete,
+and none for F62 (a saved page state's line): no test helper makes a saved
+page state with an issue type that marks no element.
 
 ## How the listening went wrong
 
@@ -558,3 +720,24 @@ There is no test for the other buttons that now use `busy`, beyond Delete.
 - In the first suggestion recording Orca read the whole page as it opened,
   then said nothing on Tab, on both builds. It was played again from the top
   of the page (`suggest-again`).
+- **Round 4.** The first steps for Compare, Settings, deleting, the sign-in
+  pages, page states and AI did not find some controls (radio buttons in
+  Browse mode, where the arrow keys only move the reading place; names that
+  did not match). The script gained `focusmode`, `answer` for one method,
+  and focus inside a frame, and the old build was recorded again
+  (`before2-r4-*`) before anything was built.
+- Round 4: Coverage's steps named four controls by words that are not at
+  the start of their names, and chose a report with no occurrences, which
+  has no "Group by". The controls were still reached by Tab on the way.
+- Round 4: on the fixed build, the sign-in part waited 74 minutes on the
+  browser's "Stop this sign-in scan?" question. The first Return stopped
+  the scan with no question heard (not understood; perhaps the key was
+  repeated and accepted the question), and the stand-in answer kept the
+  page at "Sign-in needed", so the second Return asked again. The question was closed with
+  Escape in the hidden desktop, and the part went on.
+- Round 4: Settings, opened as the first page of a fresh hidden desktop,
+  was silent in two of four runs (see "Differences that are not ours").
+  Settings was counted from the old build's run in which Orca spoke
+  (`before3-r4-settings`); round 4 changed no Settings code.
+- Round 4: the screenshots of Coverage, Settings and the deletion part were
+  looked at after their words, on the old build, while the run went on.

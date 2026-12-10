@@ -251,6 +251,6 @@ Before that, someone should spend half an hour with NVDA on Windows on round
 | 4. Round 1 | Found equals heard plus left out; compared, fixed, and heard again. | Done 2026-12-08: 208 found, 200 heard, 8 left out. The questions are answered, built and heard. The tests are not run |
 | 5. Round 2 | The same. | Done 2026-12-08: 233 found, 233 heard. 12 faults fixed and heard again (F32 seen, not heard). Questions for the developer are in the findings. The tests are not run |
 | 6. Round 3 | The same. | Done 2026-12-09: 770 found, 770 heard. 11 faults fixed and heard again. Round 2's questions built and heard. Questions for the developer are in the findings. The tests are not run |
-| 7. Round 4, and the desktop window | The same. | Started 2026-12-09. Round 3's questions built and heard first |
+| 7. Round 4, and the desktop window | The same. | Round 4 done 2026-12-09: 639 found, 639 heard. 19 faults fixed (F44 to F62) and heard again. Round 3's questions built and heard first. Seven questions for the developer are in the findings. The desktop window is being played. The tests are not run |
 | 8. The task by ear | Three tasks tried; what was found is fixed or listed. | Not started |
 | 9. Hand over | `docs/internal/screen-reader-pass-findings.md` has the findings and the coverage table, with what was not covered. | Not started |
