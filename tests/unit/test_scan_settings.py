@@ -19,7 +19,7 @@ from audit.config import Settings
 from audit.crawler.orchestrator import CrawlConfig, config_json_for_scan
 from audit.scan_defaults import SCAN_DEFAULTS, SIGN_IN_DEFAULTS
 from audit.wcag_version import DEFAULT_WCAG_VERSION
-from audit.web import server
+from audit.web import server, start_address
 from audit.web.scan_settings import (
     MAX_DEPTH,
     PUBLIC_MAX_PAGES,
@@ -34,6 +34,8 @@ from audit.web.scan_settings import (
 # cannot pass by landing on the default.
 _CUSTOM_FORM: dict[str, Any] = {
     "url": "https://example.test/section/",
+    # Only for an address with wildcards (start_address); empty otherwise.
+    "start_at": "",
     "search": None,
     "max_pages": 300,
     "all_pages": False,
@@ -163,6 +165,28 @@ def test_google_sign_in_round_trips_with_the_document_check() -> None:
     assert _round_trip(form) == form
     # Without the document check it would do nothing, so it is off.
     assert _round_trip({**form, "skip_documents": True})["google_sign_in"] is False
+
+
+@pytest.mark.parametrize(
+    ("address", "start_at", "shown_start_at"),
+    [
+        ("https://*.bus.umich.edu/", "", ""),
+        ("https://bus*.umich.edu/", "business.umich.edu", "https://business.umich.edu/"),
+    ],
+)
+def test_an_address_with_wildcards_round_trips(
+    address: str, start_at: str, shown_start_at: str
+) -> None:
+    # "Scan again" shows the address as typed, not where the scan began.
+    start = start_address.read_start_address(address, start_at)
+    config = start_address.with_start(
+        server.build_crawl_config({**_CUSTOM_FORM, "url": address}, Settings()), start
+    )
+    snapshot = snapshot_from_config(
+        scan_id=8, seed_url=config.seed_url, config_json=config_json_for_scan(config)
+    )
+    assert snapshot.settings.url == address
+    assert snapshot.settings.start_at == shown_start_at
 
 
 def test_snapshot_fields_are_exactly_the_form_fields() -> None:
@@ -311,7 +335,7 @@ def test_the_document_check_is_on_unless_turned_off() -> None:
 
 def test_the_defaults_name_every_choice_of_the_form() -> None:
     """``scan_defaults.json`` is the one copy: the form imports it too."""
-    given_with_the_address = {"url", "search", "user_agent"}
+    given_with_the_address = {"url", "start_at", "search", "user_agent"}
     assert set(SCAN_DEFAULTS) == set(ScanFormSettings.model_fields) - given_with_the_address
     assert SCAN_DEFAULTS["wcag_version"] == DEFAULT_WCAG_VERSION
     ScanFormSettings(url="https://example.test/", **SCAN_DEFAULTS)

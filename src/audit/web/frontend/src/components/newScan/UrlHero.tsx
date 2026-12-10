@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import type { ScopePreview } from "../../api/types";
 import { cn } from "../../lib/cn";
 import ScopeLine from "./ScopeLine";
@@ -30,6 +30,13 @@ import type { ScopePreviewState } from "./useScopePreview";
  *
  * It is the first card of the form: label, box, then the help and the
  * scope line under the box, where the eye lands after typing.
+ *
+ * `children` come last in the card: "Site to start at", which appears only
+ * when the address has wildcards and names no one site. It goes in this
+ * card, not in "Pages to scan", because it completes the address: it is
+ * read and typed right after the address and the scope line that asks for
+ * it (SC 1.3.2 Meaningful Sequence, Level A; SC 2.4.3 Focus Order,
+ * Level A; W3C COGA, "Making Content Usable": related content grouped).
  */
 export default function UrlHero({
   id,
@@ -44,6 +51,7 @@ export default function UrlHero({
   afterSignIn = false,
   autoFocus = false,
   inputRef,
+  children,
 }: {
   id: string;
   label: string;
@@ -57,6 +65,7 @@ export default function UrlHero({
   afterSignIn?: boolean;
   autoFocus?: boolean;
   inputRef?: Ref<HTMLInputElement>;
+  children?: ReactNode;
 }) {
   const helpId = `${id}-help`;
   const scopeId = `${id}-scope`;
@@ -95,6 +104,7 @@ export default function UrlHero({
       ) : (
         <ScopeLine id={scopeId} state={preview.state} data={preview.data} afterSignIn={afterSignIn} />
       )}
+      {children}
     </div>
   );
 }

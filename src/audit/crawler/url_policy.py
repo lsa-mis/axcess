@@ -23,8 +23,10 @@ host) and keep that rule; see :data:`SubdomainRule`.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -196,6 +198,9 @@ class HostScope:
     scan that ran the legacy :data:`SubdomainRule`."""
     path_prefix: str = "/"
     """URL path prefix (always ends in ``/``). ``/`` means whole-host."""
+    host_pattern: str | None = None
+    """A start address's wildcard pattern (:class:`AddressPattern`): every
+    host it matches is in scope too, whatever ``allow_subdomains`` says."""
 
 
 def _registrable_domain(host: str) -> str:
@@ -256,13 +261,15 @@ def build_scope(
     *,
     whole_host: bool = False,
     subdomain_rule: SubdomainRule = "start_host",
+    host_pattern: str | None = None,
 ) -> HostScope:
     """Derive a ``HostScope`` from a seed URL.
 
     Set ``whole_host=True`` to keep the old behavior (ignore path; follow
     every in-host link). By default the scope is path-constrained, so
     ``/bicentennial/`` crawls only ``/bicentennial/*``, not the whole site.
-    ``subdomain_rule`` decides which hosts ``allow_subdomains`` reaches.
+    ``subdomain_rule`` decides which hosts ``allow_subdomains`` reaches;
+    ``host_pattern`` adds the hosts a wildcard start address matches.
     """
     parts = urlsplit(seed_url)
     host = (parts.hostname or "").lower()
@@ -273,6 +280,7 @@ def build_scope(
         seed_host=host,
         subdomain_root=_strip_www(host) if subdomain_rule == "start_host" else registrable,
         path_prefix=prefix,
+        host_pattern=host_pattern,
     )
 
 
@@ -333,7 +341,8 @@ def is_in_scope(url: str, scope: HostScope, *, allow_subdomains: bool = False) -
     Checks, in order:
       * ``http``/``https`` scheme only
       * host matches the seed (or is ``scope.subdomain_root`` or a host
-        under it when ``allow_subdomains`` is set)
+        under it when ``allow_subdomains`` is set, or matches
+        ``scope.host_pattern``)
       * path starts with ``scope.path_prefix`` (``/`` matches everything)
 
     The ``www.`` vs apex host variance is normalized so ``example.com`` and
@@ -356,6 +365,8 @@ def is_in_scope(url: str, scope: HostScope, *, allow_subdomains: bool = False) -
         host_ok = host == root or host.endswith("." + root)
     else:
         host_ok = _strip_www(host) == _strip_www(scope.seed_host)
+    if not host_ok and scope.host_pattern is not None:
+        host_ok = host_matches(host, scope.host_pattern)
     if not host_ok:
         return False
 
@@ -367,3 +378,249 @@ def is_in_scope(url: str, scope: HostScope, *, allow_subdomains: bool = False) -
     # ``/bicentennial/`` prefix, letting the server's redirect settle it.
     bare = scope.path_prefix.rstrip("/")
     return path == bare or path.startswith(scope.path_prefix)
+
+
+# --------------------------------------------------------------------------
+# Address patterns: a start address with wildcards
+# --------------------------------------------------------------------------
+#
+# Decided by the developer on 2026-12-10: New scan's address, the axcess
+# command and an agent's scan may name several sites at once with the
+# wildcards an operating system uses for file names (glob): ``*`` for any
+# characters, ``?`` for one, ``[ab]``, ``[a-z]`` and ``[!a]`` (or ``[^a]``)
+# for one of a set. As in a file name, a dot is an ordinary character, so
+# ``*bus.umich.edu`` matches ``mbus.umich.edu`` and ``x.mbus.umich.edu``.
+#
+# Two rules a file name pattern does not have, each for a reason:
+#
+# * A leading ``*.`` also matches the name without it: ``*.bus.umich.edu``
+#   covers ``bus.umich.edu``. It stands for "Follow links to subdomains",
+#   which has always covered the start host itself, and turns that switch on.
+# * A trailing ``.*`` means "any ending" (.edu, .com, .co.uk: the public
+#   suffix list), not any characters. A plain glob ``bus.umich.*`` would also
+#   match ``bus.umich.evil.com``, a host run by someone else.
+#
+# And one limit (the developer's choice, 2026-12-10): the organization's own
+# name is written out. ``bus*.umich.edu`` and ``*.bus.umich.*`` are allowed;
+# ``bus*``, ``*bus``, ``*umich.edu`` and ``*.edu`` are refused, because they
+# would match websites run by anyone. Every match therefore ends in the
+# written name, ``.umich.edu`` here, or ``umich`` plus some ending.
+#
+# Only the site name may hold wildcards; the path is a plain path, which
+# limits the pages on every matching site, as a plain address's path does.
+
+GLOB_CHARS = frozenset("*?[")
+ANY_ENDING = ".*"
+_SCHEME_PREFIX = re.compile(r"^([a-z][a-z0-9+.-]*)://", re.IGNORECASE)
+# What may follow a ``?`` in a site name: more of the name, reaching its
+# ending, and perhaps a port (``bus?.umich.edu:8443``). Anything else
+# (``example.edu?page=2``) is the start of a query.
+_HOST_REST = re.compile(r"^[a-z0-9.*?\[\]!^-]*\.[a-z0-9.*?\[\]!^-]*(?::[0-9]*)?$", re.IGNORECASE)
+
+ORGANIZATION_REQUIRED = (
+    "Write out the organization's name in the pattern, such as *.bus.umich.edu or "
+    "bus*.umich.edu. A pattern without it, such as bus* or *.edu, would match websites run "
+    "by anyone."
+)
+
+
+class AddressPatternError(ValueError):
+    """A start address with wildcards that Axcess cannot scan; says why."""
+
+
+@dataclass(frozen=True)
+class AddressPattern:
+    """A start address that names its sites with wildcards."""
+
+    scheme: str
+    host_pattern: str
+    """Lower case; ends in ``.*`` for any ending."""
+    port: str
+    """``":8443"``, or empty."""
+    path: str
+
+    @property
+    def subdomains(self) -> bool:
+        """A leading ``*.``: "Follow links to subdomains" is on."""
+        return self.host_pattern.startswith("*.")
+
+    @property
+    def any_ending(self) -> bool:
+        return self.host_pattern.endswith(ANY_ENDING)
+
+    @property
+    def start_host(self) -> str | None:
+        """The site to start at when the pattern names one: ``bus.umich.edu``
+        for ``*.bus.umich.edu``. None when the person must say where."""
+        if not self.subdomains or self.any_ending:
+            return None
+        rest = self.host_pattern[2:]
+        return None if any(char in GLOB_CHARS for char in rest) else rest
+
+    @property
+    def address(self) -> str:
+        return f"{self.scheme}://{self.host_pattern}{self.port}{self.path}"
+
+    def url_at(self, host: str) -> str:
+        """The address on one real site, with the pattern's path."""
+        return f"{self.scheme}://{host}{self.port}{self.path}"
+
+
+def _split_authority(text: str) -> tuple[str, str]:
+    """``text`` (after the scheme) split into the site part and the rest.
+
+    A ``?`` belongs to the site name when what follows it, up to the next
+    ``/`` or ``#``, is more of a name that reaches a dot (``bus?.umich.edu``);
+    otherwise it starts a query, as in any address.
+    """
+    end = len(text)
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char in "/#":
+            end = index
+            break
+        if char == "?":
+            tail = re.split(r"[/#]", text[index + 1 :], maxsplit=1)[0]
+            if not _HOST_REST.match(tail):
+                end = index
+                break
+        index += 1
+    return text[:end], text[end:]
+
+
+def parse_address_pattern(address: str) -> AddressPattern | None:
+    """The pattern in ``address``, or None when its site name has no wildcard.
+
+    Raises :class:`AddressPatternError` for a pattern Axcess cannot scan.
+    A scheme left out means https://.
+    """
+    text = address.strip()
+    match = _SCHEME_PREFIX.match(text)
+    scheme = match.group(1).lower() if match else "https"
+    if match:
+        text = text[match.end() :]
+    authority, rest = _split_authority(text.removeprefix("//"))
+    if authority.startswith("[") and ":" in authority.partition("]")[0]:
+        return None  # an IPv6 address, such as [::1]; a [ab] set has no colon
+    host, _, port = authority.rpartition("@")[2].partition(":")
+    if not any(char in GLOB_CHARS for char in host):
+        return None
+    if "@" in authority:
+        raise AddressPatternError(
+            "An address with * cannot include a user name or password. Give the site name only."
+        )
+    if scheme not in ("http", "https"):
+        raise AddressPatternError("The website address must start with http:// or https://.")
+    if port and not port.isdigit():
+        raise AddressPatternError("Use * only in the site name, not in the port number.")
+    if "?" in rest or "#" in rest:
+        raise AddressPatternError(
+            "An address with * cannot have a ? or # part. Give the site name and path only, "
+            "such as *.bus.umich.edu/programs/."
+        )
+    if any(char in GLOB_CHARS for char in rest):
+        raise AddressPatternError("Use * only in the site name, not in the path after the first /.")
+    host = host.lower()
+    _check_brackets(host)
+    labels = host.split(".")
+    if any(not label for label in labels):
+        raise AddressPatternError("The site name has two dots in a row, or ends with a dot.")
+    _check_organization(host)
+    path = urlsplit(normalize_seed_url(f"https://example.invalid{rest or '/'}")).path
+    return AddressPattern(
+        scheme=scheme, host_pattern=host, port=f":{port}" if port else "", path=path
+    )
+
+
+_UNCLOSED = "A [ in the pattern needs a ] to close it, such as bus[12].umich.edu."
+
+
+def _check_brackets(host: str) -> None:
+    # A [ with no ] after it is the mistake to name, before any dot inside.
+    if host.count("[") > host.count("]") or host.rfind("[") > host.rfind("]"):
+        raise AddressPatternError(_UNCLOSED)
+    inside = False
+    for char in host:
+        if char == "[":
+            if inside:
+                raise AddressPatternError(_UNCLOSED)
+            inside = True
+        elif char == "]":
+            inside = False
+        elif char == "." and inside:
+            # A dot in a set would move where each part of the name ends.
+            raise AddressPatternError(
+                "A [ ] set cannot hold a dot. Put only letters or digits in it."
+            )
+    if inside:
+        raise AddressPatternError(_UNCLOSED)
+
+
+def _has_glob(text: str) -> bool:
+    return any(char in GLOB_CHARS for char in text)
+
+
+def _public_ending(host: str) -> str:
+    """The public ending (suffix) of ``host``: ``edu``, ``co.uk``.
+
+    An ending the list does not have, such as ``localhost``, ``internal`` or
+    a new one the bundled copy predates, is the last part of the name: the
+    public suffix list's own default rule ("*"). The library leaves it empty.
+    """
+    return _extract(host).suffix or host.rpartition(".")[2]
+
+
+def _check_organization(host: str) -> None:
+    """Refuse a pattern that does not write out the organization's name."""
+    if host.endswith(ANY_ENDING):
+        body = host[: -len(ANY_ENDING)]
+        organization = body.rpartition(".")[2]
+        if not organization or _has_glob(organization):
+            raise AddressPatternError(ORGANIZATION_REQUIRED)
+        return
+    labels = host.split(".")
+    last = labels[-1]
+    if len(labels) == 1 or last == "*":
+        raise AddressPatternError(ORGANIZATION_REQUIRED)
+    if _has_glob(last):
+        raise AddressPatternError(
+            "To match any ending, end the pattern with .*, such as bus.umich.*. A part of an "
+            "ending, such as .e*, is not allowed."
+        )
+    # The public suffix list is asked about the name with each wildcard (or
+    # set) standing in as a letter: the library reads a ``?`` as the start
+    # of a query. A set holds no dot, so every part keeps its place.
+    plain = re.sub(r"\[[^\]]*\]|[*?]", "x", host)
+    suffix = _public_ending(plain)
+    organization_at = len(labels) - (suffix.count(".") + 1) - 1
+    if organization_at < 0 or _has_glob(labels[organization_at]):
+        raise AddressPatternError(ORGANIZATION_REQUIRED)
+
+
+def _glob(text: str, pattern: str) -> bool:
+    # ``[^a]`` is the shells' other spelling of ``[!a]``; fnmatch reads only
+    # the second.
+    return fnmatchcase(text, pattern.replace("[^", "[!"))
+
+
+def host_matches(host: str, pattern: str) -> bool:
+    """True when ``host`` is one of the sites ``pattern`` names (see above)."""
+    host = host.lower().rstrip(".")
+    candidates = (pattern, pattern[2:]) if pattern.startswith("*.") else (pattern,)
+    for candidate in candidates:
+        if candidate.endswith(ANY_ENDING):
+            suffix = _public_ending(host)
+            if len(suffix) >= len(host):
+                continue
+            if _glob(host[: -len(suffix) - 1], candidate[: -len(ANY_ENDING)]):
+                return True
+        elif _glob(host, candidate):
+            return True
+    return False
+
+
+def stored_host_pattern(config: Any) -> str | None:
+    """The host pattern a stored scan config ran with, or None."""
+    value = config.get("host_pattern") if isinstance(config, Mapping) else None
+    return value if isinstance(value, str) and value else None

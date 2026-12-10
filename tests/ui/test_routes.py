@@ -362,6 +362,34 @@ def test_api_scope_preview_invalid(client: TestClient) -> None:
     assert body["error"] is not None
 
 
+def test_api_scope_preview_reads_an_address_with_wildcards(client: TestClient) -> None:
+    star = client.get("/api/scope-preview", params={"url": "*.bus.umich.edu"}).json()
+    assert star["error"] is None
+    assert star["pattern"] == "*.bus.umich.edu"
+    assert star["start_host"] == "bus.umich.edu"
+    assert star["needs_start_at"] is False
+    named = client.get(
+        "/api/scope-preview", params={"url": "bus*.umich.edu", "start_at": "lsa.umich.edu"}
+    ).json()
+    assert named["needs_start_at"] is True
+    assert named["start_example"] == "busweb.umich.edu"
+    assert "does not match bus*.umich.edu" in named["start_at_error"]
+    refused = client.get("/api/scope-preview", params={"url": "*.edu"}).json()
+    assert "organization" in refused["error"]
+
+
+def test_api_create_scan_names_the_start_field_for_a_pattern(client: TestClient) -> None:
+    resp = client.post("/api/scans", json={"url": "https://bus*.umich.edu/"})
+    assert resp.status_code == 422
+    assert resp.json()["fields"] == ["start_at"]
+    resp = client.post("/api/scans", json={"url": "https://bus.umich.edu/", "start_at": "x"})
+    assert resp.status_code == 422
+    assert resp.json()["fields"] == ["start_at"]
+    resp = client.post("/api/scans", json={"url": "https://*.edu/"})
+    assert resp.status_code == 422
+    assert resp.json()["fields"] == ["url"]
+
+
 def test_api_create_scan_rejects_bad_url(client: TestClient) -> None:
     resp = client.post("/api/scans", json={"url": "ftp://nope/"})
     assert resp.status_code == 400

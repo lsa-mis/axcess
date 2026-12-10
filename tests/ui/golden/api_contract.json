@@ -1829,11 +1829,18 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "any_ending": "boolean",
       "auto_slash_added": "boolean",
       "error": "null",
       "host": "string",
+      "needs_start_at": "boolean",
       "normalized_url": "string",
       "path_prefix": "string",
+      "pattern": "null",
+      "start_at_error": "null",
+      "start_example": "null",
+      "start_host": "null",
+      "subdomains": "boolean",
       "whole_host": "boolean"
     }
   },
@@ -1841,11 +1848,18 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "any_ending": "boolean",
       "auto_slash_added": "boolean",
       "error": "null",
       "host": "string",
+      "needs_start_at": "boolean",
       "normalized_url": "string",
       "path_prefix": "string",
+      "pattern": "null",
+      "start_at_error": "null",
+      "start_example": "null",
+      "start_host": "null",
+      "subdomains": "boolean",
       "whole_host": "boolean"
     }
   },
@@ -1853,11 +1867,56 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "any_ending": "boolean",
       "auto_slash_added": "boolean",
       "error": "string",
       "host": "string",
+      "needs_start_at": "boolean",
       "normalized_url": "string",
       "path_prefix": "string",
+      "pattern": "null",
+      "start_at_error": "null",
+      "start_example": "null",
+      "start_host": "null",
+      "subdomains": "boolean",
+      "whole_host": "boolean"
+    }
+  },
+  "GET /api/scope-preview (pattern)": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "any_ending": "boolean",
+      "auto_slash_added": "boolean",
+      "error": "null",
+      "host": "string",
+      "needs_start_at": "boolean",
+      "normalized_url": "string",
+      "path_prefix": "string",
+      "pattern": "string",
+      "start_at_error": "null",
+      "start_example": "null",
+      "start_host": "string",
+      "subdomains": "boolean",
+      "whole_host": "boolean"
+    }
+  },
+  "GET /api/scope-preview (pattern, start at)": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "any_ending": "boolean",
+      "auto_slash_added": "boolean",
+      "error": "null",
+      "host": "string",
+      "needs_start_at": "boolean",
+      "normalized_url": "string",
+      "path_prefix": "string",
+      "pattern": "string",
+      "start_at_error": "string",
+      "start_example": "string",
+      "start_host": "null",
+      "subdomains": "boolean",
       "whole_host": "boolean"
     }
   }

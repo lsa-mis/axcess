@@ -6,7 +6,7 @@ import type { NewScanPayload } from "../api/types";
 import { Checkbox, PageHeader, StatusMessage } from "../components/ui";
 import { LocalSignInCard, type SignInEnd } from "../components/LocalLoginScan";
 import { GoogleSignInCard } from "../components/GoogleSignInCard";
-import { AUTHORIZATION, GOOGLE_SIGN_IN, IMAGE_ACK, RECOVERY, SIGN_IN } from "../components/newScan/copy";
+import { AUTHORIZATION, GOOGLE_SIGN_IN, IMAGE_ACK, RECOVERY, SIGN_IN, START_AT } from "../components/newScan/copy";
 import ScanForm, { SCAN_FORM_ID } from "../components/newScan/ScanForm";
 import SubmitBar from "../components/newScan/SubmitBar";
 import ScanTypeTabs, { SCAN_PANEL_ID, scanTabId } from "../components/newScan/ScanTypeTabs";
@@ -17,6 +17,8 @@ import {
   settingsFromSnapshot,
   toLocalLoginPayload,
   validateScan,
+  mayBePattern,
+  withAddressRules,
   type FieldError,
   type FieldKey,
   type ScanMode,
@@ -27,6 +29,7 @@ import { CUSTOM_USER_AGENT_CHOICE } from "../components/newScan/userAgents";
 
 const FIELD_IDS = {
   url: "scan-url",
+  start_at: "scan-start-at",
   max_pages: "scan-max-pages",
   max_depth: "scan-max-depth",
   static_only: "scan-static-only",
@@ -41,6 +44,7 @@ const ERROR_CLEARED_BY: Partial<Record<FieldKey, ReadonlyArray<keyof ScanSetting
   max_pages: ["max_pages"],
   max_depth: ["max_depth"],
   user_agent: ["user_agent", "user_agent_choice"],
+  start_at: ["start_at", "url"],
 };
 
 function positiveId(raw: string | null): number | null {
@@ -198,7 +202,8 @@ export default function NewScanRoute() {
   }, [snapshot, mode, setSearchParams, inCard, inGoogleCard]);
 
   const update = (patch: Partial<ScanSettings>) => {
-    setSettings((previous) => applyPolicy({ ...previous, ...patch }, policy));
+    // The address and the subdomain switch stay in step (withAddressRules).
+    setSettings((previous) => applyPolicy(withAddressRules(previous, patch), policy));
     // A field the alert named is being edited: drop its line so the alert
     // shrinks as the reader works through it.
     if (errors.length) {
@@ -208,11 +213,14 @@ export default function NewScanRoute() {
     }
   };
   const reset = () => {
-    setSettings((previous) => applyPolicy({ ...policy.defaults, url: previous.url }, policy));
+    // The address and where it starts are not settings: Reset keeps both.
+    setSettings((previous) =>
+      applyPolicy({ ...policy.defaults, url: previous.url, start_at: previous.start_at }, policy),
+    );
     setErrors([]);
   };
 
-  const preview = useScopePreview(settings.url, settings.whole_host, mode);
+  const preview = useScopePreview(settings.url, settings.whole_host, mode, settings.start_at);
   const alfaCapability = useQuery({
     queryKey: ["capabilities", "alfa"],
     queryFn: api.getAlfaCapability,
@@ -505,6 +513,18 @@ export default function NewScanRoute() {
     event.preventDefault();
     if (pending) return;
     const found = validateScan(settings, policy, { authorized, imageAck });
+    // An address with wildcards that names no one site needs "Site to start
+    // at". The server decides what a pattern is (the browser cannot parse
+    // "?" or "[" in a site name), so its answer, already on screen under the
+    // address, names the field here. The server checks again on Start.
+    // An empty box is "missing" whatever the last answer said: that answer
+    // may be about text just deleted, and the check waits for a pause.
+    const startAtProblem = !preview.data?.needs_start_at
+      ? null
+      : !settings.start_at.trim()
+        ? START_AT.missing
+        : preview.data.start_at_error;
+    if (startAtProblem && mayBePattern(settings.url)) found.push({ field: "start_at", message: startAtProblem });
     setEndNotice(null);
     if (found.length) {
       refuse(found);

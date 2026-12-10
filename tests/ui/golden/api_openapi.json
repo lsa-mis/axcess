@@ -2586,6 +2586,7 @@
     "/api/scope-preview": {
       "get": {
         "summary": "Api Scope Preview",
+        "description": "What New scan's address will scan, said under the field as it is typed.",
         "operationId": "api_scope_preview_api_scope_preview_get",
         "parameters": [
           {
@@ -2599,6 +2600,12 @@
             "in": "query",
             "required": false,
             "schema": {"type": "string", "default": "", "title": "Whole Host"}
+          },
+          {
+            "name": "start_at",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "default": "", "title": "Start At"}
           }
         ],
         "responses": {
@@ -3308,6 +3315,7 @@
           "available": {"type": "boolean", "title": "Available"},
           "axe_sample": {"type": "integer", "title": "Axe Sample"},
           "min_sample": {"type": "integer", "title": "Min Sample"},
+          "rate_floor": {"type": "number", "title": "Rate Floor"},
           "found": {"type": "integer", "title": "Found"},
           "estimated_total": {"anyOf": [{"type": "number"}, {"type": "null"}], "title": "Estimated Total"},
           "share": {"anyOf": [{"type": "number"}, {"type": "null"}], "title": "Share"},
@@ -3324,6 +3332,7 @@
           "available",
           "axe_sample",
           "min_sample",
+          "rate_floor",
           "found",
           "estimated_total",
           "share",
@@ -3740,6 +3749,7 @@
       "LocalLoginScanRequest": {
         "properties": {
           "seed_url": {"type": "string", "maxLength": 2048, "minLength": 12, "title": "Seed Url"},
+          "start_at": {"type": "string", "maxLength": 2048, "title": "Start At", "default": ""},
           "approved_auth_origins": {
             "items": {"type": "string"},
             "type": "array",
@@ -4217,6 +4227,7 @@
       "ScanFormSettings": {
         "properties": {
           "url": {"type": "string", "title": "Url"},
+          "start_at": {"type": "string", "title": "Start At", "default": ""},
           "search": {"anyOf": [{"$ref": "#/components/schemas/SearchConfig"}, {"type": "null"}]},
           "max_pages": {"type": "integer", "title": "Max Pages"},
           "all_pages": {"type": "boolean", "title": "All Pages", "default": false},

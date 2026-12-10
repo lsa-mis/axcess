@@ -23,7 +23,8 @@ This module is deliberately narrow and defensive:
   that belong to a login-protected report (whose session cannot be re-created
   here), and any target URL that falls outside the scan's recorded scope
   (the seed's host, or with the scan's ``allow_subdomains`` setting the
-  hosts its stored ``subdomain_rule`` reached).
+  hosts its stored ``subdomain_rule`` reached, and the hosts its stored
+  ``host_pattern`` matches).
 * It bounds the work: a navigation/idle timeout and a cap on the serialized
   DOM length (truncated with an honest flag).
 
@@ -319,6 +320,7 @@ def _assert_in_scope(
     seed_url: str,
     allow_subdomains: bool,
     subdomain_rule: url_policy.SubdomainRule,
+    host_pattern: str | None = None,
 ) -> None:
     """Refuse a target URL that is not within the scan's recorded scope.
 
@@ -334,7 +336,9 @@ def _assert_in_scope(
             "This scan has no seed URL to verify scope against.", status_code=409
         )
     try:
-        scope = url_policy.build_scope(seed_url, whole_host=True, subdomain_rule=subdomain_rule)
+        scope = url_policy.build_scope(
+            seed_url, whole_host=True, subdomain_rule=subdomain_rule, host_pattern=host_pattern
+        )
     except ValueError:
         raise InspectionUnavailableError(
             "This scan has an invalid seed URL.", status_code=409
@@ -390,6 +394,7 @@ def _validate(conn: sqlite3.Connection, scan_id: int, page_id: int) -> dict[str,
         seed_url,
         allow_subdomains,
         url_policy.stored_subdomain_rule(config),
+        url_policy.stored_host_pattern(config),
     )
 
     return {

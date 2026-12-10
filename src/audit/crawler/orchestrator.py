@@ -72,7 +72,12 @@ from audit.crawler.search import SearchConfig, SearchExplorer, search_url_allowe
 from audit.crawler.sitemap import read_site_sitemaps
 from audit.crawler.start_sign_in import StartSignIn, split_start_address, strip_userinfo
 from audit.crawler.style_snapshot import SheetRef, StoredStyles, StyleSnapshot
-from audit.crawler.url_policy import HostScope, SubdomainRule, stored_subdomain_rule
+from audit.crawler.url_policy import (
+    HostScope,
+    SubdomainRule,
+    stored_host_pattern,
+    stored_subdomain_rule,
+)
 from audit.db import crawl_coverage, queue, repo
 from audit.db.reports import end_scan
 from audit.db.schema import write_batch
@@ -142,6 +147,11 @@ class CrawlConfig:
     # crawl that takes over an existing row keeps that row's rule, as it
     # keeps its WCAG version.
     subdomain_rule: SubdomainRule = "start_host"
+    # A start address with wildcards (``url_policy.AddressPattern``), such as
+    # ``*bus.umich.edu``: every host it matches is in scope too. Fixed when
+    # the scan starts, like the subdomain rule, and stored in
+    # ``config_json``. None for a plain address.
+    host_pattern: str | None = None
     rps: float = 2.0
     ignore_robots: bool = False
     # Never fetch a URL containing one of these, case-insensitively. Ported
@@ -440,6 +450,12 @@ class CrawlConfig:
             raise ValueError(f"wcag_version must be one of {', '.join(WCAG_VERSIONS)}")
         if self.subdomain_rule not in ("start_host", "registrable_domain"):
             raise ValueError("subdomain_rule must be start_host or registrable_domain")
+        if self.host_pattern is not None:
+            # The same reader New scan's address goes through, so a pattern
+            # that names anyone's sites (``bus*``) cannot reach a crawl.
+            pattern = url_policy.parse_address_pattern(f"https://{self.host_pattern}/")
+            if pattern is None or pattern.host_pattern != self.host_pattern:
+                raise ValueError("host_pattern must be a site name with a wildcard")
 
 
 @dataclass
@@ -570,7 +586,10 @@ async def run_crawl(
     # the report will claim, and the scope covers what the report covered.
     config = _keep_stored_fixed_settings(conn, scan_id, config)
     scope = url_policy.build_scope(
-        normalized_seed, whole_host=config.whole_host, subdomain_rule=config.subdomain_rule
+        normalized_seed,
+        whole_host=config.whole_host,
+        subdomain_rule=config.subdomain_rule,
+        host_pattern=config.host_pattern,
     )
     queue.reclaim_expired(conn)
     # Continuing a scan that was cut off mid-run gives its failed pages
@@ -1018,12 +1037,14 @@ def _config_json_taking_over(conn: sqlite3.Connection, scan_id: int, config: Cra
 def _keep_stored_fixed_settings(
     conn: sqlite3.Connection, scan_id: int, config: CrawlConfig
 ) -> CrawlConfig:
-    """``config`` carrying the WCAG version and subdomain rule of its row.
+    """``config`` carrying the WCAG version, subdomain rule and host pattern
+    of its row.
 
-    Both are fixed when the scan starts: its evidence so far was gathered
+    All are fixed when the scan starts: its evidence so far was gathered
     under that rule set and that scope, and a resumed crawl must not
     continue it under another one. A row stored before a setting existed
-    reads as what it ran: WCAG 2.2, and the whole registrable domain.
+    reads as what it ran: WCAG 2.2, the whole registrable domain, and no
+    pattern.
     """
     row = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
     try:
@@ -1034,6 +1055,7 @@ def _keep_stored_fixed_settings(
         config,
         wcag_version=stored_wcag_version(stored),
         subdomain_rule=stored_subdomain_rule(stored),
+        host_pattern=stored_host_pattern(stored),
     )
 
 
@@ -1054,6 +1076,8 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             "allow_subdomains": config.allow_subdomains,
             # Readers go through ``url_policy.stored_subdomain_rule``.
             "subdomain_rule": config.subdomain_rule,
+            # Readers go through ``url_policy.stored_host_pattern``.
+            "host_pattern": config.host_pattern,
             # Scope as chosen, so "Edit settings and retry" can put it back.
             # Older rows omit it and read as False, the form's default.
             "whole_host": config.whole_host,
@@ -1531,7 +1555,10 @@ def build_search_explorer(
     if not search_url_allowed(config.search, config.seed_url, whole_host=config.whole_host):
         raise ValueError("Search page must be inside the scan scope.")
     scope = url_policy.build_scope(
-        config.seed_url, whole_host=config.whole_host, subdomain_rule=config.subdomain_rule
+        config.seed_url,
+        whole_host=config.whole_host,
+        subdomain_rule=config.subdomain_rule,
+        host_pattern=config.host_pattern,
     )
 
     def can_visit(url: str) -> bool:

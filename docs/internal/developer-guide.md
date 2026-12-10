@@ -24,7 +24,7 @@ src/audit/
 
   crawler/
     orchestrator.py           run_crawl: queue, workers, per-page pipeline
-    url_policy.py             normalize, scope, blocklist, compare_key
+    url_policy.py             normalize, scope, blocklist, compare_key, address patterns
     robots.py                 RobotsChecker (per-origin cache)
     fetcher.py                StaticFetcher (httpx) and FetchResult
     js_fetcher.py             JsFetcher (Playwright Chromium) and in-browser checks
@@ -194,6 +194,36 @@ do what the server does. What they did is now `axcess scan start`,
 things went with them: the `markdown` evidence inventory file (the API still
 has it, `/api/scans/{id}/export/markdown`) and recomputing a report's image
 findings without a new scan (`synthesize`), which no route does.
+
+### Addresses with wildcards
+
+New scan's address, `axcess scan start` and `axcess sign-in open` take a
+site name with wildcards (decided 2026-12-10). They work as in a file name
+on an operating system (Python's `fnmatch`): `*` is any text, dots
+included, `?` one character, `[12]` one of a set, `[!1]` or `[^1]` one
+not in it. Two additions:
+
+| Address | Scans | Starts at |
+| --- | --- | --- |
+| `*.bus.umich.edu` | `bus.umich.edu` and every site under it | `bus.umich.edu`, or `www.bus.umich.edu` when the first has no DNS address |
+| `bus*.umich.edu` | `bus.umich.edu`, `business.umich.edu`, `bus1.umich.edu` | the "Site to start at" field (`--start-at`) |
+| `*.bus.umich.*` | the same, with any public ending (`.com`, `.co.uk`) | "Site to start at", with a warning |
+
+- A leading `*.` also turns "Follow links to subdomains" on, and turning
+  the switch off in the form takes the `*.` away (`withAddressRules`).
+- The organization's name must be written out: `bus*`, `*bus`, `*.edu`
+  and `*.co.uk` are refused. The organization is the part before the
+  public ending (the bundled public suffix list; an ending the list does
+  not have, such as `localhost`, counts as one part).
+- Wildcards go only in the site name, not in the port or the path. A path
+  still applies on every site: `*.bus.umich.edu/programs/`.
+
+Code: `url_policy.parse_address_pattern` and `host_matches` (the rules),
+`web/start_address.py` (the start, the www. fallback, the scope preview,
+and the address shown again for "Scan again"). The report stores the
+pattern as `host_pattern` in `config_json`, beside the real start address
+in `seed_url`; a continued scan keeps it (`_keep_stored_fixed_settings`).
+Tests: `tests/unit/test_address_pattern.py`.
 
 ## The `axcess` command
 
@@ -460,7 +490,8 @@ The review app is the React app; there are no server-rendered pages.
   whole-host setting is not recorded there, so compare the stored page URLs
   with the start URL's path. Queued jobs outside the scope are dropped when a
   crawl resumes and rejected again when leased, so leftover jobs cannot widen
-  a scan.
+  a scan. A `host_pattern` there (such as `bus*.umich.edu`) adds every host
+  it matches; see "Addresses with wildcards".
 - **"OCR is slow."** OCR runs one process per crawler worker
   (`CrawlConfig.workers`), so raise the scan's workers on a computer with
   more cores. Inline SVG text skips OCR, so it costs nothing.

@@ -595,6 +595,9 @@ const SETTING_NAMES: Record<string, string> = {
   // newer one, which follows only addresses under the start host (only
   // *.bus.umich.edu). See ``url_policy.SubdomainRule``.
   subdomain_rule: "Which subdomains were followed",
+  // The wildcard pattern a report's address had (``CrawlConfig.host_pattern``),
+  // such as *.bus.umich.edu; null for a plain address.
+  host_pattern: "Address with wildcards (*)",
   ignore_robots: "robots.txt",
   browser_only: "Use a browser for every page",
   js_eager: "Use a browser for every page",

@@ -1026,6 +1026,12 @@ class ScanChoices(ActionInput):
     whole_site: bool | None = _choice(
         "whole_host", "Scan the whole website, not only the part under the address's path."
     )
+    start_at: str | None = Field(
+        default=None,
+        serialization_alias="start_at",
+        description="Only for an address with a wildcard that names no one site, such as "
+        "bus*.umich.edu: the site to start at, such as business.umich.edu.",
+    )
     subdomains: bool | None = _choice(
         "include_subdomain",
         "Follow links to subdomains: addresses under the start address's host. Starting at "
@@ -1207,7 +1213,10 @@ class ScanStart(ScanChoices):
     address: str = Field(
         serialization_alias="url",
         min_length=1,
-        description="The website address to start from, such as https://www.example.edu/.",
+        description="The website address to start from, such as https://www.example.edu/. "
+        "Wildcards name several sites, as in a file name: *.bus.umich.edu (the site and every "
+        "subdomain), bus*.umich.edu (needs start_at), or *.bus.umich.* (any ending, such as "
+        ".com, which other organizations may run). Write out the organization's name.",
     )
 
     def wire(self) -> dict[str, Any]:
@@ -1220,7 +1229,8 @@ class SignInOpen(ScanChoices):
     address: str = Field(
         serialization_alias="seed_url",
         min_length=1,
-        description="The https:// address to start from. The sign-in window opens there.",
+        description="The https:// address to start from. The sign-in window opens there. "
+        "Wildcards work as for a scan without a sign-in, such as *.bus.umich.edu.",
     )
     ignore_robots: bool | None = _sign_in_choice(
         "ignore_robots", "Visit pages the site's robots.txt asks scanners to skip."
@@ -1329,7 +1339,10 @@ def _with_settings_of(given: ScanChoices, answer: Any) -> ScanChoices:
             "repeat. Choose one (browser name)."
         )
     given._stored = {
-        name: value for name, value in stored.items() if name not in {"url", "user_agent"}
+        # Start at goes with the report's address, which is not taken.
+        name: value
+        for name, value in stored.items()
+        if name not in {"url", "start_at", "user_agent"}
     }
     return given
 
@@ -1403,6 +1416,8 @@ def _report_settings(given: OneReport, answer: Any) -> Any:
             continue
         value = stored[setting]
         choices[name] = not value if setting.startswith("skip_") else value
+    if not choices.get("start_at"):
+        choices["start_at"] = None
     if choices["every_page"]:
         # The form's hidden value, not a limit.
         choices["max_pages"] = None

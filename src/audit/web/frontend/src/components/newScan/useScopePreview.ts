@@ -19,18 +19,26 @@ export function useScopePreview(
   url: string,
   wholeHost: boolean,
   scope: string = "public",
+  startAt: string = "",
 ): { state: ScopePreviewState; data: ScopePreview | null } {
   const [debounced, setDebounced] = useState(url);
+  // Start at (for an address with wildcards) is checked by the same
+  // request, after the same pause, so its message does not flicker either.
+  const [debouncedStart, setDebouncedStart] = useState(startAt);
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(url), 400);
+    const timer = window.setTimeout(() => {
+      setDebounced(url);
+      setDebouncedStart(startAt);
+    }, 400);
     return () => window.clearTimeout(timer);
-  }, [url]);
+  }, [url, startAt]);
 
   const trimmed = debounced.trim();
+  const start = debouncedStart.trim();
   const query = useQuery({
-    queryKey: ["scope-preview", trimmed, wholeHost, scope],
+    queryKey: ["scope-preview", trimmed, wholeHost, scope, start],
     // The completed address (lib/webAddress.ts), as the scan will use it.
-    queryFn: () => api.scopePreview(withScheme(trimmed), wholeHost),
+    queryFn: () => api.scopePreview(withScheme(trimmed), wholeHost, start),
     enabled: Boolean(trimmed),
     placeholderData: keepPreviousData,
     retry: false,

@@ -1313,3 +1313,64 @@ async def test_workers_hint_warns_about_alfa_memory_only_with_alfa(
         pytest.skip("Alfa is not installed here")
     await alfa.check()
     await playwright_async.expect(workers).to_have_accessible_description(note)
+
+
+async def test_an_address_with_wildcards_says_what_it_scans_and_where_it_starts(
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """*.bus.umich.edu, bus*.umich.edu and *.bus.umich.* (2026-12-10).
+
+    The scope line names the pattern and the start; a leading "*." turns
+    "Follow links to subdomains" on, and turning it off takes the "*."
+    away; a pattern that names no one site asks for a site to start at,
+    with an example that fits; a ".*" ending carries a warning in words.
+    """
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    url = page.get_by_role("textbox", name="Website address", exact=True)
+    scope = page.locator("#scan-url-scope")
+    summary = page.get_by_role("complementary", name="What this scan will do")
+
+    await url.fill("*.bus.umich.edu")
+    await playwright_async.expect(scope).to_contain_text("every site that matches *.bus.umich.edu")
+    await playwright_async.expect(scope).to_contain_text(
+        "It starts at bus.umich.edu, or at www.bus.umich.edu if bus.umich.edu has no website."
+    )
+    await playwright_async.expect(summary).to_contain_text(
+        "Every site that matches *.bus.umich.edu"
+    )
+    await _open_groups(page)
+    subdomains = page.get_by_role("switch", name=re.compile(r"^Follow links to subdomains"))
+    await playwright_async.expect(subdomains).to_be_checked()
+    start_at = page.get_by_role("textbox", name="Site to start at")
+    await playwright_async.expect(start_at).to_have_count(0)
+    await subdomains.uncheck()
+    # Leaving the box completed the address (https://) before the switch.
+    await playwright_async.expect(url).to_have_value("https://bus.umich.edu")
+
+    await url.fill("bus*.umich.edu")
+    await playwright_async.expect(scope).to_contain_text("It starts at the site you enter below.")
+    await playwright_async.expect(start_at).to_be_visible()
+    await playwright_async.expect(page.locator("form")).to_contain_text(
+        "It must match bus*.umich.edu, such as busweb.umich.edu."
+    )
+    await start_at.fill("lsa.umich.edu")
+    await playwright_async.expect(start_at).to_have_attribute("aria-invalid", "true")
+    await playwright_async.expect(page.locator("form")).to_contain_text(
+        "lsa.umich.edu does not match bus*.umich.edu."
+    )
+    await start_at.fill("")
+    await page.get_by_role("button", name="Start scan").click()
+    alert = page.get_by_role("group", name="The scan could not start")
+    await playwright_async.expect(alert).to_be_focused()
+    await alert.get_by_role("link", name=re.compile("^Enter a site to start at")).click()
+    await playwright_async.expect(start_at).to_be_focused()
+
+    await url.fill("*.bus.umich.*")
+    await playwright_async.expect(scope).to_contain_text(
+        "Warning: .* at the end matches every ending"
+    )
+    await url.fill("*.edu")
+    await playwright_async.expect(scope).to_contain_text("Write out the organization's name")
