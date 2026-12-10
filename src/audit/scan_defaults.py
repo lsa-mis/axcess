@@ -16,7 +16,7 @@ _FILE: Mapping[str, Any] = json.loads(
 )
 
 #: What a public scan does when nothing is chosen: in the app's New scan, with
-#: ``axcess scan start``, with ``audit crawl`` and through the API. One file,
+#: ``axcess scan start`` and through the API. One file,
 #: which the form imports too (``PUBLIC_DEFAULTS`` in ``scanPolicy.ts``). Until
 #: 2026-12-07 the form and the server each had their own and four checks
 #: differed; the developer chose the form's. Why each one is as it is:

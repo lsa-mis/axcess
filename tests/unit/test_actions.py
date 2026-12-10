@@ -436,6 +436,9 @@ def test_a_wrong_server_address_is_refused(settings: Settings, address: str) -> 
 def axcess(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
     """Run ``axcess`` against a server that gives one fixed answer."""
     _write_server_file(settings)
+    # The stand-in holds no lock: without this its file would count as one a
+    # crashed server left, and the command would start a real one.
+    monkeypatch.setattr(client, "server_is_running", lambda _settings: True)
     monkeypatch.setattr(command, "get_settings", lambda: settings)
     monkeypatch.delenv("AXCESS_SERVER", raising=False)
 

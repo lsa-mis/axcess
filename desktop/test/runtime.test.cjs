@@ -3,8 +3,11 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const {
   appCommand,
+  appDataDir,
   contentSecurityPolicy,
   desktopEnvironment,
+  desktopPaths,
+  serverEnvironment,
   historyStepFor,
   isAxcessUrl,
   isSafeExternalUrl,
@@ -207,6 +210,74 @@ test("a Windows copy with an Axcess data folder beside it is portable", () => {
   assert.equal(portableDataDir({ execPath: exe, platform: "win32", exists: () => false }), null);
   // Not yet on macOS or Linux, even with the folder there.
   assert.equal(portableDataDir({ execPath: exe, platform: "darwin", exists: has(folder) }), null);
+});
+
+test("appData is where Electron puts it on each system", () => {
+  const home = "/home/a";
+  assert.equal(appDataDir({ platform: "linux", env: {}, home }), path.join(home, ".config"));
+  assert.equal(appDataDir({ platform: "linux", env: { XDG_CONFIG_HOME: "/cfg" }, home }), "/cfg");
+  // A relative XDG_CONFIG_HOME is not one, by the XDG rule Electron follows.
+  assert.equal(
+    appDataDir({ platform: "linux", env: { XDG_CONFIG_HOME: "cfg" }, home }),
+    path.join(home, ".config"),
+  );
+  assert.equal(
+    appDataDir({ platform: "darwin", env: {}, home }),
+    path.join(home, "Library", "Application Support"),
+  );
+  assert.equal(appDataDir({ platform: "win32", env: { APPDATA: "C:/Users/a/AppData/Roaming" }, home }), "C:/Users/a/AppData/Roaming");
+});
+
+test("the window, its server and the command share one data folder", () => {
+  const given = {
+    platform: "win32",
+    env: { APPDATA: "/Roaming" },
+    home: "/Users/a",
+    execPath: path.join("/portable", "Axcess", "Axcess.exe"),
+    exists: () => false,
+  };
+  assert.deepEqual(desktopPaths({ ...given, packaged: true }), {
+    userData: path.join("/Roaming", "Axcess"),
+    portable: null,
+  });
+  const portable = path.join("/portable", "Axcess", "Axcess data");
+  const withFolder = { ...given, exists: (candidate) => candidate === portable };
+  assert.equal(desktopPaths({ ...withFolder, packaged: true }).userData, portable);
+  // A copy run from source is never portable.
+  assert.equal(desktopPaths({ ...withFolder, packaged: false }).portable, null);
+});
+
+test("a server the command starts gets the window's own environment", () => {
+  const portable = path.join("/portable", "Axcess", "Axcess data");
+  const made = serverEnvironment({
+    platform: "win32",
+    env: { APPDATA: "/Roaming", PATH: "/bin" },
+    home: "/Users/a",
+    execPath: path.join("/portable", "Axcess", "Axcess.exe"),
+    resourcesPath: path.join("/portable", "Axcess", "resources"),
+    packaged: true,
+    exists: (candidate) => candidate === portable,
+  });
+  assert.equal(made.environment.AUDIT_DATA_DIR, path.join(portable, "data"));
+  assert.equal(made.environment.AUDIT_NODE_EXECUTABLE, path.join("/portable", "Axcess", "Axcess.exe"));
+  assert.deepEqual(JSON.parse(made.environment.AUDIT_APP_COMMAND), [
+    path.join("/portable", "Axcess", "Axcess.exe"),
+  ]);
+  // A portable copy's temporary files stay in its folder, for its server too.
+  assert.equal(made.environment.TEMP, path.join(portable, "temporary files"));
+  const appImage = serverEnvironment({
+    platform: "linux",
+    env: {},
+    home: "/home/a",
+    execPath: "/tmp/.mount_x/Axcess",
+    resourcesPath: "/tmp/.mount_x/resources",
+    packaged: true,
+    appImage: "/home/a/Axcess.AppImage",
+    exists: () => false,
+  });
+  assert.equal(appImage.environment.AUDIT_DATA_DIR, path.join("/home/a", ".config", "Axcess", "data"));
+  assert.deepEqual(JSON.parse(appImage.environment.AUDIT_APP_COMMAND), ["/home/a/Axcess.AppImage"]);
+  assert.equal(appImage.environment.TEMP, undefined);
 });
 
 test("only a copy Setup installed updates in place", () => {

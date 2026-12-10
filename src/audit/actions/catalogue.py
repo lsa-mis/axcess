@@ -1026,7 +1026,11 @@ class ScanChoices(ActionInput):
     whole_site: bool | None = _choice(
         "whole_host", "Scan the whole website, not only the part under the address's path."
     )
-    subdomains: bool | None = _choice("include_subdomain", "Follow links to subdomains.")
+    subdomains: bool | None = _choice(
+        "include_subdomain",
+        "Follow links to subdomains: addresses under the start address's host. Starting at "
+        "bus.umich.edu also scans rossweb.bus.umich.edu, but not lsa.umich.edu.",
+    )
     ignore_robots: bool | None = _choice(
         "ignore_robots",
         "Visit pages the site's robots.txt asks scanners to skip. Only with permission to test.",

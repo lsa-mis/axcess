@@ -6,7 +6,6 @@ import io
 import sqlite3
 from datetime import datetime
 from importlib import resources
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,15 +15,12 @@ from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.workbook.workbook import Workbook
 from support.rich_scan import dom_finding, seed_rich_reviews, seed_rich_scan
 from test_audit_report import _scan_with_real_findings  # tests/unit on sys.path
-from typer.testing import CliRunner
 
-from audit import cli
 from audit.analyzer.focus import base as focus_base
 from audit.analyzer.forms import base as forms_base
 from audit.analyzer.keyboard import base as keyboard_base
 from audit.analyzer.responsive import base as responsive_base
 from audit.analyzer.visual import base as visual_base
-from audit.config import Settings
 from audit.db import repo
 from audit.exports.collector import collect_scan
 from audit.exports.its_review import (
@@ -815,27 +811,3 @@ def test_renders_when_reviews_cannot_be_read(tmp_db: sqlite3.Connection) -> None
     tmp_db.execute("DROP TABLE occurrence_reviews")
     wb = _render(tmp_db, scan_id)
     assert _issue_rows(wb) == []
-
-
-def test_cli_writes_the_its_review(
-    tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    scan_id = seed_rich_scan(tmp_db)
-    tmp_db.commit()
-    db_path = Path(str(tmp_db.execute("PRAGMA database_list").fetchone()[2]))
-    data_dir = tmp_path / "data"
-    settings = Settings(
-        data_dir=data_dir, db_path=db_path, blob_dir=data_dir / "blobs", log_dir=data_dir / "logs"
-    )
-    monkeypatch.setattr(cli, "get_settings", lambda: settings)
-
-    result = CliRunner().invoke(cli.app, ["export", str(scan_id), "--format", "its"])
-
-    assert result.exit_code == 0, result.output
-    written = data_dir / "exports" / f"scan_{scan_id}.its.xlsx"
-    assert load_workbook(written).sheetnames == [
-        *_template().sheetnames,
-        "Info links",
-        "Criterion lists",
-        "Verified choices",
-    ]

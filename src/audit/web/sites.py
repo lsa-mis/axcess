@@ -131,8 +131,8 @@ def group_scans(conn: sqlite3.Connection, summaries: Iterable[dict[str, Any]]) -
 # evidence they were counted from. Reports polls every few seconds while a scan runs, and
 # building the full issue list for every site on every poll grew with the
 # number of sites times their evidence. An ended report's count changes
-# only if its evidence does (``audit synthesize`` rewrites image findings),
-# so the cheap fingerprint below decides when to count again.
+# only if its evidence does (rewriting its image findings changes it), so the
+# cheap fingerprint below decides when to count again.
 _issue_counts: dict[tuple[str, int], tuple[tuple[int, ...], tuple[int, int, int, int]]] = {}
 _issue_counts_lock = threading.Lock()
 

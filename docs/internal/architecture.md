@@ -51,12 +51,9 @@ imports it yet.
 ### Entry points
 
 Every scan goes through `run_crawl` in `src/audit/crawler/orchestrator.py`.
-Three callers build its `CrawlConfig`:
+Two callers build its `CrawlConfig`; the `axcess` command and the MCP server
+send the web form's request (`axcess scan start`, `src/audit/actions/`):
 
-- **Command line.** `audit crawl` in `src/audit/cli.py` turns its flags into
-  the same form the app sends and builds the `CrawlConfig` with
-  `scan_settings.build_crawl_config`, as the app does. The [developer guide](developer-guide.md#running-scans-from-the-command-line)
-  lists the flags.
 - **Web form.** `POST /api/scans` in `src/audit/web/server.py` builds the
   config in `scan_settings.build_crawl_config` and runs the crawl as a background task in
   the server process.
@@ -412,24 +409,23 @@ identity; the [hosting guide](../hosting.md) covers shared use.
 ## Exports
 
 Exports read the database when you ask for one, through
-`GET /api/scans/{id}/export/{fmt}` or `audit export`.
+`GET /api/scans/{id}/export/{fmt}`, which `axcess report export` also asks.
 
 | Format | Built from | In the app's Export menu | On the command line |
 | --- | --- | --- | --- |
-| `xlsx` (remediation workbook) | `issues.list_issues` on a live connection | Yes | Yes |
-| `its` (U-M ITS Technical Review template, filled in) | `issues.list_issues` on a live connection, into `exports/templates/its_technical_review.xlsx` | Yes | Yes |
-| `audit` (audit report, Markdown) | `issues.list_issues` on a live connection | Yes | No |
-| `csv` (one row per finding) | `collector.collect_scan` | Yes | Yes, the default |
-| `json` (full evidence payload) | `collector.collect_scan` | Yes | Yes |
-| `jira` (Jira CSV) | `collector.collect_scan` | No | Yes |
-| `markdown` (evidence inventory) | `collector.collect_scan` | No | Yes |
+| `xlsx` (remediation workbook) | `issues.list_issues` on a live connection | Yes | `issue-types` |
+| `its` (U-M ITS Technical Review template, filled in) | `issues.list_issues` on a live connection, into `exports/templates/its_technical_review.xlsx` | Yes | `its-review` |
+| `audit` (audit report, Markdown) | `issues.list_issues` on a live connection | Yes | `written-report` |
+| `csv` (one row per finding) | `collector.collect_scan` | Yes | `occurrence-list` |
+| `json` (full evidence payload) | `collector.collect_scan` | Yes | `all-data` |
+| `jira` (Jira CSV) | `collector.collect_scan` | No | `jira` |
+| `markdown` (evidence inventory) | `collector.collect_scan` | No | No |
 
 - **Draft gating.** A final export needs a completed expert evaluation. The
   app's menu always asks for a draft, so its downloads are marked
   [DRAFT](../glossary.md#draft-export) until review is complete. The command
-  line does no readiness check and no draft labeling.
-- **Protected reports.** The export route and the command line both refuse
-  them. The protected report page offers a separate redacted summary.
+  asks the same route, so its files are marked the same way.
+- **Protected reports.** The export route refuses them, for the command too. The protected report page offers a separate redacted summary.
 - **Webhook.** `src/audit/exports/webhook.py` can post the JSON payload to
   `AUDIT_WEBHOOK_URL`, but nothing calls it today.
 
@@ -450,9 +446,11 @@ and `data/audit.db` is a single file on local disk.
   SQLite serializes the writes, waiting up to the 5 second busy timeout.
 - **The crawl runs inside the server.** A scan started from the app is an
   asyncio task in the web server process.
-- **The command line is separate.** `audit crawl` runs `run_crawl` in its own
-  process and cannot see `crawl_state`. Avoid crawling from the command line
-  while the server is crawling against the same database.
+- **The command line uses the server.** `axcess` and `axcess mcp` send
+  requests to the server, as the window does, so `crawl_state` keeps one scan
+  at a time for all of them. With no server running they start one without a
+  window (`src/audit/actions/background.py`), and one data folder has one
+  server (`server.lock`, `src/audit/web/launch.py`).
 - **Helper processes.** OCR uses a process pool, Alfa runs as a Node child
   process, and Chromium runs as its own processes. They send results back to
   the crawl; only the crawl writes them to the database.

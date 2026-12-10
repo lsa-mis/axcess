@@ -18,6 +18,7 @@ import AppearsOnPagesTable from "../components/AppearsOnPagesTable";
 import ReportHeader from "../components/ReportHeader";
 import { AltTag, Button, Card, ExternalLinkButton, StatusMessage } from "../components/ui";
 import { ItemUnavailable } from "../components/ReportUnavailable";
+import { useAddressFlag } from "../hooks/useAddressFlag";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { ALT_VERDICT_LABEL, OPENS_NEW_WINDOW } from "../lib/terms";
 
@@ -65,7 +66,12 @@ export default function ImageDetailRoute() {
   const location = useLocation();
   const here = `${location.pathname}${location.search}`;
   const queryClient = useQueryClient();
-  const [viewing, setViewing] = useState(false);
+  // Whether the larger image is open is in the address (`?view=larger`), so
+  // a link, reload or `axcess open` shows it as it was (useAddressFlag; plan
+  // step 11). The zoom inside it is not: each step is a multiple of the
+  // picture's width as the reader's window fits it, so the same step in
+  // another window would not show the same view.
+  const [viewing, setViewing] = useAddressFlag("view", "larger");
   const [announcement, setAnnouncement] = useState("");
   const [checkError, setCheckError] = useState("");
   const answerRef = useRef<HTMLDivElement>(null);

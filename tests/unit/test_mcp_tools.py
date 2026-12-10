@@ -49,7 +49,7 @@ class _Axcess:
 def axcess(monkeypatch: pytest.MonkeyPatch) -> _Axcess:
     made = _Axcess()
     monkeypatch.setattr(mcp_tools, "run_action", made.run_action)
-    monkeypatch.setattr(mcp_tools, "find_server", lambda _settings, _address: SERVER)
+    monkeypatch.setattr(mcp_tools, "find_server", lambda _settings, _address, **_: SERVER)
     monkeypatch.setattr(mcp_tools, "get_settings", lambda: Settings(access_token=""))
     return made
 

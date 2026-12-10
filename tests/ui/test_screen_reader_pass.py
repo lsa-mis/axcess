@@ -317,8 +317,15 @@ async def test_pausing_live_updates_stops_them(live_server: tuple[str, int], new
         await page.wait_for_load_state("networkidle")
     assert asked == paused_at
     await page.get_by_role("button", name="Resume live updates").click()
-    await page.clock.run_for(3_000)
-    await page.wait_for_load_state("networkidle")
+    # Paused is in the address (``?updates=paused``, useAddressFlag), and the
+    # router applies an address change after the click returns, and the
+    # polling timer starts after that render. Running all 3 s at once before
+    # then jumped past the timer, so the clock runs in steps, after the
+    # button says live updates are on again.
+    await expect(page.get_by_role("button", name="Pause live updates")).to_be_visible()
+    for _ in range(6):
+        await page.clock.run_for(500)
+        await page.wait_for_load_state("networkidle")
     assert asked > paused_at
 
 

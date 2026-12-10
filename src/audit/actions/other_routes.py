@@ -56,6 +56,11 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
         "GET /api/program-access",
         "PUT /api/program-access",
     ),
+    "Adding the axcess command to the person's terminal. A program that already runs it has "
+    "nothing to add, and may not add itself: only the app can change it.": (
+        "GET /api/terminal-command",
+        "PUT /api/terminal-command",
+    ),
     "Between the server and the helper app of a hosted sign-in scan, which has its own mTLS "
     "identity.": (
         "POST /api/agents/enroll",

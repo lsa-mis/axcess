@@ -137,6 +137,10 @@ other Asana project on behalf of this repo.
   actions as tools for an outside AI agent.
   Add an action to the catalogue only; the command follows. Routes that are
   not actions are listed in `other_routes.py`, with the reason.
+  `background.py` starts a server without a window when none runs.
+- `src/audit/installed_app.py` finds the desktop app around the packaged
+  `axcess` and asks it for its data folder; `src/audit/terminal_command.py`
+  adds the command to the person's terminal. See `docs/desktop-app.md`.
 - `src/audit/web/issues.py` is the canonical unified-issue projection.
 - `src/audit/web/frontend/` is the Vite/React UI; keep its types synchronized
   with API responses.
@@ -545,6 +549,35 @@ report that instead of working around it.** State what you **verified** (ran it,
 saw the output) separately from what you **assumed**. Do not report a task
 complete on the basis of code you did not run. Until the tests run before a
 merge (see Verification), report a change as built but not yet tested.
+
+## Finish the task
+
+Decided by the developer on 2026-12-10, after agents more than once did
+half of a task, reported what they had done, and stopped without saying
+whether the task was finished.
+
+1. **Finish by default.** Carry every task through to the result the
+   developer asked for: build what is missing, wire it in, update the
+   docs and the plan's status table, commit, and take the step the
+   request names (for example, trigger the build). Do not stop at a
+   report of what is left, a list of options, or "shall I continue?".
+2. **A large task is not a reason to stop.** Split it into commits and
+   keep going. Keep the plan file current as you go, so that if the
+   session runs out, the next one resumes from the file.
+3. **Stop early only for these**, and then keep working on every part
+   the stop does not block:
+   - a decision that is really the developer's (see "Ask when unclear":
+     ask it, cleanest option first);
+   - an action under "Ask first" in Permissions that the request did not
+     already approve;
+   - a premise that is wrong or impossible (above).
+4. **End every report with its status, in one plain line first:**
+   "Finished." or "Not finished." When it is not finished, list exactly
+   what is left, why it stopped (one of the three reasons above), and
+   what the developer must do or decide for it to go on. Never leave
+   the developer to work out from a summary whether the task is done.
+5. "Finished" still follows Verification: say what you ran and saw,
+   and what has not been tested yet.
 
 ## Session hygiene
 

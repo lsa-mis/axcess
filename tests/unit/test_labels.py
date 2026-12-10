@@ -21,7 +21,7 @@ from support.rich_scan import seed_rich_scan
 from typer.testing import CliRunner
 
 from audit import labels
-from audit.cli import app
+from audit.actions.command import app
 from audit.exports.interaction_coverage import InteractionCoverage
 from audit.web.server import _methods_used
 
@@ -149,9 +149,9 @@ def test_ran_status_line_counts_click_through_states() -> None:
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def test_cli_help_names_the_skip_interaction_feature() -> None:
-    result = CliRunner().invoke(app, ["crawl", "--help"], env={"COLUMNS": "200"})
+def test_command_help_names_the_click_through_feature() -> None:
+    result = CliRunner().invoke(app, ["scan", "start", "--help"], env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.output
     text = _ANSI.sub("", result.output)
-    assert "--skip-interaction" in text
-    assert f"Skip {labels.CLICK_THROUGH}" in text
+    assert "--click-through" in text
+    assert f"({labels.CLICK_THROUGH})" in text

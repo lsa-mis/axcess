@@ -127,6 +127,22 @@ they must not go out on top of it as it is.
   do. Report summary, Issue detail, Page evidence, Image detail, Document
   detail and Settings keep none. Moving that state into the address also
   makes Back and shared links work. Done a few screens at a time.
+- **As built (step 11, 2026-12-10).** Each on-or-off part of a screen is
+  one parameter, present when on (`hooks/useAddressFlag.ts`), and every
+  change replaces the history entry, as the tables' filters do:
+  - Issue detail: `?guidance=open` (the Issue guidance dialog).
+  - Image detail: `?view=larger` (the larger image). Its zoom is not kept:
+    each step is a multiple of the picture's width as one window fits it.
+  - Image detail and Document detail, the pages table
+    (`AppearsOnPagesTable`): `?sort=title_asc|url_desc…` and `?q=`, the
+    names the Documents and Issues tables use; `?page=` was there already.
+  - Report summary of a running scan: `?details=shown` (Show details) and
+    `?updates=paused` (Pause live updates).
+  - Page evidence keeps nothing but its address already (the occurrence is
+    in the path). Settings shows saved settings, not a view: nothing to keep.
+  - A dialog opened from an address has no button that opened it, so
+    closing it leaves focus at the start of the page, where the browser
+    puts it.
 
 ## Installed copies
 
@@ -142,6 +158,65 @@ they must not go out on top of it as it is.
   macOS).
 - Unknown: how much two programs can share in one signed and notarized
   macOS bundle. Check first.
+
+### Steps 10 and 12 as built (2026-12-10)
+
+The developer asked to finish every step left so the command works in the
+Windows, macOS and Linux builds (2026-12-10). Built together, since the
+installed command needs a server when the app is closed. Details for
+maintainers: `docs/desktop-app.md`, "The `axcess` command in the installed
+app".
+
+- **Second program**: `axcess` (console) beside `axcess-server` in one
+  PyInstaller folder, sharing its libraries; `copy_metadata("audit")` for the
+  MCP server's version.
+- **The data folder rule in one place**: `serverEnvironment` in
+  `desktop/src/runtime.cjs`, used by the window. The command runs the app's
+  own program as plain Node with `src/command-environment.cjs` to ask it
+  (`audit/installed_app.py`); no display needed, 0.17 s. The window now sets
+  `userData` from the same rule (`desktopPaths`), which is Electron's own
+  default written out, so no existing data folder moves. Rejected: the same
+  rule copied into Python (rule 9).
+- **Step 10, the server without a window**: `find_server(start=…)` starts
+  `axcess-server --background --stop-when-idle 30`
+  (`audit/actions/background.py`) for the command, MCP and `axcess open` run
+  from source; `axcess open` with the installed app closed starts the app.
+  One server per data folder (`server.lock`, exit 75); the window uses a
+  running one and keeps it alive (`/health` each minute).
+- **Changed from the plan above, PATH**: one setting on every system,
+  Settings > "Command and AI agents" > "The axcess command in your terminal"
+  (`audit/terminal_command.py`), instead of an installer checkbox on Windows
+  and a menu item on macOS and the AppImage. Why: one way to do one thing; the
+  AppImage and the Windows zip have no installer; the menu bar is hidden on
+  Windows and Linux; an installer page would also need to pass the
+  installer's Axe.Windows check. The `.deb` and `.rpm` packages are not built
+  (`make:linux` makes the AppImage only), so no `/usr/bin` link.
+- **Shown on this computer (Linux, 2026-12-10)**: from source, a command with
+  no server started one (3.9 s) and the next used it (0.7 s); a second server
+  on the same reports ended with 75; a `server.json` left by a killed server
+  was replaced; three commands at once got one server; a server unused for
+  6 s stopped within one 30 s check and removed its file. The real Electron
+  program in plain-Node mode, with this branch's `app.asar`, gave the command
+  `~/.config/Axcess/data` with an empty environment. The desktop window run
+  from source used a server the command started (link made and used), left
+  it running when closed, and without one started its own, which the command
+  then used and which ended with the window.
+- **Shown with the Linux AppImage the desktop build made (2026-12-10)**, run
+  with an empty environment and a throwaway home folder: the command, run
+  through the AppImage mount as the terminal script runs it, found
+  `~/.config/Axcess/data`, started the server from the AppImage in the
+  background (6 s) and listed reports; that server kept running after the
+  command's mount ended. Settings' "The axcess command in your terminal",
+  turned on in the browser, wrote `~/.local/bin/axcess` and said the folder
+  is not on PATH; that script then ran `report list` (1.9 s), `--help` and an
+  MCP `initialize`; turned off, the file went. A program asking the same was
+  refused (403), and the security log has all three. At 320 px the row's
+  file paths ran past the card; fixed (they wrap) and seen again.
+- **Shown by the desktop build on macOS and Linux**: `verify-packaged.cjs`
+  ran the packaged command's help, a report list through a background
+  server, and MCP.
+- **Not shown**: macOS's password prompt and signing, and Windows' `Path`
+  (unit tests only); the Windows packaged check is in the desktop build.
 
 ## What is left out, and why
 
@@ -497,11 +572,10 @@ loading from a second local server):
 - `audit link` is gone. `--link` prints the link and opens nothing, for another
   browser or an agent that drives one. `--dev` is for `make frontend-dev`,
   whose server now sends `/app/…` on to the same screen.
-- **Not yet:** starting the app when it is not open. A command run from source
-  cannot know where the app is installed; the one inside the app can (step 12).
-  Until then it says that Axcess is not running (exit 3). For the same reason a
-  command run from source finds the installed app only with `AUDIT_DATA_DIR`
-  set to the app's data folder.
+- **Starting the app when it is not open** came with step 12: the command
+  inside the installed app starts it. A command run from source starts a
+  server in the background instead (step 10), and finds the installed app's
+  reports only with `AUDIT_DATA_DIR` set to the app's data folder.
 - **Known limits.** Opening a screen loads the window anew, so text typed and
   not saved there is lost. A browser gets its one-time link on its command
   line, which other accounts on the computer can list; they would have to use
@@ -890,7 +964,7 @@ Still the developer's decision, not started:
 | 7b | Security event log of command and MCP actions, and of the window's: `web/security_log.py`; see "Step 7b in detail" | Built and shown, tests pass |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
 | 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review, pages and documents, occurrences and images, AI suggestions, New scan, scans with a sign-in, what Axcess checks, AI features, pictures built and shown, tests not run. No routes left |
-| 10 | Starting the server without a window when the app is closed | Not started |
-| 11 | Each screen's state in its address | Not started |
-| 12 | Installed copies: second program, data folder, PATH | Not started |
-| 13 | Remove the old `crawl`, `export`, `status`, `synthesize` commands | Not started |
+| 10 | Starting the server without a window when the app is closed; see "Steps 10 and 12 as built" | Built and shown from source on Linux, tests not run |
+| 11 | Each screen's state in its address; see "`axcess open`: any screen, any state" | Built and seen in a browser on a copy of the reports (image page, issue page); running scan's page not seen; tests updated, not run |
+| 12 | Installed copies: second program, data folder, PATH; see "Steps 10 and 12 as built" | Built; packaged command checked by the desktop build on each system; tests not run |
+| 13 | Remove the old `crawl`, `export`, `status`, `synthesize` commands. Removed 2026-12-10, after step 10, with their tests (`test_cli_scan_settings.py`, two CLI export tests) and every doc that taught them. Gone with them: the `markdown` evidence file from a terminal (the API keeps it) and recomputing image findings without a new scan (`synthesize`), which no route does | Done, tests not run |

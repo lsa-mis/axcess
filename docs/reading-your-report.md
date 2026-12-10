@@ -467,8 +467,8 @@ report group.
 
 The **Export report** menu, at the top right of the Issues tab, offers the
 first five formats. The last two need the API (`/api/scans/{id}/export/jira`
-or `.../export/markdown`) or the command line (`audit export -f jira` or
-`-f markdown`).
+or `.../export/markdown`). The command line saves the Jira file with
+`axcess report export <id> jira`.
 
 | Format | Best for | Main sheets or columns |
 | --- | --- | --- |
@@ -622,7 +622,7 @@ Not sure occurrence has a status other than New or Reviewing. A draft has `_DRAF
 its file name and a notice inside, such as a "DRAFT NOTICE" sheet or an
 "Axcess export state" CSV column. The app has no screen for completing the
 review yet, so for now every download from the **Export report** menu is a
-draft. The command-line `audit export` adds no draft label.
+draft. `axcess report export` saves the same file, with the same label.
 
 ## Compare reports after a fix
 

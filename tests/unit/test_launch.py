@@ -16,10 +16,12 @@ from audit.web.launch import (
     KEY_ENV,
     PortInUseError,
     RunningServer,
+    ServerAlreadyRunningError,
     ServerNotRunningError,
     launched,
     new_link,
     read_running_server,
+    server_is_running,
     take_launch_key,
 )
 from audit.web.open_links import CODE_LIFETIME_S, OneTimeCodes
@@ -68,13 +70,40 @@ def test_a_hosted_launch_writes_nothing(
         assert not (settings.data_dir / "server.json").exists()
 
 
-def test_a_busy_port_leaves_the_running_servers_file_alone(settings: Settings, port: int) -> None:
-    with launched(settings, host="127.0.0.1", port=port) as first, socket.socket() as busy:
+def test_a_busy_port_is_refused_before_anything_is_written(settings: Settings, port: int) -> None:
+    with socket.socket() as busy:
         busy.bind(("127.0.0.1", port))
         busy.listen()
         with pytest.raises(PortInUseError), launched(settings, host="127.0.0.1", port=port):
             pytest.fail("started on a busy port")
+    assert read_running_server(settings) is None
+    # The lock went with the refused start: the next one is not refused.
+    assert not server_is_running(settings)
+
+
+def test_one_data_folder_has_one_server(settings: Settings, port: int) -> None:
+    """Two servers would both write the reports, and each would let a scan
+    start while the other runs one (plan step 10)."""
+    assert not server_is_running(settings)
+    with launched(settings, host="127.0.0.1", port=port) as first:
+        assert server_is_running(settings)
+        with (
+            pytest.raises(ServerAlreadyRunningError),
+            launched(settings, host="127.0.0.1", port=port + 1),
+        ):
+            pytest.fail("a second server started on the same reports")
+        # The refused start left the running server's file alone.
         assert read_running_server(settings) == first
+    assert not server_is_running(settings)
+
+
+def test_a_file_left_by_a_crashed_server_is_known_by_its_free_lock(settings: Settings) -> None:
+    launch._write_private(
+        settings.data_dir / "server.json",
+        json.dumps({"address": "http://127.0.0.1:1", "pid": 1, "key": "old"}),
+    )
+    assert read_running_server(settings) is not None
+    assert not server_is_running(settings)
 
 
 def test_the_desktop_app_says_how_to_call_it(settings: Settings, port: int) -> None:

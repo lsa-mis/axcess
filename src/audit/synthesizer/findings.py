@@ -5,8 +5,8 @@ analysis, collect its occurrences across pages, derive the visible text,
 compare against each occurrence's alt, compute a priority score and
 severity, and upsert a single findings row keyed on ``(image_id, scan_id)``.
 
-Runs once at end of crawl (or via ``audit synthesize``). Idempotent: repeat
-runs with the same inputs produce the same rows.
+Runs once at end of crawl. Idempotent: repeat runs with the same inputs
+produce the same rows.
 """
 
 from __future__ import annotations

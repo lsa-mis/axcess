@@ -42,6 +42,7 @@ from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 from pydantic import Field
 
+from audit.actions.background import start_in_background
 from audit.actions.catalogue import ACTIONS, Action, ActionInput
 from audit.actions.client import (
     ActionError,
@@ -152,7 +153,7 @@ def call(
         return [_text(_open_screen(arguments, server_address))]
     action = _BY_TOOL[name]
     given = read_input(action, arguments)
-    server = find_server(get_settings(), server_address)
+    server = find_server(get_settings(), server_address, start=start_in_background)
     try:
         result = run_action(
             action,

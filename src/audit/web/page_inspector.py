@@ -22,8 +22,8 @@ This module is deliberately narrow and defensive:
 * It refuses anything that would not be a faithful, safe re-render: records
   that belong to a login-protected report (whose session cannot be re-created
   here), and any target URL that falls outside the scan's recorded scope
-  (host + registrable domain, honoring the scan's ``allow_subdomains``
-  setting).
+  (the seed's host, or with the scan's ``allow_subdomains`` setting the
+  hosts its stored ``subdomain_rule`` reached).
 * It bounds the work: a navigation/idle timeout and a cap on the serialized
   DOM length (truncated with an honest flag).
 
@@ -314,7 +314,12 @@ def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
     )
 
 
-def _assert_in_scope(target_url: str, seed_url: str, allow_subdomains: bool) -> None:
+def _assert_in_scope(
+    target_url: str,
+    seed_url: str,
+    allow_subdomains: bool,
+    subdomain_rule: url_policy.SubdomainRule,
+) -> None:
     """Refuse a target URL that is not within the scan's recorded scope.
 
     Reconstructs the scope from the scan's own ``seed_url`` and uses the
@@ -329,7 +334,7 @@ def _assert_in_scope(target_url: str, seed_url: str, allow_subdomains: bool) -> 
             "This scan has no seed URL to verify scope against.", status_code=409
         )
     try:
-        scope = url_policy.build_scope(seed_url, whole_host=True)
+        scope = url_policy.build_scope(seed_url, whole_host=True, subdomain_rule=subdomain_rule)
     except ValueError:
         raise InspectionUnavailableError(
             "This scan has an invalid seed URL.", status_code=409
@@ -380,7 +385,12 @@ def _validate(conn: sqlite3.Connection, scan_id: int, page_id: int) -> dict[str,
     store_rendered_html = bool(config.get("store_rendered_html", True))
     seed_url = scan["seed_url"] or config.get("start_url") or ""
     target_url = page["url_normalized"]
-    _assert_in_scope(target_url, seed_url, allow_subdomains)
+    _assert_in_scope(
+        target_url,
+        seed_url,
+        allow_subdomains,
+        url_policy.stored_subdomain_rule(config),
+    )
 
     return {
         "scan": scan,

@@ -49,6 +49,7 @@ import type {
   LocalAnalysisCapability,
   NewScanPayload,
   ProgramAccess,
+  TerminalCommand,
   ProtectedAgentEnrollmentResponse,
   ProtectedCompanionStartResponse,
   ProtectedCompanionStatusResponse,
@@ -432,6 +433,14 @@ export const api = {
     request<ProgramAccess>("/api/program-access", {
       method: "PUT",
       body: JSON.stringify(access),
+    }),
+  getTerminalCommand: () =>
+    request<TerminalCommand>("/api/terminal-command", { cache: "no-store" }),
+  /** Only the app may. On macOS the server's change can ask for the person's password. */
+  setTerminalCommand: (added: boolean) =>
+    request<TerminalCommand>("/api/terminal-command", {
+      method: "PUT",
+      body: JSON.stringify({ added }),
     }),
   /** Desktop only: this computer, the AI sizes it can run, and the current setup. 404 elsewhere. */
   startAiRuntime,

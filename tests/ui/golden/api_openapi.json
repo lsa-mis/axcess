@@ -34,6 +34,38 @@
         }
       }
     },
+    "/api/terminal-command": {
+      "get": {
+        "summary": "Api Terminal Command",
+        "description": "Is the axcess command in the person's terminal? Installed app only.",
+        "operationId": "api_terminal_command_api_terminal_command_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TerminalCommand"}}}
+          }
+        }
+      },
+      "put": {
+        "summary": "Api Set Terminal Command",
+        "description": "Add the command to the person's terminal, or take it out. A program\ncannot add itself (``audit.terminal_command``).",
+        "operationId": "api_set_terminal_command_api_terminal_command_put",
+        "requestBody": {
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TerminalCommandChange"}}},
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TerminalCommand"}}}
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
     "/api/protected-scans": {
       "get": {
         "summary": "List Protected Scans",
@@ -4621,6 +4653,26 @@
         ],
         "title": "SuggestionResult",
         "description": "What Axcess stores: the model's answer plus facts Axcess adds itself.\n\n``before_html`` comes from the stored evidence, never from the model, so\nthe \"before\" side of the comparison is always what the scan saw.\n``confidence`` is set by Axcess from the kind of check, not by the model."
+      },
+      "TerminalCommand": {
+        "properties": {
+          "available": {"type": "boolean", "title": "Available"},
+          "added": {"type": "boolean", "title": "Added"},
+          "where": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Where"},
+          "note": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Note"},
+          "does": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Does"}
+        },
+        "type": "object",
+        "required": ["available", "added"],
+        "title": "TerminalCommand",
+        "description": "Whether the command is in the person's terminal."
+      },
+      "TerminalCommandChange": {
+        "properties": {"added": {"type": "boolean", "title": "Added"}},
+        "type": "object",
+        "required": ["added"],
+        "title": "TerminalCommandChange",
+        "description": "The person's choice in Settings."
       },
       "ValidationError": {
         "properties": {

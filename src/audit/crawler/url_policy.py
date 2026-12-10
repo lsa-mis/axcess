@@ -13,13 +13,19 @@ the last segment). Seeds with an extension (``/docs/intro.html``) fall
 back to the directory of the seed (``/docs/``) so links to sibling pages
 still get crawled. A bare-host seed (``/``) gives a whole-host scope.
 
-Subdomains are still opt-in via ``allow_subdomains``.
+Subdomains are still opt-in via ``allow_subdomains``. With it on, the scan
+follows the start host and every host under it: a seed on
+``www.bus.umich.edu`` or ``bus.umich.edu`` reaches ``rossweb.bus.umich.edu``
+(``*.bus.umich.edu``) but not ``lsa.umich.edu``. Reports started before
+2026-12-10 followed the whole registrable domain (every ``*.umich.edu``
+host) and keep that rule; see :data:`SubdomainRule`.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import tldextract
@@ -146,12 +152,48 @@ def _spa_route_fragment(fragment: str) -> str:
     return ""
 
 
+SubdomainRule = Literal["start_host", "registrable_domain"]
+"""Which hosts "Follow links to subdomains" reaches.
+
+``start_host``: the start host (without ``www.``) and every host under it,
+the way a ``*.bus.umich.edu`` wildcard matches whole name parts. The
+developer chose it on 2026-12-10, so a scan can cover one part of a large
+site (``*.bus.umich.edu``) without the rest of ``umich.edu``; the New scan
+hint ("events.lsa.umich.edu is a subdomain of lsa.umich.edu") already
+described it. Plain text matching such as ``*bus.umich.edu`` was rejected:
+it also matches unrelated hosts such as ``mbus.umich.edu``.
+
+``registrable_domain``: every host in the start host's registrable domain
+(``umich.edu``). Every report stored before ``start_host`` existed ran this
+rule, and keeps it when it is continued or opened in the Inspector.
+"""
+
+SUBDOMAIN_RULE_KEY = "subdomain_rule"
+"""Where ``scans.config_json`` records the :data:`SubdomainRule` a scan ran."""
+
+LEGACY_SUBDOMAIN_RULE: SubdomainRule = "registrable_domain"
+
+
+def stored_subdomain_rule(config: Any) -> SubdomainRule:
+    """The subdomain rule a stored scan config ran with.
+
+    A config without the key (or with an unexpected value) was stored before
+    the rule existed, so it followed the whole registrable domain.
+    """
+    value = config.get(SUBDOMAIN_RULE_KEY) if isinstance(config, dict) else None
+    return "start_host" if value == "start_host" else LEGACY_SUBDOMAIN_RULE
+
+
 @dataclass(frozen=True)
 class HostScope:
     """Crawl scope anchored on a seed URL's host AND path prefix."""
 
     registrable_domain: str
     seed_host: str
+    subdomain_root: str
+    """With ``allow_subdomains``, this host and every host under it are in
+    scope: the start host without ``www.``, or the registrable domain for a
+    scan that ran the legacy :data:`SubdomainRule`."""
     path_prefix: str = "/"
     """URL path prefix (always ends in ``/``). ``/`` means whole-host."""
 
@@ -209,19 +251,27 @@ def normalize_seed_url(seed_url: str) -> str:
     return urlunsplit(parts._replace(path=path + "/"))
 
 
-def build_scope(seed_url: str, *, whole_host: bool = False) -> HostScope:
+def build_scope(
+    seed_url: str,
+    *,
+    whole_host: bool = False,
+    subdomain_rule: SubdomainRule = "start_host",
+) -> HostScope:
     """Derive a ``HostScope`` from a seed URL.
 
     Set ``whole_host=True`` to keep the old behavior (ignore path; follow
     every in-host link). By default the scope is path-constrained, so
     ``/bicentennial/`` crawls only ``/bicentennial/*``, not the whole site.
+    ``subdomain_rule`` decides which hosts ``allow_subdomains`` reaches.
     """
     parts = urlsplit(seed_url)
     host = (parts.hostname or "").lower()
     prefix = "/" if whole_host else _path_prefix_for(parts.path or "/")
+    registrable = _registrable_domain(host)
     return HostScope(
-        registrable_domain=_registrable_domain(host),
+        registrable_domain=registrable,
         seed_host=host,
+        subdomain_root=_strip_www(host) if subdomain_rule == "start_host" else registrable,
         path_prefix=prefix,
     )
 
@@ -282,8 +332,8 @@ def is_in_scope(url: str, scope: HostScope, *, allow_subdomains: bool = False) -
 
     Checks, in order:
       * ``http``/``https`` scheme only
-      * host matches the seed (or falls under the registrable domain when
-        ``allow_subdomains`` is set)
+      * host matches the seed (or is ``scope.subdomain_root`` or a host
+        under it when ``allow_subdomains`` is set)
       * path starts with ``scope.path_prefix`` (``/`` matches everything)
 
     The ``www.`` vs apex host variance is normalized so ``example.com`` and
@@ -299,7 +349,11 @@ def is_in_scope(url: str, scope: HostScope, *, allow_subdomains: bool = False) -
     if not host:
         return False
     if allow_subdomains:
-        host_ok = _registrable_domain(host) == scope.registrable_domain
+        # Whole name parts only, as a ``*.bus.umich.edu`` wildcard matches:
+        # ``mbus.umich.edu`` ends in the text "bus.umich.edu" but is not
+        # under ``bus.umich.edu``.
+        root = scope.subdomain_root
+        host_ok = host == root or host.endswith("." + root)
     else:
         host_ok = _strip_www(host) == _strip_www(scope.seed_host)
     if not host_ok:

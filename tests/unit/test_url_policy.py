@@ -64,7 +64,11 @@ def test_normalize_is_idempotent() -> None:
 
 def test_build_scope_from_www_seed() -> None:
     scope = build_scope("https://www.example.com/")
-    assert scope == HostScope(registrable_domain="example.com", seed_host="www.example.com")
+    assert scope == HostScope(
+        registrable_domain="example.com",
+        seed_host="www.example.com",
+        subdomain_root="example.com",
+    )
 
 
 def test_build_scope_from_apex_seed() -> None:

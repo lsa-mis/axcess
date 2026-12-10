@@ -257,3 +257,25 @@ def test_work_goes_on_when_the_record_cannot_be_written(record: Record) -> None:
 def test_an_address_is_kept_without_its_private_parts() -> None:
     assert security_log.site("https://a:b@x.test:8443/p/?q=1#f") == "https://x.test:8443/p/"
     assert security_log.site("http://[bad") == ""
+
+
+def test_only_the_window_adds_the_terminal_command(
+    record: Record, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A program may not add itself to the person's terminal (plan step 12)."""
+    from audit import installed_app
+
+    monkeypatch.setattr(installed_app, "find", lambda: None)
+    shown = record.ask("GET", "/api/terminal-command", WINDOW).json()
+    assert (shown["available"], shown["added"]) == (False, False)
+    own = {"added": True}
+    assert record.ask("PUT", "/api/terminal-command", PROGRAM, json=own).status_code == 403
+    # From source there is no installed command to add: refused with why.
+    refused = record.ask("PUT", "/api/terminal-command", WINDOW, json=own)
+    assert refused.status_code == 409
+    assert "installed Axcess app" in refused.json()["detail"]
+    events = [_brief(event) for event in record.events]
+    assert [(event["event"], event["client"], event["done"]) for event in events] == [
+        ("setting.terminal_command", "program", False),
+        ("setting.terminal_command", "window", False),
+    ]
