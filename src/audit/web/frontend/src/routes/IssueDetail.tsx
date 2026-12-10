@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useLocation, useParams } from "react-router";
 import { BookOpenText } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -7,6 +6,7 @@ import ReportHeader from "../components/ReportHeader";
 import IssueEvidence, { IssueGuidanceDialog, issuePageLaneLabel } from "../components/IssueEvidence";
 import { Button, Card, EmptyState, LinkButton } from "../components/ui";
 import ConformanceBadge from "../components/ConformanceBadge";
+import { useAddressFlag } from "../hooks/useAddressFlag";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { REVIEW_LANE_HELP, alsoWcagText } from "../lib/labels";
 
@@ -27,7 +27,10 @@ export default function IssueDetailRoute() {
   const here = `${location.pathname}${location.search}`;
 
   const { data: scan, error: scanError } = useScanQuery(id);
-  const [guidanceOpen, setGuidanceOpen] = useState(false);
+  // Whether "Issue guidance" is open is in the address (`?guidance=open`),
+  // so a link, reload or `axcess open` shows the guidance as it was shown
+  // (useAddressFlag; plan step 11).
+  const [guidanceOpen, setGuidanceOpen] = useAddressFlag("guidance", "open");
   // Fetched once for the header title/meta; the same query key is reused by
   // <IssueEvidence>, so React Query serves both from one request.
   const { data: detail, error: detailError } = useQuery({

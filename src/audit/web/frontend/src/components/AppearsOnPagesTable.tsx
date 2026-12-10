@@ -1,5 +1,5 @@
-import { type ReactNode, useMemo, useState } from "react";
-import { Link } from "react-router";
+import { type ReactNode, useMemo } from "react";
+import { Link, useSearchParams } from "react-router";
 import { ScanEye } from "lucide-react";
 import { PagedTable, usePagedRows } from "./TablePagination";
 import {
@@ -16,7 +16,8 @@ import {
   TableSearch,
   TableStatus,
 } from "./table/Table";
-import { compareText, sortWords, type Sort, type SortKind } from "./table/sort";
+import { compareText, parseSortParam, sortParam, sortWords, type Sort, type SortKind } from "./table/sort";
+import { liveSearchParams } from "../lib/liveSearchParams";
 
 /** One page a thing appears on: what the table needs of an image's or a document's page row. */
 export interface AppearsOnPage {
@@ -32,13 +33,17 @@ export interface AppearsOnPage {
  */
 export type LastColumn<P> = (shown: P[]) => { cell: (page: P) => ReactNode; status?: string };
 
-type SortColumn = "Page title" | "Page URL";
+/** The columns as the address names them (`?sort=title_asc`). */
+const SORT_COLUMNS = ["title", "url"] as const;
+type SortColumn = (typeof SORT_COLUMNS)[number];
 type PagesSort = Sort<SortColumn>;
-const SORT_KINDS: Record<SortColumn, SortKind> = { "Page title": "text", "Page URL": "text" };
-const DEFAULT_SORT: PagesSort = { column: "Page URL", direction: "asc" };
+const SORT_KINDS: Record<SortColumn, SortKind> = { title: "text", url: "text" };
+/** Each column's heading, which the status line repeats ("Sorted by Page URL"). */
+const COLUMN_LABEL: Record<SortColumn, string> = { title: "Page title", url: "Page URL" };
+const DEFAULT_SORT: PagesSort = { column: "url", direction: "asc" };
 
 function comparePages(a: AppearsOnPage, b: AppearsOnPage, column: SortColumn): number {
-  return column === "Page title"
+  return column === "title"
     ? compareText(a.page_title ?? "", b.page_title ?? "")
     : compareText(a.page_url, b.page_url);
 }
@@ -68,6 +73,14 @@ function sortPages<P extends AppearsOnPage>(pages: P[], sort: PagesSort): P[] {
  * same thing works the same way everywhere). IssuePagesTable was considered
  * and not extended: its rows are issue occurrences, with status and counts,
  * not one thing's places.
+ *
+ * The search and the sort are in the address (`?q=…&sort=title_asc`), with
+ * the names and helpers the Documents and Issues tables use, so a link,
+ * reload, Back from the page inspector, or `axcess open` shows the table as
+ * the reader left it (plan step 11, docs/internal/command-line-and-agents-
+ * plan.md). The page number was there already (usePagedRows). Until
+ * 2026-12-10 they lived in component state and every return started over.
+ * Each screen draws this table once, so the plain names do not collide.
  *
  * The rows are no longer memoized: their last cell is a new element on every
  * render, so a memo would never skip one, and a page shows one page of rows.
@@ -103,8 +116,26 @@ export default function AppearsOnPagesTable<P extends AppearsOnPage>({
   /** Screen-reader-only words after the page title: where the link goes. */
   linkNote: string;
 }) {
-  const [sort, setSort] = useState<PagesSort>(DEFAULT_SORT);
-  const [query, setQuery] = useState("");
+  const [params, setParams] = useSearchParams();
+  const rawSort = params.get("sort");
+  const sort = useMemo(() => parseSortParam(rawSort, SORT_COLUMNS) ?? DEFAULT_SORT, [rawSort]);
+  const query = params.get("q") ?? "";
+  // Built from the live address (liveSearchParams), so a sort chosen while
+  // a search keystroke is pending keeps both; replacing the history entry,
+  // as every table's view does, so Back leaves the screen.
+  const setParam = (key: string, value: string) => {
+    setParams(
+      () => {
+        const next = liveSearchParams();
+        if (value) next.set(key, value);
+        else next.delete(key);
+        return next;
+      },
+      { replace: true },
+    );
+  };
+  const setSort = (next: PagesSort) => setParam("sort", sortParam(next));
+  const setQuery = (next: string) => setParam("q", next);
   const needle = query.trim().toLowerCase();
   const visible = useMemo(
     () =>
@@ -141,7 +172,7 @@ export default function AppearsOnPagesTable<P extends AppearsOnPage>({
       <TableStatus>
         {cut ? `Showing the first ${pages.length.toLocaleString()} of ${total.toLocaleString()} pages. ` : ""}
         {needle ? `${visible.length} of ${pages.length} page${pages.length === 1 ? "" : "s"} match. ` : ""}
-        Sorted by {sort.column}, {sortWords(SORT_KINDS[sort.column], sort.direction)}.
+        Sorted by {COLUMN_LABEL[sort.column]}, {sortWords(SORT_KINDS[sort.column], sort.direction)}.
         {last.status ? ` ${last.status}` : ""}
       </TableStatus>
       {visible.length === 0 ? (
@@ -155,10 +186,10 @@ export default function AppearsOnPagesTable<P extends AppearsOnPage>({
                   <span aria-hidden="true">#</span>
                   <span className="sr-only">Row number</span>
                 </ColumnHeader>
-                <SortHeader column="Page title" kind="text" {...sortProps}>
+                <SortHeader column="title" kind="text" {...sortProps}>
                   Page title
                 </SortHeader>
-                <SortHeader column="Page URL" kind="text" {...sortProps}>
+                <SortHeader column="url" kind="text" {...sortProps}>
                   Page URL
                 </SortHeader>
                 <ColumnHeader>{lastColumnHeader}</ColumnHeader>

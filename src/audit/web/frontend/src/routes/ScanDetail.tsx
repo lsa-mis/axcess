@@ -21,7 +21,6 @@
  */
 import { Navigate, useNavigate, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
 import { api } from "../api/client";
 import { RETRY } from "../components/newScan/copy";
 import { PUBLIC_DEFAULTS, quickRetrySettings } from "../components/newScan/scanPolicy";
@@ -36,6 +35,7 @@ import {
 } from "../components/ui";
 import { withoutUserinfo } from "../components/ReportCrumb";
 import { scanStatusLabel, isReport } from "../lib/terms";
+import { useAddressFlag } from "../hooks/useAddressFlag";
 import { useScanQuery } from "../hooks/useScanQuery";
 
 export default function ScanDetailRoute() {
@@ -43,7 +43,12 @@ export default function ScanDetailRoute() {
   const id = Number(scanId);
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [liveUpdates, setLiveUpdates] = useState(true);
+  // Paused updates are in the address (`?updates=paused`), so a reload, a
+  // link or `axcess open` keeps them paused rather than starting them again
+  // behind the reader's back (useAddressFlag; plan step 11). On is the bare
+  // address, the way a scan opens.
+  const [paused, setPaused] = useAddressFlag("updates", "paused");
+  const liveUpdates = !paused;
 
   // Polls only while the scan is actually running, and only in a visible
   // tab. Shares the report summary cache entry with the gate and every
@@ -95,7 +100,7 @@ export default function ScanDetailRoute() {
         quickRetrySettings(data?.seed_url ?? "", data?.wcag_version ?? PUBLIC_DEFAULTS.wcag_version),
       ),
     onSuccess: async ({ scan_id }) => {
-      setLiveUpdates(true);
+      setPaused(false);
       qc.removeQueries({ queryKey: ["issues", id] });
       await qc.invalidateQueries({ queryKey: ["scan", id] });
       await qc.invalidateQueries({ queryKey: ["scans"] });
@@ -123,7 +128,7 @@ export default function ScanDetailRoute() {
         cancel={cancel}
         liveUpdates={liveUpdates}
         isFetching={isFetching}
-        onToggleLiveUpdates={() => setLiveUpdates((current) => !current)}
+        onToggleLiveUpdates={() => setPaused(liveUpdates)}
         />
       </>
     );

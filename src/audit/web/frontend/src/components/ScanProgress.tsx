@@ -13,7 +13,7 @@
  * process (see ``audit.crawler.live_progress``). A page it has no record of
  * says only what the queue knows, and never claims a check ran.
  */
-import { useId, useState, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { Check, CircleDot, Clock3, Minus, Pause, Play, Square } from "lucide-react";
 import type {
   PageCheckState,
@@ -27,6 +27,7 @@ import ReportHeader from "./ReportHeader";
 import { siteLabel, withoutUserinfo } from "./ReportCrumb";
 import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion } from "./table/Table";
 import { Button, Card, relativeTime, StatusMessage } from "./ui";
+import { useAddressFlag } from "../hooks/useAddressFlag";
 import { cn } from "../lib/cn";
 import { CLICK_THROUGH } from "../lib/labels";
 import { checkedCountText, checkedShare, formatScanEta, type CheckedShare } from "../lib/scanProgress";
@@ -176,7 +177,10 @@ function ProgressCard({
   cancel: { mutate: () => void; isPending: boolean };
   details: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  // Whether the details are shown is in the address (`?details=shown`), so a
+  // reload, a link or `axcess open` shows them as they were (useAddressFlag;
+  // plan step 11).
+  const [open, setOpen] = useAddressFlag("details", "shown");
   const detailsId = useId();
   const steps: { title: string; status: StepStatus; detail: string }[] = [
     {
@@ -258,7 +262,7 @@ function ProgressCard({
           type="button"
           aria-expanded={open}
           aria-controls={detailsId}
-          onClick={() => setOpen((value) => !value)}
+          onClick={() => setOpen(!open)}
           className="inline-flex min-h-target items-center gap-1.5 rounded-xs px-1 text-sm font-semibold text-umich-blue underline underline-offset-2 hover:bg-surface-muted focus-visible:outline-none focus-visible:shadow-focus"
         >
           {open ? "Hide details" : "Show details"}

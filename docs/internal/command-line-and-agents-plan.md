@@ -127,6 +127,22 @@ they must not go out on top of it as it is.
   do. Report summary, Issue detail, Page evidence, Image detail, Document
   detail and Settings keep none. Moving that state into the address also
   makes Back and shared links work. Done a few screens at a time.
+- **As built (step 11, 2026-12-10).** Each on-or-off part of a screen is
+  one parameter, present when on (`hooks/useAddressFlag.ts`), and every
+  change replaces the history entry, as the tables' filters do:
+  - Issue detail: `?guidance=open` (the Issue guidance dialog).
+  - Image detail: `?view=larger` (the larger image). Its zoom is not kept:
+    each step is a multiple of the picture's width as one window fits it.
+  - Image detail and Document detail, the pages table
+    (`AppearsOnPagesTable`): `?sort=title_asc|url_desc…` and `?q=`, the
+    names the Documents and Issues tables use; `?page=` was there already.
+  - Report summary of a running scan: `?details=shown` (Show details) and
+    `?updates=paused` (Pause live updates).
+  - Page evidence keeps nothing but its address already (the occurrence is
+    in the path). Settings shows saved settings, not a view: nothing to keep.
+  - A dialog opened from an address has no button that opened it, so
+    closing it leaves focus at the start of the page, where the browser
+    puts it.
 
 ## Installed copies
 
@@ -937,6 +953,6 @@ Still the developer's decision, not started:
 | 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
 | 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review, pages and documents, occurrences and images, AI suggestions, New scan, scans with a sign-in, what Axcess checks, AI features, pictures built and shown, tests not run. No routes left |
 | 10 | Starting the server without a window when the app is closed; see "Steps 10 and 12 as built" | Built and shown from source on Linux, tests not run |
-| 11 | Each screen's state in its address | Not started |
+| 11 | Each screen's state in its address; see "`axcess open`: any screen, any state" | Built and seen in a browser on a copy of the reports (image page, issue page); running scan's page not seen; tests updated, not run |
 | 12 | Installed copies: second program, data folder, PATH; see "Steps 10 and 12 as built" | Built; packaged command checked by the desktop build on each system; tests not run |
 | 13 | Remove the old `crawl`, `export`, `status`, `synthesize` commands. Removed 2026-12-10, after step 10, with their tests (`test_cli_scan_settings.py`, two CLI export tests) and every doc that taught them. Gone with them: the `markdown` evidence file from a terminal (the API keeps it) and recomputing image findings without a new scan (`synthesize`), which no route does | Done, tests not run |

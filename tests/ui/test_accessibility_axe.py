@@ -1055,11 +1055,24 @@ async def test_running_scan_shows_factual_pipeline_progress(
                 exact=True,
             )
         ).to_be_visible()
+        # Both are in the address (plan step 11), so a reload or a link
+        # keeps the details open and the updates paused.
+        assert re.search(r"[?&]details=shown(&|$)", page.url), page.url
+        assert re.search(r"[?&]updates=paused(&|$)", page.url), page.url
 
         # A page limit smaller than the pages found is the total: 7 of a
         # 10-page limit is 70%, not 7 of 12 found (58%) (2026-11-25).
         payload["coverage"]["page_limit"] = 10
         await page.reload(wait_until="networkidle")
+        await playwright_async.expect(
+            page.get_by_role("button", name="Hide details", exact=True)
+        ).to_be_visible()
+        await playwright_async.expect(
+            page.get_by_text(
+                "Live updates paused. The scan continues in the background.",
+                exact=True,
+            )
+        ).to_be_visible()
         await playwright_async.expect(page.get_by_text("70%", exact=True)).to_be_visible()
         await playwright_async.expect(
             page.get_by_text(
@@ -1872,8 +1885,19 @@ async def test_landmark_guidance_gives_mac_and_windows_steps(
             "s => s.scrollWidth > s.clientWidth + 1).length"
         )
         assert overflow == 0
+    # The open guidance is in the address (plan step 11): that address
+    # opens it, and closing it takes it out.
+    assert re.search(r"[?&]guidance=open(&|$)", page.url), page.url
     await page.keyboard.press("Escape")
     await playwright_async.expect(guidance).to_be_focused()
+    assert "guidance=open" not in page.url
+    if width == 1280:
+        await page.goto(
+            f"{base}/app/scans/{scan_id}/issues/"
+            f"{LANDMARK_ISSUE_KEY.replace(':', '%3A')}?guidance=open",
+            wait_until="networkidle",
+        )
+        await playwright_async.expect(dialog).to_be_visible()
 
 
 async def test_pages_visited_list_says_which_pages_failed_and_passes_axe(

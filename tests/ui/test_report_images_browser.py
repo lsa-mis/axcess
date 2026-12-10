@@ -249,6 +249,37 @@ async def test_image_viewer_opens_and_closes(images_server: tuple[str, int], new
         await page.context.close()
 
 
+async def test_the_image_page_keeps_what_it_shows_in_its_address(
+    images_server: tuple[str, int], new_page: Any
+) -> None:
+    """Plan step 11: the larger image and the pages table's sort and search
+    are in the address, so a link (``axcess open``, a shared one) opens the
+    page as it was shown, and closing or changing them updates the address."""
+    base, scan_id = images_server
+    page = await new_page()
+    try:
+        await _photo_page(page, base, scan_id)
+        address = re.sub(r"\?.*$", "", page.url)
+
+        await page.get_by_role("button", name=re.compile(r"^View larger image")).click()
+        await page.wait_for_url(re.compile(r"[?&]view=larger(&|$)"))
+        await page.get_by_role("dialog").get_by_role("button", name="Close image viewer").click()
+        await playwright_async.expect(page.get_by_role("dialog")).to_be_hidden()
+        assert "view=larger" not in page.url
+
+        await page.goto(f"{address}?view=larger&sort=title_desc&q=nothing-matches")
+        viewer = page.get_by_role("dialog")
+        await playwright_async.expect(viewer).to_be_visible()
+        await viewer.get_by_role("button", name="Close image viewer").click()
+        expect = playwright_async.expect
+        search = page.get_by_role("searchbox", name="Search pages")
+        await expect(search).to_have_value("nothing-matches")
+        await expect(page.get_by_text("No pages match that search.")).to_be_visible()
+        await expect(page.get_by_text("Sorted by Page title, Z to A.")).to_be_visible()
+    finally:
+        await page.context.close()
+
+
 async def test_image_viewer_reopens_when_pressed_right_after_escape(
     images_server: tuple[str, int], new_page: Any
 ) -> None:
