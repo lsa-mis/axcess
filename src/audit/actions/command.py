@@ -23,6 +23,8 @@ from typing import Annotated, Any, Literal, NoReturn, get_args, get_origin
 
 import typer
 
+from audit import installed_app
+from audit.actions.background import start_in_background
 from audit.actions.catalogue import ACTIONS, GROUPS, Action, ActionInput
 from audit.actions.client import (
     ActionError,
@@ -64,18 +66,33 @@ _ServerOption = Annotated[
 ]
 
 
-MCP_HELP = """\
+MCP_HELP_SOURCE = """\
 This command is for an AI agent's program, which starts it and talks to it.
 To add Axcess to Claude Code, run this, with the path of your Axcess folder:
   claude mcp add axcess -- uv --directory /path/to/axcess run axcess mcp
 For another agent, give it this command: uv --directory /path/to/axcess run axcess mcp"""
+
+MCP_HELP_INSTALLED = """\
+This command is for an AI agent's program, which starts it and talks to it.
+To add Axcess to Claude Code, run this:
+  claude mcp add axcess -- "{command}" mcp
+For another agent, give it this command: "{command}" mcp"""
+
+
+def mcp_help() -> str:
+    """How to give these actions to an agent, for this copy of the command."""
+    app = installed_app.find()
+    if app is None:
+        return MCP_HELP_SOURCE
+    return MCP_HELP_INSTALLED.format(command=app.command())
 
 
 def build_app(actions: tuple[Action[Any], ...] = ACTIONS) -> typer.Typer:
     app = typer.Typer(
         help=(
             "Use Axcess from a terminal: scan websites for accessibility problems and work "
-            "on the reports. The Axcess app must be running."
+            "on the reports. If Axcess is not running, it starts in the background, without "
+            "a window."
         ),
         **_PLAIN,
     )
@@ -94,7 +111,7 @@ def build_app(actions: tuple[Action[Any], ...] = ACTIONS) -> typer.Typer:
 def _mcp(server: _ServerOption = None) -> None:
     """Runs until the agent's program ends it. Not for a person to type."""
     if sys.stdin.isatty():
-        typer.echo(MCP_HELP, err=True)
+        typer.echo(mcp_help(), err=True)
         raise typer.Exit(code=int(Problem.WRONG_INPUT))
     # Here, not at the top: it is slow to load, and no other command needs it.
     from audit.actions.mcp_tools import serve
@@ -155,7 +172,7 @@ def _command(action: Action[Any]) -> Any:
         path = options.pop(_FILE, "")
         try:
             given = read_input(action, options)
-            server = find_server(get_settings(), address)
+            server = find_server(get_settings(), address, start=start_in_background)
             if action.confirm is not None and not yes:
                 _ask(action.confirm(given))
             new_file = chosen(to) if action.saves_file or action.picture else None
@@ -289,6 +306,12 @@ app = build_app()
 
 
 def main() -> None:
+    try:
+        # Inside the installed app: its reports, as the app window has them.
+        installed_app.use_app_data_folder()
+    except installed_app.InstalledAppError as exc:
+        typer.echo(str(exc), err=True)
+        raise SystemExit(int(Problem.OTHER)) from exc
     app()
 
 

@@ -108,6 +108,79 @@ function portableDataDir({ execPath, platform, exists }) {
   return exists(folder) ? folder : null;
 }
 
+/** The folder inside appData that holds this app's own folder. */
+const APP_FOLDER = "Axcess";
+
+/**
+ * The folder Electron calls appData, where programs keep a person's
+ * settings: %APPDATA% on Windows, ~/Library/Application Support on macOS,
+ * $XDG_CONFIG_HOME or ~/.config on Linux. Electron's own rule, written out
+ * here because one program that needs it is not the app window: the `axcess`
+ * command inside the installed app runs this file as plain Node
+ * (command-environment.cjs), where Electron's `app.getPath` does not exist.
+ * The window uses this function too (desktopPaths), so both always agree.
+ */
+function appDataDir({ platform, env, home }) {
+  if (platform === "win32") return env.APPDATA || path.join(home, "AppData", "Roaming");
+  if (platform === "darwin") return path.join(home, "Library", "Application Support");
+  const configured = env.XDG_CONFIG_HOME;
+  return configured && path.isAbsolute(configured) ? configured : path.join(home, ".config");
+}
+
+/**
+ * Where this copy of Axcess keeps everything (`userData`), and the portable
+ * folder when it is a portable copy. The one rule for the window, its server
+ * and the `axcess` command (plan step 12: "That rule moves to one place both
+ * can read, not a copy"). Portable copies are only packaged ones.
+ */
+function desktopPaths({ platform, env, home, execPath, packaged, exists }) {
+  const portable = packaged ? portableDataDir({ execPath, platform, exists }) : null;
+  return {
+    userData: portable || path.join(appDataDir({ platform, env, home }), APP_FOLDER),
+    portable,
+  };
+}
+
+/**
+ * Everything a server of this installed app needs: where its data is and the
+ * environment it runs with. Used by the window for the server it starts
+ * (main.cjs) and by `axcess-server --background`, which the `axcess` command
+ * starts when the app is closed (command-environment.cjs,
+ * audit/installed_app.py), so both servers find the same reports, browser
+ * and OCR. `execPath` is the app's own program; `appImage` is the AppImage
+ * file on Linux, when the app is one.
+ */
+function serverEnvironment({
+  platform,
+  env,
+  home,
+  execPath,
+  resourcesPath,
+  packaged,
+  appPath,
+  appImage,
+  exists,
+}) {
+  const { userData, portable } = desktopPaths({ platform, env, home, execPath, packaged, exists });
+  const environment = desktopEnvironment({
+    userDataPath: userData,
+    electronExecutable: execPath,
+    resourcesPath,
+    packaged,
+    command: appCommand({ execPath, appPath, packaged, appImage }),
+    inherited: env,
+  });
+  if (portable) {
+    // A portable copy keeps its temporary files in its own folder too.
+    environment.TEMP = path.join(portable, PORTABLE_TEMPORARY_FOLDER);
+    environment.TMP = environment.TEMP;
+  }
+  return { userData, portable, environment };
+}
+
+/** The portable folder's temporary files, for the window and its server. */
+const PORTABLE_TEMPORARY_FOLDER = "temporary files";
+
 /**
  * How this Windows copy gets a new version: "installer" when Setup
  * installed it (its uninstaller is beside it) and electron-updater can
@@ -367,10 +440,13 @@ module.exports = {
   BACKEND_STOP_TIMEOUT_MS,
   MAX_ZOOM_LEVEL,
   PORTABLE_DATA_FOLDER,
+  PORTABLE_TEMPORARY_FOLDER,
   MIN_ZOOM_LEVEL,
   ZOOM_STEP,
   OutputTail,
   appCommand,
+  appDataDir,
+  desktopPaths,
   contentSecurityPolicy,
   desktopEnvironment,
   historyStepFor,
@@ -379,6 +455,7 @@ module.exports = {
   nextZoomLevel,
   portableDataDir,
   requestedScreen,
+  serverEnvironment,
   windowAddress,
   windowsUpdateMethod,
   zoomActionFor,

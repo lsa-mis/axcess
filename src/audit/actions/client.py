@@ -33,7 +33,7 @@ from audit.actions.catalogue import Action, ActionInput, NotThereError, RefusedE
 from audit.actions.plain import hidden_reports
 from audit.config import Settings
 from audit.web.access import CLIENT_HEADER, HIDDEN_REPORTS_HEADER, is_loopback_host
-from audit.web.launch import read_running_server
+from audit.web.launch import RunningServer, read_running_server, server_is_running
 
 ClientName = Literal["command-line", "mcp"]
 
@@ -114,10 +114,24 @@ class Server:
     app: tuple[str, ...] = ()
 
 
-def find_server(settings: Settings, address: str | None = None) -> Server:
-    """The server to use, and the key or token it needs."""
+def find_server(
+    settings: Settings,
+    address: str | None = None,
+    *,
+    start: Callable[[Settings], RunningServer] | None = None,
+) -> Server:
+    """The server to use, and the key or token it needs.
+
+    ``start`` starts a server when none is running and no address or hosted
+    token was given (``audit.actions.background``, plan step 10). Without it,
+    no server running is :attr:`Problem.NOT_RUNNING`. With it, a
+    ``server.json`` that a crashed server left is known by its free lock and
+    replaced.
+    """
     token = settings.access_token.strip()
     running = read_running_server(settings)
+    if running is not None and start is not None and not server_is_running(settings):
+        running = None
     wanted = (address or "").strip().rstrip("/")
     if wanted:
         if not _is_web_address(wanted):
@@ -133,7 +147,13 @@ def find_server(settings: Settings, address: str | None = None) -> Server:
     if token:
         # A hosted server writes no server.json.
         return Server(DEFAULT_ADDRESS, token)
-    raise ActionError(Problem.NOT_RUNNING, NOT_RUNNING_MESSAGE)
+    if start is None:
+        raise ActionError(Problem.NOT_RUNNING, NOT_RUNNING_MESSAGE)
+    try:
+        started = start(settings)
+    except (RuntimeError, OSError) as exc:
+        raise ActionError(Problem.NOT_RUNNING, str(exc)) from exc
+    return Server(started.address, started.key, started.app)
 
 
 def read_input(action: Action[Any], given: dict[str, Any]) -> ActionInput:

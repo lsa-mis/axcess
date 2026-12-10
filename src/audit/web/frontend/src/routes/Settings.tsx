@@ -29,6 +29,7 @@ export default function SettingsRoute() {
   const prefs = usePreferences();
   const aiSetup = useAiSetup();
   const programs = useProgramAccess();
+  const terminal = useTerminalCommand();
   const [message, setMessage] = useState("");
 
   return (
@@ -169,6 +170,42 @@ export default function SettingsRoute() {
             >
               Command and AI agents
             </h2>
+            {/* First: the command must be in the terminal before its reports
+                matter. Installed app only (``available``): run from source,
+                the command is already where the developer runs it. The same
+                row and the same "Off"/"On" as the settings above (SC 3.2.4
+                Consistent Identification, Level AA). What the server says
+                after a change (where it went, to open a new terminal) is a
+                polite status under the row, next to the choice it is about,
+                not at the top of the page (SC 4.1.3 Status Messages, Level
+                AA). Turning it off is the way to remove it: one control for
+                one job (W3C COGA, "Making Content Usable",
+                https://www.w3.org/TR/coga-usable/, paraphrased). Plan step
+                12, 2026-12-10. */}
+            {terminal.state?.available && (
+              <>
+                <SettingRow
+                  row={{
+                    ...TERMINAL_COMMAND,
+                    description: [TERMINAL_COMMAND.description, terminal.state.does]
+                      .filter(Boolean)
+                      .join(" "),
+                  }}
+                  value={terminal.state.added ? "on" : "off"}
+                  onChange={(value) => terminal.change(value === "on")}
+                />
+                <StatusMessage className="px-4 pb-3 text-xs text-fg">
+                  {terminal.working
+                    ? "Changing it. On a Mac, macOS may ask for your password."
+                    : (terminal.state.note ?? "")}
+                </StatusMessage>
+              </>
+            )}
+            {terminal.problem && (
+              <p role="alert" className="px-4 py-3 text-sm text-sev-critical">
+                {terminal.problem}
+              </p>
+            )}
             {programs.access && (
               <SettingRow
                 row={SIGN_IN_REPORTS}
@@ -197,6 +234,40 @@ const SIGN_IN_REPORTS: Row = {
     { value: "on", label: "Allow" },
   ],
 };
+
+const TERMINAL_COMMAND: Row = {
+  label: "The axcess command in your terminal",
+  description:
+    "Lets you type axcess in a terminal to scan sites and work on reports, even when this window is closed, or give Axcess to an AI agent with axcess mcp.",
+  options: [
+    { value: "off", label: "Off" },
+    { value: "on", label: "On" },
+  ],
+};
+
+/** The server's answer, changed at once and put back if it fails, as in
+ *  useProgramAccess. A refusal says why in the server's own words (a program
+ *  of that name that Axcess did not make, a password not given). */
+function useTerminalCommand() {
+  const client = useQueryClient();
+  const key = ["terminal-command"];
+  const { data, isError } = useQuery({ queryKey: key, queryFn: api.getTerminalCommand });
+  const mutation = useMutation({
+    mutationFn: api.setTerminalCommand,
+    onSuccess: (saved) => client.setQueryData(key, saved),
+    onError: () => void client.invalidateQueries({ queryKey: key }),
+  });
+  return {
+    state: mutation.isPending && data ? { ...data, added: mutation.variables } : data,
+    working: mutation.isPending,
+    change: mutation.mutate,
+    problem: mutation.isError
+      ? `Nothing was changed. ${mutation.error instanceof Error ? mutation.error.message : ""}`.trim()
+      : isError
+        ? "Axcess could not read this setting. Reload the page to try again."
+        : null,
+  };
+}
 
 /** The server's copy of the choice, changed at once and put back if it fails. */
 function useProgramAccess() {

@@ -12,9 +12,11 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from audit.actions import command, window
+from audit import installed_app
+from audit.actions import client, command, window
+from audit.actions.background import BackgroundStartError
 from audit.config import Settings
-from audit.web.launch import SERVER_FILE, ServerNotRunningError
+from audit.web.launch import SERVER_FILE, RunningServer, ServerNotRunningError
 from audit.web.screens import MAX_ADDRESS_LENGTH, app_path
 
 ADDRESS = "http://127.0.0.1:8765"
@@ -74,6 +76,16 @@ class _Computer:
         self.app_ends_with: int | None = 0
         self.browser_opens = True
         self.link_error: Exception | None = None
+        #: Servers started in the background (plan step 10), and the one a
+        #: start gives, or None for a start that fails.
+        self.started = 0
+        self.starts: RunningServer | None = None
+
+    def start_in_background(self, _settings: Settings) -> RunningServer:
+        self.started += 1
+        if self.starts is None:
+            raise BackgroundStartError("Axcess could not start in the background.")
+        return self.starts
 
     def popen(self, args: list[str], **options: Any) -> _Computer:
         self.called.append(args)
@@ -106,6 +118,12 @@ def computer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Computer:
     monkeypatch.delenv("AXCESS_SERVER", raising=False)
     settings = Settings(data_dir=tmp_path, access_token="")
     monkeypatch.setattr(command, "get_settings", lambda: settings)
+    monkeypatch.setattr(window, "start_in_background", made.start_in_background)
+    # A server.json written here stands for a server that runs (holds its lock).
+    running = lambda _settings: (tmp_path / SERVER_FILE).exists()  # noqa: E731
+    monkeypatch.setattr(window, "server_is_running", running)
+    monkeypatch.setattr(client, "server_is_running", running)
+    monkeypatch.setattr(installed_app, "find", lambda: None)
     return made
 
 
@@ -188,6 +206,7 @@ def test_where_no_browser_can_open_the_link_is_printed(
 
 def test_refusals(computer: _Computer, tmp_path: Path) -> None:
     assert _open("/scans/12").exit_code == 3
+    assert computer.started == 1, "a server was tried in the background first"
     _running(tmp_path)
     outside = _open("https://evil.example/")
     assert outside.exit_code == 2
@@ -202,3 +221,36 @@ def test_refusals(computer: _Computer, tmp_path: Path) -> None:
     assert refused.exit_code == 1
     assert "did not accept" in refused.stderr
     assert (computer.called, computer.browser) == ([], [])
+
+
+def test_from_source_a_server_starts_in_the_background_first(computer: _Computer) -> None:
+    computer.starts = RunningServer(address=ADDRESS, pid=1, key="k3y")
+    result = _open("/scans/12")
+    assert result.exit_code == 0
+    assert computer.started == 1
+    assert computer.links[0]["address"] == ADDRESS
+    assert computer.browser == [LINK]
+
+
+def test_the_installed_app_is_started_when_it_is_closed(
+    computer: _Computer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No server runs: the app itself opens at the screen, and it starts its
+    server or uses one the command started (desktop/src/main.cjs)."""
+    app = installed_app.InstalledApp(
+        resources=tmp_path / "resources",
+        program=tmp_path / "Axcess",
+        programs=tmp_path / "resources" / "backend-dist" / "axcess-server",
+        appimage=None,
+    )
+    monkeypatch.setattr(installed_app, "find", lambda: app)
+    monkeypatch.setattr(
+        installed_app,
+        "server_environment",
+        lambda _app: {"AUDIT_APP_COMMAND": json.dumps(["/home/a/Axcess.AppImage"])},
+    )
+    computer.app_ends_with = None  # the app keeps running: it was not open
+    result = _open("/scans/12")
+    assert (result.exit_code, result.output) == (0, "Opened in the Axcess app: /scans/12\n")
+    assert computer.called == [["/home/a/Axcess.AppImage", "--open=/app/scans/12"]]
+    assert (computer.started, computer.links) == (0, [])

@@ -5,8 +5,12 @@ Not a catalogue action: it does something on this computer, not on the server.
 * **The desktop app is running** (``server.json`` says how to call it): it is
   called once more with ``--open=…``. A second copy hands the address to the
   one that is running and ends (``desktop/src/main.cjs``).
+* **The installed app is closed**: it is started with ``--open=…``. It uses
+  a server the command started in the background, if one runs.
 * **Any other server** (``make run``, a hosted one): a one-time link
-  (``audit.web.open_links``) opens in the person's browser.
+  (``audit.web.open_links``) opens in the person's browser. Run from source
+  with no server running, one starts in the background first
+  (``audit.actions.background``).
 
 Only Axcess's own screens (``audit.web.screens``), never an outside address,
 and there is no ``axcess://`` scheme, which any web page could use.
@@ -18,6 +22,7 @@ is use it first, in the moment before the browser does.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -27,6 +32,8 @@ from typing import Literal
 
 import httpx
 
+from audit import installed_app
+from audit.actions.background import start_in_background
 from audit.actions.client import (
     NOT_RUNNING_MESSAGE,
     WRONG_KEY_MESSAGE,
@@ -36,7 +43,7 @@ from audit.actions.client import (
     find_server,
 )
 from audit.config import Settings
-from audit.web.launch import ServerNotRunningError, new_link
+from audit.web.launch import ServerNotRunningError, new_link, server_is_running
 from audit.web.screens import app_path
 
 #: Where ``make frontend-dev`` serves the app.
@@ -73,7 +80,17 @@ def open_screen(
             "such as /scans/12.",
         )
     shown = path.removeprefix("/app")
-    server = find_server(settings, server_address)
+    app = installed_app.find()
+    if (
+        app is not None
+        and not server_address
+        and not settings.access_token.strip()
+        and not server_is_running(settings)
+        and not link_only
+    ):
+        _call_app(_app_command(app), path)
+        return Opened(shown, "app")
+    server = find_server(settings, server_address, start=start_in_background)
     if server.app and not link_only and not dev:
         _call_app(server.app, path)
         return Opened(shown, "app")
@@ -92,6 +109,17 @@ def open_screen(
     if not link_only and _has_screen() and _open_browser(link):
         return Opened(shown, "browser")
     return Opened(shown, None, link)
+
+
+def _app_command(app: installed_app.InstalledApp) -> tuple[str, ...]:
+    """How to start the installed app: what its server.json would say."""
+    try:
+        given = json.loads(installed_app.server_environment(app).get("AUDIT_APP_COMMAND", ""))
+    except (installed_app.InstalledAppError, ValueError) as exc:
+        raise ActionError(Problem.OTHER, f"The Axcess app could not be started: {exc}") from exc
+    if not isinstance(given, list) or not given:
+        return (str(app.appimage or app.program),)
+    return tuple(str(part) for part in given)
 
 
 def _call_app(command: tuple[str, ...], path: str) -> None:

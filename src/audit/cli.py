@@ -896,7 +896,12 @@ def serve(
     import uvicorn
 
     from audit.web.access import is_loopback_host
-    from audit.web.launch import PortInUseError, exit_cleanly_on_terminate, launched
+    from audit.web.launch import (
+        PortInUseError,
+        ServerAlreadyRunningError,
+        exit_cleanly_on_terminate,
+        launched,
+    )
 
     settings = get_settings()
     # Without a token the server answers only this computer (audit.web.access),
@@ -926,7 +931,7 @@ def serve(
                 reload=reload,
                 log_level="warning",
             )
-    except PortInUseError as exc:
+    except (PortInUseError, ServerAlreadyRunningError) as exc:
         console.print(f"[red]Axcess did not start.[/red] {exc}")
         raise typer.Exit(code=1) from exc
 

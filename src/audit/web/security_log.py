@@ -96,6 +96,7 @@ _EVENTS: tuple[tuple[str, re.Pattern[str], str], ...] = tuple(
         ("PUT", r"/api/ai/preferences", "setting.ai"),
         ("DELETE", r"/api/ai", "ai.remove"),
         ("PUT", r"/api/program-access", "setting.program_access"),
+        ("PUT", r"/api/terminal-command", "setting.terminal_command"),
         ("POST", r"/api/open-links", "link.make"),
         ("GET", r"/open", "link.use"),
     )

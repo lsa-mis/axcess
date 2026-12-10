@@ -14,7 +14,10 @@ React workbench in a sandboxed Electron window.
   model-based features off and keeps regular checks available.
 - Scan evidence is stored in the operating system's application-data folder,
   never inside the installed application.
-- Closing Axcess stops its private backend process.
+- Closing Axcess stops its private backend process. A backend the `axcess`
+  command started while the app was closed is not the window's: the window
+  uses it, and closing the window leaves it to stop by itself when unused
+  (see "The `axcess` command in the installed app").
 - `--open=/scans/12` shows that screen, on a first launch and on a second one.
   It is how `axcess open` moves the window (`src/audit/actions/window.py`). An
   address that is not a screen of the app shows the reports.
@@ -155,6 +158,52 @@ move the `Axcess data` folder into it (`offerZipDownload` in `main.cjs`).
 Only a copy with Setup's uninstaller beside it updates in place
 (`windowsUpdateMethod`). A portable copy and an installed one can run at
 the same time, each with its own reports.
+
+### The `axcess` command in the installed app
+
+Plan steps 10 and 12 (`docs/internal/command-line-and-agents-plan.md`).
+
+- **Two programs.** `desktop/backend.spec` builds `axcess-server` (the window
+  starts it) and `axcess`, a console program, in one folder,
+  `resources/backend-dist/axcess-server/`. They share one copy of Python and
+  its libraries.
+- **One data folder.** The command uses the reports the window has. Where
+  they are is decided in one place, `serverEnvironment` in
+  `desktop/src/runtime.cjs`, which the window uses too. The command asks it
+  by running the app's own program as plain Node
+  (`ELECTRON_RUN_AS_NODE=1`, `src/command-environment.cjs`), which needs no
+  display (`src/audit/installed_app.py`). A portable Windows copy's command
+  uses its own "Axcess data" folder. `AUDIT_DATA_DIR` set by the person wins.
+- **With the app closed.** A command or an agent's tool that finds no server
+  starts `axcess-server --background` and waits for it
+  (`src/audit/actions/background.py`). It has the window's environment, writes
+  `server.json` and the launch key as the window's server does, and stops by
+  itself after 30 minutes with no request and no scan, sign-in, AI answer or
+  AI download in progress. Its output goes to `background-server.log` in the
+  log folder. `axcess open` with the app closed starts the app itself.
+- **One server per data folder.** A server holds `server.lock` in the data
+  folder while it runs. A second one ends with exit code 75. The window reads
+  that, and a `server.json` whose server answers, as "use the one that runs":
+  it opens on it, asks `/health` every minute so it does not stop, and leaves
+  it running when the window closes.
+- **AppImage.** Its files exist only while it is mounted. The command and the
+  server it starts each get their own mount (`--appimage-mount`, the
+  `APPIMAGE_RUN_SCRIPT` in `installed_app.py`), so the server keeps working
+  after the command ends.
+- **In a terminal.** Settings, "Command and AI agents", "The axcess command in
+  your terminal" (`src/audit/terminal_command.py`): on Linux a small script in
+  `~/.local/bin`, on macOS one in `/usr/local/bin` (macOS asks for the
+  password when that folder needs it), on Windows the command's folder in the
+  person's own `Path`. It is one setting on every system, for the AppImage and
+  the zip too, rather than an installer page. Moving or replacing the app
+  (a new AppImage file) means turning it off and on again: the setting says
+  so. Uninstalling on Windows leaves the `Path` entry, which then names a
+  folder that is gone; Windows skips such entries.
+- **For an agent.** `axcess mcp --help` prints the line to give an agent, with
+  this copy's full path.
+- **Checked in each build.** `scripts/verify-packaged.cjs` runs the packaged
+  command with a home folder of its own: `--help`, `report list` through a
+  server it starts in the background, and an MCP handshake.
 
 ## Development
 

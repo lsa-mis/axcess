@@ -48,7 +48,7 @@ from pydantic import (
 from starlette.background import BackgroundTask
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from audit import __version__, coverage_matrix, evaluation, occurrence_reviews
+from audit import __version__, coverage_matrix, evaluation, occurrence_reviews, terminal_command
 from audit.ai.manager import AIManager
 from audit.ai.model_client import (
     ModelEndpoint,
@@ -127,6 +127,7 @@ from audit.suggest.queue import SuggestionWorker
 from audit.suggest.verify import AxeFragmentVerifier
 from audit.suggest.verify import Verifier as SuggestionVerifier
 from audit.synthesizer.diff import compute_diff
+from audit.terminal_command import TerminalCommandChange
 from audit.wcag_version import (
     DEFAULT_WCAG_VERSION,
     WCAG_VERSIONS,
@@ -1227,6 +1228,23 @@ def create_app(
     ai_state: dict[str, Any] = {"manager": None, "loop": None}
     ai_mutation_lock = asyncio.Lock()
 
+    def _work_in_progress() -> bool:
+        """Whether this server is doing something a person started and would
+        lose if it ended now: a scan, a sign-in waiting in its window, an AI
+        answer being written, or an AI download. A server started without a
+        window (``audit.desktop_server``, ``--stop-when-idle``) ends only when
+        this is false and nobody has asked it anything for a while."""
+        tasks = (crawl_state.get("task"), sign_in_watch.get("task"), google_watch.get("task"))
+        if any(isinstance(task, asyncio.Task) and not task.done() for task in tasks):
+            return True
+        worker = suggestion_state.get("worker")
+        if worker is not None and worker.busy:
+            return True
+        manager = ai_state.get("manager")
+        return bool(manager is not None and manager.installer.running)
+
+    app.state.work_in_progress = _work_in_progress
+
     def _ai_busy_reason() -> str | None:
         task = crawl_state.get("task")
         if isinstance(task, asyncio.Task) and not task.done():
@@ -1417,6 +1435,27 @@ def create_app(
         security_log.note(sign_in_reports=body.sign_in_reports)
         log.info("program_access.changed", sign_in_reports=body.sign_in_reports)
         return body
+
+    @app.get("/api/terminal-command")
+    def api_terminal_command() -> terminal_command.TerminalCommand:
+        """Is the axcess command in the person's terminal? Installed app only."""
+        return terminal_command.status()
+
+    @app.put("/api/terminal-command")
+    def api_set_terminal_command(
+        request: Request, body: TerminalCommandChange
+    ) -> terminal_command.TerminalCommand:
+        """Add the command to the person's terminal, or take it out. A program
+        cannot add itself (``audit.terminal_command``)."""
+        if request.scope.get(PROGRAM_SCOPE_KEY):
+            raise HTTPException(status_code=403, detail=terminal_command.ONLY_IN_APP_MESSAGE)
+        try:
+            changed = terminal_command.change(body.added)
+        except terminal_command.TerminalCommandError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        security_log.note(terminal_command=body.added)
+        log.info("terminal_command.changed", added=body.added)
+        return changed
 
     @app.middleware("http")
     async def _prevent_protected_response_caching(request: Request, call_next):  # type: ignore[no-untyped-def]

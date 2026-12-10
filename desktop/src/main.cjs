@@ -4,24 +4,26 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
+const os = require("node:os");
 const path = require("node:path");
 const {
   OutputTail,
-  appCommand,
   contentSecurityPolicy,
-  desktopEnvironment,
+  desktopPaths,
   historyStepFor,
   isAxcessUrl,
   isSafeExternalUrl,
   nextZoomLevel,
   portableDataDir,
   requestedScreen,
+  serverEnvironment,
   windowAddress,
   windowsUpdateMethod,
   zoomActionFor,
   startupFailureDetails,
   stopChildProcess,
   PORTABLE_DATA_FOLDER,
+  PORTABLE_TEMPORARY_FOLDER,
 } = require("./runtime.cjs");
 const {
   RELEASES_API_URL,
@@ -46,6 +48,12 @@ const packageJson = require("../package.json");
 if (process.platform === "darwin") app.commandLine.appendSwitch("use-mock-keychain");
 
 const STARTUP_TIMEOUT_MS = 60_000;
+// audit.web.launch.ServerAlreadyRunningError.EXIT_CODE.
+const SERVER_ALREADY_RUNNING = 75;
+// How often this window tells a server it did not start that it is still
+// used. Well inside the server's own wait before it stops when idle
+// (BACKGROUND_IDLE_MINUTES in audit/installed_app.py).
+const KEEP_ALIVE_MS = 60_000;
 const HEALTH_POLL_MS = 200;
 const UPDATE_FETCH_TIMEOUT_MS = 10_000;
 
@@ -57,16 +65,24 @@ const UPDATE_FETCH_TIMEOUT_MS = 10_000;
 // single-instance lock included, so a portable copy and an installed one
 // each keep their own reports. Windows itself still records a few things
 // about any program it runs (recent apps, prefetch).
-const portableData = app.isPackaged
-  ? portableDataDir({ execPath: process.execPath, platform: process.platform, exists: fs.existsSync })
-  : null;
+// Where everything goes: the portable folder, or appData/Axcess. One rule
+// for this window, its server and the `axcess` command (desktopPaths in
+// runtime.cjs).
+const { userData, portable: portableData } = desktopPaths({
+  platform: process.platform,
+  env: process.env,
+  home: os.homedir(),
+  execPath: process.execPath,
+  packaged: app.isPackaged,
+  exists: fs.existsSync,
+});
+app.setPath("userData", userData);
 // A data folder Axcess cannot write to (unzipped somewhere read-only) stops
 // it with a message, rather than quietly writing to %APPDATA% after all.
 let portableDataUnwritable = null;
 if (portableData) {
-  app.setPath("userData", portableData);
   app.setPath("crashDumps", path.join(portableData, "crash reports"));
-  const temporary = path.join(portableData, "temporary files");
+  const temporary = path.join(portableData, PORTABLE_TEMPORARY_FOLDER);
   try {
     fs.mkdirSync(temporary, { recursive: true });
     fs.accessSync(portableData, fs.constants.W_OK);
@@ -81,6 +97,11 @@ const appIcon = path.join(__dirname, "../assets/axcess.png");
 let mainWindow = null;
 let backendProcess = null;
 let backendOrigin = null;
+// The server this window uses was already running, started by the `axcess`
+// command while the app was closed (`axcess-server --background`). The window
+// does not own it: quitting leaves it to end itself once nobody uses it.
+let backendAdopted = false;
+let adoptedKeepAlive = null;
 let backendOutput = new OutputTail();
 let backendExitCode = null;
 // Backend output is copied into the launcher log only until /health answers;
@@ -168,18 +189,17 @@ function startBackend(port) {
   }
   const env = {
     ...process.env,
-    ...desktopEnvironment({
-      userDataPath: app.getPath("userData"),
-      electronExecutable: process.execPath,
+    ...serverEnvironment({
+      platform: process.platform,
+      env: process.env,
+      home: os.homedir(),
+      execPath: process.execPath,
       resourcesPath: process.resourcesPath,
       packaged: app.isPackaged,
-      command: appCommand({
-        execPath: process.execPath,
-        appPath: app.getAppPath(),
-        packaged: app.isPackaged,
-        appImage: process.env.APPIMAGE,
-      }),
-    }),
+      appPath: app.getAppPath(),
+      appImage: process.env.APPIMAGE,
+      exists: fs.existsSync,
+    }).environment,
   };
   backendOutput = new OutputTail();
   backendExitCode = null;
@@ -220,7 +240,8 @@ function startBackend(port) {
     backendProcess = null;
     backendExitCode = code === null ? signal : code;
     logLauncher(`backend exited: code ${code} signal ${signal}`);
-    if (!quitting && code !== 0) {
+    // 75: another server already uses this data folder; launch() uses it.
+    if (!quitting && code !== 0 && code !== SERVER_ALREADY_RUNNING) {
       showStartupFailure(new Error("Axcess backend stopped unexpectedly."));
     }
   });
@@ -594,6 +615,81 @@ async function showWorkbench() {
   workbenchShown = true;
 }
 
+// The server the `axcess` command started while the app was closed, when it
+// still answers: this window uses it rather than start a second server on
+// the same reports (one folder, one server: audit.web.launch). Its address
+// comes from its server.json; windowAddress then proves its key works.
+async function adoptRunningServer() {
+  let running = null;
+  try {
+    const file = path.join(app.getPath("userData"), "data", "server.json");
+    running = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return false;
+  }
+  // Only a plain http server on this computer, as this window's own is.
+  let address = null;
+  try {
+    address = new URL(running.address);
+  } catch {
+    return false;
+  }
+  if (address.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(address.hostname)) {
+    return false;
+  }
+  if (address.origin !== running.address) return false;
+  if (!(await healthCheck(running.address))) return false;
+  backendOrigin = running.address;
+  backendAdopted = true;
+  backendReady = true;
+  logLauncher(`using the Axcess server already running at ${backendOrigin}`);
+  // Each check is a request, which keeps the server from ending while this
+  // window shows it. When it has gone, this window starts its own.
+  clearInterval(adoptedKeepAlive);
+  adoptedKeepAlive = setInterval(async () => {
+    if (!backendAdopted || quitting) return;
+    if (await healthCheck(backendOrigin)) return;
+    logLauncher("the server this window used has stopped; starting a new one");
+    clearInterval(adoptedKeepAlive);
+    backendAdopted = false;
+    backendOrigin = null;
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
+    mainWindow = null;
+    void launch().catch((error) => showStartupFailure(error));
+  }, KEEP_ALIVE_MS);
+  return true;
+}
+
+// Starts this window's own server, or uses one that is already running.
+async function connectBackend() {
+  if (backendAdopted && (await healthCheck(backendOrigin))) return;
+  if (backendProcess && backendOrigin) {
+    await waitForBackend(backendOrigin);
+    return;
+  }
+  backendAdopted = false;
+  if (await adoptRunningServer()) return;
+  const port = await findOpenPort();
+  backendOrigin = `http://127.0.0.1:${port}`;
+  startBackend(port);
+  try {
+    await waitForBackend(backendOrigin);
+  } catch (error) {
+    // Another server holds these reports: one the command started between
+    // the check above and this start, or one still building a new database,
+    // which answers only when it is done. Use it once it answers.
+    if (backendExitCode !== SERVER_ALREADY_RUNNING) throw error;
+    const deadline = Date.now() + STARTUP_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      if (await adoptRunningServer()) return;
+      await new Promise((resolve) => setTimeout(resolve, HEALTH_POLL_MS));
+    }
+    throw new Error(
+      "Another Axcess is using your reports and did not answer. Close it, or wait and open Axcess again.",
+    );
+  }
+}
+
 async function launch() {
   failureShown = false;
   workbenchShown = false;
@@ -605,12 +701,7 @@ async function launch() {
   const loadingShown = mainWindow
     .loadFile(path.join(__dirname, "../static/loading.html"), isFirstLaunch() ? { hash: "first-launch" } : {})
     .catch(() => {});
-  if (!backendProcess || !backendOrigin) {
-    const port = await findOpenPort();
-    backendOrigin = `http://127.0.0.1:${port}`;
-    startBackend(port);
-  }
-  await waitForBackend(backendOrigin);
+  await connectBackend();
   firstLaunch = false;
   await loadingShown;
   await showWorkbench();

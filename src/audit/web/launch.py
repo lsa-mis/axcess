@@ -35,11 +35,13 @@ import os
 import secrets
 import signal
 import socket
+import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import IO
 
 import httpx
 
@@ -48,6 +50,8 @@ from audit.web.access import CLIENT_HEADER
 
 KEY_ENV = "AUDIT_LAUNCH_KEY"
 SERVER_FILE = "server.json"
+#: Held by the one server that uses a data folder, for as long as it runs.
+LOCK_FILE = "server.lock"
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,18 @@ class ServerNotRunningError(RuntimeError):
     """``server.json`` names no server that answers with its key."""
 
 
+class ServerAlreadyRunningError(RuntimeError):
+    """Another server already uses this data folder.
+
+    One folder, one server: two would both write the database, and each would
+    let a scan start while the other runs one (``crawl_state`` is per process).
+    The desktop app uses the running one instead (``desktop/src/main.cjs``).
+    """
+
+    #: The exit code of ``audit.desktop_server`` when it is refused this way.
+    EXIT_CODE = 75
+
+
 def take_launch_key() -> str:
     """The key this server was launched with, removed from the environment."""
     return os.environ.pop(KEY_ENV, "")
@@ -83,6 +99,11 @@ def launched(settings: Settings, *, host: str, port: int) -> Iterator[RunningSer
     if settings.access_token.strip():
         yield None
         return
+    with _only_server(settings):
+        yield from _launched(settings, host=host, port=port)
+
+
+def _launched(settings: Settings, *, host: str, port: int) -> Iterator[RunningServer]:
     # Before the file is written: a second start on a busy port fails, and
     # must not first replace the running server's file with its own.
     _require_free_port(host, port)
@@ -200,3 +221,63 @@ def _require_free_port(host: str, port: int) -> None:
                 f"Another program is already using port {port}. If it is Axcess, use that "
                 "one, or stop it first."
             ) from exc
+
+
+@contextmanager
+def _only_server(settings: Settings) -> Iterator[None]:
+    """Hold the data folder's server lock, or raise
+    :class:`ServerAlreadyRunningError`. The system lets go of it when the
+    process ends in any way, so a server that crashed never blocks the next."""
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    with open(settings.data_dir / LOCK_FILE, "a+b") as handle:
+        try:
+            try_lock_file(handle)
+        except OSError as exc:
+            raise ServerAlreadyRunningError(
+                "Axcess is already running with this data folder. Use that one, or stop it first."
+            ) from exc
+        try:
+            yield
+        finally:
+            unlock_file(handle)
+
+
+def server_is_running(settings: Settings) -> bool:
+    """Whether a server holds this data folder's lock. Without one, a
+    ``server.json`` that is there was left by a server that crashed."""
+    path = settings.data_dir / LOCK_FILE
+    if not path.exists():
+        return False
+    with open(path, "a+b") as handle:
+        try:
+            try_lock_file(handle)
+        except OSError:
+            return True
+        unlock_file(handle)
+        return False
+
+
+def try_lock_file(handle: IO[bytes]) -> None:
+    """Take a non-blocking exclusive lock; raises ``OSError`` when it is held."""
+
+    handle.seek(0)
+    if sys.platform == "win32":
+        import msvcrt
+
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def unlock_file(handle: IO[bytes]) -> None:
+    handle.seek(0)
+    if sys.platform == "win32":
+        import msvcrt
+
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)

@@ -407,6 +407,19 @@ export interface ProgramAccess {
   sign_in_reports: boolean;
 }
 
+/** Is the axcess command in the person's terminal? (audit.terminal_command) */
+export interface TerminalCommand {
+  /** Only the installed app has the command to add. */
+  available: boolean;
+  added: boolean;
+  /** Where it is, or would be: a file, or on Windows a folder. */
+  where: string | null;
+  /** What the person needs to know, in plain words. */
+  note: string | null;
+  /** What turning it on does on this computer, in one sentence. */
+  does: string | null;
+}
+
 export interface NewScanPayload {
   search?: SearchConfig | null;
   url: string;

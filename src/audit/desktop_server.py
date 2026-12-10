@@ -26,39 +26,19 @@ import uvicorn
 from yoyo import get_backend, read_migrations
 
 from audit.config import get_settings
-from audit.web.launch import exit_cleanly_on_terminate, launched
+from audit.web.launch import (
+    ServerAlreadyRunningError,
+    exit_cleanly_on_terminate,
+    launched,
+    try_lock_file,
+    unlock_file,
+)
 
 
 def bundled_migrations_dir() -> Path:
     """Return the migrations shipped with the Python package or executable."""
 
     return Path(__file__).resolve().parent / "db" / "migrations"
-
-
-def _try_lock_file(handle: IO[bytes]) -> None:
-    """Take a non-blocking exclusive lock; raises ``OSError`` when it is held."""
-
-    handle.seek(0)
-    if sys.platform == "win32":
-        import msvcrt
-
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-
-def _unlock_file(handle: IO[bytes]) -> None:
-    handle.seek(0)
-    if sys.platform == "win32":
-        import msvcrt
-
-        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 @contextmanager
@@ -75,7 +55,7 @@ def exclusive_migration_lock(db_path: Path, timeout: float = 30.0) -> Iterator[N
         deadline = time.monotonic() + timeout
         while True:
             try:
-                _try_lock_file(handle)
+                try_lock_file(handle)
                 break
             except OSError as error:
                 if time.monotonic() >= deadline:
@@ -86,7 +66,7 @@ def exclusive_migration_lock(db_path: Path, timeout: float = 30.0) -> Iterator[N
         try:
             yield
         finally:
-            _unlock_file(handle)
+            unlock_file(handle)
 
 
 def release_abandoned_migration_lock(backend: Any) -> None:
@@ -165,6 +145,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="shut down when standard input closes (the desktop shell has gone)",
     )
+    parser.add_argument(
+        "--background",
+        action="store_true",
+        help="started without a window by the axcess command: use the installed app's "
+        "data folder and environment (audit.actions.background)",
+    )
+    parser.add_argument(
+        "--stop-when-idle",
+        type=float,
+        metavar="MINUTES",
+        help="stop after this many minutes with no request and nothing in progress",
+    )
     return parser
 
 
@@ -196,6 +188,9 @@ class DesktopServer(uvicorn.Server):
         self._deadline_started = threading.Event()
         #: The running deadline, once shutdown has started.
         self.deadline_timer: threading.Timer | None = None
+        #: When the last request arrived (``time.monotonic``), for
+        #: :meth:`stop_when_idle`.
+        self.last_request = time.monotonic()
 
     def handle_exit(self, sig: int, frame: object) -> None:
         self.start_deadline()
@@ -224,6 +219,37 @@ class DesktopServer(uvicorn.Server):
         """Shut down as a signal would, from any thread."""
         self.start_deadline()
         self.should_exit = True
+
+    def stop_when_idle(
+        self, app: Any, idle_s: float, *, check_every_s: float = 30.0
+    ) -> threading.Thread:
+        """Shut down once nobody has asked anything for ``idle_s`` and nothing a
+        person started is in progress (``app.state.work_in_progress``).
+
+        For a server started without a window (step 10). A window that uses it
+        asks ``/health`` every minute (``KEEP_ALIVE_MS`` in main.cjs), so it
+        does not end under the window.
+        """
+
+        def _watch() -> None:
+            while not self.should_exit:
+                time.sleep(check_every_s)
+                if time.monotonic() - self.last_request < idle_s:
+                    continue
+                busy = getattr(app.state, "work_in_progress", None)
+                if busy is not None and busy():
+                    continue
+                print(
+                    f"Axcess backend: unused for {idle_s / 60:.0f} minutes; stopping.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                self.request_shutdown()
+                return
+
+        watcher = threading.Thread(target=_watch, name="idle-watch", daemon=True)
+        watcher.start()
+        return watcher
 
     def exit_when_input_closes(self, stream: IO[bytes] | None = None) -> threading.Thread:
         """Start the shutdown when ``stream`` (standard input) reaches its end."""
@@ -373,33 +399,58 @@ def main(argv: list[str] | None = None) -> None:
     if not 1 <= args.port <= 65535:
         raise SystemExit("Desktop backend port must be between 1 and 65535.")
 
+    if args.background:
+        # The installed app's reports, browser and OCR, as the window gives
+        # them to its own server (audit.installed_app).
+        from audit.installed_app import use_app_environment
+
+        use_app_environment()
+
     exit_cleanly_on_terminate()
     settings = get_settings()
     settings.ensure_dirs()
-    apply_desktop_migrations(settings.db_path)
+    try:
+        # Makes this launch's key and server.json, which the shell reads to
+        # open its window (desktop/src/main.cjs). Before the migrations: a
+        # second server on these reports must not touch them at all.
+        with launched(settings, host=args.host, port=args.port):
+            apply_desktop_migrations(settings.db_path)
+            _serve(args)
+    except ServerAlreadyRunningError as exc:
+        print(f"Axcess backend: {exc}", file=sys.stderr, flush=True)
+        raise SystemExit(ServerAlreadyRunningError.EXIT_CODE) from exc
 
-    # Makes this launch's key and server.json, which the shell reads to open
-    # its window (desktop/src/main.cjs).
-    with launched(settings, host=args.host, port=args.port):
-        # Import only after migrations and directory setup. ``server`` constructs
-        # its module-level FastAPI application using the current AUDIT_* settings.
-        from audit.web.server import app
 
-        server = DesktopServer(
-            uvicorn.Config(
-                app,
-                host=args.host,
-                port=args.port,
-                log_level="warning",
-                access_log=False,
-                # A connection still open at shutdown (a window that was not
-                # closed cleanly) is not waited for longer than this.
-                timeout_graceful_shutdown=5,
-            )
+def _serve(args: argparse.Namespace) -> None:
+    # Import only after migrations and directory setup. ``server`` constructs
+    # its module-level FastAPI application using the current AUDIT_* settings.
+    from audit.web.server import app
+
+    server: DesktopServer
+
+    async def counted(scope: Any, receive: Any, send: Any) -> None:
+        # Every request, /health too, counts as use (stop_when_idle).
+        if scope["type"] == "http":
+            server.last_request = time.monotonic()
+        await app(scope, receive, send)
+
+    server = DesktopServer(
+        uvicorn.Config(
+            counted,
+            host=args.host,
+            port=args.port,
+            log_level="warning",
+            access_log=False,
+            # A connection still open at shutdown (a window that was not
+            # closed cleanly) is not waited for longer than this.
+            timeout_graceful_shutdown=5,
         )
-        if args.exit_with_parent:
-            server.exit_when_input_closes()
-        server.run()
+    )
+    if args.exit_with_parent:
+        server.exit_when_input_closes()
+    if args.stop_when_idle:
+        server.stop_when_idle(app, args.stop_when_idle * 60)
+    server.run()
 
 
 if __name__ == "__main__":

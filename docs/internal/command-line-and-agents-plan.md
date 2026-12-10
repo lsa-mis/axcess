@@ -143,6 +143,53 @@ they must not go out on top of it as it is.
 - Unknown: how much two programs can share in one signed and notarized
   macOS bundle. Check first.
 
+### Steps 10 and 12 as built (2026-12-10)
+
+The developer asked to finish every step left so the command works in the
+Windows, macOS and Linux builds (2026-12-10). Built together, since the
+installed command needs a server when the app is closed. Details for
+maintainers: `docs/desktop-app.md`, "The `axcess` command in the installed
+app".
+
+- **Second program**: `axcess` (console) beside `axcess-server` in one
+  PyInstaller folder, sharing its libraries; `copy_metadata("audit")` for the
+  MCP server's version.
+- **The data folder rule in one place**: `serverEnvironment` in
+  `desktop/src/runtime.cjs`, used by the window. The command runs the app's
+  own program as plain Node with `src/command-environment.cjs` to ask it
+  (`audit/installed_app.py`); no display needed, 0.17 s. The window now sets
+  `userData` from the same rule (`desktopPaths`), which is Electron's own
+  default written out, so no existing data folder moves. Rejected: the same
+  rule copied into Python (rule 9).
+- **Step 10, the server without a window**: `find_server(start=…)` starts
+  `axcess-server --background --stop-when-idle 30`
+  (`audit/actions/background.py`) for the command, MCP and `axcess open` run
+  from source; `axcess open` with the installed app closed starts the app.
+  One server per data folder (`server.lock`, exit 75); the window uses a
+  running one and keeps it alive (`/health` each minute).
+- **Changed from the plan above, PATH**: one setting on every system,
+  Settings > "Command and AI agents" > "The axcess command in your terminal"
+  (`audit/terminal_command.py`), instead of an installer checkbox on Windows
+  and a menu item on macOS and the AppImage. Why: one way to do one thing; the
+  AppImage and the Windows zip have no installer; the menu bar is hidden on
+  Windows and Linux; an installer page would also need to pass the
+  installer's Axe.Windows check. The `.deb` and `.rpm` packages are not built
+  (`make:linux` makes the AppImage only), so no `/usr/bin` link.
+- **Shown on this computer (Linux, 2026-12-10)**: from source, a command with
+  no server started one (3.9 s) and the next used it (0.7 s); a second server
+  on the same reports ended with 75; a `server.json` left by a killed server
+  was replaced; three commands at once got one server; a server unused for
+  6 s stopped within one 30 s check and removed its file. The real Electron
+  program in plain-Node mode, with this branch's `app.asar`, gave the command
+  `~/.config/Axcess/data` with an empty environment. The desktop window run
+  from source used a server the command started (link made and used), left
+  it running when closed, and without one started its own, which the command
+  then used and which ended with the window.
+- **Not shown here**: the packaged programs, the AppImage mount, macOS's
+  password prompt and signing, and Windows' `Path`. `verify-packaged.cjs`
+  checks the packaged command on all three systems in the desktop build; the
+  terminal setting and the AppImage are checked by unit tests only.
+
 ## What is left out, and why
 
 - **Actions that need a person in a browser**: logging in for a sign-in
@@ -497,11 +544,10 @@ loading from a second local server):
 - `audit link` is gone. `--link` prints the link and opens nothing, for another
   browser or an agent that drives one. `--dev` is for `make frontend-dev`,
   whose server now sends `/app/…` on to the same screen.
-- **Not yet:** starting the app when it is not open. A command run from source
-  cannot know where the app is installed; the one inside the app can (step 12).
-  Until then it says that Axcess is not running (exit 3). For the same reason a
-  command run from source finds the installed app only with `AUDIT_DATA_DIR`
-  set to the app's data folder.
+- **Starting the app when it is not open** came with step 12: the command
+  inside the installed app starts it. A command run from source starts a
+  server in the background instead (step 10), and finds the installed app's
+  reports only with `AUDIT_DATA_DIR` set to the app's data folder.
 - **Known limits.** Opening a screen loads the window anew, so text typed and
   not saved there is lost. A browser gets its one-time link on its command
   line, which other accounts on the computer can list; they would have to use
@@ -890,7 +936,7 @@ Still the developer's decision, not started:
 | 7b | Security event log of command and MCP actions, and of the window's: `web/security_log.py`; see "Step 7b in detail" | Built and shown, tests pass |
 | 8 | Signed-in reports: the person's approval setting, enforced by the server (`web/program_access.py`); built before step 7; see "Step 8 in detail" | Built and shown, tests pass |
 | 9 | Every server route in the catalogue, with plain-language output; see "Step 9 in detail" | Reports and exports, manual checks and the expert review, pages and documents, occurrences and images, AI suggestions, New scan, scans with a sign-in, what Axcess checks, AI features, pictures built and shown, tests not run. No routes left |
-| 10 | Starting the server without a window when the app is closed | Not started |
+| 10 | Starting the server without a window when the app is closed; see "Steps 10 and 12 as built" | Built and shown from source on Linux, tests not run |
 | 11 | Each screen's state in its address | Not started |
-| 12 | Installed copies: second program, data folder, PATH | Not started |
+| 12 | Installed copies: second program, data folder, PATH; see "Steps 10 and 12 as built" | Built; packaged command checked by the desktop build on each system; tests not run |
 | 13 | Remove the old `crawl`, `export`, `status`, `synthesize` commands | Not started |

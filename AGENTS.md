@@ -137,6 +137,10 @@ other Asana project on behalf of this repo.
   actions as tools for an outside AI agent.
   Add an action to the catalogue only; the command follows. Routes that are
   not actions are listed in `other_routes.py`, with the reason.
+  `background.py` starts a server without a window when none runs.
+- `src/audit/installed_app.py` finds the desktop app around the packaged
+  `axcess` and asks it for its data folder; `src/audit/terminal_command.py`
+  adds the command to the person's terminal. See `docs/desktop-app.md`.
 - `src/audit/web/issues.py` is the canonical unified-issue projection.
 - `src/audit/web/frontend/` is the Vite/React UI; keep its types synchronized
   with API responses.
