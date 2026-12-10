@@ -1,6 +1,6 @@
 # Listening to Axcess with a screen reader: plan
 
-Drafted 2026-12-08. Steps 1 to 4 are done; the results are in
+Drafted 2026-12-08. Steps 1 to 9 are done (2026-12-10); the results are in
 [screen-reader-pass-findings.md](screen-reader-pass-findings.md), which also
 says where to go on. The status of each step is in the table at the end;
 update it as you go.
@@ -252,5 +252,5 @@ Before that, someone should spend half an hour with NVDA on Windows on round
 | 5. Round 2 | The same. | Done 2026-12-08: 233 found, 233 heard. 12 faults fixed and heard again (F32 seen, not heard). Questions for the developer are in the findings. The tests are not run |
 | 6. Round 3 | The same. | Done 2026-12-09: 770 found, 770 heard. 11 faults fixed and heard again. Round 2's questions built and heard. Questions for the developer are in the findings. The tests are not run |
 | 7. Round 4, and the desktop window | The same. | Done 2026-12-09. Round 4: 639 found, 639 heard; 19 faults fixed (F44 to F62) and heard again. The desktop window: 767 found, 767 heard; 1 fault (F63) fixed and heard again. Round 3's questions built and heard first. Seven questions for the developer are in the findings; answered "all as recommended", built and heard 2026-12-10. The tests are not run |
-| 8. The task by ear | Three tasks tried; what was found is fixed or listed. | Not started |
-| 9. Hand over | `docs/internal/screen-reader-pass-findings.md` has the findings and the coverage table, with what was not covered. | Not started |
+| 8. The task by ear | Three tasks tried; what was found is fixed or listed. | Done 2026-12-10: task 1 right, task 2 not done, task 3 done but its end not said. F64 fixed and heard again; the rest listed, six questions for the developer. The test is not run |
+| 9. Hand over | `docs/internal/screen-reader-pass-findings.md` has the findings and the coverage table, with what was not covered. | Done 2026-12-10: "Hand-over" in the findings |

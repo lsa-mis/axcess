@@ -40,7 +40,13 @@ The place to start again if the work stopped.
   recommended", built and heard (`before-r4q-*`, `after-r4q-*`,
   `after2-r4q-answers-pages`). Question 7 became 4 Tab stops, one for each
   principle, not 1 (see there).
-- **Next:** steps 8 and 9.
+- **Done (2026-12-10):** step 8, the tasks by ear: task 1 right, task 2
+  not done, task 3 done but its end not said. One fault fixed and heard
+  again (F64); the rest are listed, with five questions ("Questions after
+  step 8").
+- **Done (2026-12-10):** step 9, the hand-over ("Hand-over", below).
+- **Next:** the developer's answers to "Questions after step 8", then a
+  person who uses a screen reader (see "Hand-over").
 - **Not done:** the tests for the fixes are written and have **not been run**.
 - **To play a part again:** `scripts/screen_reader/round.sh NAME 3 documents`.
   The words go to `build/screen_reader/NAME-documents/record.md`. `build/` is
@@ -55,6 +61,59 @@ The place to start again if the work stopped.
 - **Do not build while a part is playing.** The app serves the built files.
 - **Do not switch on your own Orca while a part is playing.** Your Orca ends
   the hidden one. The script then stops and says so.
+
+## Hand-over
+
+Step 9, 2026-12-10. For whoever takes this on, and for the first session with
+a person who uses a screen reader.
+
+**What was done.** Every route in `App.tsx`, in every state the made-up data
+could be put in (the list: [screen-reader-pass-states.md](screen-reader-pass-states.md)),
+was played with real key presses to Orca 51.2 with Chromium, and the frame and
+the report screens again in the desktop window (Electron). An AI agent
+compared Orca's words with the screenshots. 64 faults were found (F1 to
+F64); each was fixed and heard again, except F32, a layout fault that was
+seen, not heard. Four rounds of questions were answered and built. Then a
+helper agent did three tasks by ear (step 8).
+
+**Coverage.** Counted in different ways (rounds 1 to 3 per page and state,
+round 4 and the window once per part), so not added together:
+
+| Round | Found | Heard | Left out, and why |
+| --- | --- | --- | --- |
+| 1. The frame, reaching a report | 208 | 200 | 8: the middle choices of "Browser the site sees", the same component as the 3 heard |
+| 2. Working through issues | 233 | 233 | 0 |
+| 3. The evidence | 770 | 770 | 0 |
+| 4. Everything else | 639 | 639 | 0 |
+| The desktop window | 767 | 767 | 0 |
+| Round 4's questions, step 8 | the controls they changed | heard | 0 |
+
+**Not covered.** Each round's "States … that were not made" says which
+states and why. In short:
+
+- Anything that reaches outside this computer: a real sign-in (the helper
+  app, a sign-in proxy, a site's password page), a real AI download or AI
+  suggestion, links to scanned sites, "Give feedback". Their controls were
+  heard; they were not used, or used with stand-in answers.
+- Sign-in reports' Pages visited, images and documents; a saved copy that
+  is missing; more than one page state on a page; more than 200 images in
+  one table; Google sign-in's ended and failed notices.
+- Other screen readers (NVDA, JAWS, Narrator, VoiceOver, TalkBack),
+  braille, and how the speech sounds. Firefox. Touch screens, screen
+  magnifiers and voice control.
+- A person. The listener was an AI agent, and so was the helper in step 8.
+- The tests written for the fixes have not been run.
+
+**Open.** "Still open", "Questions after step 8", the step 8 items left as
+they are, and "Differences that are not ours" (Orca's and Chromium's own).
+
+**For a screen reader user.** Give them the tasks, not the keys: find the
+most important issue in a report and the pages that have it; mark one
+occurrence as fixed; start a scan and know when it has finished; compare
+two reports. Tell them the known differences and the open faults above,
+and that only Orca was tried, by an agent. Before that, someone should
+spend half an hour with NVDA on Windows on round 2's task (working through
+issues), where screen readers differ most.
 
 ## The setup, proved
 
@@ -738,6 +797,97 @@ screens ignore the new fields.
   nothing: Orca's reading place had passed over the squares before the Tabs
   (Orca moves focus as it reads). Opened again, the Tab stop was the chosen
   square.
+
+## Step 8: the tasks by ear
+
+A fresh helper agent got only the keys it may press and Orca's words, from
+`scripts/screen_reader/ear.py`, which plays keys on the hidden desktop and
+prints what Orca said and nothing else: no screenshot, focus, control name
+or page code. It was told to run nothing else and read no file; it had a
+shell, so that rests on the instruction, and every key it pressed and every
+word it heard is in `build/screen_reader/ear.log` (68 calls). Made-up data
+(set `reports`); the scan was of the fixture site on this computer.
+
+A first helper stopped after about 50 keys: the developer's own Orca was
+switched on and ended the hidden one (`ear-1-orca-ended.log`). A second
+helper did the three tasks from the start.
+
+| Task | Result | Right? |
+| --- | --- | --- |
+| 1. The most important issue in the newest report of localhost:8794, and its pages | Report #4, "Some content sits outside any page region", 6 pages: Gallery, Fixture home, About, Contact, Deep, Deeper. About 70 keys | Yes: the first row of Issues' default order, and its 6 pages, as the data has them. It was "mostly sure": nothing said "most important"; it trusted "Recommended order" |
+| 2. Mark one occurrence as fixed | Not done after about 150 keys. It looked on the issue type's pages table ("2 New", plain text), its screenshots, the Page inspector ("Review this element": three choices, none "fixed") and Page details ("New. No one has set a status for it in this report yet."), and came to believe a status cannot be changed | No. The status is changed only in "Rule check issues by WCAG criterion" and the older lists, reached from Issues through a filter. Nothing on the pages it reached says where (see "Questions after step 8", 1) |
+| 3. Start a scan of localhost:8794 and say when it has finished | Report #8 started and ran: "75% checked: 6 of 8 pages found so far", "87% …"; then, unasked, "Loading issues… Accessibility issues page loaded" and "Pages visited: 8 of 8" | It ended, but nothing said so: the helper guessed from the page changing by itself (see "Questions after step 8", 2) |
+
+What it heard that was wrong, checked against the log and the code:
+
+| No. | Where | Heard | Kind | Cause | Now |
+| --- | --- | --- | --- | --- | --- |
+| F64 | New scan: the line under the address, as the address is typed | "Checking the address… Will scan", the address and the rest never said | Not said. Slows | Ours. The status's line changed from one text to words in a `strong` and a `span`, and Orca said only the first. A plain page did the same (`plain-step8-plainstatus`); with `aria-atomic` it said the whole line. The first address also turned the line from an inline block to a flex box, a new object that Orca skips | `StatusMessage` says `aria-atomic="true"`; the empty line is a flex box too. "Will scan localhost/ and every page under it.", "Will scan example.edu/section/ and every page under it. Axcess added a slash (/) …" (`after2-s8-status`). Round 2's Issues part replayed: its status messages said the same (`after-s8-issues`) |
+
+Heard, and left as they are (not faults of ours, or not clear ones):
+
+- Opening "Open latest scan" said "Scan status page loaded | Accessibility
+  issues page loaded": the link goes to the report's address, which hands
+  over to Issues, and both are announced. Minor; open.
+- Page details: "Occurrence 25: Document should have one main landmark |
+  Document should have one main landmark | heading 3". The card's name
+  (`aria-label`, said when focus jumps to it) and its heading say the rule
+  twice. Minor; open.
+- Page details names an occurrence by axe's own words ("Document should have
+  one main landmark"); Issues calls the same rule "The page has no main
+  content region". See "Questions after step 8", 4.
+- New scan: "What this scan will do" says "Website: localhost/" for
+  `localhost:8794`. That is what the scan does: its scope compares host
+  names and not ports (`url_policy.build_scope`). See "Questions after step
+  8", 3.
+- The Issues page has no heading over its table; `h` reaches only the
+  sections around it (`t` reaches the table). See "Questions after step 8", 5.
+- Reading Reports line by line, each row is read twice, once as its expand
+  button with every cell, then as the cells and links; "Open latest scan" /
+  "of http://…" and "gallery.ht" / "ml" come on two lines; Orca's "where am
+  I" reads the top of the page. Browse mode reading a table line by line;
+  not tried on a plain page.
+- The first helper heard "Open latest scanof http://localhost:8794" (no
+  space): words in two parts run together, already listed under
+  "Differences that are not ours". The second helper heard it with the
+  space.
+- The helper typed into the address box while it meant Orca's keys ("1",
+  "8bbbbbb"): focus goes into the box, in focus mode, when New scan opens.
+  That is the field's purpose; Orca said "Focus mode".
+
+## Questions after step 8
+
+Asked once, at the end of step 8. The first option is the one recommended.
+
+1. **Where a status is changed.** The task "mark one occurrence as fixed"
+   failed: the issue type's pages, its screenshots, Page details and the
+   Page inspector show the status ("New") and nothing says where to change
+   it. It is changed only in "Rule check issues by WCAG criterion" and the
+   older lists, reached from Issues through a filter. Recommended: on Page
+   details, the status of each occurrence is the same status menu as on one
+   finding's page (one control for the job, where the occurrence is). Or a
+   link beside each status: "Change the status in Rule check issues".
+   A sighted person meets the same gap.
+2. **When a scan ends.** The progress page hands over to Issues, and Orca
+   says only "Loading issues… Accessibility issues page loaded". Recommended:
+   say it once, as a status on Issues: "Scan finished: 8 pages checked."
+   Or put it in the page's announcement ("Scan finished, Issues page
+   loaded").
+3. **"Website: localhost/" for localhost:8794.** The scan's scope compares
+   host names, not ports, so the summary is right, but it reads as if the
+   port was dropped. Recommended: keep the scope, and say it: "localhost,
+   any port". Or keep it as it is. (Uncommitted changes to `url_policy.py`
+   appeared in the working folder during this step; they were left alone.)
+4. **An occurrence's name.** Page details uses axe's own words ("Document
+   should have one main landmark"); Issues calls the rule "The page has no
+   main content region". Recommended: Page details uses the Issues title,
+   as the sign-in issues now do. SC 3.2.4 Consistent Identification.
+5. **A heading over the Issues table.** `h` on Issues reaches only the
+   sections around the table. Recommended: a heading "Issue types" over the
+   table (visible), so the main list can be reached by heading.
+6. **Reports' "Sign-in scans".** The list still hides itself at each repeat
+   of the 15-second check (round 4's questions, 1 covered only the sign-in
+   pages). Recommended: the same rule there (`mayShow`).
 
 ## Tests
 
