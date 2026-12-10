@@ -41,6 +41,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     ValidationError,
     field_validator,
     model_validator,
@@ -142,6 +143,7 @@ from audit.web import (
     pages_queries,
     program_access,
     security_log,
+    start_address,
 )
 from audit.web.access import (
     HIDDEN_REPORTS_HEADER,
@@ -277,6 +279,9 @@ class LocalLoginScanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     seed_url: str = Field(min_length=12, max_length=2048)
+    # For an address with wildcards that names no one site: the site to start
+    # at, and to sign in on (``audit.web.start_address``).
+    start_at: str = Field(default="", max_length=2048)
     approved_auth_origins: tuple[str, ...] = Field(default=(), max_length=32)
     authorization_acknowledged: bool
     max_pages: int = Field(default=SIGN_IN_DEFAULTS["max_pages"], ge=1, le=10_000)
@@ -338,10 +343,25 @@ class LocalLoginScanRequest(BaseModel):
             raise ValueError("sign-in origins contain duplicates")
         return normalized
 
+    #: Where an address with wildcards starts (``start_address``); the
+    #: endpoint settles its www. fallback. Never posted.
+    _start: start_address.StartChoice | None = PrivateAttr(default=None)
+
+    @property
+    def start_choice(self) -> start_address.StartChoice | None:
+        return self._start
+
     @model_validator(mode="after")
     def validate_local_login_scope(self) -> LocalLoginScanRequest:
         if not self.authorization_acknowledged:
             raise ValueError("Confirm that the site owner allows this accessibility scan.")
+        # An address with wildcards: the sign-in and the scan start at one
+        # real site, and every check below reads that site's address.
+        start = start_address.read_start_address(self.seed_url, self.start_at)
+        if start is not None:
+            self._start = start
+            self.seed_url = start.seed_url
+            self.include_subdomain = self.include_subdomain or start.subdomains
         try:
             parsed = urlsplit(self.seed_url)
             _ = normalize_exact_https_origin(f"{parsed.scheme}://{parsed.netloc}")
@@ -2042,7 +2062,16 @@ def create_app(
         # name throughout. robots.txt rules are still matched against
         # Axcess's own name, as in a public scan.
         login_user_agent = body.chosen_user_agent
-        config = _sign_in_crawl_config(body, settings, local_model)
+        start = body.start_choice
+        if start is not None:
+            # *.bus.umich.edu's www. fallback: a name lookup only, so no
+            # request leaves the signed-in browser (audit.web.start_address).
+            try:
+                start = await start_address.settle_start(start)
+            except start_address.StartAddressError as exc:
+                return JSONResponse({"error": str(exc), "fields": [exc.field]}, status_code=422)
+            body.seed_url = start.seed_url
+        config = start_address.with_start(_sign_in_crawl_config(body, settings, local_model), start)
         session = ManualAuthenticationSession(
             seed_url=body.seed_url,
             approved_target_origins=(body.target_origin,),
@@ -2709,6 +2738,14 @@ def create_app(
                 status_code=409,
             )
         url = str(body.get("url") or "").strip()
+        # An address with wildcards (*.bus.umich.edu) starts at one real
+        # site, and adds its pattern to the scope (audit.web.start_address).
+        try:
+            start = start_address.read_start_address(url, str(body.get("start_at") or ""))
+        except start_address.StartAddressError as exc:
+            return JSONResponse({"error": str(exc), "fields": [exc.field]}, status_code=422)
+        if start is not None:
+            url = start.seed_url
         validation_error = _validate_seed_url(url)
         if validation_error is not None:
             return JSONResponse({"error": validation_error}, status_code=400)
@@ -2793,6 +2830,14 @@ def create_app(
             field, message = limit
             return JSONResponse({"error": message, "fields": [field]}, status_code=422)
 
+        if start is not None:
+            # The name lookup for *.bus.umich.edu's www. fallback, last,
+            # once nothing else can refuse the scan.
+            try:
+                start = await start_address.settle_start(start)
+            except start_address.StartAddressError as exc:
+                return JSONResponse({"error": str(exc), "fields": [exc.field]}, status_code=422)
+            url = start.seed_url
         form = new_scan_form(
             body,
             url=url,
@@ -2801,7 +2846,7 @@ def create_app(
             scan_engine=requested_engine,
             wcag_version=wcag_version,
         )
-        config = build_crawl_config(form, settings)
+        config = start_address.with_start(build_crawl_config(form, settings), start)
         if config.google_sign_in:
             # No scan yet: the Google window opens first, and the scan starts
             # from "I'm signed in to Google, start scan".
@@ -4266,44 +4311,15 @@ def create_app(
 
     @app.get("/api/scope-preview")
     def api_scope_preview(
-        url: str = Query(default=""), whole_host: str = Query(default="")
+        url: str = Query(default=""),
+        whole_host: str = Query(default=""),
+        start_at: str = Query(default=""),
     ) -> JSONResponse:
-        url = (url or "").strip()
-        if not url:
-            return JSONResponse(
-                {
-                    "normalized_url": "",
-                    "host": "",
-                    "path_prefix": "",
-                    "auto_slash_added": False,
-                    "whole_host": False,
-                    "error": None,
-                }
-            )
-        error = _validate_seed_url(url)
-        if error is not None:
-            return JSONResponse(
-                {
-                    "normalized_url": url,
-                    "host": "",
-                    "path_prefix": "",
-                    "auto_slash_added": False,
-                    "whole_host": bool(whole_host),
-                    "error": error,
-                }
-            )
-        normalized = url_policy.normalize_seed_url(url)
-        whole = bool(whole_host)
-        scope = url_policy.build_scope(normalized, whole_host=whole)
+        """What New scan's address will scan, said under the field as it is typed."""
         return JSONResponse(
-            {
-                "normalized_url": normalized,
-                "host": scope.seed_host,
-                "path_prefix": scope.path_prefix,
-                "auto_slash_added": normalized != url,
-                "whole_host": whole,
-                "error": None,
-            }
+            start_address.scope_preview(
+                url, whole_host=bool(whole_host), start_at=start_at, validate=_validate_seed_url
+            )
         )
 
     @app.get("/api/tracking")

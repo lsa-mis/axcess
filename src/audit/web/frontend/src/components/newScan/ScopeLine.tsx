@@ -1,6 +1,6 @@
-import { AlertOctagon, Check, Loader2 } from "lucide-react";
+import { AlertOctagon, AlertTriangle, Check, Loader2 } from "lucide-react";
 import type { ScopePreview } from "../../api/types";
-import { SUMMARY } from "./copy";
+import { PATTERN_COPY, SUMMARY } from "./copy";
 import type { ScopePreviewState } from "./useScopePreview";
 import { StatusMessage } from "../ui";
 
@@ -56,6 +56,32 @@ export default function ScopeLine({
   }
 
   const tail = afterSignIn ? ", after you sign in." : ".";
+  if (data.pattern) {
+    // An address with wildcards: which sites, which pages, where it starts,
+    // in that order, and the any-ending warning last. One status, said once
+    // as it settles, so the warning is heard with the scope it is about
+    // (SC 4.1.3 Status Messages, Level AA).
+    const pages = data.whole_host || data.path_prefix === "/" ? "every page on" : `pages under ${data.path_prefix} on`;
+    return (
+      <StatusMessage id={id} className="text-sm text-fg" innerClassName="flex flex-col gap-2">
+        <span className="flex items-start gap-2">
+          <Check className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue" aria-hidden />
+          <span>
+            <strong>Will scan</strong> {pages} every site that matches{" "}
+            <span className="break-all font-semibold">{data.pattern}</span>
+            {tail}{" "}
+            {data.start_host ? PATTERN_COPY.startsAt(data.start_host) : PATTERN_COPY.startsBelow}
+          </span>
+        </span>
+        {data.any_ending && (
+          <span className="flex items-start gap-2 font-semibold">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-sev-major" aria-hidden />
+            <span>{PATTERN_COPY.anyEnding}</span>
+          </span>
+        )}
+      </StatusMessage>
+    );
+  }
   return (
     <StatusMessage id={id} className="text-sm text-fg" innerClassName="flex items-start gap-2">
       <Check className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue" aria-hidden />

@@ -22,15 +22,46 @@ export const URL_COPY = {
   public: {
     label: "Website address",
     help:
-      "For example, example.edu/section/. Axcess adds https:// for you, or http:// for localhost and IP addresses. The scan only visits pages under this address, so an address ending in /section/ scans only that section.",
+      "For example, example.edu/section/. Axcess adds https:// for you, or http:// for localhost and IP addresses. The scan only visits pages under this address, so an address ending in /section/ scans only that section. To scan several sites, use * in the site name, as in a file name: *.bus.umich.edu scans bus.umich.edu and every site under it.",
     placeholder: "example.edu/section/",
   },
   login: {
     label: "Website address to scan after you sign in",
     help:
-      "For example, umich.instructure.com/courses/. Axcess adds https:// for you. Leave out anything after a ? or #. The scan only visits pages under this address and never leaves this website.",
+      "For example, umich.instructure.com/courses/. Axcess adds https:// for you. Leave out anything after a ? or #. The scan only visits pages under this address. To scan several sites, use * in the site name, as in a file name: *.bus.umich.edu scans bus.umich.edu and every site under it.",
     placeholder: "umich.instructure.com/courses/",
   },
+} as const;
+
+/**
+ * An address with wildcards (`scanPolicy.mayBePattern`; the rules are in
+ * `url_policy.AddressPattern`, decided by the developer on 2026-12-10).
+ * Said by the scope line under the address, and by the Start at field.
+ */
+export const PATTERN_COPY = {
+  // The server tries www. only when the named site has no DNS address and
+  // does not already start with www. (start_address.read_start_address).
+  startsAt: (host: string) =>
+    host.startsWith("www.")
+      ? `It starts at ${host}.`
+      : `It starts at ${host}, or at www.${host} if ${host} has no website.`,
+  startsBelow: "It starts at the site you enter below.",
+  // Not color alone: the line starts with the word "Warning" and an icon
+  // (SC 1.4.1 Use of Color, Level A). The developer asked for a warning
+  // rather than a refusal (2026-12-10).
+  anyEnding:
+    "Warning: .* at the end matches every ending, such as .com and .org, and sites with other endings may belong to other organizations. Use it only if your organization runs every site the pattern matches.",
+} as const;
+
+export const START_AT = {
+  label: "Site to start at",
+  missing: "Enter a site to start at. The address names more than one site.",
+  // The example comes from the server, built from the pattern typed
+  // (start_address._example), so it always fits: busweb.umich.edu for
+  // bus*.umich.edu (W3C COGA, "Making Content Usable": concrete examples).
+  hint: (pattern: string, example: string | null) =>
+    `The address names more than one site, so enter the one to start at. It must match ${pattern}` +
+    (example ? `, such as ${example}.` : "."),
 } as const;
 
 export const GROUPS = {
@@ -542,6 +573,8 @@ export const SUMMARY = {
   noSignIn: "Pages behind a sign-in",
   /** For a sign-in scan: it never leaves the approved website. */
   noOtherSites: "Pages on any other website",
+  /** The same, for an address with wildcards: it visits every site that matches. */
+  noOtherSitesPattern: (pattern: string) => `Sites that do not match ${pattern}`,
   /** A Pages to scan line when the scan sends a browser's name. */
   userAgent: (browser: string) => `Tells the site it is ${browser}`,
   /** The same line for a name the person typed. */

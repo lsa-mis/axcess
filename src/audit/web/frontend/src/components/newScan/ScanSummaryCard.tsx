@@ -179,7 +179,11 @@ export default function ScanSummaryCard({
   const running = checks.filter((line) => line.on).map((line) => line.label);
   const skipsStorage = settings.skip_rendered_storage;
   const notIncluded = [
-    login ? SUMMARY.noOtherSites : SUMMARY.noSignIn,
+    login
+      ? preview.data?.pattern
+        ? SUMMARY.noOtherSitesPattern(preview.data.pattern)
+        : SUMMARY.noOtherSites
+      : SUMMARY.noSignIn,
     ...scope.filter((line) => !line.on).map((line) => line.label),
     ...checks.filter((line) => !line.on).map((line) => line.label),
     ...(skipsStorage ? [SUMMARY.noRenderedCopies] : []),
@@ -262,7 +266,22 @@ export default function ScanSummaryCard({
 
         <dl className="mt-3 divide-y divide-border border-t border-border text-sm leading-6">
           <Section term={SUMMARY.site}>
-            {preview.state === "ok" && preview.data ? (
+            {preview.state === "ok" && preview.data?.pattern ? (
+              // An address with wildcards names sites, not one site's
+              // section: say which, in the scope line's words (ScopeLine),
+              // so the card and the line never describe two scans.
+              <>
+                <dd className="mt-1 break-all font-semibold text-fg">
+                  Every site that matches {preview.data.pattern}
+                </dd>
+                <dd className="text-fg-muted">
+                  {preview.data.whole_host || preview.data.path_prefix === "/"
+                    ? "Every page on each site"
+                    : `Pages under ${preview.data.path_prefix} on each site`}
+                  {login ? ", after you sign in" : ", public pages"}
+                </dd>
+              </>
+            ) : preview.state === "ok" && preview.data ? (
               <>
                 <dd className="mt-1 break-all font-semibold text-fg">
                   {preview.data.whole_host

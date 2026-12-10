@@ -27,6 +27,7 @@ export type ScanMode = "public" | "login";
 /** "form" is a problem with no single field behind it: the server said no. */
 export type FieldKey =
   | "url"
+  | "start_at"
   | "max_pages"
   | "max_depth"
   | "user_agent"
@@ -97,8 +98,9 @@ const SETTING_KEYS = [
  * New scan never waits for its own defaults.
  */
 export const PUBLIC_DEFAULTS: ScanSettings = {
-  ...(scanDefaults.public as Omit<ScanSettings, "url" | "user_agent" | "search">),
+  ...(scanDefaults.public as Omit<ScanSettings, "url" | "start_at" | "user_agent" | "search">),
   url: "",
+  start_at: "",
   user_agent: "",
 };
 
@@ -108,6 +110,64 @@ export const PUBLIC_DEFAULTS: ScanSettings = {
  * `src/audit/scan_defaults.py`, with the reason for each).
  */
 export const LOGIN_DEFAULTS: ScanSettings = { ...PUBLIC_DEFAULTS, ...scanDefaults.sign_in };
+
+// The site name part of an address: after any scheme, up to the first "/"
+// or "#". A "?" stays in, since a pattern may use it (bus?.umich.edu).
+function siteName(raw: string): string {
+  return raw.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[/#]/, 1)[0] ?? "";
+}
+
+/**
+ * True when the address may name several sites with wildcards
+ * (*.bus.umich.edu, bus*.umich.edu, bus?.umich.edu, bus[12].umich.edu).
+ *
+ * Only "may": the server decides what is a pattern and whether it can be
+ * scanned (`url_policy.parse_address_pattern`), and the scope line under the
+ * field says its answer while the person types. The browser cannot read a
+ * pattern as an address (it takes "?" as the start of a query), so for one
+ * the form leaves its own address checks to the server rather than keep a
+ * second copy of the rules here (AGENTS.md, "Remove or reuse code").
+ */
+export function mayBePattern(raw: string): boolean {
+  const site = siteName(raw);
+  const ipv6 = site.startsWith("[") && site.slice(0, site.indexOf("]") + 1).includes(":");
+  return !ipv6 && /[*?[]/.test(site);
+}
+
+/** True when the address starts with "*.", which means "and its subdomains". */
+export function startsWithAnySubdomain(raw: string): boolean {
+  return siteName(raw).startsWith("*.");
+}
+
+/**
+ * The address and "Follow links to subdomains" kept in step (the developer's
+ * decision, 2026-12-10). An address that starts with "*." turns the switch
+ * on; turning the switch off takes the "*." away, so the address and the
+ * switch never say two different things. Turning the switch on leaves the
+ * address alone: a plain address with the switch on is the same scan, and
+ * adding "*." to "www.bus.umich.edu" would change which site it starts at.
+ *
+ * This is two controls for one setting, which the repo's rule on one
+ * control per job warns about (W3C COGA, "Making Content Usable",
+ * https://www.w3.org/TR/coga-usable/: one way to do one thing). The
+ * developer chose it so that a typed pattern works as people expect from
+ * file names; keeping the two in step is what stops them from disagreeing
+ * (WCAG 2.2 SC 3.2.4 Consistent Identification, Level AA).
+ *
+ * Start at is cleared when the address can no longer be a pattern, so a
+ * hidden value is never sent.
+ */
+export function withAddressRules(previous: ScanSettings, patch: Partial<ScanSettings>): ScanSettings {
+  const next = { ...previous, ...patch };
+  if (patch.url !== undefined) {
+    if (startsWithAnySubdomain(patch.url)) next.include_subdomain = true;
+    if (!mayBePattern(patch.url)) next.start_at = "";
+  }
+  if (patch.include_subdomain === false && startsWithAnySubdomain(next.url)) {
+    next.url = next.url.replace(/^(\s*(?:[a-z][a-z0-9+.-]*:\/\/)?)\*\./i, "$1");
+  }
+  return next;
+}
 
 // The address as it will be scanned: a scheme typed or not, it is completed
 // first (lib/webAddress.ts), so validation, the summary and the payloads all
@@ -136,6 +196,8 @@ export const PUBLIC_POLICY: ScanPolicy = {
   submitNote: SUBMIT.public.note,
   validateUrl: (raw) => {
     if (!raw.trim()) return ERRORS.urlEmpty;
+    // The server checks a pattern; see mayBePattern.
+    if (mayBePattern(raw)) return null;
     const url = parseUrl(raw);
     if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) {
       return ERRORS.urlNotHttp;
@@ -175,6 +237,8 @@ export const LOGIN_POLICY: ScanPolicy = {
   submitNote: SUBMIT.login.note,
   validateUrl: (raw) => {
     if (!raw.trim()) return ERRORS.urlEmpty;
+    // The server checks a pattern; see mayBePattern.
+    if (mayBePattern(raw)) return null;
     const url = parseUrl(raw);
     if (!url) return ERRORS.urlNotHttp;
     if (url.protocol !== "https:") return ERRORS.urlNotHttps;
@@ -292,10 +356,12 @@ export function toLocalLoginPayload(
   settings: ScanSettings,
   extras: { imageAck: boolean },
 ): LocalLoginScanPayload {
-  const seed = parseUrl(settings.url);
+  // A pattern goes as typed: the browser would read its "?" as a query.
+  const seed = mayBePattern(settings.url) ? null : parseUrl(settings.url);
   return {
     search: settings.search ?? null,
-    seed_url: seed ? seed.toString() : settings.url.trim(),
+    seed_url: seed ? seed.toString() : withScheme(settings.url),
+    start_at: settings.start_at,
     approved_auth_origins: [],
     authorization_acknowledged: true,
     max_pages: settings.max_pages,

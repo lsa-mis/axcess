@@ -961,7 +961,7 @@
         "methods": ["GET"],
         "name": "api_scope_preview",
         "async": false,
-        "params": {"query": ["url", "whole_host"]},
+        "params": {"query": ["url", "whole_host", "start_at"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -2082,7 +2082,7 @@
         "methods": ["GET"],
         "name": "api_scope_preview",
         "async": false,
-        "params": {"query": ["url", "whole_host"]},
+        "params": {"query": ["url", "whole_host", "start_at"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -3189,7 +3189,7 @@
         "methods": ["GET"],
         "name": "api_scope_preview",
         "async": false,
-        "params": {"query": ["url", "whole_host"]},
+        "params": {"query": ["url", "whole_host", "start_at"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -4310,7 +4310,7 @@
         "methods": ["GET"],
         "name": "api_scope_preview",
         "async": false,
-        "params": {"query": ["url", "whole_host"]},
+        "params": {"query": ["url", "whole_host", "start_at"]},
         "request_param": null,
         "background_tasks_param": null
       },

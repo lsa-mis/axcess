@@ -523,9 +523,10 @@ export const api = {
       }`,
       { cache: "no-store" },
     ),
-  scopePreview: (url: string, wholeHost: boolean) => {
+  scopePreview: (url: string, wholeHost: boolean, startAt = "") => {
     const params = new URLSearchParams({ url });
     if (wholeHost) params.set("whole_host", "1");
+    if (startAt.trim()) params.set("start_at", startAt.trim());
     return request<ScopePreview>(`/api/scope-preview?${params}`);
   },
   createScan: (payload: NewScanPayload) =>

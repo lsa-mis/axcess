@@ -355,6 +355,24 @@ export interface ScopePreview {
   auto_slash_added: boolean;
   whole_host: boolean;
   error: string | null;
+  /**
+   * An address with wildcards (`audit.web.start_address`): the site name
+   * pattern, such as "*.bus.umich.edu". Null for a plain address, and then
+   * the fields below are false or null.
+   */
+  pattern: string | null;
+  /** The pattern starts with "*.": "Follow links to subdomains" is on. */
+  subdomains: boolean;
+  /** The pattern ends with ".*": any ending, such as .com or .org. */
+  any_ending: boolean;
+  /** The site a pattern names to start at ("bus.umich.edu"), or null. */
+  start_host: string | null;
+  /** The pattern names no one site: the form asks where to start. */
+  needs_start_at: boolean;
+  /** What is wrong with the Start at sent, or null. */
+  start_at_error: string | null;
+  /** A site shaped like the pattern, for the Start at hint, or null. */
+  start_example: string | null;
 }
 
 export interface LocalAnalysisCapability {
@@ -423,6 +441,8 @@ export interface TerminalCommand {
 export interface NewScanPayload {
   search?: SearchConfig | null;
   url: string;
+  /** For an address with wildcards that names no one site: where to start. */
+  start_at: string;
   max_pages: number;
   /**
    * No page limit: the scan ends when it runs out of pages in scope within
@@ -549,6 +569,8 @@ export interface ProtectedScanCapability {
 export interface LocalLoginScanPayload {
   search?: SearchConfig | null;
   seed_url: string;
+  /** As in `NewScanPayload`. */
+  start_at: string;
   /** Exact HTTPS origins used only while the auditor completes sign-in. */
   approved_auth_origins: string[];
   authorization_acknowledged: true;

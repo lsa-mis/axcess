@@ -131,6 +131,13 @@ _ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("GET /api/scope-preview (empty)", "/api/scope-preview"),
     ("GET /api/scope-preview (valid url)", "/api/scope-preview?url=https://example.com/docs"),
     ("GET /api/scope-preview (invalid url)", "/api/scope-preview?url=ftp://example.com/"),
+    # An address with wildcards (start_address.scope_preview): one that names
+    # its start, and one that needs a site to start at, sent a wrong one.
+    ("GET /api/scope-preview (pattern)", "/api/scope-preview?url=*.bus.umich.edu"),
+    (
+        "GET /api/scope-preview (pattern, start at)",
+        "/api/scope-preview?url=bus*.umich.edu&start_at=lsa.umich.edu",
+    ),
 )
 
 # Enough elements to merge the variants a list mixes (e.g. axe and image

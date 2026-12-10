@@ -45,6 +45,7 @@ from audit.config import Settings
 from audit.crawler.orchestrator import CrawlConfig
 from audit.crawler.search import SearchConfig
 from audit.crawler.start_sign_in import strip_userinfo
+from audit.crawler.url_policy import stored_host_pattern
 from audit.crawler.user_agent import (
     CHROME_CHOICE,
     DEFAULT_CHOICE,
@@ -54,6 +55,7 @@ from audit.crawler.user_agent import (
 )
 from audit.scan_defaults import SCAN_DEFAULTS
 from audit.wcag_version import DEFAULT_WCAG_VERSION, WcagVersion, stored_wcag_version
+from audit.web.start_address import stored_address
 
 # Inclusive bounds for a public scan's two limits. The login endpoint's
 # request model carries its own (lower) page cap.
@@ -70,6 +72,10 @@ class ScanFormSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     url: str
+    # Only for an address with wildcards that names no one site
+    # (``audit.web.start_address``): the site the scan starts at, such as
+    # business.umich.edu for bus*.umich.edu. Empty otherwise.
+    start_at: str = ""
     search: SearchConfig | None = None
     max_pages: int
     # No page limit; ``max_pages`` then only keeps the form's value.
@@ -190,8 +196,12 @@ def snapshot_from_config(
     engine: Literal["axe", "alfa", "both"] = "both" if axe and alfa else "alfa" if alfa else "axe"
     level = config.get("axe_level")
     axe_level: Literal["A", "AA", "AAA"] = level if level in ("A", "AA", "AAA") else "AA"
+    # A scan whose address was a pattern gets the pattern back, as typed,
+    # with its Start at; the report itself is listed under the start.
+    url, start_at = stored_address(strip_userinfo(seed_url), stored_host_pattern(config))
     settings = ScanFormSettings(
-        url=strip_userinfo(seed_url),
+        url=url,
+        start_at=start_at,
         search=_search(config),
         max_pages=int(_number(config, "max_pages", 2500)),
         # Stored as null by a scan with no page limit; a missing key is an
@@ -349,6 +359,9 @@ def build_crawl_config(
     chosen = chosen_user_agent(form)
     return CrawlConfig(
         seed_url=str(form["url"]).strip(),
+        # Set by the caller from the address it read
+        # (``start_address.read_start_address``), never from a posted field.
+        host_pattern=form.get("host_pattern") or None,
         search=form.get("search"),
         max_pages=None if form.get("max_pages") is None else int(form["max_pages"]),
         max_depth=int(form["max_depth"]),

@@ -378,6 +378,31 @@ The part of a site a scan may visit: pages under the address you start from,
 such as everything under `www.example.edu/admissions/`. A page limit and a limit
 on how many links deep the [crawl](#crawl) goes also apply.
 
+### Wildcard
+
+A `*` in the site name of the address, to scan several sites in one scan.
+It works as in a file name: `*` stands for any text, `?` for one character,
+and `[12]` for one character from a set.
+
+- `*.bus.umich.edu` scans `bus.umich.edu` and every site under it, such as
+  `rossweb.bus.umich.edu`.
+- `bus*.umich.edu` scans `bus.umich.edu`, `business.umich.edu` and other
+  sites whose names start with "bus".
+- `*.bus.umich.*` ends in `.*`, which stands for any ending, such as `.edu`,
+  `.com` or `.co.uk`. Axcess warns that sites with other endings may belong to
+  other organizations.
+
+Write out the organization's name: `bus*` or `*.edu` alone would match
+websites run by anyone, so Axcess does not accept them. Wildcards go in the
+site name only, not in the rest of the address.
+
+### Site to start at
+
+The one site a scan with a [wildcard](#wildcard) begins from. Axcess asks for
+it when the address names no single site, such as `bus*.umich.edu`; the site
+must match the address. For `*.bus.umich.edu`, the scan starts at
+`bus.umich.edu`, or at `www.bus.umich.edu` if `bus.umich.edu` has no website.
+
 ### Page state
 
 How a page looks at one moment: "At page load", or after a control is used,

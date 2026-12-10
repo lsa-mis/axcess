@@ -27,6 +27,9 @@ FORM = (
         ("app.localhost", "http://app.localhost"),
         ("192.168.1.10:81/a", "http://192.168.1.10:81/a"),
         ("[::1]:8000/a", "http://[::1]:8000/a"),
+        # A site name pattern (url_policy.AddressPattern) is a website.
+        ("*.bus.umich.edu", "https://*.bus.umich.edu"),
+        ("[ab]x.umich.edu/a", "https://[ab]x.umich.edu/a"),
         ("http://example.edu", "http://example.edu"),
         ("ftp://example.edu", "ftp://example.edu"),
         ("mailto:me@example.edu", "mailto:me@example.edu"),
@@ -42,3 +45,4 @@ def test_the_form_has_the_same_rules() -> None:
     assert f"/{web_address._HAS_SCHEME.pattern}/i" in FORM
     assert f"/{web_address._IPV4.pattern}/" in FORM
     assert 'host === "localhost" || host.endsWith(".localhost")' in FORM
+    assert 'bracket.includes(":")' in FORM

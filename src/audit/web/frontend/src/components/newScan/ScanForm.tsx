@@ -2,16 +2,17 @@ import { useEffect, useState, type FormEvent, type ReactNode, type Ref } from "r
 import { withScheme } from "../../lib/webAddress";
 import { Disclosure } from "../ui";
 import ChecksGroup from "./ChecksGroup";
-import { GROUPS } from "./copy";
+import { GROUPS, START_AT } from "./copy";
 import CoverageGroup from "./CoverageGroup";
 import FormErrorAlert from "./FormErrorAlert";
 import type { Capabilities } from "./groupProps";
 import LocalAiGroup from "./LocalAiGroup";
-import type { FieldError, FieldKey, ScanPolicy, ScanSettings } from "./scanPolicy";
+import { mayBePattern, type FieldError, type FieldKey, type ScanPolicy, type ScanSettings } from "./scanPolicy";
 import ScanSummaryCard from "./ScanSummaryCard";
 import { SCAN_PANEL_ID, scanTabId } from "./ScanTypeTabs";
 import SpeedGroup from "./SpeedGroup";
 import { SUBMIT_NOTE_ID } from "./SubmitBar";
+import TextField from "./TextField";
 import UrlHero from "./UrlHero";
 import type { ScopePreviewState } from "./useScopePreview";
 import type { ScopePreview } from "../../api/types";
@@ -97,6 +98,16 @@ export default function ScanForm({
   actions?: ReactNode;
 }) {
   const urlError = errors.find((error) => error.field === "url")?.message;
+  // "Site to start at" shows while the server says the address names no one
+  // site, and stays while something is typed in it, so a box with text never
+  // vanishes between keystrokes of the address.
+  const showStartAt =
+    mayBePattern(settings.url) && (Boolean(preview.data?.needs_start_at) || settings.start_at !== "");
+  // The check's answer only while the box has text: an answer about text
+  // just deleted would otherwise stay on an empty box.
+  const startAtError =
+    errors.find((error) => error.field === "start_at")?.message ??
+    (settings.start_at.trim() ? (preview.data?.start_at_error ?? undefined) : undefined);
   const groupProps = { settings, update, policy, capabilities, errors, fieldIds };
 
   // Which accordion rows are open; none on arrival. Keyed on the errors
@@ -161,7 +172,18 @@ export default function ScanForm({
             afterSignIn={policy.mode === "login"}
             autoFocus
             inputRef={urlInputRef}
-          />
+          >
+            {showStartAt && (
+              <TextField
+                id={fieldIds.start_at}
+                label={START_AT.label}
+                hint={START_AT.hint(preview.data?.pattern ?? settings.url, preview.data?.start_example ?? null)}
+                value={settings.start_at}
+                onChange={(start_at) => update({ start_at })}
+                error={startAtError}
+              />
+            )}
+          </UrlHero>
 
           {beforeGroups}
 
