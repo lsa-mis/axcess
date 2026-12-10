@@ -325,6 +325,18 @@ class Desktop:
         shutil.copytree(
             DESKTOP / "data", data, ignore=shutil.ignore_patterns("server.json", "logs")
         )
+        # The made-up app runs each migration's SQL itself, so the copy has
+        # every table but no record of the migrations (yoyo's own tables).
+        # The desktop backend applies migrations as it starts and stopped at
+        # "table scans already exists". Record them as applied in the copy.
+        from yoyo import get_backend, read_migrations
+
+        backend = get_backend(f"sqlite:///{(data / 'audit.db').as_posix()}")
+        with backend.lock():
+            backend.mark_migrations(
+                backend.to_apply(read_migrations(str(ROOT / "src" / "audit" / "db" / "migrations")))
+            )
+        backend.connection.close()
         (data / "ai").mkdir(exist_ok=True)
         (data / "ai" / "preferences.json").write_text(
             '{"enabled": false, "choice_recorded": true, "gpu_only": false}'
