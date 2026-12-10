@@ -516,7 +516,6 @@ export default function ProtectedCompanionRoute() {
       <Card
         className="mb-4 p-4"
         aria-labelledby="protected-scan-progress-title"
-        aria-live={scan.protection_status === "running" ? "polite" : undefined}
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
@@ -530,7 +529,10 @@ export default function ProtectedCompanionRoute() {
           {/* Shown, not said. The counts are asked for again every few
               seconds, and as a live region this was said each time: eleven
               times in 35 seconds, over whatever the reader was reading
-              (round 4, 2026-12-09). The counts are read where they are.
+              (round 4, 2026-12-09). The card itself is not a live region
+              either: while a scan ran it read its heading, its note and
+              every count again at each refresh (heard after the first fix,
+              the same day). The counts are read where they are.
               SC 4.1.3 Status Messages (Level AA) asks for a status to be
               said; a repeat of the same fetch is not news. */}
           {protectedScan.isFetching && (

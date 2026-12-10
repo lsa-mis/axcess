@@ -1331,3 +1331,19 @@ async def test_the_pairing_code_stays_when_the_identity_check_repeats(
     await page.wait_for_load_state("networkidle")
     await expect(page.get_by_role("heading", name="Sign-in scan", level=1)).to_be_visible()
     await expect(code).to_be_visible()
+
+
+async def test_the_progress_card_is_not_said_again_at_each_refresh(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Round 4: while a sign-in scan ran, the whole progress card was a live region."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _sign_in_answers(page)
+    running = {**_SIGN_IN_SCAN, "protection_status": "running"}
+    await page.route("**/api/protected-scans/70", lambda route: route.fulfill(json=running))
+    await page.goto(f"{base}/app/scans/70/protected", wait_until="networkidle")
+    card = page.locator('[aria-labelledby="protected-scan-progress-title"]')
+    await expect(card).to_be_visible()
+    await expect(card).not_to_have_attribute("aria-live", re.compile(".+"))
+    await expect(card.locator("[aria-live], [role=status], [role=alert]")).to_have_count(0)
