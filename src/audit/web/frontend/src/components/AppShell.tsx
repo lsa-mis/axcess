@@ -456,12 +456,17 @@ function FeedbackAction({ collapsed }: { collapsed: boolean }) {
       className={cn(SIDEBAR_ROW, SIDEBAR_ROW_IDLE, collapsed ? "justify-center px-2" : "px-3")}
     >
       <MessageSquarePlus className="h-5 w-5 shrink-0" aria-hidden />
-      {/* Real text, as Search's (see there). */}
+      {/* Real text, as Search's (see there). Where it opens comes from the
+          shared phrase, as the title does: in the desktop app the name said
+          "opens in a new tab" and the description "opens in your web
+          browser" (heard with Orca in the desktop window, round 4,
+          2026-12-09). Repo plain-language rule 5; SC 3.2.4 Consistent
+          Identification (Level AA). */}
       {collapsed ? (
-        <span className="sr-only">Give feedback (opens in a new tab)</span>
+        <span className="sr-only">Give feedback ({OPENS_NEW_WINDOW})</span>
       ) : (
         <span>
-          Give feedback<span className="sr-only"> (opens in a new tab)</span>
+          Give feedback<span className="sr-only"> ({OPENS_NEW_WINDOW})</span>
         </span>
       )}
     </a>
