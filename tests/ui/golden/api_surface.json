@@ -32,6 +32,26 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["GET"],
+        "name": "api_terminal_command",
+        "async": false,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["PUT"],
+        "name": "api_set_terminal_command",
+        "async": false,
+        "params": {"body": ["body"]},
+        "request_param": "request",
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/protected-scans",
         "methods": ["POST"],
         "name": "create_scan",
@@ -1133,6 +1153,26 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["GET"],
+        "name": "api_terminal_command",
+        "async": false,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["PUT"],
+        "name": "api_set_terminal_command",
+        "async": false,
+        "params": {"body": ["body"]},
+        "request_param": "request",
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/protected-scans",
         "methods": ["POST"],
         "name": "create_scan",
@@ -2213,6 +2253,26 @@
         "path": "/api/program-access",
         "methods": ["PUT"],
         "name": "api_set_program_access",
+        "async": false,
+        "params": {"body": ["body"]},
+        "request_param": "request",
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["GET"],
+        "name": "api_terminal_command",
+        "async": false,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["PUT"],
+        "name": "api_set_terminal_command",
         "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
@@ -3314,6 +3374,26 @@
         "path": "/api/program-access",
         "methods": ["PUT"],
         "name": "api_set_program_access",
+        "async": false,
+        "params": {"body": ["body"]},
+        "request_param": "request",
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["GET"],
+        "name": "api_terminal_command",
+        "async": false,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["PUT"],
+        "name": "api_set_terminal_command",
         "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
