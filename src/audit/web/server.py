@@ -5111,6 +5111,12 @@ def _scan_row_to_summary(scan: Any, *, can_continue: bool = False) -> dict[str, 
         "started_at": _to_iso_string(row.get("started_at")),
         "finished_at": _to_iso_string(row.get("finished_at")),
         "can_continue": can_continue,
+        # Running, and waiting for its site to answer after the connection
+        # was lost (audit.crawler.connection), so the badge can say so
+        # rather than "Scanning". In memory, in the process running the
+        # crawl; false everywhere else.
+        "waiting_for_connection": str(row["status"]) == "running"
+        and live_progress.waiting_for_connection(int(row["id"])),
         # The start address had a user:password@, which Axcess does not keep:
         # Continue scan asks for it again (``audit.web.continuing``).
         "start_address_sign_in": had_start_sign_in(row.get("config_json")),
@@ -5736,9 +5742,20 @@ def _scan_progress(
         if timing is not None and timing["observed_seconds"] is not None
         else None
     )
+    # Whether the scan waits for its site to answer after the connection was
+    # lost (audit.crawler.connection). In memory, in the process running the
+    # crawl, like the page checks below. The time it waited is left out of
+    # the pace the estimate is based on: a scan that waited an hour for its
+    # Wi-Fi would otherwise read as taking an hour more per few pages.
+    connection = live_progress.connection(scan_id)
+    held = connection is not None and bool(connection["waiting"])
+    if connection is not None and observed_seconds is not None:
+        observed_seconds = max(0, observed_seconds - int(connection["waited_seconds"]))
 
     if discovered == 0:
         stage = "starting"
+    elif held:
+        stage = "waiting_for_connection"
     elif leased == 0 and (pending == 0 or (page_limit is not None and pages_saved >= page_limit)):
         # The crawl queue is settled, or the page limit is reached, but the
         # scan row is still running: final synthesis and report
@@ -5765,6 +5782,18 @@ def _scan_progress(
         "rendered_pages": int(rendered_by_mode.get("js", 0)),
         "static_pages": int(rendered_by_mode.get("static", 0)),
         "eta": eta,
+        # Set only while the scan waits for its site: the site's host, when
+        # the connection was lost, and how often the scan checks it, so the
+        # page's words ("checks every 10 seconds") follow the code.
+        "connection": (
+            {
+                "host": str(connection["host"]),
+                "since": str(connection["since"]),
+                "check_every_seconds": round(float(connection["check_every_seconds"])),
+            }
+            if connection is not None and held
+            else None
+        ),
         "recent_pages": [
             {
                 "url_normalized": r["url_normalized"],
@@ -5853,6 +5882,15 @@ def _estimate_scan_eta(
     starts at the first stored page.
     """
 
+    if stage == "waiting_for_connection":
+        # No estimate while nothing moves: the wait lasts as long as the
+        # connection is lost, which nothing here can know.
+        return {
+            "state": "waiting",
+            "min_seconds": None,
+            "max_seconds": None,
+            "based_on_pages": completed,
+        }
     if stage == "preparing_report":
         return {
             "state": "finalizing",

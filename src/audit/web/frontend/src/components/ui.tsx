@@ -856,16 +856,31 @@ const SCAN_STATUS_CLASS: Record<ScanStatus, string> = {
   failed: "border-sev-critical/40 bg-sev-critical-bg text-sev-critical",
   interrupted: "border-sev-major/40 bg-sev-major-bg text-sev-major",
 };
-export function ScanStatusBadge({ value, canContinue }: { value: ScanStatus; canContinue?: boolean }) {
+export function ScanStatusBadge({
+  value,
+  canContinue,
+  waiting,
+}: {
+  value: ScanStatus;
+  canContinue?: boolean;
+  /** Running, but waiting for its site to answer (`waiting_for_connection`). */
+  waiting?: boolean;
+}) {
   // "Not finished" keeps the interrupted amber: it is the same state seen
   // from the reader's side, one that Continue scan can carry on.
-  const label = scanStatusLabel(value, canContinue);
+  // "Waiting for connection" takes the amber too, without the running
+  // pulse: the pulse says pages are moving, and none are until the site
+  // answers. Rejected: keeping the blue pulse, which reads as progress
+  // while the scan is held. The words, not the colour, tell it from
+  // "Stopped" (SC 1.4.1 Use of Color, Level A).
+  const held = value === "running" && waiting;
+  const label = scanStatusLabel(value, canContinue, waiting);
   return (
     <span
       aria-label={`Scan status: ${label}`}
       className={cn(
         "inline-flex items-center rounded-xs border px-2 py-0.5 text-2xs font-semibold",
-        SCAN_STATUS_CLASS[value],
+        held ? SCAN_STATUS_CLASS.interrupted : SCAN_STATUS_CLASS[value],
       )}
     >
       {label}

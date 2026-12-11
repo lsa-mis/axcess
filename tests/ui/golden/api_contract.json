@@ -19,7 +19,8 @@
         "seed_url": "string",
         "start_address_sign_in": "boolean",
         "started_at": "string",
-        "status": "string"
+        "status": "string",
+        "waiting_for_connection": "boolean"
       }
     ]
   },
@@ -39,7 +40,8 @@
           "seed_url": "string",
           "start_address_sign_in": "boolean",
           "started_at": "string",
-          "status": "string"
+          "status": "string",
+          "waiting_for_connection": "boolean"
         },
         "most_recent_report": {
           "can_continue": "boolean",
@@ -52,7 +54,8 @@
           "seed_url": "string",
           "start_address_sign_in": "boolean",
           "started_at": "string",
-          "status": "string"
+          "status": "string",
+          "waiting_for_connection": "boolean"
         },
         "most_recent_report_issue_count": "integer",
         "most_recent_report_occurrence_count": "integer",
@@ -72,7 +75,8 @@
             "seed_url": "string",
             "start_address_sign_in": "boolean",
             "started_at": "string",
-            "status": "string"
+            "status": "string",
+            "waiting_for_connection": "boolean"
           }
         ],
         "site_url": "string"
@@ -137,6 +141,7 @@
       "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
   },
@@ -188,6 +193,7 @@
       "previous_scan_id": "null",
       "progress": {
         "completed": "integer",
+        "connection": "null",
         "discovered": "integer",
         "eta": {
           "based_on_pages": "integer",
@@ -225,6 +231,7 @@
       "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
   },
@@ -281,6 +288,7 @@
       "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
   },
@@ -337,6 +345,7 @@
       "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
   },

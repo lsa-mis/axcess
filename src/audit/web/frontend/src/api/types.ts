@@ -40,6 +40,10 @@ export interface ScanSummary {
    *  Continue scan can carry the same report on (audit/web/continuing.py).
    *  Absent from an older server: read as false. */
   can_continue?: boolean;
+  /** Running, and waiting for its site to answer again after the connection
+   *  was lost (audit/crawler/connection.py). Absent from an older server:
+   *  read as false. */
+  waiting_for_connection?: boolean;
   /** The start address had a user:password@, which Axcess does not keep
    *  after a scan, so Continue scan asks for it again (review M5).
    *  Absent from an older server: read as false. */
@@ -96,8 +100,12 @@ export interface ScanIssueCounts {
 }
 
 export interface ScanProgress {
-  /** Durable pipeline stage derived from queue state; never an estimated percentage. */
-  stage: "starting" | "scanning" | "preparing_report";
+  /**
+   * Pipeline stage derived from queue state; never an estimated percentage.
+   * "waiting_for_connection": the site stopped answering mid-scan and the
+   * scan waits for it (audit/crawler/connection.py).
+   */
+  stage: "starting" | "scanning" | "waiting_for_connection" | "preparing_report";
   /** All crawl jobs discovered so far. This may grow as new links are found. */
   discovered: number;
   completed: number;
@@ -108,11 +116,17 @@ export interface ScanProgress {
   rendered_pages: number;
   static_pages: number;
   eta: {
-    state: "estimating" | "range" | "finalizing";
+    state: "estimating" | "range" | "waiting" | "finalizing";
     min_seconds: number | null;
     max_seconds: number | null;
     based_on_pages: number;
   };
+  /**
+   * Set only while the scan waits for its site to answer: the site's host,
+   * when the connection was lost, and how often the scan checks it.
+   * Absent from an older server.
+   */
+  connection?: ScanConnectionWait | null;
   recent_pages: {
     url_normalized: string;
     status_code: number | null;
@@ -135,6 +149,14 @@ export interface ScanProgress {
    * predates it.
    */
   page_checks?: ScanPageChecks[];
+}
+
+/** A running scan waiting for its site to answer again (`ScanProgress.connection`). */
+export interface ScanConnectionWait {
+  host: string;
+  /** When the connection was lost, as an ISO 8601 time. */
+  since: string;
+  check_every_seconds: number;
 }
 
 /** Where one check stands on one page of a running scan. */

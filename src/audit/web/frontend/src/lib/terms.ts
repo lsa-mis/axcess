@@ -591,9 +591,24 @@ export const SCAN_STATUS_LABEL: Record<ScanStatus, string> = {
  */
 export const SCAN_NOT_FINISHED_LABEL = "Not finished";
 
-/** A scan's status in words, telling "Not finished" from "Stopped". */
-export function scanStatusLabel(status: ScanStatus, canContinue?: boolean): string {
+/**
+ * A running scan held because its site stopped answering, which usually
+ * means the internet connection was lost (audit/crawler/connection.py). It
+ * goes on by itself when the site answers again, so it is still running,
+ * but "Scanning" would say it is moving when nothing is. "Connection", not
+ * "internet": the scan checks that the site answers, and a site that is
+ * down looks the same from here. Mirrors `SCAN_WAITING_LABEL` in
+ * src/audit/labels.py (the `axcess` command's words).
+ */
+export const SCAN_WAITING_LABEL = "Waiting for connection";
+
+/**
+ * A scan's status in words, telling "Not finished" from "Stopped", and
+ * "Waiting for connection" from "Scanning".
+ */
+export function scanStatusLabel(status: ScanStatus, canContinue?: boolean, waiting?: boolean): string {
   if (status === "interrupted" && canContinue) return SCAN_NOT_FINISHED_LABEL;
+  if (status === "running" && waiting) return SCAN_WAITING_LABEL;
   return SCAN_STATUS_LABEL[status] ?? status;
 }
 

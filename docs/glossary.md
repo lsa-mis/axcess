@@ -362,6 +362,29 @@ browser closed with Axcess. When a report is continued, Axcess also checks
 the files it had not finished checking, and files the version that started
 the report could not open yet (such as Google Docs before 2026-11-18).
 
+### Waiting for connection
+
+A running scan's status while the site it is scanning does not answer,
+which usually means the computer lost its internet connection. The scan
+is paused, not stopped:
+
+- The page that could not load goes back to the list of pages waiting to
+  be checked. It is not counted as a page that could not be loaded.
+- Axcess checks every 10 seconds whether the site answers. It checks by
+  opening a connection to the site's start address, without sending any
+  request. It does not contact any other service.
+- When the site answers, the scan goes on by itself, and checks the pages
+  it put back.
+
+The scan waits as long as it takes. **Stop scan** ends it as usual.
+
+This applies only to a site on the internet, and only after one of its
+pages has loaded. A site on your own network (such as `192.168.1.20`,
+`localhost` or a `.local` name) is not held: losing the internet does not
+cut you off from it, so a page there that fails is recorded at once. A
+scan whose first page never loads fails at once too, so a mistyped
+address does not wait forever.
+
 ### Pages not reached
 
 Pages the scan tried but could not load, which the report summary counts

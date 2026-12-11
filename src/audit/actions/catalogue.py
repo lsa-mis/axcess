@@ -1867,6 +1867,7 @@ _SCAN_STATUS_FIELDS = (
     "seed_url",
     "status",
     "can_continue",
+    "waiting_for_connection",
     "started_at",
     "finished_at",
     "coverage",
