@@ -310,7 +310,8 @@ const STEP_WORD: Record<StepStatus, string> = {
  * looks the same (Interface language rule 5, accurate to the code). Then
  * what the reader needs to know to wait or leave: it goes on by itself,
  * how often it checks (from the API, so the number follows the code), and
- * that no page is lost. Stop scan above stays the one way to end it; no
+ * that nothing it was loading is lost: pages, and the images and documents
+ * pages were downloading, are all tried again (audit/crawler/connection.py). Stop scan above stays the one way to end it; no
  * "Try again now" button, which would be a second way to do what the scan
  * already does every few seconds (W3C COGA, "Making Content Usable",
  * https://www.w3.org/TR/coga-usable/, paraphrased: one way to do one thing).
@@ -337,7 +338,7 @@ function ConnectionWait({ held }: { held: ScanConnectionWait }) {
         </p>
         <p>
           Axcess checks every {held.check_every_seconds.toLocaleString()} seconds and goes on by itself when the
-          site answers. Pages that did not load will be checked again.{" "}
+          site answers. Pages, images and documents that did not load will be tried again.{" "}
           <span title={held.since}>The connection was lost {relativeTime(held.since)}.</span>
         </p>
       </div>

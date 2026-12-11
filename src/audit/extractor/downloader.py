@@ -31,7 +31,7 @@ page on Axcess's origin.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urljoin
@@ -52,6 +52,16 @@ MAX_IMAGE_BYTES = 25 * 1024 * 1024
 
 class ImageDownloadError(Exception):
     """Raised when the image cannot be fetched or is larger than ``MAX_IMAGE_BYTES``."""
+
+
+class ImageUnreachableError(ImageDownloadError):
+    """The request for the image got no answer at all (no HTTP status).
+
+    The one failure that may mean the scan's connection was lost, so the
+    only one ``RetryingImageDownloader`` checks against the site. An HTTP
+    error, a file too large, or a response that is not an image all came
+    back from the server, so they are the image's own.
+    """
 
 
 @dataclass(frozen=True)
@@ -144,7 +154,7 @@ class ImageDownloader:
                 final_url = str(resp.url)
                 content_type = resp.headers.get("content-type")
         except httpx.HTTPError as exc:
-            raise ImageDownloadError(f"{url}: {exc}") from exc
+            raise ImageUnreachableError(f"{url}: {exc}") from exc
         data = b"".join(chunks)
 
         mime = image_type(content_type, data, url=url)
@@ -247,12 +257,45 @@ class AuthenticatedImageDownloader:
             except ImageDownloadError:
                 raise
             except Exception as exc:
-                raise ImageDownloadError("Protected image could not be retrieved.") from exc
+                # Playwright raises its own errors for a request that got no
+                # answer.
+                raise ImageUnreachableError("Protected image could not be retrieved.") from exc
             finally:
                 if response is not None:
                     await response.dispose()
 
         raise ImageDownloadError("Protected image could not be retrieved.")
+
+
+class RetryingImageDownloader:
+    """Download an image again when its download failed because the scan's
+    connection was lost.
+
+    ``wait_if_lost`` is the scan's ``ConnectionWatch.wait_if_lost``: it
+    checks the site and, if the connection is lost, waits until it is back
+    and returns True. The page's image step waits with it (the scan is held
+    anyway), then this downloads the image again. Before 2026-12-11 an image
+    a page was still downloading when the Wi-Fi dropped was left out of the
+    report for good.
+
+    Only an ``ImageUnreachableError`` is checked; any other failure came
+    back from the server and is raised at once, so a page with broken
+    images does not check the connection once per image.
+    """
+
+    def __init__(
+        self, inner: ImageDownloaderProtocol, wait_if_lost: Callable[[], Awaitable[bool]]
+    ) -> None:
+        self._inner = inner
+        self._wait_if_lost = wait_if_lost
+
+    async def download(self, url: str) -> DownloadedImage:
+        while True:
+            try:
+                return await self._inner.download(url)
+            except ImageUnreachableError:
+                if not await self._wait_if_lost():
+                    raise
 
 
 def _dimensions(data: bytes, mime: str) -> tuple[int | None, int | None]:

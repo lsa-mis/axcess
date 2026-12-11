@@ -55,7 +55,7 @@ import contextlib
 import functools
 import hashlib
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
@@ -138,7 +138,15 @@ class _Downloads:
     # scan; None downloads Google files as before: with ``client`` in a
     # public scan, with ``fetch`` in a sign-in scan.
     google: GoogleFiles | None = None
+    # The scan's ``ConnectionWatch.wait_if_lost``: after a download that got
+    # no answer, True once the lost connection is back, so the file is
+    # downloaded again; None records the failure at once, as before.
+    wait_if_lost: Callable[[], Awaitable[bool]] | None = None
 
+
+#: Download outcomes that got no answer from a server, the ones a lost
+#: connection gives (``_lost_connection``).
+_NO_ANSWER = frozenset({"broken_link", "timed_out"})
 
 #: PDFs downloaded by ``check_pending`` per scan. The ones the crawler
 #: fetched itself are checked from its response and do not count.
@@ -209,6 +217,7 @@ class LinkedFileTracker:
         fetch: FileFetcher | None = None,
         drive_button: ButtonDownload | None = None,
         google: GoogleFiles | None = None,
+        wait_if_lost: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         """What ``check_page`` downloads with: the crawl's own client and limits.
 
@@ -219,6 +228,9 @@ class LinkedFileTracker:
         checks (``check_pending``). In a sign-in scan it sits beside ``fetch``
         (2026-11-26): Google files go through ``google``, every other file
         through ``fetch`` as before, and ``client`` downloads nothing.
+        ``wait_if_lost`` holds a download that got no answer while the scan's
+        connection is lost, and downloads it again once it is back
+        (``audit.crawler.connection``).
         """
         self._downloads = _Downloads(
             client=client,
@@ -231,6 +243,7 @@ class LinkedFileTracker:
             fetch=fetch,
             drive_button=drive_button,
             google=google,
+            wait_if_lost=wait_if_lost,
         )
 
     # -- while the crawl runs ---------------------------------------------
@@ -557,28 +570,51 @@ class LinkedFileTracker:
             contextlib.nullcontext() if via_google else self._semaphore
         )
         async with gate:
-            if not downloads.ignore_robots and not await downloads.robots.allowed(target):
-                self._store(file_id, store.CheckResult("could_not_check", "robots"))
-                return
-            async with downloads.limiter.throttle(target):
-                if via_google and google is not None and google.active:
-                    fetched = await (
-                        google.fetch_drive(url) if drive else google.fetch_export(target)
-                    )
-                elif downloads.fetch is not None:
-                    # A sign-in scan: the site's signed-in browser, never an
-                    # anonymous request, also for a Google file whose Google
-                    # sign-in was lost (a Drive file by its link, as before).
-                    fetched = await downloads.fetch(url if file_type == "google_drive" else target)
-                elif drive:
-                    fetched = await fetch_drive_file(
-                        downloads.client, url, button=downloads.drive_button
-                    )
-                elif export is not None:
-                    fetched = await fetch_export(downloads.client, export)
-                else:
-                    fetched = await fetch_file(downloads.client, url)
+            # Again from robots.txt when the connection was lost and is back:
+            # a robots.txt asked for while it was down failed, which allows
+            # everything, and is read again now (RobotsChecker.forget_failed).
+            while True:
+                if not downloads.ignore_robots and not await downloads.robots.allowed(target):
+                    self._store(file_id, store.CheckResult("could_not_check", "robots"))
+                    return
+                async with downloads.limiter.throttle(target):
+                    if via_google and google is not None and google.active:
+                        fetched = await (
+                            google.fetch_drive(url) if drive else google.fetch_export(target)
+                        )
+                    elif downloads.fetch is not None:
+                        # A sign-in scan: the site's signed-in browser, never
+                        # an anonymous request, also for a Google file whose
+                        # Google sign-in was lost (a Drive file by its link,
+                        # as before).
+                        fetched = await downloads.fetch(
+                            url if file_type == "google_drive" else target
+                        )
+                    elif drive:
+                        fetched = await fetch_drive_file(
+                            downloads.client, url, button=downloads.drive_button
+                        )
+                    elif export is not None:
+                        fetched = await fetch_export(downloads.client, export)
+                    else:
+                        fetched = await fetch_file(downloads.client, url)
+                if not await self._lost_connection(fetched, downloads):
+                    break
             await self._check_fetched(file_id, fetched)
+
+    @staticmethod
+    async def _lost_connection(fetched: FetchedFile, downloads: _Downloads) -> bool:
+        """True, once the connection is back, when ``fetched`` got no answer
+        because the scan's connection was lost: the caller downloads again.
+
+        Only a download with no HTTP status is checked against the site (a
+        broken link, a timeout). An HTTP error came back from the server,
+        so it is the file's own. Before 2026-12-11 a PDF a page was still
+        downloading when the Wi-Fi dropped stayed "could not check" for good.
+        """
+        if downloads.wait_if_lost is None or fetched.outcome not in _NO_ANSWER:
+            return False
+        return await downloads.wait_if_lost()
 
     async def _read_google_dates(self, downloads: _Downloads, google: GoogleFiles) -> None:
         """Read each Google Doc, Sheet and Slides file's dates from Google's screen.

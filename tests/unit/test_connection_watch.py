@@ -245,3 +245,55 @@ def test_a_robots_file_that_failed_while_offline_is_read_again() -> None:
             return [offline, still_cached, read_again]
 
     assert asyncio.run(run()) == [True, True, False]
+
+
+def test_a_waiter_that_is_stopped_does_not_strand_the_others(site: _Site) -> None:
+    """Any waiter can check the site, so cancelling one leaves the rest checking.
+
+    The first version had one waiter do every check; a page's PDF download
+    cancelled while it held that role would have left the others waiting
+    with no one checking.
+    """
+
+    async def run() -> None:
+        watch = ConnectionWatch("https://example.org/", scan_id=907)
+        await watch.page_loaded()
+        site.up = False
+        with pytest.raises(ConnectionLostError):
+            await watch.check_after_failure()
+        first = asyncio.create_task(watch.wait_until_back())
+        await asyncio.sleep(0.03)
+        rest = [asyncio.create_task(watch.wait_until_back()) for _ in range(2)]
+        await asyncio.sleep(0.03)
+        first.cancel()
+        site.up = True
+        await asyncio.wait_for(asyncio.gather(*rest), timeout=5)
+        assert not watch.waiting
+
+    try:
+        asyncio.run(run())
+    finally:
+        live_progress.forget(907)
+
+
+def test_a_download_that_got_no_answer_waits_and_is_made_again(site: _Site) -> None:
+    async def run() -> tuple[bool, bool]:
+        watch = ConnectionWatch("https://example.org/", scan_id=908)
+        await watch.page_loaded()
+        site.up = False
+
+        async def come_back() -> None:
+            await asyncio.sleep(0.05)
+            site.up = True
+
+        back = asyncio.create_task(come_back())
+        lost = await asyncio.wait_for(watch.wait_if_lost(), timeout=5)
+        await back
+        # Once the site answers, a failure is the download's own.
+        own = await watch.wait_if_lost()
+        return lost, own
+
+    try:
+        assert asyncio.run(run()) == (True, False)
+    finally:
+        live_progress.forget(908)

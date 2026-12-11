@@ -182,7 +182,7 @@ _UNPINNED_PATHS: dict[tuple[str, str], str] = {
         "The detail is read for the first axe issue type, which maps to one criterion; "
         "the issues list pins the same IssueRow field from the seeded link-name row."
     ),
-    ("GET /api/scans/{scan_id} (running)", "body.progress.connection"): (
+    ("GET /api/scans/{scan_id}", "body.progress.connection"): (
         "Set only while a running scan waits for its site to answer "
         "(audit.crawler.connection); held, the seeded running scan would lose its "
         "time estimate, which this variant pins. tests/unit/test_scan_progress_stage.py "

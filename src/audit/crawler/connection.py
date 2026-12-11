@@ -42,10 +42,14 @@ scan has loaded (in this run or an earlier one of the same scan):
   answered. Starting a scan with no connection therefore still fails as
   it did, and says so on the first page.
 
-The watch covers page loads only. A page that loaded before the
-connection dropped keeps what its checks found; an image or PDF that the
-page was still downloading when it dropped is recorded as not downloaded,
-as before.
+Pages are not the only downloads a scan makes. An image or a linked
+document (PDF, Word file) that a page was still downloading when the
+connection dropped is downloaded again once it is back, by the same rule
+(``wait_if_lost``): the image downloader is wrapped in
+``RetryingImageDownloader``, and the document check asks before it records
+a broken link or a timeout. Only a failure that got no answer at all is
+checked against the site; an HTTP error such as 404 is the file's own and
+is recorded at once.
 """
 
 from __future__ import annotations
@@ -169,8 +173,10 @@ class ConnectionWatch:
         self._back = asyncio.Event()
         self._back.set()
         self._lock = asyncio.Lock()
-        self._watching = False
         self._lost_at = 0.0
+        # When the site was last checked, so waiters share one check per
+        # interval (wait_until_back).
+        self._last_check = 0.0
 
     @property
     def applies(self) -> bool:
@@ -210,25 +216,47 @@ class ConnectionWatch:
     async def wait_until_back(self) -> None:
         """Return at once when the site answers; otherwise wait until it does.
 
-        One waiting worker does the checking, every ``CHECK_EVERY_SECONDS``;
-        the rest wait for it. Stop scan cancels the wait like any other.
+        The site is checked once every ``CHECK_EVERY_SECONDS``, by whichever
+        waiter's turn comes first; the others see that check's answer. Any
+        waiter can make the check, so none depends on another: with one
+        waiter doing every check (the first version), a page's PDF download
+        stopped while it held that role would have left every other waiter
+        waiting with no one checking. Stop scan cancels the wait like any
+        other.
         """
-        if not self.waiting:
-            return
-        if self._watching:
-            await self._back.wait()
-            return
-        self._watching = True
-        try:
-            while True:
-                await asyncio.sleep(CHECK_EVERY_SECONDS)
+        while self.waiting:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._back.wait(), timeout=CHECK_EVERY_SECONDS)
+            async with self._lock:
+                # Back while this waiter waited for the lock.
+                if self._back.is_set():
+                    return
+                # Another waiter checked a moment ago: wait for the next turn.
+                if time.monotonic() - self._last_check < CHECK_EVERY_SECONDS * 0.9:
+                    continue
                 if await self._reachable():
-                    break
-        finally:
-            self._watching = False
-        self._restore()
+                    self._restore()
+                    return
+
+    async def wait_if_lost(self) -> bool:
+        """After a download failed: True, once the site answers again, if it
+        failed because the connection was lost; False if the failure is the
+        download's own.
+
+        For the image and document downloads a page starts
+        (``extractor.downloader.RetryingImageDownloader``,
+        ``linked_files.tracker``): on True the caller downloads again,
+        instead of recording the file as not downloaded.
+        """
+        try:
+            await self.check_after_failure()
+        except ConnectionLostError:
+            await self.wait_until_back()
+            return True
+        return False
 
     async def _reachable(self) -> bool:
+        self._last_check = time.monotonic()
         return self.host is not None and await can_reach(self.host, self.port)
 
     def _lose(self) -> None:

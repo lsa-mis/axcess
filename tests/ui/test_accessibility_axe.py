@@ -1150,10 +1150,10 @@ async def test_a_scan_waiting_for_its_connection_says_why_and_what_next(
         ).to_be_visible()
         await playwright_async.expect(
             page.get_by_text(re.compile(r"^Axcess checks every 10 seconds and goes on by itself"))
-        ).to_contain_text("Pages that did not load will be checked again.")
-        await playwright_async.expect(page.get_by_text(re.compile(r"^Time left:"))).to_have_text(
-            "Time left: Not known while the scan waits for the connection"
-        )
+        ).to_contain_text("Pages, images and documents that did not load will be tried again.")
+        await playwright_async.expect(
+            page.get_by_text(re.compile(r"^Time left: Not"))
+        ).to_have_text("Time left: Not known while the scan waits for the connection")
         steps = page.get_by_role("list", name="Scan steps").get_by_role("listitem")
         await playwright_async.expect(steps.nth(0)).to_contain_text("Find pages: Paused")
         current = page.locator('[aria-current="step"]')

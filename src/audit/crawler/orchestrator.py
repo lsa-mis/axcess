@@ -82,7 +82,11 @@ from audit.crawler.url_policy import (
 from audit.db import crawl_coverage, queue, repo
 from audit.db.reports import end_scan
 from audit.db.schema import write_batch
-from audit.extractor.downloader import ImageDownloader, ImageDownloaderProtocol
+from audit.extractor.downloader import (
+    ImageDownloader,
+    ImageDownloaderProtocol,
+    RetryingImageDownloader,
+)
 from audit.extractor.pipeline import OcrConfig, VlmConfig, process_page
 from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES
 from audit.linked_files import formats as linked_file_formats
@@ -718,6 +722,14 @@ async def run_crawl(
             count=len(semantic_analyzers),
             criteria=[a.criterion_sc for a in semantic_analyzers],
         )
+    connection = ConnectionWatch(
+        normalized_seed,
+        scan_id=scan_id,
+        reached=_has_loaded_page(conn, scan_id),
+        # A robots.txt that failed while the connection was down is read
+        # again once it is back (RobotsChecker.forget_failed).
+        on_back=[robots.forget_failed],
+    )
     ctx = _WorkerContext(
         conn=conn,
         config=config,
@@ -727,7 +739,9 @@ async def run_crawl(
         robots=robots,
         static=fetcher,
         js=js_holder,
-        downloader=downloader,
+        # An image whose download got no answer because the connection was
+        # lost is downloaded again once it is back (audit.crawler.connection).
+        downloader=RetryingImageDownloader(downloader, connection.wait_if_lost),
         blob_store=blob_store,
         ocr=ocr_config,
         vlm=vlm_config,
@@ -747,14 +761,7 @@ async def run_crawl(
             if _linked_files_on(config)
             else None
         ),
-        connection=ConnectionWatch(
-            normalized_seed,
-            scan_id=scan_id,
-            reached=_has_loaded_page(conn, scan_id),
-            # A robots.txt that failed while the connection was down is read
-            # again once it is back (RobotsChecker.forget_failed).
-            on_back=[robots.forget_failed],
-        ),
+        connection=connection,
     )
     _log_check_plan(
         config,
@@ -789,6 +796,9 @@ async def run_crawl(
             drive_button=functools.partial(download_with_button, user_agent=config.user_agent),
             # The scan's Google sign-in: the document check only.
             google=google_files,
+            # A document whose download got no answer because the connection
+            # was lost is downloaded again once it is back.
+            wait_if_lost=connection.wait_if_lost,
         )
     try:
         try:

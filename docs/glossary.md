@@ -370,16 +370,21 @@ is paused, not stopped:
 
 - The page that could not load goes back to the list of pages waiting to
   be checked. It is not counted as a page that could not be loaded.
+- An image or document (such as a PDF) that a page was downloading when
+  the connection was lost is downloaded again once it is back, instead of
+  being left out of the report or listed as a broken link.
 - Axcess checks every 10 seconds whether the site answers. It checks by
   opening a connection to the site's start address, without sending any
   request. It does not contact any other service.
-- When the site answers, the scan goes on by itself, and checks the pages
-  it put back.
+- When the site answers, the scan goes on by itself, checks the pages it
+  put back, and downloads again the images and documents that were cut off.
 
 The scan waits as long as it takes. **Stop scan** ends it as usual.
 
 This applies only to a site on the internet, and only after one of its
-pages has loaded. A site on your own network (such as `192.168.1.20`,
+pages has loaded. An image or document that fails with an answer from its
+server (such as "not found") is a broken file, not a lost connection, and
+is recorded at once. A site on your own network (such as `192.168.1.20`,
 `localhost` or a `.local` name) is not held: losing the internet does not
 cut you off from it, so a page there that fails is recorded at once. A
 scan whose first page never loads fails at once too, so a mistyped
