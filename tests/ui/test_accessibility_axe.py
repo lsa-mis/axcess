@@ -1582,9 +1582,10 @@ async def test_search_changes_a_setting_from_its_results(
         await page.keyboard.press("Enter")
 
         await playwright_async.expect(dialog).to_be_visible()
-        await playwright_async.expect(dialog.get_by_role("status")).to_have_text(
-            "Theme is now Dark."
-        )
+        # Search has two status messages: what a setting changed, and the
+        # result count for screen readers. Only the first one says this.
+        changed = dialog.get_by_role("status").filter(has_text="Theme is now")
+        await playwright_async.expect(changed).to_have_text("Theme is now Dark.")
         await playwright_async.expect(page.locator("html")).to_have_attribute("data-theme", "dark")
         await playwright_async.expect(dark).to_contain_text("Current setting")
         await playwright_async.expect(device).not_to_contain_text("Current setting")
