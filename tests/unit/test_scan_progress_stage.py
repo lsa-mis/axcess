@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import sqlite3
 
+from audit.crawler import live_progress
 from audit.db import queue
-from audit.web.server import _scan_progress
+from audit.web.server import _scan_progress, _scan_row_to_summary
 
 
 def _scan_with_jobs(conn: sqlite3.Connection, *, completed: int, pending: int) -> int:
@@ -46,3 +47,47 @@ def test_a_scan_below_its_page_limit_is_still_scanning(tmp_db: sqlite3.Connectio
     assert _scan_progress(tmp_db, scan_id, page_limit=5, pages_saved=3)["stage"] == "scanning"
     # Without a limit, waiting pages keep it scanning, as before.
     assert _scan_progress(tmp_db, scan_id, pages_saved=5)["stage"] == "scanning"
+
+
+def test_a_scan_waiting_for_its_connection_says_so(tmp_db: sqlite3.Connection) -> None:
+    """While the site does not answer, the stage, estimate and connection say so.
+
+    The scan is held by ``audit.crawler.connection``, which records the wait
+    in ``live_progress``; nothing about it is in the database.
+    """
+    scan_id = _scan_with_jobs(tmp_db, completed=3, pending=40)
+    live_progress.connection_lost(scan_id, host="bus.umich.edu", check_every_seconds=10.0)
+    try:
+        progress = _scan_progress(tmp_db, scan_id)
+        badge = _scan_row_to_summary(
+            {"id": scan_id, "seed_url": "https://bus.umich.edu/", "status": "running"}
+        )["waiting_for_connection"]
+        live_progress.connection_back(scan_id)
+        after = _scan_progress(tmp_db, scan_id)
+    finally:
+        live_progress.forget(scan_id)
+
+    assert progress["stage"] == "waiting_for_connection"
+    assert progress["eta"]["state"] == "waiting"
+    assert progress["connection"]["host"] == "bus.umich.edu"
+    assert progress["connection"]["check_every_seconds"] == 10
+    assert progress["connection"]["since"]
+    assert badge is True
+    # Back: scanning again, and the wait is no longer reported.
+    assert after["stage"] == "scanning"
+    assert after["connection"] is None
+
+
+def test_only_a_running_scan_can_be_waiting_for_its_connection(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    scan_id = _scan_with_jobs(tmp_db, completed=3, pending=0)
+    live_progress.connection_lost(scan_id, host="bus.umich.edu", check_every_seconds=10.0)
+    try:
+        summary = _scan_row_to_summary(
+            {"id": scan_id, "seed_url": "https://bus.umich.edu/", "status": "interrupted"}
+        )
+    finally:
+        live_progress.forget(scan_id)
+
+    assert summary["waiting_for_connection"] is False

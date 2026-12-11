@@ -97,6 +97,10 @@ it accepts requests.
    login scan is browser-only, except when it loads pages without running
    scripts: then the plain fetch goes through the signed-in browser's own
    request client (`AuthenticatedStaticFetcher`), never an anonymous one.
+   A page that fails to load is not recorded yet: the connection watch
+   (`src/audit/crawler/connection.py`) first checks that the site still
+   answers. If it does not, the page goes back to the queue without using a
+   try and the workers wait (see "When the connection is lost" below).
 3. **Record the page** with `_record_page`. The rendered HTML is stored
    gzipped, up to 2,000,000 uncompressed bytes, unless rendered storage is off.
 4. **Images.** `process_page` extracts images, stores them, and runs OCR and
@@ -326,6 +330,45 @@ nothing.
   by a protected scan.
 - Deleting a report never deletes blob files, because another report may use
   them.
+
+### When the connection is lost
+
+Added 2026-12-11, after report 25 (bus.umich.edu) lost its Wi-Fi mid-scan
+and recorded 508 pages as "could not be loaded" in 7 minutes.
+
+`ConnectionWatch` (`src/audit/crawler/connection.py`), one per crawl on
+`_WorkerContext.connection`:
+
+- After a page fails to load and before it is recorded,
+  `check_after_failure` opens a TCP connection to the start address's host
+  and port. If that fails, it raises `ConnectionLostError`; `_worker` puts the
+  job back with `queue.release` (no try used) and drops its row from
+  `live_progress`.
+- Every worker calls `wait_until_back` before it leases a job. While the
+  scan is held, the site is checked once every `CHECK_EVERY_SECONDS` (10),
+  by whichever waiter's turn comes first; any waiter can make the check, so
+  none depends on another staying alive. When the site answers, the robots.txt reads
+  that failed meanwhile are dropped (`RobotsChecker.forget_failed`) and the
+  scan goes on.
+- It applies only to a public site that has answered once in this scan
+  (`_has_loaded_page` covers a continued scan). A local site (private or
+  loopback address, `localhost`, `.local`, a name that resolves only to
+  private addresses) and a scan whose first page never loaded keep the old
+  behaviour.
+- The wait is in memory (`live_progress.connection`), like the page checks:
+  the progress API's `stage` is `waiting_for_connection` with a
+  `connection` object, and scan summaries carry `waiting_for_connection` for
+  the "Waiting for connection" badge. The time waited is left out of the
+  time estimate.
+
+Downloads a page starts get the same rule through `wait_if_lost`: the
+image downloader is wrapped in `RetryingImageDownloader`
+(`src/audit/extractor/downloader.py`), which checks only an
+`ImageUnreachableError` (no HTTP answer), and the document check
+(`LinkedFileTracker._check_one`) checks a `broken_link` or `timed_out`
+outcome. If the connection is lost, the download waits and is made again,
+robots.txt included. An HTTP error such as 404 is the file's own and is
+recorded at once.
 
 ### Resuming an interrupted crawl
 
@@ -576,6 +619,7 @@ for updates when the app window opens. This is what
 | --- | --- | --- |
 | The website you scan | Every scan: the plain HTTP fetch, the Chromium render, and, for a page read without the browser, Alfa's separate capture. A render also loads the page's own subresources from whatever hosts it names, such as CDNs. A scan whose start address is public loads no private address: the HTTP client and the browser's pages ask one rule, and Chromium refuses what a page loads. A private start address may load from any private address except link-local ones. Two gaps are listed in `crawler/scan_browser.py`. Only the click-through check's guard blocks cross-origin requests, and only while it operates controls. | `protected/egress.py` (`ScanAddressRule`), `crawler/scan_browser.py`, `crawler/fetcher.py`, `crawler/js_fetcher.py`, `analyzer/alfa.py`, `analyzer/interaction/safety.py` |
 | The website you scan, from the page inspector | Opening a stored page: the capture gets the page's URL as `<base href>`, so the reviewer's browser loads that site's fonts and images live. Its stylesheets load live too, unless the scan saved the copy's CSS (`saved_copy_styles`, served by `/api/scans/{id}/pages/{page}/saved-styles.css`), which newer scans do. Its scripts never run. With no stored capture, the server renders the page again in a throwaway browser. | `frontend/src/routes/Inspector.tsx`, `web/page_inspector.py` |
+| The website you scan, while a scan waits for it | Only after a page, image or document download got no answer, and every 10 seconds while the scan waits: a TCP connection to the start address's host and port, closed at once without sending anything. No other service is asked whether the internet is up. | `crawler/connection.py` |
 | Sign-in and two-factor services | Login scans only, while you sign in | `protected/session.py`, `protected/egress.py` |
 | Ollama, if you use it | The vision model, the visual reading-order check, the AI language checks, and one model-list request when the New scan form opens. The default address is `http://localhost:11434` (`AUDIT_OLLAMA_BASE_URL`). Axcess never pulls a model. | `config.py`, `web/server.py` |
 | `api.github.com`, desktop app only | The update check, each time the app window opens (on macOS, also when the Dock icon reopens a closed window), until a newer release has been offered. It is skipped when the app runs unpackaged in development and when `AXCESS_DISABLE_UPDATE_CHECK=1`, and nothing downloads without a click. | `desktop/src/updates.cjs`, `desktop/src/main.cjs` |

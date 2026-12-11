@@ -58,6 +58,7 @@ from audit.analyzer.vlm.vision import OllamaVisionProvider
 from audit.blob_store import BlobStore
 from audit.config import get_settings
 from audit.crawler import live_progress, url_policy
+from audit.crawler.connection import ConnectionLostError, ConnectionWatch
 from audit.crawler.fetcher import FetchError, FetchResult, PageFetcher, StaticFetcher
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.links import discover_links
@@ -81,7 +82,11 @@ from audit.crawler.url_policy import (
 from audit.db import crawl_coverage, queue, repo
 from audit.db.reports import end_scan
 from audit.db.schema import write_batch
-from audit.extractor.downloader import ImageDownloader, ImageDownloaderProtocol
+from audit.extractor.downloader import (
+    ImageDownloader,
+    ImageDownloaderProtocol,
+    RetryingImageDownloader,
+)
 from audit.extractor.pipeline import OcrConfig, VlmConfig, process_page
 from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES
 from audit.linked_files import formats as linked_file_formats
@@ -717,6 +722,14 @@ async def run_crawl(
             count=len(semantic_analyzers),
             criteria=[a.criterion_sc for a in semantic_analyzers],
         )
+    connection = ConnectionWatch(
+        normalized_seed,
+        scan_id=scan_id,
+        reached=_has_loaded_page(conn, scan_id),
+        # A robots.txt that failed while the connection was down is read
+        # again once it is back (RobotsChecker.forget_failed).
+        on_back=[robots.forget_failed],
+    )
     ctx = _WorkerContext(
         conn=conn,
         config=config,
@@ -726,7 +739,9 @@ async def run_crawl(
         robots=robots,
         static=fetcher,
         js=js_holder,
-        downloader=downloader,
+        # An image whose download got no answer because the connection was
+        # lost is downloaded again once it is back (audit.crawler.connection).
+        downloader=RetryingImageDownloader(downloader, connection.wait_if_lost),
         blob_store=blob_store,
         ocr=ocr_config,
         vlm=vlm_config,
@@ -746,6 +761,7 @@ async def run_crawl(
             if _linked_files_on(config)
             else None
         ),
+        connection=connection,
     )
     _log_check_plan(
         config,
@@ -780,6 +796,9 @@ async def run_crawl(
             drive_button=functools.partial(download_with_button, user_agent=config.user_agent),
             # The scan's Google sign-in: the document check only.
             google=google_files,
+            # A document whose download got no answer because the connection
+            # was lost is downloaded again once it is back.
+            wait_if_lost=connection.wait_if_lost,
         )
     try:
         try:
@@ -1230,6 +1249,20 @@ def _has_outstanding_work(conn: sqlite3.Connection, scan_id: int) -> bool:
     return bool(row["n"])
 
 
+def _has_loaded_page(conn: sqlite3.Connection, scan_id: int) -> bool:
+    """True when a page of ``scan_id`` has loaded, in this run or an earlier one.
+
+    The connection watch holds a scan only after its site has answered once,
+    so a continued scan that starts with no connection waits for it, while a
+    new scan of an address that never answers fails at once.
+    """
+    row = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM pages WHERE scan_id = ? AND status_code IS NOT NULL) AS n",
+        (scan_id,),
+    ).fetchone()
+    return bool(row["n"])
+
+
 def _purge_out_of_scope_jobs(
     conn: sqlite3.Connection,
     *,
@@ -1628,6 +1661,13 @@ class _WorkerContext:
     sitemap_read: asyncio.Event = field(default_factory=lambda: _set_event())
     sitemap_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     sitemap_queued: bool = False
+    # Whether the site can still be reached. A page that fails to load is
+    # checked against it before it is recorded; when the site cannot be
+    # reached the page goes back to the queue and the workers wait
+    # (``audit.crawler.connection``). The default has no site, so it never
+    # holds a worker: a context built without it (as in the worker tests)
+    # records failed pages at once, as before.
+    connection: ConnectionWatch = field(default_factory=ConnectionWatch)
 
 
 async def _build_vlm(
@@ -1762,6 +1802,10 @@ async def _worker(ctx: _WorkerContext) -> None:
     while True:
         if ctx.browser_closed:
             return
+        # No new page while the site cannot be reached: one worker checks
+        # it every few seconds, the rest wait here, and all go on when it
+        # answers (audit.crawler.connection).
+        await ctx.connection.wait_until_back()
         # Pages being loaded count as taken. Counting only loaded pages let
         # each idle worker start another page while the first ones were
         # still loading or in their checks: a 2-page scan saved 7, and a
@@ -1797,6 +1841,15 @@ async def _worker(ctx: _WorkerContext) -> None:
             with live_progress.page(ctx.scan_id, str(job.payload["url"]), _tracked_checks(ctx)):
                 await _process_job(ctx, job)
             queue.complete(ctx.conn, job.id)
+        except ConnectionLostError:
+            # The site could not be reached when this page failed, so the
+            # page is not recorded as one that could not be loaded. It goes
+            # back to the queue without using a try, as with a closed
+            # browser below, and is checked once the connection is back.
+            # Recording it failed every waiting page of report 25 in 7
+            # minutes after the Wi-Fi dropped (2026-12-10).
+            queue.release(ctx.conn, job.id)
+            live_progress.forget_page(ctx.scan_id, str(job.payload["url"]))
         except Exception as exc:  # record and move on
             if ctx.js is not None and ctx.js.browser_closed:
                 # Not the page's fault, so the page keeps its tries and the
@@ -2188,6 +2241,9 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             # rather than save this one without its browser checks.
             if ctx.js.browser_closed:
                 raise
+            # Nor fall back when the site cannot be reached at all: the
+            # page waits for the connection instead (_worker).
+            await ctx.connection.check_after_failure()
             # Fall back to the plain fetch that was skipped. Escalation
             # always had a static result to keep when the browser failed,
             # and a degraded page beats no page at all.
@@ -2197,6 +2253,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 try:
                     result = await ctx.static.fetch(url)
                 except FetchError as static_exc:
+                    await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(static_exc))
                     ctx.summary.errors += 1
                     _record_page(ctx, url, status_code=None, result=None, render_mode="static")
@@ -2213,9 +2270,11 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                     result = await (await ctx.js.get()).fetch(url)
                     render_mode = "js"
                 except FetchError as exc:
-                    # A closed browser is not this page failing (_worker).
+                    # A closed browser is not this page failing (_worker),
+                    # and neither is a site that cannot be reached at all.
                     if ctx.js.browser_closed:
                         raise
+                    await ctx.connection.check_after_failure()
                     # The class only, never the message or the URL. A protected
                     # target's address and a failure string can both carry session
                     # detail, which is why this branch stays quiet where its public
@@ -2236,6 +2295,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 try:
                     result = await ctx.static.fetch(url)
                 except FetchError as exc:
+                    await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(exc))
                     ctx.summary.errors += 1
                     _record_page(ctx, url, status_code=None, result=None, render_mode="static")
@@ -2250,9 +2310,12 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             result = await js_fetcher.fetch(url)
             render_mode = "js"
         except FetchError as exc:
-            # A closed browser is not this page failing (_worker).
+            # A closed browser is not this page failing (_worker). Nor is a
+            # site that stopped answering between the two loads: the page
+            # is checked again, with its browser checks, once it answers.
             if ctx.js.browser_closed:
                 raise
+            await ctx.connection.check_after_failure()
             log.warning("crawl.js_fetch_failed", url=url, error=str(exc))
             browser_failure = str(exc)
 
@@ -2265,6 +2328,8 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         ctx, url, status_code=result.status_code, result=result, render_mode=render_mode
     )
     ctx.summary.pages_fetched += 1
+    # The site answered, so a later failure may mean the connection is lost.
+    await ctx.connection.page_loaded()
     ctx.unfetched.discard(job.id)
     _log_page_checks_not_run(
         ctx, url, result, render_mode=render_mode, browser_failure=browser_failure

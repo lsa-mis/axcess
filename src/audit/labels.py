@@ -210,6 +210,11 @@ SCAN_STATUS_LABEL: dict[str, str] = {
 #: An interrupted scan that Continue scan can carry on.
 SCAN_NOT_FINISHED_LABEL = "Not finished"
 
+#: A running scan held until its site answers again, after the connection
+#: was lost (``audit.crawler.connection``). Mirrors ``SCAN_WAITING_LABEL``
+#: in ``terms.ts``.
+SCAN_WAITING_LABEL = "Waiting for connection"
+
 SCAN_END_LABEL: dict[str, str] = {
     "running": "Still scanning",
     "all_found": "Visited every page it was allowed to",

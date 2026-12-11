@@ -10,6 +10,12 @@ export function formatScanEta(
   if (eta.state === "finalizing") {
     return "Usually less than 30 seconds";
   }
+  // Nothing moves while the scan waits for its site, so no time can be
+  // given; the estimate comes back, without the time spent waiting, once
+  // the scan goes on.
+  if (eta.state === "waiting") {
+    return "Not known while the scan waits for the connection";
+  }
   if (eta.min_seconds == null || eta.max_seconds == null) {
     return "Working out the time from how fast pages load";
   }

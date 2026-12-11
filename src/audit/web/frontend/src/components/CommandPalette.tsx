@@ -240,7 +240,7 @@ function SearchPanel({ onClose, scanId }: { onClose: () => void; scanId?: number
           id: `scan-${s.id}`,
           group: "Reports",
           label,
-          sublabel: `Report #${s.id} · ${scanStatusLabel(s.status, s.can_continue)}`,
+          sublabel: `Report #${s.id} · ${scanStatusLabel(s.status, s.can_continue, s.waiting_for_connection)}`,
           to: `/scans/${s.id}`,
         });
       }

@@ -719,6 +719,43 @@ async def test_reports_page_has_no_last_scanned_card_but_shows_a_running_scan(
     assert not violations, _render_violations(violations)
 
 
+async def test_a_scan_waiting_for_its_connection_says_so_on_reports(new_page: Any) -> None:
+    """The banner and the status badge say it waits, not "Scanning" (2026-12-11).
+
+    A scan whose site stopped answering is held until it answers again
+    (audit/crawler/connection.py). Its progress is not served here, so the
+    banner reads the list's own ``waiting_for_connection``.
+    """
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    held = {**_scan(20, "running", site="https://site3.example/"), "waiting_for_connection": True}
+    sites = [
+        {
+            "site_url": "https://site3.example/",
+            "scan_count": 1,
+            "report_count": 0,
+            "most_recent": held,
+            "most_recent_report": None,
+            "most_recent_report_issue_count": None,
+            "most_recent_report_occurrence_count": None,
+            "scans": [held],
+        },
+    ]
+    page = await _open_reports(new_page, sites)
+    await playwright_async.expect(
+        page.get_by_text(re.compile(r"^Waiting for the connection to site3\.example"))
+    ).to_be_visible()
+    await playwright_async.expect(page.get_by_text(re.compile(r"^Scanning site3"))).to_have_count(0)
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    await table.get_by_role("button", name=re.compile("site3.example")).click()
+    # The row's badge; a second copy, for the other layout, is hidden at 320 px.
+    await playwright_async.expect(
+        table.get_by_label("Scan status: Waiting for connection").locator("visible=true")
+    ).to_have_text("Waiting for connection")
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+
 async def test_back_brings_the_table_back_as_it_was(new_page: Any) -> None:
     """Sort, search, open sites and scroll survive going to a report and back.
 

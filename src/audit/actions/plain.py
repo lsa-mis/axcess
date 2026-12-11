@@ -42,6 +42,7 @@ from audit.labels import (
     SCAN_END_LABEL,
     SCAN_NOT_FINISHED_LABEL,
     SCAN_STATUS_LABEL,
+    SCAN_WAITING_LABEL,
     STATUS_LABEL,
     SUGGESTION_AUDIENCE_LABEL,
     SUGGESTION_CHECK_LABEL,
@@ -125,6 +126,8 @@ def _when(value: str | None) -> str:
 def _scan_status(report: dict[str, Any]) -> str:
     if report["status"] == "interrupted" and report.get("can_continue"):
         return SCAN_NOT_FINISHED_LABEL
+    if report["status"] == "running" and report.get("waiting_for_connection"):
+        return SCAN_WAITING_LABEL
     return SCAN_STATUS_LABEL.get(report["status"], text(report["status"]))
 
 

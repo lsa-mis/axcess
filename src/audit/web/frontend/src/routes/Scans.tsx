@@ -1084,7 +1084,7 @@ function ScanRow({
             in the comment on this route. A word, not a colour (SC 1.4.1). */}
         {scan.status !== "completed" && (
           <span className="ml-2 font-sans">
-            <ScanStatusBadge value={scan.status} canContinue={scan.can_continue} />
+            <ScanStatusBadge value={scan.status} canContinue={scan.can_continue} waiting={scan.waiting_for_connection} />
           </span>
         )}
       </RowHeader>
@@ -1214,7 +1214,7 @@ function SizerRows({ sites }: { sites: readonly SiteGroup[] }) {
                     <span className="inline-flex items-center px-1 font-semibold">Report #{scan.id}</span>
                     {scan.status !== "completed" && (
                       <span className="ml-2 font-sans">
-                        <ScanStatusBadge value={scan.status} canContinue={scan.can_continue} />
+                        <ScanStatusBadge value={scan.status} canContinue={scan.can_continue} waiting={scan.waiting_for_connection} />
                       </span>
                     )}
                   </>,

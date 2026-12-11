@@ -3,6 +3,7 @@ import { checkedCountText, checkedShare } from "../lib/scanProgress";
 import type { ScanSummary, SiteGroup } from "../api/types";
 import { siteLabel } from "./ReportCrumb";
 import { Card } from "./ui";
+import { cn } from "../lib/cn";
 import { useScanQuery } from "../hooks/useScanQuery";
 
 /**
@@ -28,6 +29,15 @@ export default function RunningScanNotice({ sites }: { sites: SiteGroup[] }) {
 /**
  * The scan running now, with how far it has got: a percent first, then the page counts it comes from. It refreshes while the
  * scan runs. The bar is decoration: the sentence above says the same in words.
+ *
+ * While the scan waits for its site to answer, usually because the internet
+ * connection was lost (audit/crawler/connection.py), the sentence starts
+ * "Waiting for the connection to" instead of "Scanning", and the dot stops
+ * pulsing: the pulse says pages are moving, and none are. Read from the
+ * scan's progress, which this banner refreshes every few seconds, and from
+ * the list's own flag until the first refresh arrives. The reason and what
+ * happens next are on the scan's page, one link away ("View progress"), so
+ * the banner stays one line.
  */
 function RunningScanBanner({ scan }: { scan: ScanSummary }) {
   const { data } = useScanQuery(scan.id, { refetchInterval: PROGRESS_REFRESH_MS });
@@ -36,16 +46,20 @@ function RunningScanBanner({ scan }: { scan: ScanSummary }) {
   // the scan's own page (checkedShare).
   const share = checkedShare(progress, data?.coverage.page_limit);
   const { found, percent } = share;
+  const held = progress ? progress.stage === "waiting_for_connection" : Boolean(scan.waiting_for_connection);
   return (
     <Card className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-umich-blue/30 bg-umich-blue/5 p-4">
       <div className="min-w-0 flex-1 basis-72">
         <p className="flex items-center gap-2 text-sm text-fg">
           <span
-            className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-umich-maize motion-reduce:animate-none"
+            className={cn(
+              "inline-block h-2 w-2 shrink-0 rounded-full bg-umich-maize",
+              !held && "animate-pulse motion-reduce:animate-none",
+            )}
             aria-hidden
           />
           <span className="break-all">
-            Scanning <strong>{siteLabel(scan.seed_url)}</strong>
+            {held ? "Waiting for the connection to" : "Scanning"} <strong>{siteLabel(scan.seed_url)}</strong>
             {found > 0 && (
               <>
                 {" · "}

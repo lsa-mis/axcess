@@ -182,6 +182,12 @@ _UNPINNED_PATHS: dict[tuple[str, str], str] = {
         "The detail is read for the first axe issue type, which maps to one criterion; "
         "the issues list pins the same IssueRow field from the seeded link-name row."
     ),
+    ("GET /api/scans/{scan_id}", "body.progress.connection"): (
+        "Set only while a running scan waits for its site to answer "
+        "(audit.crawler.connection); held, the seeded running scan would lose its "
+        "time estimate, which this variant pins. tests/unit/test_scan_progress_stage.py "
+        "pins the field's values and the UI test the page that reads them."
+    ),
     ("GET /api/capabilities/local-analysis", "body.semantic.ready_models"): _OFFLINE_OLLAMA,
     ("GET /api/capabilities/local-analysis", "body.vision.installed_size_bytes"): _OFFLINE_OLLAMA,
     ("GET /api/sites", "body[].most_recent.rule_checks"): _OTHER_SITE_SCAN,
