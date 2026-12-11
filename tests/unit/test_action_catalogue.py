@@ -66,8 +66,11 @@ def test_an_action_sends_names_its_route_takes(
         if not field.exclude
     }
     in_path = set(re.findall(r"\{(\w+)", action.path))
-    # A picture's content hash is not given: it is read first.
-    assert in_path <= sent or (action.picture and action.fill)
+    if action.picture and action.fill:
+        # What is given finds the picture's content hash, and only that is sent.
+        assert set(re.findall(r"\{(\w+)", action.fill[0])) <= sent
+        sent = set(action.input.model_construct().wire())
+    assert in_path <= sent
     if action.method != "GET":
         return
     route = routes[f"GET {action.path}"]

@@ -401,7 +401,15 @@ def test_images_are_listed_shown_and_changed_together(
     assert "BUY OUR WIDGETS TODAY" in " ".join(lines)
     statuses, _ = _do(client, "image statuses", report=scan_id, status="new")
     assert number in [row["image"] for row in statuses["images"]]
-    changed, _ = _do(client, "image set-status-many", images=[number], status="in-progress")
+    with pytest.raises(ActionError, match="Give a reason"):
+        _do(client, "image set-status-many", images=[number], status="in-progress")
+    changed, _ = _do(
+        client,
+        "image set-status-many",
+        images=[number],
+        status="in-progress",
+        reason="Asked the designer",
+    )
     assert changed["updated"] == 1
     statuses, _ = _do(client, "image statuses", report=scan_id, status="in-progress")
     assert [row["image"] for row in statuses["images"]] == [number]

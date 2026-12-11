@@ -61,7 +61,10 @@ def _run(name: str, handler: Handler, **given: Any) -> Any:
 
 
 def _answer(status: int, body: Any) -> Handler:
-    return lambda _request: httpx.Response(status, json=body)
+    # Not ``json=body``: httpx sends nothing for None, and the server sends "null".
+    return lambda _request: httpx.Response(
+        status, content=json.dumps(body), headers={"content-type": "application/json"}
+    )
 
 
 # ---------------------------------------------------------------- catalogue
@@ -201,7 +204,8 @@ def test_a_criterion_without_a_manual_check_is_not_found() -> None:
 def test_an_expert_review_is_sent_only_what_changes() -> None:
     update = _action("expert-review update").input
     sent = update(report=2, status="complete", methods_used="NVDA").wire()
-    assert {name: value for name, value in sent.items() if name != "report"} == {
+    assert sent == {
+        "scan_id": 2,
         "status": "completed",
         "methods_note": "NVDA",
     }
