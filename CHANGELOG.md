@@ -10,6 +10,14 @@ merge.
 
 ### Added
 
+- New scan: **Scanning browser window** replaces the "Show the scanning
+  browser window" switch with three choices: **Hidden** (the default, as
+  before), **Shown**, and **Open but minimized**, a real browser window kept
+  minimized for the whole scan. In a sign-in scan it keeps scanning in the
+  window you signed in to, without copying your sign-in to a hidden
+  browser. In a public scan each page opens its own window, which shows for
+  a moment before it is minimized. On the command line and for AI agents it
+  is `minimize_browser`.
 - New scan: **Check that forms describe their errors** (WCAG 3.3.1 Error
   Identification), on by default for public websites and never in sign-in
   scans. It presses
