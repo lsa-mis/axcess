@@ -543,9 +543,14 @@ How it works:
    waiting sign-in at once.
 5. By default, the session's cookies and storage are copied in memory into a
    new headless Chromium, and the sign-in window closes; if it was already
-   closed, the kept copy is used. With "Show the scanning browser window",
-   the scan reuses the signed-in tabs instead, or a visible window reopened
-   from the kept copy.
+   closed, the kept copy is used. With "Scanning browser window" set to
+   Shown or Open but minimized, the scan reuses the signed-in tabs instead,
+   or a visible window reopened from the kept copy. Open but minimized keeps
+   that window minimized for the whole scan, with no default viewport, a
+   cover tab in front and new tabs refused in the page
+   (`src/audit/crawler/minimized_browser.py`, from Regan Maharjan's
+   commit 21bc0e59). A public scan can be minimized the same way; each of
+   its pages opens a window, which shows for a moment first.
    The scan gets one signed-in tab per worker ("Pages at once (workers)",
    the same field and name as on the public form: 4 by default, at most 8
    here; the interface never says "tabs"). Cookies, local storage and IndexedDB are shared by

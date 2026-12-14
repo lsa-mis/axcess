@@ -1096,6 +1096,11 @@ class ScanChoices(ActionInput):
         "occurrence found after a click.",
     )
     show_browser: bool | None = _choice("show_browser", "Show the scanning browser window.")
+    minimize_browser: bool | None = _choice(
+        "minimize_browser",
+        "Open the scanning browser but keep its window minimized; turns on show_browser. A "
+        "sign-in scan then stays in the browser you signed in to.",
+    )
     requests_per_second: float | None = _choice(
         "rps", "Page requests per second. Raise it only if the site owner agrees.", ge=0.1, le=50
     )
@@ -1163,6 +1168,8 @@ class ScanChoices(ActionInput):
             raise ValueError("Sending empty forms needs the form check.")
         if self.google_sign_in and self.document_check is False:
             raise ValueError("The Google sign-in is for the document check. Keep that check on.")
+        if self.minimize_browser and self.show_browser is False:
+            raise ValueError("A minimized browser window is a shown one. Keep show_browser on.")
         return self
 
     def wire(self) -> dict[str, Any]:
@@ -1184,6 +1191,10 @@ class ScanChoices(ActionInput):
             stored.pop("send_empty_forms", None)
         if self.document_check is False:
             stored.pop("google_sign_in", None)
+        if self.show_browser is False:
+            stored.pop("minimize_browser", None)
+        if self.minimize_browser:
+            sent["show_browser"] = True
         return {**stored, **sent}
 
     def _search(self) -> dict[str, Any]:

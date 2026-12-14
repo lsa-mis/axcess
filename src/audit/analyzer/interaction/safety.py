@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -63,6 +63,27 @@ class Submission:
             and request.is_navigation_request()
             and (got.scheme, got.netloc, got.path) == (want.scheme, want.netloc, want.path)
         )
+
+
+# Pages being explored right now, and where each one's discovered URLs go.
+_REFUSED_POPUP_SINKS: dict[Page, Callable[[str], None]] = {}
+
+
+def report_refused_popup(page: Page, url: str) -> None:
+    """Remember where a popup was headed when it was refused before it existed.
+
+    The guard below learns a new-tab destination from the popup's first
+    request. A browser kept minimized must not open tabs at all (a new tab
+    raises its window), so it refuses ``window.open`` in the page
+    (``crawler.minimized_browser``), and there is no request to learn from.
+    Whoever refused it reports the destination here instead, and it is
+    remembered exactly as the request would have been. Outside exploration
+    there is nothing to feed, as before. Regan Maharjan's, from commit
+    21bc0e59.
+    """
+    sink = _REFUSED_POPUP_SINKS.get(page)
+    if sink is not None:
+        sink(url)
 
 
 def safe_url(url: str, blocked_labels: Sequence[str]) -> bool:
@@ -118,15 +139,13 @@ async def exploration_guard(
         enqueue: scope, the blocklist, and whether the URL was already fetched
         or queued for this scan.
         """
-        if len(urls) >= 1000:
-            return
         with suppress(Exception):
-            if (
-                request.is_navigation_request()
-                and request.method == "GET"
-                and safe_url(request.url, blocked_labels)
-            ):
-                urls.add(request.url)
+            if request.is_navigation_request() and request.method == "GET":
+                remember_url(request.url)
+
+    def remember_url(url: str) -> None:
+        if len(urls) < 1000 and safe_url(url, blocked_labels):
+            urls.add(url)
 
     async def guard(route: Route) -> None:
         nonlocal blocked
@@ -206,6 +225,7 @@ async def exploration_guard(
         raise RuntimeError("Interaction exploration requires blocked service workers")
 
     async def lift() -> None:
+        _REFUSED_POPUP_SINKS.pop(page, None)
         for popup in popups:
             with suppress(Exception):
                 await popup.close()
@@ -222,6 +242,7 @@ async def exploration_guard(
         # in place with no cleanup, refusing every later request in the
         # context (seen with the form error check on a real page).
         await page.context.route("**/*", guard)
+        _REFUSED_POPUP_SINKS[page] = remember_url
         yield
     finally:
         # Finish lifting the guard even when a time limit cancels the caller

@@ -488,6 +488,11 @@ export interface NewScanPayload {
   static_only: boolean;
   /** Show Axcess' Playwright page navigation on the computer running Axcess. */
   show_browser: boolean;
+  /**
+   * With `show_browser`: keep the browser's windows minimized ("Open but
+   * minimized"). Ignored without `show_browser`.
+   */
+  minimize_browser: boolean;
   /** DOM rule engine selection. `both` retains distinct evidence per engine. */
   scan_engine: "axe" | "alfa" | "both";
   /** Skip clicking controls and re-running axe in newly revealed DOM states. */
@@ -610,6 +615,8 @@ export interface LocalLoginScanPayload {
   static_only: boolean;
   /** Keep the signed-in browser visible instead of transferring to headless Chromium. */
   show_browser?: boolean;
+  /** With `show_browser`: scan in the signed-in browser, kept minimized. */
+  minimize_browser?: boolean;
   /** DOM rule engines run against the signed-in application scope. */
   scan_engine: ProtectedScanEngine;
   axe_level: "A" | "AA" | "AAA";
@@ -733,6 +740,8 @@ export interface LocalLoginScanState {
   error: string | null;
   /** True once the login session has transferred to the headless scan browser. */
   browser_backgrounded?: boolean;
+  /** True once the scan runs in the signed-in browser, kept minimized. */
+  browser_minimized?: boolean;
   message?: string;
 }
 

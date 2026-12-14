@@ -1,8 +1,9 @@
 import { Select } from "../ui";
-import { GROUPS, NUMBERS, SIGN_IN_NOTES, SWITCHES, USER_AGENT } from "./copy";
+import { BROWSER_WINDOW, GROUPS, NUMBERS, SIGN_IN_NOTES, SWITCHES, USER_AGENT } from "./copy";
 import type { GroupProps } from "./groupProps";
 import NumberField from "./NumberField";
-import { isFixed, switchOn, switchPatch } from "./scanPolicy";
+import PillGroup from "./PillGroup";
+import { browserWindow, browserWindowPatch, isFixed, switchOn, switchPatch } from "./scanPolicy";
 import SettingsGroup, { SwitchList } from "./SettingsGroup";
 import SwitchRow from "./SwitchRow";
 import TextField from "./TextField";
@@ -34,7 +35,26 @@ const USER_AGENT_OPTIONS = [
  * shows its name, so the fieldset is `plain` and its legend is for a screen
  * reader only.
  *
- * The browser the site sees (user agent) is last, after the switches about
+ * "Scanning browser window" is one choice of three: Hidden (headless, the
+ * default), Shown, or Open but minimized (2026-12-14). It replaced the
+ * "Show the scanning browser window" switch when "Open but minimized" was
+ * added. Rejected: a second switch, "Keep the window minimized", under the
+ * first, which was the first request. Both switches would have decided
+ * whether a window is on screen, and "shown, but minimized" and "not shown"
+ * would have been two settings for what looks like one result; the
+ * developer chose the single control (2026-12-14). W3C COGA, "Making
+ * Content Usable" (https://www.w3.org/TR/coga-usable/), paraphrased: one
+ * way to do one thing, and no two controls for one function; SC 3.2.4
+ * Consistent Identification, Level AA. It is the shared `PillGroup` in its
+ * `list` layout: native radios in a fieldset with a legend (H71), arrow
+ * keys between choices, and each choice's hint as its description, because
+ * the three need a sentence each to tell apart, which segments on one line
+ * cannot hold. The hint says what each choice costs, and what differs
+ * behind a sign-in. Offered on both forms: the developer chose to offer
+ * "Open but minimized" for public scans too, whose windows flash on screen
+ * one per page (2026-12-14), and the hint says so.
+ *
+ * The browser the site sees (user agent) is last, after the choice about
  * the browser window: it is a browser setting too, and it is the one most
  * people never change. One shared `Select` lists Axcess's own name first
  * (the default), then current browsers by name and device, then "Type your
@@ -111,15 +131,33 @@ export default function SpeedGroup({ settings, update, policy, errors, fieldIds 
             hint={login ? `${SWITCHES.static_only.hint} ${SIGN_IN_NOTES.staticOnly}` : SWITCHES.static_only.hint}
           />
         )}
-        {!isFixed(policy, "show_browser") && (
-          <SwitchRow
-            checked={switchOn(settings, "show_browser")}
-            onChange={(on) => update(switchPatch(settings, "show_browser", on))}
-            label={SWITCHES.show_browser.label}
-            hint={SWITCHES.show_browser.hint}
-          />
-        )}
       </SwitchList>
+      {!isFixed(policy, "show_browser") && (
+        <PillGroup
+          name="browser-window"
+          layout="list"
+          label={BROWSER_WINDOW.label}
+          value={browserWindow(settings)}
+          onChange={(choice) => update(browserWindowPatch(choice))}
+          options={[
+            {
+              value: "hidden",
+              label: BROWSER_WINDOW.hidden.label,
+              hint: login
+                ? `${BROWSER_WINDOW.hidden.hint} ${BROWSER_WINDOW.hidden.loginNote}`
+                : BROWSER_WINDOW.hidden.hint,
+            },
+            { value: "shown", label: BROWSER_WINDOW.shown.label, hint: BROWSER_WINDOW.shown.hint },
+            {
+              value: "minimized",
+              label: BROWSER_WINDOW.minimized.label,
+              hint: `${BROWSER_WINDOW.minimized.hint} ${
+                login ? BROWSER_WINDOW.minimized.loginNote : BROWSER_WINDOW.minimized.publicNote
+              }`,
+            },
+          ]}
+        />
+      )}
       {!isFixed(policy, "user_agent_choice") && (
         <div className="flex min-w-0 flex-col gap-3">
           <Select

@@ -46,6 +46,12 @@ from audit.analyzer.visual import VisualFinding, VisualProbe
 from audit.crawler import live_progress
 from audit.crawler.fetcher import FetchError, FetchResult
 from audit.crawler.frame_snapshot import SavedFrame, capture_frames
+from audit.crawler.minimized_browser import (
+    MinimizedWindows,
+    open_cover_tab,
+    prepare_minimized_context,
+    prepare_scan_tab,
+)
 from audit.crawler.render_detect import looks_like_authentication_page
 from audit.crawler.scan_browser import PageGuard, guard_page, launch_scan_browser
 from audit.crawler.search import SearchExplorer
@@ -289,6 +295,7 @@ class JsFetcher:
         private_context: bool = False,
         max_rendered_html_chars: int | None = None,
         headless: bool = True,
+        minimized: bool = False,
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
         http_credentials: Mapping[str, Any] | None = None,
@@ -378,6 +385,12 @@ class JsFetcher:
         # watch page navigation. Protected scans inject their already-headed
         # shared context and ignore this launch preference.
         self._headless = headless
+        # "Open but minimized" (New scan): a visible browser whose windows
+        # are kept minimized (``crawler.minimized_browser``). Only with a
+        # visible browser of this fetcher's own; a sign-in scan's session
+        # minimizes its own browser.
+        self._minimized = minimized and not headless and shared_context is None
+        self._minimizer: MinimizedWindows | None = None
         self._search_explorer = search_explorer
         # Save the page's CSS beside its saved copy (and each captured
         # state's), so the inspector need not fetch it from the live site.
@@ -399,6 +412,12 @@ class JsFetcher:
 
         self._pw = await async_playwright().start()
         self._browser = await launch_scan_browser(self._pw, headless=self._headless)
+        if self._minimized:
+            browser = self._browser
+            self._minimizer = MinimizedWindows(
+                lambda: [page for context in browser.contexts for page in context.pages]
+            )
+            await self._minimizer.start()
         return self
 
     async def __aexit__(
@@ -407,6 +426,9 @@ class JsFetcher:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
+        if self._minimizer is not None:
+            await self._minimizer.stop()
+            self._minimizer = None
         if self._browser is not None:
             await self._browser.close()
             self._browser = None
@@ -456,12 +478,20 @@ class JsFetcher:
                 raise RuntimeError("JsFetcher browser is unavailable")
             ctx = await browser.new_context(
                 user_agent=self._user_agent,
-                viewport=self._viewport,
+                # A minimized window has no default viewport, or Playwright
+                # would resize (and so show) it; its tab is sized below.
+                **(
+                    {"no_viewport": True}
+                    if self._minimizer is not None
+                    else {"viewport": self._viewport}
+                ),
                 service_workers="block",
                 accept_downloads=False,
                 http_credentials=self._http_credentials,
             )
             owns_context = True
+            if self._minimizer is not None:
+                await prepare_minimized_context(ctx)
         page: Page | None = None
         guard: PageGuard | None = None
         pooled_page = False
@@ -473,6 +503,11 @@ class JsFetcher:
                 pooled_page = True
             else:
                 page = await ctx.new_page()
+                if self._minimizer is not None:
+                    await prepare_scan_tab(page, self._viewport)
+                    # Opened after the scan tab, so it is the one in front.
+                    cover = await open_cover_tab(ctx)
+                    self._minimizer.watch(ctx, scan_pages=(page,), cover=cover)
                 if self._address_rule is not None:
                     guard = await guard_page(
                         page, self._address_rule, credentials=self._http_credentials
@@ -901,6 +936,8 @@ class JsFetcher:
             if pooled_page and page is not None and self.tab_pool is not None:
                 await self.tab_pool.release(page)
             elif owns_context:
+                if self._minimizer is not None:
+                    self._minimizer.release(ctx)
                 await ctx.close()
             elif page is not None:
                 with contextlib.suppress(Exception):

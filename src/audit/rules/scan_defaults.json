@@ -12,6 +12,7 @@
     "skip_vlm": true,
     "static_only": false,
     "show_browser": false,
+    "minimize_browser": false,
     "scan_engine": "axe",
     "skip_interaction": false,
     "skip_keyboard": false,

@@ -605,6 +605,7 @@ const SETTING_NAMES: Record<string, string> = {
   search: "Search",
   rps: "Pages per second",
   browser_headless: "Show the browser",
+  browser_minimized: "Keep the browser minimized",
   // The New scan label, word for word.
   user_agent: "Browser the site sees (user agent)",
   resumable: "Resume after a stop",

@@ -49,6 +49,8 @@ _CUSTOM_FORM: dict[str, Any] = {
     "skip_vlm": False,
     "static_only": False,
     "show_browser": True,
+    # "Open but minimized": only with show_browser, which is on here.
+    "minimize_browser": True,
     "scan_engine": "both",
     "skip_interaction": True,
     "skip_keyboard": True,
@@ -165,6 +167,30 @@ def test_google_sign_in_round_trips_with_the_document_check() -> None:
     assert _round_trip(form) == form
     # Without the document check it would do nothing, so it is off.
     assert _round_trip({**form, "skip_documents": True})["google_sign_in"] is False
+
+
+def test_a_minimized_browser_round_trips_only_with_a_shown_one() -> None:
+    """ "Open but minimized" is ``show_browser`` with ``minimize_browser``.
+
+    Without ``show_browser`` the browser is hidden (headless), so there is no
+    window to minimize: it is stored, and read back, off.
+    """
+    config = server.build_crawl_config(_CUSTOM_FORM, Settings())
+    assert (config.browser_headless, config.browser_minimized) == (False, True)
+    hidden = {**_CUSTOM_FORM, "show_browser": False}
+    config = server.build_crawl_config(hidden, Settings())
+    assert (config.browser_headless, config.browser_minimized) == (True, False)
+    assert _round_trip(hidden)["minimize_browser"] is False
+
+
+def test_an_older_scan_without_the_minimize_key_was_not_minimized() -> None:
+    snapshot = snapshot_from_config(
+        scan_id=3,
+        seed_url="https://old.example.test/",
+        config_json='{"browser_headless": false}',
+    )
+    assert snapshot.settings.show_browser is True
+    assert snapshot.settings.minimize_browser is False
 
 
 @pytest.mark.parametrize(

@@ -113,9 +113,9 @@ whether the window is open.
 
 - **Window closed before the start.** Nothing ends. The browser and its
   dedicated profile directory are closed and removed at once, so the kept
-  copy is the only copy left. The scan can start from it: with **Show the
-  scanning browser window** off, through the headless handoff; with it on,
-  in a visible window restored from it.
+  copy is the only copy left. The scan can start from it: with **Scanning
+  browser window** set to Hidden, through the headless handoff; Shown or
+  Open but minimized, in a visible window restored from it.
 - **Reopen.** `POST /api/local-sign-ins/{id}/reopen` opens a normal headed
   Chromium (Playwright `launch`, a nonpersistent context, like the headless
   handoff's) restored from the kept copy, on the last page. It has the same

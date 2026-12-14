@@ -68,6 +68,7 @@ const SETTING_KEYS = [
   "skip_vlm",
   "static_only",
   "show_browser",
+  "minimize_browser",
   "scan_engine",
   "skip_interaction",
   "skip_keyboard",
@@ -374,6 +375,7 @@ export function toLocalLoginPayload(
     ignore_robots: settings.ignore_robots,
     static_only: settings.static_only,
     show_browser: settings.show_browser,
+    minimize_browser: settings.show_browser && settings.minimize_browser,
     scan_engine: settings.scan_engine,
     axe_level: settings.axe_level,
     wcag_version: settings.wcag_version,
@@ -423,8 +425,7 @@ export type SwitchKey =
   | "vision"
   | "semantic"
   | "motion"
-  | "static_only"
-  | "show_browser";
+  | "static_only";
 
 const SWITCH_FIELDS: Record<SwitchKey, { field: keyof ScanSettings; inverted: boolean }> = {
   whole_host: { field: "whole_host", inverted: false },
@@ -444,8 +445,24 @@ const SWITCH_FIELDS: Record<SwitchKey, { field: keyof ScanSettings; inverted: bo
   semantic: { field: "skip_semantic", inverted: true },
   motion: { field: "skip_visual", inverted: true },
   static_only: { field: "static_only", inverted: false },
-  show_browser: { field: "show_browser", inverted: false },
 };
+
+/**
+ * Where the scanning browser is ("Scanning browser window", SpeedGroup):
+ * one choice, sent as two fields the API already had or extends
+ * compatibly. `show_browser` alone is "Shown"; with `minimize_browser`,
+ * "Open but minimized"; neither is "Hidden" (headless).
+ */
+export type BrowserWindow = "hidden" | "shown" | "minimized";
+
+export function browserWindow(settings: ScanSettings): BrowserWindow {
+  if (!settings.show_browser) return "hidden";
+  return settings.minimize_browser ? "minimized" : "shown";
+}
+
+export function browserWindowPatch(choice: BrowserWindow): Partial<ScanSettings> {
+  return { show_browser: choice !== "hidden", minimize_browser: choice === "minimized" };
+}
 
 export function switchField(key: SwitchKey): keyof ScanSettings {
   return SWITCH_FIELDS[key].field;

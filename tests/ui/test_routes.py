@@ -418,11 +418,21 @@ def test_local_login_scan_rejects_non_loopback_browser(client: TestClient) -> No
     )
 
 
-@pytest.mark.parametrize("show_browser", [False, True])
+@pytest.mark.parametrize(
+    ("show_browser", "minimize_browser"), [(False, False), (True, False), (True, True)]
+)
 def test_local_login_scan_starts_from_same_loopback_origin(
-    seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch, show_browser: bool
+    seeded_db: tuple[Path, Path, int],
+    monkeypatch: pytest.MonkeyPatch,
+    show_browser: bool,
+    minimize_browser: bool,
 ) -> None:
-    """The local UI can create its in-memory headed-browser handoff."""
+    """The local UI can create its in-memory headed-browser handoff.
+
+    For each "Scanning browser window" choice: Hidden, Shown, and Open but
+    minimized, which the sign-in browser is told before it opens (its
+    windows then have no default viewport).
+    """
 
     from audit.web import server
 
@@ -468,6 +478,7 @@ def test_local_login_scan_starts_from_same_loopback_origin(
                 "rps": 0.5,
                 "workers": 4,
                 "show_browser": show_browser,
+                "minimize_browser": minimize_browser,
                 "whole_host": True,
                 "scan_engine": "both",
                 "axe_level": "AAA",
@@ -497,6 +508,8 @@ def test_local_login_scan_starts_from_same_loopback_origin(
     config = captured["config"]
     assert isinstance(config, server.CrawlConfig)
     assert config.browser_headless is (not show_browser)
+    assert config.browser_minimized is minimize_browser
+    assert FakeSignInSession.instances[-1].kwargs["minimize_window"] is minimize_browser
     assert config.max_pages == 10
     assert config.max_depth == 4
     assert config.rps == 0.5

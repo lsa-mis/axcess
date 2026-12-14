@@ -296,6 +296,9 @@ class LocalLoginScanRequest(BaseModel):
     # the first holds a copy of the sign-in.
     workers: int = Field(default=SIGN_IN_DEFAULTS["workers"], ge=1, le=8)
     show_browser: bool = SIGN_IN_DEFAULTS["show_browser"]
+    # "Open but minimized" (2026-12-14): with ``show_browser``, the scan
+    # stays in the browser the person signed in to, kept minimized.
+    minimize_browser: bool = SIGN_IN_DEFAULTS["minimize_browser"]
     whole_host: bool = SIGN_IN_DEFAULTS["whole_host"]
     # The settings below joined the sign-in scan on 2026-11-16, so its form
     # offers every setting the public form does (the developer's decision).
@@ -436,6 +439,10 @@ class _LocalLoginRun:
     status: str = "verifying_authentication"
     error: str | None = None
     browser_backgrounded: bool = False
+    # "Open but minimized": the scan runs in the signed-in window, kept
+    # minimized. Closing that window still stops the scan, so the progress
+    # page keeps its note, in other words.
+    browser_minimized: bool = False
     task: asyncio.Task[Any] | None = None
     # "Sign in to Google for Google files" (2026-11-26): the Google
     # sign-in, a browser of its own, handed to the document check only
@@ -2081,6 +2088,7 @@ def create_app(
             # public SSO/MFA origins. Scan mode still tightens to the exact
             # target origin before any page evidence is collected.
             allow_any_public_auth_origin=True,
+            minimize_window=config.browser_minimized,
         )
         try:
             pending = sign_ins.add(
@@ -2327,6 +2335,7 @@ def create_app(
                 "status": run.status,
                 "error": None,
                 "browser_backgrounded": False,
+                "browser_minimized": False,
             },
             status_code=201,
             headers={"Cache-Control": "no-store"},
@@ -2420,6 +2429,7 @@ def create_app(
                     "status": run.status,
                     "error": run.error,
                     "browser_backgrounded": run.browser_backgrounded,
+                    "browser_minimized": run.browser_minimized,
                 },
                 headers={"Cache-Control": "no-store"},
             )
@@ -2443,6 +2453,7 @@ def create_app(
                     )
                 ),
                 "browser_backgrounded": False,
+                "browser_minimized": False,
             },
             headers={"Cache-Control": "no-store"},
         )
@@ -5377,8 +5388,8 @@ async def _run_local_login_background(
     try:
         run.status = "verifying_authentication"
         if not config.browser_headless and not run.session.window_open:
-            # "Show the scanning browser window" is on, and the sign-in window
-            # closed before the start. Open a visible window restored from the
+            # A visible browser was chosen (shown, or kept minimized), and the
+            # sign-in window closed before the start. Open a visible window restored from the
             # copy of the sign-in kept in memory; the scan runs there. With
             # the setting off, the headless handoff below reads the kept copy
             # itself.
@@ -5396,11 +5407,14 @@ async def _run_local_login_background(
             scan_pages = await run.session.switch_to_headless(config.workers)
             run.browser_backgrounded = True
         else:
-            # An explicit visible-browser preference keeps the original
-            # signed-in browser. Do not transfer or minimize its session.
+            # A visible browser, shown or kept minimized, is the original
+            # signed-in browser. Its session is never transferred.
             scan_pages = await run.session.prepare_background_scan_pages(config.workers)
             await run.session.discard_manual_auth_page()
             run.browser_backgrounded = False
+            if config.browser_minimized:
+                await run.session.keep_minimized(scan_pages)
+                run.browser_minimized = True
 
         # The crawl builds the checks, the same ones a public scan gets
         # (``build_page_checks``); this only says how to open pages: in the
