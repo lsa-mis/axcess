@@ -55,6 +55,7 @@ from audit.crawler.minimized_browser import (
     prepare_minimized_context,
     prepare_scan_tab,
 )
+from audit.crawler.scan_browser import FULL_CHROMIUM
 from audit.crawler.search import SearchExplorer
 from audit.extractor.downloader import AuthenticatedImageDownloader
 from audit.linked_files.fetch import SignedInFileFetcher
@@ -761,6 +762,10 @@ class ManualAuthenticationSession:
                     storage = kept.storage
                 browser = await self._playwright.chromium.launch(
                     headless=True,
+                    # The full Chromium without a window, not the stripped-down
+                    # headless shell: the browser the site sees is the one the
+                    # auditor signed in with (``FULL_CHROMIUM``).
+                    channel=FULL_CHROMIUM,
                     args=_BROWSER_ARGS,
                 )
                 context = await browser.new_context(

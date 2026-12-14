@@ -103,6 +103,11 @@ merge.
 
 ### Changed
 
+- Scans without a window now run the full Chromium, the same browser as a
+  visible window, instead of Playwright's stripped-down headless build,
+  which sites can tell apart. This covers public scans, sign-in scans after
+  you sign in, and the Google Drive download. It uses a little more memory
+  and starts a little more slowly.
 - Every table has thin lines between its columns, as the Reports table
   does, so a value can be followed up to its column's header.
 - Page inspector: "N more occurrences appear only after clicking a

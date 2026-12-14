@@ -281,6 +281,7 @@ async def verify_runtime() -> dict[str, str]:
     from audit.analyzer.alfa_worker import AlfaWorker
     from audit.analyzer.ocr.tesseract import run_tesseract
     from audit.crawler import url_policy
+    from audit.crawler.scan_browser import FULL_CHROMIUM
 
     progress("application assets")
     package_dir = Path(__file__).resolve().parent
@@ -311,7 +312,9 @@ async def verify_runtime() -> dict[str, str]:
 
     progress("Chromium and axe-core")
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(headless=True)
+        # The Chromium every scan runs (``FULL_CHROMIUM``), not the headless
+        # shell, so this proves the one that is used.
+        browser = await playwright.chromium.launch(headless=True, channel=FULL_CHROMIUM)
         try:
             page = await browser.new_page()
             await page.set_content("<main><h1>Axcess runtime check</h1></main>")

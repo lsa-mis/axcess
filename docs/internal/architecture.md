@@ -542,7 +542,10 @@ How it works:
    window, erases the kept copy and records nothing. Quitting Axcess ends a
    waiting sign-in at once.
 5. By default, the session's cookies and storage are copied in memory into a
-   new headless Chromium, and the sign-in window closes; if it was already
+   new Chromium without a window (the full Chromium, not Playwright's
+   stripped-down headless shell: `FULL_CHROMIUM` in
+   `src/audit/crawler/scan_browser.py`, which public scans use too), and
+   the sign-in window closes; if it was already
    closed, the kept copy is used. With "Scanning browser window" set to
    Shown or Open but minimized, the scan reuses the signed-in tabs instead,
    or a visible window reopened from the kept copy. Open but minimized keeps

@@ -54,6 +54,8 @@ async def test_transferred_context_is_owned_and_closed():  # type: ignore[no-unt
     old.storage_state.assert_awaited_once_with(indexed_db=True)
     old.close.assert_awaited_once()
     assert pw.chromium.launch.call_args.kwargs["headless"] is True
+    # The full Chromium without a window, not the headless shell.
+    assert pw.chromium.launch.call_args.kwargs["channel"] == "chromium"
     assert browser.new_context.call_args.kwargs["storage_state"] == old.storage_state.return_value
     assert browser.new_context.call_args.kwargs["service_workers"] == "block"
     assert browser.new_context.call_args.kwargs["accept_downloads"] is False
