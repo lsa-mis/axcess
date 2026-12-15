@@ -9,7 +9,7 @@
     {
       "name": "axcess",
       "source": "./skills",
-      "description": "Run Axcess from chat. The first skill runs a scan the way the New scan form does."
+      "description": "Run Axcess from chat: start a scan the way the New scan form does, and ask about its report."
     }
   ]
 }

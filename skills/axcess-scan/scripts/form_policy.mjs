@@ -13,11 +13,17 @@
 // below and marked "Mirrors:" with the file they come from.
 // tests/ui/test_skill_form_parity.py compares this script with the real form.
 //
+// The axcess-report skill calls it too (`reading`), for the words the Issues
+// page and the issue guidance use: "How sure", statuses, check names and the
+// WCAG criterion line. Those come from lib/terms.ts and lib/labels.ts, like
+// the form's.
+//
 // Usage:
 //   node form_policy.mjs --frontend DIR describe --pathway public|sign-in
 //   node form_policy.mjs --frontend DIR build     (request JSON on stdin)
 //   node form_policy.mjs --frontend DIR words     (request JSON on stdin)
 //   node form_policy.mjs --frontend DIR report    (request JSON on stdin)
+//   node form_policy.mjs --frontend DIR reading   (request JSON on stdin)
 // Prints one JSON object. Exit codes: 0 done, 2 bad input, 5 the form's code
 // could not be loaded.
 
@@ -95,13 +101,20 @@ const REQUIRED = {
     "scanStatusLabel",
     "FIX_BRIEF_REDACTION_LIMITS",
     "FIX_BRIEF_SCOPE_NOTE",
+    "STATUS_LABEL",
+    "REVIEW_TYPE_LABEL",
+    "CHECK_METHOD_LABEL",
+    "CHECK_METHOD_BLURB",
   ],
   labels: [
     "unvisitedPagesText",
     "REVIEW_LANES",
     "REVIEW_LANE_LABELS",
+    "REVIEW_LANE_HELP",
     "FINDING_TYPE_LABELS",
     "CLICK_THROUGH_STATES_LABEL",
+    "whereFoundText",
+    "alsoWcagText",
   ],
   scanProgress: ["checkedShare", "checkedCountText", "formatScanEta"],
 };
@@ -139,7 +152,7 @@ async function loadForm(frontendDir) {
     for (const name of names) {
       if (!form[space] || !(name in form[space])) {
         throw new Unavailable(
-          `This version of Axcess no longer has ${space}.${name} in its form code. The axcess-scan skill needs an update before it can build a scan for this version.`,
+          `This version of Axcess no longer has ${space}.${name} in its form code. The Axcess skills need an update before they can work with this version.`,
         );
       }
     }
@@ -691,6 +704,23 @@ function build(form, request) {
 // Mirrors: ReportSummary.tsx (ReportScanNote, "How this scan ran") for the
 // facts, and the Issues table for each row's words. The numbers and names
 // arrive already chosen by axcess_scan.py, which never passes element code.
+// Mirrors: the Issues table's "WCAG criterion" cell (IssueTableRow in
+// routes/Issues.tsx) and its ConformanceBadge.tsx: the criterion with its
+// level, or with "Best practice" when the scan's standard does not require
+// it (Axcess's "BP", such as a WCAG 2.2 criterion in a WCAG 2.1 scan), or
+// "Best practice" alone when the rule has no criterion. Without that word
+// a criterion reads as one the standard requires.
+function criterionText(row) {
+  if (!row.wcag_sc) return "Best practice";
+  const name = row.wcag_name ? ` ${row.wcag_name}` : "";
+  const level = ["A", "AA", "AAA"].includes(row.conformance)
+    ? `, Level ${row.conformance}`
+    : row.conformance === "BP"
+      ? ", Best practice"
+      : "";
+  return `WCAG ${row.wcag_sc}${name}${level}`;
+}
+
 function report(form, request) {
   const { copy, labels, terms } = form;
   const scan = request.scan;
@@ -726,25 +756,9 @@ function report(form, request) {
   if (scan.failure_reason) facts.push(["Why it failed", String(scan.failure_reason)]);
   if (scan.scan_note) facts.push(["Note from Axcess", String(scan.scan_note)]);
 
-  // Mirrors: the Issues table's "WCAG criterion" cell (IssueTableRow in
-  // routes/Issues.tsx) and its ConformanceBadge.tsx: the criterion with its
-  // level, or with "Best practice" when the scan's standard does not require
-  // it (Axcess's "BP", such as a WCAG 2.2 criterion in a WCAG 2.1 scan), or
-  // "Best practice" alone when the rule has no criterion. Without that word
-  // a criterion reads as one the standard requires.
-  const criterion = (row) => {
-    if (!row.wcag_sc) return "Best practice";
-    const name = row.wcag_name ? ` ${row.wcag_name}` : "";
-    const level = ["A", "AA", "AAA"].includes(row.conformance)
-      ? `, Level ${row.conformance}`
-      : row.conformance === "BP"
-        ? ", Best practice"
-        : "";
-    return `WCAG ${row.wcag_sc}${name}${level}`;
-  };
   const rows = (request.rows ?? []).map((row) => ({
     name: String(row.name ?? ""),
-    criterion: criterion(row),
+    criterion: criterionText(row),
     // The interface names four impact ratings (IMPACT_LABEL). An issue type
     // with another value, or none, gets no impact words: an image issue type
     // carries a level such as "info" that the interface never shows as an
@@ -796,6 +810,58 @@ function report(form, request) {
   };
 }
 
+// Mirrors: IssueEvidence.tsx, LANES: the line under "What it is" in the
+// issue guidance, for each "How sure" value. The guidance takes two of them
+// from labels.ts (REVIEW_LANE_HELP) and writes these two itself.
+const LANE_MEANING_IN_GUIDANCE = {
+  expert_review:
+    "Axcess is not sure this is a real problem. Do not report it until a person checks it and records the decision.",
+  informational:
+    "This check found no problem. Axcess keeps this record so you can see what it looked at. " +
+    "It is for information only, and you cannot change it.",
+};
+
+// The words of the Issues page and the issue guidance, for the axcess-report
+// skill: each row's criterion line ("WCAG 1.4.3 Contrast (Minimum), Level
+// AA", and "also ..." for the other criteria its rule maps to), "How sure",
+// impact and where it was found, each report's status, and the names of the
+// "How sure" values, statuses, checks and coverage methods. The skill passes
+// only rows that hold no text from a page (see ROW_FIELDS in
+// axcess_report.py).
+function reading(form, request) {
+  const { labels, terms } = form;
+  const number = (value) => Number(value ?? 0);
+  const rows = (request.rows ?? []).map((row) => ({
+    criterion: criterionText(row),
+    also: labels.alsoWcagText(Array.isArray(row.also_wcag) ? row.also_wcag : [], true),
+    impact: terms.IMPACT_LABEL[row.impact] ?? null,
+    how_sure: labels.REVIEW_LANE_LABELS[row.review_lane] ?? String(row.review_lane ?? ""),
+    where: (row.finding_types ?? []).map((kind) => labels.FINDING_TYPE_LABELS[kind] ?? kind).join(", "),
+    where_found: labels.whereFoundText(number(row.occurrence_count), number(row.click_through_occurrence_count)),
+  }));
+  const lanes = {};
+  for (const lane of labels.REVIEW_LANES) {
+    lanes[lane] = {
+      label: terms.REVIEW_TYPE_LABEL[lane] ?? lane,
+      meaning: LANE_MEANING_IN_GUIDANCE[lane] ?? labels.REVIEW_LANE_HELP[lane] ?? "",
+    };
+  }
+  return {
+    ok: true,
+    rows,
+    // The Reports list's status for each report (scanStatusLabel).
+    scan_statuses: (request.scans ?? []).map((item) =>
+      terms.scanStatusLabel(item.status, Boolean(item.can_continue)),
+    ),
+    lanes,
+    // In the order the interface lists them.
+    statuses: Object.entries(terms.STATUS_LABEL).map(([status, label]) => ({ status, label })),
+    checks: { ...terms.CHECK_LABEL },
+    methods: { ...terms.CHECK_METHOD_LABEL },
+    method_notes: { ...terms.CHECK_METHOD_BLURB },
+  };
+}
+
 // Mirrors: LocalLoginScan.tsx, the sign-in card's words for each state.
 function words(form, request) {
   if (request.kind === "fix_brief") {
@@ -840,8 +906,8 @@ function parseArgs(argv) {
     else throw new BadInput(`Unexpected argument: ${item}`);
   }
   if (!args.frontend) throw new BadInput("Pass --frontend with the path to the web interface code.");
-  if (!["describe", "build", "words", "report"].includes(args.command ?? "")) {
-    throw new BadInput("The command must be describe, build, words or report.");
+  if (!["describe", "build", "words", "report", "reading"].includes(args.command ?? "")) {
+    throw new BadInput("The command must be describe, build, words, report or reading.");
   }
   return args;
 }
@@ -877,6 +943,10 @@ async function main() {
     }
     if (args.command === "report") {
       finish(EXIT.done, report(form, request));
+      return;
+    }
+    if (args.command === "reading") {
+      finish(EXIT.done, reading(form, request));
       return;
     }
     const result = build(form, { ...request, pathway: args.pathway ?? request.pathway });

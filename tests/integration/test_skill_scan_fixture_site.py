@@ -44,8 +44,10 @@ pytestmark = [pytest.mark.integration, pytest.mark.browser]
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "skills" / "axcess-scan" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(REPO / "skills" / "axcess-report" / "scripts"))
 
 import axcess_env  # noqa: E402
+import axcess_report  # noqa: E402
 import axcess_scan  # noqa: E402
 
 if shutil.which("node") is None:
@@ -240,16 +242,17 @@ def instance(axcess: int, monkeypatch: pytest.MonkeyPatch) -> int:
     return axcess
 
 
-def _run(home: Path, *argv: str) -> tuple[int, dict[str, Any]]:
-    """Run one ``axcess_scan`` command. Returns its exit code and the JSON object it printed.
+def _run(home: Path, *argv: str, script: Any = axcess_scan) -> tuple[int, dict[str, Any]]:
+    """Run one skill command. Returns its exit code and the JSON object it printed.
 
-    Only standard output is redirected, and only while the command runs. The
-    app makes its log handler from standard error when it starts, so that
-    handler is never tied to a stream that closes when the test ends.
+    ``script`` is ``axcess_scan`` or ``axcess_report``. Only standard output
+    is redirected, and only while the command runs. The app makes its log
+    handler from standard error when it starts, so that handler is never tied
+    to a stream that closes when the test ends.
     """
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
-        code = axcess_scan.main(["--home", str(home), *argv])
+        code = script.main(["--home", str(home), *argv])
     try:
         payload = json.loads(printed.getvalue())
     except ValueError as error:
@@ -371,3 +374,56 @@ def test_a_public_scan_runs_from_plan_to_evidence(
     code, unasked = _run(fresh_home, "evidence", "--report", str(report))
     assert code == axcess_env.EXIT_NEEDS_PERSON, unasked
     assert not (fresh_home / "run" / "evidence").exists()
+
+    # 7. The axcess-report skill reads the same report through the real
+    # routes: its issue list adds up to the summary's, an issue type's
+    # guidance lists its pages by address only, what was checked matches,
+    # and evidence for one issue type is that issue type's part of the brief.
+    code, listed = _run(home, "issues", "--report", str(report), script=axcess_report)
+    assert code == axcess_env.EXIT_DONE, listed
+    assert listed["issue_types"] == summary["issue_types"], listed
+    assert f"Found: {summary['issue_types']:,} issue type" in listed["text"], listed["text"]
+    assert "html_snippet" not in json.dumps(listed), listed
+    code, covered = _run(home, "coverage", "--report", str(report), script=axcess_report)
+    assert code == axcess_env.EXIT_DONE, covered
+    assert (
+        f"What was checked: {checked['checks_ran']} of {checked['checks']} checks ran"
+        in (covered["text"])
+    ), covered["text"]
+    assert "Of " in covered["text"] and "WCAG" in covered["text"], covered["text"]
+    if listed["rows"]:
+        assert "Recommended order: Mostly sure" in listed["text"], listed["text"]
+        first = listed["rows"][0]
+        code, issue = _run(
+            home,
+            "issue",
+            "--report",
+            str(report),
+            "--issue",
+            first["issue_key"],
+            script=axcess_report,
+        )
+        assert code == axcess_env.EXIT_DONE, issue
+        assert issue["text"].startswith(first["name"]), issue["text"]
+        assert issue["pages"], issue
+        assert all(set(page) == {"page", "occurrences"} for page in issue["pages"]), issue
+        assert all(page["page"].startswith(fixture_site) for page in issue["pages"]), issue
+        code, part = _run(
+            home,
+            "evidence",
+            "--report",
+            str(report),
+            "--issue",
+            first["issue_key"],
+            script=axcess_report,
+        )
+        if code == axcess_env.EXIT_DONE:
+            text = Path(part["saved_to"]).read_text(encoding="utf-8")
+            assert "## One issue type from this brief" in text, text
+            assert "```" + DATA_FENCE_LABEL in text, text
+            assert text.count("\n### ") == 1, text
+        else:
+            # The brief holds open issue types only; this one may have none.
+            assert code == axcess_env.EXIT_REFUSED, part
+    code, other = _run(home, "issues", "--report", str(report + 100), script=axcess_report)
+    assert code == axcess_env.EXIT_BAD_INPUT, other

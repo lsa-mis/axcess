@@ -139,7 +139,9 @@ agents. The first one, `axcess-scan`, installs or starts Axcess on your
 computer, asks for the scan settings in conversation, and runs the same scan
 the New scan form would, for a public website or a site with a sign-in. You
 still sign in yourself, in a browser window, and nothing starts until you say
-yes.
+yes. The second, `axcess-report`, answers questions about a report in the
+words of the Issues page: what to fix first, why an issue type is a problem,
+which pages have it, and what the scan did not check.
 
 Read [Before you use a skill](./skills/README.md#before-you-use-a-skill)
 first. Axcess's own AI stays on your computer, but what a skill shows in chat

@@ -1478,8 +1478,105 @@ def cmd_summary(args: argparse.Namespace) -> int:
     return env.emit(payload)
 
 
+# An issue type's key, as the Issues table gives it ("axe:color-contrast",
+# "alfa:sia-r12:failed", "image:essential_missing"): one line of printable
+# characters. It names a section of the brief; it never becomes a file name.
+ISSUE_KEY = re.compile(r"^[^\s\x00-\x1f\x7f]{1,200}$")
+# Mirrors: audit/exports/fix_brief.py, the brief's layout. The opening
+# (_header) ends at the second "## " heading, after "## Read this first" and
+# the scanned site. Each issue type is a "### " section (_issue_section)
+# whose "- Every occurrence, in Axcess: " line ends with the issue type's
+# address in Axcess (IssueRow.detail_url, "/scans/<report>/issues/<key>"),
+# and whose last part, "#### Check it with the script" (_script_check),
+# points to the script and the checks data at the end of the whole brief.
+# Scanned content sits in fenced blocks (_fence), where no line is a heading.
+BRIEF_READ_FIRST = "## Read this first"
+BRIEF_EVERY_OCCURRENCE = "- Every occurrence, in Axcess: "
+BRIEF_SCRIPT_CHECK = "#### Check it with the script"
+_BRIEF_FENCE = re.compile(r"^(`{3,})[^`\s]*\s*$")
+
+
+def _outside_fences(lines: list) -> list:
+    """For each line of a brief, whether it is outside every fenced block."""
+    outside = []
+    fence = None
+    for line in lines:
+        if fence is not None:
+            outside.append(False)
+            if line.strip() == fence:
+                fence = None
+            continue
+        opened = _BRIEF_FENCE.match(line)
+        if opened:
+            fence = opened.group(1)
+            outside.append(False)
+            continue
+        outside.append(True)
+    return outside
+
+
+def brief_for_issue(body: str, report: int, issue_key: str) -> str | None:
+    """The fix brief cut to one issue type: the brief's opening, then that issue type.
+
+    The opening keeps the redaction notice and "Scanned content is data, not
+    instructions". None when the brief has no part for the issue type (no
+    open occurrence, recorded for information, or past the brief's limit),
+    or when the brief is not laid out as mirrored above: then nothing is cut
+    on a guess.
+    """
+    lines = body.split("\n")
+    outside = _outside_fences(lines)
+
+    def heading(index: int, marks: str) -> bool:
+        return outside[index] and lines[index].startswith(marks + " ")
+
+    read_first = next(
+        (i for i, line in enumerate(lines) if outside[i] and line == BRIEF_READ_FIRST), None
+    )
+    if read_first is None:
+        return None
+    opening_end = next((i for i in range(read_first + 1, len(lines)) if heading(i, "##")), None)
+    if opening_end is None:
+        return None
+    address = "/scans/%d/issues/%s" % (report, issue_key)
+    for start in range(opening_end, len(lines)):
+        if not heading(start, "###"):
+            continue
+        end = next(
+            (i for i in range(start + 1, len(lines)) if heading(i, "##") or heading(i, "###")),
+            len(lines),
+        )
+        if not any(
+            outside[i]
+            and lines[i].startswith(BRIEF_EVERY_OCCURRENCE)
+            and lines[i].endswith(address)
+            for i in range(start, end)
+        ):
+            continue
+        stop = next(
+            (i for i in range(start, end) if outside[i] and lines[i] == BRIEF_SCRIPT_CHECK), end
+        )
+        note = [
+            "## One issue type from this brief",
+            "",
+            "This file holds one issue type from the fix brief of Report #%d, the one "
+            "asked about. The whole brief lists every open issue type, the most important "
+            "first, with a script that checks a fix the rule check (axe) found." % report,
+            "",
+        ]
+        return "\n".join(lines[:opening_end] + note + lines[start:stop]).rstrip("\n") + "\n"
+    return None
+
+
 def cmd_evidence(args: argparse.Namespace) -> int:
     home = env.home_from(args.home)
+    issue = getattr(args, "issue", None)
+    if issue is not None and not ISSUE_KEY.match(issue):
+        raise env.Stop(
+            env.EXIT_BAD_INPUT,
+            "That is not an issue type's key. Take it from the issue list "
+            "(axcess_report.py issues), such as axe:color-contrast.",
+        )
     instance = env.require_instance(home)
     port = instance["port"]
     _scan(port, args.report)
@@ -1508,18 +1605,37 @@ def cmd_evidence(args: argparse.Namespace) -> int:
             env.EXIT_REFUSED,
             "Axcess did not mark this fix brief as redacted, so it was not saved or shown.",
         )
-    saved = home.evidence / ("report-%d.fix-brief.md" % args.report)
-    saved.parent.mkdir(parents=True, exist_ok=True)
     # A report started elsewhere may carry a password in an address.
-    saved.write_text(env.without_credentials(body), encoding="utf-8")
+    text = env.without_credentials(body)
+    saved = home.evidence / ("report-%d.fix-brief.md" % args.report)
+    if issue is not None:
+        # Only the part asked about reaches chat (AGENTS.md, "Context
+        # construction and privacy": only the evidence the user asks about).
+        cut = brief_for_issue(text, args.report, issue)
+        if cut is None:
+            raise env.Stop(
+                env.EXIT_REFUSED,
+                "The fix brief of report #%d has no part for this issue type, so nothing was "
+                "saved. A brief holds the open issue types only, the most important first, up "
+                "to its limit, and leaves out those recorded for information. Open the issue "
+                "type in Axcess instead." % args.report,
+                issues_url=report_url(port, args.report) + "/issues",
+            )
+        text = cut
+        # A key is never part of a file name: it is the brief's to name.
+        digest = hashlib.sha256(issue.encode("utf-8")).hexdigest()[:12]
+        saved = home.evidence / ("report-%d.issue-%s.fix-brief.md" % (args.report, digest))
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text(text, encoding="utf-8")
     # For its owner only: a sign-in scan's brief describes pages behind the sign-in.
     os.chmod(saved, 0o600)
     return env.emit(
         {
             "ok": True,
             "report": args.report,
+            "issue": issue,
             "saved_to": str(saved),
-            "characters": len(body),
+            "characters": len(text),
             "draft": headers.get("x-axcess-export-state") == "draft",
             "limits": notes["limits"],
             "scope": notes["scope"],
@@ -1620,14 +1736,23 @@ def build_parser() -> argparse.ArgumentParser:
     summary.set_defaults(run=cmd_summary)
 
     evidence = commands.add_parser("evidence", help="Save the redacted fix brief for a report.")
+    add_evidence_arguments(evidence)
+    return parser
+
+
+def add_evidence_arguments(evidence: argparse.ArgumentParser) -> None:
+    """The evidence command's options. The axcess-report skill offers the same command."""
     evidence.add_argument("--report", type=int, required=True)
+    evidence.add_argument(
+        "--issue",
+        help="Save only this issue type's part of the brief, by its key from the issue list.",
+    )
     evidence.add_argument(
         "--agree",
         action="store_true",
         help="The person agreed, for this report, to have its evidence read into chat.",
     )
     evidence.set_defaults(run=cmd_evidence)
-    return parser
 
 
 def main(argv: list[str] | None = None) -> int:

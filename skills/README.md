@@ -2,13 +2,13 @@
 
 This folder holds skills that let a chat-based coding agent work Axcess for you. A skill is a set of instructions and scripts the agent follows. You say what you want in plain words; the agent asks what it needs, runs the scripts, and tells you the result.
 
-One skill is built: `axcess-scan`. The rest are planned and listed below.
+Two skills are built: `axcess-scan` runs a scan, and `axcess-report` answers questions about a report. The rest are planned and listed below.
 
 ## Before you use a skill
 
 Read these four facts first. They do not change from skill to skill.
 
-- **Chat is not local.** Axcess's own AI runs on your computer and uploads nothing. An agent's AI does not: whatever a skill shows in chat goes to the AI service that runs your agent. The scan skill keeps chat to counts, issue type names and page addresses. In its summaries and messages, any value after "?" or "#" in an address that comes from Axcess, such as a report's address or a page named in an error, shows as "[redacted]". The scan plan shows the website address exactly as you gave it, so you can check it before you agree. You gave that address in chat, so it is already there. The skill reads evidence into chat only when you ask, only as the redacted fix brief, and for a report from a sign-in scan it asks you first, for that report.
+- **Chat is not local.** Axcess's own AI runs on your computer and uploads nothing. An agent's AI does not: whatever a skill shows in chat goes to the AI service that runs your agent. The skills keep chat to counts, issue type names, page addresses, and Axcess's own words about an issue type (what it is, why it matters, how to fix it and how to check the fix), which are the same for every website. Page titles stay out of chat, because a page writes its own. In their summaries and messages, any value after "?" or "#" in an address that comes from Axcess, such as a report's address or a page named in an error, shows as "[redacted]". The scan plan shows the website address exactly as you gave it, so you can check it before you agree. You gave that address in chat, so it is already there. The skills read evidence into chat only when you ask, only as the redacted fix brief, and for a report from a sign-in scan they ask you first, for that report. The report skill reads only the part of the brief about the issue type you asked about.
 - **You sign in yourself.** A skill never asks for a password or a code and never types one. For a sign-in scan, Axcess opens a browser window on your computer and you sign in to the website there.
 - **Nothing starts without your yes.** The scan skill shows you "What this scan will do", the same card the New scan form shows, and starts only after you say yes. That is a rule the agent follows, not a lock: Axcess on your own computer has no sign-in of its own. Keep your agent's permission prompts on if you want a second check.
 - **A scan cannot show that a site meets WCAG.** Automated checks find only about a third of accessibility problems. A report says what was checked and what a person still needs to check.
@@ -67,7 +67,7 @@ claude plugin install axcess@lsa-mis-axcess
 | Skill | You ask | What it does | State |
 |---|---|---|---|
 | `axcess-scan` | "Scan this site", "scan the pages behind our sign-in", "how is the scan going?" | Installs or starts Axcess, asks for the scan settings, runs a public scan or a sign-in scan the way the New scan form does, then shows progress and a results summary | Built |
-| `axcess-report` | "What should we fix first?", "Why is this an issue?", "What did this scan not check?" | Answers questions about one report from its stored evidence | Planned |
+| `axcess-report` | "What should we fix first?", "Why is this an issue?", "Which pages have it?", "What did this scan not check?" | Answers questions about one report from its stored evidence, in the words of Axcess's Issues page, issue guidance and Coverage page | Built |
 | `axcess-export` | "Give me the Excel file", "the ITS technical review", "the fix brief" | Makes a download of a report, with the choice to remove private details (redact) | Planned |
 | `axcess-compare` | "What changed since the last report?" | Says what is new, still found and no longer found between two reports of one site | Planned |
 | `axcess-fix` | "Fix these in my code and check each one" | Works through the fix brief in your code and re-checks each place | Planned |
@@ -98,15 +98,18 @@ A skill talks to an Axcess that it installed itself, at one fixed version (see "
 - `src/audit/web/frontend/src/components/newScan/scanPolicy.ts`, `copy.ts` and `userAgents.ts`
 - `src/audit/web/frontend/src/lib/terms.ts`, `labels.ts` and `scanProgress.ts`
 
-If a newer Axcess renames or removes something those files export, the skill stops with a message that names it. `REQUIRED` in `form_policy.mjs` lists every name it uses.
+The report skill runs the same script (its `reading` command) for the words of the Issues page: "How sure", statuses, check names, the WCAG criterion line and the Coverage page's names for how Axcess checks a criterion. Both skills share `axcess_env.py` and the scan skill's `evidence` command.
 
-**A few rules are copied, because they live in screen components.** Each copy is marked `Mirrors:` in the scripts, with the file it comes from: `ChecksGroup.tsx`, `LocalAiGroup.tsx`, `SpeedGroup.tsx`, `ScanSummaryCard.tsx`, `LocalLoginScan.tsx`, `ReportSummary.tsx`, `ScanProgress.tsx`, `MethodCoverageLedger.tsx`, the WCAG criterion cell in `routes/Issues.tsx`, and `_heading` in `src/audit/exports/fix_brief.py`. The copies must match those files as they are at the pinned version.
+If a newer Axcess renames or removes something those files export, the skills stop with a message that names it. `REQUIRED` in `form_policy.mjs` lists every name they use.
 
-**One check, run on request.** `make skills-check` lints this folder and runs the four tests below. Nothing else runs them. Run it before you change a skill or move the pinned version, and say in your pull request that it passed, and on which commit. A pull request that changes only skill files shows no checks from GitHub, so that sentence is its only record of a check.
+**A few rules are copied, because they live in screen components.** Each copy is marked `Mirrors:` in the scripts, with the file it comes from: `ChecksGroup.tsx`, `LocalAiGroup.tsx`, `SpeedGroup.tsx`, `ScanSummaryCard.tsx`, `LocalLoginScan.tsx`, `ReportSummary.tsx`, `ScanProgress.tsx`, `MethodCoverageLedger.tsx`, the WCAG criterion cell, the table row, the order sentence and the "How sure" counts in `routes/Issues.tsx`, the issue guidance in `IssueEvidence.tsx`, the pages heading in `IssuePagesTable.tsx`, the sort words in `components/table/sort.ts`, the criterion lines in `components/coverage/ChecksView.tsx`, `plain_text` in `src/audit/web/screen_reader_checks.py`, and in `src/audit/exports/fix_brief.py` its `_heading`, its open-occurrences line and its layout, which `evidence --issue` cuts to one issue type. The copies must match those files as they are at the pinned version.
+
+**One check, run on request.** `make skills-check` lints this folder and runs the five tests below. Nothing else runs them. Run it before you change a skill or move the pinned version, and say in your pull request that it passed, and on which commit. A pull request that changes only skill files shows no checks from GitHub, so that sentence is its only record of a check.
 
 | Test | What it proves |
 |---|---|
-| `tests/unit/test_skill_axcess_scan.py` | The scripts' own rules: plan ids, refusals, exit codes, what may reach chat |
+| `tests/unit/test_skill_axcess_scan.py` | The scan scripts' own rules: plan ids, refusals, exit codes, what may reach chat |
+| `tests/unit/test_skill_axcess_report.py` | The report script's own rules: one report per answer, nothing a page wrote, bounded lists, the fix brief cut to one issue type |
 | `tests/ui/test_skill_form_parity.py` | The form in a browser and the skill build the same request and the same summary |
 | `tests/ui/test_skill_sign_in_routes.py` | The sign-in commands work against the real routes |
 | `tests/integration/test_skill_scan_fixture_site.py` | A public scan of the local fixture site, start to summary |

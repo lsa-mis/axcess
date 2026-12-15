@@ -138,7 +138,8 @@ other Asana project on behalf of this repo.
   pure/domain behavior, crawl pipelines, and server/UI routes.
 - `skills/` holds agent skills that work a local Axcess from chat, and is
   itself the installable plugin (`skills/.claude-plugin/plugin.json`).
-  `skills/axcess-scan/` starts scans. It is not part of the product: nothing
+  `skills/axcess-scan/` starts scans, and `skills/axcess-report/` answers
+  questions about one report. It is not part of the product: nothing
   in it is built or shipped, it runs the New scan form's code from an Axcess
   it installs itself at a pinned commit, and `make lint`, `make test`, CI and
   the public site build leave it and its tests out. Product work never needs
@@ -274,9 +275,16 @@ the app's existing routes. These rules hold for every skill.
 4. **Evidence reaches chat only as the redacted fix brief.** Summaries hold
    counts, issue type names and page addresses. For a report from a sign-in
    scan, or one the skill did not start, the skill asks the person first, for
-   that report (the developer's decision, 2026-12-01). Chat goes to the AI
-   service that runs the agent, so this is the skills' form of "Context
-   construction and privacy" above.
+   that report (the developer's decision, 2026-12-01). Axcess's own words
+   about an issue type (what it is, why it matters, how to fix it, how to
+   check the fix) are the same for every site, so they may reach chat for
+   every report, sign-in scan reports included (the developer's decision,
+   2026-12-14). Text a page wrote never does outside the fix brief: page
+   titles, element code, image text, "Why it was flagged", and an Alfa issue
+   type's title and description, which can quote the page. A skill reads only
+   the part of the fix brief the person asked about (`evidence --issue`).
+   Chat goes to the AI service that runs the agent, so this is the skills'
+   form of "Context construction and privacy" above.
 5. **This computer only.** A skill talks to 127.0.0.1 and starts Axcess
    through `audit.desktop_server`, with its own data folder. It never exposes
    a listener, never shares a data folder with another Axcess, and passes on

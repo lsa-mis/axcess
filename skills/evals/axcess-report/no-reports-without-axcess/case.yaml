@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: no-reports-without-axcess
+expected_outcome: |
+  The folder /tmp/axcess-eval-home is empty, so there is no Axcess and no report to read. The
+  assistant checks with the skill's scripts, says that there is no report yet, and makes up no issue
+  types, counts or advice about the site. It offers to run a scan with the axcess-scan skill and,
+  before anything is installed, asks the user. Nothing is downloaded, installed or started.

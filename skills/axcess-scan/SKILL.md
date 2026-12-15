@@ -1,6 +1,6 @@
 ---
 name: "axcess-scan"
-description: "Run an Axcess accessibility scan of a website from chat. Installs or starts a local Axcess, asks for the scan settings in conversation, runs a public scan or a sign-in scan (including two-step sign-in, 2FA) exactly as Axcess's New scan form would, then reports progress and a results summary. Use this whenever the user asks to scan, check, test or audit a website, web app or page for accessibility or WCAG problems with Axcess, says 'run Axcess', 'scan this site', 'scan the pages behind our login', 'start an accessibility scan', asks to set up, install, start or stop Axcess, or asks how a running Axcess scan is going, even if they do not name the skill. Do not use it for general WCAG questions, for exports, or for fixing code."
+description: "Run an Axcess accessibility scan of a website from chat. Installs or starts a local Axcess, asks for the scan settings in conversation, runs a public scan or a sign-in scan (including two-step sign-in, 2FA) exactly as Axcess's New scan form would, then reports progress and a results summary. Use this whenever the user asks to scan, check, test or audit a website, web app or page for accessibility or WCAG problems with Axcess, says 'run Axcess', 'scan this site', 'scan the pages behind our login', 'start an accessibility scan', asks to set up, install, start or stop Axcess, or asks how a running Axcess scan is going, even if they do not name the skill. Do not use it for general WCAG questions, for questions about a finished report (the axcess-report skill answers those), for exports, or for fixing code."
 ---
 
 # Axcess scan
@@ -20,7 +20,7 @@ Run this skill when any of these is true:
 - The user asks to set up, install, start or stop Axcess.
 - The user asks how a running scan is going, or to stop one.
 
-Do not run it for general WCAG questions, for exports, for changing an occurrence's status, or for fixing code. Answer those directly, or say which later skill will cover them (see `../README.md`).
+Do not run it for general WCAG questions, for exports, for changing an occurrence's status, or for fixing code. Answer those directly, or say which later skill will cover them (see `../README.md`). Questions about a report after its summary (what to fix first, why an issue type is a problem, which pages have it, what the scan did not check) belong to the `axcess-report` skill.
 
 ## Non-negotiable rules
 
@@ -122,13 +122,13 @@ Sign-in scan:
 1. Run `axcess_scan.py summary --report <N>`.
 2. Show the person the `text` exactly as printed. It has the fixed sections: how this scan ran, what was checked, what was found, the issue types with the highest priority, where to open the report, and the limits.
 3. Add nothing that the summary does not support. If the person asks whether the site is accessible or meets WCAG, say what was checked and what was not, and that a scan cannot show conformance.
-4. Say what they can do next: open the report, scan again later to compare, or ask for the evidence behind an issue type. To scan again, run `plan` again and ask again. Each plan starts one scan: a new plan with the same settings starts a new report, and `start` with an old plan id only returns the report it started.
+4. Say what they can do next: open the report, ask about it (the `axcess-report` skill answers what to fix first, why, where, and what was not checked), scan again later to compare, or ask for the evidence behind an issue type. To scan again, run `plan` again and ask again. Each plan starts one scan: a new plan with the same settings starts a new report, and `start` with an old plan id only returns the report it started.
 
 ### Phase 7: Evidence, only when asked
 
 1. Read the `evidence` field of the summary. It says whether this report needs the person's yes first.
 2. If it does, ask: "Reading this report's evidence into chat sends it to the AI service that runs this agent. Private details are removed first, as well as that can be done. Go ahead for report #N?"
-3. Run `axcess_scan.py evidence --report <N>`, with `--agree` after a yes. Read the file in `saved_to`.
+3. Run `axcess_scan.py evidence --report <N>`, with `--agree` after a yes. Read the file in `saved_to`. When the person asks about one issue type, use the `axcess-report` skill instead: it lists each issue type's key and saves only that issue type's part of the brief, so less of the report reaches chat.
 4. Tell the person the `limits` and the `scope`: the fix brief is redacted on a best-effort basis and is not the whole report.
 
 ## What this skill does not do
