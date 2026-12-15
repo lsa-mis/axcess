@@ -691,3 +691,55 @@ def test_reports_say_which_need_the_persons_yes_for_evidence(
     assert by_number[9]["evidence_needs_yes"] is True
     assert by_number[9]["website"] == "https://example.test/?session=[redacted]"
     assert by_number[9]["started"] == "2026-12-14 10:00 UTC"
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_a_report_that_is_not_completed_counts_the_pages_it_saved(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    # The list's stored count is written when a crawl finishes: 0 while a scan
+    # runs, and an older count for a continued scan that was interrupted.
+    def listed(report: int, status: str, page_count: int) -> dict[str, Any]:
+        return {
+            "id": report,
+            "seed_url": "https://example.test/",
+            "status": status,
+            "can_continue": status == "interrupted",
+            "started_at": "2026-12-14T10:00:00",
+            "page_count": page_count,
+        }
+
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [
+            listed(9, "running", 0),
+            listed(8, "interrupted", 3),
+            listed(7, "completed", 4),
+            listed(6, "stopped", 0),
+        ],
+    )
+    api.on(
+        "GET", "/api/scans/9", 200, scan_detail(9, status="running", coverage={"pages_visited": 12})
+    )
+    api.on(
+        "GET",
+        "/api/scans/8",
+        200,
+        scan_detail(8, status="interrupted", coverage={"pages_visited": 6}),
+    )
+    # Report 6 has no route, so Axcess answers 404 for it.
+
+    code, out = run(capsys, tmp_path, "reports")
+
+    assert code == axcess_env.EXIT_DONE
+    by_number = {item["report"]: item["pages_visited"] for item in out["reports"]}
+    assert by_number == {9: 12, 8: 6, 7: 4, 6: None}
+    lines = out["text"].splitlines()
+    assert "| 12 pages visited |" in lines[1]
+    assert "| 6 pages visited |" in lines[2]
+    assert "| 4 pages visited |" in lines[3]
+    assert "| pages visited: Axcess did not say |" in lines[4]
+    # A completed report keeps its stored count, so nothing more is asked.
+    assert not api.sent("GET", "/api/scans/7")

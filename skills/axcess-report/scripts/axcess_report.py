@@ -334,6 +334,32 @@ def _lane_for(value: str | None, lanes: dict) -> str | None:
 # --- reports -----------------------------------------------------------------
 
 
+def pages_visited(port: int, item: dict) -> int | None:
+    """How many pages a listed report has visited, as its own screens count them.
+
+    Mirrors: ``api_scan_detail`` in src/audit/web/server.py. Axcess writes the
+    stored count (``page_count`` in ``/api/scans``) when a crawl finishes, so
+    a report that is not completed, a running one above all, can list 0 or an
+    older count after it has saved pages. The report's own route counts the
+    saved pages of every report that is not completed, so read that one, as
+    watch and summary do. None when it gives no count.
+    """
+    if item.get("status") == "completed":
+        return int(item.get("page_count") or 0)
+    status, _, detail = env.call(port, "GET", "/api/scans/%d" % int(item["id"]))
+    coverage = detail.get("coverage") if status == 200 and isinstance(detail, dict) else None
+    visited = coverage.get("pages_visited") if isinstance(coverage, dict) else None
+    if isinstance(visited, bool) or not isinstance(visited, int):
+        return None
+    return visited
+
+
+def pages_visited_text(count: int | None) -> str:
+    if count is None:
+        return "pages visited: Axcess did not say"
+    return scan._count(count, "page visited", "pages visited")
+
+
 def cmd_reports(args: argparse.Namespace) -> int:
     home, instance, port = _open(args)
     status, _, listed = env.call(port, "GET", "/api/scans")
@@ -359,7 +385,7 @@ def cmd_reports(args: argparse.Namespace) -> int:
                 "website": address(item.get("seed_url")),
                 "status": status_words,
                 "started": when(item.get("started_at")),
-                "pages_visited": int(item.get("page_count") or 0),
+                "pages_visited": pages_visited(port, item),
                 "started_by": PATHWAY_WORDS.get(str(pathway), NOT_STARTED_HERE),
                 "evidence_needs_yes": pathway != "public",
                 "report_url": scan.report_url(port, number),
@@ -376,7 +402,7 @@ def cmd_reports(args: argparse.Namespace) -> int:
             item["website"],
             item["status"],
             item["started"],
-            scan._count(item["pages_visited"], "page visited", "pages visited"),
+            pages_visited_text(item["pages_visited"]),
             item["started_by"],
         )
         for item in reports
