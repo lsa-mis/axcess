@@ -60,10 +60,10 @@ On the **Issues** tab, select the name of a
 | You need | Where it is |
 | --- | --- |
 | The page URL | **Pages with this issue type** lists each page's title and URL. In the inspector, the address after **Page URL**, under the page title, is a link that opens the page on the real site. |
-| The element code | In the inspector, **Scan evidence**, a closed section above the page, lists the first three occurrences with their element code (HTML). **Element information**, another closed section there, gives the element locator (CSS selector) of the element you are on, with **Copy element locator**. A page's **Page details**, linked from its screenshots view, lists every occurrence on that page with its **Element code (HTML)**. Apart from the inspector's **Element information**, the app does not show element locators (CSS selectors); the CSV, JSON and Excel exports have them, in `target_selector`. |
+| The element code | In the inspector, **Scan evidence**, a drawer above the page, names the issue type once and lists its first three occurrences, "Occurrence 1 of 4" and on, each with its element code (HTML). **Element information**, another drawer there, gives the element locator (CSS selector) of the element you are on, with **Copy element locator**. A page's **Page details**, linked from its screenshots view, lists every occurrence on that page with its **Element code (HTML)**. Apart from the inspector's **Element information**, the app does not show element locators (CSS selectors); the CSV, JSON and Excel exports have them, in `target_selector`. |
 | An image with text in it | For an [image of text](glossary.md#image-of-text), the page's **Page details** lists the image under **Images on this page**, with **Open the image** (the image's address), any alt text, and the text read from it. Search your code or content system for that image address. |
 | A screenshot | The **Screenshots** column in **Pages with this issue type** links to a screenshot of each occurrence, when the scan took one. An outline marks where the occurrence was found. For the [form error check](glossary.md#form-error-check), it shows the form twice, **Before** and **After** its button was pressed. If the scan let it send empty forms, **After** shows the page the site sent back. For **Focus Visible**, the screenshot is taken with keyboard focus on the element, so you can see whether it shows where focus is; its caption says so. An occurrence found after a click is shown in the page state that click opened. Rule check (Alfa) results in reports made before 23 November 2026 have no screenshots, because Alfa then ran in a separate browser. |
-| The page inspector | Select a page title in **Pages with this issue type**. The inspector opens the page in **Page view**: the copy the scan saved (or the live page, if the scan saved no copy), with scripts off, and red outlines mark the flagged elements. The arrow buttons beside the count, such as "Flagged element 2 of 5", step to the previous or next flagged element; the one you are on has a thicker blue outline on yellow. **HTML view** shows the page code (DOM), with the same buttons. Above the page, closed sections hold **Issue guidance**, **Scan evidence**, **AI analysis assistant**, **Manual review** and **Element information**. |
+| The page inspector | Select a page title in **Pages with this issue type**. The inspector opens the page in **Page view**: the copy the scan saved (or the live page, if the scan saved no copy), with scripts off, and red outlines mark the flagged elements. The arrow buttons beside the count, such as "Flagged element 2 of 5", step to the previous or next flagged element; the one you are on has a thicker blue outline on yellow. **HTML view** shows the page code (DOM), with the same buttons. Above the page, a row of buttons opens one drawer at a time: **Issue guidance**, **Scan evidence**, **AI analysis assistant**, **Manual review** and **Element information**. Press the open one again to close it. The drawer you leave open is open again on the next page you inspect. Notes about the view (what the copy is, where the highlight is, the window the zoom and layout check used) are in the bar with **Page view** and **HTML view**. |
 
 **Issue guidance**, at the top right of the page for an issue type, opens
 its guidance in one dialog, with every section open: **What it is**, **How to fix
@@ -91,13 +91,13 @@ To reproduce a problem that appears only after a click:
 
 ### Record your review of an element
 
-In **Manual review**, above the page in the inspector, **Checked by a person:** shows what you
-decided about the element the arrow buttons are on, as a badge such as **Not
-checked yet**, and the first two lines of its **Issue notes**. It is there when the inspector was opened for one issue (from **Pages
-with this issue**), in **Page view**.
+**Manual review**, a drawer above the page in the inspector, is the review
+form for the element the arrow buttons are on. It is there when the
+inspector was opened for one issue (from **Pages with this issue**), in
+**Page view**.
 
 1. Step to the element with the arrow buttons.
-2. Select **Review this element**.
+2. Open **Manual review**. The form shows at once.
 3. Under **Checked by a person**, choose **Checked: a problem to report**, or
    **Checked: a repeat of one already reported** if it is the same problem as
    one you already reported. **Not checked yet** takes a choice back.
@@ -108,7 +108,7 @@ with this issue**), in **Page view**.
    problem, and any specifics from the check (such as a contrast ratio and
    its colors). Read and edit them before you save. Saved notes are never
    replaced by a suggestion.
-5. Select **Save review**. The dialog closes and the panel says **Saved.**
+5. Select **Save review**. The form says **Saved.** beside the button.
 
 When the rest of the elements are repeats, such as the same menu again,
 report the first one, step through the others with the arrow buttons, then
@@ -118,14 +118,15 @@ flagged element in the page state on screen with no review yet becomes
 **Checked: a repeat of one already reported**, in one press. Elements
 already checked, and every note, are left as they are. It is offered once
 an element of the issue has been reported, since a repeat is a repeat of
-one already reported; until then, the panel says "Report one element first.
+one already reported; until then, the form says "Report one element first.
 Then you can mark the rest as repeats in one press." **Undo 9 repeats** then takes exactly those back to
 **Not checked yet**.
 
 The review covers every occurrence of the issue on that element, in the page
-state on screen. **Close without saving** (or Escape) keeps your choice and
-notes while you stay on the page, and **Checked by a person:** then says **Not saved
-yet** beside the badge. Leaving the page or reloading it discards them. Any report can
+state on screen. A choice or notes you have not saved stay while you stay
+on the page, even when you open another drawer or step to another element:
+**Not saved yet** shows beside **Save review**, and on the **Manual review**
+button. Leaving the page or reloading it discards them. Any report can
 be reviewed, finished or not, except a protected report.
 
 ### If you have a ticket or a workbook row, not the app

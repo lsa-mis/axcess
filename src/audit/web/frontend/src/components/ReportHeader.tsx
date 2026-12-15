@@ -32,6 +32,7 @@ export default function ReportHeader({
   below,
   actions,
   tabs = false,
+  factTitle = false,
 }: {
   scanId: number;
   /** Another report of the same site exists, earlier or later, so the tabs
@@ -62,9 +63,31 @@ export default function ReportHeader({
   actions?: ReactNode;
   /** Show the report's view tabs. Only the report's own views (see above). */
   tabs?: boolean;
+  /**
+   * Set the heading as the first of a few labelled lines ("Page title: …",
+   * "Page URL: …", "Issue type: …"), at their size and weight, with
+   * ``meta`` and ``below`` as the lines after it, one line apart.
+   *
+   * The page inspector, at the developer's request (2026-12-15: the title
+   * "the same font size and no-bolding as the others"). Its three lines are
+   * facts of one kind, each named by its label. It stays the page's h1, so a
+   * screen reader's list of
+   * headings, and its "go to the main heading" key, still find the page's
+   * name (SC 1.3.1 Info and Relationships, Level A; SC 2.4.6 Headings and
+   * Labels, Level AA). The tradeoff: the page has no large heading on
+   * screen, so the labels and the breadcrumb's last crumb, which names the
+   * same page, are what tell a sighted reader where they are.
+   */
+  factTitle?: boolean;
 }) {
   const heading = (
-    <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-fg sm:text-[1.75rem]">
+    <h1
+      className={
+        factTitle
+          ? "text-sm font-normal leading-6 text-fg-muted"
+          : "text-2xl font-semibold leading-tight tracking-[-0.025em] text-fg sm:text-[1.75rem]"
+      }
+    >
       {title}
     </h1>
   );
@@ -91,7 +114,11 @@ export default function ReportHeader({
           {meta && (
             <p className="mt-1 max-w-4xl text-sm leading-6 text-fg-muted">{meta}</p>
           )}
-          {below && <div className="mt-2 flex flex-col items-start gap-3">{below}</div>}
+          {below && (
+            <div className={factTitle ? "mt-1 flex flex-col items-start gap-1" : "mt-2 flex flex-col items-start gap-3"}>
+              {below}
+            </div>
+          )}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>

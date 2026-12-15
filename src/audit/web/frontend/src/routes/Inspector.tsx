@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { serverDate } from "../lib/serverTime";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -24,7 +24,6 @@ import ReportHeader from "../components/ReportHeader";
 import Tabs from "../components/Tabs";
 import {
   Card,
-  Disclosure,
   EmptyState,
   HelpTip,
   LinkButton,
@@ -893,10 +892,16 @@ export default function InspectorRoute() {
   const [currentElement, setCurrentElement] = useState<ElementDescription | null>(null);
   useEffect(() => setCurrentElement(null), [srcDoc]);
 
-  // Which Analysis sections are open (see the Analysis bar's comment). Here,
-  // not in each section, so a section that briefly has nothing to show while
-  // the reader steps comes back as they left it. All start closed, and once
-  // the reader opens or closes one, their choice holds.
+  // Which drawer of the Analysis bar is open, "" when none (see the bar's
+  // comment). Here, not in each drawer, so a drawer that briefly has
+  // nothing to show while the reader steps comes back as they left it.
+  // Kept in this browser (as Hide highlights is), so the drawer the reader
+  // left open is open again on the next page they inspect: a reviewer
+  // working through 30 pages in Manual review opens it once (the
+  // developer's request, 2026-12-15; it said screen reader users gain most,
+  // since every extra press costs them more). The first time, all are
+  // closed, as the developer chose on 2026-11-27, so the page copy starts
+  // near the top.
   // From 2026-12-01 to 2026-12-03 Element information opened by itself when
   // the page hid the element, because the reason sat only in that closed
   // section and under the copy. Since the "Where the highlight is" note
@@ -909,13 +914,17 @@ export default function InspectorRoute() {
   const boxNote = currentElement ? boxNoteText(currentElement) : null;
   // The note is orange when the element is not highlighted at all, as well
   // as when the page hid it (the developer's request, 2026-12-03; see the
-  // note's comment under the copy line).
+  // note's comment in the View bar).
   const noteStandsOut = elementHidden || drawsNoBox(currentElement?.where ?? null);
-  const [openCarets, setOpenCarets] = useState<Record<string, boolean>>({});
-  const caret = (key: string) => ({
-    open: openCarets[key] ?? false,
-    onOpenChange: (open: boolean) => setOpenCarets((current) => ({ ...current, [key]: open })),
-  });
+  const [openDrawer, setOpenDrawer] = useState(() => readOpenDrawer());
+  const chooseDrawer = (key: string) => {
+    setOpenDrawer(key);
+    try {
+      localStorage.setItem(OPEN_DRAWER_KEY, key);
+    } catch {
+      // storage unavailable, the drawer still opens for this page
+    }
+  };
 
   /**
    * Make outlined element ``index`` the current one: solid outline, the
@@ -1333,31 +1342,168 @@ export default function InspectorRoute() {
       ? { one: "Link to this document", many: "Links to this document", count: "link to this document" }
       : undefined;
 
+  // The Analysis bar's drawers, in order, each only when it has something to
+  // show (the bar's comment, where it is drawn, says why).
+  const reviewDraft = reviewDrafts[reviewKey];
+  const reviewUnsaved =
+    reviewDraft !== undefined &&
+    (reviewDraft.decision !== (savedReview?.decision ?? null) ||
+      reviewDraft.notes !== (savedReview?.notes ?? ""));
+  const drawers: Array<{ key: string; id: string; name: string; label: ReactNode; content: ReactNode }> = [];
+  if (issueDetail) {
+    drawers.push({
+      key: "guidance",
+      id: "inspect-guidance",
+      name: "Issue guidance",
+      label: "Issue guidance",
+      content: <IssueGuidance detail={issueDetail} />,
+    });
+  }
+  if (evidenceCount > 0) {
+    drawers.push({
+      key: "evidence",
+      id: "inspect-evidence",
+      name: "Scan evidence",
+      // The count is part of the button's name ("Scan evidence 9
+      // occurrences"), right after the words it counts.
+      label: (
+        <>
+          Scan evidence <span className="font-normal">{`${evidenceCount} occurrence${evidenceCount === 1 ? "" : "s"}`}</span>
+        </>
+      ),
+      content: (
+        <ScanEvidence findings={scopedFindings} images={scopedImages} issueTitle={issueDetail?.row.title ?? null} />
+      ),
+    });
+  }
+  // The suggestion needs only the occurrence, so it must not wait for, or
+  // vanish with, the saved copy; keyed on the occurrence so stepping never
+  // shows the last element's suggestion.
+  if (showSuggestion && currentOccurrence) {
+    drawers.push({
+      key: "ai",
+      id: "inspect-ai",
+      name: "AI analysis assistant",
+      label: "AI analysis assistant",
+      content: (
+        <>
+          {suggestions && (
+            <FixSuggestion
+              key={`${currentOccurrence.kind}-${currentOccurrence.id}`}
+              scanId={scan}
+              kind={currentOccurrence.kind}
+              occurrenceId={currentOccurrence.id}
+              availability={suggestions}
+              headingLevel={3}
+              standalone
+            />
+          )}
+          {suggestionsBlocked && (
+            <SuggestionsBlockedNote status={suggestionsBlocked} className={suggestions ? "mt-3" : ""} />
+          )}
+        </>
+      ),
+    });
+  }
+  // The review needs the element described, so it waits for the copy. The
+  // form stops at 36rem, a readable width for its notes and the widest
+  // button ("Mark 2 elements not checked yet as repeats").
+  if (showReview && currentElement) {
+    drawers.push({
+      key: "review",
+      id: "inspect-review",
+      name: "Manual review",
+      label: (
+        <>
+          Manual review
+          {reviewUnsaved && (
+            <>
+              <span className="sr-only">, </span>
+              <span className="rounded-2xs border border-current px-1.5 text-2xs font-semibold">Not saved yet</span>
+            </>
+          )}
+        </>
+      ),
+      content: (
+        <div role="group" aria-label="The flagged element you are on" className="max-w-[36rem]">
+          <ElementReview
+            key={`${scan}:${page}`}
+            scanId={scan}
+            pageId={page}
+            elementKey={reviewKey}
+            elementName={[currentElement.kind, currentElement.text ? `“${currentElement.text}”` : null]
+              .filter(Boolean)
+              .join(", ")}
+            a11yFindingIds={reviewFindingIds}
+            pageImageIds={reviewImageIds}
+            suggestedNotes={suggestedNotes}
+            bulk={{
+              markCount: reportedInIssue > 0 ? notCheckedElements.length : 0,
+              needsReport: Boolean(issueDetail) && reportedInIssue === 0 && notCheckedElements.length > 1,
+              undoCount: lastRepeats.length,
+              busy: bulkBusy,
+              message: bulkMessage,
+              onMark: markRepeats,
+              onUndo: undoRepeats,
+            }}
+            saved={savedReview}
+            draft={reviewDraft}
+            onDraftChange={setReviewDraft}
+            onSaved={reviewSaved}
+          />
+        </div>
+      ),
+    });
+  }
+  if (showHighlights && highlightedCount > 0 && currentElement) {
+    drawers.push({
+      key: "element",
+      id: "inspect-element",
+      name: "Element information",
+      label: "Element information",
+      content: (
+        <ElementInformation
+          element={currentElement}
+          target={scopedTargets[highlight?.steps[pageMark]?.targets[0] ?? -1]}
+          sharedCount={highlight?.steps[pageMark]?.targets.length ?? 0}
+          boxNote={boxNote}
+          boxNoteHidden={noteStandsOut}
+        />
+      ),
+    });
+  }
+
   return (
     <>
       <ReportHeader
         scanId={scan}
         canCompare={scanData?.has_other_reports ?? false}
-        // Three labelled lines (the developer's layout, 2026-11-27): the
-        // issue type the page is opened for, the page's title, and its
-        // address. Each value says what it is in words before it ("Issue
-        // type:", "Page title:", "Page URL:"), because the three are all
-        // plain text of similar length and a reader could not tell the
-        // page's title from the issue type's name (SC 1.3.1 Info and
-        // Relationships, Level A; SC 2.4.6 Headings and Labels, Level AA).
-        // The issue type line shows only when the page is opened for one.
-        kicker={
-          issueDetail ? (
-            <>
-              <span className="font-semibold text-fg">Issue type:</span> {issueDetail.row.title}
-            </>
-          ) : undefined
-        }
+        // Three labelled lines, in this order: the page's title, its
+        // address, and the issue type the page is opened for (the
+        // developer's order, 2026-12-15; until then the issue type came
+        // first, above a large bold title). Each value says what it is in
+        // words before it ("Page title:", "Page URL:", "Issue type:"),
+        // because the three are all plain text of similar length and a
+        // reader could not tell the page's title from the issue type's name
+        // (SC 1.3.1 Info and Relationships, Level A; SC 2.4.6 Headings and
+        // Labels, Level AA). All three are one size and weight, label in
+        // bold, value plain (``factTitle``; ReportHeader says why the title
+        // stays the h1). The page comes first because it is what this screen
+        // shows; the issue type says why it was opened. The issue type line
+        // shows only when the page is opened for one.
+        factTitle
         title={
           <>
-            <span className="text-base font-semibold text-fg-muted sm:text-lg">Page title: </span>
+            <span className="font-semibold text-fg">Page title: </span>
             {displayTitle}
           </>
+        }
+        below={
+          issueDetail ? (
+            <p className="text-sm leading-6 text-fg-muted">
+              <span className="font-semibold text-fg">Issue type:</span> {issueDetail.row.title}
+            </p>
+          ) : undefined
         }
         meta={
           // The address is the way to the live page: a link, not an "Open
@@ -1516,7 +1662,9 @@ export default function InspectorRoute() {
 
       {/* The View bar: how to view the page, then, in Page view, the tools
           for finding the flagged element, all in one row from the left (the
-          developer's layout, 2026-11-27).
+          developer's layout, 2026-11-27). Under the row, in the same box,
+          the notes on what Page view shows (since 2026-12-15; see the
+          notes' own comment below).
 
           Order, left to right and in keyboard order (SC 2.4.3 Focus Order,
           Level A): the two views and their "?"; the stepper (count,
@@ -1546,8 +1694,8 @@ export default function InspectorRoute() {
           told the tradeoff: SC 3.1.4 Abbreviations (Level AAA) and the
           repo's rule 3 (plain phrase first, technical term in brackets)
           ask for its meaning to be given; "HTML view" stands without it.
-          "Page view" no longer says the page is a saved copy, so a line in
-          the panel says it, and the "?" beside the views says the rest
+          "Page view" no longer says the page is a saved copy, so a line
+          under the row says it, and the "?" beside the views says the rest
           (the developer's choice, 2026-11-27, over moving all of it into
           the "?": a limitation is never left only behind a button,
           Interface language rule 4; NN/g, "Tooltip Guidelines",
@@ -1652,22 +1800,32 @@ export default function InspectorRoute() {
             )}
           </span>
         )}
-      </div>
-
-      <div
-        id="inspect-panel-page"
-        role="region"
-        aria-label={render.ok ? "Page view" : "Page"}
-        className="rounded-xs border border-border bg-surface shadow-card"
-        hidden={tab !== "page"}
-      >
-        {render.ok && render.dom_html ? (
-          <div>
+        {/* The View bar's notes: what Page view shows and how to read it,
+            in the bar's box, under its controls: the copy line, where the
+            highlight is, why a highlight is missing, a copy that may look
+            different, and the window the zoom and layout check used. The
+            developer asked (2026-12-15) for everything about the view to be
+            in the View bar. Until then these sat inside the Page view panel
+            as bands of their own, and the last two between the Analysis bar
+            and the copy, apart from the controls they explain (Page view and
+            its "?", Hide highlights, Show at full width). Now each note is
+            beside its control (NN/g, "Proximity Principle in Visual Design",
+            https://www.nngroup.com/articles/gestalt-proximity/, paraphrased:
+            people read things that are close together as related), and the
+            Analysis bar and the copy follow the bar directly.
+            Under the controls in reading and keyboard order (SC 1.3.2
+            Meaningful Sequence, Level A), one line each at the bar's full
+            width, wrapping, so nothing scrolls sideways at 320 px (SC 1.4.10
+            Reflow, Level AA). Only for Page view: HTML view says what it
+            marks in its own panel. Kept in the page while HTML view shows
+            (hidden), because two of the notes are live regions, which must
+            be in the page before their message arrives (SC 4.1.3 Status
+            Messages, Level AA). */}
+        {render.ok && render.dom_html && (
+          <div hidden={tab !== "page"} className="w-full space-y-1 text-xs text-fg-muted">
             {/* What Page view shows, in one line that stays in view (see the
-                View bar's comment); the "?" beside the views says more. Top
-                corners as the panel's inner ones (8px less its 1px border),
-                so the fill does not paint square corners over them. */}
-            <p className="rounded-t-[7px] border-b border-border bg-surface-muted/40 px-3 py-2 text-xs text-fg-muted">
+                View bar's comment); the "?" beside the views says more. */}
+            <p>
               {copyName === "Saved copy"
                 ? "A copy the scan saved. It can look different from the live page."
                 : "A copy Axcess loaded from the live site just now. It can look different from how it looked during the scan."}
@@ -1704,18 +1862,16 @@ export default function InspectorRoute() {
                 find it in one place. */}
             <div id="inspect-box-note" className="empty:hidden">
               {!highlightPending && showHighlights && highlightedCount > 0 && boxNote && (
-                <p className="border-b border-border px-3 py-2 text-xs text-fg-muted">
-                  <span className="block max-w-measure">
-                    Where the highlight is:{" "}
-                    <span className={cn(noteStandsOut && HIDDEN_NOTE_CLASS)}>{boxNote}</span>
-                  </span>
+                <p className="max-w-measure">
+                  Where the highlight is:{" "}
+                  <span className={cn(noteStandsOut && HIDDEN_NOTE_CLASS)}>{boxNote}</span>
                 </p>
               )}
             </div>
             {/* Why a highlight is missing or partial ("Axcess could not find
                 the flagged element in this copy", "found 3 of 5"), and
-                other limits of what the copy shows, directly under the
-                toolbar, before the element's facts and the copy.
+                other limits of what the copy shows, in the View bar under
+                its controls, before the Analysis bar and the copy.
                 It sat under the copy, below a frame three quarters of the
                 screen tall, so a reader who saw no box had to scroll past
                 the whole page to learn why, and a screen reader reached it
@@ -1731,8 +1887,8 @@ export default function InspectorRoute() {
                 polite live region, always in the page and empty until there
                 is something to say (empty:sr-only). Each message stops at a
                 readable width (max-w-measure, SC 1.4.8 Visual Presentation,
-                Level AAA); the band still spans the panel. */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-3 py-2 text-xs text-fg-muted empty:sr-only [&>span]:max-w-measure" aria-live="polite">
+                Level AAA). */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 empty:sr-only [&>span]:max-w-measure" aria-live="polite">
               {highlightPending && (
                 <span>{fileId != null ? "Marking the links to this document…" : "Highlighting the flagged element…"}</span>
               )}
@@ -1825,234 +1981,6 @@ export default function InspectorRoute() {
                 </span>
               )}
             </div>
-            {/* Sandboxed with scripts disabled: the page's own JS never runs,
-                but `allow-same-origin` lets us reach in to outline the flagged
-                element. This is the "point at the issue" affordance, no
-                screenshot is captured or stored. `onLoad` is a document-load
-                lifecycle signal, not an interaction, so the a11y rule below is
-                a false positive for an iframe. */}
-            {/* The Analysis bar: what is known about the issue type and the
-                flagged element the reader is on, as a stack of closed
-                sections (carets), each opened on its own (the developer's
-                layout, 2026-11-27). In order: Issue guidance, Scan
-                evidence, AI analysis assistant, Manual review, Element
-                information. A section shows only when it has something to
-                show.
-
-                Why a stack of carets: the developer asked whether these
-                should be stacked carets or a row of buttons opening one
-                drawer below, and chose the stack. Each is the WAI-ARIA
-                disclosure pattern (https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/):
-                a heading holding a button that says whether it is expanded,
-                so a screen reader user can move between them by heading and
-                hear each one's state. Several can be open at once, so a
-                reviewer can read the guidance while writing a review (NN/g,
-                "Accordions on Desktop", https://www.nngroup.com/articles/accordions-on-desktop/,
-                paraphrased: let people open several sections at a time).
-                Rejected: a row of buttons with one drawer, the tabs
-                pattern, which shows one section at a time and makes
-                comparing two a back-and-forth.
-
-                All start closed (the developer's choice, 2026-11-27, after
-                first choosing Manual review open), so the page copy is
-                near the top and the stack is a short list of names to pick
-                from. The tradeoff: the review, the main task here, takes
-                one more press, and a closed section can be missed (NN/g,
-                "Accordions on Desktop"); its name is in view, and each
-                says it is closed (aria-expanded). Each stays as the reader
-                left it while they step between elements or a section
-                briefly has nothing to show (the state is the inspector's,
-                not the section's).
-
-                Above the copy, under the View bar, so all of it is about
-                the element the stepper is on and follows Previous / Next
-                (W3C COGA, "Making Content Usable", paraphrased: keep related
-                content together; https://www.w3.org/TR/coga-usable/).
-                Heading level 2: this sits straight under the page's h1 (SC
-                1.3.1 Info and Relationships, Level A).
-
-                The section names are the developer's (2026-11-27), added to
-                docs/plain-language.md. "Scan evidence" was "Evidence from
-                the scan", a closed section under the copy, and its count
-                ("9 occurrences") follows its name rather than sitting at
-                the far end of the row, apart from it. Issue guidance is
-                the same guidance as the issue type page's dialog, here in
-                the page, not a dialog, so it can stay open beside the
-                copy. The AI suggestion and the review shared one row
-                (suggestion two thirds, review one third) from 2026-11-11
-                until this stack replaced it. Element information is the
-                facts table removed on 2026-11-10 and asked back on
-                2026-11-27 (see components/ElementInformation.tsx). */}
-            {(issueDetail ||
-              evidenceCount > 0 ||
-              (showSuggestion && currentOccurrence) ||
-              showReview ||
-              (showHighlights && highlightedCount > 0 && currentElement)) && (
-              <div className="divide-y divide-border border-b border-border">
-                {issueDetail && (
-                  <Disclosure
-                    id="inspect-guidance"
-                    title="Issue guidance"
-                    className="rounded-none border-0"
-                    {...caret("guidance")}
-                  >
-                    <IssueGuidance detail={issueDetail} />
-                  </Disclosure>
-                )}
-                {evidenceCount > 0 && (
-                  <Disclosure
-                    id="inspect-evidence"
-                    title="Scan evidence"
-                    meta={`${evidenceCount} occurrence${evidenceCount === 1 ? "" : "s"}`}
-                    metaInline
-                    className="rounded-none border-0"
-                    {...caret("evidence")}
-                  >
-                    <ul className="space-y-2">
-                      {scopedFindings.slice(0, 3).map((f) => (
-                        <li key={f.id} className="text-xs">
-                          {/* The issue type's own name, the words the
-                              Issues table and the header use, not the
-                              check's message (``help``), which named the
-                              same problem in other words ("All page content
-                              should be contained by landmarks" under "Some
-                              content sits outside any page region"; the
-                              developer's report, 2026-11-27). One thing, one
-                              name (W3C COGA, "Making Content Usable"; SC
-                              3.2.4 Consistent Identification, Level AA). The
-                              check's message is the fallback when the page
-                              is not opened for an issue type, and the rule's
-                              ID stays in brackets for developers. */}
-                          <p className="font-semibold text-fg">
-                            {issueDetail?.row.title ?? f.help}
-                            <span className="ml-1 font-normal text-fg-muted">({f.rule_id})</span>
-                          </p>
-                          {/* The code without the locator above it: why, ElementCode
-                              in components/ui.tsx. */}
-                          {f.html_snippet && (
-                            <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded-2xs border border-border bg-surface px-2 py-1 text-2xs leading-relaxed text-fg-muted">
-                              {f.html_snippet}
-                            </pre>
-                          )}
-                        </li>
-                      ))}
-                      {scopedImages.slice(0, Math.max(0, 3 - scopedFindings.length)).map((image) => (
-                        <li key={`image-${image.occurrence_id}`} className="text-xs">
-                          <p className="font-semibold text-fg">
-                            {issueDetail?.row.title ?? "Image with text"}
-                            {image.hidden_in_copy && (
-                              <span className="ml-1 font-normal text-fg-muted">(a backup copy not shown here)</span>
-                            )}
-                          </p>
-                          <p className="mt-0.5 text-fg-muted">{altTextLine(image.alt_text)}</p>
-                          {image.ocr_text && (
-                            <p className="mt-0.5 text-fg-muted">
-                              Text in the image: “{shorten(normalizeWhitespace(image.ocr_text), 160)}”
-                            </p>
-                          )}
-                          {image.locator?.kind !== "svg" && !image.src_url_canonical.startsWith("inline-svg:") && (
-                            <code className="mt-0.5 block overflow-x-auto whitespace-nowrap rounded-2xs border border-border bg-surface px-2 py-1 text-2xs text-fg">
-                              {image.locator?.candidate ?? image.src_url_canonical}
-                            </code>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                    {evidenceCount > 3 && (
-                      <p className="mt-1 text-2xs text-fg-muted">
-                        + {evidenceCount - 3} more occurrence{evidenceCount - 3 === 1 ? "" : "s"} in this page state.
-                      </p>
-                    )}
-                  </Disclosure>
-                )}
-                {/* The suggestion needs only the occurrence, so it must not
-                    wait for, or vanish with, the saved copy; keyed on the
-                    occurrence so stepping never shows the last element's
-                    suggestion. */}
-                {showSuggestion && currentOccurrence && (
-                  <Disclosure
-                    id="inspect-ai"
-                    title="AI analysis assistant"
-                    className="rounded-none border-0"
-                    {...caret("ai")}
-                  >
-                    {suggestions && (
-                      <FixSuggestion
-                        key={`${currentOccurrence.kind}-${currentOccurrence.id}`}
-                        scanId={scan}
-                        kind={currentOccurrence.kind}
-                        occurrenceId={currentOccurrence.id}
-                        availability={suggestions}
-                        headingLevel={3}
-                        standalone
-                      />
-                    )}
-                    {suggestionsBlocked && (
-                      <SuggestionsBlockedNote status={suggestionsBlocked} className={suggestions ? "mt-3" : ""} />
-                    )}
-                  </Disclosure>
-                )}
-                {/* The review needs the element described, so it waits for
-                    the copy. Its 21rem column keeps the rows ElementReview's
-                    layout is built for ("Mark ... as repeats" under "Review
-                    this element"). */}
-                {showReview && currentElement && (
-                  <Disclosure
-                    id="inspect-review"
-                    title="Manual review"
-                    className="rounded-none border-0"
-                    {...caret("review")}
-                  >
-                    <div role="group" aria-label="The flagged element you are on" className="max-w-[21rem]">
-                      <ElementReview
-                        key={`${scan}:${page}`}
-                        scanId={scan}
-                        pageId={page}
-                        elementKey={reviewKey}
-                        elementName={[
-                          currentElement.kind,
-                          currentElement.text ? `“${currentElement.text}”` : null,
-                        ]
-                          .filter(Boolean)
-                          .join(", ")}
-                        a11yFindingIds={reviewFindingIds}
-                        pageImageIds={reviewImageIds}
-                        suggestedNotes={suggestedNotes}
-                        bulk={{
-                          markCount: reportedInIssue > 0 ? notCheckedElements.length : 0,
-                          needsReport: Boolean(issueDetail) && reportedInIssue === 0 && notCheckedElements.length > 1,
-                          undoCount: lastRepeats.length,
-                          busy: bulkBusy,
-                          message: bulkMessage,
-                          onMark: markRepeats,
-                          onUndo: undoRepeats,
-                        }}
-                        saved={savedReview}
-                        draft={reviewDrafts[reviewKey]}
-                        onDraftChange={setReviewDraft}
-                        onSaved={reviewSaved}
-                      />
-                    </div>
-                  </Disclosure>
-                )}
-                {showHighlights && highlightedCount > 0 && currentElement && (
-                  <Disclosure
-                    id="inspect-element"
-                    title="Element information"
-                    className="rounded-none border-0"
-                    {...caret("element")}
-                  >
-                    <ElementInformation
-                      element={currentElement}
-                      target={scopedTargets[highlight?.steps[pageMark]?.targets[0] ?? -1]}
-                      sharedCount={highlight?.steps[pageMark]?.targets.length ?? 0}
-                      boxNote={boxNote}
-                      boxNoteHidden={noteStandsOut}
-                    />
-                  </Disclosure>
-                )}
-              </div>
-            )}
             {/* Says when the saved copy may not look like the page Axcess
                 checked: the scan could not save all of the page's styles, or
                 its rendering here fails the style check (fewer than 70% of
@@ -2060,7 +1988,7 @@ export default function InspectorRoute() {
                 during the scan, see ``lib/styleFingerprint``). Without it a
                 copy that lost its styles looks like evidence of a broken
                 page. It names the way to check, the Page URL link.
-                Above the frame, so it is read before the page, and in words,
+                Before the frame, so it is read before the page, and in words,
                 not a colour or icon alone (SC 1.4.1 Use of Color, Level A).
                 The check finishes after the frame loads, so the note is a
                 polite live region that is always in the page and empty until
@@ -2071,7 +1999,7 @@ export default function InspectorRoute() {
                 a dismissible banner, which would hide that limitation. */}
             <StatusMessage as="div" className="has-[>:empty]:sr-only">
               {savedStyles && (!savedStyles.complete || stylesDiffer) && (
-                <p className="border-b border-sev-major/40 bg-sev-major-bg px-3 py-2 text-sm text-fg">
+                <p className="rounded-2xs border border-sev-major/40 bg-sev-major-bg px-2 py-1 text-sm text-fg">
                   This saved copy may look different from the page Axcess checked.{" "}
                   {savedStyles.complete
                     ? "Some of its styles may not have loaded."
@@ -2081,11 +2009,118 @@ export default function InspectorRoute() {
               )}
             </StatusMessage>
             {layout && (
-              <p className="border-b border-border bg-umich-blue/5 px-3 py-2 text-xs text-fg">
+              <p className="text-fg">
                 <span className="font-semibold">As the zoom and layout check saw it: </span>
                 {layout.label}
               </p>
             )}
+          </div>
+        )}
+      </div>
+
+      <div
+        id="inspect-panel-page"
+        role="region"
+        aria-label={render.ok ? "Page view" : "Page"}
+        className="rounded-xs border border-border bg-surface shadow-card"
+        hidden={tab !== "page"}
+      >
+        {render.ok && render.dom_html ? (
+          <div>
+            {/* The Analysis bar: what is known about the issue type and the
+                flagged element the reader is on, as a row of buttons, each
+                opening its drawer under the row, one at a time (the
+                developer's layout, 2026-12-15). In order, left to right:
+                Issue guidance, Scan evidence, AI analysis assistant, Manual
+                review, Element information. A drawer's button shows only
+                when it has something to show.
+
+                Why a row. The developer chose a stack of closed sections
+                (carets) on 2026-11-27, and asked on 2026-12-15 for this row
+                instead, unless it was less accessible for blind users. It is
+                not: each button is a disclosure button (Tabs, mode
+                "drawer"; WAI-ARIA APG Disclosure pattern,
+                https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/), so a
+                screen reader hears its name and whether it is open, and each
+                open drawer starts with a heading of its own, so moving by
+                heading still finds it (SC 1.3.1 Info and Relationships,
+                Level A). Two costs, both told to the developer: the open
+                drawer comes after the whole row, so a keyboard reader passes
+                the buttons after the one they pressed to reach it; and only
+                one drawer is open at a time, so reading the guidance while
+                writing a review is a back-and-forth (the reason the stack
+                was chosen). The row keeps the copy higher on the screen
+                than a stack of open sections did, and the open drawer is
+                remembered (see ``openDrawer``).
+
+                Closing a drawer hides it, it never removes it: each drawer
+                stays in the page (hidden), so a choice made or notes typed in
+                Manual review are still there after a look at Scan evidence.
+                The inspector also keeps each element's unsaved review while
+                the page is open. While the element on screen has an edit not
+                saved, the Manual review button says "Not saved yet" on a tag,
+                and the words are in its name, so a screen reader hears
+                "Manual review, Not saved yet". The words are the form's own
+                ("Not saved yet" beside Save review), not "Unsaved", so one
+                thing has one name (repo Interface language rule 1; W3C COGA,
+                "Making Content Usable", https://www.w3.org/TR/coga-usable/).
+                Words, not a dot alone, so it is not shown by colour or shape
+                only (SC 1.4.1 Use of Color, Level A).
+
+                Above the copy, under the View bar, so all of it is about
+                the element the stepper is on and follows Previous / Next
+                (W3C COGA, "Making Content Usable", paraphrased: keep related
+                content together). The drawers' headings are level 2: they
+                sit straight under the page's h1. On screen the pressed
+                button names the open drawer, so its heading is for screen
+                readers only (sr-only).
+
+                The drawer names are the developer's (2026-11-27), in
+                docs/plain-language.md. "Scan evidence" was "Evidence from
+                the scan", and its count ("9 occurrences") is part of its
+                button's name. Issue guidance is the same guidance as the
+                issue type page's dialog, here in the page, not a dialog.
+                The AI suggestion and the review shared one row (suggestion
+                two thirds, review one third) from 2026-11-11 to 2026-11-27.
+                Element information is the facts table removed on 2026-11-10
+                and asked back on 2026-11-27 (see
+                components/ElementInformation.tsx). */}
+            {drawers.length > 0 && (
+              <div className="border-b border-border">
+                <Tabs
+                  mode="drawer"
+                  label="Issue and element details"
+                  value={openDrawer}
+                  onChange={chooseDrawer}
+                  items={drawers.map((drawer) => ({
+                    key: drawer.key,
+                    label: drawer.label,
+                    controls: `${drawer.id}-panel`,
+                  }))}
+                  className="m-2 w-fit max-w-full"
+                />
+                {drawers.map((drawer) => (
+                  <section
+                    key={drawer.key}
+                    id={`${drawer.id}-panel`}
+                    aria-labelledby={`${drawer.id}-heading`}
+                    hidden={openDrawer !== drawer.key}
+                    className="border-t border-border p-4"
+                  >
+                    <h2 id={`${drawer.id}-heading`} className="sr-only">
+                      {drawer.name}
+                    </h2>
+                    {drawer.content}
+                  </section>
+                ))}
+              </div>
+            )}
+            {/* Sandboxed with scripts disabled: the page's own JS never runs,
+                but `allow-same-origin` lets us reach in to outline the flagged
+                element. This is the "point at the issue" affordance, no
+                screenshot is captured or stored. `onLoad` is a document-load
+                lifecycle signal, not an interaction, so the a11y rule below is
+                a false positive for an iframe. */}
             {/* The check's window, centred on a grey stage, so its width is
                 the page's width, as it was when the issue was found. */}
             <div className={cn(layout?.width && "flex justify-center overflow-auto bg-surface-muted p-4")}>
@@ -2103,8 +2138,8 @@ export default function InspectorRoute() {
               {/* While the outline is being added (``highlightPending``), an
                   empty area the frame's size stands in for it, so the copy
                   loads once, already outlined, and nothing below moves when
-                  it arrives (see the comment on ``highlight``). The band
-                  above says "Highlighting the flagged element…" meanwhile,
+                  it arrives (see the comment on ``highlight``). The View
+                  bar says "Highlighting the flagged element…" meanwhile,
                   in a polite live region (SC 4.1.3 Status Messages, Level
                   AA), so the empty area needs no words of its own.
                   Rejected: the raw copy first, as before 2026-12-03, which
@@ -2805,6 +2840,132 @@ p {
 `;
 
 /** What an image's alt text is, in words: whether it is missing, empty, or says something. */
+/** At most this many occurrences are listed in the Scan evidence drawer. */
+const MAX_EVIDENCE = 3;
+
+/**
+ * The Scan evidence drawer: the issue's occurrences in the page state on
+ * screen, as the scan recorded them.
+ *
+ * One heading for the issue type, then a numbered list of its occurrences,
+ * "Occurrence 1 of 4", "Occurrence 2 of 4", each with its code (the
+ * developer's request, 2026-12-15). Until then every occurrence repeated
+ * the issue type's full name above its code, so a screen reader heard the
+ * same sentence once per occurrence. Said once, the name is read once
+ * (W3C COGA, "Making Content Usable", https://www.w3.org/TR/coga-usable/,
+ * paraphrased: avoid repeating what the reader has already read). A real
+ * list (<ol>), so a screen reader says how many items it holds before the
+ * first one (SC 1.3.1 Info and Relationships, Level A; technique H48). The
+ * list has no drawn numbers: "Occurrence 1 of 4" says the number and the
+ * total in words, and a marker would say the number twice. In the desktop
+ * app (Chromium) a list without markers is still a list to a screen reader.
+ * A page opened for no issue type can hold occurrences of several checks,
+ * so each check gets its own heading and list.
+ *
+ * The heading is the issue type's own name, the words the Issues table and
+ * the header use, not the check's message (``help``), which named the same
+ * problem in other words ("All page content should be contained by
+ * landmarks" under "Some content sits outside any page region"; the
+ * developer's report, 2026-11-27). One thing, one name (W3C COGA; SC 3.2.4
+ * Consistent Identification, Level AA). The check's message is the
+ * fallback when the page is not opened for an issue type, and the rule's ID
+ * stays in brackets for developers. The code is shown without the locator
+ * above it: why, ElementCode in components/ui.tsx.
+ *
+ * At most ``MAX_EVIDENCE`` are listed, as before; a line under the list
+ * says how many more are in this page state, and the stepper reaches each.
+ */
+function ScanEvidence({
+  findings,
+  images,
+  issueTitle,
+}: {
+  findings: PageEvidence["a11y_findings"];
+  images: PageEvidence["image_occurrences"];
+  issueTitle: string | null;
+}) {
+  const items = [
+    ...findings.map((f) => ({
+      key: `finding-${f.id}`,
+      title: issueTitle ?? f.help,
+      ruleId: f.rule_id as string | null,
+      note: null as string | null,
+      body: f.html_snippet ? (
+        <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded-2xs border border-border bg-surface px-2 py-1 text-2xs leading-relaxed text-fg-muted">
+          {f.html_snippet}
+        </pre>
+      ) : null,
+    })),
+    ...images.map((image) => ({
+      key: `image-${image.occurrence_id}`,
+      title: issueTitle ?? "Image with text",
+      ruleId: null as string | null,
+      note: image.hidden_in_copy ? "a backup copy not shown here" : null,
+      body: (
+        <>
+          <p className="mt-0.5 text-fg-muted">{altTextLine(image.alt_text)}</p>
+          {image.ocr_text && (
+            <p className="mt-0.5 text-fg-muted">
+              Text in the image: “{shorten(normalizeWhitespace(image.ocr_text), 160)}”
+            </p>
+          )}
+          {image.locator?.kind !== "svg" && !image.src_url_canonical.startsWith("inline-svg:") && (
+            <code className="mt-0.5 block overflow-x-auto whitespace-nowrap rounded-2xs border border-border bg-surface px-2 py-1 text-2xs text-fg">
+              {image.locator?.candidate ?? image.src_url_canonical}
+            </code>
+          )}
+        </>
+      ),
+    })),
+  ];
+  // Each occurrence's number within its check, and each check's total.
+  const totals = new Map<string, number>();
+  const numbered = items.map((item) => {
+    const group = `${item.title}\n${item.ruleId ?? ""}`;
+    const index = (totals.get(group) ?? 0) + 1;
+    totals.set(group, index);
+    return { ...item, group, index };
+  });
+  const groups: Array<{ key: string; title: string; ruleId: string | null; items: typeof numbered }> = [];
+  for (const item of numbered.slice(0, MAX_EVIDENCE)) {
+    let group = groups.find((existing) => existing.key === item.group);
+    if (!group) {
+      group = { key: item.group, title: item.title, ruleId: item.ruleId, items: [] };
+      groups.push(group);
+    }
+    group.items.push(item);
+  }
+  const more = Math.max(0, items.length - MAX_EVIDENCE);
+  return (
+    <div className="space-y-3 text-xs">
+      {groups.map((group) => (
+        <div key={group.key}>
+          <h3 className="font-semibold text-fg">
+            {group.title}
+            {group.ruleId && <span className="ml-1 font-normal text-fg-muted">({group.ruleId})</span>}
+          </h3>
+          <ol className="mt-1 space-y-2">
+            {group.items.map((item) => (
+              <li key={item.key}>
+                <p className="font-semibold text-fg-muted">
+                  Occurrence {item.index} of {totals.get(group.key)}
+                  {item.note && <span className="font-normal"> ({item.note})</span>}
+                </p>
+                {item.body}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ))}
+      {more > 0 && (
+        <p className="text-2xs text-fg-muted">
+          + {more} more occurrence{more === 1 ? "" : "s"} in this page state.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function altTextLine(alt: string | null): string {
   if (alt === null) return "No alt text (the text a screen reader reads for an image): the image has no alt attribute.";
   if (!alt.trim()) return "Empty alt text: the image is marked as decorative, so screen readers skip it.";
@@ -2905,6 +3066,16 @@ function withStyle(html: string, css: string, marker = "data-axcess-check-layout
   const style = `<style ${marker}>${css}</style>`;
   const head = html.search(/<\/head>/i);
   return head === -1 ? style + html : html.slice(0, head) + style + html.slice(head);
+}
+
+const OPEN_DRAWER_KEY = "axcess.inspect.drawer";
+
+function readOpenDrawer(): string {
+  try {
+    return localStorage.getItem(OPEN_DRAWER_KEY) ?? "";
+  } catch {
+    return "";
+  }
 }
 
 function readShowHighlights(): boolean {

@@ -12,10 +12,11 @@ import { imageName } from "./ImageParts";
  * The topbar's orientation line for everything under a report, and the only
  * breadcrumb trail on any page.
  *
- * ``Reports › app.codegra.de #40 › Contrast (Minimum) › 12 affected pages ›
- * Dashboard | Sage Campus``: where you are in the app, which report you are reading (one
- * site can have several, so the number is part of the name), and the path
- * from the report down to this page. On the report's own views, Issues,
+ * ``Reports › Report #40 app.codegra.de › Contrast (Minimum) › 12 affected
+ * pages › Dashboard | Sage Campus``: where you are in the app, which report
+ * you are reading (one site can have several, so the number is part of the
+ * name, and comes first: see ``ReportName``), and the path from the report
+ * down to this page. On the report's own views, Issues,
  * Images, Documents and Compare reports, the trail ends at the report: the
  * lit tab already says which view, and "Issues" as a crumb, a tab and a
  * heading was the same word three times on one screen. Images joined the
@@ -531,7 +532,7 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
           ? {
               to: report.reportTo,
               label: <ReportName site={report.site} id={report.id} cap={null} />,
-              title: report.site ? `${report.site} · Report #${report.id}` : `Report #${report.id}`,
+              title: report.site ? `Report #${report.id} · ${report.site}` : `Report #${report.id}`,
             }
           : { to: "/scans", label: <span className="truncate">Reports</span>, title: "Reports" };
     return (
@@ -577,13 +578,13 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
           (current ? (
             <Crumb
               to={report.reportTo}
-              title={report.site ? `${report.site} · Report #${report.id}` : `Report #${report.id}`}
+              title={report.site ? `Report #${report.id} · ${report.site}` : `Report #${report.id}`}
               className="group !no-underline"
             >
               <ReportName site={report.site} id={report.id} cap={cap} linked />
             </Crumb>
           ) : (
-            <Current title={`${report.site} · scan ${report.id}`}>
+            <Current title={report.site ? `Report #${report.id} · ${report.site}` : `Report #${report.id}`}>
               <ReportName site={report.site} id={report.id} cap={cap} />
             </Current>
           ))}
@@ -602,11 +603,26 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
   );
 }
 
-/** ``app.codegra.de [scan 40]``. The site can be cut like any long crumb;
- *  the scan tag never is, since it tells two reports of one site apart. The
- *  space sits in text, not a margin, so the link's name is "site scan 40".
- *  On the link only the site is underlined: an underline on the whole link
- *  also ran under that space, a stray stub that butted into the tag. */
+/**
+ * ``Report #40 app.codegra.de``: the report's number, then its site, in one
+ * crumb. The number is never cut, since it tells two reports of one site
+ * apart; the site can be cut like any long crumb.
+ *
+ * Number first (the developer's order, 2026-12-15, "Reports › Report #44 ›
+ * rooms.si.umich.edu/rooms › …"): the trail names the report the reader is
+ * in before the site it is about, so the first words after "Reports" say
+ * which report. It was "app.codegra.de Report #40" until then.
+ *
+ * Still one crumb and one link, not two: the number and the site name the
+ * same report and lead to the same place, and two links side by side to one
+ * place are two stops for a keyboard and two items for a screen reader with
+ * nothing between them (WCAG technique H2, combining adjacent links for the
+ * same resource; W3C COGA, "Making Content Usable",
+ * https://www.w3.org/TR/coga-usable/, paraphrased: one way to do one thing).
+ * The space sits in text, not a margin, so the link's name is "Report #40
+ * app.codegra.de". On the link only the site is underlined: an underline on
+ * the whole link also ran under that space, a stray stub beside the tag.
+ */
 function ReportName({
   site,
   id,
@@ -620,6 +636,7 @@ function ReportName({
 }) {
   return (
     <>
+      <span className="shrink-0 whitespace-pre"><ScanTag id={id} /> </span>
       <CrumbText
         cap={cap}
         className={
@@ -628,7 +645,6 @@ function ReportName({
       >
         {site}
       </CrumbText>
-      <span className="shrink-0 whitespace-pre"> <ScanTag id={id} /></span>
     </>
   );
 }
