@@ -237,7 +237,8 @@ async def test_leaving_with_an_unsaved_review_asks_first(
     await expect(page).to_have_url(re.compile(r"view=dom"))
     await expect(dialog).to_be_hidden()
     await page.get_by_role("link", name="Page view", exact=True).click()
-    await open_manual_review(page)
+    # The drawer is still open, and the button still says it is not saved.
+    await expect(_drawer_button(page, "Manual review")).to_have_accessible_name(UNSAVED)
     await expect(notes).to_have_value("Unsaved notes.")
 
     await reports.click()
