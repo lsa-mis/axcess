@@ -203,8 +203,9 @@ correctly, and 4 advisory rows. Of the failures, 104 belong to WCAG 2.1 or
     - Score "At load" rows and "After" rows apart. A tool that needed a
       person to open a state gets credit for its rule, not for reaching the
       state.
-    - A result on an element with no id is not in the key. Both judges judge
-      it like a result on a real page (Part 5).
+    - A result that matches no row, by id or by the row's `where` and
+      criterion, is not in the key. Both judges judge it like a result on a
+      real page (Part 5).
 
 ### Part 3. Pilot on real pages
 
