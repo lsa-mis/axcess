@@ -43,7 +43,8 @@ const MAX_NOTES = 2000;
  * element's draft (``draft``, ``onDraftChange``) and keeps the drawer in
  * the page while it is closed. "Not saved yet" beside Save says there is
  * one, and the drawer's button says it too (see the Analysis bar in
- * routes/Inspector.tsx). Leaving the page discards it.
+ * routes/Inspector.tsx). Leaving the page asks first, then discards it
+ * (UnsavedReviewsGuard).
  *
  * Accessibility. A native form: the radios are a fieldset named by its
  * legend, the notes a textarea named by its label and described by its

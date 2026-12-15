@@ -126,8 +126,10 @@ The review covers every occurrence of the issue on that element, in the page
 state on screen. A choice or notes you have not saved stay while you stay
 on the page, even when you open another drawer or step to another element:
 **Not saved yet** shows beside **Save review**, and on the **Manual review**
-button. Leaving the page or reloading it discards them. Any report can
-be reviewed, finished or not, except a protected report.
+button. If you leave the page or reload it with a review not saved yet,
+Axcess asks first: **Stay on this page** keeps it, **Leave without saving**
+discards it. Any report can be reviewed, finished or not, except a
+protected report.
 
 ### If you have a ticket or a workbook row, not the app
 

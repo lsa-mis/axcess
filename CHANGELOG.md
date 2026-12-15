@@ -104,6 +104,11 @@ merge.
 - Page inspector: Manual review is the review form itself. The **Review
   this element** button and its dialog are gone; Save review keeps the form
   open and says **Saved.**
+- Page inspector: leaving the page with a review not saved yet asks first.
+  A link or Back opens **Leave without saving your review?**, with **Stay on
+  this page** and **Leave without saving**; a reload or a closed window
+  gets the same question from the browser or the desktop app. Until now
+  the unsaved review was lost without a word.
 - Page inspector: Scan evidence names the issue type once, then lists its
   occurrences as "Occurrence 1 of 4", "Occurrence 2 of 4", each with its
   code, in a numbered list.

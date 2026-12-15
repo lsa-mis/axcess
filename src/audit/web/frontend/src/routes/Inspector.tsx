@@ -21,6 +21,7 @@ import type {
   SuggestionOccurrenceKind,
 } from "../api/types";
 import ReportHeader from "../components/ReportHeader";
+import UnsavedReviewsGuard from "../components/UnsavedReviewsGuard";
 import Tabs from "../components/Tabs";
 import {
   Card,
@@ -960,7 +961,8 @@ export default function InspectorRoute() {
   // the issue outlined there, in this page state, gets the same review.
   const queryClient = useQueryClient();
   // Unsaved edits, by element, while this page is open: they outlast
-  // Previous / Next, and leaving the page discards them.
+  // Previous / Next. Leaving the page discards them, after asking
+  // first (UnsavedReviewsGuard).
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, ReviewDraft>>({});
   // Reviews saved while this page is open, by element. Kept here rather than
   // written into the page evidence: changing that data re-runs the
@@ -1042,6 +1044,20 @@ export default function InspectorRoute() {
     setSavedReviews((reviews) => ({ ...reviews, [reviewKey]: review }));
     reviewsChanged();
   };
+  // How many elements on this page have a review not saved yet, for the
+  // question before the page is left (UnsavedReviewsGuard). A draft is kept
+  // only while it differs from the saved review, except one whose suggested
+  // notes were emptied, which saving would not change: compared again here.
+  // The key holds the element's occurrence ids (see ``reviewElements``).
+  const unsavedReviews = Object.entries(reviewDrafts).filter(([key, draft]) => {
+    const [a11y, images] = key.split("|");
+    const stored = storedReview({
+      key,
+      a11yIds: a11y ? a11y.split(",").map(Number) : [],
+      imageIds: images ? images.split(",").map(Number) : [],
+    });
+    return draft.decision !== (stored?.decision ?? null) || draft.notes !== (stored?.notes ?? "");
+  }).length;
 
   // "Mark … as repeats": every element the stepper steps through in this
   // page state that has no decision yet and no unsaved edit. Offered only
@@ -1475,6 +1491,7 @@ export default function InspectorRoute() {
 
   return (
     <>
+      <UnsavedReviewsGuard count={unsavedReviews} />
       <ReportHeader
         scanId={scan}
         canCompare={scanData?.has_other_reports ?? false}

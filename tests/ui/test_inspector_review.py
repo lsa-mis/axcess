@@ -4,8 +4,10 @@
 itself (2026-12-15): the element it is for, "Checked by a person" (three
 radios), Issue notes and "Save review", which saves and keeps the form open.
 Previous / Next change which element it is for. An unsaved edit is kept
-while the reader steps between elements or opens another drawer, the
-drawer's button then says "Not saved yet", and leaving the page discards it.
+while the reader steps between elements or opens another drawer, and the
+drawer's button then says "Not saved yet". Leaving the page with one asks
+first: the app's own dialog for a link or Back, the browser's question for a
+reload. Leaving anyway discards it.
 """
 
 from __future__ import annotations
@@ -166,15 +168,95 @@ async def test_review_by_keyboard_alone(
     await expect(notes).to_have_value("Draft for the second button.")
     assert len(_reviews(db_path)) == 1  # the draft was never saved
 
-    # Leaving the page discards the unsaved edit; the saved review stays, and
-    # the drawer left open is open again.
+    # A reload asks first, with the browser's own question. Leaving anyway
+    # discards the unsaved edit; the saved review stays, and the drawer left
+    # open is open again.
+    asked: list[str] = []
+
+    async def leave(dialog: Any) -> None:
+        asked.append(dialog.type)
+        await dialog.accept()
+
+    page.once("dialog", leave)
     await page.reload(wait_until="networkidle")
+    assert asked == ["beforeunload"]
     await expect(drawer).to_have_attribute("aria-expanded", "true")
     await open_manual_review(page)
     await expect(report).to_be_checked()
     await page.get_by_role("button", name="Next element").click()
     await expect(not_yet).to_be_checked()
     await expect(drawer).to_have_accessible_name("Manual review")
+
+
+async def test_leaving_with_an_unsaved_review_asks_first(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """A link out of the inspector stops and asks while a review is unsaved.
+
+    The dialog is modal, starts on "Stay on this page", and Escape stays.
+    A new view of the same page is not leaving it, and once the review is
+    saved, nothing asks.
+    """
+    base, scan_id = live_server
+    page_id = seed(seeded_db[0], scan_id, CAPTURE, RULE, FINDINGS)
+    page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    await open_manual_review(page)
+    panel = page.get_by_role("group", name="The flagged element you are on")
+    report = panel.get_by_role("radio", name="Checked: a problem to report")
+    notes = panel.get_by_role("textbox", name="Issue notes")
+    await report.check()
+    await notes.fill("Unsaved notes.")
+    reports = page.get_by_role("navigation", name="Breadcrumb").get_by_role(
+        "link", name="Reports", exact=True
+    )
+    dialog = page.get_by_role("dialog", name="Leave without saving your review?")
+    stay = dialog.get_by_role("button", name="Stay on this page")
+    leave = dialog.get_by_role("button", name="Leave without saving")
+    inspector = re.compile(rf"/scans/{scan_id}/pages/{page_id}/inspect")
+
+    await reports.click()
+    await expect(dialog).to_be_visible()
+    await expect(dialog).to_have_accessible_description(
+        "A review on this page is not saved yet. If you leave, it is lost. "
+        "To keep it, stay and select Save review."
+    )
+    await expect(stay).to_be_focused()
+    await page.keyboard.press("Escape")
+    await expect(dialog).to_be_hidden()
+    await expect(page).to_have_url(inspector)
+    await expect(notes).to_have_value("Unsaved notes.")
+
+    await reports.click()
+    await stay.click()
+    await expect(dialog).to_be_hidden()
+    await expect(page).to_have_url(inspector)
+    await expect(report).to_be_checked()
+
+    # HTML view is another view of this page, not leaving it.
+    await page.get_by_role("link", name="HTML view", exact=True).click()
+    await expect(page).to_have_url(re.compile(r"view=dom"))
+    await expect(dialog).to_be_hidden()
+    await page.get_by_role("link", name="Page view", exact=True).click()
+    await open_manual_review(page)
+    await expect(notes).to_have_value("Unsaved notes.")
+
+    await reports.click()
+    await leave.click()
+    await expect(page).not_to_have_url(inspector)
+    await expect(page.get_by_role("heading", level=1, name="Reports")).to_be_visible()
+
+    # Saved, nothing to lose: the link goes straight there.
+    await page.goto(
+        f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:{RULE}",
+        wait_until="networkidle",
+    )
+    await open_manual_review(page)
+    await report.check()
+    await panel.get_by_role("button", name="Save review").click()
+    await expect(panel.get_by_role("status")).to_have_text("Saved.")
+    await reports.click()
+    await expect(page).not_to_have_url(inspector)
+    await expect(dialog).to_have_count(0)
 
 
 async def test_review_passes_axe_and_fits_narrow_screens(
