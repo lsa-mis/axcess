@@ -697,8 +697,8 @@ def test_reports_say_which_need_the_persons_yes_for_evidence(
 def test_a_report_that_is_not_completed_counts_the_pages_it_saved(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
 ) -> None:
-    # The list's stored count is written when a crawl finishes: 0 while a scan
-    # runs, and an older count for a continued scan that was interrupted.
+    # The list's stored count is written when a scan ends: 0 while a scan
+    # runs, and a sign-in scan that was stopped can still hold 0.
     def listed(report: int, status: str, page_count: int) -> dict[str, Any]:
         return {
             "id": report,
@@ -709,27 +709,24 @@ def test_a_report_that_is_not_completed_counts_the_pages_it_saved(
             "page_count": page_count,
         }
 
+    def pages(total: int) -> dict[str, Any]:
+        page = {"url": "https://example.test/a", "title": "PLANTED PAGE TITLE"}
+        return {"total": total, "pages": [page], "not_loaded_count": 0, "error_status_count": 0}
+
     api.on(
         "GET",
         "/api/scans",
         200,
         [
             listed(9, "running", 0),
-            listed(8, "interrupted", 3),
+            listed(8, "interrupted", 0),
             listed(7, "completed", 4),
-            listed(6, "stopped", 0),
+            listed(6, "failed", 0),
         ],
     )
-    api.on(
-        "GET", "/api/scans/9", 200, scan_detail(9, status="running", coverage={"pages_visited": 12})
-    )
-    api.on(
-        "GET",
-        "/api/scans/8",
-        200,
-        scan_detail(8, status="interrupted", coverage={"pages_visited": 6}),
-    )
-    # Report 6 has no route, so Axcess answers 404 for it.
+    api.on("GET", "/api/scans/9/pages", 200, pages(12))
+    api.on("GET", "/api/scans/8/pages", 200, pages(6))
+    # Report 6's pages have no route, so Axcess answers 404 for them.
 
     code, out = run(capsys, tmp_path, "reports")
 
@@ -741,5 +738,10 @@ def test_a_report_that_is_not_completed_counts_the_pages_it_saved(
     assert "| 6 pages visited |" in lines[2]
     assert "| 4 pages visited |" in lines[3]
     assert "| pages visited: Axcess did not say |" in lines[4]
-    # A completed report keeps its stored count, so nothing more is asked.
-    assert not api.sent("GET", "/api/scans/7")
+    assert "PLANTED" not in json.dumps(out)
+    # One row is enough for the total. A completed report keeps its stored
+    # count, so nothing more is asked for it.
+    assert [r["query"] for r in api.sent("GET", "/api/scans/9/pages")] == ["limit=1"]
+    assert not api.sent("GET", "/api/scans/7/pages")
+    # The report's own route would start drawing its pages in a browser.
+    assert not [r for r in api.requests if r["path"] in {f"/api/scans/{n}" for n in (6, 7, 8, 9)}]

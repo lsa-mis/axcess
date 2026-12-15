@@ -337,21 +337,27 @@ def _lane_for(value: str | None, lanes: dict) -> str | None:
 def pages_visited(port: int, item: dict) -> int | None:
     """How many pages a listed report has visited, as its own screens count them.
 
-    Mirrors: ``api_scan_detail`` in src/audit/web/server.py. Axcess writes the
-    stored count (``page_count`` in ``/api/scans``) when a crawl finishes, so
-    a report that is not completed, a running one above all, can list 0 or an
-    older count after it has saved pages. The report's own route counts the
-    saved pages of every report that is not completed, so read that one, as
-    watch and summary do. None when it gives no count.
+    Mirrors: ``api_scan_detail`` in src/audit/web/server.py. The list's stored
+    count (``page_count`` in ``/api/scans``) is written when a scan ends. A
+    running scan lists 0, or after a continue the count from when it last
+    ended, and ending a sign-in scan does not always count again
+    (``_finish_local_login_scan``). So for every report that is not
+    completed, the report's screens count the pages saved so far.
+
+    The pages route gives that same count as its ``total`` (``list_scan_pages``
+    in src/audit/web/pages_queries.py), so it is read there, and only the
+    total is kept. The report's own route would also start drawing the
+    report's pages in a browser (``hidden_links.start_warm``) for a report
+    that is not running, which a list must not do. None when Axcess gives no
+    count.
     """
     if item.get("status") == "completed":
         return int(item.get("page_count") or 0)
-    status, _, detail = env.call(port, "GET", "/api/scans/%d" % int(item["id"]))
-    coverage = detail.get("coverage") if status == 200 and isinstance(detail, dict) else None
-    visited = coverage.get("pages_visited") if isinstance(coverage, dict) else None
-    if isinstance(visited, bool) or not isinstance(visited, int):
+    status, _, answer = env.call(port, "GET", "/api/scans/%d/pages?limit=1" % int(item["id"]))
+    total = answer.get("total") if status == 200 and isinstance(answer, dict) else None
+    if isinstance(total, bool) or not isinstance(total, int):
         return None
-    return visited
+    return total
 
 
 def pages_visited_text(count: int | None) -> str:
