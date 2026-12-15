@@ -714,6 +714,7 @@ async def run_crawl(
             checks=checks,
             headless=config.browser_headless,
             minimized=config.browser_minimized,
+            minimized_windows=config.workers,
             sign_in=config.start_sign_in,
             address_rule=address_rule,
         )
@@ -1532,6 +1533,7 @@ class _LazyJs:
         make: Callable[[PageChecks], JsFetcher] | None = None,
         headless: bool = True,
         minimized: bool = False,
+        minimized_windows: int = 1,
         sign_in: StartSignIn | None = None,
         address_rule: ScanAddressRule | None = None,
     ) -> None:
@@ -1544,6 +1546,7 @@ class _LazyJs:
         self._make = make
         self._headless = headless
         self._minimized = minimized
+        self._minimized_windows = minimized_windows
 
     async def get(self) -> JsFetcher:
         if self._fetcher is None:
@@ -1556,6 +1559,7 @@ class _LazyJs:
                     user_agent=self._user_agent,
                     headless=self._headless,
                     minimized=self._minimized,
+                    minimized_windows=self._minimized_windows,
                     http_credentials=(
                         self._sign_in.playwright_credentials() if self._sign_in else None
                     ),

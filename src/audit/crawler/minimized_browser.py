@@ -37,23 +37,41 @@ measurements, on macOS, are why each part exists:
   place its windows), and one that cannot be managed is left alone after a
   few seconds.
 
-A public scan opens a new window for each page, so each one is on screen for
-a moment before it is minimized. The developer chose to offer the choice for
-public scans anyway (2026-12-14).
+A window has to be on screen before it can be minimized: asked to open one
+already minimized (``Target.createTarget`` with ``windowState``), Chromium
+opened it normally, on Wayland and on X11 (measured 2026-12-14). So the only
+way not to flash is not to open windows during the scan. A sign-in scan has
+one window, made before it is minimized. A public scan gave each page a new
+browser context, and a visible Chromium shows each context as a window: 11
+windows for 11 pages, each on screen for 0.2 to 4.2 seconds (measured from
+outside, through the window manager, 2026-12-14). :class:`ReusedWindows` now
+opens one window for each worker ("Pages at once") as the scan starts, and
+minimizes each one itself the moment it exists, so the windows show once,
+together, and are reused for every page: 8 windows for the same 11 pages,
+each on screen for 0.8 to 1.4 seconds at the start and none after (measured
+the same way). Each page still starts with nothing left by the one before
+(the developer's choice over one window shared by every page, 2026-12-14):
+it gets a new tab, and the window's cookies, permissions and stored site
+data are cleared after each page. Checked with a real page that stores
+cookies, local and session storage, IndexedDB and cache storage: each load
+in the reused window found none of them. Clearing an origin also cleared
+what a frame of that origin stored inside another site's page.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from audit.analyzer.interaction.safety import report_refused_popup
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
-    from playwright.async_api import BrowserContext, Page, ViewportSize
+    from playwright.async_api import Browser, BrowserContext, CDPSession, Page, ViewportSize
 
 log = get_logger(__name__)
 
@@ -300,6 +318,9 @@ _HIDE_SETTLE_PASSES = 4
 # A minimize ignored this many times running is not an animation in the way.
 _PARK_AFTER_IGNORED_MINIMIZES = 6
 # How far off any display the fallback moves a window that will not minimize.
+# A new window's own minimize: how often it is asked, and how far apart.
+_MINIMIZE_NOW_TRIES = 10
+_MINIMIZE_NOW_PAUSE_SECONDS = 0.1
 _OFFSCREEN_EDGE = -10_000
 
 _REFUSED_POPUP_BINDING = "__axcessPopupRefused"
@@ -362,7 +383,7 @@ class MinimizedWindows:
     ``pages`` lists every open tab of the browser, in every context. Each
     context that holds scan tabs is registered with :meth:`watch`, with its
     cover tab. The sign-in scan has one context, made before the scan; a
-    public scan registers a new one for each page.
+    public scan registers one for each of its windows (:class:`ReusedWindows`).
     """
 
     def __init__(self, pages: Callable[[], Iterable[Page]]) -> None:
@@ -401,6 +422,35 @@ class MinimizedWindows:
         for page in context.pages:
             page.on("close", self._on_page_closed)
         self._changed()
+
+    async def minimize_now(self, cdp: CDPSession) -> bool:
+        """Minimize the window of the tab ``cdp`` is attached to, at once.
+
+        For a window just opened: the watch loop's pass asks every tab for
+        its window, one after another, and a new window stayed on screen for
+        up to 4 seconds waiting for it while other pages loaded (measured,
+        2026-12-14). The OS ignores a minimize while the window is still
+        appearing, so this asks again for a moment. The watch loop still
+        checks the window after.
+        """
+
+        try:
+            reply = await cdp.send("Browser.getWindowForTarget")
+            window_id = reply.get("windowId")
+            if not isinstance(window_id, int):
+                return False
+            for _ in range(_MINIMIZE_NOW_TRIES):
+                if await self._minimize_window(cdp, window_id):
+                    return True
+                await asyncio.sleep(_MINIMIZE_NOW_PAUSE_SECONDS)
+        except Exception:
+            log.info("browser.minimize_now_failed")
+        return False
+
+    def add_scan_tab(self, page: Page) -> None:
+        """A scan tab opened in a context already watched."""
+
+        self._scan_pages.add(page)
 
     def release(self, context: BrowserContext) -> None:
         """Stop watching ``context``. Call before closing it.
@@ -731,3 +781,167 @@ class MinimizedWindows:
         for gone in set(self._minimize_ignored) - set(found):
             self._minimize_ignored.pop(gone, None)
         return found
+
+
+# Where a window's pages went, kept to clear what they stored. Bounded: a page
+# that reaches more origins than this has its window replaced.
+_MAX_ORIGINS_PER_WINDOW = 500
+
+
+@dataclass(eq=False)
+class _Window:
+    context: BrowserContext
+    context_id: str
+    cover: Page
+    cdp: CDPSession
+    origins: set[str] = field(default_factory=set)
+    # More origins than it tracks: it is replaced, not partly cleared.
+    too_many_origins: bool = False
+
+
+class ReusedWindows:
+    """One minimized window per worker of a public scan, reused for every page.
+
+    A public scan gave each page a new browser context, which a visible
+    Chromium shows as a new window, so each page flashed on screen before it
+    was minimized. Here a worker takes an idle window, or makes one the first
+    time (a context with its cover tab, which is the window), and each page
+    gets a new tab in it, opened behind the cover. After the page the tab is
+    closed and the window's cookies, permissions and stored site data (local
+    storage, IndexedDB, cache storage) are cleared, so the next page starts
+    as a fresh context would: a new tab also starts with no sessionStorage
+    and no history. What carries over is the browser's HTTP cache, which
+    changes how fast a page loads, not what it shows. A window that cannot be
+    cleared is closed, and the next page gets a new one.
+    """
+
+    def __init__(
+        self,
+        browser: Browser,
+        minimizer: MinimizedWindows,
+        *,
+        viewport: ViewportSize,
+        context_options: Mapping[str, Any],
+    ) -> None:
+        self._browser = browser
+        self._minimizer = minimizer
+        self._viewport = viewport
+        self._context_options = dict(context_options)
+        self._idle: list[_Window] = []
+        self._busy: dict[Page, _Window] = {}
+        self._browser_cdp: CDPSession | None = None
+
+    async def open(self, count: int) -> None:
+        """Open ``count`` windows together, one per worker, before any page.
+
+        So any moment a window shows before it is minimized comes once, at
+        the start of the scan, not each time another worker begins.
+        """
+
+        results = await asyncio.gather(
+            *(self._open_window() for _ in range(max(count, 0))), return_exceptions=True
+        )
+        for result in results:
+            if isinstance(result, _Window):
+                self._idle.append(result)
+            else:
+                # The first page that needs a window opens it again.
+                log.info("browser.minimized_window_not_opened", error=str(result))
+
+    async def acquire(self) -> Page:
+        """A new tab for one page, in an idle window or a new one."""
+
+        window = self._idle.pop() if self._idle else await self._open_window()
+        try:
+            page = await self._new_tab(window)
+        except Exception:
+            await self._discard(window)
+            raise
+        self._busy[page] = window
+        return page
+
+    async def release(self, page: Page) -> None:
+        """Close the page's tab and clear its window for the next page."""
+
+        window = self._busy.pop(page, None)
+        if window is None:
+            return
+        try:
+            await page.close(run_before_unload=False)
+            # A tab a check opened and left (its own copy of a saved state).
+            for other in window.context.pages:
+                if other is not window.cover:
+                    await other.close(run_before_unload=False)
+            if window.cover.is_closed():
+                raise RuntimeError("The window's cover tab closed.")
+            if window.too_many_origins:
+                raise RuntimeError("The page reached more origins than are tracked.")
+            for origin in window.origins:
+                await window.cdp.send(
+                    "Storage.clearDataForOrigin", {"origin": origin, "storageTypes": "all"}
+                )
+            window.origins.clear()
+            await window.context.clear_cookies()
+            await window.context.clear_permissions()
+        except Exception:
+            log.info("browser.minimized_window_replaced")
+            await self._discard(window)
+            return
+        self._idle.append(window)
+
+    async def _open_window(self) -> _Window:
+        context = await self._browser.new_context(no_viewport=True, **self._context_options)
+        try:
+            await prepare_minimized_context(context)
+            # The context's first tab is its window: the cover, so it is in
+            # front, and the scan tabs open behind it.
+            cover = await open_cover_tab(context)
+            cdp = await context.new_cdp_session(cover)
+            info = await cdp.send("Target.getTargetInfo")
+            window = _Window(context, str(info["targetInfo"]["browserContextId"]), cover, cdp)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await context.close()
+            raise
+
+        def remember(request: Any) -> None:
+            with contextlib.suppress(ValueError):
+                parts = urlsplit(request.url)
+                if parts.scheme in {"http", "https"} and parts.netloc:
+                    origin = f"{parts.scheme}://{parts.netloc}"
+                    if origin in window.origins:
+                        return
+                    if len(window.origins) < _MAX_ORIGINS_PER_WINDOW:
+                        window.origins.add(origin)
+                    else:
+                        window.too_many_origins = True
+
+        context.on("request", remember)
+        self._minimizer.watch(context, scan_pages=(), cover=cover)
+        await self._minimizer.minimize_now(cdp)
+        return window
+
+    async def _new_tab(self, window: _Window) -> Page:
+        """A tab opened behind the cover, which stays in front.
+
+        Playwright's ``new_page`` brings the new tab to the front, where a
+        minimized window stops drawing it; the DevTools command can open it
+        in the background (``background``), in the same window.
+        """
+
+        if self._browser_cdp is None:
+            self._browser_cdp = await self._browser.new_browser_cdp_session()
+        async with window.context.expect_page() as opened:
+            await self._browser_cdp.send(
+                "Target.createTarget",
+                {"url": "about:blank", "browserContextId": window.context_id, "background": True},
+            )
+        page = await opened.value
+        await prepare_scan_tab(page, self._viewport)
+        self._minimizer.add_scan_tab(page)
+        return page
+
+    async def _discard(self, window: _Window) -> None:
+        self._minimizer.release(window.context)
+        with contextlib.suppress(Exception):
+            await window.context.close()

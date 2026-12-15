@@ -552,8 +552,11 @@ How it works:
    that window minimized for the whole scan, with no default viewport, a
    cover tab in front and new tabs refused in the page
    (`src/audit/crawler/minimized_browser.py`, from Regan Maharjan's
-   commit 21bc0e59). A public scan can be minimized the same way; each of
-   its pages opens a window, which shows for a moment first.
+   commit 21bc0e59). A public scan can be minimized the same way. It opens
+   one window per worker as it starts, minimizes each at once, and reuses
+   them: each page gets a new tab, and the window's cookies, permissions
+   and stored site data are cleared after it (`ReusedWindows`). The windows
+   show for about a second at the start, and not after.
    The scan gets one signed-in tab per worker ("Pages at once (workers)",
    the same field and name as on the public form: 4 by default, at most 8
    here; the interface never says "tabs"). Cookies, local storage and IndexedDB are shared by

@@ -51,8 +51,9 @@ const USER_AGENT_OPTIONS = [
  * the three need a sentence each to tell apart, which segments on one line
  * cannot hold. The hint says what each choice costs, and what differs
  * behind a sign-in. Offered on both forms: the developer chose to offer
- * "Open but minimized" for public scans too, whose windows flash on screen
- * one per page (2026-12-14), and the hint says so.
+ * "Open but minimized" for public scans too (2026-12-14). A public scan opens
+ * one window per "Pages at once (workers)" as it starts, so they show for a
+ * moment then, and only then; the hint says so, naming the field it counts.
  *
  * The browser the site sees (user agent) is last, after the choice about
  * the browser window: it is a browser setting too, and it is the one most

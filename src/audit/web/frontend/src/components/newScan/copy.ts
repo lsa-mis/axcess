@@ -220,7 +220,8 @@ export const SWITCHES = {
  * "Scanning browser window" (SpeedGroup): where the browser that loads each
  * page is. Each choice's hint keeps its limit, never to be dropped for
  * length: closing a window stops the browser checks, a sign-in is copied to
- * the hidden browser, and a public scan's windows flash on screen.
+ * the hidden browser, and a public scan's windows show for a moment as the
+ * scan starts.
  */
 export const BROWSER_WINDOW = {
   label: "Scanning browser window",
@@ -237,7 +238,8 @@ export const BROWSER_WINDOW = {
     label: "Open but minimized",
     hint:
       "Opens a real window and keeps it minimized while Axcess scans. Choose this if a site acts differently when no window is open. If you close the window, the browser checks stop.",
-    publicNote: "A public scan opens a new window for each page, so each one shows for a moment before it is minimized.",
+    publicNote:
+      "A public scan opens one window for each of its Pages at once. The windows show for a moment as the scan starts, then stay minimized.",
     loginNote: "The scan stays in the window you signed in to, so your sign-in is not copied.",
   },
 } as const;

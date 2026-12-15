@@ -46,12 +46,7 @@ from audit.analyzer.visual import VisualFinding, VisualProbe
 from audit.crawler import live_progress
 from audit.crawler.fetcher import FetchError, FetchResult
 from audit.crawler.frame_snapshot import SavedFrame, capture_frames
-from audit.crawler.minimized_browser import (
-    MinimizedWindows,
-    open_cover_tab,
-    prepare_minimized_context,
-    prepare_scan_tab,
-)
+from audit.crawler.minimized_browser import MinimizedWindows, ReusedWindows
 from audit.crawler.render_detect import looks_like_authentication_page
 from audit.crawler.scan_browser import PageGuard, guard_page, launch_scan_browser
 from audit.crawler.search import SearchExplorer
@@ -296,6 +291,7 @@ class JsFetcher:
         max_rendered_html_chars: int | None = None,
         headless: bool = True,
         minimized: bool = False,
+        minimized_windows: int = 1,
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
         http_credentials: Mapping[str, Any] | None = None,
@@ -390,7 +386,13 @@ class JsFetcher:
         # visible browser of this fetcher's own; a sign-in scan's session
         # minimizes its own browser.
         self._minimized = minimized and not headless and shared_context is None
+        # How many to open at the start: one per worker ("Pages at once").
+        self._minimized_windows = minimized_windows
         self._minimizer: MinimizedWindows | None = None
+        # The minimized browser's windows, one per worker, reused for every
+        # page (``ReusedWindows``): a new context per page would open, and
+        # show, a new window per page.
+        self._windows: ReusedWindows | None = None
         self._search_explorer = search_explorer
         # Save the page's CSS beside its saved copy (and each captured
         # state's), so the inspector need not fetch it from the live site.
@@ -417,6 +419,19 @@ class JsFetcher:
             self._minimizer = MinimizedWindows(
                 lambda: [page for context in browser.contexts for page in context.pages]
             )
+            self._windows = ReusedWindows(
+                browser,
+                self._minimizer,
+                viewport=self._viewport,
+                # What a page's own context gets below, except the viewport.
+                context_options={
+                    "user_agent": self._user_agent,
+                    "service_workers": "block",
+                    "accept_downloads": False,
+                    "http_credentials": self._http_credentials,
+                },
+            )
+            await self._windows.open(self._minimized_windows)
             await self._minimizer.start()
         return self
 
@@ -469,29 +484,22 @@ class JsFetcher:
     async def _fetch(self, url: str, *, primary: bool) -> FetchResult:
         if self._browser is None and self._shared_context is None:
             raise RuntimeError("JsFetcher used outside its async context")
+        ctx: BrowserContext | None = None
+        owns_context = False
         if self._shared_context is not None:
             ctx = self._shared_context
-            owns_context = False
-        else:
+        elif self._windows is None:
             browser = self._browser
             if browser is None:  # Defensive narrowing for static type checking.
                 raise RuntimeError("JsFetcher browser is unavailable")
             ctx = await browser.new_context(
                 user_agent=self._user_agent,
-                # A minimized window has no default viewport, or Playwright
-                # would resize (and so show) it; its tab is sized below.
-                **(
-                    {"no_viewport": True}
-                    if self._minimizer is not None
-                    else {"viewport": self._viewport}
-                ),
+                viewport=self._viewport,
                 service_workers="block",
                 accept_downloads=False,
                 http_credentials=self._http_credentials,
             )
             owns_context = True
-            if self._minimizer is not None:
-                await prepare_minimized_context(ctx)
         page: Page | None = None
         guard: PageGuard | None = None
         pooled_page = False
@@ -502,12 +510,14 @@ class JsFetcher:
                 page = await self.tab_pool.acquire(primary=primary)
                 pooled_page = True
             else:
-                page = await ctx.new_page()
-                if self._minimizer is not None:
-                    await prepare_scan_tab(page, self._viewport)
-                    # Opened after the scan tab, so it is the one in front.
-                    cover = await open_cover_tab(ctx)
-                    self._minimizer.watch(ctx, scan_pages=(page,), cover=cover)
+                if self._windows is not None:
+                    # A new tab in a reused, minimized window, its own
+                    # isolation kept (``ReusedWindows``).
+                    page = await self._windows.acquire()
+                elif ctx is not None:
+                    page = await ctx.new_page()
+                else:  # Defensive narrowing for static type checking.
+                    raise RuntimeError("JsFetcher has no browser context")
                 if self._address_rule is not None:
                     guard = await guard_page(
                         page, self._address_rule, credentials=self._http_credentials
@@ -935,9 +945,10 @@ class JsFetcher:
             # old "new context per fetch" isolation guarantee.
             if pooled_page and page is not None and self.tab_pool is not None:
                 await self.tab_pool.release(page)
-            elif owns_context:
-                if self._minimizer is not None:
-                    self._minimizer.release(ctx)
+            elif self._windows is not None:
+                if page is not None:
+                    await self._windows.release(page)
+            elif owns_context and ctx is not None:
                 await ctx.close()
             elif page is not None:
                 with contextlib.suppress(Exception):
