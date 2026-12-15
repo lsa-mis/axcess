@@ -571,6 +571,19 @@ def _card(page: Any) -> Any:
     return page.get_by_role("region", name="Suggested alt text", exact=True)
 
 
+async def _expect_progress(card: Any, words: str, **kwargs: Any) -> None:
+    """The card's progress bar shows, named by its <label> with ``words``.
+
+    Found by its label, not with get_by_role(name=...): Playwright 1.58
+    names a <progress> without its <label>, so that finds nothing, while
+    Chromium's own accessibility tree takes the name from the label
+    (checked on 145.0.7632.6, 2026-12-14).
+    """
+    bar = card.get_by_label(words, exact=True)
+    await playwright_async.expect(bar).to_be_visible(**kwargs)
+    await playwright_async.expect(bar).to_have_role("progressbar")
+
+
 async def _state_is_accessible(page: Any) -> None:
     """axe finds nothing, and every button and link says what it does."""
     violations = await _run_axe(page)
@@ -618,9 +631,7 @@ async def test_suggest_all_alt_text_works_by_keyboard_alone(
         await expect(announcer).to_contain_text(
             "Started. The local AI model is writing alt text for 3 images, one at a time."
         )
-        await expect(
-            card.get_by_role("progressbar", name="0 of 3 suggestions written")
-        ).to_be_visible()
+        await _expect_progress(card, "0 of 3 suggestions written")
         await expect(card).to_contain_text("Time left: the estimate appears after three images")
         await expect(card).to_contain_text(
             "You can leave this page. It keeps going while Axcess is open."
@@ -641,9 +652,7 @@ async def test_suggest_all_alt_text_works_by_keyboard_alone(
         # One image is answered: the table fills in by itself, the live
         # region says how far the run is, and focus stays where it was.
         gate.allow(1)
-        await expect(
-            card.get_by_role("progressbar", name="1 of 3 suggestions written")
-        ).to_be_visible(timeout=_CARD_WAIT_MS)
+        await _expect_progress(card, "1 of 3 suggestions written", timeout=_CARD_WAIT_MS)
         await expect(banner).to_contain_text(_SUGGESTION, timeout=_CARD_WAIT_MS)
         await expect(announcer).to_contain_text("1 of 3 suggestions written.")
         await expect(stop).to_be_focused()
@@ -875,9 +884,7 @@ async def test_suggest_all_waits_while_a_scan_runs_and_says_so(
         waiting = "Waiting: a scan is running. This carries on when the scan ends."
         await expect(card).to_contain_text(waiting, timeout=_CARD_WAIT_MS)
         await expect(announcer).to_contain_text(waiting)
-        await expect(
-            card.get_by_role("progressbar", name="0 of 3 suggestions written")
-        ).to_be_visible()
+        await _expect_progress(card, "0 of 3 suggestions written")
         stop = card.get_by_role("button", name=_STOP)
         await expect(stop).to_be_visible()
         await _state_is_accessible(page)
