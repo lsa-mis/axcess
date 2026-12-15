@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<!--
+  TEST PAGE. It has accessibility problems on purpose. Do not copy anything from it.
+  It is the static page of the tool-comparison pair: no script, so every planted
+  problem is there when the page loads. Each planted element carries data-seed="S..";
+  answer-key.csv says what each one is. See README.md in this folder.
+-->
+<html data-seed="S01">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="1200" data-seed="S03">
+<title data-seed="S02">Home</title>
+<style>
+  :root {
+    --navy: #0b2545; --teal: #0f766e; --teal-2: #0d9488; --ink: #1f2937; --muted: #4b5563;
+    --line: #e5e7eb; --soft: #f8fafc; --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding-bottom: 96px; background: #fff; color: var(--ink);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  img { display: block; max-width: 100%; height: auto; }
+  a { color: #1d4ed8; }
+  a:focus, .btn:focus { outline: none; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  .test-note { margin: 0; padding: 8px 24px; background: #fde68a; color: #3b2f00; font-size: 14px; text-align: center; }
+
+  /* Header */
+  .top { position: sticky; top: 0; z-index: 30; background: #fff; border-bottom: 1px solid var(--line); }
+  .top .wrap { display: flex; align-items: center; gap: 28px; height: 72px; }
+  .nav { display: flex; align-items: center; gap: 22px; flex: 1; }
+  .nav a, .nav-link { color: var(--ink); text-decoration: none; font-weight: 600; font-size: 15px; cursor: pointer; }
+  .nav a:hover, .has-menu:hover .nav-link { color: var(--teal); }
+  .has-menu { position: relative; padding: 24px 0; }
+  .caret { display: inline-block; margin-left: 4px; border: 4px solid transparent; border-top-color: currentColor; vertical-align: -2px; }
+  .menu {
+    display: none; position: absolute; top: 100%; left: -16px; min-width: 200px; padding: 8px;
+    background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px rgba(11, 37, 69, .14);
+  }
+  .has-menu:hover .menu { display: block; }
+  .menu a { display: block; padding: 8px 12px; border-radius: 8px; font-weight: 500; }
+  .menu a:hover { background: var(--soft); }
+  .tools { display: flex; align-items: center; gap: 14px; }
+  .icon-link { display: inline-flex; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: 10px; color: var(--navy); }
+  .icon-link:hover { background: var(--soft); }
+  .btn {
+    display: inline-block; padding: 10px 18px; border-radius: 999px; font-weight: 700; font-size: 15px;
+    text-decoration: none; border: 2px solid transparent;
+  }
+  .btn-primary { background: var(--navy); color: #fff; }
+  .btn-ghost { border-color: var(--navy); color: var(--navy); }
+  .btn-light { background: #fff; color: var(--teal); }
+  .btn-plain { color: var(--navy); }
+  @media (max-width: 640px) { .nav { display: none; } }
+
+  /* Ticker */
+  .ticker { overflow: hidden; background: #fef3c7; color: var(--navy); white-space: nowrap; font-size: 14px; }
+  .ticker-track { display: inline-block; padding: 8px 0; animation: ticker 30s linear infinite; }
+  .ticker-track span { margin-right: 72px; }
+  @keyframes ticker { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+  /* Hero */
+  .hero { background: linear-gradient(135deg, #8fe3dc, #c9f2d0); }
+  .hero-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 40px; align-items: center; padding-top: 56px; padding-bottom: 56px; }
+  .kicker { font-size: 1.15vw; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--navy); }
+  .hero-title { margin: 10px 0 14px; font-size: 48px; line-height: 1.1; font-weight: 800; color: var(--navy); }
+  .tagline { font-size: 20px; color: #fff; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+  .hero img { border-radius: 24px; box-shadow: 0 24px 48px rgba(11, 37, 69, .18); }
+
+  /* Sections */
+  .section { padding: 64px 0; }
+  .section.alt { background: var(--soft); }
+  .eyebrow { font-size: 13px; font-weight: 700; color: var(--teal); }
+  .section-title { margin: 6px 0 16px; font-size: 32px; line-height: 1.2; font-weight: 800; color: var(--navy); }
+  .lead { max-width: 720px; font-size: 18px; }
+  .lead a { text-decoration: none; }
+  .promo { margin-top: 40px; border-radius: 24px; overflow: hidden; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
+  .narrow { max-width: 760px; }
+
+  /* Stats */
+  .stats { display: flex; gap: 32px; min-width: 960px; margin-top: 40px; padding: 28px 32px; border: 1px solid var(--line); border-radius: 20px; }
+  .stat { flex: 1; }
+  .stat-num { font-size: 40px; line-height: 1.1; font-weight: 800; color: #0d9488; }
+  .stat-cap { font-size: 14px; color: #9ca3af; }
+
+  /* Cards */
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 28px; }
+  .card { position: relative; overflow: hidden; background: #fff; border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 8px 24px rgba(11, 37, 69, .06); }
+  .card-body { padding: 20px; }
+  .cat { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #0d9488; }
+  .card-title { margin: 6px 0 8px; font-size: 18px; line-height: 1.3; font-weight: 700; color: var(--navy); }
+  .excerpt { height: 66px; overflow: hidden; font-size: 15px; line-height: 22px; color: var(--muted); }
+  .card-foot { margin-top: 14px; font-weight: 700; }
+  .ribbon { position: absolute; top: 12px; right: 12px; width: 72px; height: 72px; background: url(assets/ribbon-award.png) center / contain no-repeat; }
+  .divider { margin-top: 48px; width: 100%; }
+  @media (max-width: 860px) { .cards, .two-col, .hero-grid { grid-template-columns: 1fr; } }
+
+  /* Tables */
+  .hint { color: var(--muted); }
+  table.grid { width: 100%; margin-top: 16px; border-collapse: collapse; background: #fff; border-radius: 16px; overflow: hidden; box-shadow: 0 8px 24px rgba(11, 37, 69, .06); }
+  table.grid td, table.grid th { padding: 14px 16px; border-bottom: 1px solid var(--line); text-align: left; }
+  table.grid tr.head td { background: var(--navy); color: #fff; font-weight: 700; }
+  table.grid th { background: var(--navy); color: #fff; }
+  table.grid th[scope="row"] { background: #fff; color: var(--navy); }
+  table.grid caption { padding: 12px 0; font-weight: 700; color: var(--navy); text-align: left; }
+  table.small { max-width: 560px; margin-top: 40px; }
+  .dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; }
+  .dot.open { background: #16a34a; }
+  .dot.full { background: #dc2626; }
+  .round { position: relative; display: inline-block; width: 32px; height: 32px; border-radius: 50%; background: var(--teal); }
+  .round::after { content: ""; position: absolute; left: 10px; top: 11px; width: 8px; height: 8px; border-top: 2px solid #fff; border-right: 2px solid #fff; transform: rotate(45deg); }
+
+  /* Tide chart */
+  .tide img { border: 1px solid var(--line); border-radius: 16px; }
+  .rotate-msg { display: none; padding: 32px; border: 2px dashed var(--teal); border-radius: 16px; text-align: center; font-weight: 700; color: var(--navy); }
+  @media (orientation: portrait) {
+    .tide .chart { display: none; }
+    .tide .rotate-msg { display: block; }
+  }
+
+  /* Steps */
+  .steps { display: flex; gap: 24px; margin: 24px 0 32px; }
+  .step { position: relative; flex: 1; padding: 24px; background: #fff; border: 1px solid var(--line); border-radius: 16px; font-weight: 600; color: var(--navy); }
+  .step.more::after { content: ""; position: absolute; right: -19px; top: 50%; width: 10px; height: 10px; margin-top: -6px; border-top: 3px solid var(--teal); border-right: 3px solid var(--teal); transform: rotate(45deg); }
+  .study { margin: 8px 0 20px; padding: 20px 24px; background: #fff; border-radius: 16px; border: 1px solid var(--line); }
+
+  /* People */
+  .people { display: flex; flex-wrap: wrap; gap: 28px; margin: 24px 0 32px; }
+  .person { display: flex; align-items: center; gap: 12px; }
+  .person img { width: 64px; height: 64px; }
+  .p-name { font-weight: 700; color: var(--navy); }
+  .p-role { font-size: 14px; color: var(--muted); }
+  .quote-img { border-radius: 16px; }
+  blockquote.quote { margin: 0; padding: 24px 28px; background: #fff; border-left: 6px solid var(--amber); border-radius: 12px; font-size: 18px; }
+  .by { display: block; margin-top: 10px; font-size: 14px; color: var(--muted); }
+  .motto { margin-top: 28px; font-size: 18px; color: var(--navy); }
+
+  /* Media */
+  video { width: 100%; height: auto; border-radius: 16px; background: #e0f2fe; }
+  iframe { width: 100%; height: 320px; border: 1px solid var(--line); border-radius: 16px; }
+
+  /* Form */
+  .form { margin-top: 12px; padding: 28px; background: #fff; border-radius: 20px; box-shadow: 0 8px 24px rgba(11, 37, 69, .06); }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .field { margin-bottom: 18px; }
+  .lbl { display: block; margin-bottom: 6px; font-weight: 600; font-size: 14px; }
+  .lbl.req { color: #991b1b; }
+  .lbl-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .lbl-row .lbl { margin: 0; }
+  .form input[type="text"], .form input[type="email"], .form select, .form textarea {
+    width: 100%; padding: 10px 12px; font: inherit; color: var(--ink); background: #fff;
+    border: 1px solid #e5e7eb; border-radius: 10px;
+  }
+  .phone { display: flex; gap: 8px; }
+  .phone input[type="text"] { width: 76px; }
+  .opt { display: inline-flex; align-items: center; gap: 6px; margin-right: 18px; }
+  .tip { position: relative; display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 50%; background: var(--navy); color: #fff; font-size: 12px; font-weight: 700; cursor: help; }
+  .tip-body { display: none; position: absolute; left: 30px; top: -8px; width: 230px; padding: 8px 10px; background: var(--navy); color: #fff; border-radius: 8px; font-size: 13px; font-weight: 400; pointer-events: none; }
+  .tip:hover .tip-body { display: block; }
+  .hidden-check { display: none; }
+  .fake-check { position: relative; display: inline-block; padding-left: 32px; cursor: pointer; }
+  .fake-check::before { content: ""; position: absolute; left: 0; top: 2px; width: 20px; height: 20px; background: #fff; border: 2px solid var(--teal); border-radius: 5px; }
+  .hidden-check:checked + .fake-check::before { background: var(--teal); box-shadow: inset 0 0 0 3px #fff; }
+  .fine { margin: 14px 0 0; font-size: 13px; color: #b0b7c3; }
+
+  /* Footer */
+  .foot { padding: 48px 0; background: #f1f5f9; }
+  .foot-grid { display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-start; justify-content: space-between; }
+  .foot p { margin: 12px 0 0; font-size: 14px; color: var(--muted); }
+  .foot-links { display: flex; flex-direction: column; gap: 8px; }
+  .foot-links a { color: var(--navy); }
+  .social a { display: inline-block; width: 16px; height: 16px; margin-right: 4px; }
+  .ic { display: block; width: 16px; height: 16px; border-radius: 4px; background: var(--navy); }
+  .ic.b { border-radius: 50%; }
+  .ic.c { background: var(--teal); }
+  .ic.d { background: var(--teal); border-radius: 50%; }
+
+  /* Bar fixed to the bottom of the window */
+  .apply-bar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; height: 96px; padding: 0 24px;
+    display: flex; align-items: center; justify-content: center; gap: 24px;
+    background: var(--teal); color: #fff; font-weight: 600;
+  }
+</style>
+</head>
+<body data-seed="S04 S07">
+
+<p class="test-note">Test page for accessibility tools. It has accessibility problems on purpose. Do not copy it.</p>
+
+<div class="top">
+  <div class="wrap">
+    <a class="logo" href="static.html" data-seed="S05"><img src="assets/logo.png" width="176" height="45"></a>
+    <div class="nav" data-seed="S65 P01">
+      <a href="#about">About</a>
+      <div class="has-menu" data-seed="S06">
+        <span class="nav-link">Programs<span class="caret"></span></span>
+        <div class="menu">
+          <a href="#apply">Undergraduate</a>
+          <a href="#programs">Graduate</a>
+          <a href="#study">Certificates</a>
+        </div>
+      </div>
+      <a href="#research">Research</a>
+      <a href="#news">News</a>
+      <a href="#events">Events</a>
+      <a href="#contact" data-seed="P03">Contact us</a>
+    </div>
+    <div class="tools">
+      <a class="icon-link" href="#map" data-seed="S09"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></a>
+      <a class="btn btn-plain" href="#give" tabindex="1" data-seed="S08 P02">Give</a>
+      <a class="btn btn-primary" href="#apply">Apply now</a>
+    </div>
+  </div>
+</div>
+
+<div class="ticker" data-seed="S11">
+  <div class="ticker-track">
+    <span>Fall applications close March 15</span>
+    <span>Seminar this Friday at 4 pm: reading a reef from its sound</span>
+    <span>Open house on Saturday, April 12</span>
+    <span>The research vessel Petrel is back in port</span>
+    <span aria-hidden="true">Fall applications close March 15</span>
+    <span aria-hidden="true">Seminar this Friday at 4 pm: reading a reef from its sound</span>
+    <span aria-hidden="true">Open house on Saturday, April 12</span>
+    <span aria-hidden="true">The research vessel Petrel is back in port</span>
+  </div>
+</div>
+
+<div class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="kicker" data-seed="S13">Applications open for fall 2027</div>
+      <div class="hero-title" data-seed="S12 S15">Study the ocean. Understand the climate.</div>
+      <div class="tagline" data-seed="S14">Field courses from your first term, on the water and in the lab.</div>
+      <div class="cta">
+        <a class="btn btn-primary" href="#programs" aria-label="Learn more" data-seed="S10">Explore programs</a>
+        <a class="btn btn-ghost" href="#film">See how a tide gauge works</a>
+      </div>
+    </div>
+    <img src="assets/hero-research-boat.png" alt="hero-research-boat-final-v2.png" width="480" height="320" data-seed="S16">
+  </div>
+</div>
+
+<div class="section" id="news">
+  <div class="wrap">
+    <div class="eyebrow" data-seed="S41">N E W S</div>
+    <div class="section-title" data-seed="S12">Latest from the department</div>
+    <p class="lead">This term our divers finished the <a href="#kelp" data-seed="S32">kelp forest survey</a>, a new <a href="#buoy" data-seed="S32">data buoy</a> went into the bay, and the <a href="#lab" data-seed="S32">teaching lab</a> opened to first-year students.</p>
+
+    <div class="promo"><img src="assets/open-house-banner.png" alt="banner" width="1200" height="270" data-seed="S17"></div>
+
+    <div class="stats" data-seed="S20">
+      <div class="stat"><div class="stat-num" data-seed="S22">14</div><div class="stat-cap" data-seed="S21">field stations and research boats</div></div>
+      <div class="stat"><div class="stat-num" data-seed="S22">96%</div><div class="stat-cap" data-seed="S21">of students do field work in year one</div></div>
+      <div class="stat"><div class="stat-num" data-seed="S22">1998</div><div class="stat-cap" data-seed="S21">the year our harbor tide record began</div></div>
+      <div class="stat"><div class="stat-num" data-seed="S22">40</div><div class="stat-cap" data-seed="S21">days at sea on offer every year</div></div>
+    </div>
+
+    <div class="cards">
+      <div class="card" id="kelp">
+        <img src="assets/news-kelp.png" width="600" height="375" data-seed="S24">
+        <div class="card-body">
+          <div class="cat" data-seed="S23">Field research</div>
+          <div class="card-title" data-seed="S12">Kelp forests are coming back after the heatwave</div>
+          <div class="excerpt" data-seed="S29">Divers counted young kelp at every survey site this spring, for the first time since the 2021 marine heatwave.</div>
+          <div class="card-foot"><a href="#kelp" data-seed="S30">Read more</a></div>
+        </div>
+      </div>
+      <div class="card" id="buoy">
+        <img src="assets/news-buoy.png" alt="A red and white data buoy floating on open water" width="600" height="375" data-seed="S27">
+        <div class="ribbon" data-seed="S25"></div>
+        <div class="card-body">
+          <div class="cat" data-seed="S23">Instruments</div>
+          <div class="card-title" data-seed="S12">A student-built buoy now reports from the bay</div>
+          <div class="excerpt" data-seed="S29">It sends water temperature and wave height to the lab every ten minutes, all day and all night, in any weather.</div>
+          <div class="card-foot"><a href="#buoy" data-seed="S30">Read more</a></div>
+        </div>
+      </div>
+      <div class="card" id="lab">
+        <img src="assets/news-lab.png" alt="Three sample flasks on a lab bench" width="600" height="375" data-seed="S27">
+        <div class="card-body">
+          <div class="cat" data-seed="S23">Teaching</div>
+          <div class="card-title" data-seed="S12">The new teaching lab opens to first-year students</div>
+          <div class="excerpt" data-seed="S29">Twenty-four benches, a seawater supply, and enough room for every first-year lab section to work at once.</div>
+          <div class="card-foot"><a href="#lab" data-seed="S31">Read more<span class="sr-only"> about the new teaching lab</span></a></div>
+        </div>
+      </div>
+    </div>
+
+    <img class="divider" src="assets/wave-divider.png" alt="decorative wave divider graphic" width="1200" height="36" data-seed="S26">
+  </div>
+</div>
+
+<div class="section alt" id="events">
+  <div class="wrap">
+    <div class="section-title" data-seed="S12">Spring seminar schedule</div>
+    <p class="hint" data-seed="S35">Sessions with a green dot still have seats. Use the round button on the right to sign up.</p>
+    <table class="grid" data-seed="S33">
+      <tr class="head"><td>Date</td><td>Speaker</td><td>Topic</td><td>Room</td><td>Seats</td><td></td></tr>
+      <tr id="seminar-1"><td>February 6</td><td>Dr. Imani Okoye</td><td>Reading a reef from its sound</td><td>Marine Science Hall 210</td><td><span class="dot open" data-seed="S34"></span></td><td><a class="round" href="#seminar-1" data-seed="S36"></a></td></tr>
+      <tr id="seminar-2"><td>February 20</td><td>Dr. Tomas Varga</td><td>What 28 years of tide data show</td><td>Marine Science Hall 210</td><td><span class="dot full" data-seed="S34"></span></td><td><a class="round" href="#seminar-2" data-seed="S36"></a></td></tr>
+      <tr id="seminar-3"><td>March 5</td><td>Dr. Hana Sato</td><td>Building a buoy on a student budget</td><td>Harbor Field Station</td><td><span class="dot open" data-seed="S34"></span></td><td><a class="round" href="#seminar-3" data-seed="S36"></a></td></tr>
+      <tr id="seminar-4"><td>March 19</td><td>Dr. Imani Okoye</td><td>Kelp after the heatwave</td><td>Marine Science Hall 210</td><td><span class="dot full" data-seed="S34"></span></td><td><a class="round" href="#seminar-4" data-seed="S36"></a></td></tr>
+    </table>
+
+    <table class="grid small" data-seed="S37">
+      <caption>Advising office hours</caption>
+      <tr><th scope="col">Day</th><th scope="col">Hours</th><th scope="col">Advisor</th></tr>
+      <tr><th scope="row">Monday</th><td>10 am to 12 noon</td><td>Dr. Tomas Varga</td></tr>
+      <tr><th scope="row">Wednesday</th><td>2 pm to 4 pm</td><td>Dr. Hana Sato</td></tr>
+      <tr><th scope="row">Friday</th><td>9 am to 11 am</td><td>Dr. Imani Okoye</td></tr>
+    </table>
+  </div>
+</div>
+
+<div class="section" id="research">
+  <div class="wrap two-col">
+    <div>
+      <div class="section-title" data-seed="S12">Twenty-eight years of tides</div>
+      <p>Our harbor gauge has logged the height of the water every six minutes since 1998. The chart compares two recent years, month by month.</p>
+      <p style="line-height: 1.2 !important; letter-spacing: 0 !important; word-spacing: 0 !important;" data-seed="S70">Students in the first-year methods course check the gauge by hand each week and compare their readings with the record.</p>
+    </div>
+    <div class="tide" data-seed="S38">
+      <img class="chart" src="assets/tide-chart.png" alt="chart" width="900" height="450" data-seed="S39">
+      <p class="rotate-msg">Turn your device sideways to see the chart.</p>
+    </div>
+  </div>
+</div>
+
+<div class="section alt" id="programs">
+  <div class="wrap">
+    <div class="eyebrow" data-seed="S41">A P P L Y</div>
+    <div class="section-title" data-seed="S12">How to apply</div>
+    <div class="steps" id="apply" data-seed="S40">
+      <div class="step more" style="order: 2;">Upload your transcripts and a short statement.</div>
+      <div class="step" style="order: 3;">Pay the fee and send your application.</div>
+      <div class="step more" style="order: 1;">Create your applicant account.</div>
+    </div>
+    <div class="section-title" data-seed="S12">What you will study</div>
+    <div class="study" id="study" data-seed="S42">
+      &bull; Ocean physics and chemistry<br>
+      &bull; Coastal ecology and field methods<br>
+      &bull; Climate data and modelling<br>
+      &bull; Science writing for the public
+    </div>
+  </div>
+</div>
+
+<div class="section" id="about">
+  <div class="wrap">
+    <div class="section-title" data-seed="S12">People you will learn from</div>
+    <div class="people">
+      <div class="person"><img src="assets/avatar-1.png" alt="" width="64" height="64" data-seed="S28"><div><div class="p-name">Dr. Imani Okoye</div><div class="p-role">Reef Ecology Lab</div></div></div>
+      <div class="person"><img src="assets/avatar-2.png" alt="" width="64" height="64" data-seed="S28"><div><div class="p-name">Dr. Tomas Varga</div><div class="p-role">Tides and Sea Level Group</div></div></div>
+      <div class="person"><img src="assets/avatar-3.png" alt="" width="64" height="64" data-seed="S28"><div><div class="p-name">Dr. Hana Sato</div><div class="p-role">Ocean Instruments Workshop</div></div></div>
+    </div>
+    <div class="two-col">
+      <img class="quote-img" src="assets/quote-okoye.png" alt="The reef is a library. We are still learning to read it. Dr. Imani Okoye, Reef Ecology Lab" width="640" height="270" data-seed="S18">
+      <div>
+        <blockquote class="quote" data-seed="S43">Estudiar aquí cambió mi manera de ver el océano. Los profesores te tratan como colega desde el primer día.<span class="by">Lucía Fernández, class of 2024</span></blockquote>
+        <p class="motto">Our motto: <span lang="fr" data-seed="S44">Apprendre la mer, protéger la côte.</span></p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="section alt" id="film">
+  <div class="wrap two-col">
+    <div>
+      <div class="section-title" data-seed="S12">How a tide gauge works</div>
+      <video controls preload="metadata" width="480" height="270" src="assets/tide-gauge.webm" data-seed="S45"></video>
+    </div>
+    <div id="map">
+      <div class="section-title" data-seed="S12">Find us</div>
+      <iframe src="campus-map.html" data-seed="S48"></iframe>
+    </div>
+  </div>
+</div>
+
+<div class="section" id="contact">
+  <div class="wrap narrow">
+    <div class="section-title" data-seed="S12">Stay in touch</div>
+    <form class="form" action="static.html" method="get">
+      <p class="hint" style="margin-top: 0;" data-seed="S58">Fields in red are required.</p>
+      <div class="row">
+        <div class="field">
+          <div class="lbl">First name</div>
+          <input type="text" name="first" autocomplete="given-name" data-seed="S50">
+        </div>
+        <div class="field">
+          <label class="lbl req" for="last" data-seed="S58">Last name</label>
+          <input type="text" id="last" name="last" autocomplete="family-name" data-seed="S51">
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label class="lbl req" for="email" data-seed="S58">Email</label>
+          <input type="email" id="email" name="email" autocomplete="nope" data-seed="S53">
+        </div>
+        <div class="field">
+          <div class="lbl-row">
+            <label class="lbl" for="zip">Postal code</label>
+            <span class="tip" data-seed="S61">?<span class="tip-body">We use your postal code to invite you to events near you.</span></span>
+          </div>
+          <input type="text" id="zip" name="zip" data-seed="S52">
+        </div>
+      </div>
+      <div class="field">
+        <div class="lbl">Phone</div>
+        <div class="phone" data-seed="S54">
+          <input type="text" name="phone1" maxlength="3">
+          <input type="text" name="phone2" maxlength="3">
+          <input type="text" name="phone3" maxlength="4">
+        </div>
+      </div>
+      <div class="field" data-seed="S55">
+        <div class="lbl">I am a</div>
+        <label class="opt"><input type="radio" name="role" value="future"> Future student</label>
+        <label class="opt"><input type="radio" name="role" value="current"> Current student</label>
+        <label class="opt"><input type="radio" name="role" value="visitor"> Visitor</label>
+      </div>
+      <div class="row">
+        <div class="field">
+          <div class="lbl">Program you are interested in</div>
+          <select name="program" data-seed="S56">
+            <option value="">Choose one</option>
+            <option>Undergraduate</option>
+            <option>Graduate</option>
+            <option>Certificate</option>
+          </select>
+        </div>
+        <div class="field">
+          <div class="lbl">&nbsp;</div>
+          <input type="text" name="student" placeholder="Student number (optional)" data-seed="S60">
+        </div>
+      </div>
+      <div class="field">
+        <label class="lbl" for="question">Your question</label>
+        <textarea id="question" name="question" rows="3" data-seed="S59"></textarea>
+      </div>
+      <div class="field">
+        <input class="hidden-check" type="checkbox" id="updates" name="updates">
+        <label class="fake-check" for="updates" data-seed="S57">Email me news and event invitations</label>
+      </div>
+      <input type="image" src="assets/btn-subscribe.png" width="160" height="44" data-seed="S62">
+      <p class="fine" id="privacy" data-seed="S63">We never share your details. You can leave the list at any time.</p>
+    </form>
+  </div>
+</div>
+
+<div class="foot">
+  <div class="wrap foot-grid">
+    <div id="contact" data-seed="S68">
+      <img src="assets/logo.png" alt="Fernhollow University" width="176" height="45" data-seed="S19">
+      <p>Department of Ocean and Climate Science<br>1 Harbor Road, Fernhollow</p>
+    </div>
+    <div class="foot-links" id="give">
+      <a href="#about">About the department</a>
+      <a href="#privacy" tabindex="2" data-seed="S08">Privacy</a>
+      <a href="dynamic.html" target="_blank" data-seed="S69">Course planner</a>
+      <a href="#give">Support student field trips</a>
+    </div>
+    <div>
+      <div class="social" data-seed="S66">
+        <a href="#social-1" id="social-1"><span class="sr-only">Fernhollow on Mastodon</span><span class="ic" aria-hidden="true"></span></a><a href="#social-2" id="social-2"><span class="sr-only">Fernhollow on Bluesky</span><span class="ic b" aria-hidden="true"></span></a><a href="#social-3" id="social-3"><span class="sr-only">Fernhollow on LinkedIn</span><span class="ic c" aria-hidden="true"></span></a><a href="#social-4" id="social-4"><span class="sr-only">Fernhollow on YouTube</span><span class="ic d" aria-hidden="true"></span></a>
+      </div>
+      <div aria-hidden="true" data-seed="S67"><a href="#news">Back to top</a></div>
+    </div>
+  </div>
+</div>
+
+<div class="apply-bar" data-seed="S64">
+  <span>Applications for fall 2027 close March 15.</span>
+  <a class="btn btn-light" href="#apply">Start your application</a>
+</div>
+
+<audio src="assets/harbor-chime.wav" autoplay data-seed="S47"></audio>
+
+</body>
+</html>

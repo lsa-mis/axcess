@@ -1,0 +1,33 @@
+Report #12 for https://www.campus.test/ (Complete)
+
+How this scan ran
+  How it ended: Stopped at its page limit of 5 pages
+  Pages found: 60
+  Pages visited: 5
+  Found but not visited: 55 pages: 40 over the page limit, 15 beyond the link depth
+  Pages that could not be loaded: 0
+  Page states opened by clicking: 3
+  Maximum pages: 5
+  Maximum link depth: 2
+
+What was checked: 3 of 6 checks ran
+  Opened in a browser | Ran | 5 pages rendered
+    Limit: Opening a page is not a pass.
+  Rule check (axe), WCAG 2.1 Level AA | Ran | 5 pages checked
+    Limit: A page with nothing found can still fail WCAG.
+  Keyboard check | Ran | 5 pages checked
+    Limit: It does not replace a full keyboard test by a person.
+  Form error check | Did not run | Selected, but no completed checked work recorded
+    Limit: It never presses sign-in, payment, search or delete forms, checks only the first step of a form, and a person confirms each result.
+Not selected for this scan: Rule check (Alfa), AI review
+
+Found: 2 issue types, in 9 occurrences
+  Mostly sure: 2 issue types, 9 occurrences
+
+The 2 issue types with the highest priority
+  1. Links must have discernible text | WCAG 2.4.4 Link Purpose (In Context), Level A | Impact: Serious | How sure: Mostly sure | 7 occurrences on 4 pages
+  2. Heading levels should only increase by one | Best practice | Impact: Moderate | How sure: Mostly sure | 2 occurrences on 2 pages
+
+Open the report: http://127.0.0.1:8765/app/scans/12
+
+Limits: Automated checks find only about a third of accessibility problems. The report shows what a person still needs to check.

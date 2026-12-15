@@ -1,6 +1,9 @@
 target-version = "py311"
 line-length = 100
-extend-exclude = ["data", ".venv", "build", "dist"]
+# The agent-skill tests (test_skill_*.py) are linted with the skills, by
+# `make skills-check`, not by `make lint` or CI (AGENTS.md, "Agent skills",
+# rule 7). Ruff still lints a file that is named on its command line.
+extend-exclude = ["data", ".venv", "build", "dist", "test_skill_*.py"]
 
 [lint]
 select = [
@@ -22,6 +25,9 @@ ignore = []
 [lint.per-file-ignores]
 "tests/**" = ["S101", "S106", "S107"]
 "scripts/**" = ["S603", "S607"]
+# The skill scripts start programs, and they run before Axcess is installed, on
+# whatever python3 the computer has (3.9 on a Mac), so they keep older syntax.
+"skills/**" = ["S603", "S607", "UP"]
 "site/build.py" = ["E501", "S608"]
 "site/volume.py" = ["E501", "S608"]  # SQL text; constant fragments, no user input  # long lines are HTML page copy; S608 misfires on prose
 

@@ -1,0 +1,21 @@
+{
+  "name": "axcess",
+  "displayName": "Axcess",
+  "version": "0.2.0",
+  "description": "Run Axcess, a local accessibility checker, from chat. One skill runs a scan the way the New scan form does, for a public website or a site with a sign-in. Another answers questions about a report: what to fix first, why, where, and what was not checked.",
+  "author": {
+    "name": "lsa-mis",
+    "url": "https://github.com/lsa-mis"
+  },
+  "homepage": "https://github.com/lsa-mis/axcess/tree/main/skills",
+  "repository": "https://github.com/lsa-mis/axcess",
+  "license": "MIT",
+  "keywords": [
+    "accessibility",
+    "wcag",
+    "axcess",
+    "scan",
+    "report"
+  ],
+  "skills": "."
+}
