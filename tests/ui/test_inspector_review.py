@@ -349,9 +349,10 @@ async def test_drawers_open_one_at_a_time_and_are_remembered(
 async def test_header_and_view_notes(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
-    """The header says the page title, the page URL, then the issue type, at
-    one size; the notes on what Page view shows are in the View bar, not in
-    the Page view panel (2026-12-15)."""
+    """The header says the page title, the page URL, then the issue type; the
+    title is larger than the two lines under it but not bold. The notes on
+    what Page view shows are in the View bar, not in the Page view panel
+    (2026-12-15)."""
     base, scan_id = live_server
     page_id = seed(seeded_db[0], scan_id, CAPTURE, RULE, FINDINGS)
     page = await open_inspector(new_page, base, scan_id, page_id, RULE)
@@ -367,10 +368,10 @@ async def test_header_and_view_notes(
             .filter(label => ['Page title', 'Page URL', 'Issue type'].includes(label))"""
     )
     assert order == ["Page title", "Page URL", "Issue type"], order
-    size = "el => getComputedStyle(el).fontSize"
+    size = "el => parseFloat(getComputedStyle(el).fontSize)"
     weight = "el => getComputedStyle(el).fontWeight"
-    assert await heading.evaluate(size) == await url_line.evaluate(size)
-    assert await heading.evaluate(size) == await issue_line.evaluate(size)
+    assert await url_line.evaluate(size) == await issue_line.evaluate(size)
+    assert await heading.evaluate(size) > await url_line.evaluate(size)
     assert await heading.evaluate(weight) == await issue_line.evaluate(weight)
 
     copy_line = page.get_by_text("A copy the scan saved. It can look different from the live page.")

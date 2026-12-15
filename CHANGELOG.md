@@ -113,7 +113,8 @@ merge.
   occurrences as "Occurrence 1 of 4", "Occurrence 2 of 4", each with its
   code, in a numbered list.
 - Page inspector: the header lists the page title, the page URL, then the
-  issue type, all at one size. The notes about the view (what the copy is,
+  issue type. The title is a step larger than the two lines under it, and
+  none of the three is bold. The notes about the view (what the copy is,
   where the highlight is, why one is missing, the window the zoom and
   layout check used) are in the View bar, under Page view and HTML view.
 - The breadcrumb names a report by its number first, then its site:

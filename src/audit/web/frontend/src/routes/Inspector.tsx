@@ -1503,9 +1503,9 @@ export default function InspectorRoute() {
         // because the three are all plain text of similar length and a
         // reader could not tell the page's title from the issue type's name
         // (SC 1.3.1 Info and Relationships, Level A; SC 2.4.6 Headings and
-        // Labels, Level AA). All three are one size and weight, label in
-        // bold, value plain (``factTitle``; ReportHeader says why the title
-        // stays the h1). The page comes first because it is what this screen
+        // Labels, Level AA). Label in bold, value plain; the title a step
+        // larger than the other two (``factTitle``; ReportHeader says why,
+        // and why the title stays the h1). The page comes first because it is what this screen
         // shows; the issue type says why it was opened. The issue type line
         // shows only when the page is opened for one.
         factTitle
