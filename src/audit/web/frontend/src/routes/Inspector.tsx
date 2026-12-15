@@ -24,6 +24,7 @@ import ReportHeader from "../components/ReportHeader";
 import UnsavedReviewsGuard from "../components/UnsavedReviewsGuard";
 import Tabs from "../components/Tabs";
 import {
+  Button,
   Card,
   EmptyState,
   HelpTip,
@@ -1390,7 +1391,13 @@ export default function InspectorRoute() {
         </>
       ),
       content: (
-        <ScanEvidence findings={scopedFindings} images={scopedImages} issueTitle={issueDetail?.row.title ?? null} />
+        // Keyed on the page state: another state's list starts short again.
+        <ScanEvidence
+          key={activeStateKey ?? ""}
+          findings={scopedFindings}
+          images={scopedImages}
+          issueTitle={issueDetail?.row.title ?? null}
+        />
       ),
     });
   }
@@ -2875,8 +2882,8 @@ p {
 }
 `;
 
-/** What an image's alt text is, in words: whether it is missing, empty, or says something. */
-/** At most this many occurrences are listed in the Scan evidence drawer. */
+/** At most this many occurrences are listed in the Scan evidence drawer
+ *  until the reader asks for all of them. */
 const MAX_EVIDENCE = 3;
 
 /**
@@ -2908,8 +2915,26 @@ const MAX_EVIDENCE = 3;
  * stays in brackets for developers. The code is shown without the locator
  * above it: why, ElementCode in components/ui.tsx.
  *
- * At most ``MAX_EVIDENCE`` are listed, as before; a line under the list
- * says how many more are in this page state, and the stepper reaches each.
+ * At first at most ``MAX_EVIDENCE`` are listed, so a long list does not
+ * push the page copy far down. Under them, "Show all 9 occurrences" lists
+ * the rest (the developer's choice, 2026-12-15). Until then a line said
+ * "+ 6 more occurrences in this page state." and led nowhere: the only way
+ * to read the rest was the stepper, one element at a time. NN/g advises
+ * saying how many items there are and offering a way to see them all
+ * (paraphrased; "Item List Display: Pagination, View All, or Load More",
+ * https://www.nngroup.com/articles/item-list-view-all/); "Occurrence 1 of
+ * 9" says the total, and the button shows the rest. Rejected: showing
+ * every occurrence at once, which on a page with dozens buries the copy
+ * under the drawer.
+ *
+ * The button says what it does and how many (repo rule 8; SC 2.4.4 Link
+ * Purpose and SC 2.4.6 Headings and Labels, Level AA, apply in spirit to
+ * buttons). Once pressed it is gone, as there is nothing more to show, so
+ * focus moves to the first occurrence it revealed, which can take focus
+ * only from a script (tabIndex -1). Focus is never left on a removed
+ * button, where the reader would be lost (SC 2.4.3 Focus Order, Level A).
+ * Rejected: a "Show fewer" toggle, which keeps a control for a job the
+ * drawer's own button already does by closing.
  */
 function ScanEvidence({
   findings,
@@ -2920,6 +2945,11 @@ function ScanEvidence({
   images: PageEvidence["image_occurrences"];
   issueTitle: string | null;
 }) {
+  const [showAll, setShowAll] = useState(false);
+  const firstRevealed = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (showAll) firstRevealed.current?.focus();
+  }, [showAll]);
   const items = [
     ...findings.map((f) => ({
       key: `finding-${f.id}`,
@@ -2963,7 +2993,7 @@ function ScanEvidence({
     return { ...item, group, index };
   });
   const groups: Array<{ key: string; title: string; ruleId: string | null; items: typeof numbered }> = [];
-  for (const item of numbered.slice(0, MAX_EVIDENCE)) {
+  for (const item of showAll ? numbered : numbered.slice(0, MAX_EVIDENCE)) {
     let group = groups.find((existing) => existing.key === item.group);
     if (!group) {
       group = { key: item.group, title: item.title, ruleId: item.ruleId, items: [] };
@@ -2971,7 +3001,8 @@ function ScanEvidence({
     }
     group.items.push(item);
   }
-  const more = Math.max(0, items.length - MAX_EVIDENCE);
+  const hidden = showAll ? 0 : Math.max(0, items.length - MAX_EVIDENCE);
+  const firstRevealedKey = numbered[MAX_EVIDENCE]?.key;
   return (
     <div className="space-y-3 text-xs">
       {groups.map((group) => (
@@ -2982,7 +3013,12 @@ function ScanEvidence({
           </h3>
           <ol className="mt-1 space-y-2">
             {group.items.map((item) => (
-              <li key={item.key}>
+              <li
+                key={item.key}
+                ref={item.key === firstRevealedKey ? firstRevealed : undefined}
+                tabIndex={item.key === firstRevealedKey ? -1 : undefined}
+                className="rounded-2xs focus:outline-none focus-visible:shadow-focus"
+              >
                 <p className="font-semibold text-fg-muted">
                   Occurrence {item.index} of {totals.get(group.key)}
                   {item.note && <span className="font-normal"> ({item.note})</span>}
@@ -2993,15 +3029,16 @@ function ScanEvidence({
           </ol>
         </div>
       ))}
-      {more > 0 && (
-        <p className="text-2xs text-fg-muted">
-          + {more} more occurrence{more === 1 ? "" : "s"} in this page state.
-        </p>
+      {hidden > 0 && (
+        <Button type="button" variant="secondary" size="sm" onClick={() => setShowAll(true)}>
+          Show all {items.length} occurrences
+        </Button>
       )}
     </div>
   );
 }
 
+/** What an image's alt text is, in words: whether it is missing, empty, or says something. */
 function altTextLine(alt: string | null): string {
   if (alt === null) return "No alt text (the text a screen reader reads for an image): the image has no alt attribute.";
   if (!alt.trim()) return "Empty alt text: the image is marked as decorative, so screen readers skip it.";

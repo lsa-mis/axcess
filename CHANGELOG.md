@@ -111,7 +111,9 @@ merge.
   the unsaved review was lost without a word.
 - Page inspector: Scan evidence names the issue type once, then lists its
   occurrences as "Occurrence 1 of 4", "Occurrence 2 of 4", each with its
-  code, in a numbered list.
+  code, in a numbered list. It lists three at first; **Show all 9
+  occurrences** lists the rest, where "+ 6 more occurrences in this page
+  state" used to lead nowhere.
 - Page inspector: the header lists the page title, the page URL, then the
   issue type. The title is a step larger than the two lines under it, and
   none of the three is bold. The notes about the view (what the copy is,

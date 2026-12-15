@@ -346,6 +346,37 @@ async def test_drawers_open_one_at_a_time_and_are_remembered(
     assert not violations, _render_violations(violations)
 
 
+async def test_scan_evidence_shows_all_occurrences_on_request(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Scan evidence lists three occurrences, then "Show all 5 occurrences"
+    lists the rest, moves focus to the first one it showed, and is gone
+    (2026-12-15)."""
+    base, scan_id = live_server
+    ids = ["one", "two", "three", "four", "five"]
+    capture = (
+        "<!doctype html><html><body><main>"
+        + "".join(f'<button id="{i}"></button>' for i in ids)
+        + "</main></body></html>"
+    )
+    findings = [(f"#{i}", f'<button id="{i}"></button>') for i in ids]
+    page_id = seed(seeded_db[0], scan_id, capture, RULE, findings)
+    page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    await _drawer_button(page, "Scan evidence").click()
+    drawer = page.locator("#inspect-evidence-panel")
+    entries = drawer.get_by_role("listitem")
+    await expect(entries).to_have_count(3)
+    await expect(entries.first).to_contain_text("Occurrence 1 of 5")
+    show_all = drawer.get_by_role("button", name="Show all 5 occurrences", exact=True)
+    await _tab_to(page, show_all)
+    await page.keyboard.press("Enter")
+    await expect(entries).to_have_count(5)
+    await expect(show_all).to_have_count(0)
+    await expect(entries.nth(3)).to_be_focused()
+    await expect(entries.nth(3)).to_contain_text("Occurrence 4 of 5")
+    await expect(entries.nth(4)).to_contain_text("Occurrence 5 of 5")
+
+
 async def test_header_and_view_notes(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
