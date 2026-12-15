@@ -15,6 +15,13 @@ from PIL import Image
 
 from audit.analyzer.ocr.base import OcrResult
 
+# The file types pytesseract hands to tesseract as they are. It refuses any
+# other with "TypeError: Unsupported image format/type", whatever tesseract
+# itself could read: an AVIF image, or a camera JPEG with extra pictures in
+# it, which Pillow names MPO. Read from pytesseract itself, so the list
+# cannot drift from the installed version.
+_PYTESSERACT_TYPES = frozenset(pytesseract.pytesseract.SUPPORTED_FORMATS)
+
 
 @functools.lru_cache(maxsize=1)
 def _tesseract_version() -> str:
@@ -40,6 +47,13 @@ def run_tesseract(image_bytes: bytes, lang: str = "eng") -> OcrResult:
         # Tesseract handles a lot of formats but converting to RGB up front
         # keeps us away from mode-specific surprises (palette GIFs, CMYK JPEGs).
         working = opened if opened.mode in ("RGB", "L") else opened.convert("RGB")
+        if working.format and working.format not in _PYTESSERACT_TYPES:
+            # A copy has no file type, and pytesseract writes it out as PNG.
+            # Without this, a scan of a real site read no text in 54 of its
+            # 58 AVIF images, so it never asked the vision model about them
+            # either (2026-12-14). An image of a type on the list is handed over as
+            # before, so the text read from it stays the same.
+            working = working.copy()
         data = pytesseract.image_to_data(
             working,
             lang=lang,
