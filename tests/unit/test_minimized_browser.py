@@ -454,7 +454,7 @@ async def test_a_window_whose_cover_tab_closed_is_replaced() -> None:
     browser = _Browser()
     pool = _reused(browser)
     page = await pool.acquire()
-    browser.contexts[0].tabs[0].close()
+    await browser.contexts[0].tabs[0].close()
 
     await pool.release(page)
     await pool.acquire()
