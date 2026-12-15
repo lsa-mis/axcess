@@ -16,7 +16,8 @@ export function formatScanEta(
   return `${formatDuration(eta.min_seconds)} to ${formatDuration(eta.max_seconds)} for the pages found so far`;
 }
 
-function formatDuration(seconds: number): string {
+/** A length of time in words: "40 seconds", "25 minutes", "1 hour 5 minutes". */
+export function formatDuration(seconds: number): string {
   if (seconds < 60) return unit(Math.max(1, Math.round(seconds)), "second");
   const minutes = Math.ceil(seconds / 60);
   if (minutes < 60) return unit(minutes, "minute");

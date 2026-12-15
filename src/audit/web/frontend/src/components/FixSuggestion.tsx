@@ -24,7 +24,7 @@ import { useAiSetup } from "../hooks/useAiSetup";
 import { parseServerTime } from "../lib/serverTime";
 import { AiStatus } from "./AiStatus";
 import Tabs from "./Tabs";
-import { Button, Card, ExternalLinkButton, LinkButton, relativeTime, StatusMessage } from "./ui";
+import { AI_PANEL, Button, Card, ExternalLinkButton, LinkButton, relativeTime, StatusMessage } from "./ui";
 
 /**
  * "Suggest a fix (AI)" for one occurrence, and the suggestion it produces.
@@ -122,7 +122,7 @@ import { Button, Card, ExternalLinkButton, LinkButton, relativeTime, StatusMessa
  * show the page meets WCAG.
  */
 /** The AI suggestion card: tinted, with a thick left border (see "Its own area"). */
-const PANEL = "rounded-xs border border-l-4 border-border border-l-umich-blue bg-umich-blue/5 p-3";
+const PANEL = AI_PANEL;
 
 /**
  * How long a waiting suggestion has been going, in whole minutes, checked
