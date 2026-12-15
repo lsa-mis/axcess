@@ -65,18 +65,23 @@ export default function ReportHeader({
   tabs?: boolean;
   /**
    * Set the heading as the first of a few labelled lines ("Page title: …",
-   * "Page URL: …", "Issue type: …"), at their size and weight, with
-   * ``meta`` and ``below`` as the lines after it, one line apart.
+   * "Page URL: …", "Issue type: …"): not bold, like them, but a step
+   * larger, with ``meta`` and ``below`` as the lines after it, one line
+   * apart.
    *
-   * The page inspector, at the developer's request (2026-12-15: the title
-   * "the same font size and no-bolding as the others"). Its three lines are
-   * facts of one kind, each named by its label. It stays the page's h1, so a
-   * screen reader's list of
-   * headings, and its "go to the main heading" key, still find the page's
-   * name (SC 1.3.1 Info and Relationships, Level A; SC 2.4.6 Headings and
-   * Labels, Level AA). The tradeoff: the page has no large heading on
-   * screen, so the labels and the breadcrumb's last crumb, which names the
-   * same page, are what tell a sighted reader where they are.
+   * The page inspector. The developer first asked for the title at "the
+   * same font size and no-bolding as the others" (2026-12-15), as the
+   * three lines are facts of one kind, each named by its label. Then, the
+   * same day, chose a larger title: with all three at one size, nothing on
+   * screen said which line names the page. NN/g notes that size signals
+   * importance and that people miss what a layout does not stand out
+   * (paraphrased; "Visual Hierarchy in UX: Definition",
+   * https://www.nngroup.com/articles/visual-hierarchy-ux-definition/).
+   * Larger, not bold, and well under the other report pages' heading size,
+   * so it still reads as the first of the three lines. It stays the page's
+   * h1, so a screen reader's list of headings, and its "go to the main
+   * heading" key, still find the page's name (SC 1.3.1 Info and
+   * Relationships, Level A; SC 2.4.6 Headings and Labels, Level AA).
    */
   factTitle?: boolean;
 }) {
@@ -84,7 +89,7 @@ export default function ReportHeader({
     <h1
       className={
         factTitle
-          ? "text-sm font-normal leading-6 text-fg-muted"
+          ? "text-xl font-normal leading-8 text-fg"
           : "text-2xl font-semibold leading-tight tracking-[-0.025em] text-fg sm:text-[1.75rem]"
       }
     >

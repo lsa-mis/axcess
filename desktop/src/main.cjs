@@ -109,6 +109,9 @@ let backendExitCode = null;
 let backendReady = false;
 const LAUNCHER_LOG_LIMIT = 1024 * 1024;
 let quitting = false;
+// Quit was asked for while the window was open: the window closes first, and
+// quitting goes on once it has (see "before-quit").
+let quitAfterWindow = false;
 let updateOffered = false;
 let failureShown = false;
 // The screen to show next, from --open= (`axcess open`); null for the reports.
@@ -363,9 +366,34 @@ function createWindow() {
     if (step === "back" && history.canGoBack()) history.goBack();
     if (step === "forward" && history.canGoForward()) history.goForward();
   });
+  // The page inspector asks before it is left with a review not saved yet
+  // (beforeunload in UnsavedReviewsGuard, the app's only one). A browser
+  // then asks "Leave site?" itself; Electron asks nothing and keeps the
+  // page, so the window could not be closed, reloaded or quit at all. This
+  // asks the page's own question, with the same two choices. "Stay on this
+  // page" comes first and is the default and the Escape choice, as in the
+  // page's dialog: the choice that loses nothing.
+  window.webContents.on("will-prevent-unload", (event) => {
+    const choice = dialog.showMessageBoxSync(window, {
+      type: "question",
+      buttons: ["Stay on this page", "Leave without saving"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: "Axcess",
+      message: "Leave without saving your review?",
+      detail: "A review on this page is not saved yet. If you leave, your changes to it are lost.",
+    });
+    if (choice === 1) {
+      event.preventDefault();
+      return;
+    }
+    quitAfterWindow = false;
+  });
   window.once("ready-to-show", () => window.show());
   window.on("closed", () => {
     if (mainWindow === window) mainWindow = null;
+    if (quitAfterWindow) app.quit();
   });
   return window;
 }
@@ -753,11 +781,21 @@ if (portableDataUnwritable) {
   app.on("activate", () => {
     if (!mainWindow) void launch().catch((error) => showStartupFailure(error));
   });
+  // Quitting closes the window first, while the server still runs: a page
+  // with a review not saved yet asks before it goes (will-prevent-unload),
+  // and "Stay on this page" must leave a window that still works. Once the
+  // window has closed, quitting goes on.
   // Quitting waits for the backend to stop (stopBackend), then quits again.
   // A second quit while it waits (a second Cmd+Q) does not start another.
   let backendStopped = false;
   let stopping = null;
   app.on("before-quit", (event) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      event.preventDefault();
+      quitAfterWindow = true;
+      mainWindow.close();
+      return;
+    }
     quitting = true;
     if (backendStopped || !backendProcess) return;
     event.preventDefault();
