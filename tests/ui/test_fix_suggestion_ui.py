@@ -359,14 +359,14 @@ async def test_page_inspector_suggests_a_fix_for_the_element_you_are_on(
 
 
 @pytest.mark.parametrize("width", [1280, 320])
-async def test_analysis_sections_stack_in_order_with_the_review_open(
+async def test_analysis_drawers_in_order_one_open_at_a_time(
     suggest_server: tuple[str, int, int, int], new_page: Any, width: int
 ) -> None:
-    """The Analysis sections are a stack of closed carets, one under the
-    other in a set order, all closed at first (the developer's layout,
-    2026-11-27, replacing the suggestion-and-review row of 2026-11-11). Each
-    says whether it is open (aria-expanded), several can be open at once,
-    and nothing is wider than the screen at 320 px."""
+    """The Analysis bar is a row of drawer buttons in a set order, all closed
+    at first (the developer's layout, 2026-12-15, replacing the stack of
+    carets of 2026-11-27). Each says whether it is open (aria-expanded), one
+    drawer is open at a time, a closed one stays in the page, and nothing is
+    wider than the screen at 320 px."""
     from playwright.async_api import expect
 
     base, scan_id, page_id, _ = suggest_server
@@ -385,18 +385,26 @@ async def test_analysis_sections_stack_in_order_with_the_review_open(
         "Manual review",
         "Element information",
     ]
-    buttons = box.locator("h2 > button[aria-expanded]")
+    buttons = box.get_by_role("group", name="Issue and element details", exact=True).get_by_role(
+        "button"
+    )
     await expect(buttons).to_have_text(names)
     for name in ("Issue guidance", "AI analysis assistant", "Manual review", "Element information"):
         await expect(box.get_by_role("button", name=name, exact=True)).to_have_attribute(
             "aria-expanded", "false"
         )
-    await expect(page.get_by_role("group", name="The flagged element you are on")).to_be_hidden()
+    form = page.get_by_role("group", name="The flagged element you are on")
+    await expect(form).to_be_hidden()
     await review.click()
-    await expect(page.get_by_role("group", name="The flagged element you are on")).to_be_visible()
-    # Several open at once: opening the AI section leaves the review open.
+    await expect(form).to_be_visible()
+    # One at a time: opening the AI drawer closes the review, which stays in
+    # the page, hidden, so nothing typed in it is lost.
     await box.get_by_role("button", name="AI analysis assistant", exact=True).click()
-    await expect(review).to_have_attribute("aria-expanded", "true")
+    await expect(review).to_have_attribute("aria-expanded", "false")
+    await expect(form).to_be_hidden()
+    await expect(
+        page.get_by_role("group", name="The flagged element you are on", include_hidden=True)
+    ).to_have_count(1)
     await page.get_by_role("button", name="Suggest a fix (AI)").wait_for()
     assert await page.evaluate("document.documentElement.scrollWidth") <= width
 

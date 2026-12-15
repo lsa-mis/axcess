@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
+import { ChevronDown } from "lucide-react";
 import { cn } from "../lib/cn";
 
 /**
@@ -32,11 +33,27 @@ import { cn } from "../lib/cn";
  *   `aria-current="page"`.
  * - `filter` — toggle buttons that narrow a list in place. No panel per chip,
  *   so these are `aria-pressed`, not tabs.
+ * - `drawer` — each chip opens its own panel (a drawer) under the row, and
+ *   at most one is open: pressing a closed chip opens its drawer and closes
+ *   the other, pressing the open one closes it (`onChange("")`). Each chip
+ *   is a disclosure button, `aria-expanded` with `aria-controls` naming its
+ *   panel (WAI-ARIA APG Disclosure pattern,
+ *   https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/). Not the APG tab
+ *   pattern: a tab row always has one tab chosen, and here every drawer can
+ *   be closed; and the arrow-key model would be the second keyboard model
+ *   this comment rules out. The parent draws the panels, after the row, and
+ *   keeps each one in the page while it is closed (`hidden`), so what a
+ *   reader typed in it is still there when they come back.
+ *   A drawer chip also carries a small arrow that points down while closed
+ *   and up while open, the usual sign of a section that opens (it is
+ *   hidden from screen readers, which hear "collapsed" or "expanded"):
+ *   without it an open drawer's chip looks the same as a pressed filter.
+ *   First used for the page inspector's Analysis bar (2026-12-15).
  *
  * The active chip is never signalled by colour alone: it also gains a filled
  * shape and the matching ARIA state.
  */
-type Mode = "nav" | "filter";
+type Mode = "nav" | "filter" | "drawer";
 
 export type TabItem = {
   /** Identity of the chip, and the value reported to `onChange`. */
@@ -44,6 +61,8 @@ export type TabItem = {
   label: ReactNode;
   /** `nav` mode only — the route this chip navigates to. */
   to?: string;
+  /** `drawer` mode only — the id of the panel this chip opens. */
+  controls?: string;
 };
 
 /** Recessed track. Chips wrap rather than scroll: a scroll container here
@@ -75,9 +94,10 @@ export default function Tabs({
   /** Names the row for assistive tech; never rendered. */
   label: string;
   items: TabItem[];
-  /** `key` of the active chip. */
+  /** `key` of the active chip; in `drawer` mode "" when every drawer is closed. */
   value: string;
-  /** Required for `filter`; ignored in `nav`. */
+  /** Required for `filter` and `drawer`; ignored in `nav`. In `drawer`
+   *  mode it gets "" when the open drawer's chip is pressed again. */
   onChange?: (key: string) => void;
   /** `filter` mode — the region these chips narrow. */
   controls?: string;
@@ -113,7 +133,26 @@ export default function Tabs({
     <div role="group" aria-label={label} className={cn(TRACK, className)}>
       {items.map((item) => {
         const active = item.key === value;
-        return (
+        return mode === "drawer" ? (
+          // eslint-disable-next-line react/forbid-elements -- Keep: the Tabs component's own drawer button
+          <button
+            key={item.key}
+            type="button"
+            aria-expanded={active}
+            aria-controls={item.controls}
+            onClick={() => onChange?.(active ? "" : item.key)}
+            className={cn(chipClass(active), "gap-1.5")}
+          >
+            {item.label}
+            <ChevronDown
+              aria-hidden
+              className={cn(
+                "h-4 w-4 shrink-0 transition-transform duration-200 motion-reduce:transition-none",
+                active && "rotate-180",
+              )}
+            />
+          </button>
+        ) : (
           // eslint-disable-next-line react/forbid-elements -- Keep: the Tabs component's own tab button
           <button
             key={item.key}

@@ -1079,7 +1079,8 @@ async def test_the_narrow_back_link_shows_the_report_number_whole(
     page_id = await _first_page_id(page, base, scan_id)
     await page.goto(f"{base}/app/scans/{scan_id}/pages/{page_id}", wait_until="networkidle")
     back = page.get_by_role("navigation", name="Breadcrumb").get_by_role("link")
-    await expect(back).to_have_accessible_name(re.compile(rf"^Back to .*Report #{scan_id}$"))
+    # The number first, then the site (2026-12-15), as in the full trail.
+    await expect(back).to_have_accessible_name(re.compile(rf"^Back to Report #{scan_id}\b"))
     tag = back.get_by_text(f"Report #{scan_id}", exact=True)
     link_box = await back.bounding_box()
     tag_box = await tag.bounding_box()

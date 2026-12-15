@@ -1054,7 +1054,7 @@ def _assert_current_is_plain_text(items: list[dict[str, Any]]) -> None:
 async def test_report_breadcrumb_ends_at_the_report_on_its_views(
     live_server: tuple[str, int], new_page: Any
 ) -> None:
-    """``Reports > example.com [scan N]``, and nothing after it, on the report's three views.
+    """``Reports > Report #N example.com``, and nothing after it, on the report's three views.
 
     The lit tab says which view; "Issues" as a crumb as well was the third
     time the word appeared on one screen.
@@ -1064,7 +1064,7 @@ async def test_report_breadcrumb_ends_at_the_report_on_its_views(
     for suffix in ("/issues", "/documents", "/compare"):
         await page.goto(f"{base}/app/scans/{scan_id}{suffix}", wait_until="networkidle")
         items = await _breadcrumb(page)
-        assert [item["text"] for item in items] == ["Reports", f"example.com Report #{scan_id}"], (
+        assert [item["text"] for item in items] == ["Reports", f"Report #{scan_id} example.com"], (
             items
         )
         assert items[0]["link"] == "/app/scans", items
@@ -1103,7 +1103,7 @@ async def test_issue_evidence_trail_names_the_issue(
     # issue sits in this report, and "Issues" is never a crumb of its own.
     assert [item["text"] for item in items] == [
         "Reports",
-        f"example.com Report #{scan_id}",
+        f"Report #{scan_id} example.com",
         row["title"],
     ], items
     _assert_current_is_plain_text(items)
@@ -1111,7 +1111,7 @@ async def test_issue_evidence_trail_names_the_issue(
         page.get_by_role("navigation", name="Report views")
     ).to_have_count(0)
     crumb = page.get_by_role("navigation", name="Breadcrumb").filter(visible=True)
-    await crumb.get_by_role("link", name=f"example.com Report #{scan_id}").click()
+    await crumb.get_by_role("link", name=f"Report #{scan_id} example.com").click()
     await page.wait_for_url(f"**/app/scans/{scan_id}/issues")
 
 
@@ -1166,7 +1166,7 @@ async def test_inspector_has_one_full_trail_and_no_report_tabs(
     items = await _breadcrumb(page)
     assert [item["text"] for item in items] == [
         "Reports",
-        f"example.com Report #{scan_id}",
+        f"Report #{scan_id} example.com",
         row["title"],
         page_name,
     ], items
@@ -1201,7 +1201,7 @@ async def test_report_crumb_returns_to_the_searched_list(
     await table.get_by_role("rowheader").get_by_role("link", name=row["title"]).first.click()
     await page.wait_for_url(re.compile(rf"/app/scans/{scan_id}/issues/[^?]+\?"))
     crumb = page.get_by_role("navigation", name="Breadcrumb").filter(visible=True)
-    back = crumb.get_by_role("link", name=f"example.com Report #{scan_id}")
+    back = crumb.get_by_role("link", name=f"Report #{scan_id} example.com")
     await playwright_async.expect(back).to_be_visible()
     await back.click()
     await page.wait_for_url(re.compile(rf"/app/scans/{scan_id}/issues\?q="))
@@ -1317,7 +1317,7 @@ async def test_report_opens_keyboard_only_in_reading_order(
     # its own: Tab goes from the Filter menu straight into the table.
     assert not any(stop["group"] == "table-region" for stop in stops), names
     # The current crumb is text, so it is not a tab stop.
-    assert f"example.com Report #{scan_id}" not in names, names
+    assert f"Report #{scan_id} example.com" not in names, names
     missing = [stop for stop in stops if not stop["visible"]]
     assert not missing, missing
 
@@ -1440,7 +1440,7 @@ async def test_actual_comparison_links_reach_the_issue(
     else:
         assert [item["text"] for item in items][:3] == [
             "Reports",
-            f"example.com Report #{new}",
+            f"Report #{new} example.com",
             "What changed",
         ], items
         assert items[2]["link"] and items[2]["link"].startswith(
