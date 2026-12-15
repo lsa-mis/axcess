@@ -274,9 +274,8 @@ def _issue_row(raw: dict) -> dict:
     return row
 
 
-def issue_rows(port: int, report: int, sort: str = "priority_desc") -> tuple[list, list]:
-    """Every issue type in the report, from one answer, and whether each has an
-    occurrence that appears only after a click.
+def issue_rows(port: int, report: int, sort: str = "priority_desc") -> list:
+    """Every issue type in the report, from one answer.
 
     The answer must be whole: a failed one read as empty would say that
     nothing was found.
@@ -294,15 +293,7 @@ def issue_rows(port: int, report: int, sort: str = "priority_desc") -> tuple[lis
         rows = [_issue_row(raw) for raw in listed]
     except (TypeError, ValueError, AttributeError):
         raise scan._no_results(report, "issue types", status) from None
-    # Only whether a place appears after a click is read here, never the place.
-    after_click = [
-        any(
-            isinstance(place, dict) and bool(place.get("revealed_by"))
-            for place in raw.get("locations") or []
-        )
-        for raw in listed
-    ]
-    return rows, after_click
+    return rows
 
 
 def reading(instance: dict, rows: list | None = None, scans: list | None = None) -> dict:
@@ -372,7 +363,9 @@ def cmd_reports(args: argparse.Namespace) -> int:
     if status != 200 or not isinstance(listed, list):
         raise env.Stop(env.EXIT_REFUSED, scan.refusal_text(listed), status=status)
     found = [item for item in listed if isinstance(item, dict) and isinstance(item.get("id"), int)]
-    shown = found[: bounded(args.limit, MOST_ROWS)]
+    # Paged as issues is, so a report older than the newest 50 can be found.
+    first = max(0, int(args.offset))
+    shown = found[first : first + bounded(args.limit, MOST_ROWS)]
     words = reading(
         instance,
         scans=[
@@ -397,10 +390,7 @@ def cmd_reports(args: argparse.Namespace) -> int:
                 "report_url": scan.report_url(port, number),
             }
         )
-    lines = [
-        "Reports in this Axcess: %s, newest first" % format(len(found), ",")
-        + ("" if len(shown) == len(found) else " (the first %d shown)" % len(shown))
-    ]
+    lines = ["Reports in this Axcess: %s, newest first" % format(len(found), ",")]
     lines += [
         "  #%d | %s | %s | started %s | %s | %s"
         % (
@@ -413,18 +403,25 @@ def cmd_reports(args: argparse.Namespace) -> int:
         )
         for item in reports
     ]
-    if not reports:
+    if reports and len(reports) < len(found):
+        lines.append("Listed here: %d to %d of %d." % (first + 1, first + len(reports), len(found)))
+    elif found and not reports:
+        lines.append("There are only %s." % format(len(found), ","))
+    elif not found:
         lines.append("  None yet. The axcess-scan skill starts a scan.")
     return env.emit(
         {
             "ok": True,
             "reports": reports,
             "total": len(found),
+            "next_offset": (first + len(shown) if first + len(shown) < len(found) else None),
             "text": "\n".join(lines),
             "message": (
                 "Answer about one report at a time. Reading a report's evidence into chat "
                 "needs the person's yes first, unless the axcess-scan skill started it as a "
-                "public scan."
+                "public scan. If the report the person means is not listed and next_offset "
+                "is set, list older ones with reports --offset <next_offset> before you say "
+                "it is not there."
             ),
         }
     )
@@ -491,7 +488,7 @@ def cmd_issues(args: argparse.Namespace) -> int:
     report = args.report
     detail = scan._scan(port, report)
     sort, order_words = SORTS[args.sort]
-    rows, _ = issue_rows(port, report, sort)
+    rows = issue_rows(port, report, sort)
     words = reading(instance, rows, _status_request(detail))
     lane = _lane_for(args.how_sure, words["lanes"])
     level = args.level.upper() if args.level else None
@@ -795,12 +792,22 @@ def cmd_issue(args: argparse.Namespace) -> int:
 # --- coverage ----------------------------------------------------------------
 
 
-def _found_text(method: dict, rows: list, after_click: list) -> str | None:
-    """Mirrors: MethodCoverageLedger.tsx, findingsFor: what one check found."""
+def _found_text(method: dict, rows: list) -> str | None:
+    """Mirrors: MethodCoverageLedger.tsx, findingsFor: what one check found.
+
+    One difference, on purpose. For Click-Through the app counts the issue
+    types with a click-through occurrence among the three sample locations
+    each row carries, so it misses one that is past them, and can say none
+    appears after a click while the Issues table's "Where it shows" column
+    says "After clicking" for an issue type. Each row also carries its exact
+    count, ``click_through_occurrence_count``, the count Axcess uses for that
+    column, so it is counted here instead, and ``coverage`` agrees with
+    ``issues``.
+    """
     if method.get("state") not in scan.RAN:
         return None
     if method.get("key") == "interaction":
-        revealed = sum(1 for flag in after_click if flag)
+        revealed = sum(1 for row in rows if row["click_through_occurrence_count"] > 0)
         if revealed == 0:
             return "Found: no occurrence in this report appears only after a click."
         return (
@@ -898,7 +905,7 @@ def cmd_coverage(args: argparse.Namespace) -> int:
             }
         )
 
-    rows, after_click = issue_rows(port, report)
+    rows = issue_rows(port, report)
     summary = scan.form_policy(
         instance["source"], "report", {"scan": detail, "by_how_sure": [], "rows": []}
     )
@@ -912,7 +919,7 @@ def cmd_coverage(args: argparse.Namespace) -> int:
                 "check": method.get("label"),
                 "status": scan.CHECK_STATUS.get(str(method.get("state")), str(method.get("state"))),
                 "result": method.get("result") if method.get("state") in scan.RAN else "No result",
-                "found": _found_text(method, rows, after_click),
+                "found": _found_text(method, rows),
                 "about": method.get("description"),
                 "limit": method.get("caveat"),
                 "more": CHECK_DETAILS + str(method.get("key")),
@@ -1013,6 +1020,7 @@ def build_parser() -> argparse.ArgumentParser:
     reports.add_argument(
         "--limit", type=int, default=SHOWN_ROWS, help="How many to list (1 to 50)."
     )
+    reports.add_argument("--offset", type=int, default=0, help="How many to skip first.")
     reports.set_defaults(run=cmd_reports)
 
     issues = commands.add_parser("issues", help="One report's issue types, most important first.")

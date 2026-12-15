@@ -510,6 +510,68 @@ def test_coverage_counts_what_each_check_found_and_every_criterion(
     assert "Checks used: Rule check (axe) (in this report: Ran)" in out["text"]
 
 
+@pytest.mark.usefixtures("instance", "form")
+def test_click_through_is_counted_from_every_occurrence_not_the_sample_locations(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    # A row carries only its first three locations, and its click-through
+    # occurrences can all be past them. The row's exact count decides.
+    detail = scan_detail()
+    detail["methods_used"] = [
+        {
+            "key": "interaction",
+            "label": "Click-Through",
+            "state": "checked",
+            "result": "4 controls used",
+            "description": "Opens menus and tabs.",
+            "caveat": "Not every control is used.",
+        }
+    ]
+    api.on("GET", "/api/scans/7", 200, detail)
+    api.on(
+        "GET",
+        "/api/scans/7/issues",
+        200,
+        issues_answer(
+            issue_row(
+                "axe:color-contrast",
+                occurrence_count=9,
+                click_through_occurrence_count=2,
+                finding_types=["wcag", "click_through"],
+            ),
+            issue_row("axe:label"),
+        ),
+    )
+    api.on(
+        "GET",
+        "/api/coverage/checks",
+        200,
+        {
+            "criteria": [
+                {
+                    "sc": "2.4.7",
+                    "name": "Focus Visible",
+                    "level": "AA",
+                    "method": "manual",
+                    "checks": [],
+                    "does": "",
+                    "you": "See the focus.",
+                    "understanding_url": "https://www.w3.org/WAI/WCAG21/Understanding/y",
+                }
+            ]
+        },
+    )
+
+    code, out = run(capsys, tmp_path, "coverage", "--report", "7")
+
+    assert code == axcess_env.EXIT_DONE
+    (check,) = out["checks"]
+    assert check["found"] == (
+        "Found: 1 issue type with at least one occurrence that appears only after you "
+        "use a control, such as a menu."
+    )
+
+
 # --- evidence ----------------------------------------------------------------
 
 BRIEF = """\
@@ -745,3 +807,40 @@ def test_a_report_that_is_not_completed_counts_the_pages_it_saved(
     assert not api.sent("GET", "/api/scans/7/pages")
     # The report's own route would start drawing its pages in a browser.
     assert not [r for r in api.requests if r["path"] in {f"/api/scans/{n}" for n in (6, 7, 8, 9)}]
+
+
+@pytest.mark.usefixtures("instance", "form")
+def test_reports_page_past_the_newest_ones(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], api: FakeApi
+) -> None:
+    api.on(
+        "GET",
+        "/api/scans",
+        200,
+        [
+            {
+                "id": number,
+                "seed_url": "https://example.test/",
+                "status": "completed",
+                "can_continue": False,
+                "started_at": "2026-12-14T10:00:00",
+                "page_count": 1,
+            }
+            for number in (3, 2, 1)
+        ],
+    )
+
+    code, out = run(capsys, tmp_path, "reports", "--limit", "1", "--offset", "1")
+
+    assert code == axcess_env.EXIT_DONE
+    assert [item["report"] for item in out["reports"]] == [2]
+    assert (out["total"], out["next_offset"]) == (3, 2)
+    assert out["text"].splitlines()[-1] == "Listed here: 2 to 2 of 3."
+
+    code, out = run(capsys, tmp_path, "reports", "--offset", "2")
+    assert [item["report"] for item in out["reports"]] == [1]
+    assert out["next_offset"] is None
+
+    code, out = run(capsys, tmp_path, "reports", "--offset", "3")
+    assert out["reports"] == []
+    assert out["text"].splitlines()[-1] == "There are only 3."

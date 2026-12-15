@@ -64,7 +64,7 @@ This skill reads only the Axcess that the `axcess-scan` skill runs, in `~/.axces
 ### Phase 2: Pick the report
 
 1. If the person named a report number, use it.
-2. Otherwise run `axcess_report.py reports`. If one report fits what they said, use it and say its number and website. If more than one fits, show the matching lines and ask which one. "The latest" means the first one listed for that website.
+2. Otherwise run `axcess_report.py reports`. If one report fits what they said, use it and say its number and website. If more than one fits, show the matching lines and ask which one. "The latest" means the first one listed for that website. It lists the newest 20 unless you pass `--limit` (at most 50). If none fits and the output has a `next_offset`, run `reports --offset <next_offset>` for older ones before you say there is no such report.
 3. A report whose scan is still running can still grow. Say so when you answer from it.
 
 ### Phase 3: Answer
