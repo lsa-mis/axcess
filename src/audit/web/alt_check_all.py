@@ -26,10 +26,14 @@ What a run does:
   same image takes the run's answer instead of asking again.
 * A scan comes first. While any scan runs, the run waits between images and
   carries on when the scan ends, so it cannot slow a scan's own model checks
-  or make them time out. It looks again once it has the model, which a
-  row's check may have held while a scan started.
+  or make them time out. It looks again just before it asks the model,
+  after it has the model and has read about the image: a scan may have
+  started while a row's check held the model, or while the run read the
+  report.
 * Stop ends a run between two steps. An answer that is being written when
   Stop comes is written, and counted, before the run gives up the model.
+  Stop that comes while a run is starting waits for the start, then ends
+  that run.
 * An image the model cannot answer is counted and left without a
   suggestion. :data:`FAILURES_IN_A_ROW` of those end the run: a model that
   is not there would otherwise burn one timeout per image for hours.
@@ -506,19 +510,32 @@ class AltCheckAllRunner:
             log.info("alt_check_all.started", scan_id=scan_id, images=run.total)
 
     async def stop(self, scan_id: int | None = None) -> None:
-        """Stop the run (this report's, when a report is named). Answers so far stay."""
-        run = self._run
-        if run is None or run.ended is not None:
-            return
-        if scan_id is not None and run.scan_id != scan_id:
-            return
-        task = run.task
-        if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
-        # A task cancelled before its first step never reaches _end.
-        self._end(run, "stopped")
+        """Stop the run (this report's, when a report is named). Answers so far stay.
+
+        A start that is still working out its images is waited for, and the
+        run it makes is the one stopped. Stop used to find no run then, and
+        the run began after Stop had returned (review of 2026-12-15). The
+        wait is short: a start holds ``_starting`` only while it reads the
+        report, never for a model call, and Stop takes no other lock, so it
+        does not wait behind AI settings changes or a row's check.
+
+        The start lock is held until the run has ended. A start for this
+        report that comes meanwhile then starts a new run; let in sooner, it
+        would find this run still working and do nothing.
+        """
+        async with self._starting:
+            run = self._run
+            if run is None or run.ended is not None:
+                return
+            if scan_id is not None and run.scan_id != scan_id:
+                return
+            task = run.task
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+            # A task cancelled before its first step never reaches _end.
+            self._end(run, "stopped")
 
     async def status(
         self, scan_id: int, *, blocked: BlockedReason | None = None
@@ -622,27 +639,35 @@ class AltCheckAllRunner:
             if factory is None:
                 return None
             async with self._model_turn:
-                # Looked at again once the model is free: a row's check can
-                # hold it while a scan starts, and a scan comes first. Then
-                # the model is let go, and the run waits for the scan
-                # (review of 2026-12-15).
+                # Read only once the model is free: a row's check that held
+                # it may have answered this very image, and a run never
+                # writes over an answer.
+                found = await in_thread(self._connect, _looker(run.scan_id, image_id))
+                if found.report_gone:
+                    return "report_gone"
+                if found.has_suggestion:
+                    run.written += 1
+                    return "skipped"
+                if found.target is None:
+                    # Not on a page of this report any more.
+                    run.failed_ids.append(image_id)
+                    return "failed"
+                # Looked at again last of all, just before the model is
+                # asked: a scan can start while a row's check holds the
+                # model, or while the read above works through a large
+                # report, and a scan comes first. Then the model is let go,
+                # and the run waits for the scan (reviews of 2026-12-15).
                 if not self._scan_running():
-                    return await self._one(run, image_id, factory)
+                    return await self._ask(run, image_id, factory, found.target)
 
-    async def _one(self, run: _Run, image_id: int, factory: Any) -> _Outcome:
-        """One image of a run, once the model is free. Counts it, says how it went."""
-        # Looked at only now: a row's check that held the model may have
-        # answered this very image, and a run never writes over an answer.
-        found = await in_thread(self._connect, _looker(run.scan_id, image_id))
-        if found.report_gone:
-            return "report_gone"
-        if found.has_suggestion:
-            run.written += 1
-            return "skipped"
-        if found.target is None:
-            # Not on a page of this report any more.
-            run.failed_ids.append(image_id)
-            return "failed"
+    async def _ask(
+        self,
+        run: _Run,
+        image_id: int,
+        factory: Any,
+        target: image_inventory.CheckTarget,
+    ) -> _Outcome:
+        """Ask the model about one image of a run. Counts it, says how it went."""
         run.current = image_id
         started = self._clock()
 
@@ -660,7 +685,7 @@ class AltCheckAllRunner:
                 factory=factory,
                 timeout_s=self._get_timeout_s(),
                 scan_id=run.scan_id,
-                target=found.target,
+                target=target,
                 saved=count,
             )
         except AltCheckError as exc:

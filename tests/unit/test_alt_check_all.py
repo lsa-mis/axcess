@@ -646,6 +646,46 @@ async def test_stopping_everything_stops_whichever_report_is_running(
     await runner.stop()
 
 
+async def test_stop_while_a_start_works_out_its_images_stops_the_run_it_starts(
+    db_path: Path,
+    store: BlobStore,
+    report: _Report,
+    model: _Model,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stop waits for a start that is still reading the report.
+
+    It used to find no run then, return, and leave the run to begin after
+    it (review of 2026-12-15).
+    """
+    real_eligible = alt_check_all.eligible
+    reading, finish = threading.Event(), threading.Event()
+
+    def slow_eligible(conn: sqlite3.Connection, scan_id: int) -> tuple[list[int], int]:
+        reading.set()
+        finish.wait(PATIENCE_S)
+        return real_eligible(conn, scan_id)
+
+    monkeypatch.setattr(alt_check_all, "eligible", slow_eligible)
+    runner = _runner(db_path, store, model)
+    starting = asyncio.create_task(runner.start(report.scan))
+    assert await asyncio.to_thread(reading.wait, PATIENCE_S)
+
+    stopping = asyncio.create_task(runner.stop(report.scan))
+    for _ in range(10):
+        await asyncio.sleep(0)
+    # Stop waits for the start.
+    assert not stopping.done()
+    finish.set()
+    await asyncio.wait_for(starting, PATIENCE_S)
+    await asyncio.wait_for(stopping, PATIENCE_S)
+
+    status = await runner.status(report.scan)
+    assert (status.state, status.end_reason, status.written) == ("ended", "stopped", 0)
+    assert runner.active_scan_id is None
+    assert model.seen == []
+
+
 # When the model cannot answer
 
 
@@ -897,6 +937,52 @@ async def test_a_run_waits_for_a_scan_that_started_while_a_rows_check_held_the_m
     assert (status.end_reason, status.written) == ("finished", 5)
 
 
+async def test_a_run_waits_for_a_scan_that_started_while_it_read_about_an_image(
+    db_path: Path,
+    store: BlobStore,
+    report: _Report,
+    model: _Model,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The run looks for a scan after it reads about an image, not before.
+
+    The read looks up where the image is used in the report, which takes a
+    while on a large one. Looked at before it, a scan that started during
+    the read had an image sent while its own checks needed the model
+    (review of 2026-12-15).
+    """
+    scans = _Scans()
+    real_check_target = inv.check_target
+    reads = 0
+
+    def check_target(
+        conn: sqlite3.Connection, scan_id: int, image_id: int
+    ) -> inv.CheckTarget | None:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            # A scan starts while the run reads about its first image.
+            scans.running = True
+        return real_check_target(conn, scan_id, image_id)
+
+    monkeypatch.setattr(inv, "check_target", check_target)
+    runner = _runner(db_path, store, model, scan_running=scans.is_running, sleep=scans.nap)
+    await runner.start(report.scan)
+    await scans.napping()
+
+    waiting = await runner.status(report.scan)
+    assert (waiting.state, waiting.written, waiting.current_image_id) == ("waiting", 0, None)
+    assert model.seen == []
+
+    scans.running = False
+    scans.wake()
+    status = await _ended(runner, report.scan)
+    # The image is read again after the wait, then asked about.
+    assert model.seen == report.order
+    assert (status.end_reason, status.written) == ("finished", 5)
+    assert scans.naps == [alt_check_all.WAIT_POLL_S]
+
+
 async def test_a_waiting_run_can_be_stopped(
     db_path: Path, store: BlobStore, report: _Report, model: _Model
 ) -> None:
@@ -983,14 +1069,18 @@ async def test_a_run_for_one_report_reads_and_writes_nothing_of_another(
 async def test_a_report_deleted_between_images_ends_the_run(
     tmp_db: sqlite3.Connection, db_path: Path, store: BlobStore, report: _Report, model: _Model
 ) -> None:
-    looks = 0
+    deleted = False
 
     def scan_running() -> bool:
-        # The runner asks before each image; the second time, the report
-        # has just been deleted.
-        nonlocal looks
-        looks += 1
-        if looks == 2:
+        # The report is deleted at the runner's first look for a scan after
+        # the model has seen an image: that answer is saved by then, and the
+        # second image is not yet read. Timed by what the model has seen,
+        # not by counting looks: the runner looks more than once per image
+        # (before it reads about the image, and again before it asks), and
+        # a count went stale when a look was added (review of 2026-12-15).
+        nonlocal deleted
+        if model.seen and not deleted:
+            deleted = True
             _delete_report(tmp_db, report.scan)
         return False
 
