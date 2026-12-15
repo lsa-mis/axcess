@@ -30,7 +30,29 @@ You need macOS or Linux, with git, [uv](https://docs.astral.sh/uv/) and Node.js 
 
 ## How to load the skills
 
-**Claude Code, from a checkout of this repository.** This works in the Claude desktop app and in a terminal. Run both commands in the top folder of your checkout:
+**Claude Code, installed from GitHub.** This is the usual way. Run both commands in a terminal:
+
+```bash
+claude plugin marketplace add lsa-mis/axcess
+```
+
+```bash
+claude plugin install axcess@lsa-mis-axcess
+```
+
+The skills then show up as `axcess:axcess-scan` and `axcess:axcess-report` in Claude Code, in a terminal and in the Claude desktop app. If a session that is already open does not list them, start a new one. You do not need a GitHub account or an SSH key: without a key, Claude Code downloads the skills over HTTPS.
+
+To get a newer version later, run both of these commands, then start a new session:
+
+```bash
+claude plugin marketplace update lsa-mis-axcess
+```
+
+```bash
+claude plugin update axcess@lsa-mis-axcess
+```
+
+**Claude Code, from a checkout of this repository.** Use this when you change the skills. This works in the Claude desktop app and in a terminal. Run both commands in the top folder of your checkout:
 
 ```bash
 claude plugin marketplace add "$(pwd)" --scope local
@@ -44,20 +66,12 @@ claude plugin install axcess@lsa-mis-axcess --scope local
 
 Claude Code reads the skill from the checkout's `skills/` folder, so keep the checkout on a branch that has that folder.
 
+A marketplace name points at one place. If you already added `lsa-mis-axcess` from GitHub, adding it from your checkout points it at the checkout instead, for every install of the plugin. Adding it from GitHub again points it back. To try a change without moving it, load the skills for one session instead.
+
 **Claude Code in a terminal, for one session only:**
 
 ```bash
 claude --plugin-dir skills
-```
-
-**Claude Code, installed from GitHub.** This works once this folder is on the repository's default branch.
-
-```bash
-claude plugin marketplace add lsa-mis/axcess
-```
-
-```bash
-claude plugin install axcess@lsa-mis-axcess
 ```
 
 **Other agents.** Each skill is a plain folder with a `SKILL.md` and scripts, so an agent that reads skills can be pointed at `skills/axcess-scan`. The skills have been checked in Claude Code only.
@@ -117,6 +131,10 @@ If a newer Axcess renames or removes something those files export, the skills st
 The check compares the skill with the Axcess code in your checkout. A person who uses the skill gets the pinned version instead, so run the check on a checkout whose Axcess code is the pinned commit.
 
 **The pinned version.** `PINNED_COMMIT` in `axcess-scan/scripts/axcess_env.py` is the commit of `main` that an install downloads. To make the skill follow a newer Axcess, merge `main` into your branch, run `make skills-check`, update the copied rules until it passes, and set `PINNED_COMMIT` to that commit of `main`. Release tags are not used, because the release workflow deletes old ones.
+
+**The plugin's version.** Raise `version` in `.claude-plugin/plugin.json` with every change to this folder. Claude Code keeps an installed plugin by its version, so an install gets a change only under a new number.
+
+**The plugin's icon.** `.claude-plugin/icon.png` is a copy of `desktop/assets/axcess.png`, the Axcess app icon. If the logo changes, copy the new one here and raise the version.
 
 **Adding a skill.** Give it its own folder here with a `SKILL.md`. Reuse `axcess_env.py` for the instance and for requests, so every skill talks to this computer only. Keep to the four facts at the top of this page, and to the "Agent skills" section of `AGENTS.md`.
 
