@@ -117,6 +117,10 @@ merge.
   none of the three is bold. The notes about the view (what the copy is,
   where the highlight is, why one is missing, the window the zoom and
   layout check used) are in the View bar, under Page view and HTML view.
+- Page inspector: the **Page state** list is the first row of the View bar,
+  and HTML view's line ("Page code (DOM), as the browser built it", how
+  many elements are marked, whether the code was cut short) is in the View
+  bar too, where Page view's notes are.
 - The breadcrumb names a report by its number first, then its site:
   "Reports › Report #44 rooms.si.umich.edu/rooms › …".
 - Every table has thin lines between its columns, as the Reports table

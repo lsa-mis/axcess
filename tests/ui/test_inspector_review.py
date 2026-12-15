@@ -351,7 +351,7 @@ async def test_header_and_view_notes(
 ) -> None:
     """The header says the page title, the page URL, then the issue type; the
     title is larger than the two lines under it but not bold. The notes on
-    what Page view shows are in the View bar, not in the Page view panel
+    what each view shows are in the View bar, not in the view's panel
     (2026-12-15)."""
     base, scan_id = live_server
     page_id = seed(seeded_db[0], scan_id, CAPTURE, RULE, FINDINGS)
@@ -390,6 +390,25 @@ async def test_header_and_view_notes(
         await copy_line.element_handle(),
     )
     assert same_box
+
+    # HTML view's notes are in the same place: in the bar, not in its panel.
+    await page.get_by_role("link", name="HTML view", exact=True).click()
+    dom_line = page.get_by_text("Page code (DOM), as the browser built it", exact=True)
+    marked = page.get_by_text("2 flagged elements are marked in the code below.")
+    await expect(dom_line).to_be_visible()
+    await expect(marked).to_be_visible()
+    await expect(copy_line).to_be_hidden()
+    in_dom_panel = "el => document.getElementById('inspect-panel-dom').contains(el)"
+    assert not await dom_line.evaluate(in_dom_panel)
+    assert not await marked.evaluate(in_dom_panel)
+    assert await views.evaluate(
+        """(nav, note) => {
+            let box = nav.parentElement;
+            while (box && !box.contains(note)) box = box.parentElement;
+            return box !== null && !box.contains(document.getElementById('inspect-panel-dom'));
+        }""",
+        await dom_line.element_handle(),
+    )
 
 
 async def test_inspector_still_outlines_when_reviews_cannot_be_read(
