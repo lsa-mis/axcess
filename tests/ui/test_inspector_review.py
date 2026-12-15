@@ -4,8 +4,10 @@
 itself (2026-12-15): the element it is for, "Checked by a person" (three
 radios), Issue notes and "Save review", which saves and keeps the form open.
 Previous / Next change which element it is for. An unsaved edit is kept
-while the reader steps between elements or opens another drawer, the
-drawer's button then says "Not saved yet", and leaving the page discards it.
+while the reader steps between elements or opens another drawer, and the
+drawer's button then says "Not saved yet". Leaving the page with one asks
+first: the app's own dialog for a link or Back, the browser's question for a
+reload. Leaving anyway discards it.
 """
 
 from __future__ import annotations
@@ -166,15 +168,96 @@ async def test_review_by_keyboard_alone(
     await expect(notes).to_have_value("Draft for the second button.")
     assert len(_reviews(db_path)) == 1  # the draft was never saved
 
-    # Leaving the page discards the unsaved edit; the saved review stays, and
-    # the drawer left open is open again.
+    # A reload asks first, with the browser's own question. Leaving anyway
+    # discards the unsaved edit; the saved review stays, and the drawer left
+    # open is open again.
+    asked: list[str] = []
+
+    async def leave(dialog: Any) -> None:
+        asked.append(dialog.type)
+        await dialog.accept()
+
+    page.once("dialog", leave)
     await page.reload(wait_until="networkidle")
+    assert asked == ["beforeunload"]
     await expect(drawer).to_have_attribute("aria-expanded", "true")
     await open_manual_review(page)
     await expect(report).to_be_checked()
     await page.get_by_role("button", name="Next element").click()
     await expect(not_yet).to_be_checked()
     await expect(drawer).to_have_accessible_name("Manual review")
+
+
+async def test_leaving_with_an_unsaved_review_asks_first(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """A link out of the inspector stops and asks while a review is unsaved.
+
+    The dialog is modal, starts on "Stay on this page", and Escape stays.
+    A new view of the same page is not leaving it, and once the review is
+    saved, nothing asks.
+    """
+    base, scan_id = live_server
+    page_id = seed(seeded_db[0], scan_id, CAPTURE, RULE, FINDINGS)
+    page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    await open_manual_review(page)
+    panel = page.get_by_role("group", name="The flagged element you are on")
+    report = panel.get_by_role("radio", name="Checked: a problem to report")
+    notes = panel.get_by_role("textbox", name="Issue notes")
+    await report.check()
+    await notes.fill("Unsaved notes.")
+    reports = page.get_by_role("navigation", name="Breadcrumb").get_by_role(
+        "link", name="Reports", exact=True
+    )
+    dialog = page.get_by_role("dialog", name="Leave without saving your review?")
+    stay = dialog.get_by_role("button", name="Stay on this page")
+    leave = dialog.get_by_role("button", name="Leave without saving")
+    inspector = re.compile(rf"/scans/{scan_id}/pages/{page_id}/inspect")
+
+    await reports.click()
+    await expect(dialog).to_be_visible()
+    await expect(dialog).to_have_accessible_description(
+        "A review on this page is not saved yet. If you leave, it is lost. "
+        "To keep it, stay and select Save review."
+    )
+    await expect(stay).to_be_focused()
+    await page.keyboard.press("Escape")
+    await expect(dialog).to_be_hidden()
+    await expect(page).to_have_url(inspector)
+    await expect(notes).to_have_value("Unsaved notes.")
+
+    await reports.click()
+    await stay.click()
+    await expect(dialog).to_be_hidden()
+    await expect(page).to_have_url(inspector)
+    await expect(report).to_be_checked()
+
+    # HTML view is another view of this page, not leaving it.
+    await page.get_by_role("link", name="HTML view", exact=True).click()
+    await expect(page).to_have_url(re.compile(r"view=dom"))
+    await expect(dialog).to_be_hidden()
+    await page.get_by_role("link", name="Page view", exact=True).click()
+    # The drawer is still open, and the button still says it is not saved.
+    await expect(_drawer_button(page, "Manual review")).to_have_accessible_name(UNSAVED)
+    await expect(notes).to_have_value("Unsaved notes.")
+
+    await reports.click()
+    await leave.click()
+    await expect(page).not_to_have_url(inspector)
+    await expect(page.get_by_role("heading", level=1, name="Reports")).to_be_visible()
+
+    # Saved, nothing to lose: the link goes straight there.
+    await page.goto(
+        f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:{RULE}",
+        wait_until="networkidle",
+    )
+    await open_manual_review(page)
+    await report.check()
+    await panel.get_by_role("button", name="Save review").click()
+    await expect(panel.get_by_role("status")).to_have_text("Saved.")
+    await reports.click()
+    await expect(page).not_to_have_url(inspector)
+    await expect(dialog).to_have_count(0)
 
 
 async def test_review_passes_axe_and_fits_narrow_screens(
@@ -264,12 +347,44 @@ async def test_drawers_open_one_at_a_time_and_are_remembered(
     assert not violations, _render_violations(violations)
 
 
+async def test_scan_evidence_shows_all_occurrences_on_request(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Scan evidence lists three occurrences, then "Show all 5 occurrences"
+    lists the rest, moves focus to the first one it showed, and is gone
+    (2026-12-15)."""
+    base, scan_id = live_server
+    ids = ["one", "two", "three", "four", "five"]
+    capture = (
+        "<!doctype html><html><body><main>"
+        + "".join(f'<button id="{i}"></button>' for i in ids)
+        + "</main></body></html>"
+    )
+    findings = [(f"#{i}", f'<button id="{i}"></button>') for i in ids]
+    page_id = seed(seeded_db[0], scan_id, capture, RULE, findings)
+    page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    await _drawer_button(page, "Scan evidence").click()
+    drawer = page.locator("#inspect-evidence-panel")
+    entries = drawer.get_by_role("listitem")
+    await expect(entries).to_have_count(3)
+    await expect(entries.first).to_contain_text("Occurrence 1 of 5")
+    show_all = drawer.get_by_role("button", name="Show all 5 occurrences", exact=True)
+    await _tab_to(page, show_all)
+    await page.keyboard.press("Enter")
+    await expect(entries).to_have_count(5)
+    await expect(show_all).to_have_count(0)
+    await expect(entries.nth(3)).to_be_focused()
+    await expect(entries.nth(3)).to_contain_text("Occurrence 4 of 5")
+    await expect(entries.nth(4)).to_contain_text("Occurrence 5 of 5")
+
+
 async def test_header_and_view_notes(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
-    """The header says the page title, the page URL, then the issue type, at
-    one size; the notes on what Page view shows are in the View bar, not in
-    the Page view panel (2026-12-15)."""
+    """The header says the page title, the page URL, then the issue type; the
+    title is larger than the two lines under it but not bold. The notes on
+    what each view shows are in the View bar, not in the view's panel
+    (2026-12-15)."""
     base, scan_id = live_server
     page_id = seed(seeded_db[0], scan_id, CAPTURE, RULE, FINDINGS)
     page = await open_inspector(new_page, base, scan_id, page_id, RULE)
@@ -285,10 +400,10 @@ async def test_header_and_view_notes(
             .filter(label => ['Page title', 'Page URL', 'Issue type'].includes(label))"""
     )
     assert order == ["Page title", "Page URL", "Issue type"], order
-    size = "el => getComputedStyle(el).fontSize"
+    size = "el => parseFloat(getComputedStyle(el).fontSize)"
     weight = "el => getComputedStyle(el).fontWeight"
-    assert await heading.evaluate(size) == await url_line.evaluate(size)
-    assert await heading.evaluate(size) == await issue_line.evaluate(size)
+    assert await url_line.evaluate(size) == await issue_line.evaluate(size)
+    assert await heading.evaluate(size) > await url_line.evaluate(size)
     assert await heading.evaluate(weight) == await issue_line.evaluate(weight)
 
     copy_line = page.get_by_text("A copy the scan saved. It can look different from the live page.")
@@ -307,6 +422,25 @@ async def test_header_and_view_notes(
         await copy_line.element_handle(),
     )
     assert same_box
+
+    # HTML view's notes are in the same place: in the bar, not in its panel.
+    await page.get_by_role("link", name="HTML view", exact=True).click()
+    dom_line = page.get_by_text("Page code (DOM), as the browser built it", exact=True)
+    marked = page.get_by_text("2 flagged elements are marked in the code below.")
+    await expect(dom_line).to_be_visible()
+    await expect(marked).to_be_visible()
+    await expect(copy_line).to_be_hidden()
+    in_dom_panel = "el => document.getElementById('inspect-panel-dom').contains(el)"
+    assert not await dom_line.evaluate(in_dom_panel)
+    assert not await marked.evaluate(in_dom_panel)
+    assert await views.evaluate(
+        """(nav, note) => {
+            let box = nav.parentElement;
+            while (box && !box.contains(note)) box = box.parentElement;
+            return box !== null && !box.contains(document.getElementById('inspect-panel-dom'));
+        }""",
+        await dom_line.element_handle(),
+    )
 
 
 async def test_inspector_still_outlines_when_reviews_cannot_be_read(

@@ -365,6 +365,44 @@ async def test_the_open_list_marks_a_missing_state_while_viewing_another(
         await page.context.close()
 
 
+async def test_the_page_state_list_is_first_in_the_view_bar(
+    seeded_db: tuple[Path, Path, int],
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """The Page state list is in the View bar's box, before Page view and
+    HTML view, and still its own control (2026-12-15)."""
+    db_path, _, scan_id = seeded_db
+    page_id, _ = _seed_two_state_issue(db_path, scan_id)
+    url = (
+        f"{live_server[0]}/app/scans/{scan_id}/pages/{page_id}/inspect"
+        "?issue=axe:aria-required-parent&state="
+    )
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    try:
+        await page.goto(url, wait_until="domcontentloaded")
+        picker = page.get_by_role("combobox", name="Page state")
+        views = page.get_by_role("navigation", name="How to view this page")
+        await playwright_async.expect(picker).to_be_visible()
+        placed = await views.evaluate(
+            """(nav, picker) => {
+                let box = nav.parentElement;
+                while (box && !box.contains(picker)) box = box.parentElement;
+                const panel = document.getElementById('inspect-panel-page');
+                return {
+                    sameBox: box !== null && !box.contains(panel),
+                    first: Boolean(
+                        picker.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING
+                    ),
+                };
+            }""",
+            await picker.element_handle(),
+        )
+        assert placed == {"sameBox": True, "first": True}
+    finally:
+        await page.context.close()
+
+
 def _seed_revealed_only_issue(db_path: Path, scan_id: int) -> tuple[int, str, str]:
     """One rule found only after clicks, in two states.
 

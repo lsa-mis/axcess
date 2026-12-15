@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { exactTime } from "../lib/serverTime";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, FileCode2, Layers, Loader2 } from "lucide-react";
+import { ExternalLink, Layers, Loader2 } from "lucide-react";
 import DomSource from "../components/DomSource";
 import FixSuggestion, { SuggestionsBlockedNote, useSavedSuggestion } from "../components/FixSuggestion";
 import FlaggedStepper from "../components/FlaggedStepper";
@@ -21,8 +21,10 @@ import type {
   SuggestionOccurrenceKind,
 } from "../api/types";
 import ReportHeader from "../components/ReportHeader";
+import UnsavedReviewsGuard from "../components/UnsavedReviewsGuard";
 import Tabs from "../components/Tabs";
 import {
+  Button,
   Card,
   EmptyState,
   HelpTip,
@@ -804,7 +806,9 @@ export default function InspectorRoute() {
           back?.isConnected && !back.matches(":disabled")
             ? back
             : (toolbarRef.current?.querySelector<HTMLElement>("[data-view-controls] button:not(:disabled)") ??
-              toolbarRef.current?.querySelector<HTMLElement>("button:not(:disabled), a[href]"));
+              // The views, not the Page state list that is first in the bar
+              // since 2026-12-15: the same place as before it moved in.
+              toolbarRef.current?.querySelector<HTMLElement>("nav a[href]"));
         if (!target) return;
         event.preventDefault();
         target.focus();
@@ -960,7 +964,8 @@ export default function InspectorRoute() {
   // the issue outlined there, in this page state, gets the same review.
   const queryClient = useQueryClient();
   // Unsaved edits, by element, while this page is open: they outlast
-  // Previous / Next, and leaving the page discards them.
+  // Previous / Next. Leaving the page discards them, after asking
+  // first (UnsavedReviewsGuard).
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, ReviewDraft>>({});
   // Reviews saved while this page is open, by element. Kept here rather than
   // written into the page evidence: changing that data re-runs the
@@ -1042,6 +1047,20 @@ export default function InspectorRoute() {
     setSavedReviews((reviews) => ({ ...reviews, [reviewKey]: review }));
     reviewsChanged();
   };
+  // How many elements on this page have a review not saved yet, for the
+  // question before the page is left (UnsavedReviewsGuard). A draft is kept
+  // only while it differs from the saved review, except one whose suggested
+  // notes were emptied, which saving would not change: compared again here.
+  // The key holds the element's occurrence ids (see ``reviewElements``).
+  const unsavedReviews = Object.entries(reviewDrafts).filter(([key, draft]) => {
+    const [a11y, images] = key.split("|");
+    const stored = storedReview({
+      key,
+      a11yIds: a11y ? a11y.split(",").map(Number) : [],
+      imageIds: images ? images.split(",").map(Number) : [],
+    });
+    return draft.decision !== (stored?.decision ?? null) || draft.notes !== (stored?.notes ?? "");
+  }).length;
 
   // "Mark … as repeats": every element the stepper steps through in this
   // page state that has no decision yet and no unsaved edit. Offered only
@@ -1373,7 +1392,13 @@ export default function InspectorRoute() {
         </>
       ),
       content: (
-        <ScanEvidence findings={scopedFindings} images={scopedImages} issueTitle={issueDetail?.row.title ?? null} />
+        // Keyed on the page state: another state's list starts short again.
+        <ScanEvidence
+          key={activeStateKey ?? ""}
+          findings={scopedFindings}
+          images={scopedImages}
+          issueTitle={issueDetail?.row.title ?? null}
+        />
       ),
     });
   }
@@ -1476,6 +1501,7 @@ export default function InspectorRoute() {
 
   return (
     <>
+      <UnsavedReviewsGuard count={unsavedReviews} />
       <ReportHeader
         scanId={scan}
         canCompare={scanData?.has_other_reports ?? false}
@@ -1487,9 +1513,9 @@ export default function InspectorRoute() {
         // because the three are all plain text of similar length and a
         // reader could not tell the page's title from the issue type's name
         // (SC 1.3.1 Info and Relationships, Level A; SC 2.4.6 Headings and
-        // Labels, Level AA). All three are one size and weight, label in
-        // bold, value plain (``factTitle``; ReportHeader says why the title
-        // stays the h1). The page comes first because it is what this screen
+        // Labels, Level AA). Label in bold, value plain; the title a step
+        // larger than the other two (``factTitle``; ReportHeader says why,
+        // and why the title stays the h1). The page comes first because it is what this screen
         // shows; the issue type says why it was opened. The issue type line
         // shows only when the page is opened for one.
         factTitle
@@ -1567,7 +1593,7 @@ export default function InspectorRoute() {
               <p className="mt-1 text-sm text-fg">{render.error}</p>
               <p className="mt-2 text-2xs text-fg-muted">
                 To see it yourself, open the live page and click the controls
-                named in the Page state list above, in order. Or choose{" "}
+                named in the Page state list below, in order. Or choose{" "}
                 <span className="font-semibold">At page load</span> to see the
                 page code this report saved.
               </p>
@@ -1587,91 +1613,16 @@ export default function InspectorRoute() {
         </Card>
       )}
 
-      {/* Which state, then which view of it. Two separate choices, so they
-          are two separate controls rather than one row mixing both axes. A
-          select, not the segmented row below: a busy page can reach a dozen
-          states and chips would wrap into a block. */}
-      {offeredStates.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <Select
-            id="inspect-state"
-            label="Page state"
-            aria-describedby={elsewhereText ? ELSEWHERE_ID : undefined}
-            value={stateKey ?? ""}
-            onChange={(next) => navigate(stateHref(next || null), { replace: true })}
-            options={[
-              {
-                value: "",
-                label: `At page load${occurrencesHere(loadStateCount)}`,
-                badge: issueOnlyAfterClicks ? (
-                  <IssueNotHereChip />
-                ) : (
-                  <MissingChip count={missingFor("")} />
-                ),
-              },
-              ...offeredStates.map((state) => {
-                const count = occurrencesByState.get(state.state_key) ?? 0;
-                // The whole chain, not just the last control: reaching a
-                // nested state by hand means repeating every step. The count
-                // says where this issue actually is, so the reviewer picks a
-                // state instead of trying them.
-                return {
-                  value: state.state_key,
-                  label: `After clicking ${clickChain(state)}${occurrencesHere(count)}`,
-                  badge: <MissingChip count={missingFor(state.state_key)} />,
-                };
-              }),
-            ]}
-          />
-          {/* The previous document stays on screen while the next one loads,
-              so say which is which rather than letting the reviewer read the
-              old state under the new label. Once loaded, nothing is said:
-              "The scan saved this page state after clicking the control."
-              only repeated the chosen option, which already reads "After
-              clicking …". */}
-          {isFetching && (
-            <StatusMessage as="span" className="text-xs text-fg-muted" innerClassName="inline-flex items-center gap-1.5">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-              Loading this page state. The previous one stays on screen until it
-              loads.
-            </StatusMessage>
-          )}
-        </div>
-      )}
-
-      {/* Where else the occurrences under review are, in one sentence, not
-          a second control.
-
-          The picker shows one page state at a time, so occurrences in the
-          others were out of sight: nothing said a click had revealed more
-          (eb39b33). That was first fixed with a box of pill links, one per
-          page state holding occurrences. But while reviewing an issue type the
-          picker lists exactly those page states, with the same counts, so
-          the pills were a second control for the same choice. Two ways to
-          do one thing make a reader work out whether they differ (W3C COGA,
-          "Making Content Usable", https://www.w3.org/TR/coga-usable/:
-          keep the interface simple and consistent), and a pill per click
-          path wraps into a large block on a busy page, where the select
-          scales to dozens of states. So the select is the one control, and
-          this sentence says what it holds. It is the select's description
-          (aria-describedby), so a screen reader hears it on the control
-          too. The term stays "page state": docs/plain-language.md lists
-          "interaction state" as a word not to use. */}
-      {elsewhereText && (
-        <p id={ELSEWHERE_ID} className="-mt-1 mb-3 flex items-start gap-2 text-sm text-fg">
-          <Layers className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue" aria-hidden />
-          <span>{elsewhereText}</span>
-        </p>
-      )}
-
-      {/* The View bar: how to view the page, then, in Page view, the tools
-          for finding the flagged element, all in one row from the left (the
-          developer's layout, 2026-11-27). Under the row, in the same box,
-          the notes on what Page view shows (since 2026-12-15; see the
-          notes' own comment below).
+      {/* The View bar: which page state (its own row, since 2026-12-15),
+          then how to view the page and, in Page view, the tools for finding
+          the flagged element, all in one row from the left (the developer's
+          layout, 2026-11-27). Under the row, in the same box, the notes on
+          what the view shows (since 2026-12-15; see the notes' own comment
+          below).
 
           Order, left to right and in keyboard order (SC 2.4.3 Focus Order,
-          Level A): the two views and their "?"; the stepper (count,
+          Level A): the Page state list, on a row of its own; the two views
+          and their "?"; the stepper (count,
           Previous element, Next element; FlaggedStepper), the reader's main
           task; Hide highlights and its "?"; Show at full width. Until
           2026-11-27 the tabs were a row of their own and Hide highlights
@@ -1715,6 +1666,91 @@ export default function InspectorRoute() {
         ref={toolbarRef}
         className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xs border border-border bg-surface-muted/40 px-3 py-2"
       >
+        {/* The Page state list, first in the View bar (2026-12-15).
+            Which state, then which view of it. Two separate choices, so they
+            are two separate controls rather than one row mixing both axes. A
+            select, not the segmented row beside it: a busy page can reach a
+            dozen states and chips would wrap into a block. Until 2026-12-15
+            it sat over the bar, on its own; the developer chose to bring it
+            into the bar's box, so every choice about what the page area
+            shows is in one place (NN/g, "Proximity Principle in Visual
+            Design", https://www.nngroup.com/articles/gestalt-proximity/,
+            paraphrased: people read things that are close together, in one
+            box, as related). Still its own control, on its own row, before
+            the views in reading and keyboard order (SC 1.3.2 Meaningful
+            Sequence, Level A; SC 2.4.3 Focus Order, Level A). */}
+        {offeredStates.length > 0 && (
+          <div className="flex w-full flex-wrap items-center gap-2">
+            <Select
+              id="inspect-state"
+              label="Page state"
+              aria-describedby={elsewhereText ? ELSEWHERE_ID : undefined}
+              value={stateKey ?? ""}
+              onChange={(next) => navigate(stateHref(next || null), { replace: true })}
+              options={[
+                {
+                  value: "",
+                  label: `At page load${occurrencesHere(loadStateCount)}`,
+                  badge: issueOnlyAfterClicks ? (
+                    <IssueNotHereChip />
+                  ) : (
+                    <MissingChip count={missingFor("")} />
+                  ),
+                },
+                ...offeredStates.map((state) => {
+                  const count = occurrencesByState.get(state.state_key) ?? 0;
+                  // The whole chain, not just the last control: reaching a
+                  // nested state by hand means repeating every step. The count
+                  // says where this issue actually is, so the reviewer picks a
+                  // state instead of trying them.
+                  return {
+                    value: state.state_key,
+                    label: `After clicking ${clickChain(state)}${occurrencesHere(count)}`,
+                    badge: <MissingChip count={missingFor(state.state_key)} />,
+                  };
+                }),
+              ]}
+            />
+            {/* The previous document stays on screen while the next one loads,
+                so say which is which rather than letting the reviewer read the
+                old state under the new label. Once loaded, nothing is said:
+                "The scan saved this page state after clicking the control."
+                only repeated the chosen option, which already reads "After
+                clicking …". */}
+            {isFetching && (
+              <StatusMessage as="span" className="text-xs text-fg-muted" innerClassName="inline-flex items-center gap-1.5">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                Loading this page state. The previous one stays on screen until it
+                loads.
+              </StatusMessage>
+            )}
+          </div>
+        )}
+
+        {/* Where else the occurrences under review are, in one sentence, not
+            a second control.
+
+            The picker shows one page state at a time, so occurrences in the
+            others were out of sight: nothing said a click had revealed more
+            (eb39b33). That was first fixed with a box of pill links, one per
+            page state holding occurrences. But while reviewing an issue type the
+            picker lists exactly those page states, with the same counts, so
+            the pills were a second control for the same choice. Two ways to
+            do one thing make a reader work out whether they differ (W3C COGA,
+            "Making Content Usable", https://www.w3.org/TR/coga-usable/:
+            keep the interface simple and consistent), and a pill per click
+            path wraps into a large block on a busy page, where the select
+            scales to dozens of states. So the select is the one control, and
+            this sentence says what it holds. It is the select's description
+            (aria-describedby), so a screen reader hears it on the control
+            too. The term stays "page state": docs/plain-language.md lists
+            "interaction state" as a word not to use. */}
+        {elsewhereText && (
+          <p id={ELSEWHERE_ID} className="-mt-1 flex w-full items-start gap-2 text-sm text-fg">
+            <Layers className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue" aria-hidden />
+            <span>{elsewhereText}</span>
+          </p>
+        )}
         <span className="flex items-center gap-0.5">
           <Tabs
             mode="nav"
@@ -1820,8 +1856,8 @@ export default function InspectorRoute() {
             Under the controls in reading and keyboard order (SC 1.3.2
             Meaningful Sequence, Level A), one line each at the bar's full
             width, wrapping, so nothing scrolls sideways at 320 px (SC 1.4.10
-            Reflow, Level AA). Only for Page view: HTML view says what it
-            marks in its own panel. Kept in the page while HTML view shows
+            Reflow, Level AA). Only for Page view; HTML view's notes follow
+            in the same place. Kept in the page while HTML view shows
             (hidden), because two of the notes are live regions, which must
             be in the page before their message arrives (SC 4.1.3 Status
             Messages, Level AA). */}
@@ -2025,6 +2061,36 @@ export default function InspectorRoute() {
             )}
           </div>
         )}
+        {/* HTML view's notes, in the same place as Page view's: what the
+            view shows, how many flagged elements it marks, and whether the
+            code was cut short. They were a header inside HTML view's panel
+            until 2026-12-15; the developer chose to move them into the bar
+            too, so the notes about a view are in one place in both views
+            (SC 3.2.3 Consistent Navigation, Level AA; NN/g, "Proximity
+            Principle in Visual Design",
+            https://www.nngroup.com/articles/gestalt-proximity/, paraphrased).
+            Only while HTML view shows: the count comes from its code, which
+            is drawn only then. */}
+        {tab === "dom" && render.ok && render.dom_html && (
+          <div className="w-full space-y-1 text-xs text-fg-muted">
+            <p>Page code (DOM), as the browser built it</p>
+            {hasScopedTarget && (
+              <p>
+                {domMarkCount > 0
+                  ? fileId != null
+                    ? `${domMarkCount === 1 ? "1 link" : `${domMarkCount} links`} to ${documentQuote} ${domMarkCount === 1 ? "is" : "are"} marked in the code below.`
+                    : `${domMarkCount} flagged ${domMarkCount === 1 ? "element is" : "elements are"} marked in the code below.`
+                  : fileId != null
+                    ? `Axcess could not find the link to ${documentQuote} in this page code.`
+                    : (missingReason?.whenNoneFound ??
+                      "Axcess could not find the flagged element in this page code.")}
+              </p>
+            )}
+            {render.dom_truncated && (
+              <p className="text-sev-major">Cut short: only the first 2,000,000 characters are shown.</p>
+            )}
+          </div>
+        )}
       </div>
 
       <div
@@ -2201,31 +2267,8 @@ export default function InspectorRoute() {
       >
         {render.ok && render.dom_html ? (
           <div className="p-3">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="flex items-center gap-1.5 text-2xs font-semibold text-fg-subtle">
-                <FileCode2 className="h-4 w-4" aria-hidden />
-                Page code (DOM), as the browser built it
-              </p>
-              <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {hasScopedTarget && (
-                  <span className="text-2xs text-fg-muted">
-                    {domMarkCount > 0
-                      ? fileId != null
-                        ? `${domMarkCount === 1 ? "1 link" : `${domMarkCount} links`} to ${documentQuote} ${domMarkCount === 1 ? "is" : "are"} marked in the code below.`
-                        : `${domMarkCount} flagged ${domMarkCount === 1 ? "element is" : "elements are"} marked in the code below.`
-                      : fileId != null
-                        ? `Axcess could not find the link to ${documentQuote} in this page code.`
-                        : (missingReason?.whenNoneFound ??
-                          "Axcess could not find the flagged element in this page code.")}
-                  </span>
-                )}
-                {render.dom_truncated && (
-                  <span className="text-2xs text-sev-major">
-                    Cut short: only the first 2,000,000 characters are shown.
-                  </span>
-                )}
-              </span>
-            </div>
+            {/* What this view shows, and how many elements it marks, is said
+                in the View bar (its notes' comment says why). */}
             {/* Scanned page markup is untrusted and rendered as text, never
                 executed: DomSource re-walks DOMParser's inert document and
                 prints one node per line, with each flagged element marked
@@ -2848,8 +2891,8 @@ p {
 }
 `;
 
-/** What an image's alt text is, in words: whether it is missing, empty, or says something. */
-/** At most this many occurrences are listed in the Scan evidence drawer. */
+/** At most this many occurrences are listed in the Scan evidence drawer
+ *  until the reader asks for all of them. */
 const MAX_EVIDENCE = 3;
 
 /**
@@ -2881,8 +2924,26 @@ const MAX_EVIDENCE = 3;
  * stays in brackets for developers. The code is shown without the locator
  * above it: why, ElementCode in components/ui.tsx.
  *
- * At most ``MAX_EVIDENCE`` are listed, as before; a line under the list
- * says how many more are in this page state, and the stepper reaches each.
+ * At first at most ``MAX_EVIDENCE`` are listed, so a long list does not
+ * push the page copy far down. Under them, "Show all 9 occurrences" lists
+ * the rest (the developer's choice, 2026-12-15). Until then a line said
+ * "+ 6 more occurrences in this page state." and led nowhere: the only way
+ * to read the rest was the stepper, one element at a time. NN/g advises
+ * saying how many items there are and offering a way to see them all
+ * (paraphrased; "Item List Display: Pagination, View All, or Load More",
+ * https://www.nngroup.com/articles/item-list-view-all/); "Occurrence 1 of
+ * 9" says the total, and the button shows the rest. Rejected: showing
+ * every occurrence at once, which on a page with dozens buries the copy
+ * under the drawer.
+ *
+ * The button says what it does and how many (repo rule 8; SC 2.4.4 Link
+ * Purpose and SC 2.4.6 Headings and Labels, Level AA, apply in spirit to
+ * buttons). Once pressed it is gone, as there is nothing more to show, so
+ * focus moves to the first occurrence it revealed, which can take focus
+ * only from a script (tabIndex -1). Focus is never left on a removed
+ * button, where the reader would be lost (SC 2.4.3 Focus Order, Level A).
+ * Rejected: a "Show fewer" toggle, which keeps a control for a job the
+ * drawer's own button already does by closing.
  */
 function ScanEvidence({
   findings,
@@ -2893,6 +2954,11 @@ function ScanEvidence({
   images: PageEvidence["image_occurrences"];
   issueTitle: string | null;
 }) {
+  const [showAll, setShowAll] = useState(false);
+  const firstRevealed = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (showAll) firstRevealed.current?.focus();
+  }, [showAll]);
   const items = [
     ...findings.map((f) => ({
       key: `finding-${f.id}`,
@@ -2936,7 +3002,7 @@ function ScanEvidence({
     return { ...item, group, index };
   });
   const groups: Array<{ key: string; title: string; ruleId: string | null; items: typeof numbered }> = [];
-  for (const item of numbered.slice(0, MAX_EVIDENCE)) {
+  for (const item of showAll ? numbered : numbered.slice(0, MAX_EVIDENCE)) {
     let group = groups.find((existing) => existing.key === item.group);
     if (!group) {
       group = { key: item.group, title: item.title, ruleId: item.ruleId, items: [] };
@@ -2944,7 +3010,8 @@ function ScanEvidence({
     }
     group.items.push(item);
   }
-  const more = Math.max(0, items.length - MAX_EVIDENCE);
+  const hidden = showAll ? 0 : Math.max(0, items.length - MAX_EVIDENCE);
+  const firstRevealedKey = numbered[MAX_EVIDENCE]?.key;
   return (
     <div className="space-y-3 text-xs">
       {groups.map((group) => (
@@ -2955,7 +3022,12 @@ function ScanEvidence({
           </h3>
           <ol className="mt-1 space-y-2">
             {group.items.map((item) => (
-              <li key={item.key}>
+              <li
+                key={item.key}
+                ref={item.key === firstRevealedKey ? firstRevealed : undefined}
+                tabIndex={item.key === firstRevealedKey ? -1 : undefined}
+                className="rounded-2xs focus:outline-none focus-visible:shadow-focus"
+              >
                 <p className="font-semibold text-fg-muted">
                   Occurrence {item.index} of {totals.get(group.key)}
                   {item.note && <span className="font-normal"> ({item.note})</span>}
@@ -2966,15 +3038,16 @@ function ScanEvidence({
           </ol>
         </div>
       ))}
-      {more > 0 && (
-        <p className="text-2xs text-fg-muted">
-          + {more} more occurrence{more === 1 ? "" : "s"} in this page state.
-        </p>
+      {hidden > 0 && (
+        <Button type="button" variant="secondary" size="sm" onClick={() => setShowAll(true)}>
+          Show all {items.length} occurrences
+        </Button>
       )}
     </div>
   );
 }
 
+/** What an image's alt text is, in words: whether it is missing, empty, or says something. */
 function altTextLine(alt: string | null): string {
   if (alt === null) return "No alt text (the text a screen reader reads for an image): the image has no alt attribute.";
   if (!alt.trim()) return "Empty alt text: the image is marked as decorative, so screen readers skip it.";
