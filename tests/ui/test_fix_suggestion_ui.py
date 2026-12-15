@@ -398,7 +398,9 @@ async def test_analysis_drawers_in_order_one_open_at_a_time(
     await box.get_by_role("button", name="AI analysis assistant", exact=True).click()
     await expect(review).to_have_attribute("aria-expanded", "false")
     await expect(form).to_be_hidden()
-    await expect(form).to_have_count(1)
+    await expect(
+        page.get_by_role("group", name="The flagged element you are on", include_hidden=True)
+    ).to_have_count(1)
     await page.get_by_role("button", name="Suggest a fix (AI)").wait_for()
     assert await page.evaluate("document.documentElement.scrollWidth") <= width
 

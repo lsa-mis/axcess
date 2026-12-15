@@ -67,6 +67,12 @@ async def _axe(page: Any, selector: str) -> list[dict[str, Any]]:
     return violations
 
 
+# The Manual review button's name while the element on screen has an unsaved
+# review. Chromium puts a space around the hidden comma (the button lays out
+# its parts as flex items), which a screen reader does not say.
+UNSAVED = re.compile(r"^Manual review\s*, Not saved yet\s*$")
+
+
 def _drawer_button(page: Any, name: str) -> Any:
     """One of the Analysis bar's drawer buttons, by the start of its name."""
     bar = page.get_by_role("group", name="Issue and element details", exact=True)
@@ -116,7 +122,7 @@ async def test_review_by_keyboard_alone(
     await page.keyboard.press("ArrowDown")
     await expect(report).to_be_checked()
     await expect(panel).to_contain_text("Not saved yet")
-    await expect(drawer).to_have_accessible_name("Manual review, Not saved yet")
+    await expect(drawer).to_have_accessible_name(UNSAVED)
     await page.keyboard.press("Tab")
     await expect(notes).to_be_focused()
     await page.keyboard.press("ControlOrMeta+a")
@@ -143,12 +149,12 @@ async def test_review_by_keyboard_alone(
     # stepping, and the drawer's button says it is not saved.
     await repeat.check()
     await notes.fill("Draft for the second button.")
-    await expect(drawer).to_have_accessible_name("Manual review, Not saved yet")
+    await expect(drawer).to_have_accessible_name(UNSAVED)
     await expect(drawer.get_by_text("Not saved yet")).to_be_visible()
     await _drawer_button(page, "Element information").click()
     await expect(drawer).to_have_attribute("aria-expanded", "false")
     await expect(panel).to_be_hidden()
-    await expect(drawer).to_have_accessible_name("Manual review, Not saved yet")
+    await expect(drawer).to_have_accessible_name(UNSAVED)
     await drawer.click()
     await expect(repeat).to_be_checked()
     await expect(notes).to_have_value("Draft for the second button.")
