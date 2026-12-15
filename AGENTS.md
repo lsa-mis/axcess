@@ -535,6 +535,17 @@ production/LAN hosting must follow
 Do without asking: read anything; create/edit files in this repo; delete
 **tracked, committed** files (recoverable from git history).
 
+**Never overload the developer's computer.** It is their working machine,
+often running a real scan at the same time. Before any local run that
+opens browser windows or starts many browsers, scans, workers or servers
+(load tests, worker-count checks, repeated end-to-end scans, Shown or
+minimized browser runs), ask first: say what will run, how many windows
+and processes, and for how long. Run one at a time, the smallest size
+that answers the question, never a batch in a loop. Stop everything you
+started as soon as it has answered. (The developer's rule, 2026-12-15,
+after a worker-count test opened dozens of browser windows and slowed
+their computer during their own scan.)
+
 Ask first: `rm` or edits outside this repo; discarding uncommitted work
 (`git checkout .`, `git clean -fd`, `git reset --hard`, `stash drop`) - note
 rule 1 above, this workspace often carries unrelated user changes; history
