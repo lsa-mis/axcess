@@ -95,6 +95,24 @@ merge.
 
 ### Changed
 
+- Page inspector: Issue guidance, Scan evidence, AI analysis assistant,
+  Manual review and Element information are a row of buttons, each opening
+  its drawer under the row, one at a time, instead of a stack of closed
+  sections. The drawer left open is open again on the next page inspected.
+  A closed drawer keeps what was typed in it, and the Manual review button
+  says **Not saved yet** while the element on screen has an unsaved review.
+- Page inspector: Manual review is the review form itself. The **Review
+  this element** button and its dialog are gone; Save review keeps the form
+  open and says **Saved.**
+- Page inspector: Scan evidence names the issue type once, then lists its
+  occurrences as "Occurrence 1 of 4", "Occurrence 2 of 4", each with its
+  code, in a numbered list.
+- Page inspector: the header lists the page title, the page URL, then the
+  issue type, all at one size. The notes about the view (what the copy is,
+  where the highlight is, why one is missing, the window the zoom and
+  layout check used) are in the View bar, under Page view and HTML view.
+- The breadcrumb names a report by its number first, then its site:
+  "Reports › Report #44 rooms.si.umich.edu/rooms › …".
 - Every table has thin lines between its columns, as the Reports table
   does, so a value can be followed up to its column's header.
 - Page inspector: "N more occurrences appear only after clicking a
