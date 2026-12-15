@@ -74,7 +74,27 @@ A marketplace name points at one place. If you already added `lsa-mis-axcess` fr
 claude --plugin-dir skills
 ```
 
-**Other agents.** Each skill is a plain folder with a `SKILL.md` and scripts, so an agent that reads skills can be pointed at `skills/axcess-scan`. The skills have been checked in Claude Code only.
+**Other agents.** Each skill is a plain folder with a `SKILL.md` and scripts, the Agent Skills format that other agents read too. Download the skills once:
+
+```bash
+git clone --depth 1 https://github.com/lsa-mis/axcess.git ~/axcess-skills
+```
+
+Then copy both skill folders to the folder your agent reads skills from. OpenAI Codex, Gemini CLI and Cursor read `~/.agents/skills`:
+
+```bash
+mkdir -p ~/.agents/skills && cp -R ~/axcess-skills/skills/axcess-scan ~/axcess-skills/skills/axcess-report ~/.agents/skills/
+```
+
+GitHub Copilot in VS Code reads `~/.copilot/skills`:
+
+```bash
+mkdir -p ~/.copilot/skills && cp -R ~/axcess-skills/skills/axcess-scan ~/axcess-skills/skills/axcess-report ~/.copilot/skills/
+```
+
+Keep the two folders side by side: the report skill runs the scan skill's scripts from the folder next to it. To update, run `git -C ~/axcess-skills pull`, then your copy command again. These folders come from each agent's own documentation on 15 December 2026. If the skills do not show up, check where your agent reads skills from now.
+
+The skills have been checked in Claude Code only. Another agent has to be able to run commands on your computer and ask you questions. What it shows in chat goes to the AI service that runs it, as the first fact at the top of this page says.
 
 ## The skills
 
