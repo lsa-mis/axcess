@@ -690,6 +690,47 @@ async def test_suggest_all_alt_text_works_by_keyboard_alone(
         await page.context.close()
 
 
+async def test_suggest_all_leaves_focus_where_the_person_moved_while_it_started(
+    images_server: tuple[str, int], gate: _Gate, new_page: Any
+) -> None:
+    """Start moves focus to the heading only if focus is still on the button.
+
+    A person who presses Start and goes on with Tab before the answer comes
+    keeps their place (review of 2026-12-15; SC 2.4.3 Focus Order).
+    """
+    expect = playwright_async.expect
+    base, scan_id = images_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    answer = asyncio.Event()
+
+    async def held_start(route: Any) -> None:
+        if route.request.method == "POST":
+            await answer.wait()
+        await route.continue_()
+
+    focused_text = "() => (document.activeElement?.textContent || '').trim()"
+    try:
+        await page.goto(f"{base}/app/scans/{scan_id}/images", wait_until="networkidle")
+        await page.route(f"**/api/scans/{scan_id}/images/alt-check-all", held_start)
+        card = _card(page)
+        heading = card.get_by_role("heading", level=2, name="Suggested alt text")
+
+        await _tab_to(page, _START_ALL)
+        await page.keyboard.press("Enter")
+        # The start is on its way; the person moves on.
+        await page.keyboard.press("Tab")
+        moved_to = await page.evaluate(focused_text)
+        assert moved_to and not moved_to.startswith(_START_ALL), moved_to
+
+        answer.set()
+        await expect(card.get_by_role("button", name=_STOP)).to_be_visible(timeout=_CARD_WAIT_MS)
+        await expect(heading).not_to_be_focused()
+        assert await page.evaluate(focused_text) == moved_to
+    finally:
+        answer.set()
+        await page.context.close()
+
+
 async def test_suggest_all_marks_the_rows_the_model_could_not_answer(
     images_server: tuple[str, int], monkeypatch: pytest.MonkeyPatch, new_page: Any
 ) -> None:

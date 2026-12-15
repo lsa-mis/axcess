@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import sqlite3
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -488,7 +489,109 @@ async def test_a_rows_check_takes_its_turn_and_the_run_does_not_ask_again(
     assert len(_suggestions(tmp_db)) == 5
 
 
+async def test_a_rows_check_that_waited_while_the_run_answered_its_image_takes_that_answer(
+    tmp_db: sqlite3.Connection, db_path: Path, store: BlobStore, report: _Report, model: _Model
+) -> None:
+    """The row's button is pressed while the run is on that same image.
+
+    Between two of the card's looks the button could still be pressed. The
+    run's answer is the one the person asked for, so the model is not asked
+    again: that would take a minute or more and write over it (review of
+    2026-12-15).
+    """
+    first = report.names["two_pages"]
+    runner = _runner(db_path, store, model)
+    model.pause_at = first
+    await runner.start(report.scan)
+    await model.paused()
+
+    target = inv.check_target(tmp_db, report.scan, report.ids["two_pages"])
+    assert target is not None
+    row_check = asyncio.create_task(
+        runner.check_now(scan_id=report.scan, target=target, factory=model)
+    )
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert not row_check.done()
+
+    model.let_go()
+    await asyncio.wait_for(row_check, PATIENCE_S)
+    status = await _ended(runner, report.scan)
+
+    assert model.seen == report.order
+    assert (status.end_reason, status.written) == ("finished", 5)
+    assert _suggestions(tmp_db)[(report.scan, report.ids["two_pages"])] == f"Suggested for {first}"
+
+
+async def test_asking_again_from_a_row_asks_the_model_again(
+    tmp_db: sqlite3.Connection, db_path: Path, store: BlobStore, report: _Report, model: _Model
+) -> None:
+    """An image that had an answer when the person asked is asked again."""
+    _save(tmp_db, report.scan, report.ids["plain"], "An older suggestion")
+    runner = _runner(db_path, store, model)
+    target = inv.check_target(tmp_db, report.scan, report.ids["plain"])
+    assert target is not None
+
+    await runner.check_now(scan_id=report.scan, target=target, factory=model)
+
+    assert model.seen == [report.names["plain"]]
+    assert _suggestions(tmp_db)[(report.scan, report.ids["plain"])] == (
+        f"Suggested for {report.names['plain']}"
+    )
+
+
 # Stopping and carrying on
+
+
+async def test_an_answer_being_written_when_stop_comes_is_written_and_counted(
+    tmp_db: sqlite3.Connection,
+    db_path: Path,
+    store: BlobStore,
+    report: _Report,
+    model: _Model,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A write runs in a thread, which a cancel cannot stop.
+
+    Stopped while it ran, a run used to give up the model and report its
+    count before the write landed: one answer short, and a later answer for
+    that image could be written over (review of 2026-12-15). Stop now waits
+    for the write, and counts it.
+    """
+    first = report.names["two_pages"]
+    real_save = inv.save_check
+    writing, finish = threading.Event(), threading.Event()
+    writes = 0
+
+    def slow_save(conn: sqlite3.Connection, **answer: Any) -> None:
+        nonlocal writes
+        writes += 1
+        if writes == 1:
+            writing.set()
+            finish.wait(PATIENCE_S)
+        real_save(conn, **answer)
+
+    monkeypatch.setattr(inv, "save_check", slow_save)
+    runner = _runner(db_path, store, model)
+    await runner.start(report.scan)
+    assert await asyncio.to_thread(writing.wait, PATIENCE_S)
+
+    stopping = asyncio.create_task(runner.stop(report.scan))
+    for _ in range(10):
+        await asyncio.sleep(0)
+    # Stop waits for the write that has begun.
+    assert not stopping.done()
+    finish.set()
+    await asyncio.wait_for(stopping, PATIENCE_S)
+
+    stopped = await runner.status(report.scan)
+    assert (stopped.end_reason, stopped.written, stopped.remaining) == ("stopped", 1, 4)
+    assert set(_suggestions(tmp_db)) == {(report.scan, report.ids["two_pages"])}
+    # Carrying on does not ask about that image again.
+    again = await _run(runner, report.scan)
+    assert model.seen == report.order
+    assert model.seen.count(first) == 1
+    assert (again.end_reason, again.written) == ("finished", 4)
 
 
 async def test_stop_keeps_the_answers_and_carrying_on_does_the_rest(
@@ -753,6 +856,45 @@ async def test_a_run_waits_between_images_while_a_scan_is_running(
     assert model.seen == report.order
     assert (status.end_reason, status.written) == ("finished", 5)
     assert scans.naps == [alt_check_all.WAIT_POLL_S] * 2
+
+
+async def test_a_run_waits_for_a_scan_that_started_while_a_rows_check_held_the_model(
+    tmp_db: sqlite3.Connection, db_path: Path, store: BlobStore, report: _Report, model: _Model
+) -> None:
+    """The run looks for a scan again once it has the model.
+
+    It waited for the model behind a row's check, and a scan started
+    meanwhile. Going straight on, it would send an image while the scan's
+    own checks need the model (review of 2026-12-15).
+    """
+    good = report.names["good"]
+    scans = _Scans()
+    runner = _runner(db_path, store, model, scan_running=scans.is_running, sleep=scans.nap)
+    target = inv.check_target(tmp_db, report.scan, report.ids["good"])
+    assert target is not None
+    model.pause_at = good
+    row_check = asyncio.create_task(
+        runner.check_now(scan_id=report.scan, target=target, factory=model)
+    )
+    await model.paused()
+    await runner.start(report.scan)
+    for _ in range(10):
+        await asyncio.sleep(0)
+    # The run waits for the model behind the row's check. Then a scan starts.
+    scans.running = True
+    model.let_go()
+    await asyncio.wait_for(row_check, PATIENCE_S)
+    await scans.napping()
+
+    waiting = await runner.status(report.scan)
+    assert (waiting.state, waiting.written, waiting.current_image_id) == ("waiting", 0, None)
+    assert model.seen == [good]
+
+    scans.running = False
+    scans.wake()
+    status = await _ended(runner, report.scan)
+    assert model.seen == [good, *report.order[:4]]
+    assert (status.end_reason, status.written) == ("finished", 5)
 
 
 async def test_a_waiting_run_can_be_stopped(

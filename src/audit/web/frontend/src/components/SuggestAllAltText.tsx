@@ -79,7 +79,10 @@ import { AI_PANEL, Button, LinkButton } from "./ui";
  *
  * **Focus** (SC 2.4.3 Focus Order, Level A). Start and Stop replace the
  * button that was pressed, so focus moves to the card's heading, the start
- * of the new content, as the AI suggestion panel does. When a run ends by
+ * of the new content, as the AI suggestion panel does. Only if focus is
+ * still where the press left it when the answer comes: a person who moved
+ * on while the request was out, to a row's button or to another control
+ * of this card, keeps their place (review of 2026-12-15). When a run ends by
  * itself, focus moves there only if it was inside this card, on the Stop
  * button that has just gone. The same holds when the AI service comes back
  * and "Start AI again" leaves the card: focus goes to the heading only if
@@ -265,15 +268,27 @@ export default function SuggestAllAltText({
   const focusHeading = useRef(false);
   const queryKey = altCheckAllKey(scanId);
 
+  // Where focus was when Start or Stop was pressed: on that button, or on
+  // the page when a mouse press focused nothing (Safari does that).
+  const pressedFrom = useRef<Element | null>(null);
   const settle = (next: AltCheckAllStatus) => {
-    focusHeading.current = true;
+    // Read before the new content replaces the button. The button keeps
+    // focus while its request is out (aria-disabled, not disabled), so
+    // focus anywhere else means the person moved on: they keep their place.
+    focusHeading.current = document.activeElement === pressedFrom.current;
+    pressedFrom.current = null;
     queryClient.setQueryData(queryKey, next);
   };
   // Why the last press did nothing, in the server's words. A refused start
   // or stop also means the card's picture is out of date (another report's
   // run began, the report changed), so it asks again.
   const [errorText, setErrorText] = useState<string | null>(null);
+  const pressing = () => {
+    pressedFrom.current = document.activeElement;
+    setErrorText(null);
+  };
   const refused = (error: unknown) => {
+    pressedFrom.current = null;
     setErrorText(
       error instanceof ApiError ? error.message : "Axcess could not reach the server. Try again.",
     );
@@ -281,13 +296,13 @@ export default function SuggestAllAltText({
   };
   const start = useMutation({
     mutationFn: () => api.startAltCheckAll(scanId),
-    onMutate: () => setErrorText(null),
+    onMutate: pressing,
     onSuccess: settle,
     onError: refused,
   });
   const stop = useMutation({
     mutationFn: () => api.stopAltCheckAll(scanId),
-    onMutate: () => setErrorText(null),
+    onMutate: pressing,
     onSuccess: settle,
     onError: refused,
   });

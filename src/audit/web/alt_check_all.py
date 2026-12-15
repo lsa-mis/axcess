@@ -22,10 +22,14 @@ What a run does:
   check during a run waits for the image the run is on, then the run waits
   for it. Two images sent at once would queue inside the model service
   while both timeouts ran, and one of them would be counted as a failure
-  it did not have.
+  it did not have. A row's check that waited while the run answered that
+  same image takes the run's answer instead of asking again.
 * A scan comes first. While any scan runs, the run waits between images and
   carries on when the scan ends, so it cannot slow a scan's own model checks
-  or make them time out.
+  or make them time out. It looks again once it has the model, which a
+  row's check may have held while a scan started.
+* Stop ends a run between two steps. An answer that is being written when
+  Stop comes is written, and counted, before the run gives up the model.
 * An image the model cannot answer is counted and left without a
   suggestion. :data:`FAILURES_IN_A_ROW` of those end the run: a model that
   is not there would otherwise burn one timeout per image for hours.
@@ -198,6 +202,37 @@ async def in_thread(
     return await asyncio.to_thread(run)
 
 
+async def _land(work: Awaitable[T]) -> T:
+    """Wait for ``work`` to end, even when this task is cancelled meanwhile.
+
+    For a write to the database, which runs in a thread that a cancel cannot
+    stop. Cancelled while one ran (Stop), a run used to give up the model and
+    say how far it got before the write landed: its count was one short, and
+    a later answer for the same image could be written over by the late one
+    (review of 2026-12-15). Now the write lands first, and the cancel goes on
+    as it came.
+    """
+    inner = asyncio.ensure_future(work)
+    try:
+        return await asyncio.shield(inner)
+    except asyncio.CancelledError:
+        while not inner.done():
+            # A second Stop while the write lands changes nothing.
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.shield(inner)
+        raise
+
+
+def _when_saved(saved: Callable[[], None]) -> Callable[[asyncio.Future[None]], None]:
+    """A done-callback that calls ``saved`` if the write went through."""
+
+    def done(write: asyncio.Future[None]) -> None:
+        if not write.cancelled() and write.exception() is None:
+            saved()
+
+    return done
+
+
 def eligible(conn: sqlite3.Connection, scan_id: int) -> tuple[list[int], int]:
     """The images a run would cover, in order, and how many it leaves out.
 
@@ -238,6 +273,7 @@ async def check_one(
     timeout_s: float,
     scan_id: int,
     target: image_inventory.CheckTarget,
+    saved: Callable[[], None] | None = None,
 ) -> None:
     """Ask the local model about one image and keep its answer.
 
@@ -245,6 +281,10 @@ async def check_one(
     run both come through here, so their guards cannot drift apart. Raises
     :class:`AltCheckError` when the image cannot be checked or the model
     gives no usable answer; then nothing is saved.
+
+    A write that has begun always lands, even when the caller is cancelled
+    meanwhile; ``saved`` is called as soon as it has, before the cancel goes
+    on, so a run that is stopped still counts it.
     """
     from audit.analyzer.vlm.alt_check import AltCheckInput, OllamaError
 
@@ -301,7 +341,11 @@ async def check_one(
             prompt_version=answer.prompt_version,
         )
 
-    await in_thread(connect, save)
+    write = asyncio.ensure_future(in_thread(connect, save))
+    if saved is not None:
+        # Added before _land waits, so it runs before the wait ends.
+        write.add_done_callback(_when_saved(saved))
+    await _land(write)
 
 
 @dataclass
@@ -384,6 +428,12 @@ class AltCheckAllRunner:
         # they came, so a row's check gets the model after the image the
         # run is on, not after the whole run.
         self._model_turn = asyncio.Lock()
+        # How many answers this process has saved for each (report, image):
+        # a row's check that waited for the model compares it, to tell
+        # whether its image was answered meanwhile. In memory, with no
+        # database read, so a check queues for the model at once. One small
+        # entry per image answered while Axcess runs.
+        self._answers_saved: dict[tuple[int, int], int] = {}
 
     @property
     def active_scan_id(self) -> int | None:
@@ -398,8 +448,22 @@ class AltCheckAllRunner:
 
         The caller has applied the route's guards. Raises
         :class:`AltCheckError` as :func:`check_one` does.
+
+        An answer saved for this image while this waited for the model is
+        the answer the person asked for: the run was on this very image, and
+        between two of the card's looks the row's button could still be
+        pressed. The model is not asked again, which would take a minute or
+        more and write over that answer (review of 2026-12-15). An image that
+        already had an answer when the person asked is asked again: that is
+        what the row's button is for then.
         """
+        image_id = target.image_id
+        # Read before the first await, so this takes its place in the queue
+        # for the model with nothing in between.
+        saved_before = self._answers_saved.get((scan_id, image_id), 0)
         async with self._model_turn:
+            if self._answers_saved.get((scan_id, image_id), 0) != saved_before:
+                return
             await check_one(
                 connect=self._connect,
                 blob_store=self._blob_store,
@@ -407,7 +471,13 @@ class AltCheckAllRunner:
                 timeout_s=self._get_timeout_s(),
                 scan_id=scan_id,
                 target=target,
+                saved=lambda: self._note_saved(scan_id, image_id),
             )
+
+    def _note_saved(self, scan_id: int, image_id: int) -> None:
+        """One more answer saved for this image, by a run or by its row."""
+        key = (scan_id, image_id)
+        self._answers_saved[key] = self._answers_saved.get(key, 0) + 1
 
     async def start(self, scan_id: int) -> None:
         """Start a run for this report. The caller has applied the route's guards.
@@ -527,13 +597,10 @@ class AltCheckAllRunner:
     async def _work_through(self, run: _Run) -> EndReason:
         failures_in_a_row = 0
         for image_id in run.ids:
-            await self._wait_for_scan(run)
-            factory = self._get_factory()
-            if factory is None:
+            outcome = await self._take_turn(run, image_id)
+            if outcome is None:
                 # The check was turned off under the run. Nothing was asked.
                 return "model_stopped"
-            async with self._model_turn:
-                outcome = await self._one(run, image_id, factory)
             if outcome == "report_gone":
                 return "report_gone"
             if outcome == "written":
@@ -543,6 +610,24 @@ class AltCheckAllRunner:
                 if failures_in_a_row >= FAILURES_IN_A_ROW:
                     return "model_stopped"
         return "finished"
+
+    async def _take_turn(self, run: _Run, image_id: int) -> _Outcome | None:
+        """Ask about one image once no scan runs and the model is free.
+
+        None: the check was turned off under the run, so nothing was asked.
+        """
+        while True:
+            await self._wait_for_scan(run)
+            factory = self._get_factory()
+            if factory is None:
+                return None
+            async with self._model_turn:
+                # Looked at again once the model is free: a row's check can
+                # hold it while a scan starts, and a scan comes first. Then
+                # the model is let go, and the run waits for the scan
+                # (review of 2026-12-15).
+                if not self._scan_running():
+                    return await self._one(run, image_id, factory)
 
     async def _one(self, run: _Run, image_id: int, factory: Any) -> _Outcome:
         """One image of a run, once the model is free. Counts it, says how it went."""
@@ -560,6 +645,14 @@ class AltCheckAllRunner:
             return "failed"
         run.current = image_id
         started = self._clock()
+
+        def count() -> None:
+            # When the answer is in: also when Stop came while it was being
+            # written, so a stopped run's count is the answers it saved.
+            run.written += 1
+            run.timings.append(self._clock() - started)
+            self._note_saved(run.scan_id, image_id)
+
         try:
             await check_one(
                 connect=self._connect,
@@ -568,6 +661,7 @@ class AltCheckAllRunner:
                 timeout_s=self._get_timeout_s(),
                 scan_id=run.scan_id,
                 target=found.target,
+                saved=count,
             )
         except AltCheckError as exc:
             run.failed_ids.append(image_id)
@@ -580,8 +674,6 @@ class AltCheckAllRunner:
             return "report_gone"
         finally:
             run.current = None
-        run.written += 1
-        run.timings.append(self._clock() - started)
         return "written"
 
     async def _wait_for_scan(self, run: _Run) -> None:
