@@ -16,12 +16,14 @@ and extractor.pipeline don't need to change.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from importlib import resources
 
 import httpx
 
 from audit.ai.model_client import DEFAULT_BACKEND, GenerateRequest
+from audit.ai.model_image import as_jpeg_or_png
 from audit.analyzer.ollama_base import (
     OllamaBase,
     OllamaError,
@@ -98,14 +100,20 @@ class OllamaProvider(OllamaBase):
             snippet=_for_prompt(context.context_snippet),
             ocr=_for_prompt(context.ocr_text or None),
         )
+        # A JPEG or PNG image goes as it is; any other type is re-encoded at
+        # its own size, because the app's own model service (llama.cpp)
+        # cannot open WebP or AVIF files (audit.ai.model_image). In a thread,
+        # so re-encoding a large image does not hold up the rest of the scan.
+        image, image_mime = await asyncio.to_thread(as_jpeg_or_png, image_bytes)
         raw = await self._generate(
             GenerateRequest(
                 model=self._model,
                 prompt=filled,
-                image=image_bytes,
+                image=image,
                 # Ollama infers the format from the bytes; llama.cpp gets a
-                # data: URL.
-                image_mime=mime,
+                # data: URL. The type read from the bytes, else the one the
+                # site sent.
+                image_mime=image_mime or mime,
                 json_mode=True,
                 temperature=0.0,
             )

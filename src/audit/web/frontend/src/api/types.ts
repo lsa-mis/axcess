@@ -2124,6 +2124,51 @@ export interface ReportImagesResponse {
   check_available: boolean;
 }
 
+// ---------------------------------------------------------------------------
+// "Suggest alt text for all images" (GET and POST
+// /api/scans/:id/images/alt-check-all, src/audit/web/alt_check_all.py)
+// ---------------------------------------------------------------------------
+
+/** Whether a run is working for this report: "waiting" is working, but held while a scan runs. */
+export type AltCheckAllState = "idle" | "running" | "waiting" | "ended";
+
+/** How a run ended. "model_stopped": the model could not answer three images in a row. */
+export type AltCheckAllEndReason = "finished" | "stopped" | "model_stopped" | "report_gone" | "error";
+
+/** Why a run cannot start now. "busy": another report's run has the model. */
+export type AltCheckAllBlocked =
+  | "check_off"
+  | "protected"
+  | "not_a_report"
+  | "service_stopped"
+  | "busy"
+  | "nothing_left";
+
+/** `AltCheckAllStatus` in alt_check_all.py. */
+export interface AltCheckAllStatus {
+  scan_id: number;
+  state: AltCheckAllState;
+  end_reason: AltCheckAllEndReason | null;
+  can_start: boolean;
+  blocked: AltCheckAllBlocked | null;
+  /** The report whose run has the model, when it is another report. */
+  busy_scan_id: number | null;
+  /** Images with no suggestion that the model can look at: what a run would cover now. */
+  remaining: number;
+  /** Images with no suggestion that the model cannot look at; a run leaves them out. */
+  left_out: number;
+  /** This run, or the last one for this report since Axcess started. */
+  total: number;
+  written: number;
+  failed: number;
+  /** The image the model is looking at now. */
+  current_image_id: number | null;
+  /** From this run's own speed; null until three images are timed. */
+  seconds_left: number | null;
+  /** The images this run could not answer (the first 200). */
+  failed_image_ids: number[];
+}
+
 export interface ReportImagesFilter {
   group: ImageGroup;
   verdict: AltVerdict | "";

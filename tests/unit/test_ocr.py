@@ -147,3 +147,73 @@ async def test_a_stuck_image_is_skipped_and_the_pool_replaced(
         started = time.monotonic()
         pool.shutdown()
         assert time.monotonic() - started < 15
+
+
+def _pillow_writes_avif() -> bool:
+    from PIL import features
+
+    return "avif" in features.get_supported_modules()
+
+
+def _text_image(kind: str) -> bytes:
+    """``_text_png``'s picture, saved as ``kind``. An MPO file gets a second
+    picture: with only one, Pillow writes a plain JPEG."""
+    with Image.open(io.BytesIO(_text_png("BUY NOW TODAY"))) as png:
+        img = png.convert("RGB")
+    buf = io.BytesIO()
+    if kind == "MPO":
+        img.save(buf, format=kind, save_all=True, append_images=[img.copy()])
+    else:
+        img.save(buf, format=kind)
+    return buf.getvalue()
+
+
+@requires_tesseract
+@pytest.mark.skipif(not _pillow_writes_avif(), reason="Pillow without AVIF")
+def test_run_tesseract_reads_text_in_an_avif_image() -> None:
+    """pytesseract refused an AVIF image ("Unsupported image format/type"),
+    so a scan of a real site read no text in 54 of its 58 AVIF images and
+    never asked the vision model about them (2026-12-14)."""
+    result = run_tesseract(_text_image("AVIF"))
+    lowered = result.text.lower()
+    assert result.word_count >= 2
+    assert any(tok in lowered for tok in ("buy", "now", "today"))
+
+
+@pytest.mark.parametrize(
+    ("kind", "handed_over_as"),
+    [
+        pytest.param(
+            "AVIF",
+            None,
+            marks=pytest.mark.skipif(not _pillow_writes_avif(), reason="Pillow without AVIF"),
+        ),
+        # A camera JPEG with extra pictures in it: Pillow names it MPO.
+        ("MPO", None),
+        # The types on pytesseract's own list go as before, so the text a
+        # scan reads in them does not change.
+        ("JPEG", "JPEG"),
+        ("PNG", "PNG"),
+        ("WEBP", "WEBP"),
+    ],
+)
+def test_an_image_type_pytesseract_refuses_is_handed_over_without_one(
+    monkeypatch: pytest.MonkeyPatch, kind: str, handed_over_as: str | None
+) -> None:
+    """No file type: pytesseract then writes the image out as PNG."""
+    import pytesseract
+
+    from audit.analyzer.ocr import tesseract as tesseract_module
+
+    seen: list[str | None] = []
+
+    def image_to_data(image: Image.Image, **_kwargs: object) -> dict[str, list[str]]:
+        seen.append(image.format)
+        return {"text": [], "conf": []}
+
+    monkeypatch.setattr(pytesseract, "image_to_data", image_to_data)
+    monkeypatch.setattr(tesseract_module, "_tesseract_version", lambda: "test")
+
+    run_tesseract(_text_image(kind))
+
+    assert seen == [handed_over_as]

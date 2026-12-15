@@ -6,6 +6,7 @@ All tests use respx to stub the Ollama HTTP API; no live daemon is required.
 from __future__ import annotations
 
 import base64
+import io
 import json
 
 import httpx
@@ -179,3 +180,70 @@ async def test_healthy_returns_false_when_daemon_unreachable() -> None:
     respx.get(f"{BASE}/api/tags").mock(side_effect=httpx.ConnectError("down"))
     async with httpx.AsyncClient() as client:
         assert not await OllamaProvider(client, model=MODEL, base_url=BASE).healthy()
+
+
+def _image(kind: str, size: tuple[int, int]) -> bytes:
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", size, "white").save(out, format=kind)
+    return out.getvalue()
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_classify_sends_a_webp_image_as_a_jpeg_of_the_same_size() -> None:
+    """The app's own model service (llama.cpp b12284) cannot open WebP or
+    AVIF files (HTTP 400, "Failed to load image or audio file", 2026-12-08).
+    A scan's image check has always sent the whole image, so the file is
+    re-encoded at its own size, not scaled down."""
+    from PIL import Image
+
+    route = respx.post(f"{BASE}/api/generate").mock(
+        return_value=httpx.Response(200, json=_model_reply("logo"))
+    )
+    async with httpx.AsyncClient() as client:
+        provider = OllamaProvider(client, model=MODEL, base_url=BASE)
+        await provider.classify(_image("WEBP", (1500, 1000)), "image/webp", _ctx())
+
+    sent = json.loads(route.calls[0].request.content)
+    with Image.open(io.BytesIO(base64.b64decode(sent["images"][0]))) as im:
+        assert (im.format, im.size) == ("JPEG", (1500, 1000))
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_classify_tells_llama_cpp_the_type_it_sends() -> None:
+    answer = json.dumps({"label": "logo", "rationale": "x"})
+    route = respx.post(f"{BASE}/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200,
+            json={"choices": [{"index": 0, "message": {"role": "assistant", "content": answer}}]},
+        )
+    )
+    async with httpx.AsyncClient() as client:
+        provider = OllamaProvider(client, model=MODEL, base_url=BASE, backend="llama_cpp")
+        result = await provider.classify(_image("WEBP", (300, 200)), "image/webp", _ctx())
+
+    assert result.label is VlmLabel.LOGO
+    sent = json.loads(route.calls[0].request.content)
+    image_part = sent["messages"][0]["content"][0]
+    assert image_part["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_classify_sends_a_jpeg_or_png_image_with_the_same_bytes() -> None:
+    """At any size: a scan's answers for the files it could always send do
+    not change."""
+    route = respx.post(f"{BASE}/api/generate").mock(
+        return_value=httpx.Response(200, json=_model_reply("logo"))
+    )
+    png, jpeg = _image("PNG", (2000, 1000)), _image("JPEG", (2000, 1000))
+    async with httpx.AsyncClient() as client:
+        provider = OllamaProvider(client, model=MODEL, base_url=BASE)
+        await provider.classify(png, "image/png", _ctx())
+        await provider.classify(jpeg, "image/jpeg", _ctx())
+
+    sent = [json.loads(call.request.content)["images"][0] for call in route.calls]
+    assert sent == [base64.b64encode(png).decode("ascii"), base64.b64encode(jpeg).decode("ascii")]
