@@ -192,7 +192,10 @@ correctly, and 4 advisory rows. Of the failures, 104 belong to WCAG 2.1 or
       first: one page traps the Tab key, one plays sound, one form empties
       itself after two minutes.
 14. **Score against the key**, by the rules in the fixture README:
-    - Match a result to a row by the element's `data-seed` id.
+    - Match a result to a row by the element's `data-seed` id or the row's
+      `where`, for the row's criterion or one in `also_fails` (rule 3 in the
+      fixture README). Ten rows need the `where` part: their id is not on
+      every element they cover.
     - Count planted failures found, out of 104 for the main number. The 7
       from WCAG 2.2 are their own line.
     - Count false alarms on the 18 controls.

@@ -122,13 +122,38 @@ when it has a planted failure of one kind and is a control for another.
    Until then a row is a claim, not a confirmed failure.
 2. **The page decides.** If a row and what the page does disagree, mark the
    row disputed and do not score it.
-3. **Match by id.** Match a tool's result to a row through the element's
-   `data-seed`. A result on an element with no id is not in the key. Judge it
-   on its own: it may be a real problem nobody planted.
+3. **Match by id or by `where`, for the same criterion.** A tool's result
+   matches a row when it is for the row's criterion, or one in `also_fails`,
+   and its element carries the row's `data-seed` or is one the row's `where`
+   selects. The criterion decides between two rows on one element. The
+   `where` part is needed for the ten rows in the table below: their id is on
+   a container, on only some of the elements the row covers, or on no
+   element. For D02 and P04, which have no element, a result for that page
+   (for P04, either page) and the row's criterion matches. A result that
+   matches no row is not in the key. Judge it on its own: it may be a real
+   problem nobody planted.
 4. **Score "At load" and "After" rows apart.** A tool that needed a person to
    open a state gets credit for its rule, not for reaching the state.
 5. **Keep the pages out of tuning.** Do not use them to adjust a check and
    then quote the score as independent.
+
+Rows whose id is not on every element they cover, found on 15 December 2026
+by comparing each row with the pages' `data-seed` attributes, those the
+scripts add included. Matched by id alone, a tool that finds these problems
+would be scored as missing them.
+
+| Row | What it covers | Where its id is |
+| --- | --- | --- |
+| S07 | Every link and `.btn` on the page, 34 elements | On `<body>` only |
+| S54 | The 3 inputs in `.phone` | On the `.phone` container |
+| S59 | 10 form fields | On the `textarea` only |
+| S66 | The 4 links in `.social` | On the `.social` container |
+| S68 | The 2 elements with `id="contact"` | On one of them |
+| D22 | The 3 tabs in `#tabs` | On the `#tabs` container |
+| D23 | The 3 tabs and the 3 accordion heads | On the tabs only. The heads carry D29, a different problem |
+| D44 | `#formMsg` and the inputs marked `bad` | On `#formMsg` only |
+| D02 | The page, which has no `title` element | On no element |
+| P04 | Both pages together | On no element |
 
 ## How the key was made, and its limits
 
