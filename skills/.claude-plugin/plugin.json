@@ -1,7 +1,7 @@
 {
   "name": "axcess",
   "displayName": "Axcess",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Check a website for accessibility problems from chat, with Axcess running on your computer. The axcess-scan skill installs Axcess the first time, after you agree, then scans a public website, or pages behind a sign-in where you sign in yourself. The agent shows the scan settings and starts only after you say yes. The axcess-report skill answers questions about a report: what to fix first, why it matters, which pages have it, and what the scan did not check. Reports are saved on your computer, but what the agent shows in chat goes to the AI service that runs the agent. A scan cannot show that a site meets the Web Content Accessibility Guidelines (WCAG). For macOS and Linux. Axcess is open source (MIT license), and contributions are welcome: report a problem, suggest an idea or send a pull request at github.com/lsa-mis/axcess.",
   "author": {
     "name": "University of Michigan LSA Technology Services and ITS accessibility team",
