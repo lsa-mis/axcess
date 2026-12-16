@@ -331,7 +331,10 @@ function CriterionPanel({
         </p>
       ) : (
         <>
-          <dl className="grid grid-cols-[minmax(0,10.5rem)_minmax(0,1fr)] gap-x-5 gap-y-3 text-base leading-7">
+          {/* Each answer under its question on a phone: side by side, the
+              answers had 58px at 320px, a word a line, and a link ran out of
+              the card with wider text spacing (SC 1.4.12, Level AA). */}
+          <dl className="grid gap-x-5 text-base leading-7 sm:grid-cols-[minmax(0,10.5rem)_minmax(0,1fr)] sm:gap-y-3 [&>dd]:mb-3 sm:[&>dd]:mb-0">
             <dt className="text-fg-subtle">What Axcess does</dt>
             <dd>{c.does || "Nothing. Axcess can't test this one."}</dd>
             <dt className="text-fg-subtle">What you still check</dt>
@@ -355,7 +358,12 @@ function CriterionPanel({
                   {found === null ? (
                     "Not counted yet"
                   ) : n > 0 ? (
-                    <Link to="/coverage/found" className="text-umich-blue underline underline-offset-2">
+                    <Link
+                      to="/coverage/found"
+                      // 44px tall (SC 2.5.5 Target Size (Enhanced), Level AAA),
+                      // in the line it is on: the margin takes the rest back.
+                      className="-my-2 inline-flex min-h-target items-center text-umich-blue underline underline-offset-2"
+                    >
                       {formatCount(n)} {n === 1 ? "occurrence" : "occurrences"}
                     </Link>
                   ) : (
@@ -377,7 +385,7 @@ function CriterionPanel({
 function DeveloperDetails({ criterion: c }: { criterion: CheckCriterion }) {
   return (
     <div className="flex flex-col gap-4 text-sm leading-6 text-fg-muted">
-      <dl className="grid grid-cols-[minmax(0,10.5rem)_minmax(0,1fr)] gap-x-5 gap-y-2">
+      <dl className="grid gap-x-5 sm:grid-cols-[minmax(0,10.5rem)_minmax(0,1fr)] sm:gap-y-2 [&>dd]:mb-2 sm:[&>dd]:mb-0">
         <dt>Guideline</dt>
         <dd className="text-fg">{c.guideline}</dd>
         <dt>How sure (confidence)</dt>
@@ -715,7 +723,7 @@ function HowAxcessTests() {
               title={check.name}
               headingLevel={3}
               meta={
-                <span className="flex flex-wrap items-center justify-end gap-2">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span
                     className={cn(
                       "rounded-full px-2 py-0.5 font-bold",

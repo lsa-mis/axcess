@@ -247,6 +247,10 @@ function NavTabs({
     measure();
     const observer = new ResizeObserver(measure);
     if (trackRef.current) observer.observe(trackRef.current);
+    // Each chip as well: a reader's own wider text spacing widens the words
+    // and can leave the track as it is, and the fill then stopped short of
+    // the last letter, white on pale grey (SC 1.4.12 Text Spacing, Level AA).
+    for (const chip of Object.values(chipRefs.current)) if (chip) observer.observe(chip);
     return () => observer.disconnect();
   }, [slides, value, items, label]);
 

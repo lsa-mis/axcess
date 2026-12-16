@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { cn } from "../lib/cn";
 import ReportWorkspaceNav from "./ReportWorkspaceNav";
 
 /**
@@ -116,8 +117,19 @@ export default function ReportHeader({
           ) : (
             heading
           )}
+          {/* A sentence keeps to the app's reading width: the one on Compare
+              reports ran to 142 characters a line (SC 1.4.8 Visual
+              Presentation, Level AAA, asks for 80 or fewer). Facts, such as an
+              address, keep the wider line. */}
           {meta && (
-            <p className="mt-1 max-w-4xl text-sm leading-6 text-fg-muted">{meta}</p>
+            <p
+              className={cn(
+                "mt-1 text-sm leading-6 text-fg-muted",
+                typeof meta === "string" && !factTitle ? "max-w-measure" : "max-w-4xl",
+              )}
+            >
+              {meta}
+            </p>
           )}
           {below && (
             <div className={factTitle ? "mt-1 flex flex-col items-start gap-1" : "mt-2 flex flex-col items-start gap-3"}>

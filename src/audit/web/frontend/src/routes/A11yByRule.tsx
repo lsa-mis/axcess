@@ -3,7 +3,6 @@ import ImpactChip from "../components/ImpactChip";
 import { Link, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ChevronDown,
   ChevronRight,
   ExternalLink,
   Info,
@@ -16,6 +15,7 @@ import {
   Card,
   ElementCode,
   EmptyState,
+  GroupToggle,
   LinkButton,
   PageHeader,
   PageLink,
@@ -232,45 +232,38 @@ function RuleGroupCard({
 
   return (
     <Card className="overflow-hidden">
-      {/* eslint-disable-next-line react/forbid-elements -- Convert: a card-header disclosure, the job of Disclosure in ui.tsx */}
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="flex min-h-target w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-muted"
+      <GroupToggle
+        open={open}
+        onToggle={() => setOpen((v) => !v)}
+        facts={
+          <>
+            <strong className="text-fg">{group.violation_count}</strong>{" "}
+            occurrence{group.violation_count !== 1 ? "s" : ""} on{" "}
+            <strong className="text-fg">{group.page_count}</strong> page
+            {group.page_count !== 1 ? "s" : ""}
+          </>
+        }
       >
-        <span className="flex items-center gap-3">
-          {open ? (
-            <ChevronDown className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
-          ) : (
-            <ChevronRight className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
-          )}
-          {group.impact && <ImpactChip value={group.impact} />}
-          <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-fg-muted">
-            {CHECK_LABEL[group.pipeline] ?? group.pipeline}
+        {group.impact && <ImpactChip value={group.impact} />}
+        <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-fg-muted">
+          {CHECK_LABEL[group.pipeline] ?? group.pipeline}
+        </span>
+        {group.pipeline === "alfa" && group.outcome_group && (
+          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${group.outcome_group === "failed" ? "bg-sev-critical-bg text-sev-critical" : "bg-sev-minor-bg text-sev-minor"}`}>
+            {group.outcome_group === "failed" ? "Failed a standard test (ACT)" : `${REVIEW_TYPE_LABEL.expert_review} (Alfa cannot tell)`}
           </span>
-          {group.pipeline === "alfa" && group.outcome_group && (
-            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${group.outcome_group === "failed" ? "bg-sev-critical-bg text-sev-critical" : "bg-sev-minor-bg text-sev-minor"}`}>
-              {group.outcome_group === "failed" ? "Failed a standard test (ACT)" : `${REVIEW_TYPE_LABEL.expert_review} (Alfa cannot tell)`}
-            </span>
-          )}
-          <code className="font-mono text-base font-semibold text-fg">
-            {group.rule_id}
-          </code>
-          {group.wcag_sc && (
-            <span className="text-sm text-fg-muted">
-              WCAG {group.wcag_sc}
-              {group.wcag_level && ` · Level ${group.wcag_level}`}
-            </span>
-          )}
-        </span>
-        <span className="text-sm text-fg-muted">
-          <strong className="text-fg">{group.violation_count}</strong>{" "}
-          occurrence{group.violation_count !== 1 ? "s" : ""} on{" "}
-          <strong className="text-fg">{group.page_count}</strong> page
-          {group.page_count !== 1 ? "s" : ""}
-        </span>
-      </button>
+        )}
+        {/* Breaks inside the name only when one word is wider than the card. */}
+        <code className="min-w-0 font-mono text-base font-semibold text-fg [overflow-wrap:anywhere]">
+          {group.rule_id}
+        </code>
+        {group.wcag_sc && (
+          <span className="text-sm text-fg-muted">
+            WCAG {group.wcag_sc}
+            {group.wcag_level && ` · Level ${group.wcag_level}`}
+          </span>
+        )}
+      </GroupToggle>
 
       {open && (
         <div className="border-t border-border px-4 py-3">
@@ -455,6 +448,7 @@ function RuleBulkBar({
       <Select
         id={`rule-bulk-${ruleId}`}
         label="New status for all:"
+        stacked="when-narrow"
         value={target}
         onChange={(next) => setTarget(next as FindingStatus)}
         disabled={mutation.isPending || findingIds.length === 0}

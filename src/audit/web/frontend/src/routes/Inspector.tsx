@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { serverDate } from "../lib/serverTime";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Layers, Loader2 } from "lucide-react";
+import { Check, ExternalLink, Layers, Loader2 } from "lucide-react";
 import DomSource from "../components/DomSource";
 import FixSuggestion, { SuggestionsBlockedNote, useSavedSuggestion } from "../components/FixSuggestion";
 import FlaggedStepper from "../components/FlaggedStepper";
@@ -1825,8 +1825,15 @@ export default function InspectorRoute() {
                 type="button"
                 aria-pressed={!asChecked}
                 onClick={() => setAsChecked((value) => !value)}
-                className="min-h-target"
+                // On, it is filled and has a tick, as the presets in Settings
+                // are: it looked the same on and off, so only a screen reader
+                // was told (aria-pressed). SC 1.4.1 Use of Color, Level A.
+                className={cn(
+                  "min-h-target",
+                  !asChecked && "border-umich-blue bg-umich-blue text-fg-inverse hover:bg-umich-blue-600",
+                )}
               >
+                {!asChecked && <Check className="h-3.5 w-3.5" aria-hidden />}
                 Show at full width
               </Button>
             )}

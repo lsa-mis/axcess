@@ -236,6 +236,51 @@ export function TableStatus({
 }
 
 /**
+ * The least room, in px, a pinned first column may leave the other columns. A
+ * button or link in these tables is up to 120px wide ("Open latest scan"), and
+ * 3px of focus ring goes on each side. With less room the column scrolls away
+ * like any other, so a phone shows one whole column at a time, not a sliver
+ * beside the row's name. At 320px the Reports table had 79px beside its Site
+ * column. WCAG technique C34, "Using media queries to un-fixate sticky headers
+ * / footers", does the same for sticky bars; this measures the table and not
+ * the window, because the column's width depends on its words. Rejected: a
+ * narrower pinned column, which broke site addresses over four lines.
+ */
+const ROOM_BESIDE_PINNED = 126;
+
+/** The width of the table's pinned first column, 0 when it has none. */
+function pinnedWidth(region: HTMLElement): number {
+  return region.querySelector("[data-pinned]")?.getBoundingClientRect().width ?? 0;
+}
+
+/**
+ * Scrolls a table sideways until the control that took keyboard focus shows in
+ * full, clear of the pinned first column, with room for its focus ring.
+ *
+ * A browser does not do this. It takes a control under a pinned column to be in
+ * view, so at 320px Tab moved to "Issue types", "Pages" and "Open latest scan"
+ * on Reports with nothing to see: each was behind the Site column (SC 2.4.11
+ * Focus Not Obscured (Minimum), Level AA). Chromium also leaves a control
+ * alone once 32px of it shows, so a document's link showed only the end of its
+ * ring. WCAG technique C43, CSS scroll-padding, was tried first: it fixes
+ * neither, for that same 32px.
+ * A control wider than the room is lined up with its start. Pointer users are
+ * not moved: they can see what they press.
+ */
+function revealFocused(region: HTMLElement, target: HTMLElement) {
+  const pin = target.closest("[data-pinned]");
+  if (pin && !region.hasAttribute("data-unpinned")) return;
+  const ring = 6;
+  const box = target.getBoundingClientRect();
+  const view = region.getBoundingClientRect();
+  const left = view.left + (region.hasAttribute("data-unpinned") ? 0 : pinnedWidth(region)) + ring;
+  const right = view.right - ring;
+  const past = box.right - right;
+  if (past > 0) region.scrollLeft += Math.min(past, box.left - left);
+  else if (box.left < left) region.scrollLeft -= left - box.left;
+}
+
+/**
  * The scroll region around a table. Keyboard users need focus on it to
  * scroll a wide table sideways, so it takes focus and carries a name. (It
  * used to hold a paged table at its tallest page's height; see usePagedRows
@@ -280,6 +325,11 @@ export function TableRegion({
     const measure = () => {
       setScrolls(node.scrollWidth > node.clientWidth + 1);
       setScrollWidth(node.scrollWidth);
+      // The pinned column lets go when it leaves too little beside it (see
+      // ROOM_BESIDE_PINNED). Set on the node, not in state: nothing React
+      // draws depends on it, and the column's width does not either.
+      const pinned = pinnedWidth(node);
+      node.toggleAttribute("data-unpinned", pinned > 0 && node.clientWidth - pinned < ROOM_BESIDE_PINNED);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -291,10 +341,17 @@ export function TableRegion({
       if (event.target !== node || !node.matches(":focus-visible")) return;
       if (node.getBoundingClientRect().top < 88) node.scrollIntoView({ block: "start", behavior: "instant" });
     };
+    // A control inside: bring all of it into view (see revealFocused).
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target as HTMLElement;
+      if (target !== node && target.matches(":focus-visible")) revealFocused(node, target);
+    };
     node.addEventListener("focus", onFocus);
+    node.addEventListener("focusin", onFocusIn);
     return () => {
       observer.disconnect();
       node.removeEventListener("focus", onFocus);
+      node.removeEventListener("focusin", onFocusIn);
     };
   }, [node]);
   // The top bar and the region scroll together: moving either moves the
@@ -856,6 +913,15 @@ export function Row({
   );
 }
 
+/**
+ * Pins a table's first column while the rest scrolls under it: the cell that
+ * names each row, and the heading over it, which needs a higher layer (`z-[2]`)
+ * and the header's fill. It lets go when the region is too narrow for both
+ * (`data-unpinned`, TableRegion). Use it with `data-pinned`, which is how the
+ * region finds the column.
+ */
+export const PINNED = "sticky left-0 z-[1] [[data-unpinned]_&]:static";
+
 /** The cell that names its row. `sticky` pins it while a wide table scrolls. */
 export function RowHeader({
   sticky = false,
@@ -866,9 +932,11 @@ export function RowHeader({
   return (
     <th
       scope="row"
+      data-pinned={sticky || undefined}
       className={cn(
         "px-4 py-3.5 text-left align-middle font-semibold leading-6",
-        sticky && "sticky left-0 z-[1] bg-inherit [--col:rgb(var(--c-border))]",
+        sticky && PINNED,
+        sticky && "bg-inherit [--col:rgb(var(--c-border))]",
         className,
       )}
       {...th}

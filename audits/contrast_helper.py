@@ -71,7 +71,8 @@ PAGE = ("page", "wash-cool", "wash-warm")
 SURFACES = (*SURFACES, *PAGE)
 # Text colour -> the surfaces it lands on.
 TEXT: dict[str, tuple[str, ...]] = {
-    "fg": SURFACES,
+    # A quiet button while pointed at, and the chosen option in Settings.
+    "fg": (*SURFACES, "surface-lifted"),
     "fg-muted": SURFACES,
     "fg-subtle": SURFACES,
     "fg-accent": SURFACES,

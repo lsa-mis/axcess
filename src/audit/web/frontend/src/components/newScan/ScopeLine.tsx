@@ -28,7 +28,7 @@ export default function ScopeLine({
   // render, so the status region has nothing to announce until it changes.
   if (state === "idle") {
     return (
-      <StatusMessage id={id} className="text-sm font-semibold text-umich-blue">
+      <StatusMessage id={id} className="text-sm font-semibold text-fg-accent">
         {SUMMARY.siteEmpty}
       </StatusMessage>
     );

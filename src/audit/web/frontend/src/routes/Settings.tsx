@@ -333,10 +333,15 @@ function SettingRow({
               key={option.value}
               className={cn(
                 "segment cursor-pointer gap-0 whitespace-nowrap border px-3.5 text-xs",
-                // Chosen is a raised white card with a border: a change of
-                // shape and weight, not only of colour.
+                // Chosen is a raised white card with a border and a tick (the
+                // tick is the shared `segment`'s, styles.css): a change of
+                // shape, not only of colour. Quieter than the filled pill of a
+                // tab, because this page has a dozen of these and each says
+                // only how things are. Dark: lighter than its track, as a
+                // raised thing is in that theme. It was the card's colour,
+                // darker than the track, so the chosen one looked pressed in.
                 selected
-                  ? "border-border-strong bg-surface text-umich-blue shadow-sm"
+                  ? "border-border-strong bg-surface text-umich-blue shadow-sm dark:bg-surface-lifted dark:text-fg"
                   : "border-transparent text-fg-muted hover:bg-surface hover:text-fg",
                 "has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-umich-blue",
               )}

@@ -704,7 +704,7 @@ function TopBar({
     <header
       ref={headerRef}
       className={cn(
-        "sticky top-0 z-20 flex h-[72px] items-center gap-4 border-b border-edge-clear px-4 shadow-topbar sm:px-6 lg:px-8",
+        "sticky top-0 z-20 flex h-[72px] items-center gap-2 border-b border-edge-clear px-4 shadow-topbar sm:gap-4 sm:px-6 lg:px-8",
         SHELL_FILL,
       )}
       role="banner"
@@ -757,11 +757,16 @@ function TopBar({
             </div>
           </div>
         ) : (
-          <>
+          // The same logo as the sidebar's (see there). One line tall, and it
+          // wraps: when a reader's wider text spacing leaves no room for the
+          // word at 320px, the word drops out of sight whole and the mark
+          // stays, as on the collapsed sidebar. It ran on under New scan, which
+          // hid its last letters (SC 1.4.12 Text Spacing, Level AA). Rejected:
+          // New scan without its word, when a word says more than a plus.
+          <span className="flex h-8 min-w-0 flex-wrap items-center gap-x-1.5 overflow-hidden">
             <BrandMark className="h-8 w-8 text-xs" />
-            {/* The same logo as the sidebar's (see there). */}
-            <span className="font-brand font-bold leading-tight text-fg">axcess</span>
-          </>
+            <span className="font-brand font-bold leading-8 text-fg">axcess</span>
+          </span>
         )}
       </div>
       {/* flex-1: the trail's room is the bar's, not its own content's. The

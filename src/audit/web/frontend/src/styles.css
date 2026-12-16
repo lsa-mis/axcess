@@ -151,6 +151,11 @@
   /* A table's shaded rows and a box inside a card, then chips and tracks. */
   --c-surface-subtle: 240 243 248;
   --c-surface-muted: 231 236 243;
+  /* One step above muted: a quiet button while pointed at, and, in dark, the
+     chosen option of a switch. Its own colour, not the line colour it equals in
+     dark: the contrast settings turn lines light, and white words on them were
+     2.25:1 (SC 1.4.3 Contrast (Minimum), Level AA). */
+  --c-surface-lifted: 231 236 243;
   --c-surface-raised: 255 255 255;
   --c-surface-inverse: 0 39 76;
   --c-surface-inverse-fg: 255 255 255;
@@ -209,6 +214,7 @@
   --c-page: 255 255 255;
   --c-surface-subtle: 255 255 255;
   --c-surface-muted: 255 255 255;
+  --c-surface-lifted: 255 255 255;
   --c-border: 75 85 99;
   --c-border-strong: 31 41 55;
   --c-scrollbar: 31 41 55;
@@ -218,19 +224,30 @@
 }
 
 /* Dark: the light palette inverted. Blue becomes the light accent, so
-   `bg-umich-blue text-fg-inverse` (the primary button) is light blue with
-   near-black text, the same 12:1+ pairing turned over. Maize stays maize. */
+   `bg-umich-blue text-fg-inverse` (a chosen tab, the pager's current page) is
+   light blue with near-black text, the same 12:1+ pairing turned over. Maize
+   stays maize. */
 :root[data-theme="dark"] {
-  /* Dark mode: depth, lines and text (2026-10-26, from a survey of
-     Material 2 and 3, Apple HIG, GitHub Primer, Radix Colors, IBM Carbon
-     g100, Atlassian and Fluent 2 dark themes).
-     - Depth comes from lighter surfaces: page, then surface (a card),
-       surface-subtle (a box or shaded row inside it), raised, muted. Until
-       December 2026 surface-subtle was the page's own near-black, so a box
-       inside a card looked like a hole cut in it. Since December 2026 the steps are wider (a
-       card is 1.16:1 against the page, was 1.07:1), because the card no
-       longer has an outline to show where it ends. Wise's dark card is
-       1.13:1 against its page.
+  /* Dark mode: depth, lines and text. From a survey of Material 2 and 3,
+     Apple HIG, GitHub Primer, Radix Colors, IBM Carbon g100, Atlassian and
+     Fluent 2 dark themes (2026-10-26), and of the dark themes of Wise (its
+     web account, app, developer site and published colours) and Cash App (its
+     help site), measured on 2026-12-16. GoFundMe has no dark theme. The numbers are
+     in docs/internal/ui-overhaul-plan.md, "How they handle dark".
+     - Depth comes from lighter surfaces, the higher the lighter: page, then
+       surface (a card), surface-subtle (a box or shaded row inside it),
+       raised (a menu), muted (a chip, a table's head). Until December 2026
+       surface-subtle was the page's own near-black, so a box inside a card
+       looked like a hole cut in it.
+     - A card is 1.27:1 against the page, 11 points of lightness (CIELAB L*).
+       It is the only thing that shows where a card ends, since there is no
+       outline and no shadow, so the step has to be a large one: Wise's is 12
+       points (1.32:1) and Cash App's 14 (1.35:1). The themes with a step of 3
+       to 5 points (GitHub, Radix, Atlassian) all draw an outline as well. Ours
+       was 1.07:1 with an outline, then 1.16:1 (7 points) without one, and
+       cards sank into the page.
+     - The surfaces are navy, not the near-neutral greys of Wise and Cash App:
+       the dark theme is the same two brand colours as the light one.
      - A card has no shadow in dark mode: nothing darker than this page is
        left for a shadow to be. Wise's is `none` in dark too. It has a thin
        light along its top edge instead, as if lit from above (Linear and
@@ -238,15 +255,23 @@
        dialogs keep one, in navy-black, because they cover other things. A
        light glow was tried and rejected (2026-10-26): it looked like a
        smudge.
-     - Lines come in two strengths. border stays a quiet 1.4:1 for
-       dividers, which only decorate. border-strong marks fields and
-       checkboxes, so it reaches 3:1 on every surface (3.6:1 on
-       surface-muted; SC 1.4.11 Non-text Contrast, Level AA).
-     - Text is off-white, not near-white: 232 237 243 is 16.2:1 on the page
-       and 13.9:1 on a card, still past 7:1 (SC 1.4.6 Contrast (Enhanced), Level AAA), with less
-       glare (halation) for readers with astigmatism. Level Access, "Accessibility
-       for people with astigmatism"
-       (https://www.levelaccess.com/blog/accessibility-for-people-with-astigmatism/). */
+     - Lines come in two strengths. border is a quiet 1.8:1 on a card, for
+       dividers, which only decorate (Wise's are 1.9:1, Cash App's 1.6:1).
+       border-strong marks fields and checkboxes, so it reaches 3:1 on every
+       surface (3.9:1 on surface-muted; SC 1.4.11 Non-text Contrast, Level AA).
+     - Text is off-white, not white: 236 240 245 is 16.9:1 on the page and
+       13.3:1 on a card, as Wise's is (16.8:1 and 12.8:1), with less glare
+       (halation) for readers with astigmatism. Level Access, "Accessibility for
+       people with astigmatism"
+       (https://www.levelaccess.com/blog/accessibility-for-people-with-astigmatism/).
+       The quieter text keeps 7:1 on every surface (SC 1.4.6 Contrast
+       (Enhanced), Level AAA). Cash App's grey text is 4.3:1 on its cards,
+       under even Level AA, and is not copied.
+     - The light blue means one thing: something to press, or the one chosen.
+       `fg-accent` is for words that are only stressed (the report's numbers),
+       and is plain text colour here. They were the light blue, so "213" looked
+       like a link. Wise and Cash App set amounts in the plain text colour. In
+       light mode the two are the same navy. */
   --edge: rgb(255 255 255 / 0.06);
   --shadow-sm: inset 0 1px 0 rgb(255 255 255 / 0.06);
   --shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.05);
@@ -258,15 +283,15 @@
   --shadow-topbar: 0 0 2px rgb(2 6 12 / 0.12), 0 0 28px rgb(2 6 12 / 0.2);
   --shadow-sticky-footer: 0 -10px 16px -12px rgb(2 6 12 / 0.7);
   --shadow-switch-knob: 0 1px 2px rgb(2 6 12 / 0.6);
-  --c-umich-blue: 158 197 238;
-  --c-umich-blue-600: 184 213 243;
-  --c-umich-blue-700: 134 179 230;
+  --c-umich-blue: 166 203 243;
+  --c-umich-blue-600: 190 217 247;
+  --c-umich-blue-700: 143 186 235;
   --c-action: 255 203 5;
   --c-action-hover: 255 218 82;
   --c-action-fg: 0 39 76;
   --c-action-accent: 0 39 76;
-  /* 7.1:1 on surface-muted (dark), 10.7:1 on surface-subtle. */
-  --c-umich-blue-soft: 169 197 226;
+  /* 7.2:1 on surface-muted (dark), 8.2:1 on surface-subtle. */
+  --c-umich-blue-soft: 174 203 233;
   /* Coverage's ramp turned round: the most automated kind is the lightest,
      the one that stands out most on a dark page. The same five colours and
      inks as the light theme, so each keeps its 7:1. */
@@ -280,53 +305,57 @@
   --c-method-manual-ink: 255 255 255;
   --c-method-not-needed: 9 29 52;
   --c-method-not-needed-ink: 255 255 255;
-  --c-sev-critical: 255 180 180;
-  --c-sev-critical-bg: 63 20 20;
-  --c-sev-major: 255 201 153;
-  --c-sev-major-bg: 58 35 12;
-  --c-sev-minor: 232 220 138;
-  --c-sev-minor-bg: 46 43 12;
+  /* A chip's tint is a little lighter than a card, like everything else that
+     sits on one; darker, it read as a hole. */
+  --c-sev-critical: 255 186 186;
+  --c-sev-critical-bg: 78 30 34;
+  --c-sev-major: 255 206 160;
+  --c-sev-major-bg: 72 46 22;
+  --c-sev-minor: 235 223 145;
+  --c-sev-minor-bg: 58 54 24;
   --c-sev-info: 229 231 235;
-  --c-sev-info-bg: 42 50 61;
-  --c-ok: 134 239 172; /* 10.1:1 on its tint */
-  --c-ok-bg: 13 49 30;
-  --c-page: 10 16 25;
+  --c-sev-info-bg: 52 63 78;
+  --c-ok: 134 239 172; /* 8.5:1 on its tint */
+  --c-ok-bg: 18 62 40;
+  --c-page: 9 14 22;
   --c-wash-cool: 17 31 53;
   --c-wash-warm: 25 24 24;
-  --c-surface: 22 32 46;
-  --c-surface-subtle: 28 40 56;
+  --c-surface: 29 38 52;
+  --c-surface-subtle: 35 46 62;
   /* Floating panels sit a step above a card (as Atlassian's overlay and
      Material 3's menu layer do); muted stays above raised so a highlighted
      menu item is lighter than its menu, and stops where umich-blue still
-     has 7:1 (7.1:1 here; fg-subtle 7.4:1). */
-  --c-surface-muted: 38 51 70;
-  --c-surface-raised: 31 43 60;
+     has 7:1 (7.2:1 here; fg-subtle 7.3:1). */
+  --c-surface-muted: 42 55 73;
+  --c-surface-lifted: 62 77 99; /* fg 7.5:1 */
+  --c-surface-raised: 37 49 65;
   --c-surface-inverse: 207 224 243;
   --c-surface-inverse-fg: 11 18 27;
   --c-surface-inverse-fg-subtle: 34 48 63;
-  --c-border: 50 64 85;
-  --c-border-strong: 118 138 164;
-  --c-scrollbar: 95 114 139; /* 3.3:1 on the dark surface */
-  --c-border-focus: 158 197 238;
-  --c-fg: 232 237 243;
-  --c-fg-muted: 208 216 226;
-  --c-fg-subtle: 188 198 211;
+  --c-border: 62 77 99;
+  --c-border-strong: 130 149 174;
+  --c-scrollbar: 104 122 146; /* 3.4:1 on the dark surface */
+  --c-border-focus: 166 203 243;
+  --c-fg: 236 240 245;
+  --c-fg-muted: 214 222 231;
+  --c-fg-subtle: 193 203 215;
   --c-fg-inverse: 11 18 27;
-  --c-fg-accent: 158 197 238;
+  --c-fg-accent: 236 240 245;
 }
 :root[data-theme="dark"][data-contrast="more"] {
-  --c-umich-blue-soft: 158 197 238;
-  --c-fg-muted: 221 227 234;
-  --c-fg-subtle: 203 211 221;
-  --c-border: 118 138 164;
-  --c-border-strong: 150 168 190;
-  --c-scrollbar: 128 147 170;
+  --c-umich-blue-soft: 166 203 243;
+  --c-fg-muted: 224 230 237;
+  --c-fg-subtle: 209 217 226;
+  --c-border: 130 149 174;
+  --c-border-strong: 160 177 198;
+  --c-scrollbar: 138 156 179;
   --edge: rgb(var(--c-border-strong));
 }
 :root[data-theme="dark"][data-contrast="high"] {
   --c-umich-blue: 184 213 243;
   --c-umich-blue-soft: 184 213 243;
   --c-fg: 255 255 255;
+  --c-fg-accent: 255 255 255;
   --c-fg-muted: 245 247 250;
   --c-fg-subtle: 232 236 241;
   --c-fg-inverse: 0 0 0;
@@ -335,6 +364,7 @@
   --c-surface: 0 0 0;
   --c-surface-subtle: 0 0 0;
   --c-surface-muted: 0 0 0;
+  --c-surface-lifted: 0 0 0;
   --c-surface-raised: 0 0 0;
   --c-border: 160 174 192;
   --c-border-strong: 226 232 240;
@@ -362,16 +392,16 @@
 }
 :root[data-theme="dark"][data-color-vision="protan"],
 :root[data-theme="dark"][data-color-vision="deutan"] {
-  --c-sev-critical: 169 200 255;
-  --c-sev-critical-bg: 19 38 74;
+  --c-sev-critical: 176 205 255;
+  --c-sev-critical-bg: 26 50 94;
   --c-sev-minor: 212 212 216;
-  --c-sev-minor-bg: 42 42 48;
+  --c-sev-minor-bg: 56 56 64;
 }
 :root[data-theme="dark"][data-color-vision="tritan"] {
   --c-sev-major: 142 224 218;
-  --c-sev-major-bg: 15 52 50;
+  --c-sev-major-bg: 20 63 61;
   --c-sev-minor: 212 212 216;
-  --c-sev-minor-bg: 42 42 48;
+  --c-sev-minor-bg: 56 56 64;
 }
 /* A filter on the root element does not become the containing block for
    fixed-position children (Filter Effects §2), so dialogs and the skip link
@@ -607,7 +637,7 @@
      keeps its large number for a page about one balance (about 42px); several
      side by side are about 22px, under a 30px title. */
   .big-number {
-    @apply text-3xl font-extrabold leading-none text-umich-blue sm:text-4xl;
+    @apply text-3xl font-extrabold leading-none text-fg-accent sm:text-4xl;
   }
 
   /* A box that knows where it is. On the page it is a card: white, 20px
@@ -717,6 +747,26 @@
   .segment {
     @apply relative inline-flex min-h-target min-w-target items-center justify-center gap-2 rounded-full px-4 text-sm font-semibold transition-colors duration-200 motion-reduce:transition-none;
   }
+  /* A tick in front of the chosen one, as GoFundMe Pro and Material 3 draw in
+     theirs. With two options ("When pointing", "Always") a fill alone says
+     that they differ, not which one is on, and a reader who does not see the
+     colours has nothing else to go by (SC 1.4.1 Use of Color, Level A). Only
+     where the switch holds a choice (a radio or a toggle): a tab is a place,
+     and its content shows which one is open. Drawn with two borders, so it
+     takes the words' colour in every theme and in Windows High Contrast, and
+     it is out of the accessibility tree, where the radio already says
+     "checked". The option grows by 13px when chosen; room kept for a tick in
+     each would set every other label off centre. */
+  .segment:is([aria-pressed="true"], :has(:checked))::before {
+    content: "";
+    flex: none;
+    width: 0.375rem;
+    height: 0.7rem;
+    margin: -0.2rem 0.45rem 0 -0.15rem;
+    border: solid;
+    border-width: 0 2px 2px 0;
+    transform: rotate(40deg);
+  }
 
   /* Windows High Contrast drops every fill, and a fill is how the chosen one
      of these shows. The system's own "selected" colours say it there instead
@@ -744,6 +794,14 @@
     box-shadow: var(--shadow-sm);
   }
   .btn-quiet:hover {
+    background-color: rgb(var(--c-surface-lifted));
+  }
+  /* Dark: a step lighter than a card, not a card's own colour. On the near-black
+     page a button in the card's colour was 1.16:1 from the page, with no shadow
+     to help, and "Export report" read as plain words. Wise's quiet button is
+     white at 10% to 20% over whatever it sits on. `:where` keeps the rule as
+     light as the one it replaces, so a class on the button still wins. */
+  :where(:root[data-theme="dark"]) .btn-quiet {
     background-color: rgb(var(--c-surface-muted));
   }
   :where([data-card], dialog, .ax-panel, .ax-pop) .btn-quiet {

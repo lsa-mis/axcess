@@ -75,6 +75,7 @@ const config: Config = {
           DEFAULT: v("surface"),
           subtle: v("surface-subtle"),
           muted: v("surface-muted"),
+          lifted: v("surface-lifted"),
           raised: v("surface-raised"),
           inverse: v("surface-inverse"),
           "inverse-fg": v("surface-inverse-fg"),

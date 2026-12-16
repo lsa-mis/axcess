@@ -1,12 +1,13 @@
 import { Link, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Info, Lightbulb } from "lucide-react";
+import { ChevronRight, Info, Lightbulb } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, blobUrl } from "../api/client";
 import {
   Button,
   Card,
   EmptyState,
+  GroupToggle,
   LinkButton,
   PageHeader,
   pageEvidencePath,
@@ -226,30 +227,22 @@ function GroupCard({
 
   return (
     <Card className="overflow-hidden">
-      {/* eslint-disable-next-line react/forbid-elements -- Convert: a card-header disclosure, the job of Disclosure in ui.tsx */}
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="flex min-h-target w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-muted"
+      <GroupToggle
+        open={open}
+        onToggle={() => setOpen((v) => !v)}
+        facts={
+          <>
+            <strong className="text-fg">{group.finding_count}</strong>{" "}
+            image{group.finding_count !== 1 ? "s" : ""}
+            {" · "}
+            <strong className="text-fg">{group.occurrence_count}</strong>{" "}
+            occurrence{group.occurrence_count !== 1 ? "s" : ""}
+          </>
+        }
       >
-        <span className="flex items-center gap-3">
-          {open ? (
-            <ChevronDown className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
-          ) : (
-            <ChevronRight className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
-          )}
-          <SeverityChip value={group.worst_severity} />
-          <span className="text-base font-semibold text-fg">{group.label}</span>
-        </span>
-        <span className="text-sm text-fg-muted">
-          <strong className="text-fg">{group.finding_count}</strong>{" "}
-          image{group.finding_count !== 1 ? "s" : ""}
-          {" · "}
-          <strong className="text-fg">{group.occurrence_count}</strong>{" "}
-          occurrence{group.occurrence_count !== 1 ? "s" : ""}
-        </span>
-      </button>
+        <SeverityChip value={group.worst_severity} />
+        <span className="min-w-0 text-base font-semibold text-fg">{group.label}</span>
+      </GroupToggle>
 
       {open && (
         <div className="border-t border-border px-4 py-3">
@@ -353,6 +346,7 @@ function BulkStatusBar({
       <Select
         id={`bulk-status-${findingIds[0] ?? "empty"}`}
         label="New status for all:"
+        stacked="when-narrow"
         value={target}
         onChange={(next) => setTarget(next as FindingStatus)}
         disabled={mutation.isPending || findingIds.length === 0}
@@ -525,7 +519,10 @@ function FindingRow({
           type="button"
           onClick={() => setShowPages((v) => !v)}
           aria-expanded={showPages}
-          className="text-xs text-umich-blue underline underline-offset-2"
+          // A 44px target (SC 2.5.5 Target Size (Enhanced), Level AAA), 21px
+          // until then; the negative margin takes the extra height from the
+          // cell's own padding, so the row is no taller.
+          className="-my-2.5 inline-flex min-h-target items-center gap-1 text-left text-xs text-umich-blue underline underline-offset-2"
         >
           {/* "2 pages with this image": what the list holds, not a bare count.
               The words stay the same open or closed; aria-expanded says which
@@ -534,7 +531,7 @@ function FindingRow({
           {finding.occurrences.length !== 1 ? "s" : ""} with this image
         </button>
         {showPages && (
-          <ul className="mt-2 space-y-1 text-xs">
+          <ul className="mt-3 space-y-1 text-xs">
             {finding.occurrences.map((occ) => (
               <li key={`${occ.page_id}-${occ.position}`}>
                 {/* Compact inline page link, opens the actual page in

@@ -101,15 +101,24 @@ export function ScanTag({ id, className }: { id: number; className?: string }) {
  * Contrast (styles.css, "Depth without lines"). `bg-clip-padding` keeps the
  * white from showing through the hairline. A box inside a card uses the
  * `ax-panel` class, which tints itself.
+ *
+ * `as` is for a card with a name of its own (`aria-label`, `aria-labelledby`):
+ * `article` for one of a list, `section` for a part of the page. A plain `div`
+ * cannot have a name (ARIA 1.2 forbids it on the generic role, and screen
+ * readers often leave it out), so an occurrence that a link moved focus to was
+ * not said (SC 4.1.2 Name, Role, Value, Level A). Rejected: `role="group"`,
+ * when HTML has the element.
  */
 export function Card({
+  as: Tag = "div",
   children,
   className,
   ...rest
 }: {
+  as?: "div" | "article" | "section";
   children: ReactNode;
   className?: string;
-  /** React 19 passes a ref as a prop; it reaches the card's div. */
+  /** React 19 passes a ref as a prop; it reaches the card's element. */
   ref?: React.Ref<HTMLDivElement>;
 } & React.HTMLAttributes<HTMLDivElement>) {
   // `data-card` lets a part that fills the card's edge (a table's bar, its
@@ -117,7 +126,7 @@ export function Card({
   // table/Table.tsx). The card does not clip its content to its corners: that
   // would also cut off the focus ring of anything at its edge (SC 2.4.7).
   return (
-    <div
+    <Tag
       data-card=""
       className={cn(
         // The fill stops at the edge (`bg-clip-padding`): under a clear edge it
@@ -128,7 +137,7 @@ export function Card({
       {...rest}
     >
       {children}
-    </div>
+    </Tag>
   );
 }
 
@@ -161,7 +170,7 @@ export function StatCard({
           tone === "major" && "text-sev-major",
           tone === "minor" && "text-sev-minor",
           tone === "info" && "text-fg",
-          tone === "default" && "text-umich-blue",
+          tone === "default" && "text-fg-accent",
         )}
       >
         {value}
@@ -370,9 +379,12 @@ export function PageHeader({
         // crumb by default made the row compete with the <h1> beneath it.
         <nav
           aria-label="Breadcrumb"
-          className="mb-2.5 text-xs font-medium text-fg-subtle"
+          className="mb-1 text-xs font-medium text-fg-subtle"
         >
-          <ol className="flex flex-wrap items-center gap-1.5">
+          {/* Each link is 44px tall, as in the top bar's trail (SC 2.5.5
+              Target Size (Enhanced), Level AAA); they were the height of their
+              words, 21px. The space under the trail is smaller by as much. */}
+          <ol className="-mt-2.5 flex flex-wrap items-center gap-x-1.5">
             {crumbs.map((c, i) => (
               <li key={i} className="flex items-center gap-1.5">
                 {c.to ? (
@@ -382,7 +394,7 @@ export function PageHeader({
                   // SPA's ``/app/scans`` route. Same goes for any internal
                   // breadcrumb target, always Link, never <a>.
                   <Link
-                    className="rounded-2xs text-fg-muted no-underline hover:text-fg hover:underline hover:underline-offset-2"
+                    className="inline-flex min-h-target min-w-target items-center rounded-2xs text-fg-muted no-underline hover:text-fg hover:underline hover:underline-offset-2"
                     to={c.to}
                   >
                     {c.label}
@@ -772,15 +784,23 @@ export function Disclosure({
           middle row of a stack (ReportNote), rounded on one side as a
           stack's first or last row. All four while closed; only the top two
           while open, where it meets the content under it. */}
+      {/* The row wraps: when the title on one line and the meta do not both
+          fit, the meta drops to a line of its own, level with the title's
+          words. It could not wrap or shrink until December 2026, so at 320px
+          on Coverage the meta ("On in a new scan", "All criteria it has rules
+          for") was drawn over the title and ran out of the card (SC 1.4.10
+          Reflow, Level AA). The title asks for its own width first (`flex-auto`,
+          not `flex-1`, which asks for none and so never wraps). Rejected:
+          hiding the meta on a phone, which drops a fact. */}
       <div
         className={cn(
-          "flex items-center",
+          "flex flex-wrap items-center",
           open ? "rounded-t-[inherit] bg-surface-subtle" : "rounded-[inherit] hover:bg-surface-subtle",
         )}
       >
       {createElement(
         `h${headingLevel}`,
-        { className: "m-0 min-w-0 flex-1" },
+        { className: "m-0 min-w-0 max-w-full flex-auto" },
         <button
           type="button"
           id={buttonId}
@@ -813,7 +833,13 @@ export function Disclosure({
           )}
         </button>,
       )}
-      {meta && !metaInline && <div className="shrink-0 pr-4 text-xs font-semibold text-fg-subtle">{meta}</div>}
+      {/* 44px in from the left: where the title's words start, after the
+          button's padding and caret. */}
+      {meta && !metaInline && (
+        <div className="min-w-0 max-w-full pb-3 pl-11 pr-3 text-xs font-semibold text-fg-subtle sm:py-1 sm:pr-4">
+          {meta}
+        </div>
+      )}
       </div>
       <div
         id={panelId}
@@ -825,6 +851,54 @@ export function Disclosure({
         {children}
       </div>
     </div>
+  );
+}
+
+/**
+ * The header of a card that holds one group (a rule, a kind of image): press
+ * it to show or hide the group's table. `children` names the group, with its
+ * chips; `facts` is how much it holds, at the far end while there is room.
+ *
+ * Everything in it wraps, and the caret keeps its place in front of the first
+ * line. The two screens that use it had a copy each whose chips and names could
+ * not wrap, so at 320px the WCAG number and the end of a rule's name were cut
+ * off by the card (SC 1.4.10 Reflow, Level AA); one component fixes both. The
+ * focus ring sits inside the button, because these cards clip what is outside
+ * them, a ring included (SC 2.4.7 Focus Visible, Level AA).
+ *
+ * `Disclosure` was considered: its button holds a plain title and its panel is
+ * always in the page, which here is a table of occurrences for every rule.
+ */
+export function GroupToggle({
+  open,
+  onToggle,
+  facts,
+  children,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  facts: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      className="flex min-h-target w-full items-start gap-3 rounded-xl px-4 py-3 text-left hover:bg-surface-muted focus-visible:outline-offset-[-3px]"
+    >
+      <ChevronRight
+        className={cn(
+          "mt-1 h-4 w-4 shrink-0 text-fg-subtle transition-transform duration-200 motion-reduce:transition-none",
+          open && "rotate-90",
+        )}
+        aria-hidden
+      />
+      <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">{children}</span>
+        <span className="text-sm text-fg-muted">{facts}</span>
+      </span>
+    </button>
   );
 }
 
@@ -903,12 +977,14 @@ export function ScanStatusBadge({
   const label = scanStatusLabel(value, canContinue, waiting);
   return (
     <span
-      aria-label={`Scan status: ${label}`}
       className={cn(
         "inline-flex items-center rounded-full border border-edge px-2.5 py-0.5 text-2xs font-semibold",
         held ? SCAN_STATUS_CLASS.interrupted : SCAN_STATUS_CLASS[value],
       )}
     >
+      {/* Real text, not an `aria-label`: a plain span cannot have a name, and
+          screen readers differ on whether they say one (SC 4.1.2). */}
+      <span className="sr-only">Scan status: </span>
       {label}
     </span>
   );
@@ -1110,7 +1186,8 @@ const TYPEAHEAD_RESET_MS = 500;
  * label is the same element in the same place in the reading order either
  * way; only where it is drawn changes (SC 1.4.10 Reflow, Level AA). Used on
  * Compare reports (routes/CompareReports.tsx), whose panels can be anything
- * from about 300 to 1000 pixels wide.
+ * from about 300 to 1000 pixels wide, and for the status lists, whose longest
+ * option does not fit beside its label on a phone.
  *
  * `hint` sits between the label and the control and is wired to
  * `aria-describedby`, so the explanation a sighted user reads before choosing
@@ -1317,8 +1394,15 @@ export function Select({
         >
           {/* Every option is laid out invisibly in the same cell, so the box
               is as wide as its longest option, as a native select is, and
-              does not change width with each choice. */}
-          <span className="grid">
+              does not change width with each choice. Clipped: in a narrow card
+              the longest one ("Not a problem (false positive)") is wider than
+              the box, and unseen as it is, it made the whole page scroll
+              sideways at 320px (SC 1.4.10 Reflow, Level AA). The one column may
+              be narrower than its words: there, the chosen option takes a
+              second line. It ended in dots, or ran behind the arrow, so with
+              wider text spacing the Compare reports lists showed "Report #4,
+              December 1…" (SC 1.4.12 Text Spacing, Level AA). */}
+          <span className="grid grid-cols-[minmax(0,1fr)] overflow-hidden">
             {options.map((option) => (
               <span
                 key={option.value}
@@ -1331,7 +1415,7 @@ export function Select({
             ))}
             <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
               {selected?.badge}
-              <span className="truncate">{selected?.label ?? ""}</span>
+              <span className="min-w-0">{selected?.label ?? ""}</span>
             </span>
           </span>
         </button>

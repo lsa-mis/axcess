@@ -109,11 +109,14 @@ merge.
   faint shadows instead of grey outlines. Page titles and report numbers are
   much larger and bolder. Buttons are pills, so a button no longer has the same
   shape as a text field. In the dark theme, cards are clearly lighter than the
-  page and the main button is maize with navy words. The sidebar and the top
-  bar stand above the page on a soft shadow, with no line. Every text colour still
-  has at least 7:1 contrast. The lines between table columns stay. **Contrast**
-  in Settings (**More** and **Most**) and Windows High Contrast bring the outlines back.
+  page, the main button is maize with navy words, and light blue marks only what
+  you can press and the place you are in, so a report's numbers no longer look
+  like links. The sidebar and the top bar stand above the page on a soft shadow,
+  with no line. Every text colour still has at least 7:1 contrast. The lines
+  between table columns stay. **Contrast** in Settings (**More** and **Most**)
+  and Windows High Contrast bring the outlines back.
 - The report's tabs no longer have a line and a pointer under them.
+- A switch with a few choices, as in Settings, shows a tick on the chosen one.
 
 - Scans without a window now run the full Chromium, the same browser as a
   visible window, instead of Playwright's stripped-down headless build,
@@ -340,6 +343,22 @@ merge.
 
 ### Fixed
 
+- On a narrow screen or at 400% zoom, moving through the Reports table with the
+  Tab key no longer puts the focus behind the Site column. The table scrolls to
+  show the whole button or link (WCAG 2.4.11).
+- On a 320-pixel screen, an image's page, **Images, grouped by issue type**,
+  **Rule check issues by rule** and Coverage fit without scrolling sideways, and their words are no longer cut
+  off or drawn over each other (WCAG 1.4.10).
+- With wider text spacing, the links at the top of a report, its tabs, the notes
+  about a scan and the Compare reports lists show all their words (WCAG
+  1.4.12).
+- Page inspector: **Show at full width** looks different when it is on (WCAG
+  1.4.1).
+- A link to one occurrence on a page's details now tells a screen reader which
+  occurrence it moved to, and a scan's status is read with its name (WCAG
+  4.1.2).
+- Older breadcrumbs, Coverage's occurrence links and the "pages with this image"
+  buttons are 44 pixels tall.
 - Text fields are easier to see in the light theme: their outlines had less
   than 2:1 contrast and now have at least 3:1 (WCAG 1.4.11).
 - On a 320-pixel screen, the fill behind the chosen report tab covered both

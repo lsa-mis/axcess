@@ -166,7 +166,9 @@ function ResourceCard({ resource }: { resource: Resource }) {
         <ExternalLink className="h-4 w-4 shrink-0 text-fg-muted" aria-hidden />
       </h3>
       <p className="mt-2 flex-1 text-sm leading-6 text-fg-muted">{resource.description}</p>
-      <p className="mt-3 truncate font-mono text-xs text-fg-muted">{resource.display}</p>
+      {/* Wraps, never cut: it is here to say where the link goes, and at
+          320px "github.com/lsa-mis/axcess/docs" lost its end. */}
+      <p className="mt-3 font-mono text-xs text-fg-muted [overflow-wrap:anywhere]">{resource.display}</p>
     </div>
   );
 }

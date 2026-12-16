@@ -317,6 +317,7 @@ function FindingCard({
 
   return (
     <Card
+      as="article"
       id={`finding-${finding.id}`}
       tabIndex={-1}
       className="p-4"

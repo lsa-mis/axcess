@@ -67,9 +67,8 @@ white cards on a tinted page with no outlines.
 | Depth comes from | page tint and a faint shadow | a lighter surface |
 
 A shadow cannot show on a page that is already near black, so dark mode
-steps the surface lighter instead. Cash App publishes nothing about its
-dark mode, and what others write about it disagrees, so nothing here rests
-on it.
+steps the surface lighter instead. "How they handle dark", below, has the
+numbers.
 
 ### What sleek sites do
 
@@ -119,6 +118,78 @@ What it means here:
 - A number is huge only when the page is about that number. A report has three
   above a table, so they match the title and never exceed it.
 
+### Desktop, a second look
+
+2026-12-16, at the developer's request. More signed-in pages on Mobbin, the
+GoFundMe Pro release notes and Cash App's help pages.
+
+| Pattern | Evidence | Used here as |
+| --- | --- | --- |
+| The chosen one of a few carries a tick as well as a fill. | GoFundMe Pro's switches. Material 3 does the same. | A tick in the chosen option of every switch that holds a choice: Settings, the trend chart, New scan. A tab has none: it is a place, not a choice. |
+| Title, then tabs, as one block over the content. | GoFundMe Pro. | Already so on a report. |
+| Filters sit right of the search field and open a panel. | Cash App's Activity page, Wise's filter drawer. | Already so on Issues ("Filter issues"). |
+| A settings row: name and a short line on the left, the control on the right. | Wise's settings. | Already so on Settings. |
+
+### How they handle dark
+
+Looked at on 2026-12-16. Wise: its signed-in web account at desktop width, its
+iPhone app, its developer site and its published colours. Cash App: its help
+site, at 1440 px. GoFundMe: it has no dark theme. No sign was found that Cash
+App's signed-in web pages have one. For tables and sidebars, six other signed-in
+web apps at desktop width: Deel, Databricks, WorkOS, Attio, Midday and Jobber.
+The pictures are in `artifacts/inspo/research/dark/` on the developer's
+computer. Ratios are measured from pixels or styles.
+
+"Step" is how much lighter a card is than the page: the contrast ratio, then
+points of lightness (CIELAB L*, 0 is black and 100 is white).
+
+| | Step, page to card | What shows a card's edge |
+| --- | --- | --- |
+| Wise on the web, signed in | 1.32:1, 12 points | Its lighter fill only |
+| Wise's developer site | 1.31:1, 11 points | Its lighter fill only |
+| Cash App's help site | 1.35:1, 14 points | Its lighter fill only |
+| Deel | 1.17:1, 6 points | An outline |
+| WorkOS | 1.07:1, 4 points | An outline |
+| Midday, Jobber, Databricks | none | An outline |
+| Axcess before | 1.16:1, 7 points | Its lighter fill only: too little |
+| **Axcess now** | **1.27:1, 11 points** | Its lighter fill only |
+
+So a dark theme either takes a large step or draws an outline. Axcess draws
+none, so it needed the large step.
+
+Wise's signed-in pages at desktop width, piece by piece:
+
+| Wise, dark, desktop | Axcess |
+| --- | --- |
+| Page `#121512`, cards `#2B2D2A`, a chip on a card one more equal step up (1.37:1). No shadow and no outline anywhere. | The same three steps, in navy. No shadow on cards. |
+| Balance, headings and names are plain off-white (18:1 on the page). | The report's numbers and Settings' bold words are off-white now. They were light blue, the colour of a link. |
+| Green only for something to press, or the place you are in. Links are green and underlined. | Light blue only for those two. |
+| The main button is the brand's bright fill with dark words (10:1). | Maize with navy words (9.9:1). |
+| Quiet buttons are a lighter fill on whatever they sit on. | Quiet buttons are a step lighter than a card. They were a card's own colour and read as plain words on the page. |
+| The current place in the sidebar is a pill in the card's colour. | One step lighter than the sidebar, with a bar at its left. Unchanged. |
+| The sidebar has no fill and no line. | It keeps its lighter fill and dark shadow, as the developer asked. Deel, Databricks and Attio do the same: 5 to 8 points lighter than the page. |
+
+**Dark tables at desktop width.** Databricks, WorkOS and Jobber draw a line under
+each row and no stripes; Databricks marks columns only in the heading, and
+Midday draws every cell. Links keep the accent colour in a table and all
+other words are off-white. A status is a small icon or dot with its word beside
+it. Axcess keeps stripes and faint column lines (the developer's decision),
+with a stripe one small step from the row: 1.11:1.
+
+**What was not copied, because it fails WCAG.** Cash App's grey text is 4.3:1 on
+its cards and Midday's column headings are 3.8:1. Level AA asks for 4.5:1 (SC
+1.4.3). Midday outlines its fields and checkboxes at 1.4:1 and WorkOS its search
+field at 1.6:1. Level AA asks for 3:1 (SC 1.4.11).
+
+**What was rejected.**
+
+- Neutral grey surfaces, as Wise and Cash App have. Navy keeps dark and light the
+  same brand, and the steps work the same.
+- Pure black (Cash App's page). White words on it glare more for readers with
+  astigmatism.
+- Removing the sidebar's fill, as Wise does. The developer asked for the sidebar
+  to stand apart.
+
 ### Tables
 
 Wise's own `Table` component: a tinted frame (16 px radius, 8 px padding)
@@ -166,6 +237,11 @@ one very dark colour and one very bright one (9.9:1).
 
 ### Where it is in the code
 
+- `surface-lifted` is the fill of a quiet button while pointed at and, in dark, of
+  a chosen option. Never use `border` as a fill under words: the contrast
+  settings turn it light.
+- `fg-accent` is for words that are only stressed, `umich-blue` for what can be
+  pressed and for the chosen one. They differ in dark.
 - Colours, shadows, edges and movement are variables in `src/styles.css`, with
   the reason beside each. `tailwind.config.ts` only names them.
 - Shared classes: `ax-panel` (a box that is a card on the page and a tint
@@ -220,7 +296,8 @@ rules 1 and 2 in every theme.
 | 6 | One-off boxes on each screen | Done |
 | 7 | Research into sleek interfaces, then layered shadows, page light, hairlines and movement | Done |
 | 8 | Check: screens in light and dark, 1440 and 320 px, contrast settings, Windows High Contrast | Done, below |
-| 9 | UI tests (`make test`) | **Not run.** They run before a merge (AGENTS.md, Verification). |
+| 9 | Second look at desktop, dark themes, and a WCAG AA pass over every screen (2026-12-16) | Done, below. Not committed yet. |
+| 10 | UI tests (`make test`) | **Not run.** They run before a merge (AGENTS.md, Verification). |
 
 ### What was checked on 2026-12-15
 
@@ -254,16 +331,56 @@ On 2026-12-16, after the sidebar, top bar and main button changed:
 Not checked: a person using a screen reader, real Windows High Contrast (the
 browser's imitation of it was used), and Safari or Firefox.
 
+### WCAG A and AA failures found and fixed on 2026-12-16
+
+Found by checking 29 screens at 320 px (what 400% zoom gives on a 1280 px
+screen), with the text spacing that SC 1.4.12 names, and with the Tab key. axe reports none of these; it lists
+the names on plain elements only as "needs review".
+
+| Where | What failed | Fix |
+| --- | --- | --- |
+| Reports, 320 px | SC 2.4.11 Focus Not Obscured (Minimum). Tab moved to "Issue types", "Pages" and "Open latest scan" while each was wholly behind the fixed Site column. | A table scrolls until the focused control shows in full. On a phone, where the fixed column leaves under 126 px, it scrolls away with the rest. |
+| An image's page; Images, grouped by issue type; Rule check issues by rule, 320 px | SC 1.4.10 Reflow. The page was 361 px wide; WCAG numbers and rule names were cut off by the card. | One shared group header whose words wrap. Status lists go under their label when there is no room. |
+| Coverage, 320 px | SC 1.4.10. The page was 388 px wide, with badges drawn over the check names. | The badge takes its own line; names and facts stack. |
+| Top bar's trail, Issues' scan notes, Compare reports' lists | SC 1.4.12 Text Spacing. With wider spacing, words were cut off or ran out of their card. | The trail is measured again, notes wrap, and a list's chosen value takes a second line. |
+| Report tabs and the phone's top bar | SC 1.4.12. The fill stopped short of the chosen tab's last letter, "New scan" covered the end of "axcess", and "Reports" became "Repor…". | The fill is measured again; the word "axcess" gives way to the logo's mark; the bar's gap is smaller on a phone. |
+| A page's details, scan status labels, manual checks of a sign-in scan | SC 4.1.2 Name, Role, Value, Level A. Names sat on plain `div` and `span` elements, which cannot have one, so a screen reader could leave them out. One was the occurrence a link moves focus to. | `article` and `section` elements, and hidden real text ("Scan status: "). |
+| Page inspector, **Show at full width** | SC 1.4.1 Use of Color, Level A. It looked the same on and off. | Filled, with a tick, when on. |
+
+Also brought to this app's own Level AAA rules: 44 px targets for the older
+breadcrumbs, Coverage's occurrence links and the "pages with this image" buttons
+(SC 2.5.5), and 80 characters or fewer for the line under Compare reports' title
+(SC 1.4.8).
+
+How it was checked, on made-up reports in a hidden browser:
+
+- Contrast: 9,408 pairs, none below its limit. Lowest text 7.29:1 in light and
+  7.05:1 in dark; lowest outline 3.07:1 and 3.47:1.
+- Contrast with the pointer on each control: 600 controls in both themes at each
+  contrast setting, none below 4.5:1. This was never checked before. The open
+  tab could not be measured this way (its fill is a separate element); the
+  contrast checker has its colours.
+- axe: 29 screens in light, then 18 screens in light, dark and the Most contrast
+  setting of both, and 20 open menus, dialogs and drawers. No violations. It first
+  caught a mistake in this round: in dark with Most contrast, the chosen option
+  in Settings was white on a light fill (2.25:1), because a line colour was used
+  as a fill. The fill now has its own colour, `surface-lifted`, and the contrast
+  checker covers it.
+- At 320 px on all 29 screens, with normal and with wide text spacing: no page
+  scrolls sideways and no words are cut off, except table cells and long crumbs
+  cut with dots on purpose. The same at 1280 px with wide spacing.
+- Tab key through all 29 screens at 1280 and 320 px: no control hidden.
+
+Not checked: a person using a screen reader, real Windows High Contrast (the
+browser's imitation was used), Safari and Firefox. The sign-in scan's own report
+pages were not opened, because the made-up reports have none.
+
 ### Left alone, for the developer to decide
 
-These were there before and are outside this request:
-
-- **Show at full width** in the page inspector does not look pressed when it is
-  on. Its state is only in the code, for screen readers.
-- On Coverage, the link with the number of occurrences is 21 px tall. This app
-  asks for 44 px (SC 2.5.5, AAA).
-- On Compare reports, the line under the title is 142 characters long on a wide
-  screen. This app asks for 80 or fewer (SC 1.4.8, AAA).
+- The older Findings page cuts long cells with dots. The whole words are on the
+  page each row opens.
+- The top bar is empty on Reports, Settings and Coverage at desktop width. Wise
+  puts its account menu there. Axcess has nothing that belongs there yet.
 
 ## Sources
 
@@ -277,7 +394,23 @@ These were there before and are outside this request:
   [account](https://mobbin.com/explore/screens/1e993687-25cd-4c48-9e6b-42762db4f1b9),
   [one balance](https://mobbin.com/explore/screens/d1fa0412-38fe-4fa9-8bcd-3fe8d52dc910),
   [before the rebrand](https://mobbin.com/explore/screens/38a08ae6-d0d9-49fa-98d5-affdcfbeb924)
-- Cash App: [identity](https://www.fionnbreen.com/project/cash-app-identity)
+- Wise in dark: [signed in on the web](https://mobbin.com/explore/screens/d9223593-f3c2-4a80-819e-959b17c68b82),
+  [developer site](https://docs.wise.com/),
+  [the setting's name and place](https://github.com/darkreader/darkreader/pull/16029)
+  (from the Dark Reader extension; Wise has published nothing found about it)
+- Wise on the web, more: [payment](https://mobbin.com/explore/screens/1aa82fa3-cde8-49e9-840a-66567f8d8940),
+  [filters](https://mobbin.com/explore/screens/a764307a-8324-4fc5-961d-96449d15ed5b),
+  [settings](https://mobbin.com/explore/screens/b84d215c-c0ab-492e-8725-6144f15f078b)
+- GoFundMe Pro: [what is new, first half of 2026](https://pro.gofundme.com/c/blog/new-on-gofundme-pro-h1-2026/)
+- Cash App: [identity](https://www.fionnbreen.com/project/cash-app-identity),
+  [help: account activity](https://cash.app/help/6540-view-cash-app-account-activity)
+- Dark web apps at desktop width, on Mobbin:
+  [Deel](https://mobbin.com/explore/screens/2a8fb1a1-425b-49d9-acbd-f97f2d6a113b),
+  [Databricks](https://mobbin.com/explore/screens/c2906fac-d2b5-461d-a72a-0d01d690e233),
+  [WorkOS](https://mobbin.com/explore/screens/1ab3749b-a6fe-4970-8c29-670228b23c29),
+  [Attio](https://mobbin.com/explore/screens/e1d995d2-5338-40c8-a45e-c4ef66b9da13),
+  [Midday](https://mobbin.com/explore/screens/2bceab44-fef4-4246-a6de-13e9a72bcf6b),
+  [Jobber](https://mobbin.com/explore/screens/ef1dc589-8552-457d-a35e-ac87efff11d1)
 - Material Design 3: [dividers](https://m3.material.io/components/divider/guidelines)
   (read through a search extract, not the full page)
 - Nielsen Norman Group: [data tables](https://www.nngroup.com/articles/data-tables/),

@@ -34,6 +34,7 @@ import LinkMenu, { LINK_MENU_TRIGGER_CLASS } from "../components/LinkMenu";
 import {
   Cell,
   ColumnHeader,
+  PINNED,
   Row,
   RowHeader,
   SortHeader,
@@ -564,7 +565,11 @@ export default function ScansRoute() {
                       column="site"
                       kind="text"
                       wrap="words"
-                      className="sticky left-0 z-[2] bg-surface-muted md:min-w-[15.0625rem] pl-[calc(1rem+var(--target,44px)+0.25rem)]"
+                      data-pinned
+                      className={cn(
+                        PINNED,
+                        "z-[2] bg-surface-muted md:min-w-[15.0625rem] pl-[calc(1rem+var(--target,44px)+0.25rem)]",
+                      )}
                       {...sortProps}
                     >
                       {SORT_LABELS.site}

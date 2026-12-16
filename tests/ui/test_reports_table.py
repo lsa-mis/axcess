@@ -521,8 +521,7 @@ async def test_compare_with_on_each_completed_scan_row(width: int, new_page: Any
     older_button = earlier.get_by_role(
         "button", name="Compare with another report, for Report #20", exact=True
     )
-    # By keyboard: at 320 pixels a click would land on the sticky Site
-    # column, which the scrolled region slides the Actions cell under.
+    # By keyboard, as the rest of this test is.
     await older_button.focus()
     await page.keyboard.press("Enter")
     older_panel = page.locator(f"[id='{await older_button.get_attribute('aria-controls')}']")
@@ -745,8 +744,8 @@ async def test_a_scan_waiting_for_its_connection_says_so_on_reports(new_page: An
     await table.get_by_role("button", name=re.compile("site3.example")).click()
     # The row's badge; a second copy, for the other layout, is hidden at 320 px.
     await playwright_async.expect(
-        table.get_by_label("Scan status: Waiting for connection").locator("visible=true")
-    ).to_have_text("Waiting for connection")
+        table.get_by_text("Waiting for connection", exact=True).locator("visible=true")
+    ).to_have_text("Scan status: Waiting for connection")
     violations = await _run_axe(page)
     assert not violations, _render_violations(violations)
 
@@ -928,8 +927,7 @@ async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
         assert "Continue report #71 (unfinished.example)?" in dialog.message
         await dialog.accept()
 
-    # By keyboard, as the Scan again test does: at 320px a pointer's
-    # scroll-into-view leaves the button under the sticky Site column.
+    # By keyboard, as the Scan again test does.
     page.once("dialog", dismiss)
     await button.focus()
     await page.keyboard.press("Enter")

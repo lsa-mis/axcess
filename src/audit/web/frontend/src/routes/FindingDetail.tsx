@@ -284,6 +284,7 @@ export default function FindingDetailRoute() {
               <Select
                 id="status-select"
                 label="Change status to:"
+                stacked="when-narrow"
                 value={status ?? data.status}
                 onChange={(next) => setStatus(next as FindingStatus)}
                 options={STATUSES.map((s) => ({ value: s, label: STATUS_OPTION_LABEL[s] }))}

@@ -11,6 +11,7 @@ import ExportMenu from "../components/ExportMenu";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
 import {
   Cell,
+  PINNED,
   Row,
   RowHeader,
   SortHeader,
@@ -850,13 +851,14 @@ function IssueTable({
                 align={column === "Priority" ? "left" : undefined}
                 sort={sort}
                 onSort={onSort}
+                data-pinned={column === "Issue" || undefined}
                 className={cn(
                   "px-1.5",
                   // The row header under it (RowHeader) keeps the shared 16px,
                   // so the heading does too, and "Issue type" starts on the
                   // same line as the issue types (the developer's report,
                   // 2026-11-16).
-                  column === "Issue" && "sticky left-0 z-[1] bg-surface-muted px-4",
+                  column === "Issue" && cn(PINNED, "z-[2] bg-surface-muted px-4"),
                   // A number column gets 12px at each side, not 6 and 12: the
                   // heading's words sat 6px from the left line and its arrow
                   // 12px from the right (measured, 2026-11-16), which read

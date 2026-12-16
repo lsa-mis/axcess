@@ -230,6 +230,7 @@ function ProtectedManualCheckCard({
   const isAuthenticationCheck = check.criterion.sc === "3.3.8";
   return (
     <Card
+      as="article"
       className={isAuthenticationCheck ? "border-umich-blue/50 p-4" : "p-4"}
       aria-labelledby={`${selectId}-heading`}
     >

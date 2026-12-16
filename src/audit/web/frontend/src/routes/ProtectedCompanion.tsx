@@ -500,8 +500,8 @@ export default function ProtectedCompanionRoute() {
           </div>
           <span
             className={`inline-flex rounded-full border px-2.5 py-1 text-2xs font-semibold ${status.className}`}
-            aria-label={`Sign-in scan status: ${status.label}`}
           >
+            <span className="sr-only">Sign-in scan status: </span>
             {status.label}
           </span>
         </div>
@@ -529,6 +529,7 @@ export default function ProtectedCompanionRoute() {
       </Card>
 
       <Card
+        as="section"
         className="mb-4 p-4"
         aria-labelledby="protected-scan-progress-title"
         aria-live={scan.protection_status === "running" ? "polite" : undefined}
