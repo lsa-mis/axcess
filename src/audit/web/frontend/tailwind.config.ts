@@ -73,6 +73,7 @@ const config: Config = {
         surface: {
           DEFAULT: v("surface"),
           subtle: v("surface-subtle"),
+          well: v("surface-well"),
           muted: v("surface-muted"),
           lifted: v("surface-lifted"),
           raised: v("surface-raised"),

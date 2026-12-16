@@ -722,8 +722,8 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
   const reportScans = site.scans.filter(isReport);
   return (
     <>
-      {/* An open site takes the shaded stripe whatever its place, so its
-          scan rows' white box stands out from it on every row. */}
+      {/* An open site takes one shade whatever its place, so its scan
+          rows' box stands out from it on every row (OPEN_SITE_SHADE). */}
       <Row index={index} className={cn(expanded && OPEN_SITE_SHADE)}>
         <RowHeader id={rowId} sticky className="min-w-52 max-w-xs py-1 font-normal">
           {/* The site's name toggles its scans too, not only the chevron:
@@ -854,8 +854,12 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
   );
 });
 
-/** The stripe an open site and its scan rows share. */
-const OPEN_SITE_SHADE = "bg-surface-subtle";
+/**
+ * The shade an open site and its scan rows share. In light it is the stripe's
+ * own colour. In dark it is darker than the card, so the box of scans stands
+ * out on it (see --c-surface-well in styles.css).
+ */
+const OPEN_SITE_SHADE = "bg-surface-well";
 
 /**
  * One cell's share of the box drawn around a site's scan rows, so the rows
@@ -864,9 +868,9 @@ const OPEN_SITE_SHADE = "bg-surface-subtle";
  * stay in the table's columns.
  *
  * A box cannot wrap table rows, so each cell paints its piece in a
- * `::before` layer behind its content: white (in dark, a step lighter than
- * the shade round it, because there a thing that stands up is lighter; in the
- * card's own colour it was darker than the shade and read as a hole), with the
+ * `::before` layer behind its content: white (in dark, lighter
+ * than the shade round it, because there a thing that stands up is lighter;
+ * once it was darker than the shade and read as a hole), with the
  * frame's edge on the sides it touches, rounded at the box's four corners, and inset from the
  * table's edges so the open site's shade shows round it: 60px on the left,
  * so the box starts under the site's name like a nested list; 16px on the

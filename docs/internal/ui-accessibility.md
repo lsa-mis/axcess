@@ -114,9 +114,9 @@ the shadow of the sidebar or the top bar, which must keep 4.5:1 (SC 1.4.3, AA).
 Adding a colour means adding it to `TEXT`, `SURFACES`, `TINTS` or
 `OUTLINES`; the helper exits non-zero if any pair falls below its threshold.
 
-On 2026-12-16 it checked 9,360 pairs and none failed. The lowest text
-contrast was 7.29:1 in the light theme and 7.05:1 in the dark theme. In a
-bar's shadow it was 6.84:1 and 5.57:1.
+On 2026-12-16 it checked 10,488 pairs and none failed. The lowest text
+contrast was 7.29:1 in the light theme and 7.31:1 in the dark theme. In a
+bar's shadow it was 6.84:1 and 5.77:1.
 
 axe cannot judge text over a gradient: it lists it as "needs review". The
 helper covers that gap by checking text on each colour the gradient passes

@@ -106,15 +106,16 @@ merge.
 ### Changed
 
 - A new look for the whole app. Cards float on a softly tinted page with wide,
-  faint shadows instead of grey outlines. Page titles are larger and bolder, and
-  report numbers are bolder. Buttons have a quiet fill and no outline, and only
-  text fields keep one. In the dark theme, cards are clearly lighter than the
-  page, main buttons other than New scan are maize, and light blue marks only what
-  you can press and the place you are in, so a report's numbers no longer look
-  like links. The sidebar and the top bar stand above the page on a soft shadow,
-  with no line. Every text colour still has at least 7:1 contrast. The lines
-  between table columns stay. **Contrast** in Settings (**More** and **Most**)
-  and Windows High Contrast bring the outlines back.
+  faint shadows instead of grey outlines. Page titles are larger and bolder,
+  and report numbers are bolder. Buttons have a quiet fill and no outline, and
+  only text fields keep one. In the dark theme, the background is a near-black
+  ink in place of navy, cards are clearly lighter than the page, main buttons
+  other than New scan are maize, and light blue marks only what you can press
+  and the place you are in, so a report's numbers no longer look like links.
+  The sidebar and the top bar stand above the page on a soft shadow, with no
+  line. Every text colour still has at least 7:1 contrast. The lines between
+  table columns stay. **Contrast** in Settings (**More** and **Most**) and
+  Windows High Contrast bring the outlines back.
 - The report's tabs no longer have a line and a pointer under them.
 - A switch with a few choices, as in Settings, shows a tick on the chosen one.
 

@@ -148,6 +148,7 @@
     radial-gradient(min(62rem, 110vw) 34rem at 18% -13rem, rgb(var(--c-wash-cool)), rgb(var(--c-wash-cool) / 0));
   /* A table's shaded rows and a box inside a card, then chips and tracks. */
   --c-surface-subtle: 240 243 248;
+  --c-surface-well: 240 243 248; /* the same shade here; its own in dark */
   --c-surface-muted: 231 236 243;
   /* One step above muted: a quiet button while pointed at, and, in dark, the
      chosen option of a switch. Its own colour, not the line colour it equals in
@@ -208,6 +209,7 @@
   --c-fg-subtle: 17 24 39;
   --c-page: 255 255 255;
   --c-surface-subtle: 255 255 255;
+  --c-surface-well: 255 255 255;
   --c-surface-muted: 255 255 255;
   --c-surface-lifted: 255 255 255;
   --c-border: 75 85 99;
@@ -234,30 +236,44 @@
        raised (a menu), muted (a chip, a table's head). Until December 2026
        surface-subtle was the page's own near-black, so a box inside a card
        looked like a hole cut in it.
-     - A card is 1.27:1 against the page, 11 points of lightness (CIELAB L*).
+     - A card is 1.26:1 against the page, 11 points of lightness (CIELAB L*).
        It is the only thing that shows where a card ends, since there is no
        outline and no shadow, so the step has to be a large one: Wise's is 12
        points (1.32:1) and Cash App's 14 (1.35:1). The themes with a step of 3
        to 5 points (GitHub, Radix, Atlassian) all draw an outline as well. Ours
        was 1.07:1 with an outline, then 1.16:1 (7 points) without one, and
        cards sank into the page.
-     - The surfaces are navy, not the near-neutral greys of Wise and Cash App:
-       the dark theme is the same two brand colours as the light one.
+     - The surfaces are ink: a very dark grey with a trace of the brand's navy
+       (OKLCH chroma 0.014, hue 258). They were navy with twice that (0.029),
+       more blue than 13 of the 15 other dark themes measured on 2026-12-16:
+       GitHub 0.018, Material 3 0.013, Wise 0.006, Linear and Atlassian under
+       0.005.
+       On navy, the light blue of links, New scan and the open tab was one
+       more blue among blues, and five shades of navy in one table looked
+       muddy. On ink, the blue left is something to press or the one chosen.
+       Linear and Atlassian both took blue out of their dark themes as well.
+       Rejected, side by side on Reports and Issues: plain grey (0.006), which
+       no longer looked like the light theme's navy, and full Michigan navy
+       (0.052), which hid the links most. The choice is by eye and by these
+       measurements; no study says which dark hue reads best.
+     - Every surface keeps the same trace of blue. It used to grow with each
+       step up, so the boxes on top looked the bluest.
      - A card has no shadow in dark mode: nothing darker than this page is
        left for a shadow to be. Wise's is `none` in dark too. It has a thin
        light along its top edge instead, as if lit from above (Linear and
        Raycast do this, at 4% to 8% white). Menus and
-       dialogs keep one, in navy-black, because they cover other things. A
+       dialogs keep one, in near-black, because they cover other things. A
        light glow was tried and rejected (2026-10-26): it looked like a
        smudge.
      - Lines come in two strengths. border is a quiet 1.8:1 on a card, for
        dividers, which only decorate (Wise's are 1.9:1, Cash App's 1.6:1).
        border-strong marks fields and checkboxes, so it reaches 3:1 on every
-       surface (3.9:1 on surface-muted; SC 1.4.11 Non-text Contrast, Level AA).
-     - Text is off-white, not white: 236 240 245 is 16.9:1 on the page and
-       13.3:1 on a card, as Wise's is (16.8:1 and 12.8:1), with less glare
-       (halation) for readers with astigmatism. Level Access, "Accessibility for
-       people with astigmatism"
+       surface (4.1:1 on surface-muted; SC 1.4.11 Non-text Contrast, Level AA).
+     - Text is off-white, not white: 238 240 243 is 17.5:1 on the page and
+       13.9:1 on a card, close to Wise's (16.8:1 and 12.8:1). It is meant to
+       glare less (halation) for readers with astigmatism. That is expert advice,
+       not a finding of a study: Level Access, "Accessibility for people with
+       astigmatism"
        (https://www.levelaccess.com/blog/accessibility-for-people-with-astigmatism/).
        The quieter text keeps 7:1 on every surface (SC 1.4.6 Contrast
        (Enhanced), Level AAA). Cash App's grey text is 4.3:1 on its cards,
@@ -284,7 +300,7 @@
   --c-action: 255 203 5;
   --c-action-hover: 255 218 82;
   --c-action-fg: 0 39 76;
-  /* 7.2:1 on surface-muted (dark), 8.2:1 on surface-subtle. */
+  /* 7.5:1 on surface-muted (dark), 8.5:1 on surface-subtle. */
   --c-umich-blue-soft: 174 203 233;
   /* Coverage's ramp turned round: the most automated kind is the lightest,
      the one that stands out most on a dark page. The same five colours and
@@ -308,41 +324,50 @@
   --c-sev-minor: 235 223 145;
   --c-sev-minor-bg: 58 54 24;
   --c-sev-info: 229 231 235;
-  --c-sev-info-bg: 52 63 78;
+  --c-sev-info-bg: 56 61 69;
   --c-ok: 134 239 172; /* 8.5:1 on its tint */
   --c-ok-bg: 18 62 40;
-  --c-page: 9 14 22;
-  --c-wash-cool: 17 31 53;
-  --c-wash-warm: 25 24 24;
-  --c-surface: 29 38 52;
-  --c-surface-subtle: 35 46 62;
+  --c-page: 7 9 13;
+  --c-wash-cool: 16 24 36;
+  --c-wash-warm: 21 20 17;
+  --c-surface: 30 35 41;
+  --c-surface-subtle: 39 43 50;
+  /* The shade round an open site's scans on Reports: the one surface darker
+     than a card, so the box of scans on it stands 1.43:1 off it (13 points of
+     L*). On surface-subtle the step was 1.13:1 and the box did not stand
+     apart (the developer, 2026-12-16). The steps above a card have no room
+     to grow: blue words on surface-muted are near their 7:1 limit. So the
+     shade went down, not the box up, as it does in the light theme. Rejected,
+     side by side: the card's own colour (1.26:1; the open site ran into the
+     row above it) and the page's (1.59:1; a hole in the card). */
+  --c-surface-well: 20 23 29;
   /* Floating panels sit a step above a card (as Atlassian's overlay and
      Material 3's menu layer do); muted stays above raised so a highlighted
      menu item is lighter than its menu, and stops where umich-blue still
-     has 7:1 (7.2:1 here; fg-subtle 7.3:1). */
-  --c-surface-muted: 42 55 73;
-  --c-surface-lifted: 62 77 99; /* fg 7.5:1 */
-  --c-surface-raised: 37 49 65;
+     has 7:1 (7.4:1 here; fg-subtle 7.6:1). */
+  --c-surface-muted: 47 52 59;
+  --c-surface-lifted: 68 74 82; /* fg 7.8:1 */
+  --c-surface-raised: 42 46 53;
   --c-surface-inverse: 207 224 243;
-  --c-surface-inverse-fg: 11 18 27;
-  --c-surface-inverse-fg-subtle: 34 48 63;
-  --c-border: 62 77 99;
-  --c-border-strong: 130 149 174;
-  --c-scrollbar: 104 122 146; /* 3.4:1 on the dark surface */
+  --c-surface-inverse-fg: 11 13 18;
+  --c-surface-inverse-fg-subtle: 39 44 50;
+  --c-border: 68 74 84;
+  --c-border-strong: 139 148 161;
+  --c-scrollbar: 113 121 133; /* 3.6:1 on the dark surface */
   --c-border-focus: 166 203 243;
-  --c-fg: 236 240 245;
-  --c-fg-muted: 214 222 231;
-  --c-fg-subtle: 193 203 215;
-  --c-fg-inverse: 11 18 27;
-  --c-fg-accent: 236 240 245;
+  --c-fg: 238 240 243;
+  --c-fg-muted: 217 221 227;
+  --c-fg-subtle: 197 202 210;
+  --c-fg-inverse: 11 13 18;
+  --c-fg-accent: 238 240 243;
 }
 :root[data-theme="dark"][data-contrast="more"] {
   --c-umich-blue-soft: 166 203 243;
-  --c-fg-muted: 224 230 237;
-  --c-fg-subtle: 209 217 226;
-  --c-border: 130 149 174;
-  --c-border-strong: 160 177 198;
-  --c-scrollbar: 138 156 179;
+  --c-fg-muted: 226 229 235;
+  --c-fg-subtle: 211 216 222;
+  --c-border: 139 148 161;
+  --c-border-strong: 168 176 188;
+  --c-scrollbar: 146 155 168;
   --edge: rgb(var(--c-border-strong));
 }
 :root[data-theme="dark"][data-contrast="high"] {
@@ -357,6 +382,7 @@
   --c-page: 0 0 0;
   --c-surface: 0 0 0;
   --c-surface-subtle: 0 0 0;
+  --c-surface-well: 0 0 0;
   --c-surface-muted: 0 0 0;
   --c-surface-lifted: 0 0 0;
   --c-surface-raised: 0 0 0;

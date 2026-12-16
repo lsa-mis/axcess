@@ -37,6 +37,8 @@ Asked for on 2026-12-16, after seeing the new look in the app:
 | Everything is too rounded. Keep the rest, and put each component's corners back to what they were before the overhaul. | 8 px for cards, buttons, fields and most tags; 5 px for a part inside another shape (a menu's option, a chip on its track). See "Corners" under "The design". |
 | New scan in its old colours. | Navy with a white plus in the light theme, light blue with dark words in the dark theme. It had a maize plus, and was maize in dark. Only New scan: the other main buttons are still maize in dark. |
 | Should the box of scans under an open site be lighter or darker in dark? | Lighter, as a thing that stands up is in dark, and as it is in the light theme. The new dark colours had turned it darker than the shade round it, and it read as a hole. |
+| Research the best palette for the dark theme. | From navy to ink: half the blue in every surface, and a little darker. See "The dark colours". |
+| Is the separation between an open site and its scans too low in dark? | Yes: 1.13:1. The shade round the box is now darker than the card (`surface-well`), so the box stands 1.43:1 off it. It is what the light theme does: a darker shade, a brighter box. Light is unchanged. |
 
 ## What makes those apps look good
 
@@ -157,7 +159,7 @@ points of lightness (CIELAB L*, 0 is black and 100 is white).
 | WorkOS | 1.07:1, 4 points | An outline |
 | Midday, Jobber, Databricks | none | An outline |
 | Axcess before | 1.16:1, 7 points | Its lighter fill only: too little |
-| **Axcess now** | **1.27:1, 11 points** | Its lighter fill only |
+| **Axcess now** | **1.26:1, 11 points** | Its lighter fill only |
 
 So a dark theme either takes a large step or draws an outline. Axcess draws
 none, so it needed the large step.
@@ -166,7 +168,7 @@ Wise's signed-in pages at desktop width, piece by piece:
 
 | Wise, dark, desktop | Axcess |
 | --- | --- |
-| Page `#121512`, cards `#2B2D2A`, a chip on a card one more equal step up (1.37:1). No shadow and no outline anywhere. | The same three steps, in navy. No shadow on cards. |
+| Page `#121512`, cards `#2B2D2A`, a chip on a card one more equal step up (1.37:1). No shadow and no outline anywhere. | The same three steps, in ink (below). No shadow on cards. |
 | Balance, headings and names are plain off-white (18:1 on the page). | The report's numbers and Settings' bold words are off-white now. They were light blue, the colour of a link. |
 | Green only for something to press, or the place you are in. Links are green and underlined. | Light blue only for those two. |
 | The main button is the brand's bright fill with dark words (10:1). | Maize with navy words (9.9:1), except New scan, which is light blue. |
@@ -188,12 +190,66 @@ field at 1.6:1. Level AA asks for 3:1 (SC 1.4.11).
 
 **What was rejected.**
 
-- Neutral grey surfaces, as Wise and Cash App have. Navy keeps dark and light the
-  same brand, and the steps work the same.
+- Fully grey surfaces, as Wise and Cash App have. They no longer looked like the
+  light theme's navy. A trace of it stays: "The dark colours", next.
 - Pure black (Cash App's page). White words on it glare more for readers with
   astigmatism.
 - Removing the sidebar's fill, as Wise does. The developer asked for the sidebar
   to stand apart.
+
+### The dark colours
+
+The developer asked on 2026-12-16 for the best palette for the dark theme. It
+was navy. It is now **ink**: a very dark grey with a trace of the brand's navy.
+
+Fifteen other dark themes were put on one scale with ours. "Blue" is how much
+colour a card holds (OKLCH chroma: 0 is grey). The step is as above.
+
+| | Page | Card | Blue in the card | Step |
+| --- | --- | --- | --- | --- |
+| U-M Library design system | `#001324` | `#00274C` | 0.080 | 1.25:1 |
+| Catppuccin Mocha | `#11111B` | `#1E1E2E` | 0.030 | 1.14:1 |
+| **Axcess, navy (before)** | `#090E16` | `#1D2634` | **0.029** | 1.27:1 |
+| Telegram | `#0E1621` | `#17212B` | 0.024 | 1.12:1 |
+| GitHub, dimmed | `#212830` | `#262C36` | 0.020 | 1.06:1 |
+| GitHub | `#0D1117` | `#151B23` | 0.018 | 1.09:1 |
+| **Axcess, ink (now)** | `#07090D` | `#1E2329` | **0.014** | 1.26:1 |
+| Material 3 | `#141218` | `#211F26` | 0.013 | 1.14:1 |
+| Slack | `#1A1D21` | `#22252A` | 0.010 | 1.10:1 |
+| Wise on the web | `#121512` | `#2B2D2A` | 0.006 | 1.32:1 |
+| Radix slate, Atlassian, iOS, Linear | `#000000` to `#18191A` | `#18191B` to `#1F1F21` | 0.002 to 0.004 | 1.07 to 1.23:1 |
+| Fluent 2, Adobe Spectrum, Notion | `#111111` to `#1F1F1F` | `#1B1B1B` to `#333333` | 0 | 1.08 to 1.30:1 |
+
+GitHub, Radix, Atlassian, Fluent, Adobe, Material and Catppuccin are their
+published values. Slack, Telegram, iOS and Notion come from one article's
+table and Linear from another person's samples, so those may be out of date.
+
+What was wrong with navy: the light blue of a link, New scan and the open tab
+was one more blue among blues, and a table showed five shades of navy at once.
+Atlassian and Linear both say they took blue out of their own dark themes.
+Atlassian's reason is its brand; Linear's is a more neutral look.
+
+How it was chosen: the same lightness with different amounts of blue, side by
+side on Reports, Issues and New scan.
+
+| Tried | Result |
+| --- | --- |
+| Navy (0.029), as it was | Links compete with the background. |
+| Full Michigan navy (0.052) | The most brand, and links stand out least. |
+| Plain grey (0.006) | Links stand out. It no longer looks like Axcess. |
+| **Ink (0.014), and a little darker** | **Links stand out, a trace of navy stays, and text gains contrast.** |
+
+The rest of the palette did not change: light blue, maize, the tags' reds,
+oranges and greens, and Coverage's blues. This is a choice by eye, backed by
+those measurements. No study was found that says which dark hue reads best, or
+that compares black with dark grey in a controlled way.
+
+| | Navy | Ink |
+| --- | --- | --- |
+| Lowest text contrast in the dark theme | 7.05:1 | 7.31:1 |
+| Lowest outline contrast | 3.47:1 | 3.60:1 |
+| Text on a card | 13.3:1 | 13.9:1 |
+| Blue links on a card | 9.0:1 | 9.4:1 |
 
 ### Tables
 
@@ -350,7 +406,8 @@ rules 1 and 2 in every theme.
 | 9 | Second look at desktop, dark themes, and a WCAG AA pass over every screen (2026-12-16) | Done, below |
 | 10 | Calmer title and numbers, and the old corners back (2026-12-16) | Done, below |
 | 11 | Speed check, New scan's old colours, and the box of scans in dark (2026-12-16) | Done, below |
-| 12 | UI tests (`make test`) | **Not run.** They run before a merge (AGENTS.md, Verification). |
+| 12 | Dark colours from navy to ink (2026-12-16) | Done, below |
+| 13 | UI tests (`make test`) | **Not run.** They run before a merge (AGENTS.md, Verification). |
 
 ### What was checked on 2026-12-15
 
@@ -444,6 +501,21 @@ pages were not opened, because the made-up reports have none.
 
 Not run again: axe and the contrast checker. No colour changed.
 
+### What was checked after the dark colours changed
+
+2026-12-16, on the same made-up reports:
+
+- Contrast: 10,488 pairs, none below its limit. Lowest dark text 7.31:1, lowest
+  dark outline 3.60:1. In a bar's shadow, 5.77:1. The light theme is unchanged.
+- axe in the dark theme, with its Level AAA rules on: 29 screens, then eight
+  screens at each of the two stronger contrast settings. No violations. Reports
+  again with a site open, after its shade changed: light, dark, and dark at 390 px.
+- By eye: eight screens, with a site opened on Reports and the filter menu open
+  on Issues.
+
+Not checked: the colour-vision settings by eye (the contrast checker covers
+them), and a dark screen on real low-cost or OLED displays.
+
 ### Speed, before the overhaul and after it
 
 2026-12-16, six screens in a hidden browser without a graphics card, each
@@ -507,6 +579,15 @@ out the menu button, which the pointer rested on in one picture of a pair).
 - Nielsen Norman Group: [data tables](https://www.nngroup.com/articles/data-tables/),
   [aesthetic-usability effect](https://www.nngroup.com/articles/aesthetic-usability-effect/)
 - Enders: [zebra striping](https://alistapart.com/article/zebrastripingmoredataforthecase/)
+- Dark colours: [GitHub Primer](https://github.com/primer/primitives),
+  [Radix](https://github.com/radix-ui/colors),
+  [Catppuccin](https://github.com/catppuccin/palette),
+  [U-M Library](https://design-system.lib.umich.edu/visual-elements/colors/),
+  [a table of twelve apps](https://themeandcolor.com/blog/app-dark-mode-colors),
+  [Atlassian on fewer blue tints](https://community.developer.atlassian.com/t/a-visual-refresh-of-our-ui-foundations-is-coming/84949),
+  [Linear on a more neutral look](https://linear.app/now/how-we-redesigned-the-linear-ui),
+  [Linear's colours, sampled](https://github.com/rebuildup/my-web-2026/pull/299),
+  [a review of the studies](https://csarko.sh/research/check-your-eyes-before-your-theme)
 - Linear: [design refresh](https://linear.app/now/behind-the-latest-design-refresh),
   [how the interface was redesigned](https://linear.app/now/how-we-redesigned-the-linear-ui)
 - Vercel: [web interface guidelines](https://vercel.com/design/guidelines)

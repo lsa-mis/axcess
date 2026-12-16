@@ -64,7 +64,7 @@ def grade(ratio: float, *, large_text: bool = False) -> str:
 
 STYLES = Path(__file__).resolve().parent.parent / "src/audit/web/frontend/src/styles.css"
 
-SURFACES = ("surface", "surface-subtle", "surface-muted", "surface-raised")
+SURFACES = ("surface", "surface-subtle", "surface-well", "surface-muted", "surface-raised")
 # The page and the two ends of the light on it (--wash). The light only moves
 # between these three colours, so text that passes on each passes on all of it.
 PAGE = ("page", "wash-cool", "wash-warm")
