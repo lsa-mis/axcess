@@ -189,17 +189,16 @@ const config: Config = {
         // Consistent Identification, Level AA, and the repo's reuse rule).
         measure: "32em",
       },
-      // Round in steps, so the shape says what a thing is: a pill
-      // (`rounded-full`) is a button, a tab or a chip; `xs` is a field or a
-      // box inside a card; `2xl` is a card. Wise steps the same way (10px
-      // fields, 24px cards, pill buttons). They were 5px and 8px for
-      // everything until December 2026. `xl` is the inside of a card's 1px
-      // border, for a part that fills its corner.
+      // Two corners. `xs` is for a card, a button, a field and most tags;
+      // `2xs` is for a small part inside another shape: a menu's option, a
+      // tab on its track. Wise's steps (pill buttons, 12px fields, 20px
+      // cards) were tried in December 2026, and the developer found
+      // everything too round and asked for these back (2026-12-16). A part
+      // that fills a card's corner is `rounded-[7px]`: 8px less the card's
+      // 1px edge.
       borderRadius: {
-        "2xs": "6px",
-        xs: "12px",
-        xl: "calc(var(--radius-card) - 1px)",
-        "2xl": "var(--radius-card)",
+        "2xs": "5px",
+        xs: "8px",
       },
       // A 14px floor: no text in the app is smaller than `sm`. WCAG sets no
       // minimum size (SC 1.4.4 asks only that text survive 200% zoom), but

@@ -452,7 +452,7 @@ function ReportPane({
           // Ask the panel where it is once it has loaded, in case its first
           // word came before this page was listening.
           onLoad={() => send({ source: PANE_MESSAGE_SOURCE, type: "report" })}
-          className={cn("block w-full rounded-b-xl border-0 bg-page", PANEL_HEIGHT)}
+          className={cn("block w-full rounded-b-xs border-0 bg-page", PANEL_HEIGHT)}
         />
       </Card>
     </section>
@@ -518,7 +518,7 @@ function EmptyPane({
     // fills it (`flex-1`), so the two panels end together. Stacked, it is
     // at least as tall as a frame's minimum, and grows with a long list.
     <section aria-labelledby={headingId} className="flex min-w-0 flex-col">
-      <div className="flex min-h-[28rem] flex-1 flex-col rounded-2xl border-2 border-dashed border-border-strong p-4">
+      <div className="flex min-h-[28rem] flex-1 flex-col rounded-xs border-2 border-dashed border-border-strong p-4">
         {/* `tabIndex={-1}`: a target for focus after Close, not a stop in the tab order. */}
         <h2 ref={heading} id={headingId} tabIndex={-1} className="section-title">
           {title}

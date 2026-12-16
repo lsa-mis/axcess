@@ -445,7 +445,7 @@ export default function ExportMenu({
         aria-labelledby={headingId}
         hidden={!open}
         className={cn(
-          "ax-pop absolute z-30 mt-2 w-[23rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-edge bg-surface-raised shadow-raised",
+          "ax-pop absolute z-30 mt-2 w-[23rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xs border border-edge bg-surface-raised shadow-raised",
           hangLeft ? "left-0" : "right-0",
         )}
       >
@@ -508,7 +508,7 @@ export default function ExportMenu({
                   // would otherwise strike through every line inside it.
                   data-button
                   className={cn(
-                    "flex min-h-target items-start gap-3 rounded-xs px-2.5 py-2 no-underline hover:bg-surface-muted hover:no-underline",
+                    "flex min-h-target items-start gap-3 rounded-2xs px-2.5 py-2 no-underline hover:bg-surface-muted hover:no-underline",
                     state?.kind === "preparing" && "cursor-progress",
                   )}
                 >

@@ -130,7 +130,7 @@ export default function ContinueScanButton({
           onClose={closeDialog}
           // whitespace-normal: the dialog is rendered inside the table's
           // Actions cell, whose no-wrap would otherwise cut its text off.
-          className="w-[min(92vw,32rem)] whitespace-normal rounded-2xl border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
+          className="w-[min(92vw,32rem)] whitespace-normal rounded-xs border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
         >
           <form onSubmit={onSubmit} className="flex flex-col gap-4 px-5 py-4 text-left">
             <h2 id={titleId} className="section-title">

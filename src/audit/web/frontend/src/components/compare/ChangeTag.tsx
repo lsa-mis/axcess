@@ -53,7 +53,7 @@ export default function ChangeTag({
     <span
       title={hint ? CHANGE_HELP[change] : undefined}
       className={cn(
-        "inline-flex items-center rounded-full border border-edge px-2.5 py-0.5 text-2xs font-semibold",
+        "inline-flex items-center rounded-2xs border border-edge px-2.5 py-0.5 text-2xs font-semibold",
         CHANGE_TONE[change],
         className,
       )}

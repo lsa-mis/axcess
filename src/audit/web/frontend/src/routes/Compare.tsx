@@ -651,7 +651,7 @@ function TermsDialog({
       ref={ref}
       aria-labelledby="compare-terms-title"
       onClose={onClose}
-      className="w-[min(92vw,34rem)] rounded-2xl border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
+      className="w-[min(92vw,34rem)] rounded-xs border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
     >
       <div className="flex items-center justify-between gap-4 px-5 pb-1 pt-4">
         <h2 id="compare-terms-title" className="section-title">What these terms mean</h2>

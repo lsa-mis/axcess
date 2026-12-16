@@ -475,10 +475,10 @@ function FindingRow({
               alt=""
               loading="lazy"
               decoding="async"
-              className="h-12 w-[72px] rounded-2xs border border-border bg-white object-contain group-hover:border-umich-blue"
+              className="h-12 w-[72px] rounded-xs border border-border bg-white object-contain group-hover:border-umich-blue"
             />
           ) : (
-            <span className="inline-flex h-12 w-[72px] items-center justify-center rounded-2xs border border-border text-2xs font-normal text-fg-muted no-underline group-hover:border-umich-blue">
+            <span className="inline-flex h-12 w-[72px] items-center justify-center rounded-xs border border-border text-2xs font-normal text-fg-muted no-underline group-hover:border-umich-blue">
               No image
             </span>
           )}

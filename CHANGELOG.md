@@ -106,9 +106,9 @@ merge.
 ### Changed
 
 - A new look for the whole app. Cards float on a softly tinted page with wide,
-  faint shadows instead of grey outlines. Page titles and report numbers are
-  much larger and bolder. Buttons are pills, so a button no longer has the same
-  shape as a text field. In the dark theme, cards are clearly lighter than the
+  faint shadows instead of grey outlines. Page titles are larger and bolder, and
+  report numbers are bolder. Buttons have a quiet fill and no outline, and only
+  text fields keep one. In the dark theme, cards are clearly lighter than the
   page, the main button is maize with navy words, and light blue marks only what
   you can press and the place you are in, so a report's numbers no longer look
   like links. The sidebar and the top bar stand above the page on a soft shadow,

@@ -190,7 +190,7 @@ export default function ImageDetailRoute() {
                 <img
                   src={blobUrl(row.content_hash)}
                   alt=""
-                  className="max-h-80 w-full rounded-2xs border border-border bg-white object-contain"
+                  className="max-h-80 w-full rounded-xs border border-border bg-white object-contain"
                 />
                 <Button type="button" variant="secondary" onClick={() => setViewing(true)}>
                   <Maximize2 className="h-4 w-4" aria-hidden />
@@ -262,7 +262,7 @@ export default function ImageDetailRoute() {
       </Card>
 
       <Card className="mt-8">
-        <div className="flex flex-wrap items-baseline justify-between gap-3 rounded-t-xl px-5 pb-1 pt-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-3 rounded-t-[7px] px-5 pb-1 pt-4">
           <h2 className="section-title">
             {IMAGE_PAGES_COLUMN}
             <span className="ml-2 text-sm font-normal text-fg-muted">

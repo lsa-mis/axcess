@@ -118,7 +118,7 @@ export default function AboutRoute() {
 
       <div
         role="note"
-        className="flex items-start gap-3 rounded-2xl border border-edge bg-umich-blue/10 px-5 py-4 text-sm leading-6 text-fg"
+        className="flex items-start gap-3 rounded-xs border border-edge bg-umich-blue/10 px-5 py-4 text-sm leading-6 text-fg"
       >
         <Info className="mt-1 h-4 w-4 shrink-0 text-fg-muted" aria-hidden />
         <p className="max-w-measure">

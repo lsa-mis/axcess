@@ -373,9 +373,9 @@ const IssuePageRow = memo(function IssuePageRow({
                   key={s}
                   className={
                     isOpen
-                      ? "inline-block rounded-full bg-sev-major-bg px-2 py-0.5 text-2xs text-fg"
+                      ? "inline-block rounded-xs bg-sev-major-bg px-2 py-0.5 text-2xs text-fg"
                       : // fg-muted, not fg-subtle: AAA contrast on a shaded row.
-                        "inline-block rounded-full bg-fg/[0.07] px-2 py-0.5 text-2xs text-fg-muted"
+                        "inline-block rounded-xs bg-fg/[0.07] px-2 py-0.5 text-2xs text-fg-muted"
                   }
                 >
                   {n} {STATUS_LABEL[s]}

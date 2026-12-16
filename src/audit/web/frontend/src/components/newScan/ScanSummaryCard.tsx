@@ -215,7 +215,7 @@ export default function ScanSummaryCard({
         // A scrolling region must be reachable by keyboard (as TableRegion).
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={scrolls ? 0 : undefined}
-        className="rounded-xl focus:outline-none focus-visible:shadow-focus lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto"
+        className="rounded-[7px] focus:outline-none focus-visible:shadow-focus lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto"
       >
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-5 pt-5">
           <h2
@@ -346,7 +346,7 @@ export default function ScanSummaryCard({
           more underneath. They cover nothing a keyboard can reach: the
           summary above holds no controls. */}
       {children && (
-        <div className="rounded-b-xl border-t border-border bg-surface px-5 pb-5 pt-4 lg:sticky lg:bottom-0 lg:shadow-sticky-footer">
+        <div className="rounded-b-[7px] border-t border-border bg-surface px-5 pb-5 pt-4 lg:sticky lg:bottom-0 lg:shadow-sticky-footer">
           {children}
         </div>
       )}

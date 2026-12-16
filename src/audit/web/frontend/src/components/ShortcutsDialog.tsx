@@ -25,7 +25,7 @@ export default function ShortcutsDialog({ open, onClose }: { open: boolean; onCl
       ref={ref}
       aria-labelledby="shortcuts-title"
       onClose={onClose}
-      className="w-[min(92vw,28rem)] rounded-2xl border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
+      className="w-[min(92vw,28rem)] rounded-xs border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
     >
       <div className="flex items-center justify-between gap-4 px-5 pb-1 pt-4">
         <h2 id="shortcuts-title" className="section-title">

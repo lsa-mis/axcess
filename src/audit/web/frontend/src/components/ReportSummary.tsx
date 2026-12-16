@@ -518,7 +518,7 @@ export function ReportNote({
 }) {
   return (
     // Square between rows; the first and last round their outer corners to
-    // the card's (`rounded-xl` is its radius less its 1px edge), so their
+    // the card's (`rounded-[7px]` is its radius less its 1px edge), so their
     // fill does not paint square corners over it. Clear of its own fill and
     // shadow: the group's card has them.
     <Disclosure
@@ -527,7 +527,7 @@ export function ReportNote({
       meta={meta}
       icon={icon}
       headingLevel={2}
-      className="rounded-none border-0 bg-transparent shadow-none first:rounded-t-xl last:rounded-b-xl"
+      className="rounded-none border-0 bg-transparent shadow-none first:rounded-t-[7px] last:rounded-b-[7px]"
     >
       {children}
     </Disclosure>

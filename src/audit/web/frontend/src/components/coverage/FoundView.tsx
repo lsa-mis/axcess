@@ -133,7 +133,7 @@ function Tag({ tone, children }: { tone: "exact" | "estimate" | "criterion"; chi
   return (
     <span
       className={cn(
-        "rounded-full px-2.5 py-0.5 text-xs font-bold",
+        "rounded-2xs px-2.5 py-0.5 text-xs font-bold",
         tone === "exact" && "bg-ok-bg text-ok",
         tone === "estimate" && "bg-sev-major-bg text-sev-major",
         tone === "criterion" && "bg-surface-muted text-fg-muted",

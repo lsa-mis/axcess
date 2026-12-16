@@ -162,7 +162,7 @@ export default function PillGroup<T extends string>({
                 // The radio covers the whole segment, invisible: it is
                 // the control's own hit area and what a tool measures, not
                 // a painted stand-in for a 1 px input hidden elsewhere.
-                className="absolute inset-0 m-0 h-full w-full cursor-[inherit] appearance-none rounded-full opacity-0"
+                className="absolute inset-0 m-0 h-full w-full cursor-[inherit] appearance-none rounded-2xs opacity-0"
               />
               {option.label}
             </label>

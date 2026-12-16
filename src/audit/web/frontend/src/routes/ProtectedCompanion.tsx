@@ -499,7 +499,7 @@ export default function ProtectedCompanionRoute() {
             </div>
           </div>
           <span
-            className={`inline-flex rounded-full border px-2.5 py-1 text-2xs font-semibold ${status.className}`}
+            className={`inline-flex rounded-xs border px-2.5 py-1 text-2xs font-semibold ${status.className}`}
           >
             <span className="sr-only">Sign-in scan status: </span>
             {status.label}

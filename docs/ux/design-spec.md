@@ -1,6 +1,7 @@
 # Axcess UX refresh: design spec (tokens, components, patterns, copy)
 
 Status: Phase 3 input, 2026-09-23. It extends the current Axcess visual language (research.md §3): U-M Blue and Maize, Atkinson Hyperlegible, 8 px radius, 4 px spacing, 44 px targets, soft blue-tinted shadows, neutral status chips and tinted severity chips.
+This is the spec of a mock, kept as written. For how the app looks now (colours, sizes, corners, shadows), read [UI overhaul](../internal/ui-overhaul-plan.md) and `src/audit/web/frontend/src/styles.css`.
 Every change to the current design has an accessibility reason and is logged in §7. Figma file: https://www.figma.com/design/rLrpOJZ73V1qXS4qzy5t3p
 
 Ratios below were computed with the WCAG relative-luminance formula.

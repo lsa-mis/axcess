@@ -87,7 +87,7 @@ export default function ScanTypeTabs({
         {slot && (
           <span
             aria-hidden
-            className="pointer-events-none absolute left-0 top-0 rounded-full bg-umich-blue transition-[transform,width,height] duration-300 ease-out motion-reduce:transition-none"
+            className="pointer-events-none absolute left-0 top-0 rounded-2xs bg-umich-blue transition-[transform,width,height] duration-300 ease-out motion-reduce:transition-none"
             style={{ width: slot.width, height: slot.height, transform: `translate(${slot.left}px, ${slot.top}px)` }}
           />
         )}

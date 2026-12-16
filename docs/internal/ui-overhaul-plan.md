@@ -32,8 +32,9 @@ Asked for on 2026-12-16, after seeing the new look in the app:
 | --- | --- |
 | Set the sidebar and the top bar apart again, with large light shadows and not with lines. | Both have a lighter fill than the page and a shadow that fades out before the content starts. The sidebar lies above the top bar. |
 | The main button is too much. Keep the shape, make it flat. | One solid colour: no gradient, no light along the top, no shadow. |
-| The shadow is too much and the numbers are slightly too big. Look at how the three handle desktop, then iterate. | The bars' shadow is less than half as strong, and a card's two wide layers are about half. The numbers are 40 px, the size of the page title (they were 56 px). See "How the three handle desktop". |
+| The shadow is too much and the numbers are slightly too big. Look at how the three handle desktop, then iterate. | The bars' shadow is less than half as strong, and a card's two wide layers are about half. The numbers went from 56 px to 40 px (28 px since the next request). See "How the three handle desktop". |
 | The title and the numbers are too large and too bold. | Title 32 px, numbers 28 px, both bold. They were 40 px extra bold, all four alike, so nothing led. Screens that set the old size by hand now use the shared `big-number`. |
+| Everything is too rounded. Keep the rest, and put each component's corners back to what they were before the overhaul. | 8 px for cards, buttons, fields and most tags; 5 px for a part inside another shape (a menu's option, a chip on its track). See "Corners" under "The design". |
 
 ## What makes those apps look good
 
@@ -49,7 +50,7 @@ these, not code, colours or fonts.
 | Large text is tight. | Wise: -0.02em at 26 to 40 px, only -0.006em at 14 px; display line height 0.85. Cash App's site: -0.02em and -0.03em are its most used values. | Fonts are spaced for reading sizes. Enlarged, the gaps look loose, so closing them makes a word one shape. Small text is left alone, because tight small text is hard to read. |
 | Tone, not outlines, separates things. | Cash App: white cards on a grey page, no borders (screenshot). Wise: borders are 12% opacity. | Every outline is one more shape to look past. |
 | Shadows are wide but very faint. | Wise cards: `0 2px 12px` and `0 2px 32px`, both at 4%. GoFundMe's strongest: `0 6px 14px` at 10%. | A wide faint shadow reads as light. A dark one reads as dirt. |
-| Very round shapes, in steps. | Wise: 10 px fields, 16 and 24 px cards, 32 px large, full pills for buttons. | A pill is a button, a rounded rectangle is a field, a large radius is a card: shape says what a thing is. |
+| Very round shapes, in steps. | Wise: 10 px fields, 16 and 24 px cards, 32 px large, full pills for buttons. | A pill is a button, a rounded rectangle is a field, a large radius is a card: shape says what a thing is. **Tried here and taken back:** the developer found it too round. |
 | One loud colour, used rarely. | Wise: green only on the main action. GoFundMe: one lime card a screen. | Colour still means something when most of the screen is neutral. |
 
 **The shadows are not what they seem.** The heavy shadows in two of the
@@ -86,7 +87,7 @@ computer (not in git).
 | A little colour in the page itself, not only in its parts. | Attio: a pale blue wash behind its product picture. Stripe: a bold band of colour. | `--wash`: pale blue and a trace of maize that fade into the page. |
 | The sidebar is quieter than the content. | Linear made its sidebar dimmer, its icons smaller and its separators fewer in its latest redesign. | No line, lighter words, thinner icons. It was also the page's own colour at first; since 2026-12-16 it stands above the page (see Decisions). |
 | Movement is short and starts fast. | 100 to 200 ms, easing out. Emil Kowalski: under 300 ms, a press shrinks to 0.97. | 120 to 200 ms, one easing (`--ease`), none with reduced motion. |
-| A corner inside a corner is smaller by the gap between them. | Vercel's guidelines. | 20 px card, 12 px box inside it. |
+| A corner inside a corner is smaller by the gap between them. | Vercel's guidelines. | 8 px track, 5 px chip on it; a part that fills a card's corner takes 7 px, the card's 8 less its 1 px edge. |
 
 Why "calm" looks good: in Tuch and others' 2012 study, people judged pages of
 low or medium visual complexity as more beautiful, within a fraction of a
@@ -117,7 +118,8 @@ What it means here:
   drop from 13% to 5%. They keep one, because the developer asked for it and
   because a white card scrolling under a near-white bar needs an edge.
 - A number is huge only when the page is about that number. A report has three
-  above a table, so they match the title and never exceed it.
+  above a table, so they sit a step under the title: 28 px under 32 px, as Wise's
+  22 px sit under its 30 px.
 
 ### Desktop, a second look
 
@@ -226,15 +228,49 @@ one very dark colour and one very bright one (9.9:1).
 | Part | Before | After |
 | --- | --- | --- |
 | Page | `#F7F9FC` | `#F0F3F8` with a soft light at the top, so white cards stand out without a grey outline |
-| Card | 8 px, grey outline, small shadow | 20 px, hairline, wide layered shadow |
+| Card | 8 px, grey outline, small shadow | 8 px, hairline, wide layered shadow |
 | Dark card | nearly the page's colour, outlined | clearly lighter, a thin light along its top |
-| Button | 8 px rectangle, outlined | pill; the main one flat solid navy (maize in dark), the others a quiet fill |
-| Text field | outline at 1.6 to 1.8:1 (**failed SC 1.4.11**) | 12 px, outline at 3:1 or more |
-| Page title | 28 px semibold | 32 px bold, tight (40 px extra bold until the developer found it too large and heavy, 2026-12-16) |
-| Report numbers | 30 px semibold | 28 px bold, tight, a step under the title (56 px, then 40 px extra bold before) |
+| Button | 8 px rectangle, outlined | 8 px rectangle; the main one flat solid navy (maize in dark), the others a quiet fill, no outline |
+| Text field | outline at 1.6 to 1.8:1 (**failed SC 1.4.11**) | 8 px, outline at 3:1 or more |
+| Page title | 28 px semibold | 32 px bold, tight, at every width |
+| Report numbers | 30 px semibold | 28 px bold, tight, a step under the title |
 | Sidebar, top bar | outlined, shadowed, gradient | lighter than the page, a wide faint shadow, no lines; the current place is a white card |
-| A choice of a few | each screen drew its own | one shape: pills on a recessed track |
+| A choice of a few | each screen drew its own | one shape: chips on a recessed track |
 | Table | fill, lines and outline | white, soft header band, stripes, faint lines, row tint on hover |
+
+### Large text
+
+| Class | Size and weight | For |
+| --- | --- | --- |
+| `page-title` | 32 px bold | The one `h1` of a screen. As tall as a button (44 px), so it lines up with the button beside it. |
+| `big-number` | 28 px bold | Every large number: over a table, in Coverage, in What changed, the scan's percent. |
+| `section-title` | 18 px bold | The heading of a card or section. |
+
+Bold is the heaviest weight in the app, and nothing on a screen is as large as
+its title. Do not set these sizes by hand: some screens did, and their numbers
+would have outgrown the title when it changed. Tried and taken back, because
+the title and three numbers of one size left nothing in the lead: 56 px, then
+40 px extra bold.
+
+### Corners
+
+The same as before the overhaul, by the developer's decision (2026-12-16).
+
+| Corner | Class | For |
+| --- | --- | --- |
+| 8 px | `rounded-xs` | Cards, dialogs, menus, buttons, fields, page numbers, pictures, most tags, the track of a switch |
+| 5 px | `rounded-2xs` | A part inside another shape: a menu's option, a chip on its track. Also checkboxes, key caps, short code, and the How sure, report number and What changed tags |
+| 7 px | `rounded-[7px]` | A part that fills a card's corner: the card's 8 px less its 1 px edge |
+| 12 px | `rounded-xl` | The search window (Ctrl or Cmd+K) only |
+| Full round | `rounded-full` | What was round before: "At page load", small counts, progress bars, the presets in Settings, and the buttons "Issue guidance" and "What do these terms mean?" |
+
+- Tried and taken back: pill buttons and tags, 12 px fields and 20 px cards, as
+  Wise has. Everything looked too round.
+- A button and a field now have the same corners, so the outline tells them
+  apart: a field has one at 3:1 or more, a button has a fill and none.
+- One difference from before: every switch is one shared shape, so Scan type
+  and the New scan choices have the report tabs' corners (8 px track, 5 px
+  chips). They had 6 px and 8 px, a round chip in a squarer track.
 
 ### Where it is in the code
 
@@ -297,8 +333,9 @@ rules 1 and 2 in every theme.
 | 6 | One-off boxes on each screen | Done |
 | 7 | Research into sleek interfaces, then layered shadows, page light, hairlines and movement | Done |
 | 8 | Check: screens in light and dark, 1440 and 320 px, contrast settings, Windows High Contrast | Done, below |
-| 9 | Second look at desktop, dark themes, and a WCAG AA pass over every screen (2026-12-16) | Done, below. Not committed yet. |
-| 10 | UI tests (`make test`) | **Not run.** They run before a merge (AGENTS.md, Verification). |
+| 9 | Second look at desktop, dark themes, and a WCAG AA pass over every screen (2026-12-16) | Done, below |
+| 10 | Calmer title and numbers, and the old corners back (2026-12-16) | Done, below |
+| 11 | UI tests (`make test`) | **Not run.** They run before a merge (AGENTS.md, Verification). |
 
 ### What was checked on 2026-12-15
 
@@ -376,8 +413,27 @@ Not checked: a person using a screen reader, real Windows High Contrast (the
 browser's imitation was used), Safari and Firefox. The sign-in scan's own report
 pages were not opened, because the made-up reports have none.
 
+### What was checked after the title, numbers and corners changed
+
+2026-12-16, on the same made-up reports:
+
+- Corners: about 3,000 on 29 screens, with menus open on four of them, against
+  a build from before the overhaul. They match, apart from the switches named
+  under "Corners", one difference of 1 px, and parts the overhaul added or
+  redrew. This found the focus ring on a fold-out section's header had turned
+  square; it has its 8 px back.
+- Title and numbers, on 16 screens: nothing is as large as the title or bolder.
+- At 320 px: no words cut off on those 16 screens, with normal and with wide
+  text spacing (checked before the corners changed), and no sideways scroll on
+  the four opened after.
+
+Not run again: axe and the contrast checker. No colour changed.
+
 ### Left alone, for the developer to decide
 
+- Outlines on cards and buttons. The developer asked for them back on
+  2026-12-16, then kept that change to corners only. They are still off, except
+  in the contrast settings and Windows High Contrast.
 - The older Findings page cuts long cells with dots. The whole words are on the
   page each row opens.
 - The top bar is empty on Reports, Settings and Coverage at desktop width. Wise

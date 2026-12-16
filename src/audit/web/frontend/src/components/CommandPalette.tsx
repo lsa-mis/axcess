@@ -297,7 +297,7 @@ export default function CommandPalette({
         role="dialog"
         aria-modal="true"
         aria-label="Search everything"
-        className="ax-pop relative z-10 w-full max-w-xl overflow-hidden rounded-2xl border border-edge bg-surface-raised shadow-raised"
+        className="ax-pop relative z-10 w-full max-w-xl overflow-hidden rounded-xl border border-edge bg-surface-raised shadow-raised"
       >
         <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />

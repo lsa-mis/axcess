@@ -22,7 +22,7 @@ export function SeverityChip({ value }: { value: Severity }) {
 /** The neutral chip that workflow states share: one look for every state a
  * person sets, so none of them reads as more urgent than another. */
 const WORKFLOW_CHIP =
-  "inline-flex items-center rounded-full border border-edge bg-fg/[0.07] px-2.5 py-0.5 text-2xs font-medium text-fg-muted";
+  "inline-flex items-center rounded-xs border border-edge bg-fg/[0.07] px-2.5 py-0.5 text-2xs font-medium text-fg-muted";
 
 /** Status chip that uses neutral surfaces, we DON'T color-code status,
  * because status is intentionally user-workflow, not severity. */
@@ -82,7 +82,7 @@ export function ScanTag({ id, className }: { id: number; className?: string }) {
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-edge bg-fg/[0.08] px-2 font-sans text-2xs font-semibold tabular-nums",
+        "inline-flex shrink-0 items-center whitespace-nowrap rounded-2xs border border-edge bg-fg/[0.08] px-2 font-sans text-2xs font-semibold tabular-nums",
         className,
       )}
     >
@@ -92,7 +92,7 @@ export function ScanTag({ id, className }: { id: number; className?: string }) {
 }
 
 /**
- * The shared surface: white on the tinted page, 20px corners, and a wide
+ * The shared surface: white on the tinted page, with a wide
  * faint shadow in layers (in dark mode a lighter surface with a thin light
  * along its top, and no shadow). The tone and the shadow say where it ends;
  * the grey outline it had was one more shape to look past. `border-edge` is
@@ -131,7 +131,7 @@ export function Card({
       className={cn(
         // The fill stops at the edge (`bg-clip-padding`): under a clear edge it
         // showed as a thin white line round a table's grey heading row.
-        "rounded-2xl border border-edge bg-surface bg-clip-padding shadow-card",
+        "rounded-xs border border-edge bg-surface bg-clip-padding shadow-card",
         className,
       )}
       {...rest}
@@ -343,7 +343,7 @@ export function HelpTip({
         // Hidden until placed, so it never shows a frame in the middle of the
         // window first (the browser's default spot for a popover).
         style={{ visibility: "hidden" }}
-        className="m-0 w-[min(26rem,calc(100vw-2rem))] max-h-[min(70vh,36rem)] overflow-y-auto ax-pop rounded-2xl border border-edge bg-surface-raised p-4 text-left text-sm font-normal normal-case leading-relaxed tracking-normal whitespace-normal text-fg shadow-raised [inset:auto]"
+        className="m-0 w-[min(26rem,calc(100vw-2rem))] max-h-[min(70vh,36rem)] overflow-y-auto ax-pop rounded-xs border border-edge bg-surface-raised p-4 text-left text-sm font-normal normal-case leading-relaxed tracking-normal whitespace-normal text-fg shadow-raised [inset:auto]"
       >
         {children}
       </div>
@@ -505,7 +505,7 @@ type Variant = "primary" | "secondary" | "danger" | "ghost";
 type Size = "sm" | "md" | "lg";
 
 const BUTTON_BASE =
-  "inline-flex items-center justify-center gap-2 rounded-full font-semibold transition-[background-color,border-color,box-shadow,transform] duration-150 ease-[var(--ease)] no-underline disabled:cursor-not-allowed disabled:opacity-60 motion-safe:active:scale-[0.97]";
+  "inline-flex items-center justify-center gap-2 rounded-xs font-semibold transition-[background-color,border-color,box-shadow,transform] duration-150 ease-[var(--ease)] no-underline disabled:cursor-not-allowed disabled:opacity-60 motion-safe:active:scale-[0.97]";
 
 const SIZE_CLASSES: Record<Size, string> = {
   // `sm` is sub-44px on its own, callers must wrap in a min-h-target cell
@@ -518,16 +518,17 @@ const SIZE_CLASSES: Record<Size, string> = {
 };
 
 /*
- * A pill. The main button is solid: navy in light mode, maize in dark
+ * The main button is solid: navy in light mode, maize in dark
  * (--c-action, styles.css; the developer's choice, 2026-12-15),
  * so one thing on the screen is loud. It is flat: one colour, no gradient and
  * no shadow, like the pager's current page. It had a light down its face and a
  * shadow of its own colour for a day; the developer found that too much
  * (2026-12-16), and the fill alone already stands out 15:1 from a white card.
  * The others are a quiet fill that fits where they are
- * (`btn-quiet`). Every button was a rectangle with a grey outline until
- * December 2026, the same shape as a field; now a pill is something to press
- * and a rounded rectangle is something to type in. `border-edge` is a
+ * (`btn-quiet`). A button has a field's corners again (the developer found
+ * pills too round, 2026-12-16), so shape does not tell the two apart. The
+ * outline does: a field has one at 3:1 or more, a button has a fill and no
+ * outline, and its words say what it does. `border-edge` is a
  * hairline that turns into a real outline in the contrast settings and
  * Windows High Contrast. A press shrinks the button by 3%, only for readers
  * who have not asked for less motion (SC 2.3.3 Animation from Interactions,
@@ -806,7 +807,7 @@ export function Disclosure({
           aria-expanded={open}
           aria-controls={panelId}
           onClick={() => setOpen((v) => !v)}
-          className="flex min-h-target w-full items-center gap-2 rounded-[inherit] px-5 py-3 text-left text-sm font-semibold text-fg"
+          className="flex min-h-target w-full items-center gap-2 rounded-xs px-5 py-3 text-left text-sm font-semibold text-fg"
         >
           {/* One caret, rotated when open: the turn is the only motion and
               the state is also in aria-expanded and the panel itself. */}
@@ -884,7 +885,7 @@ export function GroupToggle({
       type="button"
       onClick={onToggle}
       aria-expanded={open}
-      className="flex min-h-target w-full items-start gap-3 rounded-xl px-4 py-3 text-left hover:bg-surface-muted focus-visible:outline-offset-[-3px]"
+      className="flex min-h-target w-full items-start gap-3 rounded-[7px] px-4 py-3 text-left hover:bg-surface-muted focus-visible:outline-offset-[-3px]"
     >
       <ChevronRight
         className={cn(
@@ -916,14 +917,14 @@ export function GroupToggle({
 export function AltTag({ value, wrap = false }: { value: string | null; wrap?: boolean }) {
   if (value === null) {
     return (
-      <span className="inline-flex items-center rounded-full border border-edge bg-sev-critical-bg px-2.5 py-0.5 text-2xs font-semibold text-sev-critical">
+      <span className="inline-flex items-center rounded-xs border border-edge bg-sev-critical-bg px-2.5 py-0.5 text-2xs font-semibold text-sev-critical">
         No alt text
       </span>
     );
   }
   if (value === "") {
     return (
-      <span className="inline-flex items-center rounded-full border border-edge bg-fg/[0.07] px-2.5 py-0.5 font-mono text-2xs text-fg-muted">
+      <span className="inline-flex items-center rounded-xs border border-edge bg-fg/[0.07] px-2.5 py-0.5 font-mono text-2xs text-fg-muted">
         alt=&quot;&quot;
       </span>
     );
@@ -977,7 +978,7 @@ export function ScanStatusBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border border-edge px-2.5 py-0.5 text-2xs font-semibold",
+        "inline-flex items-center rounded-xs border border-edge px-2.5 py-0.5 text-2xs font-semibold",
         held ? SCAN_STATUS_CLASS.interrupted : SCAN_STATUS_CLASS[value],
       )}
     >
@@ -1431,7 +1432,7 @@ export function Select({
           aria-labelledby={labelId}
           hidden={!open}
           onMouseDown={(event) => event.preventDefault()}
-          className="absolute left-0 z-30 mt-1.5 max-h-80 w-max min-w-full max-w-[calc(100vw-2rem)] ax-pop overflow-auto rounded-2xl border border-edge bg-surface-raised p-2 shadow-raised"
+          className="absolute left-0 z-30 mt-1.5 max-h-80 w-max min-w-full max-w-[calc(100vw-2rem)] ax-pop overflow-auto rounded-xs border border-edge bg-surface-raised p-2 shadow-raised"
         >
           {options.map((option, index) => (
             // Keyboard selection lives on the trigger, which keeps focus and
@@ -1447,7 +1448,7 @@ export function Select({
               onClick={() => enabled(index) && choose(index)}
               onMouseMove={() => enabled(index) && index !== active && setActive(index)}
               className={cn(
-                "flex min-h-target cursor-pointer items-center gap-2 rounded-xs px-3 py-2 text-sm text-fg",
+                "flex min-h-target cursor-pointer items-center gap-2 rounded-2xs px-3 py-2 text-sm text-fg",
                 index === active && "bg-surface-muted outline outline-2 -outline-offset-2 outline-umich-blue",
                 index === selectedIndex && "font-semibold",
                 option.disabled && "cursor-not-allowed opacity-60",

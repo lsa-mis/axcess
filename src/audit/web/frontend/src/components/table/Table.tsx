@@ -43,11 +43,11 @@ import { StatusMessage } from "../ui";
 /**
  * Rounds a table part's corners when it is the first or last thing in a Card
  * (`data-card`, ../ui.tsx), so its fill follows the card's corners instead of
- * painting square ones over them. `rounded-xl` is the card's radius
- * (`rounded-2xl`) less its 1px edge (tailwind.config.ts). A part that clips
+ * painting square ones over them. `rounded-[7px]` is the card's radius
+ * (`rounded-xs`) less its 1px edge (tailwind.config.ts). A part that clips
  * (the scroll region) clips its rows to the same curve.
  */
-const CARD_EDGE = "[[data-card]>&:first-child]:rounded-t-xl [[data-card]>&:last-child]:rounded-b-xl";
+const CARD_EDGE = "[[data-card]>&:first-child]:rounded-t-[7px] [[data-card]>&:last-child]:rounded-b-[7px]";
 
 /**
  * The one bar over every table: what narrows the rows (search, the Filter
@@ -682,7 +682,7 @@ export function SortHeader<K extends string>({
         className={cn(
           // -mx-1: its padding (the hover fill and focus ring's room) sits
           // outside the words, not in front of them (see the cell above).
-          "group -mx-1 inline-flex min-h-target min-w-target rounded-2xs px-1 text-sm font-semibold normal-case tracking-normal hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:shadow-focus",
+          "group -mx-1 inline-flex min-h-target min-w-target rounded-xs px-1 text-sm font-semibold normal-case tracking-normal hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:shadow-focus",
           right ? "justify-end text-right" : "justify-start text-left",
           // Words in the middle of the target, so every label sits in the
           // middle of the header row (the developer's request, 2026-11-16).

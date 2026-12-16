@@ -380,7 +380,7 @@ function FindingCard({
         // (IssuePageScreenshots.tsx gives the reason).
         <figure className="mt-3">
           <img
-            className="max-h-72 rounded-2xs border border-border"
+            className="max-h-72 rounded-xs border border-border"
             src={blobUrl(finding.screenshot_hash)}
             alt={`Screenshot of the occurrence${finding.screenshot_focused ? " with keyboard focus on it" : ""}. An outline marks where it was found.`}
             loading="lazy"

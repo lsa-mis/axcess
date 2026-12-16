@@ -257,7 +257,7 @@ export default function FindingDetailRoute() {
                 <span className="flex items-center gap-1">
                   <StatusMessage as="span"
                     aria-live="polite"
-                    className="rounded-full bg-umich-maize/60 px-2.5 py-0.5 text-2xs font-semibold text-[#00274C] dark:bg-umich-maize"
+                    className="rounded-xs bg-umich-maize/60 px-2.5 py-0.5 text-2xs font-semibold text-[#00274C] dark:bg-umich-maize"
                   >
                     {toast}
                   </StatusMessage>

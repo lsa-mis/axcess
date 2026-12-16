@@ -117,7 +117,7 @@ export function IssueGuidanceDialog({
       // scrollable-region-focusable), and the header stays pinned. The
       // scroll padding keeps a focused link from scrolling in under that
       // header (SC 2.4.11).
-      className="max-h-[90vh] w-[min(94vw,52rem)] scroll-pt-28 overflow-y-auto rounded-2xl border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
+      className="max-h-[90vh] w-[min(94vw,52rem)] scroll-pt-28 overflow-y-auto rounded-xs border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
     >
       <div className="sticky top-0 z-[1] flex items-start justify-between gap-4 border-b border-border bg-surface-raised px-6 py-4">
         <div className="min-w-0">

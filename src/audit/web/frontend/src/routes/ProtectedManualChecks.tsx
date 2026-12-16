@@ -241,7 +241,7 @@ function ProtectedManualCheckCard({
           </h3>
           <p className="mt-1 max-w-4xl text-sm text-fg-muted">{check.criterion.manual_check}</p>
         </div>
-        <span className="rounded-full bg-surface-muted px-2.5 py-1 text-xs font-semibold text-fg-muted">
+        <span className="rounded-xs bg-surface-muted px-2.5 py-1 text-xs font-semibold text-fg-muted">
           {check.criterion.level} · {check.criterion.method}
         </span>
       </div>

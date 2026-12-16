@@ -156,7 +156,7 @@ function Checks({
                   aria-pressed={on}
                   onClick={() => set({ type: on ? "" : m, criterion: "" })}
                   className={cn(
-                    "h-auto rounded-xs flex-col items-start justify-start gap-1 px-4 py-3 text-left font-normal",
+                    "h-auto flex-col items-start justify-start gap-1 px-4 py-3 text-left font-normal",
                     on && "border-2 border-umich-blue bg-surface-muted",
                   )}
                 >
@@ -237,7 +237,7 @@ function Checks({
                             aria-pressed={on}
                             onClick={() => set({ criterion: c.sc })}
                             className={cn(
-                              "relative h-auto min-h-16 flex-col items-start justify-start gap-1.5 rounded-xs border px-2.5 pb-2 pt-3 text-left",
+                              "relative h-auto min-h-16 flex-col items-start justify-start gap-1.5 border px-2.5 pb-2 pt-3 text-left",
                               // Filled with its kind's step, the text in that
                               // step's own ink (coverageParts.tsx). The border
                               // keeps the near-white step visible on the card.
@@ -485,7 +485,7 @@ function StudyCard({
           <h2 id="study-h" className="section-title">
             Share of real problems Axcess finds
           </h2>
-          <span className="rounded-full bg-sev-major-bg px-2.5 py-0.5 text-xs font-bold text-sev-major">Estimate</span>
+          <span className="rounded-2xs bg-sev-major-bg px-2.5 py-0.5 text-xs font-bold text-sev-major">Estimate</span>
           <span
             className={cn(
               "rounded-full px-2.5 py-0.5 text-xs font-bold",

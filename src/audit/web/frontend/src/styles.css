@@ -178,9 +178,6 @@
   --font-sans: "Atkinson Hyperlegible Next", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
   --target: 44px;
-  /* A card's corner. Parts that fill a card's edge take 1px less (its
-     border), as `rounded-xl` in tailwind.config.ts. */
-  --radius-card: 20px;
   /* Large text is set tighter (tailwind.config.ts, fontSize): fonts are
      spaced for reading sizes, and enlarged, the gaps look loose. A reader
      who asks for more space gets it on headings too: the text spacing and
@@ -654,24 +651,23 @@
     letter-spacing: calc(-0.026em * var(--tight) + var(--track));
   }
 
-  /* A box that knows where it is. On the page it is a card: white, 20px
-     corners, a wide faint shadow. Inside a card, a dialog or another panel it
-     is a quiet tint with 12px corners and no shadow, because white on white
-     with no outline would not show at all. Every box drew an outline until
+  /* A box that knows where it is. On the page it is a card: white, with a
+     wide faint shadow. Inside a card, a dialog or another panel it is a quiet
+     tint with no shadow, because white on white with no outline would not
+     show at all. Every box drew an outline until
      December 2026; this is what lets them go without each screen choosing a
      fill by hand. `:where` adds no weight, so a class on the box still wins.
      Named `ax-`: Tailwind reads `!panel` in a script as its "important"
      marker and makes an `!important` copy of a class called `panel`, which
      then beats every other class. */
   .ax-panel {
+    @apply rounded-xs;
     border: 1px solid var(--edge);
-    border-radius: var(--radius-card);
     background-color: rgb(var(--c-surface));
     background-clip: padding-box;
     box-shadow: var(--shadow-card);
   }
   :where([data-card], dialog, .ax-panel) .ax-panel {
-    border-radius: 12px;
     background-color: rgb(var(--c-surface-subtle));
     box-shadow: none;
   }
@@ -749,17 +745,15 @@
     }
   }
 
-  /* A switch between a few choices: pills on a recessed track, the chosen one
+  /* A switch between a few choices: chips on a recessed track, the chosen one
      filled. One shape for every one of them (report tabs, Scan type, Settings,
-     the trend chart), which each drew their own. The track's corners are half
-     a pill plus its 4px padding, not `rounded-full`, so they stay level with
-     the pills when the row wraps at 320px instead of becoming a tall oval. */
+     the trend chart), which each drew their own. The chip's corner is smaller
+     than the track's, so the two curves run side by side. */
   .segments {
-    @apply flex w-fit max-w-full flex-wrap items-center gap-1 border border-edge bg-surface-muted p-1;
-    border-radius: calc(var(--target, 44px) / 2 + 5px);
+    @apply flex w-fit max-w-full flex-wrap items-center gap-1 rounded-xs border border-edge bg-surface-muted p-1;
   }
   .segment {
-    @apply relative inline-flex min-h-target min-w-target items-center justify-center gap-2 rounded-full px-4 text-sm font-semibold transition-colors duration-200 motion-reduce:transition-none;
+    @apply relative inline-flex min-h-target min-w-target items-center justify-center gap-2 rounded-2xs px-4 text-sm font-semibold transition-colors duration-200 motion-reduce:transition-none;
   }
   /* A tick in front of the chosen one, as GoFundMe Pro and Material 3 draw in
      theirs. With two options ("When pointing", "Always") a fill alone says
@@ -796,10 +790,10 @@
     }
   }
 
-  /* The fill of a secondary button, by the same rule as `ax-panel`: a white pill on the
+  /* The fill of a secondary button, by the same rule as `ax-panel`: white on the
      page (Cash App's), a soft blue tint inside a card (Wise's). Its words are
      `fg`, at 9:1 or more on every one of these fills. Its hairline is too
-     faint to count as an outline: the words and the pill say it is a button,
+     faint to count as an outline: the words and the fill say it is a button,
      and WCAG does not ask for an edge around a control with a text label
      (Understanding SC 1.4.11, paraphrased). A real edge comes back in the
      contrast settings (--edge). */
@@ -835,7 +829,7 @@
   }
   /* Severity chip */
   .sev-chip {
-    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-2xs font-semibold uppercase tracking-wide;
+    @apply inline-flex items-center gap-1 rounded-xs px-2.5 py-0.5 text-2xs font-semibold uppercase tracking-wide;
   }
   .sev-chip--critical {
     @apply bg-sev-critical-bg text-sev-critical;

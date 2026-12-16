@@ -335,7 +335,7 @@ function SettingRow({
                 "segment cursor-pointer gap-0 whitespace-nowrap border px-3.5 text-xs",
                 // Chosen is a raised white card with a border and a tick (the
                 // tick is the shared `segment`'s, styles.css): a change of
-                // shape, not only of colour. Quieter than the filled pill of a
+                // shape, not only of colour. Quieter than the filled chip of a
                 // tab, because this page has a dozen of these and each says
                 // only how things are. Dark: lighter than its track, as a
                 // raised thing is in that theme. It was the card's colour,
@@ -356,7 +356,7 @@ function SettingRow({
                 // label is the radio's own 44 px hit area, in both directions
                 // (min-w-target too: a two-character option such as "On" was
                 // 41 px wide; SC 2.5.5 Target Size (Enhanced), Level AAA).
-                className="absolute inset-0 m-0 h-full w-full cursor-[inherit] appearance-none rounded-full opacity-0"
+                className="absolute inset-0 m-0 h-full w-full cursor-[inherit] appearance-none rounded-2xs opacity-0"
               />
               {option.box !== undefined && (
                 <span

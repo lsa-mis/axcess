@@ -4,7 +4,7 @@ import { ChevronDown } from "lucide-react";
 import { cn } from "../lib/cn";
 
 /**
- * The one segmented switcher: a row of pills on a recessed track, the current
+ * The one segmented switcher: a row of chips on a recessed track, the current
  * one filled UMich Blue (`segments` and `segment`, styles.css).
  *
  * Three of these rows used to exist as three unrelated implementations — the
@@ -264,7 +264,7 @@ function NavTabs({
           <li
             ref={fillRef}
             aria-hidden
-            className="pointer-events-none absolute left-0 top-0 rounded-full bg-umich-blue"
+            className="pointer-events-none absolute left-0 top-0 rounded-2xs bg-umich-blue"
             style={slotStyle(slot)}
           />
         )}

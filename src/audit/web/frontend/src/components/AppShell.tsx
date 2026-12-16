@@ -236,7 +236,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <a
         inert={commandOpen}
         href="#main"
-        className="sr-only-focusable fixed left-2 top-2 z-50 rounded-full bg-umich-blue px-4 py-1.5 text-fg-inverse"
+        className="sr-only-focusable fixed left-2 top-2 z-50 rounded-xs bg-umich-blue px-4 py-1.5 text-fg-inverse"
       >
         Skip to main content
       </a>
@@ -300,8 +300,8 @@ const SIDEBAR_ROW_IDLE = "font-medium text-fg-muted forced-colors:border-[Canvas
  * The current place is a white card, the way Zen marks its selected tab:
  * lighter than the sidebar, no outline. It was filled blue, which is the New
  * scan button's colour, so the place you were in read as another button. It
- * is a wide row with square-ish corners and a bar on its edge, where Search
- * is a pill, so shape as well as colour tells the place from the button.
+ * is a wide row with a bar on its left edge, which no button has, so shape as
+ * well as colour tells the place from a button such as Search.
  *
  * Dark theme: the "white card" is the dark surface there, the same as the
  * sidebar, so the card vanished and its shadow could not show; and the blue
@@ -598,7 +598,7 @@ function Sidebar({
             (toggleShortcut ? " (⌘/Ctrl+B)" : "")
           }
           onClick={onToggle}
-          className="inline-flex min-h-target min-w-target shrink-0 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-umich-blue/10 hover:text-umich-blue"
+          className="inline-flex min-h-target min-w-target shrink-0 items-center justify-center rounded-xs text-fg-muted transition-colors hover:bg-umich-blue/10 hover:text-umich-blue"
         >
           {collapsed ? (
             <PanelLeftOpen className="h-5 w-5" aria-hidden />
@@ -738,7 +738,7 @@ function TopBar({
           aria-expanded={mobileNavOpen}
           aria-controls="mobile-primary-nav"
           onClick={onToggleMobileNav}
-          className="inline-flex min-h-target min-w-target items-center justify-center rounded-full text-fg hover:bg-surface-muted"
+          className="inline-flex min-h-target min-w-target items-center justify-center rounded-xs text-fg hover:bg-surface-muted"
         >
           {mobileNavOpen ? (
             <X className="h-5 w-5" aria-hidden />
@@ -827,7 +827,7 @@ function MobileNav({ pathname, onSearch }: { pathname: string; onSearch: () => v
         // and a shadow to show where it ends. The clip cuts that shadow (and the
         // light it has along its top in the dark theme) off above the menu,
         // where it drew a line between the menu and the bar.
-        "rounded-b-2xl border-b border-border px-3 pb-4 pt-1 text-fg shadow-raised [clip-path:inset(1px_-8rem_-10rem)] md:hidden",
+        "border-b border-border px-3 pb-4 pt-1 text-fg shadow-raised [clip-path:inset(1px_-8rem_-10rem)] md:hidden",
         SHELL_FILL,
       )}
     >

@@ -12,7 +12,7 @@
 >   Jinja routes.
 > - The focus ring is now a 3 px `#00274C` ring (`boxShadow.focus` in
 >   `tailwind.config.ts`). Sections that say `#003f75` describe the old one.
-> - The look changed in December 2026 (soft shadows, few lines, pills, large
+> - The look changed in December 2026 (soft shadows, few lines, large
 >   tight titles). [UI overhaul](ui-overhaul-plan.md) says why and lists the
 >   accessibility rules it keeps.
 > - `tests/ui/test_accessibility_text_spacing.py` does not exist.
@@ -127,7 +127,8 @@ card, chip or button (`--edge`) is decoration: the words inside identify it,
 and SC 1.4.11 does not ask for one. The outline of a field or checkbox
 (`--c-border-strong`) is not, and must reach 3:1. `--edge` becomes a real
 outline in Settings > Contrast (More and Most) and in Windows High Contrast.
-Never use `--edge` around a field.
+Never use `--edge` around a field. A button and a field have the same 8 px
+corners, so that outline is also what tells a field from a button.
 
 **The pinned brand pairs.**
 

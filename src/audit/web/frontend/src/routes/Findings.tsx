@@ -318,7 +318,7 @@ function FindingsTable({
                   </div>
                   <div role="cell">
                     {f.has_svg_text ? (
-                      <span className="flex h-12 w-[72px] items-center justify-center rounded-2xs border border-border bg-umich-blue/10 font-mono text-2xs font-semibold text-fg">
+                      <span className="flex h-12 w-[72px] items-center justify-center rounded-xs border border-border bg-umich-blue/10 font-mono text-2xs font-semibold text-fg">
                         SVG
                       </span>
                     ) : f.content_hash ? (
@@ -329,10 +329,10 @@ function FindingsTable({
                         decoding="async"
                         width={72}
                         height={48}
-                        className="h-12 w-[72px] rounded-2xs border border-border bg-white object-contain"
+                        className="h-12 w-[72px] rounded-xs border border-border bg-white object-contain"
                       />
                     ) : (
-                      <span className="flex h-12 w-[72px] items-center justify-center rounded-2xs border border-border text-fg-subtle">
+                      <span className="flex h-12 w-[72px] items-center justify-center rounded-xs border border-border text-fg-subtle">
                         No image
                       </span>
                     )}

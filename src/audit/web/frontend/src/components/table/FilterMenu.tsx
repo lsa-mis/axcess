@@ -146,7 +146,7 @@ export function FilterMenu({
         aria-controls={panelId}
         onClick={() => setOpen((current) => !current)}
         className={cn(
-          "inline-flex min-h-target items-center gap-2 rounded-full border px-4 text-sm font-semibold focus-visible:outline-none focus-visible:shadow-focus",
+          "inline-flex min-h-target items-center gap-2 rounded-xs border px-4 text-sm font-semibold focus-visible:outline-none focus-visible:shadow-focus",
           active
             ? "border-umich-blue bg-umich-blue/10 text-umich-blue"
             : "btn-quiet border-edge text-fg",
@@ -169,7 +169,7 @@ export function FilterMenu({
       <div
         id={panelId}
         hidden={!open}
-        className="absolute left-0 top-full z-30 mt-2 ax-pop max-h-[70vh] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-edge bg-surface-raised p-4 text-fg shadow-raised"
+        className="absolute left-0 top-full z-30 mt-2 ax-pop max-h-[70vh] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-xs border border-edge bg-surface-raised p-4 text-fg shadow-raised"
       >
         {groups.map((group) =>
           group.dateRange ? (
@@ -241,7 +241,7 @@ export function FilterMenu({
           <button
             type="button"
             onClick={close}
-            className="btn-quiet min-h-target rounded-full border border-edge px-5 text-sm font-semibold text-fg focus-visible:outline-none focus-visible:shadow-focus"
+            className="btn-quiet min-h-target rounded-xs border border-edge px-5 text-sm font-semibold text-fg focus-visible:outline-none focus-visible:shadow-focus"
           >
             Close filters
           </button>

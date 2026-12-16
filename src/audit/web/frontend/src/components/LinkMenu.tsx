@@ -227,7 +227,7 @@ export default function LinkMenu({
             ? { top: place.top, left: place.left, maxHeight: place.maxHeight }
             : { top: 0, left: 0, visibility: "hidden" }
         }
-        className="ax-pop fixed z-30 min-w-[12rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl border border-edge bg-surface-raised p-2 text-left shadow-raised"
+        className="ax-pop fixed z-30 min-w-[12rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xs border border-edge bg-surface-raised p-2 text-left shadow-raised"
       >
         {intro && <p className="whitespace-normal px-2.5 pb-1 pt-1.5 text-xs font-semibold text-fg-muted">{intro}</p>}
         <ul>
@@ -237,7 +237,7 @@ export default function LinkMenu({
                 to={item.to}
                 onClick={() => setOpen(false)}
                 onKeyDown={onLinkKey}
-                className="report-link flex min-h-target items-center rounded-xs px-3 py-2 text-sm font-semibold hover:bg-surface-muted"
+                className="report-link flex min-h-target items-center rounded-2xs px-3 py-2 text-sm font-semibold hover:bg-surface-muted"
               >
                 {item.label}
                 {item.context && <span className="sr-only">{item.context}</span>}
