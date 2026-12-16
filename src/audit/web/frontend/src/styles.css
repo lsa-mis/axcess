@@ -41,13 +41,16 @@
      blur looks like a smudge; a stack looks like depth. Stripe stacks two,
      Attio five and Notion four, and all tint them with their own blue or
      keep them under 5% a layer; ours are navy. Every layer is faint and the
-     widest reaches 64px or more: huge but quiet. Rejected: the heavy shadows
-     in the inspiration pictures, which belong to the phones' backdrop and
-     not to the apps. Dark mode redefines them below. */
+     widest reaches 64px or more: huge but quiet. A card's two wide layers were
+     up to twice as strong until 2026-12-16: fine alone, but beside the bars'
+     shadow they made a grey band, and desktop products use less shadow than
+     phone apps do. Rejected: the heavy shadows in the inspiration pictures,
+     which belong to the phones' backdrop and not to the apps. Dark mode
+     redefines them below. */
   --shadow-sm: 0 1px 2px rgb(0 39 76 / 0.06), 0 4px 10px -3px rgb(0 39 76 / 0.08);
   --shadow-card:
     0 1px 2px rgb(0 39 76 / 0.04), 0 6px 14px -4px rgb(0 39 76 / 0.05),
-    0 20px 40px -12px rgb(0 39 76 / 0.08), 0 40px 72px -28px rgb(0 39 76 / 0.12);
+    0 20px 40px -12px rgb(0 39 76 / 0.05), 0 40px 72px -28px rgb(0 39 76 / 0.06);
   --shadow-raised:
     0 2px 4px rgb(0 39 76 / 0.05), 0 8px 20px -4px rgb(0 39 76 / 0.1),
     0 28px 56px -12px rgb(0 39 76 / 0.2), 0 64px 96px -32px rgb(0 39 76 / 0.28);
@@ -55,19 +58,23 @@
   --shadow-2xl: var(--shadow-raised);
   --shadow-nav-current: var(--shadow-sm);
   --shadow-card-hover:
-    0 2px 4px rgb(0 39 76 / 0.05), 0 10px 22px -4px rgb(0 39 76 / 0.09),
-    0 30px 56px -12px rgb(0 39 76 / 0.14), 0 56px 88px -32px rgb(0 39 76 / 0.18);
+    0 2px 4px rgb(0 39 76 / 0.05), 0 10px 22px -4px rgb(0 39 76 / 0.08),
+    0 30px 56px -12px rgb(0 39 76 / 0.09), 0 56px 88px -32px rgb(0 39 76 / 0.1);
   /* The sidebar and the top bar (`ax-bar`) lift off the page with no line (the
      developer's request, 2026-12-16): a crisp layer at the edge and a wide,
-     faint one. It fades out within 40px, the gap between the sidebar and the
-     page's content. A wider one (88px) was tried and rejected: it lay over the
-     titles and numbers beside it and dimmed them, most in the dark theme. Each
-     spreads evenly, not to one side: an offset would leave it fading out at
-     the window's corners. Words scrolling under the top bar pass through its
-     shadow, so audits/contrast_helper.py checks that they keep 4.5:1 at its
-     darkest (SC 1.4.3 Contrast (Minimum), Level AA). */
-  --shadow-sidebar: 0 0 3px rgb(0 39 76 / 0.06), 0 0 40px 4px rgb(0 39 76 / 0.13);
-  --shadow-topbar: 0 0 3px rgb(0 39 76 / 0.06), 0 0 36px 2px rgb(0 39 76 / 0.11);
+     faint one. Their lighter fill does most of the separating and the shadow
+     only hints at it, as in GoFundMe Pro, whose white sidebar on a pale grey
+     page has no shadow at all and whose top bar has a thin one. It fades out
+     within 32px, less than the gap between the sidebar and the page's content.
+     Tried and rejected the same day: the same shape at more than twice the
+     strength (13%), which read as a grey band down the sidebar, and one 88px
+     wide, which dimmed the titles and numbers beside it. Each spreads evenly,
+     not to one side: an offset would leave it fading out at the window's
+     corners. Words scrolling under the top bar pass through its shadow, so
+     audits/contrast_helper.py checks that they keep 4.5:1 at its darkest (SC
+     1.4.3 Contrast (Minimum), Level AA). */
+  --shadow-sidebar: 0 0 2px rgb(0 39 76 / 0.05), 0 0 32px rgb(0 39 76 / 0.05);
+  --shadow-topbar: 0 0 2px rgb(0 39 76 / 0.05), 0 0 28px rgb(0 39 76 / 0.045);
   --shadow-sticky-footer: 0 -10px 16px -12px rgba(0, 39, 76, 0.28);
   --shadow-switch-knob: 0 1px 2px rgba(0, 0, 0, 0.3);
   --c-umich-blue: 0 39 76;
@@ -247,8 +254,8 @@
     inset 0 1px 0 rgb(255 255 255 / 0.07), 0 8px 20px -4px rgb(2 6 12 / 0.5),
     0 28px 64px -12px rgb(2 6 12 / 0.7);
   --shadow-card-hover: inset 0 1px 0 rgb(255 255 255 / 0.12);
-  --shadow-sidebar: 0 0 3px rgb(2 6 12 / 0.16), 0 0 40px 4px rgb(2 6 12 / 0.32);
-  --shadow-topbar: 0 0 3px rgb(2 6 12 / 0.16), 0 0 36px 2px rgb(2 6 12 / 0.26);
+  --shadow-sidebar: 0 0 2px rgb(2 6 12 / 0.12), 0 0 32px rgb(2 6 12 / 0.24);
+  --shadow-topbar: 0 0 2px rgb(2 6 12 / 0.12), 0 0 28px rgb(2 6 12 / 0.2);
   --shadow-sticky-footer: 0 -10px 16px -12px rgb(2 6 12 / 0.7);
   --shadow-switch-knob: 0 1px 2px rgb(2 6 12 / 0.6);
   --c-umich-blue: 158 197 238;
@@ -593,9 +600,14 @@
   }
   /* A number that is the point of its part of the screen. Its own digit
      widths, not `tabular-nums`: equal widths line up a column of numbers,
-     and there is only one here, where they left gaps round every 1. */
+     and there is only one here, where they left gaps round every 1. As large
+     as the page title and never larger, so the title still leads and three
+     numbers in a row read as facts about it. They were 56px for a day, which
+     the developer thought slightly too big (2026-12-16). Wise's web account
+     keeps its large number for a page about one balance (about 42px); several
+     side by side are about 22px, under a 30px title. */
   .big-number {
-    @apply text-4xl font-extrabold leading-none text-umich-blue sm:text-5xl;
+    @apply text-3xl font-extrabold leading-none text-umich-blue sm:text-4xl;
   }
 
   /* A box that knows where it is. On the page it is a card: white, 20px

@@ -230,14 +230,12 @@ const config: Config = {
         // reader who asks for more space (SC 1.4.12 Text Spacing, Level AA).
         // Line height stays at 1.1 or more from a title down, not Wise's
         // 0.85: a long title wraps here, and its lines must not touch.
-        // `5xl` is for a number on one line only. `lg` keeps 1.5, because
-        // paragraphs use it (SC 1.4.8, Level AAA).
+        // `lg` keeps 1.5, because paragraphs use it (SC 1.4.8, Level AAA).
         lg: ["1.125rem", { lineHeight: "1.5", letterSpacing: tracking(-0.012) }],
         xl: ["1.25rem", { lineHeight: "1.35", letterSpacing: tracking(-0.016) }],
         "2xl": ["1.5rem", { lineHeight: "1.25", letterSpacing: tracking(-0.022) }],
         "3xl": ["2rem", { lineHeight: "1.15", letterSpacing: tracking(-0.03) }],
         "4xl": ["2.5rem", { lineHeight: "1.1", letterSpacing: tracking(-0.035) }],
-        "5xl": ["3.5rem", { lineHeight: "1", letterSpacing: tracking(-0.045) }],
       },
     },
   },

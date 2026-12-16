@@ -116,7 +116,7 @@ Adding a colour means adding it to `TEXT`, `SURFACES`, `TINTS` or
 
 On 2026-12-16 it checked 9,336 pairs and none failed. The lowest text
 contrast was 7.29:1 in the light theme and 7.07:1 in the dark theme. In a
-bar's shadow it was 6.38:1 and 4.78:1.
+bar's shadow it was 6.84:1 and 5.50:1.
 
 axe cannot judge text over a gradient: it lists it as "needs review". The
 helper covers that gap by checking text on each colour the gradient passes

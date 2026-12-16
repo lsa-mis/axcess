@@ -30,8 +30,9 @@ Asked for on 2026-12-16, after seeing the new look in the app:
 
 | Request | Done |
 | --- | --- |
-| Set the sidebar and the top bar apart again, with large light shadows and not with lines. | Both have a lighter fill than the page and a shadow that fades out over 40 px. The sidebar lies above the top bar. |
+| Set the sidebar and the top bar apart again, with large light shadows and not with lines. | Both have a lighter fill than the page and a shadow that fades out before the content starts. The sidebar lies above the top bar. |
 | The main button is too much. Keep the shape, make it flat. | One solid colour: no gradient, no light along the top, no shadow. |
+| The shadow is too much and the numbers are slightly too big. Look at how the three handle desktop, then iterate. | The bars' shadow is less than half as strong, and a card's two wide layers are about half. The numbers are 40 px, the size of the page title (they were 56 px). See "How the three handle desktop". |
 
 ## What makes those apps look good
 
@@ -93,6 +94,31 @@ second, and pages that looked the way they expected did better too (read from
 the abstract and search extracts, not the full paper). Fewer outlines is the
 simplest way to lower complexity without hiding anything.
 
+### How the three handle desktop
+
+Looked at on 2026-12-16: their public pages at 1440 px, at rest and scrolled,
+measured in a browser, and pictures of the signed-in web apps published by
+Mobbin (Wise), SaaSFrame (GoFundMe's organizer dashboard) and a designer of
+GoFundMe's design system (GoFundMe Pro). Those pictures have no dates, so the
+live apps may differ by now. They are in `artifacts/inspo/research/desktop/` on
+the developer's computer. Sizes read off a picture are marked "about".
+
+| | Sidebar against the page | Top bar | Numbers |
+| --- | --- | --- | --- |
+| Wise, signed in | No line and no shadow. Since the rebrand it is the page's own white; before, it was a pale grey, 1.09:1. | No line or shadow. The help site has a 1 px line at 12%. | One balance alone on its page: about 42 px. Several side by side: about 22 px, under a 30 px title. |
+| GoFundMe | Organizer dashboard: no line, no shadow. Pro: white beside a pale grey page (1.10:1), no shadow. | No shadow at rest. Once the page scrolls: `0 6px 14px` at 10%. Pro: a thin, soft one. | The title is the largest thing on the page. |
+| Cash App | No picture of its signed-in web app was found. | Public pages: see-through, no shadow. | Public pages: 40 px, regular weight. |
+
+What it means here:
+
+- On a desktop, colour separates the parts and a shadow only hints at it. The
+  heavy depth belongs to phone apps, where one card fills the screen.
+- Axcess's bars are already 1.07:1 lighter than the page, so their shadow could
+  drop from 13% to 5%. They keep one, because the developer asked for it and
+  because a white card scrolling under a near-white bar needs an edge.
+- A number is huge only when the page is about that number. A report has three
+  above a table, so they match the title and never exceed it.
+
 ### Tables
 
 Wise's own `Table` component: a tinted frame (16 px radius, 8 px padding)
@@ -133,7 +159,7 @@ one very dark colour and one very bright one (9.9:1).
 | Button | 8 px rectangle, outlined | pill; the main one flat solid navy (maize in dark), the others a quiet fill |
 | Text field | outline at 1.6 to 1.8:1 (**failed SC 1.4.11**) | 12 px, outline at 3:1 or more |
 | Page title | 28 px semibold | 40 px extra bold, tight (32 px on a phone) |
-| Report numbers | 30 px semibold | 56 px extra bold, tight (40 px on a phone) |
+| Report numbers | 30 px semibold | 40 px extra bold, tight (32 px on a phone), as large as the title |
 | Sidebar, top bar | outlined, shadowed, gradient | lighter than the page, a wide faint shadow, no lines; the current place is a white card |
 | A choice of a few | each screen drew its own | one shape: pills on a recessed track |
 | Table | fill, lines and outline | white, soft header band, stripes, faint lines, row tint on hover |
@@ -216,11 +242,11 @@ On 2026-12-16, after the sidebar, top bar and main button changed:
 
 - Contrast: 9,336 pairs, none below its limit. The count grew because every text
   pair is now also checked inside the bars' shadows, where words only pass
-  through while scrolling. The limit there is AA's 4.5:1; the lowest is 6.38:1
-  in light and 4.78:1 in dark.
+  through while scrolling. The limit there is AA's 4.5:1; the lowest is 6.84:1
+  in light and 5.50:1 in dark.
 - axe, on the same 18 screens and four settings: no violations.
 - A first version of the shadow, 88 px wide, dimmed the page title and the first
-  number in the dark theme. It now ends where the content starts.
+  number in the dark theme. It now ends before the content starts.
 - The browser's imitation of Windows High Contrast showed that the plus sign on
   New scan was navy on black in the dark theme, and it is all that shows on the
   collapsed sidebar. It now takes the button's own text colour there.
@@ -244,7 +270,13 @@ These were there before and are outside this request:
 - Wise: [components](https://www.npmjs.com/package/@transferwise/components),
   [type case study](https://nessgrixti.com/portfolio/wise-typography/),
   [rebrand interview](https://the-brandidentity.com/interview/how-the-ragged-edge-and-wise-teams-came-together-to-craft-a-pivotal-rebrand-for-the-worlds-money)
-- GoFundMe: [rebrand case study](https://www.lancebarrera.com/gofundme-rebrand)
+- GoFundMe: [rebrand case study](https://www.lancebarrera.com/gofundme-rebrand),
+  [design system, with GoFundMe Pro](https://www.lancebarrera.com/gofundme-design-system),
+  [organizer dashboard](https://www.saasframe.io/examples/gofundme-dashboard)
+- Wise signed in on the web, on Mobbin:
+  [account](https://mobbin.com/explore/screens/1e993687-25cd-4c48-9e6b-42762db4f1b9),
+  [one balance](https://mobbin.com/explore/screens/d1fa0412-38fe-4fa9-8bcd-3fe8d52dc910),
+  [before the rebrand](https://mobbin.com/explore/screens/38a08ae6-d0d9-49fa-98d5-affdcfbeb924)
 - Cash App: [identity](https://www.fionnbreen.com/project/cash-app-identity)
 - Material Design 3: [dividers](https://m3.material.io/components/divider/guidelines)
   (read through a search extract, not the full page)
