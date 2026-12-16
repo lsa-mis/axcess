@@ -993,6 +993,59 @@ def image_checked(_given: catalogue.ImageCheckAlt, result: Any) -> Iterator[str]
     yield PAGE_TEXT_NOTICE
 
 
+#: Why a run cannot start, and how one ended, as the Images tab says it
+#: (lib/terms.ts, ALT_CHECK_ALL_BLOCKED_LABEL and ALT_CHECK_ALL_END_LABEL).
+_ALL_ALT_BLOCKED = {
+    "check_off": "The local AI check is off, so no alt text can be suggested.",
+    "protected": "Images in a protected report are not sent to a model.",
+    "not_a_report": "This works once the scan has ended and saved pages.",
+    "service_stopped": "The private AI service on this computer is not ready yet. To start it: "
+    "axcess ai start",
+    "busy": "The local AI model is suggesting alt text for another report. Start when that ends.",
+    "nothing_left": "Every image the model can look at has suggested alt text.",
+}
+_ALL_ALT_ENDED = {
+    "model_stopped": " The local AI model could not answer three images in a row. Check that it "
+    "is running, then start again.",
+    "report_gone": " This report was deleted.",
+    "error": " Something went wrong in Axcess. You can start again from here.",
+}
+
+
+def all_alt_checked(given: catalogue.ImageCheckAllAlt, result: Any) -> Iterator[str]:
+    run, written = result["images_in_this_run"], result["suggestions_written"]
+    unanswered = result["images_not_answered"]
+    if result["state"] in ("running", "waiting"):
+        yield f"{written:,} of {_count(run, 'suggestion')} written."
+        if result["state"] == "waiting":
+            yield "Waiting: a scan is running. This carries on when the scan ends."
+        elif result["seconds_left"] is not None:
+            yield f"Time left: about {_count(max(1, round(result['seconds_left'] / 60)), 'minute')}"
+        yield f"To see how far it is: axcess image check-all-alt-status {given.report}"
+        yield f"To stop it: axcess image check-all-alt-stop {given.report}"
+        return
+    if result["state"] == "ended":
+        ended = result["ended_because"]
+        done = "Done." if ended == "finished" else "Stopped."
+        why = _ALL_ALT_ENDED.get(ended, "")
+        yield f"{done} {written:,} of {_count(run, 'suggestion')} written.{why}"
+        if unanswered:
+            yield f"The model could not answer for {_count(unanswered, 'image')}."
+    if result["can_start"]:
+        yield f"{_count(result['images_to_ask_about'], 'image')} without a suggestion."
+        yield f"To start: axcess image check-all-alt {given.report}"
+    elif result["cannot_start_because"]:
+        yield _ALL_ALT_BLOCKED[result["cannot_start_because"]]
+    if result["images_left_out"]:
+        yield (
+            f"The model cannot look at {_count(result['images_left_out'], 'image')} (drawn in the "
+            "page code, or not saved). Check their alt text by hand."
+        )
+    if written:
+        yield "A person must check each suggestion before using it."
+    yield f"In the app: {result['app_address']}"
+
+
 def image_statuses(_given: catalogue.ImageStatuses, result: Any) -> Iterator[str]:
     if not result["images"]:
         yield "No images with text match."

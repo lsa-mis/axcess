@@ -2,6 +2,8 @@ import type {
   AiInstallState,
   AiInstallStep,
   AiTierId,
+  AltCheckAllBlocked,
+  AltCheckAllEndReason,
   AltVerdict,
   AltVerdictSource,
   AxeImpact,
@@ -661,6 +663,52 @@ export const ALT_VERDICT_SOURCE_LABEL: Record<AltVerdictSource, string> = {
   page_code: "From the page code",
   text_match: "Compared with the text in the image",
   local_model: "Local AI model: check before you rely on it",
+};
+
+/**
+ * Why "Suggest alt text for all images" (the Images tab's card) cannot start
+ * now, as a sentence of its own. "check_off", "protected" and "not_a_report"
+ * are the one-image check's reasons too, in the server's words
+ * (alt_check_all.py), so a row's button and the card say the same thing.
+ * For "busy" the card names the report and links to it; this sentence is
+ * for when it cannot.
+ *
+ * "service_stopped" does not use the server's words ("is not running. Start
+ * it in Settings"). The card shows the shared AI state right under this
+ * sentence (components/AiStatus.tsx): "AI is starting" while the service
+ * loads when the app opens, or "Start AI again" when it has stopped. Seen
+ * with the server in the desktop app's mode on 2026-12-08: "is not running.
+ * Start it in Settings" stood directly above "AI is starting". "Not ready
+ * yet" is true in both cases, and sends nobody to Settings for a button
+ * that is already under it. The words are the fix suggestion note's for the
+ * same state (FixSuggestion.tsx, which dropped "start it in Settings" on
+ * 2026-11-17), so the state reads the same in both places (WCAG 2.2 SC 3.2.4
+ * Consistent Identification, Level AA).
+ */
+export const ALT_CHECK_ALL_BLOCKED_LABEL: Record<AltCheckAllBlocked, string> = {
+  check_off: "The local AI check is off, so no alt text can be suggested here.",
+  protected: "Images in a protected report are not sent to a model.",
+  not_a_report: "This works once the scan has ended and saved pages.",
+  service_stopped:
+    "The private AI service on this computer is not ready yet, so no alt text can be suggested now. Starting it never downloads anything.",
+  busy: "The local AI model is suggesting alt text for another report. You can start here when that ends.",
+  nothing_left: "Every image the model can look at has suggested alt text.",
+};
+
+/**
+ * Why a run of "Suggest alt text for all images" ended before its last
+ * image, as a sentence after the count ("Stopped at 34 of 114 images.").
+ * Empty where the count says it all: the person stopped it, or it finished.
+ * "Three images in a row" is the server's limit (FAILURES_IN_A_ROW in
+ * alt_check_all.py): a timeout, no answer, or an answer it could not use.
+ */
+export const ALT_CHECK_ALL_END_LABEL: Record<AltCheckAllEndReason, string> = {
+  finished: "",
+  stopped: "",
+  model_stopped:
+    "The local AI model could not answer three images in a row. Check that it is running, then carry on.",
+  report_gone: "This report was deleted.",
+  error: "Something went wrong in Axcess. You can carry on from here.",
 };
 
 /**

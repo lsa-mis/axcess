@@ -92,6 +92,20 @@ export function ScanTag({ id, className }: { id: number; className?: string }) {
 }
 
 /**
+ * The look of an area the AI writes in: a box tinted blue, so AI-written
+ * content is never mistaken for what the scan found. The area's heading and
+ * its sparkle icon say it as well as the tint, so colour is not the only cue
+ * (SC 1.4.1 Use of Color, Level A).
+ *
+ * Shared, so every AI area is identified the same way (SC 3.2.4 Consistent
+ * Identification, Level AA): the AI suggestion panel (FixSuggestion.tsx,
+ * where these classes were written) and the Images tab's "Suggested alt
+ * text" card (SuggestAllAltText.tsx). Put it on a native <section> named
+ * by its heading, as both do.
+ */
+export const AI_PANEL = "rounded-xs border border-edge bg-umich-blue/[0.08] p-4";
+
+/**
  * The shared surface: white on the tinted page, with a wide
  * faint shadow in layers (in dark mode a lighter surface with a thin light
  * along its top, and no shadow). The tone and the shadow say where it ends;

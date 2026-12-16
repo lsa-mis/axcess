@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../api/client";
@@ -16,6 +16,11 @@ import {
 import FileDownload from "../components/FileDownload";
 import ReportHeader from "../components/ReportHeader";
 import { SummaryStat } from "../components/ReportSummary";
+import SuggestAllAltText, {
+  RUN_FAILED_NOTE,
+  altCheckAllKey,
+  useAltCheckAll,
+} from "../components/SuggestAllAltText";
 import Tabs from "../components/Tabs";
 import { PagedTable } from "../components/TablePagination";
 import {
@@ -68,17 +73,58 @@ import type { AltVerdict, ImageGroup, ImageGroupCounts, ReportImage, ReportImage
  * never shown as if it were a measured fact, and colour is never the only
  * signal (SC 1.4.1 Use of Color, Level A): every chip carries its words.
  *
- * The model runs only when a person presses a row's button, never on load:
- * it sends the image to the model the administrator set up, takes up to a
- * minute or more, and its answer is a lead, not a result. Pressing it
- * announces progress in a polite live region (SC 4.1.3 Status Messages,
- * Level AA) and, when the answer comes, moves focus to it, so focus is not
- * lost when the button is replaced (SC 2.4.3 Focus Order, Level A). A
- * failure is visible text in the row and is also announced.
+ * The model runs only when a person presses a button, never on load: a
+ * row's button for one image, or the "Suggested alt text" card's button for
+ * every image in the report that has none yet (SuggestAllAltText.tsx, the
+ * developer's request, 2026-12-08; until then, only a row's button). It
+ * sends the image to the model the administrator set up, takes up to a
+ * minute or more for each image, and its answer is a lead, not a result.
+ * Pressing a row's button announces progress in a polite live region (SC
+ * 4.1.3 Status Messages, Level AA) and, when the answer comes, moves focus
+ * to it, so focus is not lost when the button is replaced (SC 2.4.3 Focus
+ * Order, Level A). A failure is visible text in the row and is also
+ * announced.
+ *
+ * While the card's run works, the table fills in by itself: each time the
+ * run has finished another image, the list is fetched again and the row
+ * shows its answer. The developer chose this (2026-12-08) over the table
+ * staying still until a person presses "Show the new suggestions", which
+ * was offered as the steadier choice for people who use a screen magnifier
+ * or a screen reader: rows grow as answers arrive, and a row whose verdict
+ * the model changes moves to its new place in the order, as it does after a
+ * row's own check. What keeps that safe:
+ *
+ * - Focus is never moved by a refresh, and never lost to one (SC 2.4.3
+ *   Focus Order, Level A). If the control that had focus is gone afterwards,
+ *   focus goes back to it where its row now is; to the answer, when it was
+ *   the "Suggest alt text" button the answer replaced; or to the table, when
+ *   its row left this page of the list (the order changed, or the row no
+ *   longer matches the filter). That last move is one the person did not
+ *   make and cannot see the reason for by sound, so the live region says
+ *   what happened and where they are now (SC 4.1.3 Status Messages, Level
+ *   AA). Rejected: leaving focus on the page's start, which loses their
+ *   place in the table, and following the row to its new page, which would
+ *   change the page of the list without the person asking (SC 3.2.5 Change
+ *   on Request, Level AAA, paraphrased: a change of context happens only
+ *   when the person asks for it).
+ * - A refresh of the list already on screen does not mark the table busy or
+ *   lock the pager, so neither flickers every few seconds; both still lock
+ *   while a different list loads (another page, group, filter or search).
+ * - Nothing is announced for each image: the card says the start, each
+ *   quarter and the end in the one live region (SC 4.1.3).
+ * - The row the run is on shows its button's own "Checking…", and that
+ *   button does nothing until the run has moved on, so one image is not
+ *   asked about twice. Every other row's button keeps working; the server
+ *   lets it go before the run's next image.
+ * - A row the run could not answer says so under its button.
  */
 
 const PAGE_SIZE = 25;
 const PAGER_ID = "pager-report-images";
+// Said when a refresh during a run takes the row that had focus off this
+// page of the list, and focus goes to the table (see the route comment).
+const ROW_LEFT_PAGE =
+  "The row you were on is no longer on this page of the table. The table changes as suggestions arrive. You are now at the start of the table.";
 const GROUPS: ImageGroup[] = ["with_text", "missing_alt", "with_alt"];
 const VERDICTS: AltVerdict[] = ["needs_alt", "needs_better", "not_checked", "good"];
 
@@ -150,6 +196,9 @@ export default function ImagesRoute() {
       );
       setFocusId(image.image_id);
       void queryClient.invalidateQueries({ queryKey: ["report-images", id] });
+      // The card above says how many images have no suggestion yet, in its
+      // sentence and on its button: one fewer now.
+      void queryClient.invalidateQueries({ queryKey: altCheckAllKey(id) });
     },
     onError: (error, image) => {
       const message =
@@ -160,6 +209,64 @@ export default function ImagesRoute() {
       setAnnouncement(`The check of ${imageName(image)} did not finish. ${message}`);
     },
   });
+
+  // "Suggest alt text for all images": the card's record, which this table
+  // follows. Asked for only once the list says the check is on and the
+  // report has images; without both there is no card.
+  const imageTotal = data ? data.counts.missing_alt.total + data.counts.with_alt.total : 0;
+  const allCheck = useAltCheckAll(
+    id,
+    Number.isSafeInteger(id) && id > 0 && Boolean(data?.check_available) && imageTotal > 0,
+  );
+  const run = allCheck.data;
+  const runImageId = run?.current_image_id ?? null;
+  const runFailedIds = run?.failed_image_ids;
+  const runFailed = useMemo(() => new Set(runFailedIds ?? []), [runFailedIds]);
+
+  // Fetch the list again when the run has finished another image, keeping
+  // hold of what has focus in the table: the fetch can replace or move it
+  // (see the route comment). Read before the fetch, because afterwards a
+  // control that is gone and focus that was never here look the same.
+  const refocus = useRef<HTMLElement | null>(null);
+  const runCount = run ? run.written + run.failed : null;
+  const lastRunCount = useRef<number | null>(null);
+  useEffect(() => {
+    if (runCount == null) return;
+    const changed = lastRunCount.current != null && lastRunCount.current !== runCount;
+    lastRunCount.current = runCount;
+    if (!changed) return;
+    const active = document.activeElement;
+    refocus.current =
+      active instanceof HTMLElement && tableCard.current?.contains(active) ? active : null;
+    void queryClient.invalidateQueries({ queryKey: ["report-images", id] });
+  }, [runCount, id, queryClient]);
+  const rows = data?.rows;
+  useEffect(() => {
+    const was = refocus.current;
+    if (!was) return;
+    refocus.current = null;
+    const active = document.activeElement;
+    // Focus is on something real: the person moved on, or nothing changed.
+    if (active && active !== document.body) return;
+    if (was.isConnected) {
+      was.focus();
+      return;
+    }
+    const imageId = Number(was.dataset.altCheck);
+    if (rows?.some((row) => row.image_id === imageId && row.suggestion)) {
+      setFocusId(imageId);
+      return;
+    }
+    // Its row is not on this page of the list any more. The person did not
+    // move, so the live region says where they are now.
+    tableCard.current?.focus();
+    setAnnouncement(ROW_LEFT_PAGE);
+    // After each fetch of the list, changed or not.
+  }, [imagesQuery.dataUpdatedAt, rows]);
+
+  // Busy, and the pager locked, only while a list other than the one on
+  // screen is loading. A refresh of the same list changes rows in place.
+  const loadingOther = imagesQuery.isFetching && (imagesQuery.isPlaceholderData || !data);
 
   const update = (changes: Record<string, string>, resetPage = true) => {
     const next = new URLSearchParams(params);
@@ -292,6 +399,15 @@ export default function ImagesRoute() {
         </dl>
       )}
 
+      {/* Between the report's numbers and the group buttons: it acts on the
+          whole report, as the numbers describe it; the group buttons and the
+          table under them show one group (SuggestAllAltText.tsx says why it
+          is a card, and why here). Not drawn until its record has loaded,
+          and not at all for a report with no images. */}
+      {run && imageTotal > 0 && (
+        <SuggestAllAltText scanId={id} status={run} announce={setAnnouncement} />
+      )}
+
       <Tabs
         mode="filter"
         className="mb-4"
@@ -348,7 +464,7 @@ export default function ImagesRoute() {
               total: data.total,
               pageSize: PAGE_SIZE,
               pagerId: PAGER_ID,
-              disabled: imagesQuery.isFetching,
+              disabled: loadingOther,
               setPage: (next: number) => update({ page: String(next) }, false),
             }
           }
@@ -398,7 +514,7 @@ export default function ImagesRoute() {
         {data && data.rows.length === 0 ? (
           <TableEmpty>No images match. Clear the filter or shorten your search.</TableEmpty>
         ) : (
-          <TableRegion label={IMAGE_GROUP_LABEL[group]} busy={imagesQuery.isFetching}>
+          <TableRegion label={IMAGE_GROUP_LABEL[group]} busy={loadingOther}>
             {/* "Text in the image" is the widest column and "Suggested alt
                 text" a narrow one (the developer's request, 2026-12-08). It
                 was the other way round: at 1280px the text had 106px, one or
@@ -430,9 +546,15 @@ export default function ImagesRoute() {
                     scanId={id}
                     image={image}
                     checkAvailable={Boolean(data?.check_available)}
-                    pending={check.isPending && check.variables?.image_id === image.image_id}
-                    busy={check.isPending}
-                    error={errors[image.image_id]}
+                    pending={
+                      (check.isPending && check.variables?.image_id === image.image_id) ||
+                      runImageId === image.image_id
+                    }
+                    busy={check.isPending || runImageId === image.image_id}
+                    error={
+                      errors[image.image_id] ??
+                      (runFailed.has(image.image_id) && !check.isPending ? RUN_FAILED_NOTE : undefined)
+                    }
                     focus={focusId === image.image_id}
                     onFocused={() => setFocusId(null)}
                     onCheck={() => check.mutate(image)}
@@ -542,9 +664,12 @@ function ImageRow({
           <>
             {/* aria-disabled, not disabled, while a check runs: a disabled
                 button drops keyboard focus to the page, and the person who
-                pressed it would lose their place (SC 2.4.3). */}
+                pressed it would lose their place (SC 2.4.3).
+                data-alt-check names the image, so the route can tell which
+                answer replaced a button that had focus. */}
             <Button
               size="md"
+              data-alt-check={image.image_id}
               onClick={() => {
                 if (!busy) onCheck();
               }}

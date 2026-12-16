@@ -148,9 +148,70 @@ def test_images_sent_to_a_model_are_at_most_1024_px() -> None:
     Image.new("RGBA", (300, 200)).save(small, format="PNG")
     assert fit_for_model(small.getvalue()) == (small.getvalue(), "image/png")
     assert fit_for_model(b"not an image") == (b"not an image", None)
-    # Only for a reader that does not take every type.
-    assert fit_for_model(small.getvalue(), types={"image/jpeg"})[1] == "image/png"
-    bmp = io.BytesIO()
-    Image.new("RGB", (30, 20)).save(bmp, format="BMP")
-    assert fit_for_model(bmp.getvalue())[1] == "image/bmp"
-    assert fit_for_model(bmp.getvalue(), types={"image/png"})[1] == "image/jpeg"
+
+
+def _pillow_reads_avif() -> bool:
+    from PIL import features
+
+    return "avif" in features.get_supported_modules()
+
+
+@pytest.mark.parametrize(
+    ("kind", "mode", "sent_as"),
+    [
+        ("WEBP", "RGB", "JPEG"),
+        ("WEBP", "RGBA", "PNG"),
+        pytest.param(
+            "AVIF",
+            "RGB",
+            "JPEG",
+            marks=pytest.mark.skipif(not _pillow_reads_avif(), reason="Pillow without AVIF"),
+        ),
+        ("GIF", "P", "PNG"),
+        ("BMP", "RGB", "JPEG"),
+        ("TIFF", "RGB", "JPEG"),
+    ],
+)
+def test_small_images_of_other_types_are_sent_as_jpeg_or_png(
+    kind: str, mode: str, sent_as: str
+) -> None:
+    """The app's own model service (llama.cpp b12284) answered HTTP 400,
+    "Failed to load image or audio file", for every WebP and AVIF file of
+    1024 px or less in a real run (2026-12-08). Only a JPEG or PNG file
+    goes as it is; a file of any other type is re-encoded at its own size."""
+    import io
+
+    from PIL import Image
+
+    from audit.ai.model_image import fit_for_model
+
+    original = io.BytesIO()
+    Image.new(mode, (300, 200)).save(original, format=kind)
+    data, mime = fit_for_model(original.getvalue())
+
+    assert data != original.getvalue()
+    assert mime == Image.MIME[sent_as]
+    with Image.open(io.BytesIO(data)) as im:
+        assert (im.format, im.size) == (sent_as, (300, 200))
+
+
+@pytest.mark.parametrize("kind", ["GIF", "WEBP"])
+def test_an_animated_image_is_sent_as_its_first_frame(kind: str) -> None:
+    import io
+
+    from PIL import Image
+
+    from audit.ai.model_image import fit_for_model
+
+    frames = [Image.new("RGB", (40, 40), colour) for colour in ("red", "lime", "blue")]
+    animated = io.BytesIO()
+    frames[0].save(animated, format=kind, save_all=True, append_images=frames[1:])
+    data, mime = fit_for_model(animated.getvalue())
+
+    assert mime in ("image/jpeg", "image/png")
+    with Image.open(io.BytesIO(data)) as im:
+        assert getattr(im, "n_frames", 1) == 1
+        pixel = im.convert("RGB").getpixel((20, 20))
+        assert isinstance(pixel, tuple)
+        red, green, blue = pixel
+        assert red > 200 and green < 60 and blue < 60

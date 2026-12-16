@@ -284,6 +284,11 @@ On a report's Images tab, one verdict on each image's alt text:
   checks that it adds nothing. (Called "Not checked yet" until November
   2026.)
 
+A person can ask the local AI model about one image, with the button in its
+row, or about every image in the report that has no suggested alt text yet,
+with "Suggest alt text for all images" above the table. The model is asked
+only then, never on its own.
+
 A verdict from the local AI model, and its suggested alt text, is a lead for
 a person to confirm. No verdict proves that the site meets WCAG.
 

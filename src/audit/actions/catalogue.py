@@ -637,6 +637,10 @@ class ImageCheckAlt(ActionInput):
     image_id: int = ImageId
 
 
+class ImageCheckAllAlt(ActionInput):
+    report: int = ReportNumber
+
+
 class _StoredPicture(ActionInput):
     """A picture the server knows by its content hash, which is read first."""
 
@@ -2115,6 +2119,24 @@ def _image_checked(given: ImageCheckAlt, answer: Any) -> Any:
     return {"report": given.report, **_image_row(given, answer)}
 
 
+def _all_alt_checked(given: ImageCheckAllAlt, answer: Any) -> Any:
+    return {
+        "report": given.report,
+        "state": answer["state"],
+        "ended_because": answer["end_reason"],
+        "can_start": answer["can_start"],
+        "cannot_start_because": answer["blocked"],
+        "images_to_ask_about": answer["remaining"],
+        "images_left_out": answer["left_out"],
+        "images_in_this_run": answer["total"],
+        "suggestions_written": answer["written"],
+        "images_not_answered": answer["failed"],
+        "image_ids_not_answered": answer["failed_image_ids"],
+        "seconds_left": answer["seconds_left"],
+        "app_address": f"{report_address(given.report)}/images",
+    }
+
+
 def _finding_address(number: int) -> str:
     return f"/findings/{number}"
 
@@ -3028,6 +3050,40 @@ ACTIONS: tuple[Action[Any], ...] = (
             "verdict_reason",
             "suggestion",
         ),
+    ),
+    Action(
+        name="image check-all-alt",
+        summary="Ask the AI model on this computer to suggest alt text for every image of a report "
+        "that has no suggestion yet, one at a time. It can take hours and goes on after this "
+        "answer. A person must check each suggestion.",
+        input=ImageCheckAllAlt,
+        method="POST",
+        path="/api/scans/{scan_id:int}/images/alt-check-all",
+        missing=_NO_REPORT,
+        result=_all_alt_checked,
+        lines=plain.all_alt_checked,
+    ),
+    Action(
+        name="image check-all-alt-status",
+        summary="Say how far the AI model is with suggesting alt text for a report's images, or "
+        "whether it can start.",
+        input=ImageCheckAllAlt,
+        method="GET",
+        path="/api/scans/{scan_id:int}/images/alt-check-all",
+        missing=_NO_REPORT,
+        result=_all_alt_checked,
+        lines=plain.all_alt_checked,
+    ),
+    Action(
+        name="image check-all-alt-stop",
+        summary="Stop suggesting alt text for a report's images. The suggestions written so far "
+        "are kept.",
+        input=ImageCheckAllAlt,
+        method="POST",
+        path="/api/scans/{scan_id:int}/images/alt-check-all/cancel",
+        missing=_NO_REPORT,
+        result=_all_alt_checked,
+        lines=plain.all_alt_checked,
     ),
     Action(
         name="image statuses",

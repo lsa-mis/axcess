@@ -433,6 +433,29 @@ def test_alt_text_is_checked_by_the_model_on_this_computer(
     assert any("check before you use it" in line for line in lines)
 
 
+def test_alt_text_for_every_image_starts_reports_and_stops(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """The Images tab's "Suggest alt text for all images", as three actions."""
+    scan_id = seeded_db[2]
+    with pytest.raises(ActionError, match="No local model"):
+        _do(client, "image check-all-alt", report=scan_id)
+    off, lines = _do(client, "image check-all-alt-status", report=scan_id)
+    assert off["cannot_start_because"] == "check_off"
+    assert any("check is off" in line for line in lines)
+
+    client.app.state.alt_checker_factory = lambda _client: AltCheckStub()  # type: ignore[attr-defined]
+    ready, lines = _do(client, "image check-all-alt-status", report=scan_id)
+    assert ready["can_start"] and ready["images_to_ask_about"] >= 1
+    assert f"To start: axcess image check-all-alt {scan_id}" in lines
+    # Nothing is running, so there is nothing to stop, and that is not an error.
+    stopped, _ = _do(client, "image check-all-alt-stop", report=scan_id)
+    assert stopped["state"] == "idle"
+    with pytest.raises(ActionError) as caught:
+        _do(client, "image check-all-alt", report=99999)
+    assert caught.value.problem == Problem.NOT_FOUND
+
+
 def test_an_ai_suggestion_is_asked_for_read_and_rated(
     seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:

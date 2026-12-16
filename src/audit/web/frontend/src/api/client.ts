@@ -30,6 +30,7 @@ import type {
   OccurrenceReviewRequest,
   ExportOptions,
   FindingDetail,
+  AltCheckAllStatus,
   ReportImage,
   ReportImagesFilter,
   ReportImageDetail,
@@ -676,6 +677,21 @@ export const api = {
    */
   checkImageAlt: (scanId: number, imageId: number) =>
     request<ReportImage>(`/api/scans/${scanId}/images/${imageId}/alt-check`, {
+      method: "POST",
+    }),
+  /**
+   * "Suggest alt text for all images": where it stands for this report.
+   * Never cached by the browser: the card asks again every few seconds
+   * while a run works.
+   */
+  getAltCheckAll: (scanId: number) =>
+    request<AltCheckAllStatus>(`/api/scans/${scanId}/images/alt-check-all`, { cache: "no-store" }),
+  /** Start it. A person's explicit request; the work goes on in the server. */
+  startAltCheckAll: (scanId: number) =>
+    request<AltCheckAllStatus>(`/api/scans/${scanId}/images/alt-check-all`, { method: "POST" }),
+  /** Stop it. The suggestions written so far stay saved. */
+  stopAltCheckAll: (scanId: number) =>
+    request<AltCheckAllStatus>(`/api/scans/${scanId}/images/alt-check-all/cancel`, {
       method: "POST",
     }),
   downloadImagesZip,

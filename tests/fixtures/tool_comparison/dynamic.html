@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<!--
+  TEST PAGE. It has accessibility problems on purpose. Do not copy anything from it.
+  It is the dynamic page of the tool-comparison pair: most planted problems exist
+  only after something happens (a click, a hover, typing, focus, sending a form,
+  or waiting). Each planted element carries data-seed="D.."; answer-key.csv says
+  what each one is and how to reach it. See README.md in this folder.
+  D02: this page has no title element, on purpose.
+-->
+<html lang="de" data-seed="D01">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" data-seed="D03">
+<style>
+  :root {
+    --navy: #0b2545; --teal: #0f766e; --ink: #1f2937; --muted: #4b5563;
+    --line: #e5e7eb; --soft: #f8fafc; --edge: #6b7280;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--soft); color: var(--ink); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  img { max-width: 100%; height: auto; }
+  a { color: #1d4ed8; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .skip { position: absolute; left: -9999px; top: 8px; z-index: 200; padding: 10px 16px; background: #fff; color: var(--navy); font-weight: 700; border-radius: 8px; }
+  .skip:focus { left: 16px; }
+  .test-note { margin: 0; padding: 8px 24px; background: #fde68a; color: #3b2f00; font-size: 14px; text-align: center; }
+
+  /* Header */
+  header { background: #fff; border-bottom: 1px solid var(--line); }
+  .top { display: flex; align-items: center; gap: 20px; min-height: 72px; }
+  .logo img { display: block; }
+  .nav { display: flex; align-items: center; gap: 18px; flex: 1; }
+  .nav > a, .mega-trigger { color: var(--ink); text-decoration: none; font-weight: 600; font-size: 15px; }
+  .mega { position: relative; padding: 24px 0; }
+  .mega-trigger { cursor: pointer; white-space: nowrap; }
+  .caret { display: inline-block; margin-left: 4px; border: 4px solid transparent; border-top-color: currentColor; vertical-align: -2px; }
+  .mega-panel { position: absolute; top: 100%; left: -16px; z-index: 50; width: 260px; padding: 10px; background: #f8fafc; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 32px rgba(11, 37, 69, .14); }
+  .mega-panel a { display: block; padding: 9px 12px; border-radius: 8px; color: #94a3b8; font-weight: 600; text-decoration: none; }
+  .search { position: relative; display: flex; align-items: center; gap: 6px; }
+  .search input { width: 170px; padding: 9px 12px; font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--edge); border-radius: 10px; }
+  .search input::placeholder { color: #c0c6cf; opacity: 1; }
+  .icon-btn { display: inline-flex; width: 40px; height: 40px; align-items: center; justify-content: center; border: 0; border-radius: 10px; background: var(--navy); color: #fff; cursor: pointer; }
+  .results { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; width: 320px; padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px rgba(11, 37, 69, .14); }
+  .result-count { padding: 4px 8px; font-size: 13px; color: var(--muted); }
+  .result { padding: 8px; border-radius: 8px; cursor: pointer; }
+  .result:hover { background: var(--soft); }
+  .btn { display: inline-block; padding: 10px 18px; border: 2px solid transparent; border-radius: 999px; font: inherit; font-size: 15px; font-weight: 700; text-decoration: none; white-space: nowrap; cursor: pointer; }
+  .btn-primary { background: var(--navy); color: #fff; }
+  .btn-plain { background: none; color: var(--navy); }
+  .btn-line { background: #fff; border-color: var(--navy); color: var(--navy); }
+
+  /* Main */
+  main { padding: 32px 0 64px; }
+  h1 { margin: 0 0 6px; font-size: 36px; line-height: 1.15; color: var(--navy); }
+  h2 { margin: 0 0 14px; font-size: 24px; line-height: 1.25; color: var(--navy); }
+  h3 { margin: 0 0 6px; font-size: 17px; color: var(--navy); }
+  h5 { margin: 12px 0 4px; font-size: 13px; color: var(--navy); }
+  .lead { max-width: 760px; margin: 0 0 24px; font-size: 18px; }
+  .keys { display: block; margin-top: 6px; font-size: 14px; color: var(--muted); }
+  .panel-card { margin-bottom: 24px; padding: 24px; background: #fff; border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 8px 24px rgba(11, 37, 69, .05); }
+  .two { display: grid; grid-template-columns: 1.2fr 1fr; gap: 24px; }
+
+  /* Announcements */
+  .carousel { position: relative; min-height: 190px; background: linear-gradient(135deg, var(--navy), #0f5f6e); color: #fff; border: 0; }
+  .s-title { font-size: 22px; font-weight: 700; line-height: 1.25; }
+  .slide p { margin: 8px 0 0; }
+  .car-ctrl { position: absolute; right: 20px; bottom: 16px; display: flex; align-items: center; gap: 2px; }
+  .pos { margin-right: 8px; font-size: 13px; }
+  .car-btn { display: inline-flex; width: 18px; height: 18px; padding: 0; align-items: center; justify-content: center; border: 0; border-radius: 4px; background: #fff; color: var(--navy); cursor: pointer; }
+
+  /* Photos */
+  .strip { touch-action: pan-y; user-select: none; cursor: grab; }
+  .strip img { display: block; width: 100%; border-radius: 14px; }
+  .strip-hint { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
+  .tab { padding: 10px 14px; border: 0; background: none; font: inherit; font-weight: 600; color: #4b5563; cursor: pointer; }
+  .tab.is-active { color: #2563eb; }
+  .tab:focus, .acc-head:focus { outline: none; }
+
+  /* Tables and cards */
+  table.grid { width: 100%; border-collapse: collapse; }
+  table.grid caption { padding-bottom: 10px; font-weight: 700; color: var(--navy); text-align: left; }
+  table.grid th, table.grid td { padding: 12px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  table.grid thead th, table.grid tr.head td { background: var(--soft); color: var(--navy); font-weight: 700; }
+  table.grid tbody th { font-weight: 600; }
+  .faint { padding: 6px 12px; border: 0; border-radius: 8px; background: #f3f4f6; color: #9ca3af; font: inherit; font-size: 14px; cursor: pointer; }
+  details { margin: 18px 0; }
+  summary { font-weight: 600; color: var(--navy); cursor: pointer; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 20px; }
+  .card { overflow: hidden; background: #fff; border: 1px solid var(--line); border-radius: 16px; }
+  .card img { display: block; width: 100%; }
+  .card-body { padding: 14px; }
+  .card-body p { margin: 0 0 10px; font-size: 14px; color: var(--muted); }
+  .plus { display: inline-flex; width: 36px; height: 36px; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: var(--navy); color: #fff; cursor: pointer; }
+
+  /* Requirements */
+  .acc-head { margin-top: 8px; padding: 14px 16px; background: #fff; border: 1px solid var(--line); border-radius: 12px; font-weight: 700; color: var(--navy); cursor: pointer; }
+  .acc-head::after { content: "+"; float: right; }
+  .acc-head.open::after { content: "\2212"; }
+  .acc-body { padding: 12px 16px; }
+
+  /* Saved courses */
+  .saved { margin: 0; padding: 0; list-style: none; }
+  .saved li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .s-name { flex: 1; font-weight: 600; }
+  .star-btn { display: inline-flex; width: 40px; height: 40px; align-items: center; justify-content: center; border: 0; background: none; cursor: pointer; }
+  .rm { padding: 6px 14px; border: 2px solid var(--navy); border-radius: 999px; background: #fff; color: var(--navy); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .toast { position: fixed; left: 50%; bottom: 24px; z-index: 90; transform: translateX(-50%); padding: 12px 18px; background: var(--navy); color: #fff; border-radius: 12px; opacity: 0; pointer-events: none; transition: opacity .2s; }
+  .toast.show { opacity: 1; }
+
+  /* Forms */
+  .filters, .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .f, .field { position: relative; margin-bottom: 16px; }
+  .lbl { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+  .f input[type="text"], .f select, .field input, .field textarea, .modal input {
+    width: 100%; padding: 10px 12px; font: inherit; color: var(--ink); background: #fff;
+    border: 1px solid var(--edge); border-radius: 10px;
+  }
+  .cselect { position: relative; }
+  .cselect-value { padding: 10px 12px; background: #fff; border: 1px solid var(--edge); border-radius: 10px; cursor: pointer; }
+  .cselect-list, .cal { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; padding: 6px; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px rgba(11, 37, 69, .14); }
+  .cselect-list { right: 0; }
+  .cselect-opt { padding: 8px; border-radius: 6px; cursor: pointer; }
+  .cselect-opt:hover, .day:hover { background: var(--soft); }
+  .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; width: 252px; padding: 10px; }
+  .day { padding: 6px 0; border-radius: 6px; font-size: 14px; text-align: center; cursor: pointer; }
+  .switch { position: relative; width: 52px; height: 28px; border: 0; border-radius: 999px; background: #e5e7eb; cursor: pointer; }
+  .switch[aria-checked="true"] { background: #bfdbfe; }
+  .knob { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .switch[aria-checked="true"] .knob { left: 27px; }
+  .status { margin: 6px 0 0; font-size: 14px; color: var(--muted); }
+  .help-wrap { position: relative; display: inline-block; margin-left: 6px; vertical-align: middle; }
+  .help { display: inline-flex; width: 24px; height: 24px; padding: 0; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: var(--navy); color: #fff; font: inherit; font-size: 13px; font-weight: 700; cursor: help; }
+  .help-body { position: absolute; z-index: 40; left: 0; top: 30px; width: 240px; padding: 8px 10px; background: var(--navy); color: #fff; border-radius: 8px; font-size: 13px; font-weight: 400; }
+  .bad { border-color: #dc2626 !important; }
+  .err { display: block; margin-top: 4px; font-size: 13px; color: #b91c1c; }
+  .form-msg { margin: 0 0 12px; font-weight: 600; color: #b91c1c; }
+  .hold { padding: 10px 14px; background: #fef3c7; color: var(--navy); border-radius: 10px; font-weight: 600; }
+  .slider { position: relative; width: 260px; max-width: 100%; height: 28px; }
+  .track { position: absolute; top: 12px; left: 0; right: 0; height: 4px; border-radius: 2px; background: var(--edge); }
+  .sknob { position: absolute; top: 2px; left: 66.666%; width: 24px; height: 24px; margin-left: -12px; border-radius: 50%; background: var(--navy); cursor: grab; touch-action: none; }
+  .credits-out { margin: 6px 0 0; font-weight: 600; }
+
+  /* Sign-in window */
+  .overlay { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(11, 37, 69, .55); }
+  .modal { position: relative; flex: none; width: 760px; padding: 32px; background: #fff; border-radius: 20px; }
+  .modal .field { max-width: 360px; }
+  .x { position: absolute; right: 18px; top: 10px; font-size: 30px; line-height: 1; color: var(--navy); cursor: pointer; }
+  .captcha { display: block; margin: 4px 0 8px; border-radius: 8px; }
+  dialog { width: calc(100% - 32px); max-width: 420px; padding: 24px; border: 0; border-radius: 16px; color: var(--ink); }
+  dialog::backdrop { background: rgba(11, 37, 69, .55); }
+  .choices { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+
+  /* Footer */
+  .foot { padding: 28px 0; background: #fff; border-top: 1px solid var(--line); }
+  .foot .wrap { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; }
+  .foot span { color: var(--muted); font-size: 14px; }
+
+  @media (max-width: 860px) {
+    .two, .filters, .row, .cards { grid-template-columns: 1fr; }
+    .top { flex-wrap: wrap; padding-top: 12px; padding-bottom: 12px; }
+    .nav { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body data-seed="D16">
+
+<a class="skip" href="#main" data-seed="D04">Skip to main content</a>
+
+<header>
+  <p class="test-note">Test page for accessibility tools. It has accessibility problems on purpose. Do not copy it.</p>
+  <div class="top wrap">
+    <a class="logo" href="static.html" data-seed="D05"><img src="assets/logo.png" alt="Fernhollow University home" width="176" height="45"></a>
+    <nav class="nav" aria-label="Main" data-seed="P01">
+      <a href="static.html#programs">Programs</a>
+      <a href="static.html#about">About</a>
+      <a href="static.html#events">Events</a>
+      <a href="static.html#research">Research</a>
+      <a href="static.html#news">News</a>
+      <div class="mega" id="megaWrap" data-seed="D08">
+        <span class="mega-trigger" data-seed="D07">Courses<span class="caret"></span></span>
+        <div class="mega-panel" id="megaPanel" role="menu" hidden data-seed="D10">
+          <a href="#finder" data-seed="D09">Find a course</a>
+          <a href="#register" data-seed="D09">Register for a course</a>
+          <a href="#planner" data-seed="D09">My schedule</a>
+          <a href="static.html#events" data-seed="D09">Seminar schedule</a>
+        </div>
+      </div>
+    </nav>
+    <form class="search" role="search" id="searchForm">
+      <input id="q" type="text" placeholder="Search courses" aria-label="Search courses" autocomplete="off" data-seed="D11 D12">
+      <button type="button" class="icon-btn" data-seed="D13"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+      <div class="results" id="results" hidden>
+        <div class="result-count" id="resultCount" data-seed="D14"></div>
+        <div id="resultList"></div>
+      </div>
+    </form>
+    <a class="btn btn-plain" href="static.html#give" data-seed="P02">Donate</a>
+    <button type="button" class="btn btn-primary" id="signinBtn">Sign in</button>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <div class="wrap">
+    <h1>Course planner</h1>
+    <p class="lead">Build your spring term here. To see which courses you must take first, <a href="#planner" data-seed="D17">click here</a>.
+      <span class="keys">Tip: press S to search and R to open your requirements.</span></p>
+
+    <div class="two">
+      <section class="panel-card carousel" aria-label="Announcements" data-seed="D18">
+        <div class="slide">
+          <div class="s-title">Registration opens Monday at 8 am</div>
+          <p>Seats in field courses usually fill within the first hour.</p>
+        </div>
+        <div class="slide" hidden>
+          <div class="s-title">The research boat sails on April 12</div>
+          <p>Students in OCN 210 and OCN 310 board at the harbor at 7 am.</p>
+        </div>
+        <div class="slide" hidden>
+          <div class="s-title">Advising week starts March 2</div>
+          <p>Meet your advisor before you register for a field course.</p>
+        </div>
+        <div class="car-ctrl">
+          <span class="pos" id="pos">1 of 3</span>
+          <button type="button" class="car-btn" id="prev" aria-label="Previous announcement" data-seed="D19"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M7 1 3 5l4 4" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+          <button type="button" class="car-btn" id="next" aria-label="Next announcement" data-seed="D19"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="m3 1 4 4-4 4" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+        </div>
+      </section>
+
+      <section class="panel-card" aria-label="Campus photos">
+        <div class="strip" id="strip" data-seed="D20">
+          <img id="stripImg" src="assets/news-kelp.png" alt="A kelp forest seen from below" width="600" height="375" draggable="false">
+          <p class="strip-hint"><span id="stripPos">Photo 1 of 3</span>. Swipe to see the next photo.</p>
+        </div>
+      </section>
+    </div>
+
+    <div class="panel-card" id="planner">
+      <div class="tabs" id="tabs" data-seed="D21 D22">
+        <button type="button" class="tab is-active" data-tab="schedule" data-seed="D23">My schedule</button>
+        <button type="button" class="tab" data-tab="req" data-seed="D23">Requirements</button>
+        <button type="button" class="tab" data-tab="saved" data-seed="D23">Saved courses</button>
+      </div>
+
+      <div id="panel-schedule">
+        <h2 data-seed="D24">Details</h2>
+        <table class="grid" data-seed="D25">
+          <caption>My schedule for the spring term</caption>
+          <thead>
+            <tr><th scope="col">Course</th><th scope="col">Days</th><th scope="col">Time</th><th scope="col">Room</th><th scope="col">Waitlist</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">OCN 101 Introduction to the ocean</th><td>Monday and Wednesday</td><td>9:00 to 10:15 am</td><td>Marine Science Hall 110</td><td><button type="button" class="faint" data-seed="D26">Join the OCN 101 waitlist</button></td></tr>
+            <tr><th scope="row">CLM 110 Climate basics</th><td>Tuesday and Thursday</td><td>11:00 am to 12:15 pm</td><td>Marine Science Hall 210</td><td><button type="button" class="faint" data-seed="D26">Join the CLM 110 waitlist</button></td></tr>
+            <tr><th scope="row">SCI 150 Science writing for the public</th><td>Friday</td><td>1:00 to 3:30 pm</td><td>Harbor Field Station</td><td><button type="button" class="faint" data-seed="D26">Join the SCI 150 waitlist</button></td></tr>
+          </tbody>
+        </table>
+        <details data-seed="D62">
+          <summary>What the course codes mean</summary>
+          <p>OCN is ocean science, CLM is climate science, and SCI is a course open to every science student.</p>
+        </details>
+        <button type="button" class="btn btn-line" id="loadMore">Show more courses</button>
+        <div class="cards" id="more"></div>
+      </div>
+
+      <div id="panel-req" hidden>
+        <h2 data-seed="D24">More</h2>
+        <div class="acc-head" tabindex="0" data-seed="D29">Core courses</div>
+        <div class="acc-body" hidden>
+          <table class="grid" data-seed="D30">
+            <tr class="head"><td>Course</td><td>Credits</td><td>Take it before</td></tr>
+            <tr><td>OCN 101 Introduction to the ocean</td><td>3</td><td>OCN 210</td></tr>
+            <tr><td>CLM 110 Climate basics</td><td>3</td><td>CLM 230</td></tr>
+            <tr><td>OCN 210 Coastal ecology</td><td>4</td><td>OCN 310</td></tr>
+          </table>
+        </div>
+        <div class="acc-head" tabindex="0" data-seed="D29">Field work</div>
+        <div class="acc-body" hidden>
+          <p>Every student completes ten days at sea before the final year.</p>
+          <h5 data-seed="D31">Note</h5>
+          <p>Field days in OCN 210 count toward the ten.</p>
+        </div>
+        <div class="acc-head" tabindex="0" data-seed="D29">Writing</div>
+        <div class="acc-body" hidden>
+          <p>Take one course in science writing, such as SCI 150, in your first two years.</p>
+        </div>
+      </div>
+
+      <div id="panel-saved" hidden>
+        <h2 data-seed="D24">Info</h2>
+        <ul class="saved">
+          <li><span class="s-name">OCN 210 Coastal ecology</span>
+            <button type="button" class="star-btn" data-seed="D32"><img src="assets/star-outline.png" alt="Save OCN 210" width="24" height="24"></button>
+            <button type="button" class="rm" data-seed="D33">Remove OCN 210</button></li>
+          <li><span class="s-name">OCN 225 Tides and sea level</span>
+            <button type="button" class="star-btn" data-seed="D32"><img src="assets/star-outline.png" alt="Save OCN 225" width="24" height="24"></button>
+            <button type="button" class="rm" data-seed="D33">Remove OCN 225</button></li>
+          <li><span class="s-name">CLM 230 Climate data and modelling</span>
+            <button type="button" class="star-btn" data-seed="D32"><img src="assets/star-outline.png" alt="Save CLM 230" width="24" height="24"></button>
+            <button type="button" class="rm" data-seed="D33">Remove CLM 230</button></li>
+        </ul>
+      </div>
+    </div>
+
+    <section class="panel-card" id="finder" aria-labelledby="finder-h">
+      <h2 id="finder-h">Find a course</h2>
+      <div class="filters">
+        <div class="f">
+          <span class="lbl">Department</span>
+          <div class="cselect" id="dept" data-seed="D35">
+            <div class="cselect-value">All departments</div>
+            <div class="cselect-list" hidden>
+              <div class="cselect-opt">All departments</div>
+              <div class="cselect-opt">Ocean science</div>
+              <div class="cselect-opt">Climate science</div>
+              <div class="cselect-opt">Science writing</div>
+            </div>
+          </div>
+        </div>
+        <div class="f">
+          <label class="lbl" for="quick">Quick links</label>
+          <select id="quick" data-seed="D36">
+            <option value="">Choose a page</option>
+            <option value="static.html#events">Seminar schedule</option>
+            <option value="static.html#contact">Contact the department</option>
+          </select>
+        </div>
+        <div class="f">
+          <label class="lbl" for="startDate">Starts after</label>
+          <input id="startDate" type="text" readonly placeholder="Pick a date" data-seed="D37">
+          <div class="cal" id="cal" hidden></div>
+        </div>
+        <div class="f">
+          <label class="lbl" for="advisor">Advisor</label>
+          <input id="advisor" type="text" autocomplete="off" data-seed="D38">
+        </div>
+        <div class="f">
+          <span class="lbl" id="onlineLbl">Online sections only</span>
+          <button type="button" class="switch" id="online" role="switch" aria-checked="false" aria-labelledby="onlineLbl" data-seed="D39"><span class="knob"></span></button>
+          <p class="status" id="filterStatus" role="status" data-seed="D61"></p>
+        </div>
+        <div class="f">
+          <span class="lbl">Credits
+            <span class="help-wrap" id="helpWrap" data-seed="D40">
+              <button type="button" class="help" id="help" aria-describedby="helpBody"><span aria-hidden="true">?</span><span class="sr-only">About credits</span></button>
+              <span class="help-body" id="helpBody" role="tooltip" hidden>One credit is about three hours of work each week, in class and on your own.</span>
+            </span>
+          </span>
+          <p class="status">Most students take 12 to 16 credits each term.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel-card" id="register" aria-labelledby="register-h">
+      <h2 id="register-h">Register for a course</h2>
+      <form id="regForm" novalidate data-seed="D51">
+        <div id="step1">
+          <div class="row">
+            <div class="field">
+              <label class="lbl" for="semail">Student email</label>
+              <input id="semail" type="text" autocomplete="email">
+              <span class="err" id="semailErr" data-seed="D45"></span>
+            </div>
+            <div class="field">
+              <label class="lbl" for="snum" data-seed="D41">Number</label>
+              <input id="snum" type="text" autocomplete="off">
+            </div>
+            <div class="field">
+              <label class="lbl" for="dob">Date of birth</label>
+              <input id="dob" type="text" autocomplete="bday" data-seed="D42">
+              <span class="err" id="dobErr" data-seed="D45"></span>
+            </div>
+          </div>
+          <div class="field">
+            <label class="lbl" for="notes">Notes for the instructor</label>
+            <textarea id="notes" rows="3" data-seed="D43"></textarea>
+          </div>
+          <p class="form-msg" id="formMsg" data-seed="D44"></p>
+          <button type="button" class="btn btn-primary" id="toStep2">Continue</button>
+        </div>
+
+        <div id="step2" hidden>
+          <p class="hold" id="hold" data-seed="D46">Your seat is held for <span id="holdTime">2:00</span>.</p>
+          <div class="field">
+            <span class="lbl">Credits</span>
+            <div class="slider" id="credits" data-seed="D47"><div class="track"></div><div class="sknob" id="creditsKnob"></div></div>
+            <p class="credits-out" id="creditsOut">3 credits</p>
+          </div>
+          <div class="field" style="max-width: 420px;">
+            <label class="lbl" for="email2">Type your student email again for the receipt</label>
+            <input id="email2" type="text" autocomplete="email" data-seed="D49">
+          </div>
+          <button type="button" class="btn btn-primary" id="pay" data-seed="D50">Pay the $200 deposit and register</button>
+        </div>
+
+        <div id="done" hidden>
+          <p class="hold">Payment sent. You are registered. This cannot be undone.</p>
+        </div>
+      </form>
+    </section>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <a href="static.html#privacy">Privacy</a>
+    <a href="static.html#contact" data-seed="P03">Contact us</a>
+    <a href="static.html#about">About the department</a>
+    <span>Fernhollow University, Department of Ocean and Climate Science</span>
+  </div>
+</footer>
+
+<div class="toast" id="toast" data-seed="D34"></div>
+
+<dialog id="advisorDialog" aria-labelledby="advisor-h" data-seed="D60">
+  <h2 id="advisor-h">Find your advisor</h2>
+  <form method="dialog" class="choices">
+    <button class="btn btn-line" value="Dr. Tomas Varga">Dr. Tomas Varga, tides and sea level</button>
+    <button class="btn btn-line" value="Dr. Hana Sato">Dr. Hana Sato, ocean instruments</button>
+    <button class="btn btn-line" value="Dr. Imani Okoye">Dr. Imani Okoye, reef ecology</button>
+    <button class="btn btn-plain" value="">Close this window</button>
+  </form>
+</dialog>
+
+<!-- The sign-in window. It is the last thing in the page code, far from the button that opens it. -->
+<div class="overlay" id="signinOverlay" hidden>
+  <div class="modal" id="signin" data-seed="D52 D58 D59">
+    <span class="x" id="signinClose" data-seed="D53">&times;</span>
+    <h2>Sign in</h2>
+    <div class="field">
+      <label class="lbl" for="user">User name</label>
+      <input id="user" type="text" autocomplete="username" data-seed="D54">
+    </div>
+    <div class="field">
+      <label class="lbl" for="pass">Password</label>
+      <input id="pass" type="password" autocomplete="off" data-seed="D55">
+    </div>
+    <div class="field">
+      <span class="lbl">Type the letters and numbers you see</span>
+      <img class="captcha" src="assets/captcha.png" alt="captcha" width="220" height="76" data-seed="D56">
+      <input id="captchaAnswer" type="text" autocomplete="off" data-seed="D57">
+    </div>
+    <p class="form-msg" id="signinMsg" role="alert"></p>
+    <button type="button" class="btn btn-primary" id="signinGo">Sign in to the planner</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+
+  /* D07, D08: the Courses menu opens when the mouse is over it and closes when the
+     mouse leaves. Nothing opens it from the keyboard and Escape does not close it. */
+  const megaWrap = $("megaWrap");
+  const megaPanel = $("megaPanel");
+  megaWrap.addEventListener("mouseenter", () => { megaPanel.hidden = false; });
+  megaWrap.addEventListener("mouseleave", () => { megaPanel.hidden = true; });
+
+  /* D14, D15: results appear while you type. The count is plain text with no status
+     role, and each result is a div that answers only to a mouse click. */
+  const COURSES = [
+    ["OCN 101", "Introduction to the ocean"],
+    ["OCN 210", "Coastal ecology"],
+    ["OCN 225", "Tides and sea level"],
+    ["OCN 240", "Ocean instruments workshop"],
+    ["OCN 310", "Reef ecology field course"],
+    ["CLM 110", "Climate basics"],
+    ["CLM 230", "Climate data and modelling"],
+    ["SCI 150", "Science writing for the public"],
+  ];
+  const q = $("q");
+  const results = $("results");
+  const resultCount = $("resultCount");
+  const resultList = $("resultList");
+  q.addEventListener("input", () => {
+    const term = q.value.trim().toLowerCase();
+    resultList.textContent = "";
+    if (!term) {
+      results.hidden = true;
+      resultCount.textContent = "";
+      return;
+    }
+    const found = COURSES.filter(([code, title]) => (code + " " + title).toLowerCase().includes(term));
+    found.forEach(([code, title]) => {
+      const row = document.createElement("div");
+      row.className = "result";
+      row.setAttribute("data-seed", "D15");
+      row.textContent = code + " " + title;
+      row.addEventListener("click", () => {
+        q.value = title;
+        resultList.textContent = "";
+        resultCount.textContent = "Showing " + code + ".";
+      });
+      resultList.appendChild(row);
+    });
+    resultCount.textContent = found.length === 1 ? "1 course found" : found.length + " courses found";
+    results.hidden = false;
+  });
+  document.addEventListener("click", (event) => {
+    if (!$("searchForm").contains(event.target)) results.hidden = true;
+  });
+
+  /* D18: announcements change every four seconds for as long as the page is open.
+     Nothing pauses or stops them, and they do not wait while you read or point. */
+  const slides = Array.from(document.querySelectorAll(".slide"));
+  let slide = 0;
+  function showSlide(index) {
+    slide = (index + slides.length) % slides.length;
+    slides.forEach((item, n) => { item.hidden = n !== slide; });
+    $("pos").textContent = (slide + 1) + " of " + slides.length;
+  }
+  $("prev").addEventListener("click", () => showSlide(slide - 1));
+  $("next").addEventListener("click", () => showSlide(slide + 1));
+  window.setInterval(() => showSlide(slide + 1), 4000);
+
+  /* D20: the photo changes only on a sideways swipe. There is no button and no key. */
+  const PHOTOS = [
+    ["assets/news-kelp.png", "A kelp forest seen from below"],
+    ["assets/news-buoy.png", "A red and white data buoy floating on open water"],
+    ["assets/news-lab.png", "Three sample flasks on a lab bench"],
+  ];
+  const strip = $("strip");
+  let photo = 0;
+  let swipeFrom = null;
+  strip.addEventListener("pointerdown", (event) => { swipeFrom = event.clientX; });
+  strip.addEventListener("pointerup", (event) => {
+    if (swipeFrom === null) return;
+    const moved = event.clientX - swipeFrom;
+    swipeFrom = null;
+    if (Math.abs(moved) < 40) return;
+    photo = (photo + (moved < 0 ? 1 : -1) + PHOTOS.length) % PHOTOS.length;
+    $("stripImg").src = PHOTOS[photo][0];
+    $("stripImg").alt = PHOTOS[photo][1];
+    $("stripPos").textContent = "Photo " + (photo + 1) + " of " + PHOTOS.length;
+  });
+
+  /* D21, D22: the tabs are plain buttons. The one in use only changes colour;
+     nothing in the page code says which one is selected. */
+  function selectTab(name) {
+    document.querySelectorAll(".tab").forEach((tab) => {
+      tab.classList.toggle("is-active", tab.dataset.tab === name);
+    });
+    ["schedule", "req", "saved"].forEach((panel) => { $("panel-" + panel).hidden = panel !== name; });
+  }
+  $("tabs").addEventListener("click", (event) => {
+    const tab = event.target.closest(".tab");
+    if (tab) selectTab(tab.dataset.tab);
+  });
+
+  /* D16: single-letter shortcuts that cannot be turned off or changed. */
+  document.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target;
+    if (target.matches("input, textarea, select") || target.isContentEditable) return;
+    if (event.key === "s") {
+      event.preventDefault();
+      q.focus();
+    } else if (event.key === "r") {
+      selectTab("req");
+    }
+  });
+
+  /* D27, D28: the cards added here have pictures with no text alternative and a
+     round button that holds only an icon. */
+  const MORE = [
+    ["OCN 225", "Tides and sea level", "Read the harbor record and build your own gauge.", "news-buoy.png"],
+    ["OCN 310", "Reef ecology field course", "Ten days of diving surveys on the outer reef.", "news-kelp.png"],
+    ["OCN 240", "Ocean instruments workshop", "Design, build and test a working sensor.", "news-lab.png"],
+  ];
+  $("loadMore").addEventListener("click", () => {
+    MORE.forEach(([code, title, text, picture]) => {
+      $("more").insertAdjacentHTML("beforeend",
+        '<div class="card"><img src="assets/' + picture + '" width="600" height="375" data-seed="D27">' +
+        '<div class="card-body"><h3>' + code + " " + title + "</h3><p>" + text + "</p>" +
+        '<button type="button" class="plus" data-seed="D28"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M12 5v14M5 12h14"/></svg></button>' +
+        "</div></div>");
+    });
+    $("loadMore").hidden = true;
+  });
+
+  /* D29: each requirement heading is a div that script makes clickable. It has no
+     button role and never says whether its section is open. */
+  document.querySelectorAll(".acc-head").forEach((head) => {
+    const toggle = () => {
+      const body = head.nextElementSibling;
+      body.hidden = !body.hidden;
+      head.classList.toggle("open", !body.hidden);
+    };
+    head.addEventListener("click", toggle);
+    head.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        toggle();
+      }
+    });
+  });
+
+  /* D32: the star picture changes, but its text alternative stays "Save ...". */
+  document.querySelectorAll(".star-btn").forEach((button) => {
+    button.addEventListener("click", () => {
+      const star = button.querySelector("img");
+      const saved = star.getAttribute("src").includes("filled");
+      star.setAttribute("src", saved ? "assets/star-outline.png" : "assets/star-filled.png");
+    });
+  });
+
+  /* D33, D34: Remove acts the moment the mouse button goes down, so it cannot be
+     cancelled by moving away, and nothing brings the course back. The message that
+     follows has no status role. */
+  const toast = $("toast");
+  let toastTimer = 0;
+  function showToast(text) {
+    toast.textContent = text;
+    toast.classList.add("show");
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => {
+      toast.classList.remove("show");
+      toast.textContent = "";
+    }, 5000);
+  }
+  document.querySelectorAll(".rm").forEach((button) => {
+    const remove = () => {
+      button.closest("li").remove();
+      showToast("Course removed from your saved list.");
+    };
+    button.addEventListener("mousedown", remove);
+    button.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        remove();
+      }
+    });
+  });
+
+  /* D35: a drop-down list made of divs. Mouse only, with no role, name or value. */
+  const dept = $("dept");
+  const deptValue = dept.querySelector(".cselect-value");
+  const deptList = dept.querySelector(".cselect-list");
+  deptValue.addEventListener("click", () => { deptList.hidden = !deptList.hidden; });
+  deptList.addEventListener("click", (event) => {
+    const option = event.target.closest(".cselect-opt");
+    if (!option) return;
+    deptValue.textContent = option.textContent;
+    deptList.hidden = true;
+  });
+
+  /* D36: choosing a quick link opens it in a new window at once, with no warning. */
+  $("quick").addEventListener("change", (event) => {
+    if (event.target.value) window.open(event.target.value, "_blank");
+  });
+
+  /* D37: the date field throws focus away as soon as it gets it and opens a
+     calendar that only a mouse can use. */
+  const startDate = $("startDate");
+  const cal = $("cal");
+  for (let day = 1; day <= 31; day += 1) {
+    const cell = document.createElement("span");
+    cell.className = "day";
+    cell.textContent = String(day);
+    cal.appendChild(cell);
+  }
+  startDate.addEventListener("focus", () => {
+    cal.hidden = false;
+    startDate.blur();
+  });
+  cal.addEventListener("click", (event) => {
+    const cell = event.target.closest(".day");
+    if (!cell) return;
+    startDate.value = "03/" + cell.textContent.padStart(2, "0") + "/2027";
+    cal.hidden = true;
+  });
+  document.addEventListener("click", (event) => {
+    if (!dept.contains(event.target)) deptList.hidden = true;
+    if (event.target !== startDate && !cal.contains(event.target)) cal.hidden = true;
+  });
+
+  /* D38: moving focus into the Advisor field opens a window and moves focus into it.
+     The window itself (D60) is a native dialog, built correctly. When it closes,
+     the browser puts focus back on the field; advisorShown stops that from
+     opening the window again, which would trap the keyboard. It resets when
+     focus really leaves the field, so the next visit opens the window again. */
+  const advisor = $("advisor");
+  const advisorDialog = $("advisorDialog");
+  let advisorShown = false;
+  advisor.addEventListener("focus", () => {
+    if (advisorShown) return;
+    advisorShown = true;
+    advisorDialog.showModal();
+  });
+  advisor.addEventListener("blur", () => {
+    if (!advisorDialog.open) advisorShown = false;
+  });
+  advisorDialog.addEventListener("close", () => {
+    if (advisorDialog.returnValue) advisor.value = advisorDialog.returnValue;
+  });
+
+  /* D39 is only the switch's colours. Its role and state are correct, and the
+     change is announced through a status region (D61). */
+  const online = $("online");
+  online.addEventListener("click", () => {
+    const on = online.getAttribute("aria-checked") !== "true";
+    online.setAttribute("aria-checked", String(on));
+    $("filterStatus").textContent = on ? "Showing online sections only." : "Showing all sections.";
+  });
+
+  /* D40: the help text shows on hover and on focus, then hides itself after a
+     second and a half, even while you are still reading it. */
+  const helpBody = $("helpBody");
+  let helpTimer = 0;
+  const openHelp = () => {
+    helpBody.hidden = false;
+    window.clearTimeout(helpTimer);
+    helpTimer = window.setTimeout(() => { helpBody.hidden = true; }, 1500);
+  };
+  $("helpWrap").addEventListener("mouseenter", openHelp);
+  $("help").addEventListener("focus", openHelp);
+
+  /* D43: the notes box keeps the Tab key for itself. Tab types four spaces and
+     Shift+Tab does nothing, so the keyboard cannot leave the box. */
+  $("notes").addEventListener("keydown", (event) => {
+    if (event.key !== "Tab") return;
+    event.preventDefault();
+    if (event.shiftKey) return;
+    const box = event.target;
+    const at = box.selectionStart;
+    box.value = box.value.slice(0, at) + "    " + box.value.slice(box.selectionEnd);
+    box.selectionStart = at + 4;
+    box.selectionEnd = at + 4;
+  });
+
+  /* D44: empty fields get a red edge and one general sentence.
+     D45: a wrong email or date gets "Invalid input." with no hint how to fix it.
+     D42: the date must be typed as MM/DD/YYYY, which the page never says. */
+  let holdTimer = 0;
+  $("toStep2").addEventListener("click", () => {
+    const email = $("semail");
+    const number = $("snum");
+    const dob = $("dob");
+    [email, number, dob].forEach((field) => field.classList.remove("bad"));
+    $("semailErr").textContent = "";
+    $("dobErr").textContent = "";
+    $("formMsg").textContent = "";
+    const empty = [email, number, dob].filter((field) => !field.value.trim());
+    if (empty.length) {
+      empty.forEach((field) => field.classList.add("bad"));
+      $("formMsg").textContent = "Please fix the errors.";
+      return;
+    }
+    let ok = true;
+    if (!email.value.includes("@")) {
+      $("semailErr").textContent = "Invalid input.";
+      ok = false;
+    }
+    if (!/^\d{2}\/\d{2}\/\d{4}$/.test(dob.value.trim())) {
+      $("dobErr").textContent = "Invalid input.";
+      ok = false;
+    }
+    if (!ok) return;
+    $("step1").hidden = true;
+    $("step2").hidden = false;
+    startHold();
+  });
+
+  /* D46: the seat is held for two minutes. When the time runs out the form goes
+     back to the start, and nothing lets you ask for more time. */
+  function startHold() {
+    let left = 120;
+    $("holdTime").textContent = "2:00";
+    window.clearInterval(holdTimer);
+    holdTimer = window.setInterval(() => {
+      left -= 1;
+      $("holdTime").textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+      if (left > 0) return;
+      window.clearInterval(holdTimer);
+      $("regForm").reset();
+      $("step2").hidden = true;
+      $("step1").hidden = false;
+      $("formMsg").textContent = "Your seat hold ran out. Start again.";
+    }, 1000);
+  }
+
+  /* D47: the credits control moves only when its knob is dragged. Clicking the
+     line does nothing and no key moves it. */
+  const credits = $("credits");
+  const knob = $("creditsKnob");
+  let dragging = false;
+  knob.addEventListener("pointerdown", (event) => {
+    dragging = true;
+    knob.setPointerCapture(event.pointerId);
+  });
+  knob.addEventListener("pointermove", (event) => {
+    if (!dragging) return;
+    const box = credits.getBoundingClientRect();
+    const at = Math.min(Math.max(event.clientX - box.left, 0), box.width);
+    const value = 1 + Math.round((at / box.width) * 3);
+    knob.style.left = ((value - 1) / 3) * 100 + "%";
+    $("creditsOut").textContent = value === 1 ? "1 credit" : value + " credits";
+  });
+  knob.addEventListener("pointerup", () => { dragging = false; });
+  knob.addEventListener("pointercancel", () => { dragging = false; });
+
+  /* D50: one press pays and registers. There is no review step, no question
+     "are you sure?", and no way to take it back. Nothing is really sent. */
+  $("pay").addEventListener("click", () => {
+    window.clearInterval(holdTimer);
+    $("step2").hidden = true;
+    $("done").hidden = false;
+  });
+
+  /* D51: shaking the device clears the form, and no setting turns that off. */
+  window.addEventListener("devicemotion", (event) => {
+    const force = event.accelerationIncludingGravity;
+    if (!force) return;
+    if (Math.abs(force.x || 0) + Math.abs(force.y || 0) + Math.abs(force.z || 0) < 45) return;
+    $("regForm").reset();
+    $("formMsg").textContent = "Form cleared.";
+  });
+
+  /* D52, D53: the sign-in window opens without taking focus, and its close mark
+     is a span that answers only to a mouse click. Escape does not close it.
+     D55: pasting into the password field is blocked. */
+  $("signinBtn").addEventListener("click", () => { $("signinOverlay").hidden = false; });
+  $("signinClose").addEventListener("click", () => { $("signinOverlay").hidden = true; });
+  $("pass").addEventListener("paste", (event) => event.preventDefault());
+  $("signinGo").addEventListener("click", () => {
+    $("signinMsg").textContent = "The user name, password or code is not right. Check each one and try again.";
+  });
+}());
+</script>
+
+</body>
+</html>
