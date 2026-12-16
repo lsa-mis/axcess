@@ -89,7 +89,7 @@ export default function MethodCoverageLedger({
   return (
     <Card className={cn("overflow-hidden", className)}>
       <div className="px-4 pb-3 pt-4">
-        <h2 className="text-base font-semibold tracking-[-0.015em] text-fg">
+        <h2 className="section-title">
           What was checked
         </h2>
         <p className="mt-1 text-sm text-fg-muted">
@@ -277,12 +277,12 @@ function StateChip({ state }: { state: ScanMethodState }) {
       className={cn(
         "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-semibold",
         ran
-          ? "border-ok/30 bg-ok-bg text-ok"
+          ? "border-edge bg-ok-bg text-ok"
           : state === "running"
             ? "border-umich-maize/60 bg-umich-maize/15 text-fg"
             : state === "not_run"
-              ? "border-sev-major/30 bg-sev-major-bg text-sev-major"
-              : "border-border bg-surface text-fg-muted",
+              ? "border-edge bg-sev-major-bg text-sev-major"
+              : "border-edge bg-surface-muted text-fg-muted",
       )}
     >
       <Icon className="h-3 w-3 shrink-0" strokeWidth={3} aria-hidden />

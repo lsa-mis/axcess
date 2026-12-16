@@ -429,7 +429,7 @@ export function DocumentThumbnail({ scanId, row }: { scanId: number; row: Linked
         decoding="async"
         width={72}
         height={48}
-        className="h-12 w-[72px] shrink-0 rounded-xs border border-border bg-white object-contain"
+        className="h-12 w-[72px] shrink-0 rounded-2xs border border-border bg-white object-contain"
       />
     );
   }
@@ -437,7 +437,7 @@ export function DocumentThumbnail({ scanId, row }: { scanId: number; row: Linked
   return (
     <span
       aria-hidden="true"
-      className="flex h-12 w-[72px] shrink-0 items-center justify-center rounded-xs border border-border bg-surface-muted text-fg-muted"
+      className="flex h-12 w-[72px] shrink-0 items-center justify-center rounded-2xs border border-border bg-surface-muted text-fg-muted"
     >
       <Icon className="h-5 w-5" />
     </span>
@@ -462,7 +462,7 @@ export function DocumentPreview({ scanId, row }: { scanId: number; row: LinkedFi
         alt=""
         decoding="async"
         width={160}
-        className="w-40 rounded-xs border border-border bg-white"
+        className="w-40 rounded-2xs border border-border bg-white"
       />
       <figcaption className="mt-1 text-2xs text-fg-muted">First page</figcaption>
     </figure>

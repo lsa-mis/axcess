@@ -101,8 +101,8 @@ export default function IssuePagesRoute() {
       />
 
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-border bg-surface-muted px-4 py-3">
-          <h2 className="text-base font-semibold">
+        <div className="flex flex-wrap items-baseline justify-between gap-3 px-5 pb-1 pt-4">
+          <h2 className="section-title">
             Pages with this issue type
             <span className="ml-2 text-sm font-normal text-fg-muted">
               {pages.length} page{pages.length !== 1 ? "s" : ""}

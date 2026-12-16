@@ -122,7 +122,7 @@ import { Button, Card, ExternalLinkButton, LinkButton, relativeTime, StatusMessa
  * show the page meets WCAG.
  */
 /** The AI suggestion card: tinted, with a thick left border (see "Its own area"). */
-const PANEL = "rounded-xs border border-l-4 border-border border-l-umich-blue bg-umich-blue/5 p-3";
+const PANEL = "rounded-xs border border-edge bg-umich-blue/[0.08] p-4";
 
 /**
  * How long a waiting suggestion has been going, in whole minutes, checked
@@ -557,7 +557,7 @@ function ReadySuggestion({
 }
 
 const CODE_BOX =
-  "mt-1 whitespace-pre-wrap break-words rounded-2xs border border-border bg-surface-muted px-2 py-1.5 font-mono text-xs text-fg";
+  "mt-1 whitespace-pre-wrap break-words rounded-2xs border border-edge bg-surface-muted px-2 py-1.5 font-mono text-xs text-fg";
 
 function DeveloperPanel({ record, leadRef }: {
   record: SuggestionRecord;

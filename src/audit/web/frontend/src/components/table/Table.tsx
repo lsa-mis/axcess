@@ -43,17 +43,22 @@ import { StatusMessage } from "../ui";
 /**
  * Rounds a table part's corners when it is the first or last thing in a Card
  * (`data-card`, ../ui.tsx), so its fill follows the card's corners instead of
- * painting square ones over them. 7px is the card's radius (`rounded-xs`,
- * 8px) less its 1px border. A part that clips (the scroll region) clips its
- * rows to the same curve.
+ * painting square ones over them. `rounded-xl` is the card's radius
+ * (`rounded-2xl`) less its 1px edge (tailwind.config.ts). A part that clips
+ * (the scroll region) clips its rows to the same curve.
  */
-const CARD_EDGE = "[[data-card]>&:first-child]:rounded-t-[7px] [[data-card]>&:last-child]:rounded-b-[7px]";
+const CARD_EDGE = "[[data-card]>&:first-child]:rounded-t-xl [[data-card]>&:last-child]:rounded-b-xl";
 
 /**
- * The one bar over every table, styled like a pager bar: what narrows the
- * rows (search, the Filter menu) on the left, the pager on the right, and
- * `footer` (the active filters) under both. It wraps on a narrow screen
- * rather than clipping: the pager drops under the search.
+ * The one bar over every table: what narrows the rows (search, the Filter
+ * menu) on the left, the pager on the right, and `footer` (the active
+ * filters) under both. It wraps on a narrow screen rather than clipping: the
+ * pager drops under the search.
+ *
+ * The bar has no fill and no line under it: it sits on the card, and the
+ * heading row's band is where the table starts. The bar, the status line and
+ * the foot each had a grey fill and a line until December 2026, so a table
+ * began with three stacked strips before its first row.
  *
  * The left group asks for 20rem only when it holds a search box, the room
  * the box needs to be usable before the pager wraps under it. Without one
@@ -77,7 +82,7 @@ export function TableBar({
   footer?: ReactNode;
 }) {
   return (
-    <div className={cn("border-b border-border bg-surface-subtle", CARD_EDGE)}>
+    <div className={CARD_EDGE}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 py-3">
         {children && (
           <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-2 has-[[type=search]]:basis-80">
@@ -104,7 +109,7 @@ export function TableFoot({ children }: { children: ReactNode }) {
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center justify-end border-t border-border bg-surface-subtle px-4 py-3",
+        "flex flex-wrap items-center justify-end border-t border-edge-clear px-4 py-3",
         CARD_EDGE,
       )}
     >
@@ -213,7 +218,7 @@ export function TableStatus({
   return (
     <div
       className={cn(
-        "flex min-h-target flex-wrap items-center gap-x-3 border-b border-border bg-surface-subtle px-3 py-1 text-xs text-fg-muted",
+        "flex min-h-target flex-wrap items-center gap-x-3 px-4 py-1 text-xs text-fg-muted",
         CARD_EDGE,
         className,
       )}
@@ -349,7 +354,7 @@ export function TableRegion({
           ref={setTop}
           aria-hidden="true"
           tabIndex={-1}
-          className={cn("ax-scrollbar overflow-x-auto overflow-y-hidden border-b border-border", CARD_EDGE)}
+          className={cn("ax-scrollbar overflow-x-auto overflow-y-hidden", CARD_EDGE)}
         >
           <div style={{ width: scrollWidth, height: 1 }} />
         </div>
@@ -422,10 +427,9 @@ export function Table({
    * the stripes guide the eye across; the lines do not get in the way of
    * that, and they help reading down.
    *
-   * The line is an inset shadow on each cell's right, not a border. The
-   * sticky row header draws its own edge the same way (see RowHeader), and
-   * a border beside it doubled the line; a collapsed border also stays put
-   * while a sticky cell scrolls, and a shadow moves with it.
+   * The line is an inset shadow on each cell's right, not a border (styles.css,
+   * `ax-table`): a border stays put while a sticky cell scrolls, and a shadow
+   * moves with it.
    */
   ruled?: boolean;
   className?: string;
@@ -433,11 +437,8 @@ export function Table({
 }) {
   return (
     <table
-      className={cn(
-        "w-full text-sm",
-        ruled && "[&_:is(th,td):not(:last-child)]:shadow-[inset_-1px_0_0_theme(colors.border.DEFAULT)]",
-        className,
-      )}
+      data-ruled={ruled || undefined}
+      className={cn("ax-table w-full text-sm", className)}
     >
       <caption className={captionClassName}>{caption}</caption>
       {children}
@@ -594,7 +595,7 @@ export function SortHeader<K extends string>({
         // issue types under it).
         "px-4 py-1.5 font-semibold",
         right ? "text-right" : "text-left",
-        active && "shadow-[inset_0_-3px_0_theme(colors.umich.blue)]",
+        active && "[--sort:rgb(var(--c-umich-blue))]",
         className,
       )}
       {...th}
@@ -624,7 +625,7 @@ export function SortHeader<K extends string>({
         className={cn(
           // -mx-1: its padding (the hover fill and focus ring's room) sits
           // outside the words, not in front of them (see the cell above).
-          "group -mx-1 inline-flex min-h-target min-w-target rounded-xs px-1 text-sm font-semibold normal-case tracking-normal hover:bg-border/50 focus-visible:outline-none focus-visible:shadow-focus",
+          "group -mx-1 inline-flex min-h-target min-w-target rounded-2xs px-1 text-sm font-semibold normal-case tracking-normal hover:bg-fg/[0.08] focus-visible:outline-none focus-visible:shadow-focus",
           right ? "justify-end text-right" : "justify-start text-left",
           // Words in the middle of the target, so every label sits in the
           // middle of the header row (the developer's request, 2026-11-16).
@@ -827,6 +828,20 @@ export function rowBand(index: number): string {
 /**
  * A striped body row. A sticky row header takes the row's stripe with
  * `bg-inherit`, so it stays opaque while the table scrolls under it.
+ *
+ * No line between rows: the stripe already parts them, and the two together
+ * said one thing twice. The stripe is the one to keep. Readers preferred
+ * shaded rows to lines or plain rows, with no measured gain in speed (Enders,
+ * "Zebra Striping: More Data for the Case", A List Apart, 2008, paraphrased).
+ * The stripe is faint, so `ax-table` (styles.css) draws the line for anyone who
+ * turns on more contrast, and in Windows High Contrast, where fills are
+ * dropped.
+ *
+ * The row under the pointer darkens a step, so the eye keeps its place in a
+ * wide table (Nielsen Norman Group, "Data Tables: Four Major User Tasks",
+ * paraphrased). It is a help and not a sign that the row can be pressed: the
+ * links in it keep their underline, and the pointer stays an arrow. The fill
+ * is solid, so the sticky cell, which inherits it, stays opaque.
  */
 export function Row({
   index,
@@ -835,7 +850,7 @@ export function Row({
   ...tr
 }: HTMLAttributes<HTMLTableRowElement> & { index: number; children: ReactNode }) {
   return (
-    <tr className={cn(rowBand(index), "border-t border-border", className)} {...tr}>
+    <tr className={cn(rowBand(index), "hover:bg-surface-muted", className)} {...tr}>
       {children}
     </tr>
   );
@@ -853,7 +868,7 @@ export function RowHeader({
       scope="row"
       className={cn(
         "px-4 py-3.5 text-left align-middle font-semibold leading-6",
-        sticky && "sticky left-0 z-[1] bg-inherit shadow-[inset_-1px_0_0_theme(colors.border.DEFAULT)]",
+        sticky && "sticky left-0 z-[1] bg-inherit [--col:rgb(var(--c-border))]",
         className,
       )}
       {...th}

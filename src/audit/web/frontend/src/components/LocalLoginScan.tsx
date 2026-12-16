@@ -14,7 +14,7 @@ export type SignInEnd = "cancelled" | "expired" | "failed" | "gone";
 const ENDED = new Set<LocalSignInState["status"]>(["cancelled", "expired", "failed"]);
 
 const ERROR_BOX =
-  "mt-4 rounded-xs border border-sev-critical/40 bg-sev-critical-bg p-3 text-sm text-sev-critical";
+  "mt-4 rounded-xs border border-edge bg-sev-critical-bg p-3 text-sm text-sev-critical";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -215,7 +215,7 @@ export function LocalSignInCard({
       <h2
         ref={heading}
         tabIndex={-1}
-        className="mt-1 text-xl font-semibold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue"
+        className="mt-1 text-xl font-bold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue"
       >
         {copy.title}
       </h2>
@@ -247,7 +247,7 @@ export function LocalSignInCard({
       )}
 
       {step === "site" && face === "closed" && (
-        <div className="mt-4 rounded-xs border border-border bg-surface-subtle p-4 text-sm text-fg-muted">
+        <div className="mt-4 rounded-xs border border-edge bg-surface-subtle p-4 text-sm text-fg-muted">
           {/* The limit and the expiry are stated where the choice is made,
               not left for the person to discover after reopening (rule 12
               in docs/plain-language.md: never drop a limit to save space). */}
@@ -263,7 +263,7 @@ export function LocalSignInCard({
             Check that the browser window shows the site you signed in to, not
             the U-M or Duo sign-in screen.
           </p>
-          <div className="mt-4 rounded-xs border border-border bg-surface p-3">
+          <div className="ax-panel mt-4 p-3">
             <h4 className="text-sm font-semibold text-fg">
               {withGoogle ? SIGN_IN.whatHappensNext : "What happens when you start"}
             </h4>
@@ -296,13 +296,13 @@ export function LocalSignInCard({
       )}
 
       {step === "google" && googleFace === "closed" && data?.forget_in_seconds != null && (
-        <p className="mt-4 rounded-xs border border-border bg-surface-subtle p-4 text-sm text-fg-muted">
+        <p className="mt-4 rounded-xs border border-edge bg-surface-subtle p-4 text-sm text-fg-muted">
           {SIGN_IN.google.forget(keepMinutes)}
         </p>
       )}
 
       {step === "google" && googleFace === "open" && (
-        <div className="mt-4 rounded-xs border border-border bg-surface p-3">
+        <div className="ax-panel mt-4 p-3">
           <h3 className="text-sm font-semibold text-fg">What happens when you start</h3>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fg-muted">
             {SIGN_IN.google.steps.map((line) => (

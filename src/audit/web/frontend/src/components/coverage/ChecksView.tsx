@@ -108,7 +108,7 @@ function Checks({
     <div className="flex flex-col gap-6">
       <section aria-labelledby="checks-summary-h" className="flex flex-wrap items-end justify-between gap-4">
         <div className="max-w-measure">
-          <h2 id="checks-summary-h" className="text-lg font-semibold text-fg">
+          <h2 id="checks-summary-h" className="section-title text-xl">
             What Axcess checks
           </h2>
           <p className="mt-1 text-base leading-7 text-fg">
@@ -134,7 +134,7 @@ function Checks({
       <Card className="p-5">
         <section aria-labelledby="map-h" className="flex flex-col gap-4">
           <div>
-            <h2 id="map-h" className="text-base font-semibold text-fg">
+            <h2 id="map-h" className="section-title">
               Every criterion at a glance
             </h2>
             <p className="mt-1 text-sm text-fg-muted">Filter by type of check. Choose a square for details.</p>
@@ -156,7 +156,7 @@ function Checks({
                   aria-pressed={on}
                   onClick={() => set({ type: on ? "" : m, criterion: "" })}
                   className={cn(
-                    "h-auto flex-col items-start justify-start gap-1 px-4 py-3 text-left font-normal",
+                    "h-auto rounded-xs flex-col items-start justify-start gap-1 px-4 py-3 text-left font-normal",
                     on && "border-2 border-umich-blue bg-surface-muted",
                   )}
                 >
@@ -169,9 +169,9 @@ function Checks({
                   <span className="text-xs text-fg-subtle" data-official-title={m === "not_needed" ? "" : undefined}>
                     {CHECK_METHOD_TECH[m]}
                   </span>
-                  <span className="text-2xl font-semibold text-fg">
+                  <span className="text-3xl font-extrabold leading-none text-fg">
                     {tileCount(m)}
-                    <span className="text-sm font-normal text-fg-muted">{tileCount(m) === 1 ? " criterion" : " criteria"}</span>
+                    <span className="text-sm font-normal tracking-normal text-fg-muted">{tileCount(m) === 1 ? " criterion" : " criteria"}</span>
                   </span>
                   <span className="text-xs leading-5 text-fg-muted">{CHECK_METHOD_BLURB[m]}</span>
                   {on && <span className="text-xs font-semibold text-fg">✓ Showing only these</span>}
@@ -237,7 +237,7 @@ function Checks({
                             aria-pressed={on}
                             onClick={() => set({ criterion: c.sc })}
                             className={cn(
-                              "relative h-auto min-h-16 flex-col items-start justify-start gap-1.5 border px-2.5 pb-2 pt-3 text-left",
+                              "relative h-auto min-h-16 flex-col items-start justify-start gap-1.5 rounded-xs border px-2.5 pb-2 pt-3 text-left",
                               // Filled with its kind's step, the text in that
                               // step's own ink (coverageParts.tsx). The border
                               // keeps the near-white step visible on the card.
@@ -309,7 +309,7 @@ function CriterionPanel({
       <StatusMessage className="sr-only">
         Showing {c.sc} {c.name}
       </StatusMessage>
-      <h3 className="text-lg font-semibold text-fg">
+      <h3 className="section-title">
         {c.sc} {c.name}
       </h3>
       <p className="text-sm">
@@ -474,10 +474,10 @@ function StudyCard({
     <Card className="p-5">
       <section aria-labelledby="study-h" className="flex flex-col gap-3.5">
         <div className="flex flex-wrap items-center gap-3">
-          <h2 id="study-h" className="text-base font-semibold text-fg">
+          <h2 id="study-h" className="section-title">
             Share of real problems Axcess finds
           </h2>
-          <span className="rounded-2xs bg-sev-major-bg px-2 py-0.5 text-xs font-bold text-sev-major">Estimate</span>
+          <span className="rounded-full bg-sev-major-bg px-2.5 py-0.5 text-xs font-bold text-sev-major">Estimate</span>
           <span
             className={cn(
               "rounded-full px-2.5 py-0.5 text-xs font-bold",
@@ -505,9 +505,9 @@ function StudyCard({
                 [percent(ruleCheck + other), "Axcess in total"],
                 [percent(1 - ruleCheck - other), "left for you"],
               ].map(([value, label]) => (
-                <div key={label} className="flex flex-col-reverse rounded-xs border border-border bg-surface-subtle px-4 py-3">
+                <div key={label} className="ax-panel flex flex-col-reverse px-4 py-3">
                   <dt className="text-sm text-fg-muted">{label}</dt>
-                  <dd className="text-3xl font-semibold text-fg">{value}</dd>
+                  <dd className="text-3xl font-extrabold text-fg">{value}</dd>
                 </div>
               ))}
             </dl>
@@ -573,7 +573,7 @@ function CommonProblems({ data }: { data: CoverageChecks }) {
   return (
     <Card className="p-5">
       <section aria-labelledby="common-h" className="flex flex-col gap-3">
-        <h2 id="common-h" className="text-base font-semibold text-fg">
+        <h2 id="common-h" className="section-title">
           Most common website problems
         </h2>
         <p className="max-w-measure text-base">
@@ -697,7 +697,7 @@ function HowAxcessTests() {
   return (
     <Card className="p-5">
       <section aria-labelledby="how-h" className="flex flex-col gap-3">
-        <h2 id="how-h" className="text-base font-semibold text-fg">
+        <h2 id="how-h" className="section-title">
           How Axcess tests a page
         </h2>
         <p className="max-w-measure text-base">

@@ -638,7 +638,7 @@ export default function ScansRoute() {
         <section className="mt-6" aria-labelledby="protected-reports-heading">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <h2 id="protected-reports-heading" className="text-lg font-semibold text-fg">
+              <h2 id="protected-reports-heading" className="section-title">
                 Sign-in scans
               </h2>
               <p className="mt-1 text-sm text-fg-muted">
@@ -894,7 +894,7 @@ const SCAN_ROW_HEADER = "whitespace-nowrap py-1 pl-[4.75rem] text-xs font-normal
 const SCAN_ACTIONS = "flex items-center";
 const SCAN_ACTIONS_CELL = "pl-[0.4375rem]";
 /**
- * Delete's padding: 8px each side, half the shared button's 16px, so the
+ * Delete's padding: 8px each side, not the shared button's 20px, so the
  * row is narrower and "Compare with" can start where "Open latest scan"
  * does (the developer's request, 2026-11-20; it was 14px from 2026-11-16).
  * The button is still 44px tall and wider than 44px (SC 2.5.5 Target Size

@@ -98,9 +98,9 @@ export function SummaryStat({
         </span>
         {note && <span className="block font-normal text-fg-muted">{note}</span>}
       </dt>
-      <dd className="order-1 mb-1 text-3xl font-semibold leading-none tabular-nums text-umich-blue">
+      <dd className="big-number order-1 mb-1">
         {value.toLocaleString()}
-        {outOf && <span className="text-base font-semibold leading-none text-fg-muted"> {outOf}</span>}
+        {outOf && <span className="text-base font-semibold leading-none tracking-normal text-fg-muted"> {outOf}</span>}
       </dd>
       {after && <dd className="order-3 basis-full text-sm">{after}</dd>}
     </div>
@@ -518,15 +518,16 @@ export function ReportNote({
 }) {
   return (
     // Square between rows; the first and last round their outer corners to
-    // the card's (8px less its 1px border), so their fill does not paint
-    // square corners over it.
+    // the card's (`rounded-xl` is its radius less its 1px edge), so their
+    // fill does not paint square corners over it. Clear of its own fill and
+    // shadow: the group's card has them.
     <Disclosure
       id={id}
       title={title}
       meta={meta}
       icon={icon}
       headingLevel={2}
-      className="rounded-none border-0 first:rounded-t-[7px] last:rounded-b-[7px]"
+      className="rounded-none border-0 bg-transparent shadow-none first:rounded-t-xl last:rounded-b-xl"
     >
       {children}
     </Disclosure>
@@ -575,7 +576,7 @@ export function BlockedScanNotice({
   blocked: NonNullable<ScanDetail["blocked"]>;
 }) {
   return (
-    <Card className="mb-4 border-sev-critical/40 bg-sev-critical-bg p-4">
+    <Card className="mb-4 bg-sev-critical-bg p-4">
       <div className="flex items-start gap-3">
         <AlertOctagon
           className="mt-0.5 h-5 w-5 text-sev-critical"

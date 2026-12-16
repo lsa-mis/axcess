@@ -1,20 +1,24 @@
-"""Tiny WCAG contrast-ratio helper.
+"""WCAG contrast check for the app's own colours.
 
-Used in Phase 2 to verify that re-picked design tokens meet AAA (7:1 for
-normal text, 3:1 for non-text / focus indicators). Not part of the test
-suite — kept here so future token tweaks have a one-shot way to check.
+Reads the colour tokens from the app's stylesheet, so it cannot drift from
+what the app draws, and checks every text colour on every surface it can land
+on, in each theme, contrast setting and colour-vision setting.
 
-    python audits/contrast_helper.py            # prints the canonical token matrix
-    python audits/contrast_helper.py FG BG      # prints the ratio for one pair
+    python audits/contrast_helper.py            # check every pair; exit 1 if one fails
+    python audits/contrast_helper.py --all      # the same, and print every pair
+    python audits/contrast_helper.py FG BG      # the ratio for one pair of hex colours
 
-The matrix at the bottom mirrors what `tailwind.config.ts` and
-`static/styles.css` declare; if you add or change a token, add the pair
-here and re-run.
+Text must reach 7:1 (SC 1.4.6 Contrast (Enhanced), Level AAA; AA asks 4.5:1).
+Field outlines and focus rings must reach 3:1 (SC 1.4.11 Non-text Contrast,
+Level AA). Adding a colour means adding its pairs to ``TEXT`` or ``OUTLINES``.
 """
 
 from __future__ import annotations
 
+import re
 import sys
+from itertools import product
+from pathlib import Path
 
 
 def srgb_to_linear(channel_8bit: int) -> float:
@@ -35,6 +39,16 @@ def contrast(c1: str, c2: str) -> float:
     return (l1 + 0.05) / (l2 + 0.05)
 
 
+def mix(over: str, alpha: float, under: str) -> str:
+    """The solid colour a see-through one makes on top of another."""
+    channels = zip(
+        (int(over[i : i + 2], 16) for i in (1, 3, 5)),
+        (int(under[i : i + 2], 16) for i in (1, 3, 5)),
+        strict=True,
+    )
+    return "#" + "".join(f"{round(a * alpha + b * (1 - alpha)):02X}" for a, b in channels)
+
+
 def grade(ratio: float, *, large_text: bool = False) -> str:
     """Return AAA / AA / fail label per WCAG 1.4.6 (AAA) and 1.4.3 (AA)."""
     aaa_threshold = 4.5 if large_text else 7.0
@@ -46,59 +60,137 @@ def grade(ratio: float, *, large_text: bool = False) -> str:
     return "FAIL"
 
 
-# Canonical token matrix. Edit when tokens move.
-PAIRS: list[tuple[str, str, str, str]] = [
-    # (label, fg, bg, intended-use)
-    # ---- New AAA-targeted Tailwind tokens (Phase 2) ----
-    ("fg.DEFAULT on surface", "#111827", "#FFFFFF", "primary body text"),
-    ("fg.DEFAULT on surface-muted", "#111827", "#F3F4F6", "primary body text on muted card"),
-    ("fg.muted on surface", "#374151", "#FFFFFF", "secondary text"),
-    ("fg.muted on surface-muted", "#374151", "#F3F4F6", "secondary text on muted card"),
-    ("fg.subtle on surface", "#475263", "#FFFFFF", "tertiary / caption text"),
-    ("fg.subtle on surface-muted", "#475263", "#F3F4F6", "tertiary / caption text on muted card"),
-    ("fg.subtle on surface-subtle", "#475263", "#F9FAFB", "tertiary / caption on subtle"),
-    # Brand
-    ("UMich Blue on white", "#00274C", "#FFFFFF", "primary action / link"),
-    ("UMich Maize on Blue", "#FFCB05", "#00274C", "logo + accent on dark"),
-    ("UMich Blue on Maize", "#00274C", "#FFCB05", "Maize-bg surfaces (rare)"),
-    # Sidebar (dark-blue surface)
-    ("sidebar caption on UMich Blue", "#C9D4E0", "#00274C", "sidebar legend / footer"),
-    ("sidebar text on UMich Blue", "#FFFFFF", "#00274C", "sidebar primary text"),
-    # Severity (text on tinted background)
-    ("sev.critical on sev.critical-bg", "#7A0000", "#FEE2E2", "critical badge"),
-    ("sev.major on sev.major-bg", "#6B2E00", "#FFEBC7", "major badge"),
-    ("sev.minor on sev.minor-bg", "#4F4200", "#FEF9C3", "minor badge"),
-    ("sev.info on sev.info-bg", "#1F2937", "#E5E7EB", "info badge"),
-    # Severity foreground on plain white (for inline severity text outside the chip)
-    ("sev.critical on white", "#7A0000", "#FFFFFF", "critical text inline"),
-    ("sev.major on white", "#6B2E00", "#FFFFFF", "major text inline"),
-    ("sev.minor on white", "#4F4200", "#FFFFFF", "minor text inline"),
-    # Focus ring (non-text — AAA SC 1.4.11 = 3:1)
-    ("focus ring on white", "#00274C", "#FFFFFF", "focus indicator"),
-    ("focus ring on UMich Blue", "#FFCB05", "#00274C", "focus on dark surface"),
-    # ---- Legacy Jinja-only tokens (styles.css) ----
-    ("legacy --accent on --bg (light)", "#003F75", "#FAFAFA", "Jinja link color"),
-    ("legacy --fg-muted on --bg (light)", "#3F3F3F", "#FAFAFA", "Jinja secondary text"),
-    ("legacy table-header fg on tint", "#3F3F3F", "#D8D8D8", "Jinja table header"),
-]
+STYLES = Path(__file__).resolve().parent.parent / "src/audit/web/frontend/src/styles.css"
+
+SURFACES = ("surface", "surface-subtle", "surface-muted", "surface-raised")
+# The page and the two ends of the light on it (--wash). The light only moves
+# between these three colours, so text that passes on each passes on all of it.
+PAGE = ("page", "wash-cool", "wash-warm")
+SURFACES = (*SURFACES, *PAGE)
+# Text colour -> the surfaces it lands on.
+TEXT: dict[str, tuple[str, ...]] = {
+    "fg": SURFACES,
+    "fg-muted": SURFACES,
+    "fg-subtle": SURFACES,
+    "fg-accent": SURFACES,
+    "umich-blue": SURFACES,
+    "umich-blue-soft": SURFACES,
+    "fg-inverse": ("umich-blue", "umich-blue-600"),
+    "surface-inverse-fg": ("surface-inverse",),
+    "surface-inverse-fg-subtle": ("surface-inverse",),
+    "action-fg": ("action", "action-hover", "action-sheen", "action-hover-sheen"),
+    "ok": (*SURFACES, "ok-bg"),
+    **{f"sev-{s}": (*SURFACES, f"sev-{s}-bg") for s in ("critical", "major", "minor", "info")},
+}
+# Outlines and rings that a reader needs in order to find a control.
+OUTLINES: dict[str, tuple[str, ...]] = {
+    "border-strong": SURFACES,
+    "umich-blue": SURFACES,
+    "scrollbar": ("surface",),
+    # The plus sign on New scan. An icon, and the words beside it say the same.
+    "action-accent": ("action", "action-hover", "action-sheen", "action-hover-sheen"),
+}
+
+# See-through fills: (what is laid on, how strongly, the text colours on it).
+# A quiet button, a notice and a tag are a tint over whatever surface they sit
+# on. The main button's sheen is white over its own fill, as strong as the
+# stylesheet says (--sheen).
+TINTS: tuple[tuple[str, float, tuple[str, ...], tuple[str, ...]], ...] = (
+    ("umich-blue", 0.15, ("fg",), SURFACES),
+    # A tag in a table sits on every row colour, the highlighted one too
+    # (surface-muted). Blue words on this tint fail there in the dark theme, so
+    # only tags and notices that never sit in a row may use them.
+    ("umich-blue", 0.10, ("fg",), SURFACES),
+    ("umich-blue", 0.10, ("fg-muted", "umich-blue"), ("surface", *PAGE)),
+    ("fg", 0.08, ("fg", "fg-muted"), SURFACES),
+)
+
+# The light on the main button: off, or white at some strength.
+SHEEN = r"--sheen:\s*(?:none|linear-gradient\(rgb\(255 255 255 / ([\d.]+)\))"
+
+THEMES = ("light", "dark")
+CONTRASTS = ("default", "more", "high")
+VISIONS = ("default", "protan", "deutan", "tritan")
 
 
-def print_matrix() -> None:
-    width = max(len(p[0]) for p in PAIRS) + 2
-    print(f"{'pair':<{width}} {'fg':<8} {'bg':<8}  ratio  grade  use")
-    print("-" * (width + 50))
-    for label, fg, bg, use in PAIRS:
-        r = contrast(fg, bg)
-        g = grade(r)
-        marker = "✓" if g == "AAA" else ("·" if g == "AA" else "✗")
-        print(f"{label:<{width}} {fg:<8} {bg:<8} {r:5.2f}  {g:<5} {marker} {use}")
+def _attributes(selector: str) -> dict[str, str]:
+    return dict(re.findall(r'\[data-([a-z-]+)="([^"]+)"\]', selector))
+
+
+def read_tokens(css: str, theme: str, contrast_level: str, vision: str) -> dict[str, str]:
+    """The colour tokens in force for one combination of settings.
+
+    Applies every ``:root`` rule that matches, the less specific first, as the
+    browser does.
+    """
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    chosen = {"theme": theme, "contrast": contrast_level, "color-vision": vision}
+    rules: list[tuple[int, int, str]] = []
+    for order, match in enumerate(re.finditer(r"([^{}]+)\{([^{}]*)\}", css)):
+        # An at-rule with no block ("@tailwind utilities;") can come before it.
+        for selector in match[1].split(";")[-1].split(","):
+            selector = selector.strip()
+            if not re.fullmatch(r':root(\[data-[a-z-]+="[^"]+"\])*', selector):
+                continue
+            wanted = _attributes(selector)
+            if all(chosen.get(name) == value for name, value in wanted.items()):
+                rules.append((len(wanted), order, match[2]))
+    tokens: dict[str, str] = {}
+    sheen = 0.0
+    for _, _, declarations in sorted(rules):
+        if found := re.search(SHEEN, declarations):
+            sheen = float(found[1] or 0)
+        for name, *rgb in re.findall(r"--c-([a-z0-9-]+):\s*(\d+) (\d+) (\d+)", declarations):
+            tokens[name] = "#{:02X}{:02X}{:02X}".format(*map(int, rgb))
+    for fill in ("action", "action-hover"):
+        tokens[f"{fill}-sheen"] = mix("#FFFFFF", sheen, tokens[fill])
+    return tokens
+
+
+def check(*, show_all: bool = False) -> int:
+    """Print failures (or every pair) and return how many pairs fail."""
+    css = STYLES.read_text(encoding="utf-8")
+    failures = checked = 0
+    lowest: dict[tuple[str, str], tuple[float, str]] = {}
+    for theme, level, vision in product(THEMES, CONTRASTS, VISIONS):
+        tokens = read_tokens(css, theme, level, vision)
+        where = f"{theme}, contrast {level}, colour vision {vision}"
+        # (kind, ratio needed, text or outline, name of what is behind it, its colour)
+        pairs = [
+            (kind, needed, ink, ground, tokens[ground])
+            for kind, needed, table in (("text", 7.0, TEXT), ("outline", 3.0, OUTLINES))
+            for ink, grounds in table.items()
+            for ground in grounds
+        ]
+        for tint, alpha, inks, grounds in TINTS:
+            colour = tokens.get(tint, tint)
+            pairs += [
+                ("text", 7.0, ink, f"{tint} {alpha:.0%} over {ground}", behind)
+                for ground in grounds
+                for behind in [mix(colour, alpha, tokens[ground])]
+                for ink in inks
+            ]
+        for kind, needed, ink, ground, behind in pairs:
+            ratio = contrast(tokens[ink], behind)
+            checked += 1
+            failed = ratio < needed
+            failures += failed
+            if (theme, kind) not in lowest or ratio < lowest[theme, kind][0]:
+                lowest[theme, kind] = (ratio, f"{ink} on {ground} ({where})")
+            if failed or show_all:
+                mark = "FAIL" if failed else "ok  "
+                print(f"{mark} {ratio:5.2f}:1 (needs {needed:g}) {ink} on {ground}: {where}")
+    for (theme, kind), (ratio, pair) in lowest.items():
+        print(f"Lowest {kind} contrast, {theme}: {ratio:.2f}:1, {pair}")
+    print(f"{checked} pairs checked, {failures} failed.")
+    return failures
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 3:
         fg, bg = sys.argv[1], sys.argv[2]
         r = contrast(fg, bg)
-        print(f"{fg} on {bg}: {r:.2f}:1 — {grade(r)} (normal text)")
-        print(f"{fg} on {bg}: {r:.2f}:1 — {grade(r, large_text=True)} (large text)")
+        print(f"{fg} on {bg}: {r:.2f}:1, {grade(r)} (normal text)")
+        print(f"{fg} on {bg}: {r:.2f}:1, {grade(r, large_text=True)} (large text)")
     else:
-        print_matrix()
+        sys.exit(1 if check(show_all="--all" in sys.argv) else 0)

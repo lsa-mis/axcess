@@ -508,7 +508,7 @@ export default function DomSource({
         // Out of the Tab order: Firefox otherwise makes the scrolling box a
         // Tab stop of its own, before the text field that drives it.
         tabIndex={-1}
-        className="max-h-[70vh] overflow-auto rounded-2xs border border-border bg-surface-muted font-mono text-2xs leading-relaxed text-fg focus-within:shadow-focus"
+        className="max-h-[70vh] overflow-auto rounded-2xs border border-edge bg-surface-muted font-mono text-2xs leading-relaxed text-fg focus-within:shadow-focus"
       >
         <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
           <textarea

@@ -25,10 +25,10 @@ export default function ShortcutsDialog({ open, onClose }: { open: boolean; onCl
       ref={ref}
       aria-labelledby="shortcuts-title"
       onClose={onClose}
-      className="w-[min(92vw,28rem)] rounded-xs border border-border bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-black/40"
+      className="w-[min(92vw,28rem)] rounded-2xl border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
     >
-      <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-3">
-        <h2 id="shortcuts-title" className="text-base font-semibold">
+      <div className="flex items-center justify-between gap-4 px-5 pb-1 pt-4">
+        <h2 id="shortcuts-title" className="section-title">
           Keyboard shortcuts
         </h2>
         <Button type="button" variant="ghost" onClick={onClose} aria-label="Close keyboard shortcuts">

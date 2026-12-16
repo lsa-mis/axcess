@@ -9,24 +9,61 @@
    modifiers work (tailwind.config.ts maps each utility to one of these).
 
    Light is the pinned U-M palette: every text token clears 7:1 (SC 1.4.6) on
-   every surface it lands on -- fg 17.7:1, fg-muted 10.3:1 and fg-subtle
-   7.9:1 on white; severity text 8.9-9.4:1 on its own tint. Dark keeps the
-   same ratios inverted, and More / High contrast only ever raise them.
+   every surface it lands on, and so does dark; More / High contrast only
+   ever raise them. `python audits/contrast_helper.py` reads this file and
+   checks every pair, so run it after changing a colour.
    Settings writes `data-theme`, `data-contrast` and `data-color-vision` on
-   <html>; nothing else should switch these. */
+   <html>; nothing else should switch these.
+
+   Depth without lines (December 2026, the developer's request: the look of
+   the Wise, Cash App and GoFundMe apps; docs/internal/ui-overhaul-plan.md).
+   A card is white on a tinted page with a wide, faint shadow and no outline;
+   until then nearly every box, button and cell had one, and each outline is
+   one more shape to look past. What that costs, and how it is paid for:
+   - `--edge` is the outline a card, button or chip would have. By default it
+     is a hairline at 7%, part of the shadow rather than a line: it keeps the
+     corner crisp where a blur alone looks soft. Attio, Notion and Vercel
+     draw theirs at 6% to 10% (measured December 2026). In the More and Most
+     contrast settings it is drawn at 3:1 or more, for readers who need an
+     edge. Windows High Contrast drops shadows and fills but draws borders,
+     so the edge comes back there too. `--edge-clear` does the same but
+     starts from nothing, where even a hairline would be one line too many
+     (table rows, the sidebar). WCAG does not ask for an edge around a card,
+     or around a control whose words identify it (Understanding SC 1.4.11,
+     paraphrased).
+   - A field has no words of its own to show where it is, so its outline
+     stays: `border-strong`, 3:1 or more on every surface (SC 1.4.11
+     Non-text Contrast, Level AA). It was 1.8:1 in light mode until then. */
 :root {
-  /* Shadows, one token per use. Light mode keeps the soft navy shadows it
-     always had (and Tailwind's own black ones for sm, lg and 2xl). Dark
-     mode redefines them below. */
-  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-  --shadow-card: 0 1px 2px rgba(0, 39, 76, 0.05), 0 6px 18px rgba(0, 39, 76, 0.045);
-  --shadow-raised: 0 18px 42px rgba(0, 39, 76, 0.12), 0 4px 12px rgba(0, 39, 76, 0.08);
-  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
-  --shadow-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
-  --shadow-nav-current: 0 2px 10px rgba(0, 39, 76, 0.1);
-  --shadow-sidebar: 8px 0 30px rgba(0, 39, 76, 0.05);
-  --shadow-topbar: 0 1px 0 rgba(0, 39, 76, 0.03);
-  --shadow-card-hover: 0 4px 16px rgba(0, 39, 76, 0.1);
+  /* Shadows, one token per use. Each is a stack: a close, small layer where
+     the card meets the page, then wider and fainter ones pulled in at the
+     sides (a negative spread), so the light seems to come from above. One
+     blur looks like a smudge; a stack looks like depth. Stripe stacks two,
+     Attio five and Notion four, and all tint them with their own blue or
+     keep them under 5% a layer; ours are navy. Every layer is faint and the
+     widest reaches 64px or more: huge but quiet. Rejected: the heavy shadows
+     in the inspiration pictures, which belong to the phones' backdrop and
+     not to the apps. Dark mode redefines them below. */
+  --shadow-sm: 0 1px 2px rgb(0 39 76 / 0.06), 0 4px 10px -3px rgb(0 39 76 / 0.08);
+  --shadow-card:
+    0 1px 2px rgb(0 39 76 / 0.04), 0 6px 14px -4px rgb(0 39 76 / 0.05),
+    0 20px 40px -12px rgb(0 39 76 / 0.08), 0 40px 72px -28px rgb(0 39 76 / 0.12);
+  --shadow-raised:
+    0 2px 4px rgb(0 39 76 / 0.05), 0 8px 20px -4px rgb(0 39 76 / 0.1),
+    0 28px 56px -12px rgb(0 39 76 / 0.2), 0 64px 96px -32px rgb(0 39 76 / 0.28);
+  --shadow-lg: var(--shadow-raised);
+  --shadow-2xl: var(--shadow-raised);
+  --shadow-nav-current: var(--shadow-sm);
+  --shadow-card-hover:
+    0 2px 4px rgb(0 39 76 / 0.05), 0 10px 22px -4px rgb(0 39 76 / 0.09),
+    0 30px 56px -12px rgb(0 39 76 / 0.14), 0 56px 88px -32px rgb(0 39 76 / 0.18);
+  /* The main button: light along its top edge and a shadow of its own colour
+     below, so it looks pressable without an outline. `--sheen` is the same
+     light down its face. White words on the lightest point are 10.4:1. */
+  --shadow-action:
+    inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(0 39 76 / 0.28),
+    0 8px 18px -6px rgb(0 39 76 / 0.45);
+  --sheen: linear-gradient(rgb(255 255 255 / 0.12), rgb(255 255 255 / 0));
   --shadow-sticky-footer: 0 -10px 16px -12px rgba(0, 39, 76, 0.28);
   --shadow-switch-knob: 0 1px 2px rgba(0, 0, 0, 0.3);
   --c-umich-blue: 0 39 76;
@@ -34,12 +71,12 @@
   --c-umich-blue-700: 0 30 60;
   /* A lighter blue for a quiet icon that must not compete with the words
      beside it (the "?" of HelpTip; the developer's request, 2026-11-16):
-     the lightest blue in this hue that keeps 7:1 on surface-muted, the
-     darkest surface it sits on (7.05:1; 7.4:1 on surface-subtle, 7.8:1 on
+     a light blue in this hue that keeps 7:1 on surface-muted, the
+     darkest surface it sits on (7.4:1; 7.9:1 on surface-subtle, 8.8:1 on
      white), SC 1.4.6 Contrast (Enhanced), Level AAA, the bar this app holds
      icons to as well as text. The contrast settings below set it back to
      umich-blue. */
-  --c-umich-blue-soft: 42 85 126;
+  --c-umich-blue-soft: 34 77 118;
   /* Coverage's five kinds of check, one blue stepped from near black to
      near white by how much Axcess does (the developer's request, 2026-11-16:
      five hues read as one, and colour alone told them apart). The order is
@@ -62,6 +99,17 @@
   --c-method-not-needed-ink: 17 24 39;
   --c-umich-maize: 255 203 5;
   --c-umich-maize-600: 230 183 4;
+  /* The main action on a screen (the primary button), one loud colour used
+     rarely. Navy with white words in light mode. In dark mode it is maize
+     with navy words (9.9:1), the developer's choice on 2026-12-15 over the
+     light blue it was: a maize fill is clear on a dark page (12:1), and it
+     is the same turn Wise makes from dark green to bright green. `accent`
+     is for one icon on that button: maize on navy (9.9:1) in light mode, as
+     GoFundMe puts lime on dark green. */
+  --c-action: 0 39 76;
+  --c-action-hover: 0 58 108;
+  --c-action-fg: 255 255 255;
+  --c-action-accent: 255 203 5;
   --c-sev-critical: 122 0 0;
   --c-sev-critical-bg: 254 226 226;
   --c-sev-major: 107 46 0;
@@ -70,45 +118,76 @@
   --c-sev-minor-bg: 254 249 195;
   --c-sev-info: 31 41 55;
   --c-sev-info-bg: 229 231 235;
-  /* Something that ran or passed: 7.1:1 on its tint, 7.8:1 on white. The
-     label beside it always says it in words as well. */
-  --c-ok: 21 94 49;
+  /* Something that ran or passed: 7:1 or more on its tint and on every
+     surface. The label beside it always says it in words as well. */
+  --c-ok: 16 84 42;
   --c-ok-bg: 220 252 231;
   --c-surface: 255 255 255;
-  --c-surface-subtle: 247 249 252;
-  --c-surface-muted: 241 244 248;
+  /* The page, and the light on it: a cool glow from the top left and a warm
+     one from the top right, in the two brand colours, fading out before the
+     content starts (`ax-page`). Attio and Stripe wash the top of a page the
+     same way; a flat grey page looked unfinished next to them. The glow only
+     moves between these three colours, and audits/contrast_helper.py checks
+     every text colour on each, so text on it keeps its 7:1. Off in the
+     contrast settings. The page is deep enough that a white card stands out
+     without a grey outline: it was 247 249 252, 1.05:1 against white. */
+  --c-page: 240 243 248;
+  --c-wash-cool: 224 235 250;
+  --c-wash-warm: 252 246 228;
+  --wash:
+    radial-gradient(min(46rem, 60vw) 26rem at 100% -9rem, rgb(var(--c-wash-warm)), rgb(var(--c-wash-warm) / 0)),
+    radial-gradient(min(62rem, 110vw) 34rem at 18% -13rem, rgb(var(--c-wash-cool)), rgb(var(--c-wash-cool) / 0));
+  /* A table's shaded rows and a box inside a card, then chips and tracks. */
+  --c-surface-subtle: 240 243 248;
+  --c-surface-muted: 231 236 243;
   --c-surface-raised: 255 255 255;
   --c-surface-inverse: 0 39 76;
   --c-surface-inverse-fg: 255 255 255;
   --c-surface-inverse-fg-subtle: 201 212 224;
   --c-border: 220 227 236;
-  --c-border-strong: 184 196 210;
+  /* Around fields and checkboxes: 3.5:1 on surface-muted, 4.2:1 on white. */
+  --c-border-strong: 112 124 142;
+  --edge: rgb(0 39 76 / 0.07);
+  --edge-clear: transparent;
   /* The app's scroll bars (.ax-scrollbar): just over the 3:1
      that SC 1.4.11 Non-text Contrast asks, on the card surface (3.07:1 on
      white). The more and high contrast themes use their border-strong. */
   --c-scrollbar: 137 148 164;
   --c-border-focus: 0 39 76;
   --c-fg: 17 24 39;
-  --c-fg-muted: 55 65 81;
-  --c-fg-subtle: 71 82 99;
+  --c-fg-muted: 51 61 77;
+  --c-fg-subtle: 61 72 88;
   --c-fg-inverse: 255 255 255;
   --c-fg-accent: 0 39 76;
-  /* The sidebar's top-to-bottom ramp. */
-  --c-sidebar-1: 248 250 252;
-  --c-sidebar-2: 241 244 248;
-  --c-sidebar-3: 230 235 242;
   --font-sans: "Atkinson Hyperlegible Next", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
   --target: 44px;
+  /* A card's corner. Parts that fill a card's edge take 1px less (its
+     border), as `rounded-xl` in tailwind.config.ts. */
+  --radius-card: 20px;
+  /* Large text is set tighter (tailwind.config.ts, fontSize): fonts are
+     spaced for reading sizes, and enlarged, the gaps look loose. A reader
+     who asks for more space gets it on headings too: the text spacing and
+     dyslexia settings below turn the tightening off (`--tight: 0`) and add
+     their own (`--track`). SC 1.4.12 Text Spacing, Level AA. */
+  --tight: 1;
+  --track: 0em;
+  /* Movement: starts fast and settles, so a change feels instant and still
+     smooth. 120 to 200ms everywhere, as on Linear, Stripe and Attio. */
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 :root[data-contrast="more"] {
   --c-umich-blue-soft: 0 39 76;
   --c-fg-muted: 31 41 55; /* 14.7:1 on white */
   --c-fg-subtle: 43 53 68; /* 12.6:1 */
-  --c-border: 184 196 210;
-  --c-border-strong: 125 138 156; /* 3.5:1, SC 1.4.11 */
+  --c-border: 125 138 156; /* 3.5:1 on white */
+  --c-border-strong: 84 96 114; /* 6.4:1 on white */
   --c-scrollbar: 125 138 156; /* 3.5:1 */
+  --edge: rgb(var(--c-border-strong));
+  --edge-clear: rgb(var(--c-border));
+  --wash: none;
+  --sheen: none;
 }
 
 /* High: near-black on white, no tinted panels. */
@@ -117,14 +196,16 @@
   --c-fg: 0 0 0;
   --c-fg-muted: 11 15 22;
   --c-fg-subtle: 17 24 39;
+  --c-page: 255 255 255;
   --c-surface-subtle: 255 255 255;
   --c-surface-muted: 255 255 255;
   --c-border: 75 85 99;
   --c-border-strong: 31 41 55;
   --c-scrollbar: 31 41 55;
-  --c-sidebar-1: 255 255 255;
-  --c-sidebar-2: 255 255 255;
-  --c-sidebar-3: 255 255 255;
+  --edge: rgb(var(--c-border-strong));
+  --edge-clear: rgb(var(--c-border));
+  --wash: none;
+  --sheen: none;
 }
 
 /* Dark: the light palette inverted. Blue becomes the light accent, so
@@ -134,44 +215,49 @@
   /* Dark mode: depth, lines and text (2026-10-26, from a survey of
      Material 2 and 3, Apple HIG, GitHub Primer, Radix Colors, IBM Carbon
      g100, Atlassian and Fluent 2 dark themes).
-     - Depth comes first from lighter surfaces: page (surface-subtle), then
-       surface, raised, muted, each a few OKLab lightness points up, as those
-       systems step theirs. Menus, dialogs and tooltips use surface-raised
-       so they sit one step above the page; in light mode it is white, the
-       same as surface, so light mode does not change.
-     - Shadows stay shadows. A navy shadow at light mode's 3-12% opacity
-       vanishes on a navy page, and a light glow (tried and rejected the
-       same day) looked like a smudge and is used by none of those systems.
-       So the shadows are navy-black (2 6 12) at 2-5 times the opacity, as
-       Primer, Carbon and Fluent darken theirs (Carbon: 80% in g100 against
-       30% in white).
-     - Lines come in two strengths. border stays a quiet 1.3-1.6:1 for card
-       edges and dividers, which only decorate. border-strong marks controls
-       (fields, menus), so it must reach 3:1 on every surface it sits on
-       (WCAG 2.2 SC 1.4.11 Non-text Contrast, Level AA): 91 110 134 measured
-       2.96:1 on surface-muted; 104 124 150 measures 3.6:1 there and 4.4:1 on
-       the page.
-     - Text is off-white, not near-white: 227 233 240 is 15.4:1 on the page,
-       still past 7:1 (SC 1.4.6 Contrast (Enhanced), Level AAA), with less
+     - Depth comes from lighter surfaces: page, then surface (a card),
+       surface-subtle (a box or shaded row inside it), raised, muted. Until
+       December 2026 surface-subtle was the page's own near-black, so a box
+       inside a card looked like a hole cut in it. Since December 2026 the steps are wider (a
+       card is 1.16:1 against the page, was 1.07:1), because the card no
+       longer has an outline to show where it ends. Wise's dark card is
+       1.13:1 against its page.
+     - A card has no shadow in dark mode: nothing darker than this page is
+       left for a shadow to be. Wise's is `none` in dark too. It has a thin
+       light along its top edge instead, as if lit from above (Linear and
+       Raycast do this, at 4% to 8% white). Menus and
+       dialogs keep one, in navy-black, because they cover other things. A
+       light glow was tried and rejected (2026-10-26): it looked like a
+       smudge.
+     - Lines come in two strengths. border stays a quiet 1.4:1 for
+       dividers, which only decorate. border-strong marks fields and
+       checkboxes, so it reaches 3:1 on every surface (3.6:1 on
+       surface-muted; SC 1.4.11 Non-text Contrast, Level AA).
+     - Text is off-white, not near-white: 232 237 243 is 16.2:1 on the page
+       and 13.9:1 on a card, still past 7:1 (SC 1.4.6 Contrast (Enhanced), Level AAA), with less
        glare (halation) for readers with astigmatism. Level Access, "Accessibility
        for people with astigmatism"
        (https://www.levelaccess.com/blog/accessibility-for-people-with-astigmatism/). */
-  --shadow-sm: 0 1px 2px 0 rgb(2 6 12 / 0.5);
-  --shadow-card: 0 1px 2px rgb(2 6 12 / 0.45), 0 6px 18px rgb(2 6 12 / 0.2);
-  --shadow-raised: 0 18px 42px rgb(2 6 12 / 0.55), 0 4px 12px rgb(2 6 12 / 0.4);
-  --shadow-lg: 0 10px 15px -3px rgb(2 6 12 / 0.5), 0 4px 6px -4px rgb(2 6 12 / 0.4);
-  --shadow-2xl: 0 25px 50px -12px rgb(2 6 12 / 0.7);
-  --shadow-nav-current: 0 2px 10px rgb(2 6 12 / 0.35);
-  --shadow-sidebar: 8px 0 30px rgb(2 6 12 / 0.25);
-  --shadow-topbar: 0 1px 0 rgb(2 6 12 / 0.4);
-  --shadow-card-hover: 0 4px 16px rgb(2 6 12 / 0.45);
+  --edge: rgb(255 255 255 / 0.06);
+  --shadow-sm: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --shadow-raised:
+    inset 0 1px 0 rgb(255 255 255 / 0.07), 0 8px 20px -4px rgb(2 6 12 / 0.5),
+    0 28px 64px -12px rgb(2 6 12 / 0.7);
+  --shadow-card-hover: inset 0 1px 0 rgb(255 255 255 / 0.12);
+  --shadow-action: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 1px 2px rgb(2 6 12 / 0.5);
+  --sheen: linear-gradient(rgb(255 255 255 / 0.18), rgb(255 255 255 / 0));
   --shadow-sticky-footer: 0 -10px 16px -12px rgb(2 6 12 / 0.7);
   --shadow-switch-knob: 0 1px 2px rgb(2 6 12 / 0.6);
   --c-umich-blue: 158 197 238;
   --c-umich-blue-600: 184 213 243;
   --c-umich-blue-700: 134 179 230;
-  /* 7.1:1 on surface-muted (dark), 9.5:1 on surface-subtle. */
-  --c-umich-blue-soft: 157 187 218;
+  --c-action: 255 203 5;
+  --c-action-hover: 255 218 82;
+  --c-action-fg: 0 39 76;
+  --c-action-accent: 0 39 76;
+  /* 7.1:1 on surface-muted (dark), 10.7:1 on surface-subtle. */
+  --c-umich-blue-soft: 169 197 226;
   /* Coverage's ramp turned round: the most automated kind is the lightest,
      the one that stands out most on a dark page. The same five colours and
      inks as the light theme, so each keeps its 7:1. */
@@ -195,37 +281,39 @@
   --c-sev-info-bg: 42 50 61;
   --c-ok: 134 239 172; /* 10.1:1 on its tint */
   --c-ok-bg: 13 49 30;
-  --c-surface: 17 26 38;
-  --c-surface-subtle: 11 18 27;
-  /* Floating panels sit 6 CIE L* above a card (Atlassian's overlay and
-     Material 3's menu layer step about as much); muted stays above raised
-     so a highlighted menu item is lighter than its menu, and stops at the
-     lightest navy that keeps fg-subtle at 7:1 (7.10:1 here). */
-  --c-surface-muted: 32 44 60;
-  --c-surface-raised: 28 39 54;
+  --c-page: 10 16 25;
+  --c-wash-cool: 17 31 53;
+  --c-wash-warm: 25 24 24;
+  --c-surface: 22 32 46;
+  --c-surface-subtle: 28 40 56;
+  /* Floating panels sit a step above a card (as Atlassian's overlay and
+     Material 3's menu layer do); muted stays above raised so a highlighted
+     menu item is lighter than its menu, and stops where umich-blue still
+     has 7:1 (7.1:1 here; fg-subtle 7.4:1). */
+  --c-surface-muted: 38 51 70;
+  --c-surface-raised: 31 43 60;
   --c-surface-inverse: 207 224 243;
   --c-surface-inverse-fg: 11 18 27;
   --c-surface-inverse-fg-subtle: 34 48 63;
-  --c-border: 44 58 77;
-  --c-border-strong: 104 124 150;
-  --c-scrollbar: 86 104 127; /* 3.07:1 on the dark surface */
+  --c-border: 50 64 85;
+  --c-border-strong: 118 138 164;
+  --c-scrollbar: 95 114 139; /* 3.3:1 on the dark surface */
   --c-border-focus: 158 197 238;
-  --c-fg: 227 233 240;
-  --c-fg-muted: 200 209 220;
-  --c-fg-subtle: 174 185 199;
+  --c-fg: 232 237 243;
+  --c-fg-muted: 208 216 226;
+  --c-fg-subtle: 188 198 211;
   --c-fg-inverse: 11 18 27;
   --c-fg-accent: 158 197 238;
-  --c-sidebar-1: 14 22 32;
-  --c-sidebar-2: 17 26 38;
-  --c-sidebar-3: 22 32 45;
 }
 :root[data-theme="dark"][data-contrast="more"] {
   --c-umich-blue-soft: 158 197 238;
   --c-fg-muted: 221 227 234;
   --c-fg-subtle: 203 211 221;
-  --c-border: 91 110 134;
-  --c-border-strong: 128 147 170;
+  --c-border: 118 138 164;
+  --c-border-strong: 150 168 190;
   --c-scrollbar: 128 147 170;
+  --edge: rgb(var(--c-border-strong));
+  --sheen: none;
 }
 :root[data-theme="dark"][data-contrast="high"] {
   --c-umich-blue: 184 213 243;
@@ -234,6 +322,9 @@
   --c-fg-muted: 245 247 250;
   --c-fg-subtle: 232 236 241;
   --c-fg-inverse: 0 0 0;
+  --edge: rgb(var(--c-border-strong));
+  --sheen: none;
+  --c-page: 0 0 0;
   --c-surface: 0 0 0;
   --c-surface-subtle: 0 0 0;
   --c-surface-muted: 0 0 0;
@@ -241,9 +332,8 @@
   --c-border: 160 174 192;
   --c-border-strong: 226 232 240;
   --c-scrollbar: 226 232 240;
-  --c-sidebar-1: 0 0 0;
-  --c-sidebar-2: 0 0 0;
-  --c-sidebar-3: 0 0 0;
+  --c-action-fg: 0 0 0;
+  --c-action-accent: 0 0 0;
 }
 
 /* Colour vision. Red, brown and olive severity all read as one muddy hue
@@ -293,13 +383,32 @@
     /* Wide evidence tables scroll in their named local region; they must not
        create a second, document-level horizontal scroll area at 320px. */
     overflow-x: hidden;
-    background: rgb(var(--c-surface-subtle));
+    background: rgb(var(--c-page));
   }
   body {
-    @apply bg-surface-subtle text-fg;
+    @apply text-fg;
     font-synthesis-weight: none;
     line-height: 1.5;
     text-rendering: optimizeLegibility;
+  }
+  /* Even line lengths in a title that wraps, and no last word left alone on
+     a line of its own in a paragraph. Browsers without them wrap as before. */
+  :is(h1, h2, h3) {
+    text-wrap: balance;
+  }
+  :is(p, li, dd) {
+    text-wrap: pretty;
+  }
+  /* Icons drawn a little finer than the library's 2px, to sit with the text
+     and not over it (Linear made the same change in 2026). An icon that has
+     to stand out sets its own (`[stroke-width:2.5]`). */
+  .lucide {
+    stroke-width: 1.75;
+  }
+  /* Behind a dialog, the page dims and blurs a little, so the dialog is the
+     only thing in focus. */
+  dialog::backdrop {
+    backdrop-filter: blur(3px);
   }
   ::selection {
     background: rgb(var(--c-umich-maize));
@@ -360,7 +469,7 @@
     border-spacing: 0;
   }
   tbody tr {
-    transition: background-color 140ms ease;
+    transition: background-color 120ms ease;
   }
   /* Visually-hidden utility */
   .sr-only-focusable:not(:focus):not(:focus-within) {
@@ -466,16 +575,170 @@
     @apply bg-umich-maize/20 outline-none shadow-focus;
   }
 
+  /* The three sizes that carry a screen, one class each so every screen gets
+     the same ones (SC 3.2.4 Consistent Identification, Level AA). Extra bold
+     and tight, against small plain text under them: the size says what
+     matters before a word is read, as in the Wise, Cash App and GoFundMe
+     apps (docs/internal/ui-overhaul-plan.md). Titles were 28px semibold and
+     read as one more label. Rejected: Wise's capitals, which are slower to
+     read and hide word shapes, and its 0.85 line height, at which the lines
+     of a title that wraps touch. `page-title` is 32px below 640px, so a long
+     word still fits at 320px (SC 1.4.10 Reflow, Level AA). */
+  .page-title {
+    @apply text-3xl font-extrabold text-fg sm:text-4xl;
+    overflow-wrap: break-word;
+  }
+  .section-title {
+    @apply text-lg font-bold leading-snug text-fg;
+  }
+  /* A number that is the point of its part of the screen. Its own digit
+     widths, not `tabular-nums`: equal widths line up a column of numbers,
+     and there is only one here, where they left gaps round every 1. */
+  .big-number {
+    @apply text-4xl font-extrabold leading-none text-umich-blue sm:text-5xl;
+  }
+
+  /* A box that knows where it is. On the page it is a card: white, 20px
+     corners, a wide faint shadow. Inside a card, a dialog or another panel it
+     is a quiet tint with 12px corners and no shadow, because white on white
+     with no outline would not show at all. Every box drew an outline until
+     December 2026; this is what lets them go without each screen choosing a
+     fill by hand. `:where` adds no weight, so a class on the box still wins.
+     Named `ax-`: Tailwind reads `!panel` in a script as its "important"
+     marker and makes an `!important` copy of a class called `panel`, which
+     then beats every other class. */
+  .ax-panel {
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-card);
+    background-color: rgb(var(--c-surface));
+    background-clip: padding-box;
+    box-shadow: var(--shadow-card);
+  }
+  :where([data-card], dialog, .ax-panel) .ax-panel {
+    border-radius: 12px;
+    background-color: rgb(var(--c-surface-subtle));
+    box-shadow: none;
+  }
+  :where(:where([data-card], dialog, .ax-panel) .ax-panel) .ax-panel {
+    background-color: rgb(var(--c-surface));
+  }
+
+  /* The page's fill, for the page itself and for the bars that cover it while
+     it scrolls. The light is fixed to the window, not to each box, so a bar
+     over the page shows the same part of it and no seam (`--wash`, above). */
+  .ax-page {
+    background-color: rgb(var(--c-page));
+    background-image: var(--wash);
+    background-attachment: fixed;
+    background-repeat: no-repeat;
+  }
+
+  /* Every line in a table, in one place (Table.tsx). A cell's lines are inset
+     shadows, so they move with a sticky cell and never double up, and one
+     rule draws all three kinds: it was a rule for each, and the column line
+     hid the blue line under the sorted column. `border` on a row does nothing
+     in a table with separate borders, so rows had no line even in the High
+     contrast setting, where the stripes go: `--row` draws it there. Forced
+     colours drop shadows, so the lines are real borders in Windows High
+     Contrast. */
+  .ax-table {
+    --sort: transparent;
+    --col: transparent;
+    --row: transparent;
+  }
+  .ax-table :is(th, td) {
+    box-shadow: inset 0 -3px 0 var(--sort), inset -1px 0 0 var(--col), inset 0 1px 0 var(--row);
+  }
+  .ax-table tbody :is(th, td) {
+    --row: var(--edge-clear);
+  }
+  .ax-table[data-ruled] :is(th, td):not(:last-child) {
+    --col: rgb(var(--c-border));
+  }
+  @media (forced-colors: active) {
+    .ax-table tbody :is(th, td) {
+      border-top: 1px solid;
+    }
+    .ax-table[data-ruled] :is(th, td):not(:last-child) {
+      border-right: 1px solid;
+    }
+  }
+
+  /* A menu or dialog arrives from a few pixels away, in 160ms. It only moves,
+     and never fades, so its text is at full contrast from the first frame.
+     Nothing moves for a reader who asked their system or Settings for less
+     motion (SC 2.3.3 Animation from Interactions, Level AAA). */
+  @media (prefers-reduced-motion: no-preference) {
+    dialog[open],
+    .ax-pop {
+      animation: ax-arrive 160ms var(--ease);
+    }
+  }
+  @keyframes ax-arrive {
+    from {
+      transform: translateY(-6px) scale(0.985);
+    }
+  }
+
+  /* A switch between a few choices: pills on a recessed track, the chosen one
+     filled. One shape for every one of them (report tabs, Scan type, Settings,
+     the trend chart), which each drew their own. The track's corners are half
+     a pill plus its 4px padding, not `rounded-full`, so they stay level with
+     the pills when the row wraps at 320px instead of becoming a tall oval. */
+  .segments {
+    @apply flex w-fit max-w-full flex-wrap items-center gap-1 border border-edge bg-surface-muted p-1;
+    border-radius: calc(var(--target, 44px) / 2 + 5px);
+  }
+  .segment {
+    @apply relative inline-flex min-h-target min-w-target items-center justify-center gap-2 rounded-full px-4 text-sm font-semibold transition-colors duration-200 motion-reduce:transition-none;
+  }
+
+  /* Windows High Contrast drops every fill, and a fill is how the chosen one
+     of these shows. The system's own "selected" colours say it there instead
+     (SC 1.4.11 Non-text Contrast, Level AA; SC 1.4.1 Use of Color, Level A).
+     The report tabs and the pager showed nothing at all before. */
+  @media (forced-colors: active) {
+    .segment:is([aria-current], [aria-selected="true"], [aria-pressed="true"], [aria-expanded="true"]),
+    .segment:has(:checked),
+    .btn-quiet:is([aria-current], [aria-pressed="true"]) {
+      forced-color-adjust: none;
+      background-color: SelectedItem;
+      color: SelectedItemText;
+    }
+  }
+
+  /* The fill of a secondary button, by the same rule as `ax-panel`: a white pill on the
+     page (Cash App's), a soft blue tint inside a card (Wise's). Its words are
+     `fg`, at 9:1 or more on every one of these fills. Its hairline is too
+     faint to count as an outline: the words and the pill say it is a button,
+     and WCAG does not ask for an edge around a control with a text label
+     (Understanding SC 1.4.11, paraphrased). A real edge comes back in the
+     contrast settings (--edge). */
+  .btn-quiet {
+    background-color: rgb(var(--c-surface));
+    box-shadow: var(--shadow-sm);
+  }
+  .btn-quiet:hover {
+    background-color: rgb(var(--c-surface-muted));
+  }
+  :where([data-card], dialog, .ax-panel, .ax-pop) .btn-quiet {
+    background-color: rgb(var(--c-umich-blue) / 0.08);
+    box-shadow: none;
+  }
+  :where([data-card], dialog, .ax-panel, .ax-pop) .btn-quiet:hover {
+    background-color: rgb(var(--c-umich-blue) / 0.15);
+  }
+
   /* Shared form control: visible border, large hit area, and no colour-only state. */
   .field {
-    @apply min-h-target w-full rounded-xs border border-border-strong bg-surface px-3 py-2 text-sm text-fg shadow-sm transition-colors;
+    @apply min-h-target w-full rounded-xs border border-border-strong bg-surface px-3 py-2 text-sm text-fg transition-colors;
   }
   .field:focus-visible {
-    @apply border-umich-blue shadow-none;
+    @apply border-umich-blue;
   }
   /* Severity chip */
   .sev-chip {
-    @apply inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-2xs font-semibold uppercase tracking-wide;
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-2xs font-semibold uppercase tracking-wide;
   }
   .sev-chip--critical {
     @apply bg-sev-critical-bg text-sev-critical;
@@ -514,6 +777,16 @@
 }
 
 /* Text spacing. "WCAG 1.4.12" is the exact SC 1.4.12 test values. */
+/* The large-text tightening stands down for anyone who asked for more space
+   (`--tight` and `--track`, above). */
+:root[data-text-spacing="wide"] {
+  --tight: 0;
+  --track: 0.04em;
+}
+:root[data-text-spacing="wcag"],
+:root[data-dyslexia="on"] {
+  --tight: 0;
+}
 :root[data-text-spacing="wide"] body {
   letter-spacing: 0.04em;
   word-spacing: 0.08em;

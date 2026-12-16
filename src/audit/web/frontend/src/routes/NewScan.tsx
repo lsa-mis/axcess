@@ -554,7 +554,7 @@ export default function NewScanRoute() {
       {fromScanId !== null && !inCard && !inGoogleCard && (
         // Mounted before the fetch settles, so the result is announced.
         <StatusMessage
-          className="mb-5 rounded-xs border border-umich-blue/30 bg-umich-blue/[0.04] px-4 py-3 text-sm text-fg"
+          className="mb-5 rounded-xs border border-edge bg-umich-blue/[0.08] px-4 py-3 text-sm text-fg"
         >
           {previousSettings.isError ? (
             RECOVERY.failed(fromScanId)
@@ -576,7 +576,7 @@ export default function NewScanRoute() {
         <StatusMessage
           ref={endNoticeRef}
           tabIndex={-1}
-          className="mb-5 rounded-xs border border-umich-blue/30 bg-umich-blue/[0.04] px-4 py-3 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue"
+          className="mb-5 rounded-xs border border-edge bg-umich-blue/[0.08] px-4 py-3 text-sm text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue"
         >
           {endNotice.google
             ? endNotice.reason === "expired"
@@ -652,7 +652,7 @@ export default function NewScanRoute() {
           }
           beforeGroups={
             mode === "login" ? (
-              <div className="rounded-xs border border-border bg-surface p-3">
+              <div className="ax-panel p-3">
                 <Checkbox
                   id={FIELD_IDS.authorized}
                   checked={authorized}
@@ -669,7 +669,7 @@ export default function NewScanRoute() {
           }
           afterGroups={
             mode === "login" && !settings.skip_ocr ? (
-              <div className="rounded-xs border border-sev-major/50 bg-sev-major-bg/30 p-3">
+              <div className="rounded-xs border border-edge bg-sev-major-bg p-3">
                 <Checkbox
                   id={FIELD_IDS.image_ack}
                   tone="warning"

@@ -126,7 +126,7 @@ export default function A11yByRuleRoute() {
       />
 
       <Card
-        className="mb-4 border-umich-blue/30 bg-umich-blue/5 p-4"
+        className="mb-4 bg-umich-blue/10 p-4"
         role="note"
       >
         <div className="flex items-start gap-3">
@@ -237,7 +237,7 @@ function RuleGroupCard({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex min-h-target w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-muted/60"
+        className="flex min-h-target w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-muted"
       >
         <span className="flex items-center gap-3">
           {open ? (
@@ -275,7 +275,7 @@ function RuleGroupCard({
       {open && (
         <div className="border-t border-border px-4 py-3">
           {group.help && (
-            <div className="mb-3 border-l-4 border-umich-blue bg-umich-blue/5 px-3 py-2">
+            <div className="mb-3 rounded-xs border border-edge bg-umich-blue/[0.08] px-4 py-3">
               <div className="flex items-start gap-2">
                 <Lightbulb
                   className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue"
@@ -451,7 +451,7 @@ function RuleBulkBar({
   };
 
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xs border border-border bg-surface-muted/40 px-3 py-2 text-sm">
+    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xs border border-edge bg-surface-subtle px-3 py-2 text-sm">
       <Select
         id={`rule-bulk-${ruleId}`}
         label="New status for all:"

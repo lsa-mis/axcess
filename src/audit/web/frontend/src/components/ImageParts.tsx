@@ -35,10 +35,10 @@ export function imagePath(scanId: number, imageId: number): string {
 
 /** Verdict chip colours. The words carry the meaning; colour only repeats it. */
 export const VERDICT_CHIP: Record<AltVerdict, string> = {
-  needs_alt: "border-sev-critical/40 bg-sev-critical-bg text-sev-critical",
-  needs_better: "border-sev-major/40 bg-sev-major-bg text-sev-major",
+  needs_alt: "border-edge bg-sev-critical-bg text-sev-critical",
+  needs_better: "border-edge bg-sev-major-bg text-sev-major",
   not_checked: "border-dashed border-border-strong bg-surface-muted text-fg-muted",
-  good: "border-ok/40 bg-ok-bg text-ok",
+  good: "border-edge bg-ok-bg text-ok",
 };
 
 /**
@@ -144,7 +144,7 @@ export function VerdictSummary({ image }: { image: ReportImage }) {
     <>
       <span
         className={cn(
-          "inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-semibold",
+          "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold",
           VERDICT_CHIP[image.verdict],
         )}
       >
@@ -170,7 +170,7 @@ export function ImageThumb({ image, className }: { image: ReportImage; className
     return (
       <span
         className={cn(
-          "flex h-12 w-[72px] items-center justify-center rounded-xs border border-border bg-surface-muted font-mono text-2xs font-semibold text-fg-muted",
+          "flex h-12 w-[72px] items-center justify-center rounded-2xs border border-border bg-surface-muted font-mono text-2xs font-semibold text-fg-muted",
           className,
         )}
       >
@@ -186,7 +186,7 @@ export function ImageThumb({ image, className }: { image: ReportImage; className
       decoding="async"
       width={72}
       height={48}
-      className={cn("h-12 w-[72px] rounded-xs border border-border bg-white object-contain", className)}
+      className={cn("h-12 w-[72px] rounded-2xs border border-border bg-white object-contain", className)}
     />
   );
 }
@@ -303,12 +303,12 @@ export function ImageViewer({ image, onClose }: { image: ReportImage | null; onC
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="max-h-[92vh] w-[min(94vw,60rem)] scroll-pt-20 overflow-y-auto rounded-xs border border-border bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-black/60"
+      className="max-h-[92vh] w-[min(94vw,60rem)] scroll-pt-20 overflow-y-auto rounded-2xl border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
     >
       {image && (
         <>
-          <div className="sticky top-0 z-[1] flex flex-wrap items-start justify-between gap-3 border-b border-border bg-surface px-5 py-3">
-            <h2 id="image-viewer-title" className="min-w-0 break-all text-lg font-semibold">
+          <div className="sticky top-0 z-[1] flex flex-wrap items-start justify-between gap-3 border-b border-border bg-surface-raised px-5 py-3">
+            <h2 id="image-viewer-title" className="section-title min-w-0 break-all">
               {name}
             </h2>
             <Button type="button" variant="secondary" onClick={onClose}>
@@ -355,7 +355,7 @@ export function ImageViewer({ image, onClose }: { image: ReportImage | null; onC
                 src={blobUrl(image.content_hash)}
                 alt=""
                 style={zoomed && fitWidth ? { width: fitWidth * zoom, maxWidth: "none", maxHeight: "none" } : undefined}
-                className="mx-auto max-h-[65vh] max-w-full rounded-xs border border-border bg-white object-contain"
+                className="mx-auto max-h-[65vh] max-w-full rounded-2xs border border-border bg-white object-contain"
               />
             </div>
             <dl className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]">
@@ -426,7 +426,7 @@ export function SuggestionBox({ text, name }: { text: string; name: string }) {
           </p>
         )}
       </div>
-      <p className="flex items-start gap-1.5 rounded-xs border border-dashed border-umich-blue/70 bg-umich-blue/10 px-2 py-1.5 text-xs font-semibold italic leading-5 text-fg-accent">
+      <p className="flex items-start gap-1.5 rounded-xs border border-dashed border-umich-blue/70 bg-umich-blue/10 px-2 py-1.5 text-xs font-semibold italic leading-5 text-fg">
         <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
         Written by the local AI model. Check it before you use it.
       </p>

@@ -625,7 +625,7 @@ function AiSetupPage({
             plain-language rule; W3C COGA Making Content Usable,
             https://www.w3.org/TR/coga-usable/, paraphrased: one idea per
             chunk, short text). */}
-        <Card className="space-y-2 border-l-4 border-l-umich-blue px-4 py-4 text-sm leading-6 text-fg">
+        <Card className="space-y-2 bg-umich-blue/10 px-5 py-4 text-sm leading-6 text-fg">
           <p>
             The AI can be wrong, so a person checks every result. A scan never
             proves a site meets WCAG.

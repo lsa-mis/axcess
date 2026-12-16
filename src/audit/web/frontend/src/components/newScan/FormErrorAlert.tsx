@@ -45,7 +45,7 @@ export default function FormErrorAlert({
       ref={ref}
       role="alert"
       tabIndex={-1}
-      className="flex items-start gap-3 rounded-xs border border-sev-critical/50 bg-sev-critical-bg p-4 text-sm text-fg focus:outline-none focus-visible:shadow-focus"
+      className="flex items-start gap-3 rounded-xs border border-edge bg-sev-critical-bg p-4 text-sm text-fg focus:outline-none focus-visible:shadow-focus"
     >
       <AlertOctagon className="mt-0.5 h-5 w-5 shrink-0 text-sev-critical" aria-hidden />
       <div className="min-w-0">

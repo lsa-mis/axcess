@@ -319,7 +319,7 @@ export default function ImagesRoute() {
           counts, the way the Issues Filter menu counts its choices. */}
 
       {imagesQuery.error && (
-        <Card className="mb-4 border-sev-critical/30 bg-sev-critical-bg p-4 text-sm text-sev-critical">
+        <Card className="mb-4 bg-sev-critical-bg p-4 text-sm text-sev-critical">
           The images could not be loaded. {imagesQuery.error instanceof Error ? imagesQuery.error.message : ""}
         </Card>
       )}

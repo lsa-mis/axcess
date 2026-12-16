@@ -83,7 +83,7 @@ export default function FoundView() {
   return (
     <div className="flex flex-col gap-6">
       <section aria-labelledby="found-h">
-        <h2 id="found-h" className="text-lg font-semibold text-fg">
+        <h2 id="found-h" className="section-title text-xl">
           What Axcess found in your reports
         </h2>
         <p className="mt-1 max-w-measure text-base leading-7 text-fg-muted">
@@ -133,7 +133,7 @@ function Tag({ tone, children }: { tone: "exact" | "estimate" | "criterion"; chi
   return (
     <span
       className={cn(
-        "rounded-2xs px-2 py-0.5 text-xs font-bold",
+        "rounded-full px-2.5 py-0.5 text-xs font-bold",
         tone === "exact" && "bg-ok-bg text-ok",
         tone === "estimate" && "bg-sev-major-bg text-sev-major",
         tone === "criterion" && "bg-surface-muted text-fg-muted",
@@ -164,7 +164,7 @@ function ByCheck({ data }: { data: CoverageFound }) {
       <section aria-labelledby="by-check-h">
         <div className="flex flex-col gap-2 p-5 pb-2">
           <div className="flex flex-wrap items-center gap-3">
-            <h3 id="by-check-h" className="text-base font-semibold text-fg">
+            <h3 id="by-check-h" className="section-title">
               1. Which check found each occurrence
             </h3>
             <Tag tone="exact">Exact count</Tag>
@@ -367,14 +367,14 @@ function Estimate({ data, report }: { data: CoverageFound; report: number | unde
     <Card className="p-5">
       <section aria-labelledby="estimate-h" className="flex max-w-measure flex-col gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <h3 id="estimate-h" className="text-base font-semibold text-fg">
+          <h3 id="estimate-h" className="section-title">
             2. Estimated share of all issues
           </h3>
           <Tag tone="estimate">Estimate</Tag>
         </div>
         {est.available && est.share !== null && est.estimated_total !== null ? (
           <div className="flex flex-col gap-1">
-            <p className="text-4xl font-semibold text-umich-blue">{percent(est.share)}</p>
+            <p className="big-number">{percent(est.share)}</p>
             <p className="text-base leading-7">
               Of an estimated {formatCount(Math.round(est.estimated_total))} issues on{" "}
               {data.scans_included === 1 ? "this site" : "these sites"}, Axcess found about{" "}
@@ -416,7 +416,7 @@ function ManualReview({ data }: { data: CoverageFound }) {
       <section aria-labelledby="manual-h">
         <div className="flex flex-col gap-2 p-5 pb-3">
           <div className="flex flex-wrap items-center gap-3">
-            <h3 id="manual-h" className="text-base font-semibold text-fg">
+            <h3 id="manual-h" className="section-title">
               3. Criteria that failed a manual review
             </h3>
             <Tag tone="criterion">By criterion</Tag>

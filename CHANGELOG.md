@@ -105,6 +105,15 @@ merge.
 
 ### Changed
 
+- A new look for the whole app. Cards float on a softly tinted page with wide,
+  faint shadows instead of grey outlines. Page titles and report numbers are
+  much larger and bolder. Buttons are pills, so a button no longer has the same
+  shape as a text field. In the dark theme, cards are clearly lighter than the
+  page and the main button is maize with navy words. Every text colour still
+  has at least 7:1 contrast. The lines between table columns stay. **Contrast**
+  in Settings (**More** and **Most**) and Windows High Contrast bring the outlines back.
+- The report's tabs no longer have a line and a pointer under them.
+
 - Scans without a window now run the full Chromium, the same browser as a
   visible window, instead of Playwright's stripped-down headless build,
   which sites can tell apart. This covers public scans, sign-in scans after
@@ -292,7 +301,7 @@ merge.
   other number readouts in the app. Every colour still has at least 7:1
   contrast. More space above and below the four, and between them, than
   inside each one, so they read as one group without a box.
-- Every card and panel has the same rounded corners, 8 pixels, like the
+- Every card and panel has the same rounded corners, like the
   Last scanned card. Several used to look square-cornered because what was
   inside painted square corners over the card's rounded ones: a table's bar
   and last row, the first and last rows of the report's "What was checked"
@@ -330,6 +339,16 @@ merge.
 
 ### Fixed
 
+- Text fields are easier to see in the light theme: their outlines had less
+  than 2:1 contrast and now have at least 3:1 (WCAG 1.4.11).
+- On a 320-pixel screen, the fill behind the chosen report tab covered both
+  rows of tabs and hid the words "Compare reports".
+- The blue line under the column a table is sorted by now shows. A column line
+  was drawn over it.
+- Table rows have lines between them in the **Most** contrast setting and in
+  Windows High Contrast. They were never drawn.
+- The chosen report tab and the current page number now show in Windows High
+  Contrast.
 - Form error check: it now judges forms built from web components, whose
   fields and messages sit inside the component (shadow DOM). Before, such
   forms were not found at all. It also hears the browser's own message for

@@ -11,7 +11,10 @@
 > - The baseline runner in `audits/baseline/` still targets the removed
 >   Jinja routes.
 > - The focus ring is now a 3 px `#00274C` ring (`boxShadow.focus` in
->   `tailwind.config.ts`).
+>   `tailwind.config.ts`). Sections that say `#003f75` describe the old one.
+> - The look changed in December 2026 (soft shadows, few lines, pills, large
+>   tight titles). [UI overhaul](ui-overhaul-plan.md) says why and lists the
+>   accessibility rules it keeps.
 > - `tests/ui/test_accessibility_text_spacing.py` does not exist.
 > - There are no `j/k` or `?` shortcuts. The finding detail page has `0` to
 >   `5` status keys, and Ctrl or Cmd+K opens a search palette.
@@ -100,12 +103,29 @@ thresholds against [`audits/contrast_helper.py`](../../audits/contrast_helper.py
 | Large text (18pt+ / 14pt+ bold) | **4.5:1** | 1.4.6 (AAA, large-text exception) |
 | Non-text UI elements (focus ring, control border, severity chip border) | **3.0:1** | 1.4.11 |
 
-**Source of truth: [`tailwind.config.ts`](../../src/audit/web/frontend/tailwind.config.ts)
-and `static/styles.css` (removed).** Every
-named color in those two files has been verified in
-`contrast_helper.py`'s `PAIRS` matrix. Adding a new color means adding
-a new row; the helper exits non-zero if any cell falls below the
-threshold for its category.
+**Source of truth: [`src/styles.css`](../../src/audit/web/frontend/src/styles.css).**
+Every colour is a CSS variable there, and
+[`tailwind.config.ts`](../../src/audit/web/frontend/tailwind.config.ts) only
+names them. `contrast_helper.py` reads that file, so it cannot drift from
+what the app draws. It checks every text colour on every surface it can land
+on, in each theme, contrast setting and colour-vision setting. It also checks
+see-through tints, the light at the top of the page, and the light on the main
+button. Adding a colour means adding it to `TEXT`, `SURFACES`, `TINTS` or
+`OUTLINES`; the helper exits non-zero if any pair falls below its threshold.
+
+On 2026-12-15 it checked 3,480 pairs and none failed. The lowest text
+contrast was 7.29:1 in the light theme and 7.07:1 in the dark theme.
+
+axe cannot judge text over a gradient: it lists it as "needs review". The
+helper covers that gap by checking text on each colour the gradient passes
+through.
+
+**Lines that are allowed to be faint, and lines that are not.** The edge of a
+card, chip or button (`--edge`) is decoration: the words inside identify it,
+and SC 1.4.11 does not ask for one. The outline of a field or checkbox
+(`--c-border-strong`) is not, and must reach 3:1. `--edge` becomes a real
+outline in Settings > Contrast (More and Most) and in Windows High Contrast.
+Never use `--edge` around a field.
 
 **The pinned brand pairs.**
 
@@ -113,12 +133,13 @@ threshold for its category.
 |---|---:|---|
 | UMich Blue `#00274C` on white | 16.0:1 | Primary on white, fine |
 | Maize `#FFCB05` on UMich Blue | 9.85:1 | Pinned brand pair, fine |
+| Navy `#00274C` on Maize `#FFCB05` | 9.85:1 | The main button in the dark theme |
 | Maize `#FFCB05` on white | 1.7:1 | **Reserved for non-text accents only.** Maize-on-white text would fail even AA; the Tailwind config and the `Checkbox` primitive document this. |
 
 **Run the helper before locking a token change:**
 
 ```bash
-# Print the canonical matrix (every documented pair, AAA-graded):
+# Check every pair in every theme; exits 1 if one fails (--all prints them all):
 python audits/contrast_helper.py
 
 # Spot-check one pair:

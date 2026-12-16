@@ -368,7 +368,7 @@ function ReportPane({
               the two frames start at the same height side by side. */}
           <div className="flex min-h-target items-center justify-between gap-2">
             {/* `tabIndex={-1}`: a target for focus after a choice, not a stop in the tab order. */}
-            <h2 ref={heading} id={headingId} tabIndex={-1} className="min-w-0 text-base font-semibold text-fg">
+            <h2 ref={heading} id={headingId} tabIndex={-1} className="section-title min-w-0">
               {name}
               {day && (
                 <>
@@ -402,7 +402,7 @@ function ReportPane({
               type="button"
               aria-disabled={!canGoBack || undefined}
               onClick={() => canGoBack && send({ source: PANE_MESSAGE_SOURCE, type: "back" })}
-              className="aria-disabled:cursor-not-allowed aria-disabled:border-border aria-disabled:bg-surface-muted aria-disabled:text-fg-subtle aria-disabled:opacity-60 aria-disabled:shadow-none aria-disabled:hover:border-border aria-disabled:hover:bg-surface-muted aria-disabled:active:translate-y-0"
+              className="aria-disabled:cursor-not-allowed aria-disabled:border-edge aria-disabled:bg-surface-muted aria-disabled:text-fg-subtle aria-disabled:opacity-60 aria-disabled:shadow-none aria-disabled:hover:border-edge aria-disabled:hover:bg-surface-muted aria-disabled:active:translate-y-0"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden />
               <span>
@@ -452,7 +452,7 @@ function ReportPane({
           // Ask the panel where it is once it has loaded, in case its first
           // word came before this page was listening.
           onLoad={() => send({ source: PANE_MESSAGE_SOURCE, type: "report" })}
-          className={cn("block w-full rounded-b-xs border-0 bg-surface-subtle", PANEL_HEIGHT)}
+          className={cn("block w-full rounded-b-xl border-0 bg-page", PANEL_HEIGHT)}
         />
       </Card>
     </section>
@@ -518,9 +518,9 @@ function EmptyPane({
     // fills it (`flex-1`), so the two panels end together. Stacked, it is
     // at least as tall as a frame's minimum, and grows with a long list.
     <section aria-labelledby={headingId} className="flex min-w-0 flex-col">
-      <div className="flex min-h-[28rem] flex-1 flex-col rounded-xs border-2 border-dashed border-border-strong bg-surface-subtle p-4">
+      <div className="flex min-h-[28rem] flex-1 flex-col rounded-2xl border-2 border-dashed border-border-strong p-4">
         {/* `tabIndex={-1}`: a target for focus after Close, not a stop in the tab order. */}
-        <h2 ref={heading} id={headingId} tabIndex={-1} className="text-base font-semibold text-fg">
+        <h2 ref={heading} id={headingId} tabIndex={-1} className="section-title">
           {title}
         </h2>
         {history.failed ? (
@@ -547,7 +547,7 @@ function EmptyPane({
                       onClick={() => {
                         focusNext.current = "second";
                       }}
-                      className="flex min-h-target flex-col justify-center rounded-xs border border-border bg-surface px-3 py-2 text-sm text-fg no-underline shadow-sm hover:border-umich-blue hover:bg-surface-muted"
+                      className="flex min-h-target flex-col justify-center rounded-xs border border-edge bg-surface px-4 py-2 text-sm text-fg no-underline shadow-sm hover:border-umich-blue hover:bg-surface-muted"
                     >
                       <span className="font-semibold text-umich-blue underline underline-offset-2">
                         {reportName(point.id)}
@@ -579,7 +579,7 @@ function OpenInWholeWindow() {
   const href = useHref(pathname + search);
   return (
     <>
-      <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-fg">Compare reports</h1>
+      <h1 className="page-title">Compare reports</h1>
       <Card className="mt-4 p-4 text-sm leading-relaxed">
         <p>Compare reports shows two reports side by side, so it cannot open inside one of its own panels.</p>
         <a href={href} target="_top" className="report-link mt-1 inline-flex min-h-target items-center font-semibold">

@@ -84,10 +84,10 @@ export default function UnsavedReviewsGuard({ count }: { count: number }) {
       aria-labelledby={titleId}
       aria-describedby={textId}
       onClose={stay}
-      className="w-[min(92vw,32rem)] rounded-xs border border-border bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-black/40"
+      className="w-[min(92vw,32rem)] rounded-2xl border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
     >
       <div className="flex flex-col gap-4 px-5 py-4">
-        <h2 id={titleId} className="text-base font-semibold">
+        <h2 id={titleId} className="section-title">
           Leave without saving your review?
         </h2>
         <p id={textId} className="text-sm">

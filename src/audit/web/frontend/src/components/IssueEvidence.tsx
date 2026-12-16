@@ -117,11 +117,11 @@ export function IssueGuidanceDialog({
       // scrollable-region-focusable), and the header stays pinned. The
       // scroll padding keeps a focused link from scrolling in under that
       // header (SC 2.4.11).
-      className="max-h-[90vh] w-[min(94vw,52rem)] scroll-pt-28 overflow-y-auto rounded-xs border border-border bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-black/40"
+      className="max-h-[90vh] w-[min(94vw,52rem)] scroll-pt-28 overflow-y-auto rounded-2xl border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
     >
-      <div className="sticky top-0 z-[1] flex items-start justify-between gap-4 border-b border-border bg-surface px-6 py-4">
+      <div className="sticky top-0 z-[1] flex items-start justify-between gap-4 border-b border-border bg-surface-raised px-6 py-4">
         <div className="min-w-0">
-          <h2 id="issue-guidance-title" className="text-xl font-semibold">Issue guidance</h2>
+          <h2 id="issue-guidance-title" className="text-xl font-bold">Issue guidance</h2>
           <p id="issue-guidance-subject" className="mt-0.5 text-base text-fg-muted">{detail.row.title}</p>
         </div>
         <Button type="button" variant="ghost" onClick={onClose} aria-label="Close issue guidance">
@@ -152,7 +152,7 @@ export function FactTile({
 }) {
   const notes = (typeof note === "string" ? [note] : (note ?? [])).filter(Boolean);
   return (
-    <div className="rounded-xs border border-border bg-surface-subtle px-4 py-3">
+    <div className="ax-panel px-4 py-3">
       <dt className="text-sm text-fg-muted">{label}</dt>
       <dd className="mt-1 text-lg font-semibold tabular-nums leading-snug text-fg">{value}</dd>
       {notes.map((line) => (
@@ -168,7 +168,7 @@ export function FactTile({
 function GuidanceSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="border-t border-border pt-6 first:border-t-0 first:pt-0">
-      <h3 className="mb-3 text-lg font-semibold text-fg">{title}</h3>
+      <h3 className="section-title mb-3">{title}</h3>
       {children}
     </section>
   );
@@ -180,7 +180,7 @@ function GuidanceSection({ title, children }: { title: string; children: ReactNo
  */
 function DoneWhen({ text }: { text: string }) {
   return (
-    <div role="note" aria-label="Done when" className="mt-4 max-w-measure rounded-xs border border-ok/30 bg-ok-bg px-4 py-3">
+    <div role="note" aria-label="Done when" className="mt-4 max-w-measure rounded-xs border border-edge bg-ok-bg px-4 py-3">
       <p className="text-base leading-7 text-fg">
         <span className="font-semibold text-ok">Done when: </span>
         {text}
@@ -222,7 +222,7 @@ export function IssueGuidance({ detail }: { detail: IssueDetail }) {
               badge: what this record is, what that means for how it may be
               reported, and why the tool raised it. The icon and the words
               carry the lane, so the tint is never the only signal. */}
-          <div className={`rounded-xs border border-l-4 p-4 ${lane.className}`}>
+          <div className={`rounded-xs border border-edge p-4 ${lane.className}`}>
             <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
               <div className="flex min-w-0 items-start gap-3">
                 <LaneIcon className={`mt-0.5 h-5 w-5 shrink-0 ${lane.iconClass}`} aria-hidden />
@@ -290,7 +290,7 @@ export function IssueGuidance({ detail }: { detail: IssueDetail }) {
                     {row.abilities_affected.map((a: AbilityLabel) => (
                       <span
                         key={a}
-                        className="inline-block rounded-full border border-border bg-surface px-2.5 py-0.5 text-sm font-semibold"
+                        className="inline-block rounded-full border border-edge bg-fg/[0.07] px-2.5 py-0.5 text-sm font-semibold"
                       >
                         {capitalize(a)}
                       </span>
@@ -410,7 +410,7 @@ const LANES: Record<
     label: REVIEW_TYPE_LABEL.likely_barrier,
     meaning: REVIEW_LANE_HELP.likely_barrier,
     icon: AlertOctagon,
-    className: "border-umich-blue/30 border-l-umich-blue bg-umich-blue/5",
+    className: "bg-umich-blue/[0.08]",
     iconClass: "text-umich-blue",
   },
   // Its own icon (a ruler: it was measured) and its own words, so it differs
@@ -421,7 +421,7 @@ const LANES: Record<
     label: REVIEW_TYPE_LABEL.measured,
     meaning: REVIEW_LANE_HELP.measured,
     icon: Ruler,
-    className: "border-sev-major/40 border-l-sev-major bg-sev-major-bg",
+    className: "bg-sev-major-bg",
     iconClass: "text-sev-major",
   },
   expert_review: {
@@ -429,7 +429,7 @@ const LANES: Record<
     meaning:
       "Axcess is not sure this is a real problem. Do not report it until a person checks it and records the decision.",
     icon: AlertTriangle,
-    className: "border-sev-major/40 border-l-sev-major bg-sev-major-bg",
+    className: "bg-sev-major-bg",
     iconClass: "text-sev-major",
   },
   informational: {
@@ -438,7 +438,7 @@ const LANES: Record<
       "This check found no problem. Axcess keeps this record so you can see what it looked at. " +
       "It is for information only, and you cannot change it.",
     icon: Info,
-    className: "border-border border-l-fg-subtle bg-surface-muted",
+    className: "bg-surface-muted",
     iconClass: "text-fg-muted",
   },
 };

@@ -59,7 +59,7 @@ export default function UrlHero({
   const scopeId = `${id}-scope`;
   const errorId = `${id}-error`;
   return (
-    <div className="flex flex-col gap-2 rounded-xs border border-border bg-surface p-4 sm:p-5">
+    <div className="ax-panel flex flex-col gap-2 p-4 sm:p-5">
       <label htmlFor={id} className="text-sm font-semibold text-fg">
         {label}
       </label>
@@ -79,7 +79,7 @@ export default function UrlHero({
         onBlur={onBlur}
         className={cn(
           "min-h-[52px] rounded-xs border-2 bg-surface px-4 py-3 text-base text-fg focus:border-umich-blue focus:outline-none",
-          error ? "border-sev-critical" : "border-border",
+          error ? "border-sev-critical" : "border-border-strong",
         )}
       />
       <p id={helpId} className="max-w-measure text-xs text-fg-muted">

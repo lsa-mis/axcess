@@ -1134,7 +1134,7 @@ function FindingTypePill({ type, hint = true }: { type: FindingType; hint?: bool
   return (
     <span
       title={hint ? FINDING_TYPE_HELP[type] : undefined}
-      className="inline-flex items-center justify-center whitespace-nowrap rounded-full border border-border-strong px-1.5 py-px text-2xs font-semibold text-fg"
+      className="inline-flex items-center justify-center whitespace-nowrap rounded-full border border-edge bg-fg/[0.07] px-2 py-px text-2xs font-semibold text-fg"
     >
       {FINDING_TYPE_LABELS[type]}
     </span>
@@ -1224,7 +1224,7 @@ function FindingTypeViewLink({
           note: "Every occurrence from the rule checks (axe and Alfa), grouped by WCAG criterion, with its page and element.",
         };
   return (
-    <p className="flex flex-wrap items-center gap-x-2 border-b border-border px-3 py-1 text-xs text-fg-muted">
+    <p className="flex flex-wrap items-center gap-x-2 px-4 py-1 text-xs text-fg-muted">
       <Link
         to={view.to}
         className="inline-flex min-h-target items-center font-semibold text-umich-blue underline underline-offset-2"

@@ -89,8 +89,8 @@ export default function ReportHeader({
     <h1
       className={
         factTitle
-          ? "text-xl font-normal leading-8 text-fg"
-          : "text-2xl font-semibold leading-tight tracking-[-0.025em] text-fg sm:text-[1.75rem]"
+          ? "text-xl font-normal leading-8 tracking-normal text-fg"
+          : "page-title"
       }
     >
       {title}

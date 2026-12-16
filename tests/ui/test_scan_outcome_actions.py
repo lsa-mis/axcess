@@ -23,7 +23,8 @@ pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 
 playwright_async = pytest.importorskip("playwright.async_api")
 
-WHITE = "rgb(255, 255, 255)"
+# The main button's fill in the light theme (--c-action, styles.css).
+NAVY = "rgb(0, 39, 76)"
 
 
 def _stopped_scan(db_path: Path, from_scan: int, *, with_pages: bool) -> int:
@@ -93,7 +94,11 @@ async def test_no_report_leads_with_changing_the_settings(
         names = [name for name, _, _ in actions]
         assert names[0] == "Change settings first", names
         assert "Review what the scan found" not in names, names
-        assert actions[0][1] != WHITE, actions
-        assert all(colour == WHITE for _, colour, _ in actions[1:]), actions
+        # One main button, first. The others share one quiet fill: a see-through
+        # blue inside a card since December 2026 (`btn-quiet`), white before.
+        assert actions[0][1] == NAVY, actions
+        assert len(actions) > 1, actions
+        assert len({colour for _, colour, _ in actions[1:]}) == 1, actions
+        assert all(colour != NAVY for _, colour, _ in actions[1:]), actions
     finally:
         await page.context.close()

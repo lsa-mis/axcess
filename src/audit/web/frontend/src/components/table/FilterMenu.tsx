@@ -146,10 +146,10 @@ export function FilterMenu({
         aria-controls={panelId}
         onClick={() => setOpen((current) => !current)}
         className={cn(
-          "inline-flex min-h-target items-center gap-2 rounded-xs border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:shadow-focus",
+          "inline-flex min-h-target items-center gap-2 rounded-full border px-4 text-sm font-semibold focus-visible:outline-none focus-visible:shadow-focus",
           active
             ? "border-umich-blue bg-umich-blue/10 text-umich-blue"
-            : "border-border-strong bg-surface text-fg hover:bg-surface-muted",
+            : "btn-quiet border-edge text-fg",
         )}
       >
         <ListFilter className="h-4 w-4 shrink-0" aria-hidden />
@@ -169,7 +169,7 @@ export function FilterMenu({
       <div
         id={panelId}
         hidden={!open}
-        className="absolute left-0 top-full z-30 mt-1 max-h-[70vh] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-xs border border-border-strong bg-surface-raised p-3 text-fg shadow-lg"
+        className="absolute left-0 top-full z-30 mt-2 ax-pop max-h-[70vh] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-edge bg-surface-raised p-4 text-fg shadow-raised"
       >
         {groups.map((group) =>
           group.dateRange ? (
@@ -241,7 +241,7 @@ export function FilterMenu({
           <button
             type="button"
             onClick={close}
-            className="min-h-target rounded-xs border border-border-strong bg-surface px-4 text-sm font-semibold text-fg hover:bg-surface-muted focus-visible:outline-none focus-visible:shadow-focus"
+            className="btn-quiet min-h-target rounded-full border border-edge px-5 text-sm font-semibold text-fg focus-visible:outline-none focus-visible:shadow-focus"
           >
             Close filters
           </button>
@@ -275,7 +275,7 @@ export function activeFilterItems(groups: readonly FilterGroup[]): string[] {
 export function ActiveFilters({ items, onClear }: { items: readonly string[]; onClear: () => void }) {
   if (items.length === 0) return null;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-4 py-1 text-sm">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2 text-sm">
       <p className="text-fg-muted">
         <span className="font-semibold text-fg">Filtered by</span> {items.join(" · ")}
       </p>

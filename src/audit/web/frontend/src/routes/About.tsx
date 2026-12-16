@@ -90,9 +90,7 @@ export default function AboutRoute() {
       <header className="flex items-start gap-4">
         <BrandMark className="mt-0.5 h-14 w-14 text-umich-blue" />
         <div className="min-w-0 max-w-4xl">
-          <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-fg sm:text-[1.75rem]">
-            About Axcess
-          </h1>
+          <h1 className="page-title">About Axcess</h1>
           <p className="mt-2 text-lg text-fg">
             A local-first accessibility evidence workbench for expert web audits.
           </p>
@@ -108,7 +106,7 @@ export default function AboutRoute() {
               (fact) => (
                 <li
                   key={fact}
-                  className="rounded-full border border-border bg-surface px-3 py-1 text-xs font-semibold text-fg"
+                  className="rounded-full border border-edge bg-surface px-3 py-1 text-xs font-semibold text-fg shadow-sm"
                 >
                   {fact}
                 </li>
@@ -120,7 +118,7 @@ export default function AboutRoute() {
 
       <div
         role="note"
-        className="flex items-start gap-3 rounded-xs border border-l-4 border-border border-l-umich-blue bg-surface px-5 py-4 text-sm leading-6 text-fg"
+        className="flex items-start gap-3 rounded-2xl border border-edge bg-umich-blue/10 px-5 py-4 text-sm leading-6 text-fg"
       >
         <Info className="mt-1 h-4 w-4 shrink-0 text-fg-muted" aria-hidden />
         <p className="max-w-measure">
@@ -131,7 +129,7 @@ export default function AboutRoute() {
       </div>
 
       <section aria-labelledby="about-learn-more">
-        <h2 id="about-learn-more" className="mb-4 text-lg font-semibold text-fg">
+        <h2 id="about-learn-more" className="section-title mb-4">
           Learn more
         </h2>
         <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
@@ -154,7 +152,7 @@ export default function AboutRoute() {
  */
 function ResourceCard({ resource }: { resource: Resource }) {
   return (
-    <div className="relative flex h-full flex-col rounded-xs border border-border bg-surface p-4 shadow-card transition-[border-color,box-shadow] focus-within:ring-2 focus-within:ring-umich-blue hover:border-umich-blue/40 hover:shadow-card-hover">
+    <div className="ax-panel relative flex h-full flex-col p-4 transition-[transform,box-shadow] duration-200 ease-[var(--ease)] motion-safe:hover:-translate-y-0.5 focus-within:ring-2 focus-within:ring-umich-blue hover:shadow-card-hover">
       <h3 className="flex items-start justify-between gap-3 text-sm font-semibold text-fg">
         <a
           href={resource.href}

@@ -136,7 +136,7 @@ export default function PillGroup<T extends string>({
           {hint}
         </p>
       )}
-      <div className="mt-2 inline-flex max-w-full flex-wrap gap-1 rounded-md border border-border bg-surface-muted p-1">
+      <div className="segments mt-2">
         {options.map((option) => {
           const optionId = `${id}-${option.value}`;
           const selected = option.value === value;
@@ -145,12 +145,8 @@ export default function PillGroup<T extends string>({
               key={option.value}
               htmlFor={optionId}
               className={cn(
-                "relative inline-flex min-h-target min-w-target items-center gap-2 rounded-xs px-4 text-sm font-semibold transition-colors duration-200 motion-reduce:transition-none",
-                // The fill is dropped in forced colors and the radio is
-                // invisible, so the chosen segment also gets an outline there.
-                selected
-                  ? "bg-umich-blue text-fg-inverse forced-colors:outline forced-colors:outline-2 forced-colors:-outline-offset-2"
-                  : "text-fg hover:bg-surface",
+                "segment",
+                selected ? "bg-umich-blue text-fg-inverse" : "text-fg hover:bg-surface",
                 option.disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
                 "has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-umich-blue",
               )}
@@ -166,7 +162,7 @@ export default function PillGroup<T extends string>({
                 // The radio covers the whole segment, invisible: it is
                 // the control's own hit area and what a tool measures, not
                 // a painted stand-in for a 1 px input hidden elsewhere.
-                className="absolute inset-0 m-0 h-full w-full cursor-[inherit] appearance-none rounded-xs opacity-0"
+                className="absolute inset-0 m-0 h-full w-full cursor-[inherit] appearance-none rounded-full opacity-0"
               />
               {option.label}
             </label>

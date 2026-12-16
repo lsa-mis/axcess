@@ -47,7 +47,7 @@ export default function ScreenReaderSteps({
           <section
             key={platform.id}
             aria-labelledby={`sr-check-${check.id}-${platform.id}`}
-            className="min-w-0 flex-[1_1_20rem] rounded-xs border border-border bg-surface p-4"
+            className="ax-panel min-w-0 flex-[1_1_20rem] p-4"
           >
             <Platform id={`sr-check-${check.id}-${platform.id}`} className="text-base font-semibold text-fg">
               {platform.name}

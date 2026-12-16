@@ -22,7 +22,7 @@ export function SeverityChip({ value }: { value: Severity }) {
 /** The neutral chip that workflow states share: one look for every state a
  * person sets, so none of them reads as more urgent than another. */
 const WORKFLOW_CHIP =
-  "inline-flex items-center rounded-xs border border-border bg-surface-muted px-2 py-0.5 text-2xs font-medium text-fg-muted";
+  "inline-flex items-center rounded-full border border-edge bg-fg/[0.07] px-2.5 py-0.5 text-2xs font-medium text-fg-muted";
 
 /** Status chip that uses neutral surfaces, we DON'T color-code status,
  * because status is intentionally user-workflow, not severity. */
@@ -82,7 +82,7 @@ export function ScanTag({ id, className }: { id: number; className?: string }) {
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center whitespace-nowrap rounded-2xs border border-transparent bg-fg/[0.08] px-1.5 font-sans text-2xs font-semibold tabular-nums",
+        "inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-edge bg-fg/[0.08] px-2 font-sans text-2xs font-semibold tabular-nums",
         className,
       )}
     >
@@ -91,7 +91,17 @@ export function ScanTag({ id, className }: { id: number; className?: string }) {
   );
 }
 
-/** Shared workspace surface with a quiet border and evidence-friendly depth. */
+/**
+ * The shared surface: white on the tinted page, 20px corners, and a wide
+ * faint shadow in layers (in dark mode a lighter surface with a thin light
+ * along its top, and no shadow). The tone and the shadow say where it ends;
+ * the grey outline it had was one more shape to look past. `border-edge` is
+ * a hairline at 7% that keeps the corner crisp, and turns into a real outline
+ * for readers who need one, in the contrast settings and Windows High
+ * Contrast (styles.css, "Depth without lines"). `bg-clip-padding` keeps the
+ * white from showing through the hairline. A box inside a card uses the
+ * `ax-panel` class, which tints itself.
+ */
 export function Card({
   children,
   className,
@@ -110,7 +120,9 @@ export function Card({
     <div
       data-card=""
       className={cn(
-        "rounded-xs border border-border bg-surface shadow-card",
+        // The fill stops at the edge (`bg-clip-padding`): under a clear edge it
+        // showed as a thin white line round a table's grey heading row.
+        "rounded-2xl border border-edge bg-surface bg-clip-padding shadow-card",
         className,
       )}
       {...rest}
@@ -144,7 +156,7 @@ export function StatCard({
       </div>
       <div
         className={cn(
-          "mt-2 text-[2rem] font-semibold leading-none tracking-tight",
+          "mt-2 text-4xl font-extrabold leading-none",
           tone === "critical" && "text-sev-critical",
           tone === "major" && "text-sev-major",
           tone === "minor" && "text-sev-minor",
@@ -323,7 +335,7 @@ export function HelpTip({
         // Hidden until placed, so it never shows a frame in the middle of the
         // window first (the browser's default spot for a popover).
         style={{ visibility: "hidden" }}
-        className="m-0 w-[min(26rem,calc(100vw-2rem))] max-h-[min(70vh,36rem)] overflow-y-auto rounded-xs border border-border-strong bg-surface-raised p-3 text-left text-sm font-normal normal-case leading-relaxed tracking-normal whitespace-normal text-fg shadow-lg [inset:auto]"
+        className="m-0 w-[min(26rem,calc(100vw-2rem))] max-h-[min(70vh,36rem)] overflow-y-auto ax-pop rounded-2xl border border-edge bg-surface-raised p-4 text-left text-sm font-normal normal-case leading-relaxed tracking-normal whitespace-normal text-fg shadow-raised [inset:auto]"
       >
         {children}
       </div>
@@ -396,11 +408,9 @@ export function PageHeader({
       )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-fg sm:text-[1.75rem]">
-            {title}
-          </h1>
+          <h1 className="page-title">{title}</h1>
           {subtitle && (
-            <p className="mt-1 max-w-measure text-sm leading-6 text-fg-muted">
+            <p className="mt-2 max-w-measure text-sm leading-6 text-fg-muted">
               {subtitle}
             </p>
           )}
@@ -436,7 +446,7 @@ export function EmptyState({
   const Heading = level === 1 ? "h1" : "h2";
   return (
     <Card className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-      <Heading className="text-base font-semibold text-fg">{title}</Heading>
+      <Heading className="section-title">{title}</Heading>
       {message && <p className="max-w-md text-sm text-fg-muted">{message}</p>}
       {action && <div className="mt-2">{action}</div>}
     </Card>
@@ -484,27 +494,39 @@ type Variant = "primary" | "secondary" | "danger" | "ghost";
 type Size = "sm" | "md" | "lg";
 
 const BUTTON_BASE =
-  "inline-flex items-center justify-center gap-2 rounded-xs font-semibold shadow-sm transition-[background-color,border-color,box-shadow,transform] duration-150 no-underline disabled:cursor-not-allowed disabled:opacity-60 active:translate-y-px";
+  "inline-flex items-center justify-center gap-2 rounded-full font-semibold transition-[background-color,border-color,box-shadow,transform] duration-150 ease-[var(--ease)] no-underline disabled:cursor-not-allowed disabled:opacity-60 motion-safe:active:scale-[0.97]";
 
 const SIZE_CLASSES: Record<Size, string> = {
   // `sm` is sub-44px on its own, callers must wrap in a min-h-target cell
   // when used in tables. Documented above; not the default.
-  sm: "px-2.5 py-1 text-xs",
+  sm: "px-3 py-1 text-xs",
   // `md` is the baseline, 44×44 hit target via min-h-target.
-  md: "min-h-target px-4 py-2.5 text-sm",
+  md: "min-h-target px-5 py-2.5 text-sm",
   // `lg` is the primary-CTA size, 52px tall, larger type for visual weight.
-  lg: "min-h-[52px] px-6 py-3 text-base",
+  lg: "min-h-[52px] px-7 py-3 text-base",
 };
 
+/*
+ * A pill. The main button is solid: navy in light mode, maize in dark
+ * (--c-action, styles.css; the developer's choice, 2026-12-15), with a light
+ * down its face (`--sheen`) and a shadow of its own colour, so one thing on
+ * the screen is loud. The others are a quiet fill that fits where they are
+ * (`btn-quiet`). Every button was a rectangle with a grey outline until
+ * December 2026, the same shape as a field; now a pill is something to press
+ * and a rounded rectangle is something to type in. `border-edge` is a
+ * hairline that turns into a real outline in the contrast settings and
+ * Windows High Contrast. A press shrinks the button by 3%, only for readers
+ * who have not asked for less motion (SC 2.3.3 Animation from Interactions,
+ * Level AAA).
+ */
 const VARIANT_CLASSES: Record<Variant, string> = {
   primary:
-    "border border-umich-blue bg-umich-blue text-fg-inverse hover:bg-umich-blue-600 hover:shadow-card",
-  secondary:
-    "border border-border-strong bg-surface text-fg hover:border-umich-blue hover:bg-surface-muted",
+    "border border-action bg-action bg-[image:var(--sheen)] text-action-fg shadow-action hover:border-action-hover hover:bg-action-hover",
+  secondary: "btn-quiet border border-edge text-fg",
   danger:
-    "border border-sev-critical bg-sev-critical text-fg-inverse hover:brightness-110",
+    "border border-sev-critical bg-sev-critical text-fg-inverse shadow-sm hover:brightness-110",
   ghost:
-    "border border-transparent bg-transparent text-fg shadow-none hover:bg-surface-muted",
+    "border border-transparent bg-transparent text-fg hover:bg-surface-muted",
 };
 
 /** Flat button variants. */
@@ -741,7 +763,7 @@ export function Disclosure({
   const panelId = `${id}-panel`;
 
   return (
-    <div className={cn("rounded-xs border border-border bg-surface", className)}>
+    <div className={cn("ax-panel", className)}>
       {/* The header's fill takes the box's own corners (inherit), so it
           follows them whatever they are: rounded on its own, square as a
           middle row of a stack (ReportNote), rounded on one side as a
@@ -750,7 +772,7 @@ export function Disclosure({
       <div
         className={cn(
           "flex items-center",
-          open ? "rounded-t-[inherit] bg-surface-muted" : "rounded-[inherit] hover:bg-surface-muted/60",
+          open ? "rounded-t-[inherit] bg-surface-subtle" : "rounded-[inherit] hover:bg-surface-subtle",
         )}
       >
       {createElement(
@@ -762,7 +784,7 @@ export function Disclosure({
           aria-expanded={open}
           aria-controls={panelId}
           onClick={() => setOpen((v) => !v)}
-          className="flex min-h-target w-full items-center gap-2 rounded-xs px-4 py-3 text-left text-sm font-semibold text-fg"
+          className="flex min-h-target w-full items-center gap-2 rounded-[inherit] px-5 py-3 text-left text-sm font-semibold text-fg"
         >
           {/* One caret, rotated when open: the turn is the only motion and
               the state is also in aria-expanded and the panel itself. */}
@@ -795,7 +817,7 @@ export function Disclosure({
         role="region"
         aria-labelledby={buttonId}
         hidden={!open}
-        className="border-t border-border p-4"
+        className="px-5 py-4"
       >
         {children}
       </div>
@@ -818,14 +840,14 @@ export function Disclosure({
 export function AltTag({ value, wrap = false }: { value: string | null; wrap?: boolean }) {
   if (value === null) {
     return (
-      <span className="inline-flex items-center rounded-xs border border-sev-critical/40 bg-sev-critical-bg px-2 py-0.5 text-2xs font-semibold text-sev-critical">
+      <span className="inline-flex items-center rounded-full border border-edge bg-sev-critical-bg px-2.5 py-0.5 text-2xs font-semibold text-sev-critical">
         No alt text
       </span>
     );
   }
   if (value === "") {
     return (
-      <span className="inline-flex items-center rounded-xs border border-border bg-surface-muted px-2 py-0.5 font-mono text-2xs text-fg-muted">
+      <span className="inline-flex items-center rounded-full border border-edge bg-fg/[0.07] px-2.5 py-0.5 font-mono text-2xs text-fg-muted">
         alt=&quot;&quot;
       </span>
     );
@@ -850,11 +872,12 @@ export function AltTag({ value, wrap = false }: { value: string | null; wrap?: b
  * deuteranopes get the same signal.
  */
 const SCAN_STATUS_CLASS: Record<ScanStatus, string> = {
-  running:
-    "border-umich-blue/50 bg-umich-blue/10 text-umich-blue animate-pulse",
-  completed: "border-border bg-surface-muted text-fg-muted",
-  failed: "border-sev-critical/40 bg-sev-critical-bg text-sev-critical",
-  interrupted: "border-sev-major/40 bg-sev-major-bg text-sev-major",
+  // The words are plain text: blue words on the blue tint were 6.4:1 over a
+  // highlighted row in the dark theme (SC 1.4.6, Level AAA, asks 7:1).
+  running: "bg-umich-blue/10 text-fg animate-pulse",
+  completed: "bg-fg/[0.07] text-fg-muted",
+  failed: "bg-sev-critical-bg text-sev-critical",
+  interrupted: "bg-sev-major-bg text-sev-major",
 };
 export function ScanStatusBadge({
   value,
@@ -879,7 +902,7 @@ export function ScanStatusBadge({
     <span
       aria-label={`Scan status: ${label}`}
       className={cn(
-        "inline-flex items-center rounded-xs border px-2 py-0.5 text-2xs font-semibold",
+        "inline-flex items-center rounded-full border border-edge px-2.5 py-0.5 text-2xs font-semibold",
         held ? SCAN_STATUS_CLASS.interrupted : SCAN_STATUS_CLASS[value],
       )}
     >
@@ -975,8 +998,8 @@ export function Checkbox({
         aria-invalid={error ? true : undefined}
         aria-describedby={description || undefined}
         // 22×22 visual control. Padding on the parent label provides the
-        // 44×44 hit zone. Border-strong (#D1D5DB) gives ≥3:1 against the
-        // surface for the unchecked state, SC 1.4.11.
+        // 44×44 hit zone. Border-strong gives 3:1 or more against every
+        // surface for the unchecked state, SC 1.4.11 (Level AA).
         className={cn(
           "mt-0.5 h-[22px] w-[22px] shrink-0 rounded-2xs",
           disabled ? "cursor-not-allowed" : "cursor-pointer",
@@ -1287,7 +1310,7 @@ export function Select({
           // Clicks in the list keep focus here (see its onMouseDown), so a
           // blur means focus really went elsewhere.
           onBlur={() => setOpen(false)}
-          className="min-h-target w-full rounded-xs border border-border-strong bg-surface py-2.5 pl-3 pr-9 text-left text-sm font-semibold text-fg shadow-sm transition-colors hover:border-umich-blue hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
+          className="min-h-target w-full rounded-xs border border-border-strong bg-surface py-2.5 pl-3 pr-9 text-left text-sm font-semibold text-fg transition-colors hover:border-umich-blue hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
         >
           {/* Every option is laid out invisibly in the same cell, so the box
               is as wide as its longest option, as a native select is, and
@@ -1322,7 +1345,7 @@ export function Select({
           aria-labelledby={labelId}
           hidden={!open}
           onMouseDown={(event) => event.preventDefault()}
-          className="absolute left-0 z-30 mt-1.5 max-h-80 w-max min-w-full max-w-[calc(100vw-2rem)] overflow-auto rounded-xs border border-border bg-surface-raised p-1.5 shadow-raised"
+          className="absolute left-0 z-30 mt-1.5 max-h-80 w-max min-w-full max-w-[calc(100vw-2rem)] ax-pop overflow-auto rounded-2xl border border-edge bg-surface-raised p-2 shadow-raised"
         >
           {options.map((option, index) => (
             // Keyboard selection lives on the trigger, which keeps focus and
@@ -1338,7 +1361,7 @@ export function Select({
               onClick={() => enabled(index) && choose(index)}
               onMouseMove={() => enabled(index) && index !== active && setActive(index)}
               className={cn(
-                "flex min-h-target cursor-pointer items-center gap-2 rounded-2xs px-3 py-2 text-sm text-fg",
+                "flex min-h-target cursor-pointer items-center gap-2 rounded-xs px-3 py-2 text-sm text-fg",
                 index === active && "bg-surface-muted outline outline-2 -outline-offset-2 outline-umich-blue",
                 index === selectedIndex && "font-semibold",
                 option.disabled && "cursor-not-allowed opacity-60",
@@ -1681,7 +1704,7 @@ export function ElementCode({ snippet, className }: { snippet: string | null | u
   return (
     <pre
       className={cn(
-        "whitespace-pre-wrap break-all rounded-xs border border-border bg-surface-muted p-2 font-mono text-2xs leading-relaxed text-fg",
+        "whitespace-pre-wrap break-all rounded-xs border border-edge bg-surface-muted p-3 font-mono text-2xs leading-relaxed text-fg",
         className,
       )}
     >
