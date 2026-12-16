@@ -307,8 +307,8 @@ const SIDEBAR_ROW_IDLE = "font-medium text-fg-muted forced-colors:border-[Canvas
  * sidebar, so the card vanished and its shadow could not show; and the blue
  * text (light blue in this theme) was dimmer than the idle rows' grey, so the
  * current place looked quieter than the rest. In dark it is a light-blue tint,
- * clearly lighter than the sidebar, with the brightest text (16:1 on the
- * sidebar, about 10:1 on the tint) and the same bar. SC 1.4.11 Non-text
+ * clearly lighter than the sidebar, with the brightest text (about 14:1 on
+ * the sidebar, 9:1 on the tint) and the same bar. SC 1.4.11 Non-text
  * Contrast and SC 1.4.6 Contrast (Enhanced); the current place is also
  * aria-current="page", so it never rests on colour alone.
  */
@@ -367,8 +367,15 @@ function NewScanAction({
     >
       {/* Maize on navy in light mode, navy on maize in dark: the two brand
           colours in the one button every screen has. The plus only repeats
-          the word beside it, so it carries no meaning of its own. */}
-      <Plus className="h-5 w-5 shrink-0 text-action-accent [stroke-width:2.75]" aria-hidden />
+          the word beside it, except on the collapsed sidebar, where it is
+          all there is to see. In Windows High Contrast the button's fill
+          goes and an icon keeps its own colour, so there it takes the
+          button's: navy on black did not show (SC 1.4.11 Non-text Contrast,
+          Level AA). */}
+      <Plus
+        className="h-5 w-5 shrink-0 text-action-accent [stroke-width:2.75] forced-colors:text-inherit"
+        aria-hidden
+      />
       {/* "New scan" fits half the sidebar; the accessible name and tooltip
           keep the full phrase, which contains these words (SC 2.5.3). */}
       {!iconOnly && <span className={labelClassName}>New scan</span>}
@@ -505,16 +512,24 @@ function NavRow({ item, collapsed, active }: { item: NavItem; collapsed: boolean
 }
 
 /**
- * The sidebar and the top bar are the page's own colour, with no line or
- * shadow between them and the page. They were a grey ramp with an outline and
- * a white bar with an outline and a shadow: two frames round every screen,
- * which the cards inside then repeated. Now the white cards are the only
- * things that stand up from the page, and the eye goes to them first. Column,
- * position and the lit row say where the navigation is; `border-edge-clear` draws
- * the lines again in the contrast settings and Windows High Contrast. The
- * narrow-screen menu wears the same fill.
+ * The sidebar and the top bar stand over the page: a lighter fill (`ax-bar`)
+ * and a wide, faint shadow, with no line. The sidebar is the higher of the
+ * two (z-[21] over the bar's z-20), so its shadow falls on the top bar as well
+ * as on the page, and each of the three reads as its own layer.
+ *
+ * They were a grey ramp and a white bar, each with an outline. The redesign of
+ * December 2026 first gave them the page's own colour and nothing else, so
+ * that only the cards stood up; the developer asked for the separation back,
+ * from shadow and not from lines (2026-12-16). It also groups what stays the
+ * same on every screen apart from what changes (W3C COGA, "Making Content
+ * Usable", https://www.w3.org/TR/coga-usable/, paraphrased), and it keeps the
+ * top bar's edge clear when cards scroll under it. A shadow is not something
+ * a reader needs in order to find the navigation: it is a landmark, in the
+ * same place, and `border-edge-clear` draws its edge as a line in the contrast
+ * settings and Windows High Contrast, which drops shadows. The narrow-screen
+ * menu wears the same fill.
  */
-const SHELL_FILL = "ax-page";
+const SHELL_FILL = "ax-bar";
 
 function Sidebar({
   collapsed,
@@ -532,9 +547,10 @@ function Sidebar({
   return (
     <aside
       className={cn(
-        // `fg` and `fg-muted` on the page's colour are both above 7:1 in every
-        // theme (audits/contrast_helper.py checks each pair).
-        "sticky top-0 hidden h-screen shrink-0 flex-col overflow-y-auto border-r border-edge-clear text-fg transition-[width] duration-150 md:flex",
+        // `fg` and `fg-muted` are above 7:1 on the page's colours and on the
+        // card's, and this fill lies between them (`ax-bar`, styles.css), in
+        // every theme (audits/contrast_helper.py checks each pair).
+        "sticky top-0 z-[21] hidden h-screen shrink-0 flex-col overflow-y-auto border-r border-edge-clear text-fg shadow-sidebar transition-[width] duration-150 md:flex",
         SHELL_FILL,
         collapsed ? "w-16" : "w-64",
       )}
@@ -687,7 +703,10 @@ function TopBar({
   return (
     <header
       ref={headerRef}
-      className="sticky top-0 z-20 flex h-[72px] items-center gap-4 border-b border-edge-clear ax-page px-4 sm:px-6 lg:px-8"
+      className={cn(
+        "sticky top-0 z-20 flex h-[72px] items-center gap-4 border-b border-edge-clear px-4 shadow-topbar sm:px-6 lg:px-8",
+        SHELL_FILL,
+      )}
       role="banner"
     >
       {/* Below md, one line: the menu button, then where you are, then New
@@ -799,9 +818,11 @@ function MobileNav({ pathname, onSearch }: { pathname: string; onSearch: () => v
       id="mobile-primary-nav"
       className={cn(
         "absolute inset-x-0 top-full max-h-[calc(100dvh-72px)] overflow-y-auto overscroll-contain",
-        // Over the page in the page's own colour, so its foot needs a line and
-        // a shadow to show where it ends.
-        "rounded-b-2xl border-b border-border px-3 pb-4 pt-1 text-fg shadow-raised md:hidden",
+        // It continues the top bar, in the same fill, so its foot needs a line
+        // and a shadow to show where it ends. The clip cuts that shadow (and the
+        // light it has along its top in the dark theme) off above the menu,
+        // where it drew a line between the menu and the bar.
+        "rounded-b-2xl border-b border-border px-3 pb-4 pt-1 text-fg shadow-raised [clip-path:inset(1px_-8rem_-10rem)] md:hidden",
         SHELL_FILL,
       )}
     >

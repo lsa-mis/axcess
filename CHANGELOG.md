@@ -109,7 +109,8 @@ merge.
   faint shadows instead of grey outlines. Page titles and report numbers are
   much larger and bolder. Buttons are pills, so a button no longer has the same
   shape as a text field. In the dark theme, cards are clearly lighter than the
-  page and the main button is maize with navy words. Every text colour still
+  page and the main button is maize with navy words. The sidebar and the top
+  bar stand above the page on a soft shadow, with no line. Every text colour still
   has at least 7:1 contrast. The lines between table columns stay. **Contrast**
   in Settings (**More** and **Most**) and Windows High Contrast bring the outlines back.
 - The report's tabs no longer have a line and a pointer under them.

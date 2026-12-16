@@ -508,9 +508,12 @@ const SIZE_CLASSES: Record<Size, string> = {
 
 /*
  * A pill. The main button is solid: navy in light mode, maize in dark
- * (--c-action, styles.css; the developer's choice, 2026-12-15), with a light
- * down its face (`--sheen`) and a shadow of its own colour, so one thing on
- * the screen is loud. The others are a quiet fill that fits where they are
+ * (--c-action, styles.css; the developer's choice, 2026-12-15),
+ * so one thing on the screen is loud. It is flat: one colour, no gradient and
+ * no shadow, like the pager's current page. It had a light down its face and a
+ * shadow of its own colour for a day; the developer found that too much
+ * (2026-12-16), and the fill alone already stands out 15:1 from a white card.
+ * The others are a quiet fill that fits where they are
  * (`btn-quiet`). Every button was a rectangle with a grey outline until
  * December 2026, the same shape as a field; now a pill is something to press
  * and a rounded rectangle is something to type in. `border-edge` is a
@@ -521,7 +524,7 @@ const SIZE_CLASSES: Record<Size, string> = {
  */
 const VARIANT_CLASSES: Record<Variant, string> = {
   primary:
-    "border border-action bg-action bg-[image:var(--sheen)] text-action-fg shadow-action hover:border-action-hover hover:bg-action-hover",
+    "border border-action bg-action text-action-fg hover:border-action-hover hover:bg-action-hover",
   secondary: "btn-quiet border border-edge text-fg",
   danger:
     "border border-sev-critical bg-sev-critical text-fg-inverse shadow-sm hover:brightness-110",

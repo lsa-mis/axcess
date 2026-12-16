@@ -10,7 +10,8 @@ on, in each theme, contrast setting and colour-vision setting.
 
 Text must reach 7:1 (SC 1.4.6 Contrast (Enhanced), Level AAA; AA asks 4.5:1).
 Field outlines and focus rings must reach 3:1 (SC 1.4.11 Non-text Contrast,
-Level AA). Adding a colour means adding its pairs to ``TEXT`` or ``OUTLINES``.
+Level AA). Text that scrolls through the shadow of the sidebar or the top bar
+must keep 4.5:1 there. Adding a colour means adding its pairs to ``TEXT`` or ``OUTLINES``.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import re
 import sys
 from itertools import product
 from pathlib import Path
+from statistics import NormalDist
 
 
 def srgb_to_linear(channel_8bit: int) -> float:
@@ -78,7 +80,7 @@ TEXT: dict[str, tuple[str, ...]] = {
     "fg-inverse": ("umich-blue", "umich-blue-600"),
     "surface-inverse-fg": ("surface-inverse",),
     "surface-inverse-fg-subtle": ("surface-inverse",),
-    "action-fg": ("action", "action-hover", "action-sheen", "action-hover-sheen"),
+    "action-fg": ("action", "action-hover"),
     "ok": (*SURFACES, "ok-bg"),
     **{f"sev-{s}": (*SURFACES, f"sev-{s}-bg") for s in ("critical", "major", "minor", "info")},
 }
@@ -88,13 +90,12 @@ OUTLINES: dict[str, tuple[str, ...]] = {
     "umich-blue": SURFACES,
     "scrollbar": ("surface",),
     # The plus sign on New scan. An icon, and the words beside it say the same.
-    "action-accent": ("action", "action-hover", "action-sheen", "action-hover-sheen"),
+    "action-accent": ("action", "action-hover"),
 }
 
 # See-through fills: (what is laid on, how strongly, the text colours on it).
 # A quiet button, a notice and a tag are a tint over whatever surface they sit
-# on. The main button's sheen is white over its own fill, as strong as the
-# stylesheet says (--sheen).
+# on.
 TINTS: tuple[tuple[str, float, tuple[str, ...], tuple[str, ...]], ...] = (
     ("umich-blue", 0.15, ("fg",), SURFACES),
     # A tag in a table sits on every row colour, the highlighted one too
@@ -105,8 +106,12 @@ TINTS: tuple[tuple[str, float, tuple[str, ...], tuple[str, ...]], ...] = (
     ("fg", 0.08, ("fg", "fg-muted"), SURFACES),
 )
 
-# The light on the main button: off, or white at some strength.
-SHEEN = r"--sheen:\s*(?:none|linear-gradient\(rgb\(255 255 255 / ([\d.]+)\))"
+# The shadows of the bars that the page scrolls under or sits beside. They lie
+# over the page's own words, darkest at the bar's edge, so every text pair is
+# checked there too. It is one or two pixels that words only pass through, so
+# the limit is 4.5:1 (SC 1.4.3, Level AA), not the 7:1 they have at rest.
+BAR_SHADOWS = ("shadow-sidebar", "shadow-topbar")
+SHADOW_LAYER = r"0 0 (\d+)px(?: (\d+)px)? rgb\((\d+) (\d+) (\d+) / ([\d.]+)\)"
 
 THEMES = ("light", "dark")
 CONTRASTS = ("default", "more", "high")
@@ -136,15 +141,29 @@ def read_tokens(css: str, theme: str, contrast_level: str, vision: str) -> dict[
             if all(chosen.get(name) == value for name, value in wanted.items()):
                 rules.append((len(wanted), order, match[2]))
     tokens: dict[str, str] = {}
-    sheen = 0.0
     for _, _, declarations in sorted(rules):
-        if found := re.search(SHEEN, declarations):
-            sheen = float(found[1] or 0)
+        for name in BAR_SHADOWS:
+            if found := re.search(rf"--{name}:([^;]+);", declarations):
+                tokens[name] = found[1]
         for name, *rgb in re.findall(r"--c-([a-z0-9-]+):\s*(\d+) (\d+) (\d+)", declarations):
             tokens[name] = "#{:02X}{:02X}{:02X}".format(*map(int, rgb))
-    for fill in ("action", "action-hover"):
-        tokens[f"{fill}-sheen"] = mix("#FFFFFF", sheen, tokens[fill])
     return tokens
+
+
+def shadow_at_edge(value: str) -> tuple[str, float]:
+    """The colour of a bar's shadow and its strength at the bar's edge.
+
+    A blur fades as a normal curve whose deviation is half its radius, and a
+    spread moves that curve outwards (CSS Backgrounds and Borders Level 3).
+    """
+    colour, see_through = "", 1.0
+    for blur, spread, red, green, blue, alpha in re.findall(SHADOW_LAYER, value):
+        colour = f"#{int(red):02X}{int(green):02X}{int(blue):02X}"
+        at_edge = NormalDist().cdf(int(spread or 0) / (int(blur) / 2))
+        see_through *= 1 - float(alpha) * at_edge
+    if not colour:
+        raise ValueError(f"No shadow layer read from {value!r}")
+    return colour, 1 - see_through
 
 
 def check(*, show_all: bool = False) -> int:
@@ -155,9 +174,9 @@ def check(*, show_all: bool = False) -> int:
     for theme, level, vision in product(THEMES, CONTRASTS, VISIONS):
         tokens = read_tokens(css, theme, level, vision)
         where = f"{theme}, contrast {level}, colour vision {vision}"
-        # (kind, ratio needed, text or outline, name of what is behind it, its colour)
+        # (kind, ratio needed, text or outline, its colour, what is behind it, its colour)
         pairs = [
-            (kind, needed, ink, ground, tokens[ground])
+            (kind, needed, ink, tokens[ink], ground, tokens[ground])
             for kind, needed, table in (("text", 7.0, TEXT), ("outline", 3.0, OUTLINES))
             for ink, grounds in table.items()
             for ground in grounds
@@ -165,13 +184,27 @@ def check(*, show_all: bool = False) -> int:
         for tint, alpha, inks, grounds in TINTS:
             colour = tokens.get(tint, tint)
             pairs += [
-                ("text", 7.0, ink, f"{tint} {alpha:.0%} over {ground}", behind)
+                ("text", 7.0, ink, tokens[ink], f"{tint} {alpha:.0%} over {ground}", behind)
                 for ground in grounds
                 for behind in [mix(colour, alpha, tokens[ground])]
                 for ink in inks
             ]
-        for kind, needed, ink, ground, behind in pairs:
-            ratio = contrast(tokens[ink], behind)
+        at_rest = [pair for pair in pairs if pair[0] == "text"]
+        for name in BAR_SHADOWS:
+            shade, alpha = shadow_at_edge(tokens[name])
+            pairs += [
+                (
+                    "text in a bar's shadow",
+                    4.5,
+                    ink,
+                    mix(shade, alpha, colour),
+                    f"{ground} under {name}",
+                    mix(shade, alpha, behind),
+                )
+                for _, _, ink, colour, ground, behind in at_rest
+            ]
+        for kind, needed, ink, colour, ground, behind in pairs:
+            ratio = contrast(colour, behind)
             checked += 1
             failed = ratio < needed
             failures += failed

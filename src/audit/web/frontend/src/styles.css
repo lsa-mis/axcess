@@ -57,13 +57,17 @@
   --shadow-card-hover:
     0 2px 4px rgb(0 39 76 / 0.05), 0 10px 22px -4px rgb(0 39 76 / 0.09),
     0 30px 56px -12px rgb(0 39 76 / 0.14), 0 56px 88px -32px rgb(0 39 76 / 0.18);
-  /* The main button: light along its top edge and a shadow of its own colour
-     below, so it looks pressable without an outline. `--sheen` is the same
-     light down its face. White words on the lightest point are 10.4:1. */
-  --shadow-action:
-    inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(0 39 76 / 0.28),
-    0 8px 18px -6px rgb(0 39 76 / 0.45);
-  --sheen: linear-gradient(rgb(255 255 255 / 0.12), rgb(255 255 255 / 0));
+  /* The sidebar and the top bar (`ax-bar`) lift off the page with no line (the
+     developer's request, 2026-12-16): a crisp layer at the edge and a wide,
+     faint one. It fades out within 40px, the gap between the sidebar and the
+     page's content. A wider one (88px) was tried and rejected: it lay over the
+     titles and numbers beside it and dimmed them, most in the dark theme. Each
+     spreads evenly, not to one side: an offset would leave it fading out at
+     the window's corners. Words scrolling under the top bar pass through its
+     shadow, so audits/contrast_helper.py checks that they keep 4.5:1 at its
+     darkest (SC 1.4.3 Contrast (Minimum), Level AA). */
+  --shadow-sidebar: 0 0 3px rgb(0 39 76 / 0.06), 0 0 40px 4px rgb(0 39 76 / 0.13);
+  --shadow-topbar: 0 0 3px rgb(0 39 76 / 0.06), 0 0 36px 2px rgb(0 39 76 / 0.11);
   --shadow-sticky-footer: 0 -10px 16px -12px rgba(0, 39, 76, 0.28);
   --shadow-switch-knob: 0 1px 2px rgba(0, 0, 0, 0.3);
   --c-umich-blue: 0 39 76;
@@ -187,7 +191,6 @@
   --edge: rgb(var(--c-border-strong));
   --edge-clear: rgb(var(--c-border));
   --wash: none;
-  --sheen: none;
 }
 
 /* High: near-black on white, no tinted panels. */
@@ -205,7 +208,6 @@
   --edge: rgb(var(--c-border-strong));
   --edge-clear: rgb(var(--c-border));
   --wash: none;
-  --sheen: none;
 }
 
 /* Dark: the light palette inverted. Blue becomes the light accent, so
@@ -245,8 +247,8 @@
     inset 0 1px 0 rgb(255 255 255 / 0.07), 0 8px 20px -4px rgb(2 6 12 / 0.5),
     0 28px 64px -12px rgb(2 6 12 / 0.7);
   --shadow-card-hover: inset 0 1px 0 rgb(255 255 255 / 0.12);
-  --shadow-action: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 1px 2px rgb(2 6 12 / 0.5);
-  --sheen: linear-gradient(rgb(255 255 255 / 0.18), rgb(255 255 255 / 0));
+  --shadow-sidebar: 0 0 3px rgb(2 6 12 / 0.16), 0 0 40px 4px rgb(2 6 12 / 0.32);
+  --shadow-topbar: 0 0 3px rgb(2 6 12 / 0.16), 0 0 36px 2px rgb(2 6 12 / 0.26);
   --shadow-sticky-footer: 0 -10px 16px -12px rgb(2 6 12 / 0.7);
   --shadow-switch-knob: 0 1px 2px rgb(2 6 12 / 0.6);
   --c-umich-blue: 158 197 238;
@@ -313,7 +315,6 @@
   --c-border-strong: 150 168 190;
   --c-scrollbar: 128 147 170;
   --edge: rgb(var(--c-border-strong));
-  --sheen: none;
 }
 :root[data-theme="dark"][data-contrast="high"] {
   --c-umich-blue: 184 213 243;
@@ -323,7 +324,6 @@
   --c-fg-subtle: 232 236 241;
   --c-fg-inverse: 0 0 0;
   --edge: rgb(var(--c-border-strong));
-  --sheen: none;
   --c-page: 0 0 0;
   --c-surface: 0 0 0;
   --c-surface-subtle: 0 0 0;
@@ -623,14 +623,27 @@
     background-color: rgb(var(--c-surface));
   }
 
-  /* The page's fill, for the page itself and for the bars that cover it while
-     it scrolls. The light is fixed to the window, not to each box, so a bar
-     over the page shows the same part of it and no seam (`--wash`, above). */
-  .ax-page {
+  /* The page's fill, and the same fill under a veil of the card colour for
+     the bars that stand over it: the sidebar, the top bar and the menu that
+     opens from it. The veil makes a bar lighter than the page in both
+     themes, so tone as well as shadow sets it apart; in the dark theme,
+     where a shadow barely shows, tone does most of it. It is laid over a
+     solid page colour, never over the content: a see-through bar with a blur
+     was rejected, because words scrolling behind it would change the contrast
+     of the words on it (SC 1.4.3 Contrast (Minimum), Level AA). Every colour
+     of a bar lies between a page colour and the card colour, and
+     audits/contrast_helper.py checks the text on both. The light is fixed to
+     the window, not to each box, so it runs on from one to the next with no
+     seam (`--wash`, above). */
+  .ax-page,
+  .ax-bar {
     background-color: rgb(var(--c-page));
     background-image: var(--wash);
     background-attachment: fixed;
     background-repeat: no-repeat;
+  }
+  .ax-bar {
+    background-image: linear-gradient(rgb(var(--c-surface) / 0.65) 0 0), var(--wash);
   }
 
   /* Every line in a table, in one place (Table.tsx). A cell's lines are inset

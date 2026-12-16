@@ -26,6 +26,13 @@ decision:
 | The lines between table columns | **Kept.** `test_every_table_has_lines_between_its_columns` checks them. |
 | A box behind the report's large numbers | **None.** They stay on the page. |
 
+Asked for on 2026-12-16, after seeing the new look in the app:
+
+| Request | Done |
+| --- | --- |
+| Set the sidebar and the top bar apart again, with large light shadows and not with lines. | Both have a lighter fill than the page and a shadow that fades out over 40 px. The sidebar lies above the top bar. |
+| The main button is too much. Keep the shape, make it flat. | One solid colour: no gradient, no light along the top, no shadow. |
+
 ## What makes those apps look good
 
 Measured on 2026-12-15 from code the companies publish: Wise's component
@@ -76,7 +83,7 @@ computer (not in git).
 | A hairline ring keeps a soft shadow's edge crisp. | Attio 6%, Vercel 8% light and 14.5% dark. | `--edge`, 7% light and 6% dark. |
 | In dark, surfaces get lighter as they rise, with a thin light along the top. | Linear 3 to 4% white, Raycast 6 to 8%. Apple's guidelines also ask for lighter raised surfaces. | Three dark tones and an inset top light. No shadow on cards. |
 | A little colour in the page itself, not only in its parts. | Attio: a pale blue wash behind its product picture. Stripe: a bold band of colour. | `--wash`: pale blue and a trace of maize that fade into the page. |
-| The sidebar is quieter than the content. | Linear made its sidebar dimmer, its icons smaller and its separators fewer in its latest redesign. | The sidebar is part of the page: no line, lighter words, thinner icons. |
+| The sidebar is quieter than the content. | Linear made its sidebar dimmer, its icons smaller and its separators fewer in its latest redesign. | No line, lighter words, thinner icons. It was also the page's own colour at first; since 2026-12-16 it stands above the page (see Decisions). |
 | Movement is short and starts fast. | 100 to 200 ms, easing out. Emil Kowalski: under 300 ms, a press shrinks to 0.97. | 120 to 200 ms, one easing (`--ease`), none with reduced motion. |
 | A corner inside a corner is smaller by the gap between them. | Vercel's guidelines. | 20 px card, 12 px box inside it. |
 
@@ -123,11 +130,11 @@ one very dark colour and one very bright one (9.9:1).
 | Page | `#F7F9FC` | `#F0F3F8` with a soft light at the top, so white cards stand out without a grey outline |
 | Card | 8 px, grey outline, small shadow | 20 px, hairline, wide layered shadow |
 | Dark card | nearly the page's colour, outlined | clearly lighter, a thin light along its top |
-| Button | 8 px rectangle, outlined | pill; the main one solid navy (maize in dark) with its own shadow, the others a quiet fill |
+| Button | 8 px rectangle, outlined | pill; the main one flat solid navy (maize in dark), the others a quiet fill |
 | Text field | outline at 1.6 to 1.8:1 (**failed SC 1.4.11**) | 12 px, outline at 3:1 or more |
 | Page title | 28 px semibold | 40 px extra bold, tight (32 px on a phone) |
 | Report numbers | 30 px semibold | 56 px extra bold, tight (40 px on a phone) |
-| Sidebar, top bar | outlined, shadowed, gradient | part of the page, no lines; the current place is a white card |
+| Sidebar, top bar | outlined, shadowed, gradient | lighter than the page, a wide faint shadow, no lines; the current place is a white card |
 | A choice of a few | each screen drew its own | one shape: pills on a recessed track |
 | Table | fill, lines and outline | white, soft header band, stripes, faint lines, row tint on hover |
 
@@ -136,7 +143,8 @@ one very dark colour and one very bright one (9.9:1).
 - Colours, shadows, edges and movement are variables in `src/styles.css`, with
   the reason beside each. `tailwind.config.ts` only names them.
 - Shared classes: `ax-panel` (a box that is a card on the page and a tint
-  inside a card), `ax-page` (the page's fill), `ax-table` (every table line),
+  inside a card), `ax-page` (the page's fill), `ax-bar` (the sidebar's
+  and top bar's fill), `ax-table` (every table line),
   `ax-pop` (menus), `btn-quiet`, `segments` and `segment`, `page-title`,
   `section-title`, `big-number`.
 - The `ax-` names matter. Tailwind reads `!panel` in a script as "make the
@@ -203,6 +211,19 @@ On made-up reports in a hidden browser, against the new build:
   checker now checks tags on highlighted rows too.
 - No sideways scroll on Reports, Issues and New scan at 320 px.
 - Keyboard focus: a 3 px ring on every control looked at, in both themes.
+
+On 2026-12-16, after the sidebar, top bar and main button changed:
+
+- Contrast: 9,336 pairs, none below its limit. The count grew because every text
+  pair is now also checked inside the bars' shadows, where words only pass
+  through while scrolling. The limit there is AA's 4.5:1; the lowest is 6.38:1
+  in light and 4.78:1 in dark.
+- axe, on the same 18 screens and four settings: no violations.
+- A first version of the shadow, 88 px wide, dimmed the page title and the first
+  number in the dark theme. It now ends where the content starts.
+- The browser's imitation of Windows High Contrast showed that the plus sign on
+  New scan was navy on black in the dark theme, and it is all that shows on the
+  collapsed sidebar. It now takes the button's own text colour there.
 
 Not checked: a person using a screen reader, real Windows High Contrast (the
 browser's imitation of it was used), and Safari or Firefox.

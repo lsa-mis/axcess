@@ -127,11 +127,12 @@ const config: Config = {
         // them; see the dark-mode comment there.
         sm: "var(--shadow-sm)",
         card: "var(--shadow-card)",
-        action: "var(--shadow-action)",
         raised: "var(--shadow-raised)",
         lg: "var(--shadow-lg)",
         "2xl": "var(--shadow-2xl)",
         "nav-current": "var(--shadow-nav-current)",
+        sidebar: "var(--shadow-sidebar)",
+        topbar: "var(--shadow-topbar)",
         "card-hover": "var(--shadow-card-hover)",
         "sticky-footer": "var(--shadow-sticky-footer)",
         "switch-knob": "var(--shadow-switch-knob)",

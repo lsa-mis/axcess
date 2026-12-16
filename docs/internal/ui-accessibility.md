@@ -109,12 +109,14 @@ Every colour is a CSS variable there, and
 names them. `contrast_helper.py` reads that file, so it cannot drift from
 what the app draws. It checks every text colour on every surface it can land
 on, in each theme, contrast setting and colour-vision setting. It also checks
-see-through tints, the light at the top of the page, and the light on the main
-button. Adding a colour means adding it to `TEXT`, `SURFACES`, `TINTS` or
+see-through tints, the light at the top of the page, and text passing through
+the shadow of the sidebar or the top bar, which must keep 4.5:1 (SC 1.4.3, AA).
+Adding a colour means adding it to `TEXT`, `SURFACES`, `TINTS` or
 `OUTLINES`; the helper exits non-zero if any pair falls below its threshold.
 
-On 2026-12-15 it checked 3,480 pairs and none failed. The lowest text
-contrast was 7.29:1 in the light theme and 7.07:1 in the dark theme.
+On 2026-12-16 it checked 9,336 pairs and none failed. The lowest text
+contrast was 7.29:1 in the light theme and 7.07:1 in the dark theme. In a
+bar's shadow it was 6.38:1 and 4.78:1.
 
 axe cannot judge text over a gradient: it lists it as "needs review". The
 helper covers that gap by checking text on each colour the gradient passes
