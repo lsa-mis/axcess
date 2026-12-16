@@ -55,7 +55,6 @@ const config: Config = {
           DEFAULT: v("action"),
           hover: v("action-hover"),
           fg: v("action-fg"),
-          accent: v("action-accent"),
         },
         sev: {
           critical: v("sev-critical"),

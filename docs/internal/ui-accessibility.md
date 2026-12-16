@@ -114,7 +114,7 @@ the shadow of the sidebar or the top bar, which must keep 4.5:1 (SC 1.4.3, AA).
 Adding a colour means adding it to `TEXT`, `SURFACES`, `TINTS` or
 `OUTLINES`; the helper exits non-zero if any pair falls below its threshold.
 
-On 2026-12-16 it checked 9,408 pairs and none failed. The lowest text
+On 2026-12-16 it checked 9,360 pairs and none failed. The lowest text
 contrast was 7.29:1 in the light theme and 7.05:1 in the dark theme. In a
 bar's shadow it was 6.84:1 and 5.57:1.
 
@@ -136,7 +136,7 @@ corners, so that outline is also what tells a field from a button.
 |---|---:|---|
 | UMich Blue `#00274C` on white | 16.0:1 | Primary on white, fine |
 | Maize `#FFCB05` on UMich Blue | 9.85:1 | Pinned brand pair, fine |
-| Navy `#00274C` on Maize `#FFCB05` | 9.85:1 | The main button in the dark theme |
+| Navy `#00274C` on Maize `#FFCB05` | 9.85:1 | The main buttons in the dark theme, except New scan (light blue) |
 | Maize `#FFCB05` on white | 1.7:1 | **Reserved for non-text accents only.** Maize-on-white text would fail even AA; the Tailwind config and the `Checkbox` primitive document this. |
 
 **Run the helper before locking a token change:**

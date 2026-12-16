@@ -114,13 +114,11 @@
      rarely. Navy with white words in light mode. In dark mode it is maize
      with navy words (9.9:1), the developer's choice on 2026-12-15 over the
      light blue it was: a maize fill is clear on a dark page (12:1), and it
-     is the same turn Wise makes from dark green to bright green. `accent`
-     is for one icon on that button: maize on navy (9.9:1) in light mode, as
-     GoFundMe puts lime on dark green. */
+     is the same turn Wise makes from dark green to bright green. New scan is
+     the exception: it keeps the app's blue (AppShell.tsx, NewScanAction). */
   --c-action: 0 39 76;
   --c-action-hover: 0 58 108;
   --c-action-fg: 255 255 255;
-  --c-action-accent: 255 203 5;
   --c-sev-critical: 122 0 0;
   --c-sev-critical-bg: 254 226 226;
   --c-sev-major: 107 46 0;
@@ -286,7 +284,6 @@
   --c-action: 255 203 5;
   --c-action-hover: 255 218 82;
   --c-action-fg: 0 39 76;
-  --c-action-accent: 0 39 76;
   /* 7.2:1 on surface-muted (dark), 8.2:1 on surface-subtle. */
   --c-umich-blue-soft: 174 203 233;
   /* Coverage's ramp turned round: the most automated kind is the lightest,
@@ -367,7 +364,6 @@
   --c-border-strong: 226 232 240;
   --c-scrollbar: 226 232 240;
   --c-action-fg: 0 0 0;
-  --c-action-accent: 0 0 0;
 }
 
 /* Colour vision. Red, brown and olive severity all read as one muddy hue
@@ -684,18 +680,29 @@
      was rejected, because words scrolling behind it would change the contrast
      of the words on it (SC 1.4.3 Contrast (Minimum), Level AA). Every colour
      of a bar lies between a page colour and the card colour, and
-     audits/contrast_helper.py checks the text on both. The light is fixed to
-     the window, not to each box, so it runs on from one to the next with no
-     seam (`--wash`, above). */
-  .ax-page,
-  .ax-bar {
-    background-color: rgb(var(--c-page));
-    background-image: var(--wash);
-    background-attachment: fixed;
-    background-repeat: no-repeat;
+     audits/contrast_helper.py checks the text on both. The light stays still
+     in the window, so it runs on from one to the next with no seam (`--wash`,
+     above): the page's is a layer of its own behind everything, and each bar
+     draws the part of the same window-sized picture that it covers. A bar that
+     does not start at the window's left or top says where it is with a
+     background-position class (AppShell.tsx).
+     Not `background-attachment: fixed`, which did this in one line until
+     2026-12-16: the browser then redraws the page at every step of a scroll,
+     about three times the work of the app before the redesign, and on a slow
+     computer Settings dropped frames. */
+  .ax-page::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--wash) no-repeat rgb(var(--c-page));
   }
   .ax-bar {
+    background-color: rgb(var(--c-page));
     background-image: linear-gradient(rgb(var(--c-surface) / 0.65) 0 0), var(--wash);
+    background-repeat: no-repeat;
+    background-size: 100vw 100vh;
   }
 
   /* Every line in a table, in one place (Table.tsx). A cell's lines are inset

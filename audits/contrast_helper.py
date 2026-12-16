@@ -90,8 +90,6 @@ OUTLINES: dict[str, tuple[str, ...]] = {
     "border-strong": SURFACES,
     "umich-blue": SURFACES,
     "scrollbar": ("surface",),
-    # The plus sign on New scan. An icon, and the words beside it say the same.
-    "action-accent": ("action", "action-hover"),
 }
 
 # See-through fills: (what is laid on, how strongly, the text colours on it).

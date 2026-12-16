@@ -864,8 +864,10 @@ const OPEN_SITE_SHADE = "bg-surface-subtle";
  * stay in the table's columns.
  *
  * A box cannot wrap table rows, so each cell paints its piece in a
- * `::before` layer behind its content: white, with the frame's edge on the
- * sides it touches, rounded at the box's four corners, and inset from the
+ * `::before` layer behind its content: white (in dark, a step lighter than
+ * the shade round it, because there a thing that stands up is lighter; in the
+ * card's own colour it was darker than the shade and read as a hole), with the
+ * frame's edge on the sides it touches, rounded at the box's four corners, and inset from the
  * table's edges so the open site's shade shows round it: 60px on the left,
  * so the box starts under the site's name like a nested list; 16px on the
  * right and at the foot; 8px at the top. The left inset was 16px, the same
@@ -909,7 +911,7 @@ const DELETE_PADDING = "px-2";
 
 function scanCardCell({ first, last, edge }: { first: boolean; last: boolean; edge?: "start" | "end" }): string {
   return cn(
-    "before:absolute before:-z-10 before:border-border before:bg-surface before:content-['']",
+    "before:absolute before:-z-10 before:border-border before:bg-surface before:content-[''] dark:before:bg-surface-muted",
     edge === "start" ? "before:left-[3.75rem] before:border-l" : "before:left-0",
     edge === "end" ? "before:right-4" : "before:right-0",
     "before:border-r",

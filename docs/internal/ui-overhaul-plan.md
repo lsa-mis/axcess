@@ -22,7 +22,7 @@ decision:
 | Question | Decision |
 | --- | --- |
 | The line and pointer under the report tabs | Removed. |
-| The main button in the dark theme | Maize with navy words. |
+| The main button in the dark theme | Maize with navy words. New scan is light blue since 2026-12-16 (below). |
 | The lines between table columns | **Kept.** `test_every_table_has_lines_between_its_columns` checks them. |
 | A box behind the report's large numbers | **None.** They stay on the page. |
 
@@ -35,6 +35,8 @@ Asked for on 2026-12-16, after seeing the new look in the app:
 | The shadow is too much and the numbers are slightly too big. Look at how the three handle desktop, then iterate. | The bars' shadow is less than half as strong, and a card's two wide layers are about half. The numbers went from 56 px to 40 px (28 px since the next request). See "How the three handle desktop". |
 | The title and the numbers are too large and too bold. | Title 32 px, numbers 28 px, both bold. They were 40 px extra bold, all four alike, so nothing led. Screens that set the old size by hand now use the shared `big-number`. |
 | Everything is too rounded. Keep the rest, and put each component's corners back to what they were before the overhaul. | 8 px for cards, buttons, fields and most tags; 5 px for a part inside another shape (a menu's option, a chip on its track). See "Corners" under "The design". |
+| New scan in its old colours. | Navy with a white plus in the light theme, light blue with dark words in the dark theme. It had a maize plus, and was maize in dark. Only New scan: the other main buttons are still maize in dark. |
+| Should the box of scans under an open site be lighter or darker in dark? | Lighter, as a thing that stands up is in dark, and as it is in the light theme. The new dark colours had turned it darker than the shade round it, and it read as a hole. |
 
 ## What makes those apps look good
 
@@ -167,7 +169,7 @@ Wise's signed-in pages at desktop width, piece by piece:
 | Page `#121512`, cards `#2B2D2A`, a chip on a card one more equal step up (1.37:1). No shadow and no outline anywhere. | The same three steps, in navy. No shadow on cards. |
 | Balance, headings and names are plain off-white (18:1 on the page). | The report's numbers and Settings' bold words are off-white now. They were light blue, the colour of a link. |
 | Green only for something to press, or the place you are in. Links are green and underlined. | Light blue only for those two. |
-| The main button is the brand's bright fill with dark words (10:1). | Maize with navy words (9.9:1). |
+| The main button is the brand's bright fill with dark words (10:1). | Maize with navy words (9.9:1), except New scan, which is light blue. |
 | Quiet buttons are a lighter fill on whatever they sit on. | Quiet buttons are a step lighter than a card. They were a card's own colour and read as plain words on the page. |
 | The current place in the sidebar is a pill in the card's colour. | One step lighter than the sidebar, with a bar at its left. Unchanged. |
 | The sidebar has no fill and no line. | It keeps its lighter fill and dark shadow, as the developer asked. Deel, Databricks and Attio do the same: 5 to 8 points lighter than the page. |
@@ -230,7 +232,7 @@ one very dark colour and one very bright one (9.9:1).
 | Page | `#F7F9FC` | `#F0F3F8` with a soft light at the top, so white cards stand out without a grey outline |
 | Card | 8 px, grey outline, small shadow | 8 px, hairline, wide layered shadow |
 | Dark card | nearly the page's colour, outlined | clearly lighter, a thin light along its top |
-| Button | 8 px rectangle, outlined | 8 px rectangle; the main one flat solid navy (maize in dark), the others a quiet fill, no outline |
+| Button | 8 px rectangle, outlined | 8 px rectangle; the main one flat solid navy (in dark: New scan light blue, the rest maize), the others a quiet fill, no outline |
 | Text field | outline at 1.6 to 1.8:1 (**failed SC 1.4.11**) | 8 px, outline at 3:1 or more |
 | Page title | 28 px semibold | 32 px bold, tight, at every width |
 | Report numbers | 30 px semibold | 28 px bold, tight, a step under the title |
@@ -305,6 +307,18 @@ The same as before the overhaul, by the developer's decision (2026-12-16).
 5. Windows High Contrast showed no difference between the chosen report tab,
    or the current page number, and the others (SC 1.4.11).
 
+### Speed
+
+Measured on 2026-12-16 against a build from before the overhaul, on the same
+made-up reports: the pages open at the same speed (the numbers are under
+"What was checked").
+
+Scrolling was slower until the same day. The light behind the page used
+`background-attachment: fixed`, which makes the browser redraw the page at every
+step of a scroll. It is now a layer of its own (`.ax-page::before`), and looks
+the same. Do not bring `background-attachment: fixed` back, and check scrolling
+when you add anything behind the whole page.
+
 ### Accessibility rules it must keep
 
 1. Text: 7:1 on every surface it lands on, light and dark (SC 1.4.6, AAA).
@@ -335,7 +349,8 @@ rules 1 and 2 in every theme.
 | 8 | Check: screens in light and dark, 1440 and 320 px, contrast settings, Windows High Contrast | Done, below |
 | 9 | Second look at desktop, dark themes, and a WCAG AA pass over every screen (2026-12-16) | Done, below |
 | 10 | Calmer title and numbers, and the old corners back (2026-12-16) | Done, below |
-| 11 | UI tests (`make test`) | **Not run.** They run before a merge (AGENTS.md, Verification). |
+| 11 | Speed check, New scan's old colours, and the box of scans in dark (2026-12-16) | Done, below |
+| 12 | UI tests (`make test`) | **Not run.** They run before a merge (AGENTS.md, Verification). |
 
 ### What was checked on 2026-12-15
 
@@ -428,6 +443,25 @@ pages were not opened, because the made-up reports have none.
   the four opened after.
 
 Not run again: axe and the contrast checker. No colour changed.
+
+### Speed, before the overhaul and after it
+
+2026-12-16, six screens in a hidden browser without a graphics card, each
+opened with nothing saved from an earlier visit. "Slow" has the processor
+slowed four times. Times are the middle of five (slow: three) runs.
+
+| | Before the overhaul | Now |
+| --- | --- | --- |
+| Download: scripts, styles, fonts (compressed) | 390, 14 and 184 kB | 390, 15 and 184 kB |
+| Largest part of the page shown | 404 to 736 ms | 412 to 744 ms |
+| The same, slow | 612 to 1,032 ms | 620 to 1,036 ms |
+| Work for a 2.5 second scroll, slow: Issues | 158 ms | 153 ms (615 ms before the light was moved) |
+| The same, Coverage | 158 ms | 158 ms (1,091 ms) |
+| The same, Settings | 163 ms | 153 ms (1,657 ms, and it dropped frames) |
+
+Moving the light changed no pixel of the sidebar or the top bar by more than 2
+of 255 levels, at three scroll places in both themes, at 1440 and 390 px (leaving
+out the menu button, which the pointer rested on in one picture of a pair).
 
 ### Left alone, for the developer to decide
 

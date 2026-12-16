@@ -88,8 +88,11 @@ export type LinkMenuItem = {
  * of blank inside its 16px box, so 4px of padding leaves the same 8px
  * between the arrow's ink and the button's edge as the left side has before
  * the words. Still 44px tall (SC 2.5.5 Target Size (Enhanced), Level AAA).
+ *
+ * In dark it lights up one step more than other ghost buttons: on Reports it
+ * sits in a box of the colour they turn to, so pointing at it showed nothing.
  */
-export const LINK_MENU_TRIGGER_CLASS = "report-link whitespace-nowrap pl-2 pr-1";
+export const LINK_MENU_TRIGGER_CLASS = "report-link whitespace-nowrap pl-2 pr-1 dark:hover:bg-surface-lifted";
 
 export default function LinkMenu({
   label,

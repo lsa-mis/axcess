@@ -341,7 +341,18 @@ const SIDEBAR_ROW_ACTIVE =
  * AA): the same function is identified the same way wherever it appears;
  * and W3C COGA, "Making Content Usable" (https://www.w3.org/TR/coga-usable/):
  * the same control for the same job, everywhere.
+ *
+ * Its colours are the app's blue, not the `action` pair the other main buttons
+ * take: navy with white in light (the same as theirs), light blue with dark
+ * words in dark, where theirs is maize. The plus is the colour of the word. A
+ * maize plus, and a maize button in dark, were tried in December 2026 and the
+ * developer asked for the old colours back (2026-12-16). In dark it has the
+ * fill of the chosen tab, 11:1 with its words (SC 1.4.6 Contrast
+ * (Enhanced), Level AAA).
  */
+const NEW_SCAN_COLOURS =
+  "border-umich-blue bg-umich-blue text-fg-inverse hover:border-umich-blue-600 hover:bg-umich-blue-600";
+
 function NewScanAction({
   iconOnly,
   className,
@@ -359,23 +370,17 @@ function NewScanAction({
       to="/scans/new"
       variant="primary"
       size="md"
-      className={className}
+      className={cn(NEW_SCAN_COLOURS, className)}
       aria-current={onNewScanForm ? "page" : undefined}
       replace={onNewScanForm}
       aria-label="Start a new scan"
       title="Start a new accessibility scan"
     >
-      {/* Maize on navy in light mode, navy on maize in dark: the two brand
-          colours in the one button every screen has. The plus only repeats
-          the word beside it, except on the collapsed sidebar, where it is
-          all there is to see. In Windows High Contrast the button's fill
-          goes and an icon keeps its own colour, so there it takes the
-          button's: navy on black did not show (SC 1.4.11 Non-text Contrast,
-          Level AA). */}
-      <Plus
-        className="h-5 w-5 shrink-0 text-action-accent [stroke-width:2.75] forced-colors:text-inherit"
-        aria-hidden
-      />
+      {/* No colour of its own, so it always has the word's, in Windows High
+          Contrast too, where a navy plus did not show on black. On the
+          collapsed sidebar it is all there is to see (SC 1.4.11 Non-text
+          Contrast, Level AA). */}
+      <Plus className="h-5 w-5 shrink-0 [stroke-width:2.75]" aria-hidden />
       {/* "New scan" fits half the sidebar; the accessible name and tooltip
           keep the full phrase, which contains these words (SC 2.5.3). */}
       {!iconOnly && <span className={labelClassName}>New scan</span>}
@@ -705,6 +710,8 @@ function TopBar({
       ref={headerRef}
       className={cn(
         "sticky top-0 z-20 flex h-[72px] items-center gap-2 border-b border-edge-clear px-4 shadow-topbar sm:gap-4 sm:px-6 lg:px-8",
+        // The bar ends at the window's right edge, so its part of the light does.
+        "bg-right-top",
         SHELL_FILL,
       )}
       role="banner"
@@ -828,6 +835,8 @@ function MobileNav({ pathname, onSearch }: { pathname: string; onSearch: () => v
         // light it has along its top in the dark theme) off above the menu,
         // where it drew a line between the menu and the bar.
         "border-b border-border px-3 pb-4 pt-1 text-fg shadow-raised [clip-path:inset(1px_-8rem_-10rem)] md:hidden",
+        // It starts 72px down the window, so its part of the light does too.
+        "bg-[position:0_-72px]",
         SHELL_FILL,
       )}
     >

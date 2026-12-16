@@ -109,7 +109,7 @@ merge.
   faint shadows instead of grey outlines. Page titles are larger and bolder, and
   report numbers are bolder. Buttons have a quiet fill and no outline, and only
   text fields keep one. In the dark theme, cards are clearly lighter than the
-  page, the main button is maize with navy words, and light blue marks only what
+  page, main buttons other than New scan are maize, and light blue marks only what
   you can press and the place you are in, so a report's numbers no longer look
   like links. The sidebar and the top bar stand above the page on a soft shadow,
   with no line. Every text colour still has at least 7:1 contrast. The lines
