@@ -33,6 +33,7 @@ Asked for on 2026-12-16, after seeing the new look in the app:
 | Set the sidebar and the top bar apart again, with large light shadows and not with lines. | Both have a lighter fill than the page and a shadow that fades out before the content starts. The sidebar lies above the top bar. |
 | The main button is too much. Keep the shape, make it flat. | One solid colour: no gradient, no light along the top, no shadow. |
 | The shadow is too much and the numbers are slightly too big. Look at how the three handle desktop, then iterate. | The bars' shadow is less than half as strong, and a card's two wide layers are about half. The numbers are 40 px, the size of the page title (they were 56 px). See "How the three handle desktop". |
+| The title and the numbers are too large and too bold. | Title 32 px, numbers 28 px, both bold. They were 40 px extra bold, all four alike, so nothing led. Screens that set the old size by hand now use the shared `big-number`. |
 
 ## What makes those apps look good
 
@@ -229,8 +230,8 @@ one very dark colour and one very bright one (9.9:1).
 | Dark card | nearly the page's colour, outlined | clearly lighter, a thin light along its top |
 | Button | 8 px rectangle, outlined | pill; the main one flat solid navy (maize in dark), the others a quiet fill |
 | Text field | outline at 1.6 to 1.8:1 (**failed SC 1.4.11**) | 12 px, outline at 3:1 or more |
-| Page title | 28 px semibold | 40 px extra bold, tight (32 px on a phone) |
-| Report numbers | 30 px semibold | 40 px extra bold, tight (32 px on a phone), as large as the title |
+| Page title | 28 px semibold | 32 px bold, tight (40 px extra bold until the developer found it too large and heavy, 2026-12-16) |
+| Report numbers | 30 px semibold | 28 px bold, tight, a step under the title (56 px, then 40 px extra bold before) |
 | Sidebar, top bar | outlined, shadowed, gradient | lighter than the page, a wide faint shadow, no lines; the current place is a white card |
 | A choice of a few | each screen drew its own | one shape: pills on a recessed track |
 | Table | fill, lines and outline | white, soft header band, stripes, faint lines, row tint on hover |

@@ -165,12 +165,11 @@ export function StatCard({
       </div>
       <div
         className={cn(
-          "mt-2 text-4xl font-extrabold leading-none",
+          "big-number mt-2",
           tone === "critical" && "text-sev-critical",
           tone === "major" && "text-sev-major",
           tone === "minor" && "text-sev-minor",
           tone === "info" && "text-fg",
-          tone === "default" && "text-fg-accent",
         )}
       >
         {value}

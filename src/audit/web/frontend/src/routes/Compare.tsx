@@ -328,7 +328,7 @@ function Comparison({
               )}
             >
               <ChangeTag change={key} hint={false} />
-              <span className="mt-2 block text-4xl font-extrabold leading-none text-fg">
+              <span className="big-number mt-2 block text-fg">
                 {data.changes[key].toLocaleString()}
               </span>
               <span className="sr-only"> {data.changes[key] === 1 ? "issue type" : "issue types"}</span>

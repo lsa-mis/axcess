@@ -106,7 +106,7 @@ export default function DashboardRoute() {
               {/* The headline is the decision, not the total. A count of
                   "issues" flatters the tool; a count of judgements owed is the
                   thing the reader actually has to clear. */}
-              <h2 className="mt-1.5 text-xl font-extrabold text-fg sm:text-2xl">
+              <h2 className="mt-1.5 text-xl font-bold text-fg sm:text-2xl">
                 {reviewLeads > 0
                   ? `${reviewLeads} ${reviewLeads === 1 ? "issue type needs" : "issue types need"} a person to decide`
                   : latestIssues.total_unfiltered > 0

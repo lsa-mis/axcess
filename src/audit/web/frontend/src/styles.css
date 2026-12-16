@@ -613,16 +613,26 @@
   }
 
   /* The three sizes that carry a screen, one class each so every screen gets
-     the same ones (SC 3.2.4 Consistent Identification, Level AA). Extra bold
-     and tight, against small plain text under them: the size says what
-     matters before a word is read, as in the Wise, Cash App and GoFundMe
-     apps (docs/internal/ui-overhaul-plan.md). Titles were 28px semibold and
-     read as one more label. Rejected: Wise's capitals, which are slower to
-     read and hide word shapes, and its 0.85 line height, at which the lines
-     of a title that wraps touch. `page-title` is 32px below 640px, so a long
-     word still fits at 320px (SC 1.4.10 Reflow, Level AA). */
+     the same ones (SC 3.2.4 Consistent Identification, Level AA). Bold and
+     tight, against small plain text under them: the size says what matters
+     before a word is read, as in the Wise, Cash App and GoFundMe apps
+     (docs/internal/ui-overhaul-plan.md). Titles were 28px semibold and read
+     as one more label; 40px extra bold, tried next, was too large and too
+     heavy for a working screen (the developer, 2026-12-16): next to numbers
+     of the same size and weight, nothing led. 32px is about the 30px of a
+     title in Wise's web account. Bold is the heaviest weight in the app, so
+     nothing on a screen outweighs its title. Rejected: Wise's capitals,
+     which are slower to read and hide word shapes, and its 0.85 line height,
+     at which the lines of a title that wraps touch. One size at every width:
+     a long word still fits at 320px (SC 1.4.10 Reflow, Level AA). The
+     padding makes a one-line title as tall as a button (`--target`), so the
+     title and the button beside it share a middle line. Padding, not a
+     taller line height, which would loosen a title that wraps; and not
+     `items-center` on the row, which would push the button down beside the
+     text under a title. */
   .page-title {
-    @apply text-3xl font-extrabold text-fg sm:text-4xl;
+    @apply text-3xl font-bold text-fg;
+    padding-block: max(0px, calc((var(--target, 44px) - 1.15em) / 2));
     overflow-wrap: break-word;
   }
   .section-title {
@@ -630,14 +640,18 @@
   }
   /* A number that is the point of its part of the screen. Its own digit
      widths, not `tabular-nums`: equal widths line up a column of numbers,
-     and there is only one here, where they left gaps round every 1. As large
-     as the page title and never larger, so the title still leads and three
-     numbers in a row read as facts about it. They were 56px for a day, which
-     the developer thought slightly too big (2026-12-16). Wise's web account
-     keeps its large number for a page about one balance (about 42px); several
-     side by side are about 22px, under a 30px title. */
+     and there is only one here, where they left gaps round every 1. 28px, a
+     step under the 32px title, so the title leads and three numbers in a row
+     read as facts about it. They were 56px, then 40px extra bold like the
+     title; the developer found both too big (2026-12-16). Wise's web account
+     does the same: several numbers side by side are about 22px, under a 30px
+     title. Not 24px or less: against their 14px labels they began to read as
+     one more line of text. Every large number in the app uses this class, and
+     a colour class on the element still wins over its colour. */
   .big-number {
-    @apply text-3xl font-extrabold leading-none text-fg-accent sm:text-4xl;
+    @apply font-bold leading-none text-fg-accent;
+    font-size: 1.75rem;
+    letter-spacing: calc(-0.026em * var(--tight) + var(--track));
   }
 
   /* A box that knows where it is. On the page it is a card: white, 20px

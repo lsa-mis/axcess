@@ -169,7 +169,7 @@ function Checks({
                   <span className="text-xs text-fg-subtle" data-official-title={m === "not_needed" ? "" : undefined}>
                     {CHECK_METHOD_TECH[m]}
                   </span>
-                  <span className="text-3xl font-extrabold leading-none text-fg">
+                  <span className="big-number text-fg">
                     {tileCount(m)}
                     <span className="text-sm font-normal tracking-normal text-fg-muted">{tileCount(m) === 1 ? " criterion" : " criteria"}</span>
                   </span>
@@ -515,7 +515,7 @@ function StudyCard({
               ].map(([value, label]) => (
                 <div key={label} className="ax-panel flex flex-col-reverse px-4 py-3">
                   <dt className="text-sm text-fg-muted">{label}</dt>
-                  <dd className="text-3xl font-extrabold text-fg">{value}</dd>
+                  <dd className="big-number mb-1 text-fg">{value}</dd>
                 </div>
               ))}
             </dl>
