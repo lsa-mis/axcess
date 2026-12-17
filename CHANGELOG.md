@@ -351,8 +351,8 @@ merge.
   come back. Focus stays where it was, and a screen reader now says that a
   result was saved (WCAG 2.4.3 and 4.1.3).
 - Reports, Images and Pages visited have no empty space under their title.
-- **View larger image**, **Issue guidance**, **What do these terms mean?** and
-  the other buttons that open a dialog open it each time you press them.
+- **View larger image**, **Issue guidance**, **What do these terms mean?**, search
+  and the other buttons that open a dialog open it each time you press them.
   Pressed again right after Escape, the dialog sometimes stayed shut.
 - A page that answers with an error, such as 404 or 401, and sends no content
   keeps that status in the report. The full Chromium that scans now use says

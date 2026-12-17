@@ -141,7 +141,6 @@ export default function CommandPalette({
     <dialog
       ref={ref}
       aria-label="Search everything"
-      onClose={onClose}
       className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none items-start justify-center bg-transparent p-4 pt-[12vh] text-fg backdrop:bg-transparent open:flex"
     >
       {open && <SearchPanel onClose={close} scanId={scanId} />}
