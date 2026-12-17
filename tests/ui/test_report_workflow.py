@@ -1141,7 +1141,7 @@ async def test_the_site_crumb_opens_that_sites_reports(
     await playwright_async.expect(page.get_by_label("Search sites")).to_have_value("example.com")
     table = page.get_by_role("table", name=re.compile("^Public reports by site"))
     await playwright_async.expect(
-        table.get_by_role("link", name=f"Report #{scan_id}", exact=True)
+        table.get_by_role("link", name=f"Open Report #{scan_id}", exact=True)
     ).to_be_visible()
     await playwright_async.expect(table.get_by_text("other.test")).to_have_count(0)
 

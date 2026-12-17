@@ -408,7 +408,7 @@ rules 1 and 2 in every theme.
 | 11 | Speed check, New scan's old colours, and the box of scans in dark (2026-12-16) | Done, below |
 | 12 | Dark colours from navy to ink (2026-12-16) | Done, below |
 | 13 | Merge `main`, `code-refactor` and `visible-browser-minimize` into this branch, and run the tests (2026-12-17) | Done, below |
-| 14 | The page inspector's two bars, and the breadcrumb (2026-12-17) | Built, below. The View bar was put back the same day, without its line of text. The tests are updated and **not run** |
+| 14 | The page inspector's two bars, and the breadcrumb (2026-12-17) | Built, below. The View bar was put back the same day, without its line of text |
 
 ### The merge, and its tests (2026-12-17)
 
