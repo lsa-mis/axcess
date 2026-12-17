@@ -78,6 +78,33 @@ import { cn } from "../lib/cn";
  * this element"), so a count of elements is not a count of occurrences. An
  * occurrence is one place a problem appears and a grouped rule is a "issue type" (docs/plain-language.md, "Why "occurrence" and "issue type"").
  *
+ * One stepper for the whole page, across its page states (2026-12-17, the
+ * developer's choice): ``count`` and ``index`` are the page's, not the page
+ * state's, and Next on the last element of one page state goes on to the
+ * first of the next one. The caller changes the page state; the Page state
+ * list beside the stepper then shows the new one. Until then the stepper
+ * stopped at the end of each page state, and a reader had to open the list,
+ * choose the next state and start again, when in most reports' lists the
+ * issue shows only after a click. Testing tools step the same way: axe
+ * DevTools goes through every place of one issue with two arrows
+ * (https://docs.deque.com/devtools-for-web/4/en/devtools-scanning/).
+ * - The list and the stepper both change the page state, which the repo's
+ *   "One control, one job" rule warns about. The developer was told and chose
+ *   both: the stepper is for going through everything, the list for going
+ *   straight to one page state and for seeing which there are.
+ * - The page state changes only when the reader presses a button, never on
+ *   focus (SC 3.2.5 Change on Request, Level AAA), and the status says the new
+ *   one to a screen reader with the element (``detail``; SC 4.1.3 Status
+ *   Messages, Level AA). Focus stays on the button, so the caller keeps this
+ *   component on screen while the next page state loads (SC 2.4.3 Focus
+ *   Order, Level A).
+ * - ``busy`` is true while that happens, or while the other page states are
+ *   still being counted: a screen reader waits for the final text rather than
+ *   reading each step of it (aria-busy).
+ * - ``more`` says other page states may hold elements not counted yet, so one
+ *   element so far still gets Previous and Next. "Show element" would be
+ *   replaced under the reader a moment later, and their focus lost with it.
+ *
  * ``noun`` names the steps when they are not flagged elements: opened from
  * the Documents tab, the inspector marks the links to one document, which
  * flag nothing ("Link to this document 1 of 2"). Same control, other words,
@@ -89,12 +116,14 @@ export default function FlaggedStepper({
   index,
   onGo,
   detail,
+  busy = false,
+  more = false,
   className,
   noun = { one: "Flagged element", many: "Flagged elements", count: "flagged element" },
 }: {
   /** What the steps are: "Flagged element 2 of 5", the group "Flagged elements", "1 flagged element". */
   noun?: { one: string; many: string; count: string };
-  /** How many flagged elements the page has. */
+  /** How many flagged elements the page has, in all its page states. */
   count: number;
   /** Which one the reader is on, from 0. */
   index: number;
@@ -102,9 +131,13 @@ export default function FlaggedStepper({
   onGo: (next: number) => void;
   /** What the current element is, heard after the count; not shown. */
   detail?: string;
+  /** The next page state is loading, or others are still being counted. */
+  busy?: boolean;
+  /** Other page states may hold more elements, not counted yet. */
+  more?: boolean;
   className?: string;
 }) {
-  const many = count > 1;
+  const many = count > 1 || more;
   // How many times "Show element" has been pressed for this one element.
   // Previous and Next change the count, so a screen reader hears each step;
   // "Show element" changed nothing a screen reader could hear, and Orca
@@ -133,7 +166,12 @@ export default function FlaggedStepper({
       aria-label={noun.many}
       className={cn("inline-flex flex-wrap items-center gap-x-3 gap-y-2", className)}
     >
-      <StatusMessage as="span" aria-atomic="true" className="text-2xs font-semibold text-fg-muted">
+      <StatusMessage
+        as="span"
+        aria-atomic="true"
+        aria-busy={busy || undefined}
+        className="text-2xs font-semibold text-fg-muted"
+      >
         {blank ? "" : many || shown > 0 ? `${noun.one} ${index + 1} of ${count}` : `1 ${noun.count}`}
         {detail && !blank && <span className="sr-only">: {detail}</span>}
       </StatusMessage>

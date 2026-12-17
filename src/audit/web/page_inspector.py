@@ -488,7 +488,9 @@ async def _render_page(
         return None, f"Inspection failed: {exc}"
 
 
-def _page_payload(page: dict[str, Any], *, captured_at: str | None) -> dict[str, Any]:
+def _page_payload(
+    page: dict[str, Any], *, captured_at: str | None, saved_copy: bool
+) -> dict[str, Any]:
     return {
         "id": page["id"],
         "url": page["url_normalized"],
@@ -498,6 +500,10 @@ def _page_payload(page: dict[str, Any], *, captured_at: str | None) -> dict[str,
         "status_code": page["status_code"],
         "render_mode": page["render_mode"],
         "captured_at": captured_at,
+        # Whether the page as it loaded can be shown from the report. Without
+        # a saved copy, asking for it loads the live site, so the inspector
+        # asks for it only when the reader does, never to count what it holds.
+        "saved_copy": saved_copy,
     }
 
 
@@ -555,6 +561,7 @@ async def inspect_page(
     """
     validated = _validate(conn, scan_id, page_id)
     page = validated["page"]
+    stored = _decode_stored_html(page["rendered_html"])
     saved = _saved_styles(conn, scan_id, page_id)
     states = [
         state
@@ -575,7 +582,11 @@ async def inspect_page(
     if state_key:
         captured = _decode_state_html(conn, page_id, state_key)
         return {
-            "page": _page_payload(page, captured_at=_iso_timestamp(page["fetched_at"])),
+            "page": _page_payload(
+                page,
+                captured_at=_iso_timestamp(page["fetched_at"]),
+                saved_copy=stored is not None,
+            ),
             "store_rendered_html": validated["store_rendered_html"],
             "states": states,
             "saved_styles": page_styles,
@@ -614,10 +625,13 @@ async def inspect_page(
             ),
         }
 
-    stored = _decode_stored_html(page["rendered_html"])
     if stored is not None:
         return {
-            "page": _page_payload(page, captured_at=_iso_timestamp(page["fetched_at"])),
+            "page": _page_payload(
+                page,
+                captured_at=_iso_timestamp(page["fetched_at"]),
+                saved_copy=stored is not None,
+            ),
             "store_rendered_html": validated["store_rendered_html"],
             "states": states,
             "saved_styles": page_styles,
@@ -646,7 +660,7 @@ async def inspect_page(
         # (review M5, 2026-12-04). Say why instead of showing that prompt as
         # if it were the page.
         return {
-            "page": _page_payload(page, captured_at=captured_at),
+            "page": _page_payload(page, captured_at=captured_at, saved_copy=False),
             "store_rendered_html": validated["store_rendered_html"],
             "states": states,
             "saved_styles": None,
@@ -668,7 +682,7 @@ async def inspect_page(
 
     if outcome is None:
         return {
-            "page": _page_payload(page, captured_at=captured_at),
+            "page": _page_payload(page, captured_at=captured_at, saved_copy=False),
             "store_rendered_html": validated["store_rendered_html"],
             "states": states,
             "saved_styles": None,
@@ -680,7 +694,7 @@ async def inspect_page(
         }
 
     return {
-        "page": _page_payload(page, captured_at=captured_at),
+        "page": _page_payload(page, captured_at=captured_at, saved_copy=False),
         "store_rendered_html": validated["store_rendered_html"],
         "states": states,
         "saved_styles": None,

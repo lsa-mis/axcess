@@ -409,6 +409,7 @@ rules 1 and 2 in every theme.
 | 12 | Dark colours from navy to ink (2026-12-16) | Done, below |
 | 13 | Merge `main`, `code-refactor` and `visible-browser-minimize` into this branch, and run the tests (2026-12-17) | Done, below |
 | 14 | The page inspector's two bars, and the breadcrumb (2026-12-17) | Built, below. The View bar was put back the same day, without its line of text |
+| 15 | Page state: a short box beside the views, and one stepper across page states (2026-12-17) | Built, below. Tests written, not yet run |
 
 ### The merge, and its tests (2026-12-17)
 
@@ -469,6 +470,66 @@ Not found: Wise publishes no written guidance on these controls (its component
 pages showed only their titles), so what is said of Wise comes from its
 published style sheets. GoFundMe's design system is not public; what is said of
 it comes from pictures of its own screens.
+
+### Page state: a short box, and one stepper across page states (2026-12-17)
+
+The developer asked how NN/g and complex desktop apps would handle the Page
+state list, and for several options. Six were drawn on the app's own parts,
+with the developer's page and with a busy page of 8 page states
+(`artifacts/page-inspector-options/`, kept out of git): tabs that scroll to
+the right, a short box beside the views, the clicks as numbered steps, a list
+beside the page, a stepper that goes through every occurrence, and the short
+box attached to the page. The developer chose the short box with the stepper.
+
+| Found | Where |
+| --- | --- |
+| Tab labels should be 1 or 2 words, and a tab row that overflows hides its last tabs | NN/g, "Tabs, Used Right" |
+| Playwright and Cypress list the steps beside the page, and choosing one shows the page at that step | Playwright Trace Viewer, Cypress open mode |
+| axe DevTools steps through every place of one issue with two arrows | Deque's documentation |
+| In 57 to 73 of every 100 lists there are 2 choices, in 15 to 22 there are 5 to 8, and the longest has 35 | The two reports databases on the developer's computer, counted read-only |
+| The last click alone tells the choices of a list apart in 95 to 99 of every 100 lists, and is about 20 letters long, not about 40 | The same |
+| In 62 to 81 of every 100 lists, the issue shows only after a click | The same |
+
+Built:
+
+- The Page state list is on the views' row, after them. The closed box names
+  only the last click; the open list adds each choice's count and every
+  click on a second line; a line under the bar says every click when there
+  was more than one. Two page states that end with the same click say every
+  click.
+- Previous element and Next element go through every flagged element of the
+  page, in the Page state list's order, and change the page state when they
+  leave one. Focus stays on the button; the copy opens on the element the
+  stepper was going to (the last one after Previous); the number on the
+  highlight is the page's. HTML view steps the same way.
+- The page states not on screen are counted in the background from their
+  saved copies. The page as it loaded is counted only from a saved copy: the
+  server now says whether one exists (`saved_copy`), so counting never loads
+  the live site.
+- A saved copy is fetched once, not again every 5 seconds, since it never
+  changes.
+
+Tradeoffs told to the developer: the stepper and the list both change the
+page state (the repo's "One control, one job" rule); the developer chose
+both. The buttons keep "element", not "occurrence", because one element can
+hold several occurrences (FlaggedStepper). With several flagged elements,
+the stepper still wraps to a second row in a 1440 px window.
+
+Checked on 2026-12-17, in one hidden browser on a made-up report: pictures
+at 1440 px (light and dark) and 320 px (no sideways scroll); the number on
+the highlight matches the stepper; and where focus goes, traced with focus
+events, when Next and Previous cross page states in both views. That trace
+found focus falling to the page in HTML view: for one render the new
+page state's code was numbered from the old place, which made Next look like
+the last element and disabled it. DomSource now resets its place while
+rendering, and the trace shows the pressed button keeping focus both ways.
+`make lint`, `make typecheck` and the build pass. The new and changed UI
+tests are written but have not been run. Not checked: a screen reader,
+Firefox.
+
+Found, not changed (existing behaviour): when Next reaches the last element,
+or Previous the first, the button is disabled while it has focus, and
+Chromium moves focus to the page (SC 2.4.3 Focus Order, Level A).
 
 ### What was checked on 2026-12-15
 

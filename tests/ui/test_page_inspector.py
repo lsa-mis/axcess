@@ -303,6 +303,9 @@ def test_inspect_flags_rendered_storage_disabled(
     assert body["render"]["ok"] is True
     assert body["render"]["source"] == "live"
     assert body["render"]["dom_html"].startswith("<!doctype html>")
+    # No saved copy: the inspector must not ask for this page in the
+    # background, or it would load the live site.
+    assert body["page"]["saved_copy"] is False
 
 
 def test_inspect_defaults_to_storing_rendered_pages(
@@ -380,6 +383,7 @@ def test_inspect_serves_existing_capture_when_storage_toggled_off(
     assert body["render"]["source"] == "stored"
     assert body["render"]["dom_html"] == html
     assert body["store_rendered_html"] is False
+    assert body["page"]["saved_copy"] is True
 
 
 def test_inspect_large_payload_is_gzipped(

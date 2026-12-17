@@ -148,11 +148,23 @@ merge.
   none of the three is bold. The notes about the view (where the highlight
   is, why one is missing, the window the zoom and layout check used) are in
   the View bar, under Page view and HTML view.
-- Page inspector: the **Page state** list is the first row of the View bar. The
-  line "A copy the scan saved. It can look different from the live page." is
-  gone; the "?" beside Page view and HTML view still says so. The buttons
-  under the bar (**Issue guidance**, **Scan evidence** and the rest) stand
-  apart, with no grey box around them.
+- Page inspector: the **Page state** list is on the same line as Page view
+  and HTML view, after them, and short: it names only the last click, such
+  as After “Expand to full screen”. The open list says, under each choice,
+  how many occurrences it holds and every click to it, and a line under the
+  bar says every click when it took more than one. The line "A copy the scan
+  saved. It can look different from the live page." is gone; the "?" beside
+  Page view and HTML view still says so. The buttons under the bar (**Issue
+  guidance**, **Scan evidence** and the rest) stand apart, with no grey box
+  around them.
+- Page inspector: **Previous element** and **Next element** go through every
+  flagged element on the page, in all its page states. From the last one in
+  a page state, **Next element** opens the next page state on its first
+  element, and the **Page state** list shows it; **Previous element** comes
+  back to the last one. The count is the page's ("Flagged element 3 of 4"),
+  the number on the highlight matches it, and a screen reader also hears the
+  page state. HTML view steps the same way. "N more occurrences are in
+  another page state" now names only what the buttons cannot reach.
 - Page inspector: HTML view's line ("Page code (DOM), as the browser built
   it", how many elements are marked, whether the code was cut short) is in
   the View bar too, where Page view's notes are.

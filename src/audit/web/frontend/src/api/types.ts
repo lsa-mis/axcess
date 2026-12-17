@@ -1932,6 +1932,9 @@ export interface PageInspection {
     status_code: number | null;
     render_mode: string;
     captured_at: string | null;
+    /** Whether the page as it loaded was saved. Without it, asking for that
+     *  page state loads the live site. */
+    saved_copy: boolean;
   };
   /**
    * Whether the scan was configured to persist rendered pages. When false

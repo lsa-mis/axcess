@@ -1338,7 +1338,11 @@ async def test_from_a_document_only_the_page_states_that_show_its_links_are_offe
         await picker.click()
         options = page.get_by_role("option")
         # "Start a chat" changes nothing for the links, so it is not offered.
-        await expect(options).to_have_text(["At page load", "After clicking “Menu”"])
+        # Each choice has a second line, in the open list only, saying the
+        # clicks (2026-12-17); its text includes a full stop for screen readers.
+        await expect(options).to_have_text(
+            ["At page load. Before any click.", "After “Menu”. Click “Menu”."]
+        )
         await options.nth(1).click()
         group = page.get_by_role("group", name="Links to this document", exact=True)
         await expect(group.get_by_role("status")).to_have_text(
