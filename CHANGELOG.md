@@ -344,6 +344,9 @@ merge.
 
 ### Fixed
 
+- **View larger image**, **Issue guidance**, **What do these terms mean?** and
+  the other buttons that open a dialog open it each time you press them.
+  Pressed again right after Escape, the dialog sometimes stayed shut.
 - A page that answers with an error, such as 404 or 401, and sends no content
   keeps that status in the report. The full Chromium that scans now use says
   such a page failed to load, so a sign-in scan saved it with no status, and a

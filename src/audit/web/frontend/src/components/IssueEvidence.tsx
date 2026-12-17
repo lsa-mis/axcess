@@ -105,13 +105,12 @@ export function IssueGuidanceDialog({
   onClose: () => void;
   detail: IssueDetail;
 }) {
-  const ref = useModalDialog(open);
+  const ref = useModalDialog(open, onClose);
   return (
     <dialog
       ref={ref}
       aria-labelledby="issue-guidance-title"
       aria-describedby="issue-guidance-subject"
-      onClose={onClose}
       // The dialog itself scrolls, not a box inside it: its close button is
       // focusable, so the scrolling area is reachable by keyboard (axe's
       // scrollable-region-focusable), and the header stays pinned. The

@@ -299,7 +299,6 @@ export function ImageViewer({ image, onClose }: { image: ReportImage | null; onC
     <dialog
       ref={ref}
       aria-labelledby="image-viewer-title"
-      onClose={onClose}
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}

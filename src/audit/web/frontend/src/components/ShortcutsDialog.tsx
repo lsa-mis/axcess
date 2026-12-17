@@ -18,13 +18,12 @@ export const SHORTCUTS: ReadonlyArray<{ keys: string; action: string }> = [
  * to wherever it was when the dialog opened.
  */
 export default function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const ref = useModalDialog(open);
+  const ref = useModalDialog(open, onClose);
 
   return (
     <dialog
       ref={ref}
       aria-labelledby="shortcuts-title"
-      onClose={onClose}
       className="w-[min(92vw,28rem)] rounded-xs border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
     >
       <div className="flex items-center justify-between gap-4 px-5 pb-1 pt-4">

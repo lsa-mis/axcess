@@ -127,7 +127,6 @@ export default function ContinueScanButton({
         <dialog
           ref={dialogRef}
           aria-labelledby={titleId}
-          onClose={closeDialog}
           // whitespace-normal: the dialog is rendered inside the table's
           // Actions cell, whose no-wrap would otherwise cut its text off.
           className="w-[min(92vw,32rem)] whitespace-normal rounded-xs border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"

@@ -83,7 +83,6 @@ export default function UnsavedReviewsGuard({ count }: { count: number }) {
       ref={dialogRef}
       aria-labelledby={titleId}
       aria-describedby={textId}
-      onClose={stay}
       className="w-[min(92vw,32rem)] rounded-xs border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
     >
       <div className="flex flex-col gap-4 px-5 py-4">

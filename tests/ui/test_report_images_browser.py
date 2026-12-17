@@ -28,6 +28,7 @@ from audit.analyzer.vlm import alt_check
 from audit.analyzer.vlm.alt_check import AltCheckInput, AltCheckResult
 from audit.web import alt_check_all
 
+from ._dialogs import escape_then_press_at_once
 from .test_accessibility_axe import _render_violations, _run_axe
 from .test_control_text_purpose import _vague_controls
 from .test_report_images import _Gate, _other_report, _photo, _set_scan_status
@@ -323,6 +324,30 @@ async def test_image_viewer_reopens_when_pressed_right_after_escape(
         )
         await page.wait_for_timeout(500)
         await playwright_async.expect(viewer).to_be_visible()
+    finally:
+        await page.context.close()
+
+
+async def test_image_viewer_stays_open_when_the_browser_reports_the_last_close_late(
+    images_server: tuple[str, int], new_page: Any
+) -> None:
+    """The browser says "closed" up to 70 ms after the viewer shut. A press on
+    "View larger image" in between opened it, and that report then shut it
+    (2026-12-17). Here the press always comes in between."""
+    base, scan_id = images_server
+    page = await new_page()
+    try:
+        await _photo_page(page, base, scan_id)
+        await page.get_by_role("button", name=re.compile(r"^View larger image")).click()
+        viewer = page.get_by_role("dialog")
+        await playwright_async.expect(viewer).to_be_visible()
+        await escape_then_press_at_once(page, button="View larger image")
+        await playwright_async.expect(viewer).to_be_visible()
+        # It still shuts, and stays shut, when nothing is pressed.
+        await viewer.get_by_role("button", name="Close image viewer").click()
+        await page.wait_for_timeout(500)
+        await playwright_async.expect(viewer).to_be_hidden()
+        assert "view=larger" not in page.url
     finally:
         await page.context.close()
 

@@ -627,7 +627,7 @@ function TermsDialog({
   baselineId: number | null;
   currentId: number;
 }) {
-  const ref = useModalDialog(open);
+  const ref = useModalDialog(open, onClose);
   const earlier = baselineId !== null ? `report #${baselineId}` : "the earlier report";
   const later = `report #${currentId}`;
   const terms: Array<[ComparisonChange | "group" | "occurrence", string, string]> = [
@@ -650,7 +650,6 @@ function TermsDialog({
     <dialog
       ref={ref}
       aria-labelledby="compare-terms-title"
-      onClose={onClose}
       className="w-[min(92vw,34rem)] rounded-xs border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
     >
       <div className="flex items-center justify-between gap-4 px-5 pb-1 pt-4">
