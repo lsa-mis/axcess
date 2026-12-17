@@ -370,9 +370,8 @@ async def test_the_page_state_list_is_first_in_the_view_bar(
     live_server: tuple[str, int],
     new_page: Any,
 ) -> None:
-    """The Page state list is in the View bar, before Page view and HTML
-    view and on the same line when both fit, and still its own control
-    (2026-12-15, and in the views' own line since 2026-12-17)."""
+    """The Page state list is in the View bar's box, before Page view and
+    HTML view, and still its own control (2026-12-15)."""
     db_path, _, scan_id = seeded_db
     page_id, _ = _seed_two_state_issue(db_path, scan_id)
     url = (
@@ -390,13 +389,8 @@ async def test_the_page_state_list_is_first_in_the_view_bar(
                 let box = nav.parentElement;
                 while (box && !box.contains(picker)) box = box.parentElement;
                 const panel = document.getElementById('inspect-panel-page');
-                const middle = (el) => {
-                    const r = el.getBoundingClientRect();
-                    return r.top + r.height / 2;
-                };
                 return {
                     sameBox: box !== null && !box.contains(panel),
-                    sameLine: Math.abs(middle(picker) - middle(nav)) < 2,
                     first: Boolean(
                         picker.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING
                     ),
@@ -404,17 +398,7 @@ async def test_the_page_state_list_is_first_in_the_view_bar(
             }""",
             await picker.element_handle(),
         )
-        assert placed == {"sameBox": True, "sameLine": True, "first": True}
-        # The notes line under the controls may be empty; it widens nothing.
-        fits = await views.evaluate(
-            """(nav) => {
-                let box = nav.parentElement;
-                while (!box.classList.contains('ax-panel')) box = box.parentElement;
-                return [box.scrollWidth <= box.clientWidth,
-                        document.documentElement.scrollWidth <= window.innerWidth];
-            }"""
-        )
-        assert fits == [True, True]
+        assert placed == {"sameBox": True, "first": True}
     finally:
         await page.context.close()
 

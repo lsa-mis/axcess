@@ -406,14 +406,17 @@ async def test_header_and_view_notes(
     assert await heading.evaluate(size) > await url_line.evaluate(size)
     assert await heading.evaluate(weight) == await issue_line.evaluate(weight)
 
-    # What the copy is, in words that stay in view, beside the two views; the
-    # "?" after them says the rest (2026-12-17, in place of a line under them).
-    copy_words = page.locator("main").get_by_text("Saved copy", exact=True)
-    await expect(copy_words).to_be_visible()
+    # What the copy is, is in the "?" beside the views; the line that said it
+    # too was removed at the developer's request (2026-12-17).
     await expect(page.get_by_text("A copy the scan saved.", exact=False)).to_have_count(0)
+    await page.get_by_role("button", name="What do Page view and HTML view show").click()
+    await expect(page.locator("[popover]:popover-open")).to_contain_text(
+        "Both views show a copy of this page, not the live site."
+    )
+    await page.keyboard.press("Escape")
+    box_notes = page.locator("#inspect-box-note")
     inside_panel = "el => document.getElementById('inspect-panel-page').contains(el)"
-    assert not await copy_words.evaluate(inside_panel)
-    assert not await page.locator("#inspect-box-note").evaluate(inside_panel)
+    assert not await box_notes.evaluate(inside_panel)
     # In the View bar: the same box as Page view and HTML view.
     views = page.get_by_role("navigation", name="How to view this page")
     same_box = await views.evaluate(
@@ -422,7 +425,7 @@ async def test_header_and_view_notes(
             while (box && !box.contains(note)) box = box.parentElement;
             return box !== null && !box.contains(document.getElementById('inspect-panel-page'));
         }""",
-        await copy_words.element_handle(),
+        await box_notes.element_handle(),
     )
     assert same_box
 
@@ -432,8 +435,6 @@ async def test_header_and_view_notes(
     marked = page.get_by_text("2 flagged elements are marked in the code below.")
     await expect(dom_line).to_be_visible()
     await expect(marked).to_be_visible()
-    # Both views show the copy, so the words stay.
-    await expect(copy_words).to_be_visible()
     in_dom_panel = "el => document.getElementById('inspect-panel-dom').contains(el)"
     assert not await dom_line.evaluate(in_dom_panel)
     assert not await marked.evaluate(in_dom_panel)

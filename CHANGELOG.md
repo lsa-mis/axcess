@@ -148,12 +148,11 @@ merge.
   none of the three is bold. The notes about the view (where the highlight
   is, why one is missing, the window the zoom and layout check used) are in
   the View bar, under Page view and HTML view.
-- Page inspector: the **Page state** list is in the View bar, on the same line
-  as Page view and HTML view when both fit. The View bar is a white card, as
-  the bar under it is, and the buttons under it (**Issue guidance**, **Scan
-  evidence** and the rest) stand apart, with no grey box around them. **Saved
-  copy** beside the views replaces the line "A copy the scan saved. It can look
-  different from the live page."; the "?" after it still says how it can differ.
+- Page inspector: the **Page state** list is the first row of the View bar. The
+  line "A copy the scan saved. It can look different from the live page." is
+  gone; the "?" beside Page view and HTML view still says so. The buttons
+  under the bar (**Issue guidance**, **Scan evidence** and the rest) stand
+  apart, with no grey box around them.
 - Page inspector: HTML view's line ("Page code (DOM), as the browser built
   it", how many elements are marked, whether the code was cut short) is in
   the View bar too, where Page view's notes are.
