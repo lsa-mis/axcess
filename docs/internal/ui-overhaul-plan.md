@@ -407,7 +407,38 @@ rules 1 and 2 in every theme.
 | 10 | Calmer title and numbers, and the old corners back (2026-12-16) | Done, below |
 | 11 | Speed check, New scan's old colours, and the box of scans in dark (2026-12-16) | Done, below |
 | 12 | Dark colours from navy to ink (2026-12-16) | Done, below |
-| 13 | UI tests (`make test`) | **Not run.** They run before a merge (AGENTS.md, Verification). |
+| 13 | Merge `main`, `code-refactor` and `visible-browser-minimize` into this branch, and run the tests (2026-12-17) | Done, below |
+
+### The merge, and its tests (2026-12-17)
+
+This branch holds `main`, `code-refactor` and `visible-browser-minimize`. It
+also held `screen-reader-pass` for a day. The developer took that out on
+2026-12-17: this branch was built again from the commit before that merge, with
+the later fixes that do not need it. `screen-reader-pass` now has this branch
+merged into it, so it is the branch that holds both, with the fixes that belong
+to the screen reader work. Not a revert of the merge: merging this branch into
+`screen-reader-pass` would then have removed that work there too.
+
+Run on this branch without the screen reader work:
+
+- UI tests: 1,166 passed and 1 was skipped. 2 failed, each a fault in the test:
+  one looked for the copy's note where it was before it moved into the View bar,
+  and one asked too soon whether a choice had stayed. Both pass since they were
+  corrected.
+- Unit tests: 3,157 passed and 1 was skipped.
+- Ruff, mypy, ESLint and TypeScript found nothing.
+
+Run on 2026-12-16 and 17 while the branch held the screen reader work, and not
+run again since:
+
+- Integration tests. One failed, and it was a real fault from
+  `visible-browser-minimize`: a page that answered with an error and no content
+  lost its status (`_empty_error_answer` in `crawler/js_fetcher.py`). Fixed, with
+  tests. The tests that use the page fetcher ran again on this branch and passed.
+- The 4 integration tests that open a browser window on the screen
+  (`test_login_scan_starts_from_the_kept_sign_in_after_the_window_closed`, shown
+  and minimized), with the developer's go-ahead. All passed.
+- The public site's check.
 
 ### What was checked on 2026-12-15
 
