@@ -1817,3 +1817,130 @@ async def test_issue_page_says_how_many_occurrences_were_found_after_clicking(
 
     assert "1 at page load, 7 after clicking" in await show(7)
     assert "after clicking" not in await show(0)
+
+
+async def test_click_through_found_line_counts_occurrences_past_the_three_sample_places(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """What was checked counts every issue type found after a click.
+
+    An issue type's row carries only its first three places (``locations``).
+    The Click-Through line used to look there for the control that revealed
+    an occurrence, so an issue type whose after-click occurrences all came
+    after those three was missed: the line said nothing appears only after a
+    click while the table's "Where it shows" column said "After clicking".
+    It now counts the rows whose ``click_through_occurrence_count`` is above
+    0, the count that tag comes from.
+    """
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    scan = await (await page.request.get(f"{base}/api/scans/{scan_id}")).json()
+    # The seeded scan did not select Click-Through; this one ran it.
+    for method in scan["methods_used"]:
+        if method["key"] == "interaction":
+            method.update(enabled=True, state="checked", result="2 of 2 pages checked")
+    payload = await (await page.request.get(f"{base}/api/scans/{scan_id}/issues")).json()
+    template = payload["rows"][0]
+
+    def places(first: int) -> list[dict[str, Any]]:
+        """Three places, all in the page as it loaded: none names a control."""
+        return [
+            {
+                "page_id": n,
+                "page_url": f"http://example.com/page-{n}",
+                "page_title": f"Page {n}",
+                "target": f"#control-{n}",
+                "context": None,
+                "evidence_url": f"/scans/{scan_id}/pages/{n}#finding-{n}",
+                "revealed_by": None,
+                "screenshot_hash": None,
+                "html_snippet": None,
+                "image_url": None,
+            }
+            for n in range(first, first + 3)
+        ]
+
+    # Two of this issue type's five occurrences were found after a click,
+    # both past its three sample places.
+    mixed = {
+        **template,
+        "issue_key": "axe:button-name",
+        "title": "Buttons with no name",
+        "pipeline": "axe",
+        "review_lane": "likely_barrier",
+        "occurrence_count": 5,
+        "locations": places(1),
+        "finding_types": ["wcag", "click_through"],
+        "click_through_occurrence_count": 2,
+    }
+    at_load = {
+        **template,
+        "issue_key": "axe:image-alt",
+        "title": "Images with no alt text",
+        "pipeline": "axe",
+        "review_lane": "likely_barrier",
+        "occurrence_count": 3,
+        "locations": places(4),
+        "finding_types": ["wcag"],
+        "click_through_occurrence_count": 0,
+    }
+    rows = [mixed, at_load]
+
+    async def serve_scan(route: Any) -> None:
+        await route.fulfill(json=scan)
+
+    async def serve_issues(route: Any) -> None:
+        await route.fulfill(
+            json={
+                **payload,
+                "rows": rows,
+                "total_unfiltered": len(rows),
+                "finding_type_counts": {
+                    "wcag": len(rows),
+                    "click_through": sum("click_through" in r["finding_types"] for r in rows),
+                    "alt_text": 0,
+                },
+                "review_lane_counts": {
+                    "likely_barrier": len(rows),
+                    "measured": 0,
+                    "expert_review": 0,
+                    "informational": 0,
+                },
+            }
+        )
+
+    await page.route(f"**/api/scans/{scan_id}", serve_scan)
+    await page.route(f"**/api/scans/{scan_id}/issues*", serve_issues)
+    table = page.get_by_role("table", name="Accessibility issue types")
+    click_through = (
+        page.get_by_role("region", name="What was checked", exact=True)
+        .get_by_role("row")
+        .filter(has=page.get_by_role("rowheader", name="Click-Through", exact=True))
+    )
+    see_them = click_through.get_by_role("link", name="See them in the Issues table", exact=True)
+
+    async def open_ledger() -> None:
+        await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+        await page.get_by_role("button", name="What was checked", exact=True).click()
+        await playwright_async.expect(click_through).to_be_visible()
+
+    await open_ledger()
+    # The table tags the issue type After clicking, and the line counts it.
+    await playwright_async.expect(
+        table.locator("tbody tr").filter(
+            has=page.get_by_role("rowheader").filter(has_text="Buttons with no name")
+        )
+    ).to_contain_text("After clicking")
+    await playwright_async.expect(click_through).to_contain_text(
+        "Found: 1 issue type with at least one occurrence that appears only after you "
+        "use a control, such as a menu."
+    )
+    await playwright_async.expect(see_them).to_be_visible()
+
+    # With nothing found after a click, the line says so and links nowhere.
+    mixed.update(finding_types=["wcag"], click_through_occurrence_count=0)
+    await open_ledger()
+    await playwright_async.expect(click_through).to_contain_text(
+        "Found: no occurrence in this report appears only after a click."
+    )
+    await playwright_async.expect(see_them).to_have_count(0)

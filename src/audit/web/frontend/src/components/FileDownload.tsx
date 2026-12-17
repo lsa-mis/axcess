@@ -12,6 +12,11 @@ import { Button, StatusMessage } from "./ui";
  * enabled and focusable while it works (aria-disabled), so focus is not lost
  * (SC 2.4.3 Focus Order, Level A).
  *
+ * The words take no room until there are some. Their empty line left 25px
+ * more under the title of Images and Pages visited, for a message most
+ * readers never see (the developer, 2026-12-17). The page below moves down
+ * by that much when the button is pressed; the button does not move.
+ *
  * Fetched and saved (api/client.ts, downloadFile), not a plain link: a
  * plain link did nothing in some windows (2026-11-13), and a refused or
  * failed download would have been saved as the file with no word on the
@@ -71,7 +76,7 @@ export default function FileDownload({
       </Button>
       <StatusMessage
         aria-live="polite"
-        className={cn("max-w-xs text-right text-xs", state.error ? "text-sev-critical" : "text-fg-muted")}
+        className={cn("max-w-xs text-right text-xs has-[>:empty]:sr-only", state.error ? "text-sev-critical" : "text-fg-muted")}
       >
         {state.message}
       </StatusMessage>

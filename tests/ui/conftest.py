@@ -273,10 +273,15 @@ async def new_page(browser: Browser) -> AsyncIterator[Callable[..., Awaitable[Pa
     viewport never carry from one test, or one page, to the next. A helper
     done with its page may close ``page.context`` itself; closing twice is a
     no-op.
+
+    The page asks for reduced motion unless the test says otherwise: menus and
+    dialogs slide in over 160 ms, and a test that measures one as it opens
+    would otherwise read a position on the way.
     """
     contexts: list[BrowserContext] = []
 
     async def open_page(**options: Any) -> Page:
+        options.setdefault("reduced_motion", "reduce")
         context = await browser.new_context(**options)
         contexts.append(context)
         return await context.new_page()

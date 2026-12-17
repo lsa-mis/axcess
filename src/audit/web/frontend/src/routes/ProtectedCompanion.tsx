@@ -71,32 +71,32 @@ const STATUS_COPY: Record<
   awaiting_authentication: {
     label: "Waiting for sign-in",
     detail: "To start, create a one-time pairing code and pair the helper app. Then sign in yourself in the browser window it opens.",
-    className: "border-umich-blue/40 bg-umich-blue/10 text-umich-blue",
+    className: "border-edge bg-umich-blue/10 text-umich-blue",
   },
   authentication_required: {
     label: "Sign-in needed",
     detail: "Your last sign-in ended, or the site needs another step from you. Axcess did not try to sign in again for you.",
-    className: "border-sev-major/50 bg-sev-major-bg text-sev-major",
+    className: "border-edge bg-sev-major-bg text-sev-major",
   },
   running: {
     label: "Sign-in scan running",
     detail: "The helper app is scanning only the approved pages. Your browser sign-in data (session) stays on that computer.",
-    className: "border-umich-blue/40 bg-umich-blue/10 text-umich-blue",
+    className: "border-edge bg-umich-blue/10 text-umich-blue",
   },
   completed: {
     label: "Sign-in scan complete",
     detail: "Review the report here, behind its access controls, before you share any part of it.",
-    className: "border-border bg-surface-muted text-fg-muted",
+    className: "border-edge bg-surface-muted text-fg-muted",
   },
   failed: {
     label: "Sign-in scan failed",
     detail: "Axcess did not retry or sign in again by itself. Read the failure details in the report. If needed, start a new sign-in that you are allowed to make.",
-    className: "border-sev-critical/40 bg-sev-critical-bg text-sev-critical",
+    className: "border-edge bg-sev-critical-bg text-sev-critical",
   },
   interrupted: {
     label: "Sign-in scan stopped",
     detail: "The sign-in scan stopped before it finished. The helper app did not keep a browser sign-in that could be used again.",
-    className: "border-sev-major/50 bg-sev-major-bg text-sev-major",
+    className: "border-edge bg-sev-major-bg text-sev-major",
   },
 };
 
@@ -117,7 +117,7 @@ function ProgressMetric({
   value: number | string;
 }) {
   return (
-    <div className="rounded-xs border border-border bg-surface-muted p-3">
+    <div className="rounded-xs border border-edge bg-surface-muted p-3">
       <dt className="text-xs font-medium text-fg-muted">{label}</dt>
       <dd className="mt-1 text-xl font-semibold tabular-nums text-fg">
         {typeof value === "number" ? value.toLocaleString() : value}
@@ -475,7 +475,7 @@ export default function ProtectedCompanionRoute() {
       <ProtectedCompanionHeader scanId={id} />
       <ProtectedScanSteps current={journeyStage} className="mb-5" />
 
-      <Card className="mb-4 border-umich-blue/30 bg-umich-blue/5 p-4">
+      <Card className="mb-4 bg-umich-blue/10 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-umich-blue" aria-hidden />
@@ -485,9 +485,9 @@ export default function ProtectedCompanionRoute() {
             </div>
           </div>
           <span
-            className={`inline-flex rounded-xs border px-2 py-1 text-2xs font-semibold ${status.className}`}
-            aria-label={`Sign-in scan status: ${status.label}`}
+            className={`inline-flex rounded-xs border px-2.5 py-1 text-2xs font-semibold ${status.className}`}
           >
+            <span className="sr-only">Sign-in scan status: </span>
             {status.label}
           </span>
         </div>
@@ -515,6 +515,7 @@ export default function ProtectedCompanionRoute() {
       </Card>
 
       <Card
+        as="section"
         className="mb-4 p-4"
         aria-labelledby="protected-scan-progress-title"
       >
@@ -560,8 +561,8 @@ export default function ProtectedCompanionRoute() {
         <Card
           className={`mb-4 p-4 text-sm ${
             actionError
-              ? "border-sev-critical/40 bg-sev-critical-bg text-sev-critical"
-              : "border-umich-blue/30 bg-umich-blue/5 text-fg"
+              ? "border-edge bg-sev-critical-bg text-sev-critical"
+              : "border-edge bg-umich-blue/5 text-fg"
           }`}
         >
           <div
@@ -588,7 +589,7 @@ export default function ProtectedCompanionRoute() {
               <LaptopMinimal className="mt-0.5 h-5 w-5 shrink-0 text-umich-blue" aria-hidden />
               <div>
                 <p className="text-xs font-semibold text-umich-blue">Step 2</p>
-                <h2 className="mt-1 text-lg font-semibold text-fg">Connect the helper app on your computer</h2>
+                <h2 className="section-title mt-1">Connect the helper app on your computer</h2>
                 <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-fg-muted">
                   <li>Enter the ID of the helper app’s certificate (SHA-256 fingerprint). This certificate was set up in advance. Then create a one-time pairing code.</li>
                   <li>On the computer that will run the scan, run the pairing command. Type the code only where the helper app asks for it.</li>
@@ -632,7 +633,7 @@ export default function ProtectedCompanionRoute() {
                     }}
                     autoComplete="off"
                     spellCheck={false}
-                    className="mt-1 w-full rounded-xs border border-border bg-surface px-3 py-2 font-mono text-sm text-fg"
+                    className="mt-1 w-full rounded-xs border border-border-strong bg-surface px-3 py-2 font-mono text-sm text-fg"
                     aria-describedby="companion-certificate-fingerprint-help"
                     placeholder="AA:BB:… or 64 characters, 0–9 and A–F"
                   />
@@ -688,7 +689,7 @@ export default function ProtectedCompanionRoute() {
               <div className="flex items-start gap-3">
                 <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-umich-blue" aria-hidden />
                 <div>
-                  <h2 className="text-base font-semibold text-fg">Issues found by the sign-in scan</h2>
+                  <h2 className="section-title">Issues found by the sign-in scan</h2>
                   <p className="mt-1 text-sm text-fg-muted">
                     See how often each check and rule found a problem. This list does not show page addresses, element locators (CSS selectors), or screenshots.
                   </p>
@@ -705,7 +706,7 @@ export default function ProtectedCompanionRoute() {
               <Play className="mt-0.5 h-5 w-5 shrink-0 text-umich-blue" aria-hidden />
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-umich-blue">Step 3</p>
-                <h2 className="mt-1 text-lg font-semibold text-fg">Open the browser and sign in</h2>
+                <h2 className="section-title mt-1">Open the browser and sign in</h2>
                 <p className="mt-1 text-sm text-fg-muted">
                   First, select Prepare sign-in. Then run the helper app command shown above. A Chromium browser window opens. Sign in there with your password, passkey, or two-step sign-in (2FA). Then go back to the terminal and press Enter. Axcess checks the page you reached before it starts scanning.
                 </p>
@@ -735,7 +736,7 @@ export default function ProtectedCompanionRoute() {
           </Card>
 
           <Card className="p-5">
-            <h2 className="text-base font-semibold text-fg">Approved sites (scope)</h2>
+            <h2 className="section-title">Approved sites (scope)</h2>
             <p className="mt-1 text-sm text-fg-muted">
               Axcess does not show or keep the exact site addresses (origins) on this page. It sends them only to the helper app, encrypted and tied to this scan. It sends them only after it checks the helper app’s certificate (mTLS).
             </p>
@@ -765,7 +766,7 @@ export default function ProtectedCompanionRoute() {
             <div className="flex items-start gap-3">
               <Clock3 className="mt-0.5 h-5 w-5 shrink-0 text-umich-blue" aria-hidden />
               <div>
-                <h2 className="text-base font-semibold text-fg">How long results are kept</h2>
+                <h2 className="section-title">How long results are kept</h2>
                 <p className="mt-1 text-sm text-fg-muted">
                   Axcess encrypts the detailed results. It deletes them automatically after a set time. A basic record of the scan stays. That record has no sensitive details.
                 </p>
@@ -799,11 +800,11 @@ export default function ProtectedCompanionRoute() {
             </dl>
           </Card>
 
-          <Card className="border-sev-major/40 bg-sev-major-bg/30 p-5">
+          <Card className="bg-sev-major-bg p-5">
             <div className="flex items-start gap-3">
               <LockKeyhole className="mt-0.5 h-5 w-5 shrink-0 text-sev-major" aria-hidden />
               <div>
-                <h2 className="text-base font-semibold text-fg">Limits on sign-in scan data</h2>
+                <h2 className="section-title">Limits on sign-in scan data</h2>
                 <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fg-muted">
                   <li>These are turned off: automatic messages to other services (webhooks), AI on other servers, report chat (MCP), and exports with all details.</li>
                   <li>AI on this computer (local AI) is {scan.allow_local_ai ? "approved only for limited image checks that stay in memory" : "turned off for this report"}.</li>
@@ -818,7 +819,7 @@ export default function ProtectedCompanionRoute() {
             <div className="flex items-start gap-3">
               <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-umich-blue" aria-hidden />
               <div>
-                <h2 className="text-base font-semibold text-fg">Check the sign-in steps yourself</h2>
+                <h2 className="section-title">Check the sign-in steps yourself</h2>
                 <p className="mt-1 text-sm text-fg-muted">
                   Signing in lets the helper app scan. It does not prove that the sign-in steps meet the Web Content Accessibility Guidelines (WCAG). Check them against WCAG 3.3.8 Accessible Authentication (Minimum), Level AA, from WCAG 2.2. Record a result only after you review each sign-in step in scope.
                 </p>
@@ -833,7 +834,7 @@ export default function ProtectedCompanionRoute() {
             <div className="flex items-start gap-3">
               <Download className="mt-0.5 h-5 w-5 shrink-0 text-umich-blue" aria-hidden />
               <div>
-                <h2 className="text-base font-semibold text-fg">Download a redacted summary</h2>
+                <h2 className="section-title">Download a redacted summary</h2>
                 <p className="mt-1 text-sm text-fg-muted">
                   You can download a short Markdown summary after the report is complete. Axcess removes private details from it (redacts it). The summary leaves out site URLs, page locations, element locators (CSS selectors), and screenshots. It also leaves out text read from images (OCR) and all browser and sign-in data. This version has no attachment uploads in the app.
                 </p>
@@ -932,7 +933,7 @@ function PairingCode({
         <div>
           <dt className="text-xs font-semibold text-fg-subtle">Pairing code</dt>
           <dd>
-            <code className="mt-1 block break-all rounded-xs border border-border bg-surface px-3 py-2 text-base font-semibold text-fg">
+            <code className="mt-1 block break-all rounded-xs border border-edge bg-surface px-3 py-2 text-base font-semibold text-fg">
               {pairing.pairing_code}
             </code>
           </dd>
@@ -944,7 +945,7 @@ function PairingCode({
         <div>
           <dt className="text-xs font-semibold text-fg-subtle">Helper app command (to pair)</dt>
           <dd>
-            <code className="mt-1 block overflow-x-auto rounded-xs border border-border bg-surface px-3 py-2 text-xs text-fg">
+            <code className="mt-1 block overflow-x-auto rounded-xs border border-edge bg-surface px-3 py-2 text-xs text-fg">
               {pairing.companion_command}
             </code>
           </dd>
@@ -952,7 +953,7 @@ function PairingCode({
         <div>
           <dt className="text-xs font-semibold text-fg-subtle">Then run this to scan</dt>
           <dd>
-            <code className="mt-1 block overflow-x-auto rounded-xs border border-border bg-surface px-3 py-2 text-xs text-fg">
+            <code className="mt-1 block overflow-x-auto rounded-xs border border-edge bg-surface px-3 py-2 text-xs text-fg">
               {pairing.companion_run_command}
             </code>
           </dd>
@@ -976,7 +977,7 @@ function PairedCompanion({
 }) {
   return (
     <section
-      className="mt-5 rounded-xs border border-umich-blue/40 bg-umich-blue/5 p-4"
+      className="mt-5 rounded-xs border border-edge bg-umich-blue/10 p-4"
       aria-labelledby="paired-companion-heading"
     >
       <h3 id="paired-companion-heading" className="text-sm font-semibold text-fg">
@@ -993,7 +994,7 @@ function PairedCompanion({
             Pairing ID (enrollment ID)
           </dt>
           <dd className="mt-1">
-            <code className="block break-all rounded-xs border border-border bg-surface px-3 py-2 text-xs text-fg">
+            <code className="block break-all rounded-xs border border-edge bg-surface px-3 py-2 text-xs text-fg">
               {companion.enrollment_id}
             </code>
           </dd>
@@ -1003,7 +1004,7 @@ function PairedCompanion({
             Run again on the paired computer
           </dt>
           <dd className="mt-1">
-            <code className="block overflow-x-auto rounded-xs border border-border bg-surface px-3 py-2 text-xs text-fg">
+            <code className="block overflow-x-auto rounded-xs border border-edge bg-surface px-3 py-2 text-xs text-fg">
               {companion.companion_run_command}
             </code>
           </dd>

@@ -264,6 +264,10 @@ class CrawlConfig:
     # Run Axcess' public Playwright browser in the background by default.
     # Local operators can opt into a headed window to watch page navigation.
     browser_headless: bool = True
+    # "Open but minimized" (New scan, 2026-12-14): with the headed window,
+    # keep every window of the scan's browser minimized
+    # (``crawler.minimized_browser``). Ignored without the headed window.
+    browser_minimized: bool = False
     # Authenticated scans must not make an anonymous HTTP request before the
     # shared browser fetch. When true, every document is retrieved directly
     # through the injected Playwright context.
@@ -709,6 +713,8 @@ async def run_crawl(
             make=signed_in_fetcher,
             checks=checks,
             headless=config.browser_headless,
+            minimized=config.browser_minimized,
+            minimized_windows=config.workers,
             sign_in=config.start_sign_in,
             address_rule=address_rule,
         )
@@ -1124,6 +1130,7 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             # Pipeline switches, drives the "methods used" UI row.
             "js_eager": config.js_eager,
             "browser_headless": config.browser_headless,
+            "browser_minimized": config.browser_minimized,
             "browser_only": config.browser_only,
             "image_extraction_enabled": config.image_extraction_enabled,
             "ocr_enabled": config.ocr_enabled,
@@ -1525,6 +1532,8 @@ class _LazyJs:
         injected: JsFetcher | None = None,
         make: Callable[[PageChecks], JsFetcher] | None = None,
         headless: bool = True,
+        minimized: bool = False,
+        minimized_windows: int = 1,
         sign_in: StartSignIn | None = None,
         address_rule: ScanAddressRule | None = None,
     ) -> None:
@@ -1536,6 +1545,8 @@ class _LazyJs:
         self._owned = injected is None
         self._make = make
         self._headless = headless
+        self._minimized = minimized
+        self._minimized_windows = minimized_windows
 
     async def get(self) -> JsFetcher:
         if self._fetcher is None:
@@ -1547,6 +1558,8 @@ class _LazyJs:
                 else JsFetcher(
                     user_agent=self._user_agent,
                     headless=self._headless,
+                    minimized=self._minimized,
+                    minimized_windows=self._minimized_windows,
                     http_credentials=(
                         self._sign_in.playwright_credentials() if self._sign_in else None
                     ),

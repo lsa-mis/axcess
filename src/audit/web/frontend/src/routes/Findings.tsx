@@ -307,7 +307,7 @@ function FindingsTable({
                   </div>
                   <div role="cell">
                     {f.has_svg_text ? (
-                      <span className="flex h-12 w-[72px] items-center justify-center rounded-xs border border-border bg-umich-blue/10 font-mono text-2xs font-semibold text-umich-blue">
+                      <span className="flex h-12 w-[72px] items-center justify-center rounded-xs border border-border bg-umich-blue/10 font-mono text-2xs font-semibold text-fg">
                         SVG
                       </span>
                     ) : f.content_hash ? (

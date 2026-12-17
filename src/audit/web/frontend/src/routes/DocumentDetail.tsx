@@ -159,15 +159,15 @@ export default function DocumentDetailRoute() {
       </div>
 
       <Card className="mt-8">
-        <div className="flex flex-wrap items-baseline justify-between gap-3 rounded-t-[7px] border-b border-border bg-surface-muted px-4 py-3">
-          <h2 className="text-base font-semibold">What Axcess found</h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-3 rounded-t-[7px] px-5 pb-1 pt-4">
+          <h2 className="section-title">What Axcess found</h2>
         </div>
         <ChecksTable row={row} scanId={scan.id} />
       </Card>
 
       <Card className="mt-8">
-        <div className="flex flex-wrap items-baseline justify-between gap-3 rounded-t-[7px] border-b border-border bg-surface-muted px-4 py-3">
-          <h2 className="text-base font-semibold">
+        <div className="flex flex-wrap items-baseline justify-between gap-3 rounded-t-[7px] px-5 pb-1 pt-4">
+          <h2 className="section-title">
             {PAGES_COLUMN}
             <span className="ml-2 text-sm font-normal text-fg-muted">
               {row.referring_page_count.toLocaleString()} page{row.referring_page_count === 1 ? "" : "s"}

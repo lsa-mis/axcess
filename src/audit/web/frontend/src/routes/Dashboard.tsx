@@ -63,7 +63,7 @@ export default function DashboardRoute() {
       />
 
       {error && (
-        <Card className="mb-4 flex items-start gap-2 border-sev-critical/30 bg-sev-critical-bg p-4 text-sev-critical" role="alert">
+        <Card className="mb-4 flex items-start gap-2 bg-sev-critical-bg p-4 text-sev-critical" role="alert">
           <ServerCrash className="mt-0.5 h-5 w-5" aria-hidden />
           <div className="text-sm">
             <strong>Axcess could not load the reports.</strong>{" "}
@@ -73,7 +73,7 @@ export default function DashboardRoute() {
       )}
 
       {running && (
-        <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 border-umich-blue/30 bg-umich-blue/5 p-4">
+        <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 bg-umich-blue/10 p-4">
           <div className="flex items-center gap-2 text-sm">
             <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-umich-maize" aria-hidden />
             <strong className="text-fg">Scan {running.id}</strong>
@@ -106,7 +106,7 @@ export default function DashboardRoute() {
               {/* The headline is the decision, not the total. A count of
                   "issues" flatters the tool; a count of judgements owed is the
                   thing the reader actually has to clear. */}
-              <h2 className="mt-1.5 text-xl font-semibold tracking-tight text-fg sm:text-2xl">
+              <h2 className="mt-1.5 text-xl font-bold text-fg sm:text-2xl">
                 {reviewLeads > 0
                   ? `${reviewLeads} ${reviewLeads === 1 ? "issue type needs" : "issue types need"} a person to decide`
                   : latestIssues.total_unfiltered > 0
@@ -177,8 +177,8 @@ export default function DashboardRoute() {
 
       {!error && (
         <Card className="mt-5 overflow-hidden">
-          <div className="flex items-center justify-between gap-3 border-b border-border bg-surface-subtle px-5 py-3.5">
-            <h2 className="text-sm font-semibold text-fg">Recent reports</h2>
+          <div className="flex items-center justify-between gap-3 px-5 pb-1 pt-4">
+            <h2 className="section-title">Recent reports</h2>
             {scans.length > 6 && (
               <Link
                 to="/scans"

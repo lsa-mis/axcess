@@ -877,6 +877,36 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/images/alt-check-all",
+        "methods": ["GET"],
+        "name": "api_alt_check_all_status",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/images/alt-check-all",
+        "methods": ["POST"],
+        "name": "api_alt_check_all_start",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/images/alt-check-all/cancel",
+        "methods": ["POST"],
+        "name": "api_alt_check_all_cancel",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/images/export.zip",
         "methods": ["GET"],
         "name": "api_scan_images_zip",
@@ -1103,7 +1133,8 @@
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
       "_stop_protected_retention_worker",
-      "_stop_suggestion_worker"
+      "_stop_suggestion_worker",
+      "_stop_alt_check_all"
     ]
   },
   "token-set/dist-built": {
@@ -1998,6 +2029,36 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/images/alt-check-all",
+        "methods": ["GET"],
+        "name": "api_alt_check_all_status",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/images/alt-check-all",
+        "methods": ["POST"],
+        "name": "api_alt_check_all_start",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/images/alt-check-all/cancel",
+        "methods": ["POST"],
+        "name": "api_alt_check_all_cancel",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/images/export.zip",
         "methods": ["GET"],
         "name": "api_scan_images_zip",
@@ -2224,7 +2285,8 @@
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
       "_stop_protected_retention_worker",
-      "_stop_suggestion_worker"
+      "_stop_suggestion_worker",
+      "_stop_alt_check_all"
     ]
   },
   "token-unset/dist-absent": {
@@ -3105,6 +3167,36 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/images/alt-check-all",
+        "methods": ["GET"],
+        "name": "api_alt_check_all_status",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/images/alt-check-all",
+        "methods": ["POST"],
+        "name": "api_alt_check_all_start",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/images/alt-check-all/cancel",
+        "methods": ["POST"],
+        "name": "api_alt_check_all_cancel",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/images/export.zip",
         "methods": ["GET"],
         "name": "api_scan_images_zip",
@@ -3331,7 +3423,8 @@
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
       "_stop_protected_retention_worker",
-      "_stop_suggestion_worker"
+      "_stop_suggestion_worker",
+      "_stop_alt_check_all"
     ]
   },
   "token-unset/dist-built": {
@@ -4226,6 +4319,36 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/images/alt-check-all",
+        "methods": ["GET"],
+        "name": "api_alt_check_all_status",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/images/alt-check-all",
+        "methods": ["POST"],
+        "name": "api_alt_check_all_start",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/images/alt-check-all/cancel",
+        "methods": ["POST"],
+        "name": "api_alt_check_all_cancel",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/images/export.zip",
         "methods": ["GET"],
         "name": "api_scan_images_zip",
@@ -4452,7 +4575,8 @@
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
       "_stop_protected_retention_worker",
-      "_stop_suggestion_worker"
+      "_stop_suggestion_worker",
+      "_stop_alt_check_all"
     ]
   }
 }

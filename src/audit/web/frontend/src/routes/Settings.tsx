@@ -59,12 +59,12 @@ export default function SettingsRoute() {
       </StatusMessage>
 
       <div className="space-y-5">
-        <Card className="border-l-4 border-l-umich-blue">
+        <Card>
           {/* The explanation above and the presets on a row of their own, so all
               four sit on one line instead of wrapping beside the text. */}
-          <div className="flex flex-col gap-3 px-4 py-4">
+          <div className="flex flex-col gap-3 px-5 py-5">
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-fg">Quick presets</h2>
+              <h2 className="section-title">Quick presets</h2>
               <p className="mt-0.5 max-w-measure text-xs text-fg-muted">
                 Turn on a starting set of options, then fine-tune below. Select an active preset again to turn it off.
               </p>
@@ -93,7 +93,7 @@ export default function SettingsRoute() {
                         "inline-flex min-h-target items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors",
                         on
                           ? "border-umich-blue bg-umich-blue text-fg-inverse hover:bg-umich-blue-600"
-                          : "border-border-strong bg-surface text-fg hover:border-umich-blue hover:bg-surface-muted",
+                          : "btn-quiet border-edge text-fg",
                       )}
                     >
                       {on && <Check className="h-3.5 w-3.5" aria-hidden />}
@@ -118,8 +118,8 @@ export default function SettingsRoute() {
             off and nothing downloaded). WCAG 2.2 SC 3.2.4 Consistent
             Identification, Level AA. */}
         {aiSetup && (
-          <Card className="px-4 py-4">
-            <h2 className="text-sm font-semibold text-fg">AI features</h2>
+          <Card className="px-5 py-5">
+            <h2 className="section-title">AI features</h2>
             <div className="mt-2">
               <AiStatus />
             </div>
@@ -134,7 +134,7 @@ export default function SettingsRoute() {
             <section aria-labelledby={`settings-${section.id}`}>
               <h2
                 id={`settings-${section.id}`}
-                className="border-b border-border bg-surface-muted px-4 py-3 text-sm font-semibold text-fg"
+                className="section-title px-5 pb-1 pt-5"
               >
                 {section.title}
               </h2>
@@ -166,7 +166,7 @@ export default function SettingsRoute() {
           <section aria-labelledby="settings-programs">
             <h2
               id="settings-programs"
-              className="border-b border-border bg-surface-muted px-4 py-3 text-sm font-semibold text-fg"
+              className="section-title px-5 pb-1 pt-5"
             >
               Command and AI agents
             </h2>
@@ -306,7 +306,7 @@ function SettingRow({
 }) {
   const id = useId();
   return (
-    <div className="flex flex-col gap-3 px-4 py-3 xl:flex-row xl:items-center xl:justify-between xl:gap-8">
+    <div className="flex flex-col gap-3 px-5 py-4 xl:flex-row xl:items-center xl:justify-between xl:gap-8">
       <div className="min-w-0">
         <p id={`${id}-label`} className="text-sm font-semibold text-fg">
           {row.label}
@@ -324,7 +324,7 @@ function SettingRow({
         role="radiogroup"
         aria-labelledby={`${id}-label`}
         aria-describedby={`${id}-desc`}
-        className="inline-flex shrink-0 flex-wrap gap-1 self-start rounded-xs border border-border bg-surface-muted p-1 xl:self-auto"
+        className="segments shrink-0 self-start xl:self-auto"
       >
         {row.options.map((option) => {
           const selected = option.value === value;
@@ -332,11 +332,16 @@ function SettingRow({
             <label
               key={option.value}
               className={cn(
-                "relative inline-flex min-h-target min-w-target cursor-pointer items-center justify-center whitespace-nowrap rounded-2xs border px-3 text-xs font-semibold transition-colors motion-reduce:transition-none",
-                // Chosen is a raised white card with a border: a change of
-                // shape and weight, not only of colour.
+                "segment cursor-pointer gap-0 whitespace-nowrap border px-3.5 text-xs",
+                // Chosen is a raised white card with a border and a tick (the
+                // tick is the shared `segment`'s, styles.css): a change of
+                // shape, not only of colour. Quieter than the filled chip of a
+                // tab, because this page has a dozen of these and each says
+                // only how things are. Dark: lighter than its track, as a
+                // raised thing is in that theme. It was the card's colour,
+                // darker than the track, so the chosen one looked pressed in.
                 selected
-                  ? "border-border-strong bg-surface text-umich-blue shadow-sm"
+                  ? "border-border-strong bg-surface text-umich-blue shadow-sm dark:bg-surface-lifted dark:text-fg"
                   : "border-transparent text-fg-muted hover:bg-surface hover:text-fg",
                 "has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-umich-blue",
               )}

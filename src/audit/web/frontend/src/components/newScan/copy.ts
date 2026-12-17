@@ -214,10 +214,33 @@ export const SWITCHES = {
     hint:
       "Reads each page’s code (HTML) without opening it in the browser, 5–10 times faster. A page that needs scripts to show its content still opens in the browser, and only those pages get the checks that need one, such as the rule check and the keyboard, zoom, and focus checks. Click-Through and site search are off.",
   },
-  show_browser: {
-    label: "Show the scanning browser window",
+} as const;
+
+/**
+ * "Scanning browser window" (SpeedGroup): where the browser that loads each
+ * page is. Each choice's hint keeps its limit, never to be dropped for
+ * length: closing a window stops the browser checks, a sign-in is copied to
+ * the hidden browser, and a public scan's windows show for a moment as the
+ * scan starts.
+ */
+export const BROWSER_WINDOW = {
+  label: "Scanning browser window",
+  hidden: {
+    label: "Hidden (headless)",
+    hint: "Scans in the background, with no window, while you use other apps.",
+    loginNote: "Axcess copies your sign-in to this hidden browser, in memory only.",
+  },
+  shown: {
+    label: "Shown",
+    hint: "Opens a window so you can watch each page load. If you close the window, the browser checks stop.",
+  },
+  minimized: {
+    label: "Open but minimized",
     hint:
-      "Leave this off to scan in the background while you use other apps. If you close the window, the browser checks stop.",
+      "Opens a real window and keeps it minimized while Axcess scans. Choose this if a site acts differently when no window is open. If you close the window, the browser checks stop.",
+    publicNote:
+      "A public scan opens one window for each of its Pages at once. The windows show for a moment as the scan starts, then stay minimized.",
+    loginNote: "The scan stays in the window you signed in to, so your sign-in is not copied.",
   },
 } as const;
 

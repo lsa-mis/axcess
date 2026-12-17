@@ -132,13 +132,12 @@ export default function ContinueScanButton({
           ref={dialogRef}
           aria-labelledby={titleId}
           aria-describedby={whyId}
-          onClose={closeDialog}
           // whitespace-normal: the dialog is rendered inside the table's
           // Actions cell, whose no-wrap would otherwise cut its text off.
-          className="w-[min(92vw,32rem)] whitespace-normal rounded-xs border border-border bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-black/40"
+          className="w-[min(92vw,32rem)] whitespace-normal rounded-xs border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
         >
           <form onSubmit={onSubmit} className="flex flex-col gap-4 px-5 py-4 text-left">
-            <h2 id={titleId} className="text-base font-semibold">
+            <h2 id={titleId} className="section-title">
               Continue report #{scanId} ({site})?
             </h2>
             <div id={whyId} className="flex flex-col gap-4 text-sm">

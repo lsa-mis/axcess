@@ -406,21 +406,23 @@ async def test_login_tab_closure_does_not_close_the_authenticated_scan_tab(
 
 
 @pytest.mark.parametrize("tab_session", [False, True])
-@pytest.mark.parametrize("show_browser", [False, True])
+@pytest.mark.parametrize("window", ["hidden", "shown", "minimized"])
 def test_login_scan_starts_from_the_kept_sign_in_after_the_window_closed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     migrate_db: Callable[[sqlite3.Connection], None],
-    show_browser: bool,
+    window: str,
     tab_session: bool,
 ) -> None:
     """Sign in, close the sign-in window, press start: the crawl is signed in.
 
     Through the real server routes and a real Chromium. The sign-in window
     closes before "I'm signed in, start scan", so the only signed-in state
-    left is the copy the session kept in memory. With "Show the scanning
-    browser window" off the headless handoff starts from that copy; with it
-    on, a visible window is reopened from it. Either way the crawl must
+    left is the copy the session kept in memory. With "Scanning browser
+    window" Hidden the headless handoff starts from that copy; Shown or Open
+    but minimized, a visible window is reopened from it, and when minimized
+    it scans with no default viewport, behind a cover tab, with new tabs
+    refused in the page (``crawler.minimized_browser``). Either way the crawl must
     reach the signed-in pages, which a signed-out browser cannot see: the
     fixture shows only a "Sign in" button until its cookie, or its tab's
     sessionStorage, says otherwise.
@@ -507,7 +509,8 @@ def test_login_scan_starts_from_the_kept_sign_in_after_the_window_closed(
             json={
                 "seed_url": f"{origin}/",
                 "authorization_acknowledged": True,
-                "show_browser": show_browser,
+                "show_browser": window != "hidden",
+                "minimize_browser": window == "minimized",
                 "whole_host": True,
                 "max_pages": 10,
                 "max_depth": 5,
@@ -546,7 +549,8 @@ def test_login_scan_starts_from_the_kept_sign_in_after_the_window_closed(
         )
 
     assert finished["status"] == "completed", finished
-    assert finished["browser_backgrounded"] is (not show_browser)
+    assert finished["browser_backgrounded"] is (window == "hidden")
+    assert finished["browser_minimized"] is (window == "minimized")
     conn = connect(db_path)
     try:
         rows = conn.execute(

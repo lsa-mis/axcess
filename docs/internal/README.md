@@ -19,9 +19,11 @@ Every term is defined once, in the [glossary](../glossary.md).
 | [Releases](releases.md) | Desktop releases, the in-app update check, and publishing the public site. |
 | [Protected scans](protected-scans.md) | Deploying the off-by-default protected companion for hosted scans of signed-in pages. |
 | [UI accessibility](ui-accessibility.md) | The accessibility contract for the Axcess review app itself. |
+| [UI overhaul](ui-overhaul-plan.md) | Why the review app looks the way it does since December 2026: what was measured in other apps, the design, and the accessibility rules it keeps. |
 | [Design principles](design-principles.md) | Universal Design and usability principles applied to the review app. |
 | [Personas](personas.md) | The people the product is designed for, and who it is not for. |
 | [Alfa evidence review](alfa-evidence-review.md) | An investigation into Siteimprove Alfa "cannot tell" results and how to verify them. |
+| [Tool evaluation plan](tool-evaluation-plan.md) | The plan for comparing Axcess with Siteimprove, axe DevTools and WAVE on three LSA sites and the planted test pages. Nothing in it has been run yet. |
 | [Detection efficacy gates](../../DETECTION_EFFICACY.md) | The efficacy, efficiency, and scale gates, and how to run `make detection-evals`. |
 | [Precision corpus rules](../../tests/quality/README.md) | The labeled detection corpus behind `make quality-gate`: how to add samples and when to bump `corpus_version`. |
 | [Diagram sources](../images/diagrams/source/README.md) | Where the diagram sources live, and how to edit and render a diagram again. |

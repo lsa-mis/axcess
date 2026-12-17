@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { exactTime } from "../lib/serverTime";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Layers, Loader2 } from "lucide-react";
+import { Check, ExternalLink, Layers, Loader2 } from "lucide-react";
 import DomSource from "../components/DomSource";
 import FixSuggestion, { SuggestionsBlockedNote, useSavedSuggestion } from "../components/FixSuggestion";
 import FlaggedStepper from "../components/FlaggedStepper";
@@ -1580,7 +1580,7 @@ export default function InspectorRoute() {
       />
 
       {!render.ok && (
-        <Card className="mb-4 border-sev-major/40 bg-sev-major-bg p-4" role="alert">
+        <Card className="mb-4 bg-sev-major-bg p-4" role="alert">
           {render.source === "state" ? (
             <>
               {/* A missing state is not a failed render, and must not offer
@@ -1664,7 +1664,7 @@ export default function InspectorRoute() {
           returns to the stepper ([data-view-controls]), not to the views. */}
       <div
         ref={toolbarRef}
-        className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xs border border-border bg-surface-muted/40 px-3 py-2"
+        className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xs border border-edge bg-surface-subtle px-3 py-2"
       >
         {/* The Page state list, first in the View bar (2026-12-15).
             Which state, then which view of it. Two separate choices, so they
@@ -1799,14 +1799,9 @@ export default function InspectorRoute() {
             )}
             {hasTarget && (
               <span className="flex items-center gap-0.5">
-                {/* eslint-disable-next-line react/forbid-elements -- Convert: styled by hand like a secondary Button; use Button variant="secondary" size="sm" */}
-                <button
-                  type="button"
-                  onClick={toggleHighlights}
-                  className="inline-flex min-h-target items-center gap-1 rounded-xs border border-border-strong bg-surface px-3 text-xs font-semibold text-fg hover:bg-surface-muted"
-                >
+                <Button variant="secondary" size="sm" type="button" onClick={toggleHighlights} className="min-h-target">
                   {showHighlights ? "Hide highlights" : "Show highlights"}
-                </button>
+                </Button>
                 {/* The key to the marks, in a "?" beside the button that
                     turns them on and off (the developer's request,
                     2026-11-27). It was a line under the copy. It explains
@@ -1828,15 +1823,23 @@ export default function InspectorRoute() {
               </span>
             )}
             {checkLayout && (
-              // eslint-disable-next-line react/forbid-elements -- Convert: styled by hand like a secondary Button; use Button variant="secondary" size="sm"
-              <button
+              <Button
+                variant="secondary"
+                size="sm"
                 type="button"
                 aria-pressed={!asChecked}
                 onClick={() => setAsChecked((value) => !value)}
-                className="inline-flex min-h-target items-center gap-1 rounded-xs border border-border-strong bg-surface px-3 text-xs font-semibold text-fg hover:bg-surface-muted"
+                // On, it is filled and has a tick, as the presets in Settings
+                // are: it looked the same on and off, so only a screen reader
+                // was told (aria-pressed). SC 1.4.1 Use of Color, Level A.
+                className={cn(
+                  "min-h-target",
+                  !asChecked && "border-umich-blue bg-umich-blue text-fg-inverse hover:bg-umich-blue-600",
+                )}
               >
+                {!asChecked && <Check className="h-3.5 w-3.5" aria-hidden />}
                 Show at full width
-              </button>
+              </Button>
             )}
           </span>
         )}
@@ -2044,7 +2047,7 @@ export default function InspectorRoute() {
                 a dismissible banner, which would hide that limitation. */}
             <StatusMessage as="div" className="has-[>:empty]:sr-only">
               {savedStyles && (!savedStyles.complete || stylesDiffer) && (
-                <p className="rounded-2xs border border-sev-major/40 bg-sev-major-bg px-2 py-1 text-sm text-fg">
+                <p className="rounded-2xs border border-edge bg-sev-major-bg px-2 py-1 text-sm text-fg">
                   This saved copy may look different from the page Axcess checked.{" "}
                   {savedStyles.complete
                     ? "Some of its styles may not have loaded."
@@ -2097,7 +2100,7 @@ export default function InspectorRoute() {
         id="inspect-panel-page"
         role="region"
         aria-label={render.ok ? "Page view" : "Page"}
-        className="rounded-xs border border-border bg-surface shadow-card"
+        className="ax-panel"
         hidden={tab !== "page"}
       >
         {render.ok && render.dom_html ? (
@@ -2262,7 +2265,7 @@ export default function InspectorRoute() {
         id="inspect-panel-dom"
         role="region"
         aria-label="HTML view"
-        className="rounded-xs border border-border bg-surface shadow-card"
+        className="ax-panel"
         hidden={tab !== "dom"}
       >
         {render.ok && render.dom_html ? (

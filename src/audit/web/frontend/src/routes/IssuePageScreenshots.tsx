@@ -138,7 +138,7 @@ export default function IssuePageScreenshotsRoute() {
       />
 
       <Card className="p-4">
-        <h2 className="text-base font-semibold">Screenshots of each occurrence</h2>
+        <h2 className="section-title">Screenshots of each occurrence</h2>
         {found.screenshot_hashes.length === 0 ? (
           <p className="mt-2 text-sm text-fg-muted">
             Axcess could not find any of these occurrences on screen, so there are no screenshots.
@@ -162,7 +162,7 @@ export default function IssuePageScreenshotsRoute() {
                     // Characteristics, Level A). Stacked rather than side by
                     // side, so each keeps the card's full width and a form
                     // stays readable (SC 1.4.10 Reflow, Level AA).
-                    <figure className="rounded-xs border border-border bg-surface p-2">
+                    <figure className="ax-panel p-2">
                       <p className="text-xs font-semibold text-fg">Before</p>
                       <img
                         src={blobUrl(before)}
@@ -196,7 +196,7 @@ export default function IssuePageScreenshotsRoute() {
                     // keep the fact that decides how evidence is read).
                     // Older reports' pictures were not focused and keep the
                     // plain words (`screenshots_focused` is false).
-                    <figure className="rounded-xs border border-border bg-surface p-2">
+                    <figure className="ax-panel p-2">
                       <img
                         src={blobUrl(hash)}
                         alt={`Occurrence ${index + 1} on ${label}${found.screenshots_focused ? ", with keyboard focus on it" : ""}. An outline marks where it was found.`}

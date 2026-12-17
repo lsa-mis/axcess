@@ -149,7 +149,7 @@ export default function ScanDetailRoute() {
           finished. Axcess did not create a report.
         </p>
         {data.failure_reason && (
-          <p className="mt-3 rounded-xs border border-sev-critical/30 bg-sev-critical-bg p-3 text-sm text-sev-critical">
+          <p className="mt-3 rounded-xs border border-edge bg-sev-critical-bg p-3 text-sm text-sev-critical">
             <strong>Why it failed:</strong> {data.failure_reason}
           </p>
         )}

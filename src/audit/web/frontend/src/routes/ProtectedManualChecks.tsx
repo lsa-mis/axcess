@@ -108,11 +108,11 @@ export default function ProtectedManualChecksRoute() {
         }
       />
 
-      <Card className="mb-5 border-umich-blue/30 bg-umich-blue/5 p-4">
+      <Card className="mb-5 bg-umich-blue/10 p-4">
         <div className="flex items-start gap-3">
           <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-umich-blue" aria-hidden />
           <div>
-            <h2 className="text-base font-semibold text-fg">Check the sign-in steps yourself</h2>
+            <h2 className="section-title">Check the sign-in steps yourself</h2>
             <p className="mt-1 max-w-4xl text-sm text-fg-muted">
               The helper app can scan after you sign in, with or without two-step sign-in (2FA). That only shows that a short-lived browser sign-in worked. It does not test or pass WCAG 3.3.8 Accessible Authentication (Minimum), Level AA, in WCAG 2.2.
             </p>
@@ -120,11 +120,11 @@ export default function ProtectedManualChecksRoute() {
         </div>
       </Card>
 
-      <Card className="mb-5 border-sev-major/40 bg-sev-major-bg/30 p-4">
+      <Card className="mb-5 bg-sev-major-bg p-4">
         <div className="flex items-start gap-3">
           <LockKeyhole className="mt-0.5 h-5 w-5 shrink-0 text-sev-major" aria-hidden />
           <div>
-            <h2 className="text-base font-semibold text-fg">Do not enter private details here</h2>
+            <h2 className="section-title">Do not enter private details here</h2>
             <p className="mt-1 max-w-4xl text-sm text-fg-muted">
               This form saves only a result from a fixed list. Do not enter passwords, one-time codes (OTPs), passkeys, recovery codes, or cookies. Do not enter URLs, user information, screenshots, element locators (CSS selectors), or detailed notes. This version does not accept attachments. If you need to keep evidence, use the separately approved University of Michigan (U-M) evidence process.
             </p>
@@ -136,7 +136,7 @@ export default function ProtectedManualChecksRoute() {
         <div className="mb-3 flex items-start gap-2">
           <ClipboardCheck className="mt-0.5 h-5 w-5 shrink-0 text-umich-blue" aria-hidden />
           <div>
-            <h2 id="protected-checks-heading" className="text-base font-semibold text-fg">Results for WCAG 2.2, Level A and AA</h2>
+            <h2 id="protected-checks-heading" className="section-title">Results for WCAG 2.2, Level A and AA</h2>
             <p className="mt-1 text-sm text-fg-muted">
               “Not tested” and “Needs follow-up” are honest results. Choose “Pass” only after you do the manual review for that criterion.
             </p>
@@ -211,6 +211,7 @@ function ProtectedManualCheckCard({
   const isAuthenticationCheck = check.criterion.sc === "3.3.8";
   return (
     <Card
+      as="article"
       className={isAuthenticationCheck ? "border-umich-blue/50 p-4" : "p-4"}
       aria-labelledby={`${selectId}-heading`}
     >
@@ -221,13 +222,13 @@ function ProtectedManualCheckCard({
           </h3>
           <p className="mt-1 max-w-4xl text-sm text-fg-muted">{check.criterion.manual_check}</p>
         </div>
-        <span className="rounded-xs bg-surface-muted px-2 py-1 text-xs font-semibold text-fg-muted">
+        <span className="rounded-xs bg-surface-muted px-2.5 py-1 text-xs font-semibold text-fg-muted">
           {check.criterion.level} · {check.criterion.method}
         </span>
       </div>
 
       {isAuthenticationCheck && (
-        <p className="mt-3 rounded-xs border border-umich-blue/30 bg-umich-blue/5 p-3 text-sm text-fg">
+        <p className="mt-3 rounded-xs border border-edge bg-umich-blue/10 p-3 text-sm text-fg">
           Signing in with two-step sign-in (2FA) for the scan does not test this criterion. Before you choose a result, review each sign-in step in scope yourself. Also review its accessible alternatives.
         </p>
       )}

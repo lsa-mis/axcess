@@ -542,10 +542,21 @@ How it works:
    window, erases the kept copy and records nothing. Quitting Axcess ends a
    waiting sign-in at once.
 5. By default, the session's cookies and storage are copied in memory into a
-   new headless Chromium, and the sign-in window closes; if it was already
-   closed, the kept copy is used. With "Show the scanning browser window",
-   the scan reuses the signed-in tabs instead, or a visible window reopened
-   from the kept copy.
+   new Chromium without a window (the full Chromium, not Playwright's
+   stripped-down headless shell: `FULL_CHROMIUM` in
+   `src/audit/crawler/scan_browser.py`, which public scans use too), and
+   the sign-in window closes; if it was already
+   closed, the kept copy is used. With "Scanning browser window" set to
+   Shown or Open but minimized, the scan reuses the signed-in tabs instead,
+   or a visible window reopened from the kept copy. Open but minimized keeps
+   that window minimized for the whole scan, with no default viewport, a
+   cover tab in front and new tabs refused in the page
+   (`src/audit/crawler/minimized_browser.py`, from Regan Maharjan's
+   commit 21bc0e59). A public scan can be minimized the same way. It opens
+   one window per worker as it starts, minimizes each at once, and reuses
+   them: each page gets a new tab, and the window's cookies, permissions
+   and stored site data are cleared after it (`ReusedWindows`). The windows
+   show for about a second at the start, and not after.
    The scan gets one signed-in tab per worker ("Pages at once (workers)",
    the same field and name as on the public form: 4 by default, at most 8
    here; the interface never says "tabs"). Cookies, local storage and IndexedDB are shared by

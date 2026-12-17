@@ -488,6 +488,11 @@ export interface NewScanPayload {
   static_only: boolean;
   /** Show Axcess' Playwright page navigation on the computer running Axcess. */
   show_browser: boolean;
+  /**
+   * With `show_browser`: keep the browser's windows minimized ("Open but
+   * minimized"). Ignored without `show_browser`.
+   */
+  minimize_browser: boolean;
   /** DOM rule engine selection. `both` retains distinct evidence per engine. */
   scan_engine: "axe" | "alfa" | "both";
   /** Skip clicking controls and re-running axe in newly revealed DOM states. */
@@ -610,6 +615,8 @@ export interface LocalLoginScanPayload {
   static_only: boolean;
   /** Keep the signed-in browser visible instead of transferring to headless Chromium. */
   show_browser?: boolean;
+  /** With `show_browser`: scan in the signed-in browser, kept minimized. */
+  minimize_browser?: boolean;
   /** DOM rule engines run against the signed-in application scope. */
   scan_engine: ProtectedScanEngine;
   axe_level: "A" | "AA" | "AAA";
@@ -733,6 +740,8 @@ export interface LocalLoginScanState {
   error: string | null;
   /** True once the login session has transferred to the headless scan browser. */
   browser_backgrounded?: boolean;
+  /** True once the scan runs in the signed-in browser, kept minimized. */
+  browser_minimized?: boolean;
   message?: string;
 }
 
@@ -2203,6 +2212,51 @@ export interface ReportImagesResponse {
   rows: ReportImage[];
   /** Whether a local model is set up to check alt text. */
   check_available: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// "Suggest alt text for all images" (GET and POST
+// /api/scans/:id/images/alt-check-all, src/audit/web/alt_check_all.py)
+// ---------------------------------------------------------------------------
+
+/** Whether a run is working for this report: "waiting" is working, but held while a scan runs. */
+export type AltCheckAllState = "idle" | "running" | "waiting" | "ended";
+
+/** How a run ended. "model_stopped": the model could not answer three images in a row. */
+export type AltCheckAllEndReason = "finished" | "stopped" | "model_stopped" | "report_gone" | "error";
+
+/** Why a run cannot start now. "busy": another report's run has the model. */
+export type AltCheckAllBlocked =
+  | "check_off"
+  | "protected"
+  | "not_a_report"
+  | "service_stopped"
+  | "busy"
+  | "nothing_left";
+
+/** `AltCheckAllStatus` in alt_check_all.py. */
+export interface AltCheckAllStatus {
+  scan_id: number;
+  state: AltCheckAllState;
+  end_reason: AltCheckAllEndReason | null;
+  can_start: boolean;
+  blocked: AltCheckAllBlocked | null;
+  /** The report whose run has the model, when it is another report. */
+  busy_scan_id: number | null;
+  /** Images with no suggestion that the model can look at: what a run would cover now. */
+  remaining: number;
+  /** Images with no suggestion that the model cannot look at; a run leaves them out. */
+  left_out: number;
+  /** This run, or the last one for this report since Axcess started. */
+  total: number;
+  written: number;
+  failed: number;
+  /** The image the model is looking at now. */
+  current_image_id: number | null;
+  /** From this run's own speed; null until three images are timed. */
+  seconds_left: number | null;
+  /** The images this run could not answer (the first 200). */
+  failed_image_ids: number[];
 }
 
 export interface ReportImagesFilter {

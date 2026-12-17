@@ -29,6 +29,8 @@ class _Site:
     def __init__(self) -> None:
         self.pages: dict[str, str] = {}
         self.redirects: dict[str, str] = {}
+        #: Paths answered with this status and no content.
+        self.empty: dict[str, int] = {}
         self.needs_password = False
         self.hits: list[str] = []
         site = self
@@ -39,6 +41,11 @@ class _Site:
                 if site.needs_password and self.headers.get("Authorization") != _AUTH:
                     self.send_response(401)
                     self.send_header("WWW-Authenticate", 'Basic realm="x"')
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if self.path in site.empty:
+                    self.send_response(site.empty[self.path])
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
@@ -168,3 +175,34 @@ async def test_a_start_address_password_still_signs_in(
     ) as fetcher:
         result = await fetcher.fetch(f"{private.url}/")
     assert result.status_code == status
+
+
+@pytest.mark.parametrize("status", [404, 500])
+async def test_an_error_answer_with_no_content_keeps_its_status(
+    sites: tuple[_Site, _Site], status: int
+) -> None:
+    """The full Chromium shows its own error page then, and Playwright says
+    the load failed (found 2026-12-16). The browser's page is not the site's."""
+    _, private = sites
+    private.redirects["/old"] = "/gone"
+    private.empty["/gone"] = status
+    async with JsFetcher(
+        user_agent="test", address_rule=ScanAddressRule(private.url), idle_timeout_ms=1000
+    ) as fetcher:
+        direct = await fetcher.fetch(f"{private.url}/gone#/route")
+        redirected = await fetcher.fetch(f"{private.url}/old")
+    assert (direct.status_code, direct.body) == (status, b"")
+    assert direct.url == f"{private.url}/gone#/route"
+    assert (redirected.status_code, redirected.url) == (status, f"{private.url}/gone")
+
+
+async def test_a_site_that_does_not_answer_is_still_a_failed_load(
+    sites: tuple[_Site, _Site],
+) -> None:
+    _, private = sites
+    private.close()
+    async with JsFetcher(
+        user_agent="test", address_rule=ScanAddressRule(private.url), idle_timeout_ms=1000
+    ) as fetcher:
+        with pytest.raises(FetchError):
+            await fetcher.fetch(f"{private.url}/")

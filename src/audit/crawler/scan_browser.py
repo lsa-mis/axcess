@@ -50,6 +50,19 @@ if TYPE_CHECKING:
 
 log = get_logger(__name__)
 
+#: Which Chromium every browser that loads a website runs, with a window or
+#: without (2026-12-14, the developer's request): Playwright's full Chromium.
+#: Without it, a windowless launch runs ``chrome-headless-shell``, a separate
+#: stripped-down build that a site can tell apart. Measured on Chromium 145:
+#: a page in the shell sees no plugins and no ``window.chrome``; in the full
+#: Chromium without a window it sees 5 plugins and ``window.chrome``, as in a
+#: visible window. The full one costs more memory and starts more slowly.
+#: ``playwright install chromium`` installs both, so nothing more is
+#: downloaded. A site can still tell that any of them is automated
+#: (``navigator.webdriver``), and windowless, the browser names itself
+#: HeadlessChrome unless the scan sends another name (it does by default).
+FULL_CHROMIUM = "chromium"
+
 SCAN_BROWSER_ARGS = (
     # In a visible window Chromium asks the person whether a public page may
     # reach the private network, and the page waits for the answer until its
@@ -63,8 +76,10 @@ SCAN_BROWSER_ARGS = (
 
 
 async def launch_scan_browser(playwright: Playwright, *, headless: bool = True) -> Browser:
-    """Start the Chromium that loads scanned pages."""
-    return await playwright.chromium.launch(headless=headless, args=list(SCAN_BROWSER_ARGS))
+    """Start the Chromium that loads scanned pages: the full one (``FULL_CHROMIUM``)."""
+    return await playwright.chromium.launch(
+        headless=headless, channel=FULL_CHROMIUM, args=list(SCAN_BROWSER_ARGS)
+    )
 
 
 class PageGuard:

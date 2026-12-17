@@ -162,7 +162,7 @@ export default function ImageDetailRoute() {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
           <div className="flex flex-col items-start gap-3">
             {row.has_svg_text || !row.content_hash ? (
-              <p className="rounded-xs border border-border bg-surface-muted p-4 text-sm text-fg-muted">
+              <p className="rounded-xs border border-edge bg-surface-muted p-4 text-sm text-fg-muted">
                 Text drawn in the page code (SVG). It has no picture of its own: open a page below to see it.
               </p>
             ) : (
@@ -245,8 +245,8 @@ export default function ImageDetailRoute() {
       </Card>
 
       <Card className="mt-8">
-        <div className="flex flex-wrap items-baseline justify-between gap-3 rounded-t-[7px] border-b border-border bg-surface-muted px-4 py-3">
-          <h2 className="text-base font-semibold">
+        <div className="flex flex-wrap items-baseline justify-between gap-3 rounded-t-[7px] px-5 pb-1 pt-4">
+          <h2 className="section-title">
             {IMAGE_PAGES_COLUMN}
             <span className="ml-2 text-sm font-normal text-fg-muted">
               {row.page_count.toLocaleString()} page{row.page_count === 1 ? "" : "s"}

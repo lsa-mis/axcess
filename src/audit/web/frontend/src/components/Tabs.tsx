@@ -5,7 +5,7 @@ import { cn } from "../lib/cn";
 
 /**
  * The one segmented switcher: a row of chips on a recessed track, the current
- * one filled UMich Blue.
+ * one filled UMich Blue (`segments` and `segment`, styles.css).
  *
  * Three of these rows used to exist as three unrelated implementations — the
  * report's underline tabs, the inspector's white-chip tablist, and the
@@ -66,12 +66,10 @@ export type TabItem = {
 };
 
 /** Recessed track. Chips wrap rather than scroll: a scroll container here
- *  would clip the chips' own focus ring against the track's border. */
-const TRACK =
-  "flex flex-wrap items-center gap-1 rounded-xs border border-border bg-surface-muted p-1";
+ *  would clip the chips' own focus ring against the track's edge. */
+const TRACK = "segments";
 
-const CHIP =
-  "inline-flex min-h-target items-center justify-center whitespace-nowrap rounded-2xs px-3.5 py-1.5 text-sm font-semibold no-underline transition-colors";
+const CHIP = "segment whitespace-nowrap no-underline";
 
 const CHIP_ACTIVE = "bg-umich-blue text-fg-inverse hover:bg-umich-blue-600";
 const CHIP_IDLE = "text-fg-muted hover:bg-surface hover:text-fg";
@@ -87,7 +85,7 @@ export default function Tabs({
   onChange,
   controls,
   replace = false,
-  attached = false,
+  slides = false,
   className,
 }: {
   mode: Mode;
@@ -106,14 +104,15 @@ export default function Tabs({
    *  leaves the page rather than stepping through every chip you tried. */
   replace?: boolean;
   /**
-   * `nav` mode — the row heads a content area. The active chip's fill
-   * slides between chips instead of jumping, and a rail under the track
-   * carries a small pointer beneath the active chip, so the content below
-   * reads as belonging to that tab. Motion is 250 ms and off under
-   * reduced motion; the state is still the fill, the pointer and
-   * `aria-current`, never the movement.
+   * `nav` mode — the active chip's fill slides from the last chip to this
+   * one instead of jumping, so a reader sees which view they came from.
+   * Motion is 300 ms and off under reduced motion; the state is the fill and
+   * `aria-current`, never the movement. Until December 2026 a line with a
+   * small diamond under the chosen chip also ran below the row, to tie it to
+   * the content. The developer dropped it (2026-12-15): the fill already
+   * says which view is open, and the line was one more shape to read past.
    */
-  attached?: boolean;
+  slides?: boolean;
   className?: string;
 }) {
   if (mode === "nav") {
@@ -123,7 +122,7 @@ export default function Tabs({
         items={items}
         value={value}
         replace={replace}
-        attached={attached}
+        slides={slides}
         className={className}
       />
     );
@@ -181,22 +180,17 @@ type Slot = { left: number; top: number; width: number; height: number };
 /** The last measured active slot per row, so a re-mounted row can slide from it. */
 const lastSlot = new Map<string, Slot>();
 
-const fillTransform = (s: Slot) => `translate(${s.left}px, ${s.top}px)`;
-const pointerTransform = (s: Slot) => `translateX(${s.left + s.width / 2}px) translateX(-50%) rotate(45deg)`;
+const slotStyle = (s: Slot) => ({
+  transform: `translate(${s.left}px, ${s.top}px)`,
+  width: `${s.width}px`,
+  height: `${s.height}px`,
+});
 
-/** Slide the fill and the pointer from the previous slot to the current one. */
-function slideFrom(fill: HTMLElement | null, pointer: HTMLElement | null, from: Slot, to: Slot) {
+/** Slide the fill from the previous slot to the current one. */
+function slideFrom(fill: HTMLElement | null, from: Slot, to: Slot) {
   if (typeof fill?.animate !== "function") return;
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-  const timing: KeyframeAnimationOptions = { duration: 300, easing: "cubic-bezier(0.2, 0, 0, 1)" };
-  fill.animate(
-    [
-      { transform: fillTransform(from), width: `${from.width}px`, height: `${from.height}px` },
-      { transform: fillTransform(to), width: `${to.width}px`, height: `${to.height}px` },
-    ],
-    timing,
-  );
-  pointer?.animate([{ transform: pointerTransform(from) }, { transform: pointerTransform(to) }], timing);
+  fill.animate([slotStyle(from), slotStyle(to)], { duration: 300, easing: "cubic-bezier(0.2, 0, 0, 1)" });
 }
 
 function NavTabs({
@@ -204,35 +198,36 @@ function NavTabs({
   items,
   value,
   replace,
-  attached = false,
+  slides,
   className,
 }: {
   label: string;
   items: TabItem[];
   value: string;
   replace: boolean;
-  attached: boolean;
+  slides: boolean;
   className?: string;
 }) {
   const trackRef = useRef<HTMLUListElement>(null);
   const chipRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
   const fillRef = useRef<HTMLLIElement>(null);
-  const pointerRef = useRef<HTMLSpanElement>(null);
-  // Where the active chip is, measured, so the fill and the pointer can sit
-  // under it. Measured again on resize and whenever the labels wrap.
+  // Where the active chip is, measured, so the fill can sit under it.
+  // Measured again on resize and whenever the labels wrap, in both
+  // directions: a fill as tall as the track covered every line of a row that
+  // wraps at 320px, not only the chosen chip.
   //
   // Each report route mounts its own copy of this row, so a tab change
   // re-mounts it and React state cannot carry the old position across. The
   // module-level `lastSlot` (keyed by the row's label) remembers where the
   // previous copy left the fill, and the slide from there to the new chip is
-  // a Web Animations API animation on the two elements: it starts from the
+  // a Web Animations API animation on the fill: it starts from the
   // old position in the same frame the new one is committed, and no later
   // re-render can cancel it. Off under reduced motion.
-  // Start from the remembered slot so the fill and pointer exist on the
-  // first render and can be animated in the layout effect below.
-  const [slot, setSlot] = useState<Slot | null>(() => (attached ? lastSlot.get(label) ?? null : null));
+  // Start from the remembered slot so the fill exists on the first render
+  // and can be animated in the layout effect below.
+  const [slot, setSlot] = useState<Slot | null>(() => (slides ? lastSlot.get(label) ?? null : null));
   useLayoutEffect(() => {
-    if (!attached) return;
+    if (!slides) return;
     const measure = () => {
       const track = trackRef.current;
       const chip = chipRefs.current[value];
@@ -242,7 +237,13 @@ function NavTabs({
       }
       const t = track.getBoundingClientRect();
       const c = chip.getBoundingClientRect();
-      const next = { left: c.left - t.left, top: c.top - t.top, width: c.width, height: c.height };
+      // From inside the track's 1px border, where an absolute child starts.
+      const next = {
+        left: c.left - t.left - track.clientLeft,
+        top: c.top - t.top - track.clientTop,
+        width: c.width,
+        height: c.height,
+      };
       const from = lastSlot.get(label);
       lastSlot.set(label, next);
       setSlot(next);
@@ -250,19 +251,23 @@ function NavTabs({
         from &&
         (from.left !== next.left || from.top !== next.top || from.width !== next.width || from.height !== next.height)
       ) {
-        slideFrom(fillRef.current, pointerRef.current, from, next);
+        slideFrom(fillRef.current, from, next);
       }
     };
     measure();
     const observer = new ResizeObserver(measure);
     if (trackRef.current) observer.observe(trackRef.current);
+    // Each chip as well: a reader's own wider text spacing widens the words
+    // and can leave the track as it is, and the fill then stopped short of
+    // the last letter, white on pale grey (SC 1.4.12 Text Spacing, Level AA).
+    for (const chip of Object.values(chipRefs.current)) if (chip) observer.observe(chip);
     return () => observer.disconnect();
-  }, [attached, value, items, label]);
+  }, [slides, value, items, label]);
 
   return (
     <nav aria-label={label} className={className}>
-      <ul ref={trackRef} className={cn(TRACK, attached && "relative")}>
-        {attached && slot && (
+      <ul ref={trackRef} className={cn(TRACK, slides && "relative")}>
+        {slides && slot && (
           // The sliding fill. Chips above it keep their own colours, so the
           // one it sits under reads as filled; the transition is the only
           // thing this element adds.
@@ -270,7 +275,7 @@ function NavTabs({
             ref={fillRef}
             aria-hidden
             className="pointer-events-none absolute left-0 top-0 rounded-2xs bg-umich-blue"
-            style={{ width: slot.width, height: slot.height, transform: fillTransform(slot) }}
+            style={slotStyle(slot)}
           />
         )}
         {items.map((item) => {
@@ -288,7 +293,7 @@ function NavTabs({
                   chipClass(active),
                   // With the sliding fill behind, the active chip's own fill
                   // is transparent so the two never double up mid-slide.
-                  attached && active && "bg-transparent hover:bg-transparent",
+                  slides && active && "bg-transparent hover:bg-transparent",
                 )}
               >
                 {item.label}
@@ -297,19 +302,6 @@ function NavTabs({
           );
         })}
       </ul>
-      {attached && (
-        // The rail: a hairline the content hangs from, with a pointer under
-        // the active chip. It says "everything below is this tab's".
-        <div aria-hidden className="relative mt-3 h-px bg-border-strong">
-          {slot && (
-            <span
-              ref={pointerRef}
-              className="absolute -top-[6px] h-3 w-3 border-2 border-border-strong bg-surface"
-              style={{ transform: pointerTransform(slot) }}
-            />
-          )}
-        </div>
-      )}
     </nav>
   );
 }

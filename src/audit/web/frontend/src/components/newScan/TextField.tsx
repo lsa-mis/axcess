@@ -86,7 +86,7 @@ export default function TextField({
         onChange={(event) => onChange(event.target.value)}
         className={cn(
           "min-h-target w-full min-w-0 rounded-xs border bg-surface px-3 py-2 font-mono text-sm text-fg focus:border-umich-blue focus:outline-none",
-          error ? "border-sev-critical" : "border-border",
+          error ? "border-sev-critical" : "border-border-strong",
         )}
       />
       {error && (

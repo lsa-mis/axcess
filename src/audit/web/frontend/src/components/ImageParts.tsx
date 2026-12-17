@@ -35,10 +35,10 @@ export function imagePath(scanId: number, imageId: number): string {
 
 /** Verdict chip colours. The words carry the meaning; colour only repeats it. */
 export const VERDICT_CHIP: Record<AltVerdict, string> = {
-  needs_alt: "border-sev-critical/40 bg-sev-critical-bg text-sev-critical",
-  needs_better: "border-sev-major/40 bg-sev-major-bg text-sev-major",
+  needs_alt: "border-edge bg-sev-critical-bg text-sev-critical",
+  needs_better: "border-edge bg-sev-major-bg text-sev-major",
   not_checked: "border-dashed border-border-strong bg-surface-muted text-fg-muted",
-  good: "border-ok/40 bg-ok-bg text-ok",
+  good: "border-edge bg-ok-bg text-ok",
 };
 
 /**
@@ -144,7 +144,7 @@ export function VerdictSummary({ image }: { image: ReportImage }) {
     <>
       <span
         className={cn(
-          "inline-flex items-center rounded-xs border px-2 py-0.5 text-xs font-semibold",
+          "inline-flex items-center rounded-xs border px-2.5 py-0.5 text-xs font-semibold",
           VERDICT_CHIP[image.verdict],
         )}
       >
@@ -299,16 +299,15 @@ export function ImageViewer({ image, onClose }: { image: ReportImage | null; onC
     <dialog
       ref={ref}
       aria-labelledby="image-viewer-title"
-      onClose={onClose}
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="max-h-[92vh] w-[min(94vw,60rem)] scroll-pt-20 overflow-y-auto rounded-xs border border-border bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-black/60"
+      className="max-h-[92vh] w-[min(94vw,60rem)] scroll-pt-20 overflow-y-auto rounded-xs border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
     >
       {image && (
         <>
-          <div className="sticky top-0 z-[1] flex flex-wrap items-start justify-between gap-3 border-b border-border bg-surface px-5 py-3">
-            <h2 id="image-viewer-title" className="min-w-0 break-all text-lg font-semibold">
+          <div className="sticky top-0 z-[1] flex flex-wrap items-start justify-between gap-3 border-b border-border bg-surface-raised px-5 py-3">
+            <h2 id="image-viewer-title" className="section-title min-w-0 break-all">
               {name}
             </h2>
             <Button type="button" variant="secondary" onClick={onClose}>
@@ -426,7 +425,7 @@ export function SuggestionBox({ text, name }: { text: string; name: string }) {
           </p>
         )}
       </div>
-      <p className="flex items-start gap-1.5 rounded-xs border border-dashed border-umich-blue/70 bg-umich-blue/10 px-2 py-1.5 text-xs font-semibold italic leading-5 text-fg-accent">
+      <p className="flex items-start gap-1.5 rounded-xs border border-dashed border-umich-blue/70 bg-umich-blue/10 px-2 py-1.5 text-xs font-semibold italic leading-5 text-fg">
         <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
         Written by the local AI model. Check it before you use it.
       </p>

@@ -4,7 +4,7 @@ import type { SearchConfig, SearchField, SearchTarget } from "../api/types";
 import { useBriefMessage } from "../hooks/useBriefMessage";
 import { Button, Checkbox, Select, StatusMessage } from "./ui";
 
-const control = "min-h-target w-full rounded-xs border border-border bg-surface px-3 py-2 text-sm text-fg";
+const control = "min-h-target w-full rounded-xs border border-border-strong bg-surface px-3 py-2 text-sm text-fg";
 const defaults: SearchConfig = {
   confirmed: false, page_url: "", fields: [{ by: "label", target: "Search", value: "", kind: "text" }],
   submit: null, results_selector: "[role=option], a[href]", next_button: null,
@@ -73,7 +73,7 @@ export default function SearchSettings({ value, onChange, disabled = false, need
   return <>
     <Checkbox checked={!!value} disabled={disabled && !value} onChange={enabled => onChange(enabled ? structuredClone(defaults) : null)}
       label="Use a search box to find more pages" hint={`For sites where some pages appear only after a search. ${needs}`} />
-    {value && <fieldset ref={fieldset} className="ml-6 space-y-3 rounded-xs border border-border p-4">
+    {value && <fieldset ref={fieldset} className="ml-6 ax-panel space-y-3 p-4">
       <legend className="px-1 text-sm font-semibold">Search settings</legend>
       {disabled && <p role="alert" className="text-sm text-sev-major">{disabledReason}</p>}
       <p className="text-sm text-fg-muted">Use only harmless example words. Axcess saves these settings with the report on this computer. Never enter passwords, verification codes, or personal records.</p>

@@ -240,7 +240,7 @@ export default function FindingDetailRoute() {
               </div>
             )}
             {data.remediation_hint && (
-              <div className="mt-3 rounded-xs border-l-2 border-umich-blue bg-umich-blue/5 p-3 text-sm text-fg">
+              <div className="mt-3 rounded-xs border border-edge bg-umich-blue/[0.08] p-3 text-sm text-fg">
                 <div className="mb-1 text-2xs font-semibold text-umich-blue">
                   Suggested fix
                 </div>
@@ -256,7 +256,7 @@ export default function FindingDetailRoute() {
                 <span className="flex items-center gap-1">
                   <StatusMessage as="span"
                     aria-live="polite"
-                    className="rounded-xs bg-umich-maize/60 px-2 py-0.5 text-2xs font-semibold text-[#00274C] dark:bg-umich-maize"
+                    className="rounded-xs bg-umich-maize/60 px-2.5 py-0.5 text-2xs font-semibold text-[#00274C] dark:bg-umich-maize"
                   >
                     {toast}
                   </StatusMessage>
@@ -336,7 +336,7 @@ export default function FindingDetailRoute() {
 
       {data.occurrences.length > 0 && (
         <Card className="mt-6">
-          <div className="border-b border-border bg-surface-muted px-4 py-2 text-2xs font-semibold text-fg-muted">
+          <div className="px-4 pb-1 pt-4 text-2xs font-semibold text-fg-muted">
             Appears on {data.occurrences.length} page
             {data.occurrences.length === 1 ? "" : "s"}
           </div>

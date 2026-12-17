@@ -218,7 +218,7 @@ export default function A11yRoute() {
 function ScopeBanner() {
   return (
     <Card
-      className="mb-4 border-umich-blue/30 bg-umich-blue/5 p-4"
+      className="mb-4 bg-umich-blue/10 p-4"
       role="note"
       aria-label="What this page shows"
     >
@@ -248,7 +248,7 @@ function ScopeBanner() {
 function RollupView({ scanId, groups }: { scanId: number; groups: A11ySCGroup[] }) {
   return (
     <div className="space-y-3">
-      <h2 className="text-base font-semibold text-fg-subtle">
+      <h2 className="section-title text-fg-subtle">
         Issues by WCAG criterion
       </h2>
       {groups.map((g) => (
@@ -266,7 +266,7 @@ function SCGroupCard({ scanId, group }: { scanId: number; group: A11ySCGroup }) 
   return (
     <Card className="p-4">
       <header className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-lg font-semibold">
+        <h3 className="section-title">
           {group.wcag_sc ? (
             <Link
               id={criterionLinkId(group.wcag_sc)}
@@ -295,7 +295,7 @@ function SCGroupCard({ scanId, group }: { scanId: number; group: A11ySCGroup }) 
         {group.rules.map((r) => (
           <li
             key={`${r.pipeline}:${r.rule_id}`}
-            className="rounded-xs border border-border bg-surface-muted/40 p-3"
+            className="rounded-xs border border-edge bg-surface-subtle p-3"
           >
             <div className="mb-1 flex flex-wrap items-center gap-2">
               <code className="font-mono text-sm text-fg">{r.rule_id}</code>
@@ -375,7 +375,7 @@ function DrillDownView({
   return (
     <>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id={DRILL_HEADING_ID} tabIndex={-1} className="scroll-mt-20 text-lg font-semibold">
+        <h2 id={DRILL_HEADING_ID} tabIndex={-1} className="section-title scroll-mt-20">
           {wcagSc ? `WCAG ${wcagSc}` : "Best practice (no WCAG criterion)"}
           {group && (
             <span className="ml-2 text-sm font-normal text-fg-muted">

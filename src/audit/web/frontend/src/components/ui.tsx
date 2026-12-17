@@ -23,7 +23,7 @@ export function SeverityChip({ value }: { value: Severity }) {
 /** The neutral chip that workflow states share: one look for every state a
  * person sets, so none of them reads as more urgent than another. */
 const WORKFLOW_CHIP =
-  "inline-flex items-center rounded-xs border border-border bg-surface-muted px-2 py-0.5 text-2xs font-medium text-fg-muted";
+  "inline-flex items-center rounded-xs border border-edge bg-fg/[0.07] px-2.5 py-0.5 text-2xs font-medium text-fg-muted";
 
 /** Status chip that uses neutral surfaces, we DON'T color-code status,
  * because status is intentionally user-workflow, not severity. */
@@ -83,7 +83,7 @@ export function ScanTag({ id, className }: { id: number; className?: string }) {
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center whitespace-nowrap rounded-2xs border border-transparent bg-fg/[0.08] px-1.5 font-sans text-2xs font-semibold tabular-nums",
+        "inline-flex shrink-0 items-center whitespace-nowrap rounded-2xs border border-edge bg-fg/[0.08] px-2 font-sans text-2xs font-semibold tabular-nums",
         className,
       )}
     >
@@ -92,15 +92,48 @@ export function ScanTag({ id, className }: { id: number; className?: string }) {
   );
 }
 
-/** Shared workspace surface with a quiet border and evidence-friendly depth. */
+/**
+ * The look of an area the AI writes in: a box tinted blue, so AI-written
+ * content is never mistaken for what the scan found. The area's heading and
+ * its sparkle icon say it as well as the tint, so colour is not the only cue
+ * (SC 1.4.1 Use of Color, Level A).
+ *
+ * Shared, so every AI area is identified the same way (SC 3.2.4 Consistent
+ * Identification, Level AA): the AI suggestion panel (FixSuggestion.tsx,
+ * where these classes were written) and the Images tab's "Suggested alt
+ * text" card (SuggestAllAltText.tsx). Put it on a native <section> named
+ * by its heading, as both do.
+ */
+export const AI_PANEL = "rounded-xs border border-edge bg-umich-blue/[0.08] p-4";
+
+/**
+ * The shared surface: white on the tinted page, with a wide
+ * faint shadow in layers (in dark mode a lighter surface with a thin light
+ * along its top, and no shadow). The tone and the shadow say where it ends;
+ * the grey outline it had was one more shape to look past. `border-edge` is
+ * a hairline at 7% that keeps the corner crisp, and turns into a real outline
+ * for readers who need one, in the contrast settings and Windows High
+ * Contrast (styles.css, "Depth without lines"). `bg-clip-padding` keeps the
+ * white from showing through the hairline. A box inside a card uses the
+ * `ax-panel` class, which tints itself.
+ *
+ * `as` is for a card with a name of its own (`aria-label`, `aria-labelledby`):
+ * `article` for one of a list, `section` for a part of the page. A plain `div`
+ * cannot have a name (ARIA 1.2 forbids it on the generic role, and screen
+ * readers often leave it out), so an occurrence that a link moved focus to was
+ * not said (SC 4.1.2 Name, Role, Value, Level A). Rejected: `role="group"`,
+ * when HTML has the element.
+ */
 export function Card({
+  as: Tag = "div",
   children,
   className,
   ...rest
 }: {
+  as?: "div" | "article" | "section";
   children: ReactNode;
   className?: string;
-  /** React 19 passes a ref as a prop; it reaches the card's div. */
+  /** React 19 passes a ref as a prop; it reaches the card's element. */
   ref?: React.Ref<HTMLDivElement>;
 } & React.HTMLAttributes<HTMLDivElement>) {
   // `data-card` lets a part that fills the card's edge (a table's bar, its
@@ -108,16 +141,18 @@ export function Card({
   // table/Table.tsx). The card does not clip its content to its corners: that
   // would also cut off the focus ring of anything at its edge (SC 2.4.7).
   return (
-    <div
+    <Tag
       data-card=""
       className={cn(
-        "rounded-xs border border-border bg-surface shadow-card",
+        // The fill stops at the edge (`bg-clip-padding`): under a clear edge it
+        // showed as a thin white line round a table's grey heading row.
+        "rounded-xs border border-edge bg-surface bg-clip-padding shadow-card",
         className,
       )}
       {...rest}
     >
       {children}
-    </div>
+    </Tag>
   );
 }
 
@@ -145,12 +180,11 @@ export function StatCard({
       </div>
       <div
         className={cn(
-          "mt-2 text-[2rem] font-semibold leading-none tracking-tight",
+          "big-number mt-2",
           tone === "critical" && "text-sev-critical",
           tone === "major" && "text-sev-major",
           tone === "minor" && "text-sev-minor",
           tone === "info" && "text-fg",
-          tone === "default" && "text-umich-blue",
         )}
       >
         {value}
@@ -324,7 +358,7 @@ export function HelpTip({
         // Hidden until placed, so it never shows a frame in the middle of the
         // window first (the browser's default spot for a popover).
         style={{ visibility: "hidden" }}
-        className="m-0 w-[min(26rem,calc(100vw-2rem))] max-h-[min(70vh,36rem)] overflow-y-auto rounded-xs border border-border-strong bg-surface-raised p-3 text-left text-sm font-normal normal-case leading-relaxed tracking-normal whitespace-normal text-fg shadow-lg [inset:auto]"
+        className="m-0 w-[min(26rem,calc(100vw-2rem))] max-h-[min(70vh,36rem)] overflow-y-auto ax-pop rounded-xs border border-edge bg-surface-raised p-4 text-left text-sm font-normal normal-case leading-relaxed tracking-normal whitespace-normal text-fg shadow-raised [inset:auto]"
       >
         {children}
       </div>
@@ -359,9 +393,12 @@ export function PageHeader({
         // crumb by default made the row compete with the <h1> beneath it.
         <nav
           aria-label="Breadcrumb"
-          className="mb-2.5 text-xs font-medium text-fg-subtle"
+          className="mb-1 text-xs font-medium text-fg-subtle"
         >
-          <ol className="flex flex-wrap items-center gap-1.5">
+          {/* Each link is 44px tall, as in the top bar's trail (SC 2.5.5
+              Target Size (Enhanced), Level AAA); they were the height of their
+              words, 21px. The space under the trail is smaller by as much. */}
+          <ol className="-mt-2.5 flex flex-wrap items-center gap-x-1.5">
             {crumbs.map((c, i) => (
               <li key={i} className="flex items-center gap-1.5">
                 {c.to ? (
@@ -371,7 +408,7 @@ export function PageHeader({
                   // SPA's ``/app/scans`` route. Same goes for any internal
                   // breadcrumb target, always Link, never <a>.
                   <Link
-                    className="rounded-2xs text-fg-muted no-underline hover:text-fg hover:underline hover:underline-offset-2"
+                    className="inline-flex min-h-target min-w-target items-center rounded-2xs text-fg-muted no-underline hover:text-fg hover:underline hover:underline-offset-2"
                     to={c.to}
                   >
                     {c.label}
@@ -397,11 +434,9 @@ export function PageHeader({
       )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-fg sm:text-[1.75rem]">
-            {title}
-          </h1>
+          <h1 className="page-title">{title}</h1>
           {subtitle && (
-            <p className="mt-1 max-w-measure text-sm leading-6 text-fg-muted">
+            <p className="mt-2 max-w-measure text-sm leading-6 text-fg-muted">
               {subtitle}
             </p>
           )}
@@ -437,7 +472,7 @@ export function EmptyState({
   const Heading = level === 1 ? "h1" : "h2";
   return (
     <Card className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-      <Heading className="text-base font-semibold text-fg">{title}</Heading>
+      <Heading className="section-title">{title}</Heading>
       {message && <p className="max-w-md text-sm text-fg-muted">{message}</p>}
       {action && <div className="mt-2">{action}</div>}
     </Card>
@@ -485,27 +520,43 @@ type Variant = "primary" | "secondary" | "danger" | "ghost";
 type Size = "sm" | "md" | "lg";
 
 const BUTTON_BASE =
-  "inline-flex items-center justify-center gap-2 rounded-xs font-semibold shadow-sm transition-[background-color,border-color,box-shadow,transform] duration-150 no-underline disabled:cursor-not-allowed disabled:opacity-60 active:translate-y-px";
+  "inline-flex items-center justify-center gap-2 rounded-xs font-semibold transition-[background-color,border-color,box-shadow,transform] duration-150 ease-[var(--ease)] no-underline disabled:cursor-not-allowed disabled:opacity-60 motion-safe:active:scale-[0.97]";
 
 const SIZE_CLASSES: Record<Size, string> = {
   // `sm` is sub-44px on its own, callers must wrap in a min-h-target cell
   // when used in tables. Documented above; not the default.
-  sm: "px-2.5 py-1 text-xs",
+  sm: "px-3 py-1 text-xs",
   // `md` is the baseline, 44×44 hit target via min-h-target.
-  md: "min-h-target px-4 py-2.5 text-sm",
+  md: "min-h-target px-5 py-2.5 text-sm",
   // `lg` is the primary-CTA size, 52px tall, larger type for visual weight.
-  lg: "min-h-[52px] px-6 py-3 text-base",
+  lg: "min-h-[52px] px-7 py-3 text-base",
 };
 
+/*
+ * The main button is solid: navy in light mode, maize in dark
+ * (--c-action, styles.css; the developer's choice, 2026-12-15),
+ * so one thing on the screen is loud. It is flat: one colour, no gradient and
+ * no shadow, like the pager's current page. It had a light down its face and a
+ * shadow of its own colour for a day; the developer found that too much
+ * (2026-12-16), and the fill alone already stands out 15:1 from a white card.
+ * The others are a quiet fill that fits where they are
+ * (`btn-quiet`). A button has a field's corners again (the developer found
+ * pills too round, 2026-12-16), so shape does not tell the two apart. The
+ * outline does: a field has one at 3:1 or more, a button has a fill and no
+ * outline, and its words say what it does. `border-edge` is a
+ * hairline that turns into a real outline in the contrast settings and
+ * Windows High Contrast. A press shrinks the button by 3%, only for readers
+ * who have not asked for less motion (SC 2.3.3 Animation from Interactions,
+ * Level AAA).
+ */
 const VARIANT_CLASSES: Record<Variant, string> = {
   primary:
-    "border border-umich-blue bg-umich-blue text-fg-inverse hover:bg-umich-blue-600 hover:shadow-card",
-  secondary:
-    "border border-border-strong bg-surface text-fg hover:border-umich-blue hover:bg-surface-muted",
+    "border border-action bg-action text-action-fg hover:border-action-hover hover:bg-action-hover",
+  secondary: "btn-quiet border border-edge text-fg",
   danger:
-    "border border-sev-critical bg-sev-critical text-fg-inverse hover:brightness-110",
+    "border border-sev-critical bg-sev-critical text-fg-inverse shadow-sm hover:brightness-110",
   ghost:
-    "border border-transparent bg-transparent text-fg shadow-none hover:bg-surface-muted",
+    "border border-transparent bg-transparent text-fg hover:bg-surface-muted",
 };
 
 /**
@@ -761,28 +812,36 @@ export function Disclosure({
   const panelId = `${id}-panel`;
 
   return (
-    <div className={cn("rounded-xs border border-border bg-surface", className)}>
+    <div className={cn("ax-panel", className)}>
       {/* The header's fill takes the box's own corners (inherit), so it
           follows them whatever they are: rounded on its own, square as a
           middle row of a stack (ReportNote), rounded on one side as a
           stack's first or last row. All four while closed; only the top two
           while open, where it meets the content under it. */}
+      {/* The row wraps: when the title on one line and the meta do not both
+          fit, the meta drops to a line of its own, level with the title's
+          words. It could not wrap or shrink until December 2026, so at 320px
+          on Coverage the meta ("On in a new scan", "All criteria it has rules
+          for") was drawn over the title and ran out of the card (SC 1.4.10
+          Reflow, Level AA). The title asks for its own width first (`flex-auto`,
+          not `flex-1`, which asks for none and so never wraps). Rejected:
+          hiding the meta on a phone, which drops a fact. */}
       <div
         className={cn(
-          "flex items-center",
-          open ? "rounded-t-[inherit] bg-surface-muted" : "rounded-[inherit] hover:bg-surface-muted/60",
+          "flex flex-wrap items-center",
+          open ? "rounded-t-[inherit] bg-surface-subtle" : "rounded-[inherit] hover:bg-surface-subtle",
         )}
       >
       {createElement(
         `h${headingLevel}`,
-        { className: "m-0 min-w-0 flex-1" },
+        { className: "m-0 min-w-0 max-w-full flex-auto" },
         <button
           type="button"
           id={buttonId}
           aria-expanded={open}
           aria-controls={panelId}
           onClick={() => setOpen((v) => !v)}
-          className="flex min-h-target w-full items-center gap-2 rounded-xs px-4 py-3 text-left text-sm font-semibold text-fg"
+          className="flex min-h-target w-full items-center gap-2 rounded-xs px-5 py-3 text-left text-sm font-semibold text-fg"
         >
           {/* One caret, rotated when open: the turn is the only motion and
               the state is also in aria-expanded and the panel itself. */}
@@ -808,18 +867,79 @@ export function Disclosure({
           )}
         </button>,
       )}
-      {meta && !metaInline && <div className="shrink-0 pr-4 text-xs font-semibold text-fg-subtle">{meta}</div>}
+      {/* 44px in from the left: where the title's words start, after the
+          button's padding and caret. */}
+      {meta && !metaInline && (
+        <div className="min-w-0 max-w-full pb-3 pl-11 pr-3 text-xs font-semibold text-fg-subtle sm:py-1 sm:pr-4">
+          {meta}
+        </div>
+      )}
       </div>
       <div
         id={panelId}
         role="region"
         aria-labelledby={buttonId}
         hidden={!open}
-        className="border-t border-border p-4"
+        className="px-5 py-4"
       >
         {children}
       </div>
     </div>
+  );
+}
+
+/**
+ * The header of a card that holds one group (a rule, a kind of image): press
+ * it to show or hide the group's table. `children` names the group, with its
+ * chips; `facts` is how much it holds, at the far end while there is room.
+ *
+ * Everything in it wraps, and the caret keeps its place in front of the first
+ * line. The two screens that use it had a copy each whose chips and names could
+ * not wrap, so at 320px the WCAG number and the end of a rule's name were cut
+ * off by the card (SC 1.4.10 Reflow, Level AA); one component fixes both. The
+ * focus ring sits inside the button (`focus-inset`), because these cards clip
+ * what is outside them, a ring included (SC 2.4.7 Focus Visible, Level AA).
+ *
+ * The button is in a heading, as on Issues (Disclosure) and in the WAI-ARIA
+ * APG accordion pattern: someone who moves by heading found the page's title
+ * and none of its groups (heard with Orca, 2026-12-08). SC 1.3.1 Info and
+ * Relationships (Level A).
+ *
+ * `Disclosure` was considered: its button holds a plain title and its panel is
+ * always in the page, which here is a table of occurrences for every rule.
+ */
+export function GroupToggle({
+  open,
+  onToggle,
+  facts,
+  children,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  facts: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <h2>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="focus-inset flex min-h-target w-full items-start gap-3 rounded-[7px] px-4 py-3 text-left hover:bg-surface-muted"
+      >
+        <ChevronRight
+          className={cn(
+            "mt-1 h-4 w-4 shrink-0 text-fg-subtle transition-transform duration-200 motion-reduce:transition-none",
+            open && "rotate-90",
+          )}
+          aria-hidden
+        />
+        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">{children}</span>
+          <span className="text-sm text-fg-muted">{facts}</span>
+        </span>
+      </button>
+    </h2>
   );
 }
 
@@ -838,14 +958,14 @@ export function Disclosure({
 export function AltTag({ value, wrap = false }: { value: string | null; wrap?: boolean }) {
   if (value === null) {
     return (
-      <span className="inline-flex items-center rounded-xs border border-sev-critical/40 bg-sev-critical-bg px-2 py-0.5 text-2xs font-semibold text-sev-critical">
+      <span className="inline-flex items-center rounded-xs border border-edge bg-sev-critical-bg px-2.5 py-0.5 text-2xs font-semibold text-sev-critical">
         No alt text
       </span>
     );
   }
   if (value === "") {
     return (
-      <span className="inline-flex items-center rounded-xs border border-border bg-surface-muted px-2 py-0.5 font-mono text-2xs text-fg-muted">
+      <span className="inline-flex items-center rounded-xs border border-edge bg-fg/[0.07] px-2.5 py-0.5 font-mono text-2xs text-fg-muted">
         alt=&quot;&quot;
       </span>
     );
@@ -870,11 +990,12 @@ export function AltTag({ value, wrap = false }: { value: string | null; wrap?: b
  * deuteranopes get the same signal.
  */
 const SCAN_STATUS_CLASS: Record<ScanStatus, string> = {
-  running:
-    "border-umich-blue/50 bg-umich-blue/10 text-umich-blue animate-pulse",
-  completed: "border-border bg-surface-muted text-fg-muted",
-  failed: "border-sev-critical/40 bg-sev-critical-bg text-sev-critical",
-  interrupted: "border-sev-major/40 bg-sev-major-bg text-sev-major",
+  // The words are plain text: blue words on the blue tint were 6.4:1 over a
+  // highlighted row in the dark theme (SC 1.4.6, Level AAA, asks 7:1).
+  running: "bg-umich-blue/10 text-fg animate-pulse",
+  completed: "bg-fg/[0.07] text-fg-muted",
+  failed: "bg-sev-critical-bg text-sev-critical",
+  interrupted: "bg-sev-major-bg text-sev-major",
 };
 export function ScanStatusBadge({
   value,
@@ -897,12 +1018,14 @@ export function ScanStatusBadge({
   const label = scanStatusLabel(value, canContinue, waiting);
   return (
     <span
-      aria-label={`Scan status: ${label}`}
       className={cn(
-        "inline-flex items-center rounded-xs border px-2 py-0.5 text-2xs font-semibold",
+        "inline-flex items-center rounded-xs border border-edge px-2.5 py-0.5 text-2xs font-semibold",
         held ? SCAN_STATUS_CLASS.interrupted : SCAN_STATUS_CLASS[value],
       )}
     >
+      {/* Real text, not an `aria-label`: a plain span cannot have a name, and
+          screen readers differ on whether they say one (SC 4.1.2). */}
+      <span className="sr-only">Scan status: </span>
       {label}
     </span>
   );
@@ -1001,8 +1124,8 @@ export function Checkbox({
         aria-invalid={error ? true : undefined}
         aria-describedby={description || undefined}
         // 22×22 visual control. Padding on the parent label provides the
-        // 44×44 hit zone. Border-strong (#D1D5DB) gives ≥3:1 against the
-        // surface for the unchecked state, SC 1.4.11.
+        // 44×44 hit zone. Border-strong gives 3:1 or more against every
+        // surface for the unchecked state, SC 1.4.11 (Level AA).
         className={cn(
           "mt-0.5 h-[22px] w-[22px] shrink-0 rounded-2xs",
           disabled ? "cursor-not-allowed" : "cursor-pointer",
@@ -1110,7 +1233,8 @@ const TYPEAHEAD_RESET_MS = 500;
  * label is the same element in the same place in the reading order either
  * way; only where it is drawn changes (SC 1.4.10 Reflow, Level AA). Used on
  * Compare reports (routes/CompareReports.tsx), whose panels can be anything
- * from about 300 to 1000 pixels wide.
+ * from about 300 to 1000 pixels wide, and for the status lists, whose longest
+ * option does not fit beside its label on a phone.
  *
  * `hint` sits between the label and the control and is wired to
  * `aria-describedby`, so the explanation a sighted user reads before choosing
@@ -1322,12 +1446,19 @@ export function Select({
           // Clicks in the list keep focus here (see its onMouseDown), so a
           // blur means focus really went elsewhere.
           onBlur={() => setOpen(false)}
-          className="min-h-target w-full rounded-xs border border-border-strong bg-surface py-2.5 pl-3 pr-9 text-left text-sm font-semibold text-fg shadow-sm transition-colors hover:border-umich-blue hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+          className="min-h-target w-full rounded-xs border border-border-strong bg-surface py-2.5 pl-3 pr-9 text-left text-sm font-semibold text-fg transition-colors hover:border-umich-blue hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
         >
           {/* Every option is laid out invisibly in the same cell, so the box
               is as wide as its longest option, as a native select is, and
-              does not change width with each choice. */}
-          <span className="grid">
+              does not change width with each choice. Clipped: in a narrow card
+              the longest one ("Not a problem (false positive)") is wider than
+              the box, and unseen as it is, it made the whole page scroll
+              sideways at 320px (SC 1.4.10 Reflow, Level AA). The one column may
+              be narrower than its words: there, the chosen option takes a
+              second line. It ended in dots, or ran behind the arrow, so with
+              wider text spacing the Compare reports lists showed "Report #4,
+              December 1…" (SC 1.4.12 Text Spacing, Level AA). */}
+          <span className="grid grid-cols-[minmax(0,1fr)] overflow-hidden">
             {options.map((option) => (
               <span
                 key={option.value}
@@ -1340,7 +1471,7 @@ export function Select({
             ))}
             <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
               {selected?.badge}
-              <span className="truncate">{selected?.label ?? ""}</span>
+              <span className="min-w-0">{selected?.label ?? ""}</span>
             </span>
           </span>
         </button>
@@ -1357,7 +1488,7 @@ export function Select({
           aria-labelledby={labelId}
           hidden={!open}
           onMouseDown={(event) => event.preventDefault()}
-          className="absolute left-0 z-30 mt-1.5 max-h-80 w-max min-w-full max-w-[calc(100vw-2rem)] overflow-auto rounded-xs border border-border bg-surface-raised p-1.5 shadow-raised"
+          className="absolute left-0 z-30 mt-1.5 max-h-80 w-max min-w-full max-w-[calc(100vw-2rem)] ax-pop overflow-auto rounded-xs border border-edge bg-surface-raised p-2 shadow-raised"
         >
           {options.map((option, index) => (
             // Keyboard selection lives on the trigger, which keeps focus and
@@ -1729,7 +1860,7 @@ export function ElementCode({ snippet, className }: { snippet: string | null | u
   return (
     <pre
       className={cn(
-        "whitespace-pre-wrap break-all rounded-xs border border-border bg-surface-muted p-2 font-mono text-2xs leading-relaxed text-fg",
+        "whitespace-pre-wrap break-all rounded-xs border border-edge bg-surface-muted p-3 font-mono text-2xs leading-relaxed text-fg",
         className,
       )}
     >

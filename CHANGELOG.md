@@ -10,6 +10,16 @@ merge.
 
 ### Added
 
+- New scan: **Scanning browser window** replaces the "Show the scanning
+  browser window" switch with three choices: **Hidden** (the default, as
+  before), **Shown**, and **Open but minimized**, a real browser window kept
+  minimized for the whole scan. In a sign-in scan it keeps scanning in the
+  window you signed in to, without copying your sign-in to a hidden
+  browser. In a public scan it opens one window for each of the
+  Pages at once as the scan starts. They show for about a second then, and
+  stay minimized after; each page still starts with no cookies or stored
+  data from the page before. On the command line and for AI agents it
+  is `minimize_browser`.
 - New scan: **Check that forms describe their errors** (WCAG 3.3.1 Error
   Identification), on by default for public websites and never in sign-in
   scans. It presses
@@ -95,6 +105,25 @@ merge.
 
 ### Changed
 
+- A new look for the whole app. Cards float on a softly tinted page with wide,
+  faint shadows instead of grey outlines. Page titles are larger and bolder,
+  and report numbers are bolder. Buttons have a quiet fill and no outline, and
+  only text fields keep one. In the dark theme, the background is a near-black
+  ink in place of navy, cards are clearly lighter than the page, main buttons
+  other than New scan are maize, and light blue marks only what you can press
+  and the place you are in, so a report's numbers no longer look like links.
+  The sidebar and the top bar stand above the page on a soft shadow, with no
+  line. Every text colour still has at least 7:1 contrast. The lines between
+  table columns stay. **Contrast** in Settings (**More** and **Most**) and
+  Windows High Contrast bring the outlines back.
+- The report's tabs no longer have a line and a pointer under them.
+- A switch with a few choices, as in Settings, shows a tick on the chosen one.
+
+- Scans without a window now run the full Chromium, the same browser as a
+  visible window, instead of Playwright's stripped-down headless build,
+  which sites can tell apart. This covers public scans, sign-in scans after
+  you sign in, and the Google Drive download. It uses a little more memory
+  and starts a little more slowly.
 - Page inspector: Issue guidance, Scan evidence, AI analysis assistant,
   Manual review and Element information are a row of buttons, each opening
   its drawer under the row, one at a time, instead of a stack of closed
@@ -277,7 +306,7 @@ merge.
   other number readouts in the app. Every colour still has at least 7:1
   contrast. More space above and below the four, and between them, than
   inside each one, so they read as one group without a box.
-- Every card and panel has the same rounded corners, 8 pixels, like the
+- Every card and panel has the same rounded corners, like the
   Last scanned card. Several used to look square-cornered because what was
   inside painted square corners over the card's rounded ones: a table's bar
   and last row, the first and last rows of the report's "What was checked"
@@ -315,6 +344,40 @@ merge.
 
 ### Fixed
 
+- Images and Pages visited have no empty space under their title.
+- **View larger image**, **Issue guidance**, **What do these terms mean?** and
+  the other buttons that open a dialog open it each time you press them.
+  Pressed again right after Escape, the dialog sometimes stayed shut.
+- A page that answers with an error, such as 404 or 401, and sends no content
+  keeps that status in the report. The full Chromium that scans now use says
+  such a page failed to load, so a sign-in scan saved it with no status, and a
+  public scan asked the site for it twice.
+- On a narrow screen or at 400% zoom, moving through the Reports table with the
+  Tab key no longer puts the focus behind the Site column. The table scrolls to
+  show the whole button or link (WCAG 2.4.11).
+- On a 320-pixel screen, an image's page, **Images, grouped by issue type**,
+  **Rule check issues by rule** and Coverage fit without scrolling sideways, and their words are no longer cut
+  off or drawn over each other (WCAG 1.4.10).
+- With wider text spacing, the links at the top of a report, its tabs, the notes
+  about a scan and the Compare reports lists show all their words (WCAG
+  1.4.12).
+- Page inspector: **Show at full width** looks different when it is on (WCAG
+  1.4.1).
+- A link to one occurrence on a page's details now tells a screen reader which
+  occurrence it moved to, and a scan's status is read with its name (WCAG
+  4.1.2).
+- Older breadcrumbs, Coverage's occurrence links and the "pages with this image"
+  buttons are 44 pixels tall.
+- Text fields are easier to see in the light theme: their outlines had less
+  than 2:1 contrast and now have at least 3:1 (WCAG 1.4.11).
+- On a 320-pixel screen, the fill behind the chosen report tab covered both
+  rows of tabs and hid the words "Compare reports".
+- The blue line under the column a table is sorted by now shows. A column line
+  was drawn over it.
+- Table rows have lines between them in the **Most** contrast setting and in
+  Windows High Contrast. They were never drawn.
+- The chosen report tab and the current page number now show in Windows High
+  Contrast.
 - Form error check: it now judges forms built from web components, whose
   fields and messages sit inside the component (shadow DOM). Before, such
   forms were not found at all. It also hears the browser's own message for

@@ -70,7 +70,7 @@ export function BulkStatusBar({
   };
 
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xs border border-border bg-surface-muted/40 px-3 py-2 text-sm">
+    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xs border border-edge bg-surface-subtle px-3 py-2 text-sm">
       <Select
         id={`bulk-status-${kind}-${findingIds[0] ?? "empty"}`}
         label="New status for all:"

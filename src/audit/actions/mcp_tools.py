@@ -60,8 +60,7 @@ from audit.config import get_settings
 #: About 20,000 tokens. Claude Code cuts a tool's answer at 25,000 by default.
 MAX_ANSWER_CHARACTERS = 60_000
 
-#: The types that agents' programs show, and the longest side a model reads whole.
-PICTURE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+#: The longest side a model reads whole, then a smaller one to try.
 PICTURE_SIDES = (1568, 1024)
 #: Under 5 MB once written as text (base64), the most a model takes.
 MAX_PICTURE_BYTES = 3_700_000
@@ -195,7 +194,7 @@ def _shown(picture: Picture) -> types.ImageContent:
     from audit.ai.model_image import fit_for_model
 
     for side in PICTURE_SIDES:
-        data, kind = fit_for_model(picture.data, side, types=PICTURE_TYPES)
+        data, kind = fit_for_model(picture.data, side)
         if kind is None:
             raise ActionError(
                 Problem.OTHER,

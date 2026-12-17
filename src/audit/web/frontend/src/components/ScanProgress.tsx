@@ -248,7 +248,7 @@ function ProgressCard({
     <Card className="p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <h2 className="text-lg font-semibold text-fg">
+          <h2 className="section-title">
             {preparing ? "Preparing your report" : held ? "Waiting for the connection" : "Finding and checking pages"}
           </h2>
           {/* The percent leads; the counts it comes from follow, since the
@@ -256,7 +256,7 @@ function ProgressCard({
               limit when that is smaller than the pages found, and the words
               say so (checkedShare). */}
           <p className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="text-4xl font-semibold leading-none tabular-nums text-umich-blue">
+            <span className="big-number">
               {share.percent}%
             </span>
             <span className="text-sm text-fg-muted">
@@ -362,7 +362,7 @@ const STEP_WORD: Record<StepStatus, string> = {
  */
 function ConnectionWait({ held }: { held: ScanConnectionWait }) {
   return (
-    <div className="mt-4 flex items-start gap-3 rounded-xs border border-sev-major/40 bg-sev-major-bg p-3 text-sm text-fg">
+    <div className="mt-4 flex items-start gap-3 rounded-xs border border-edge bg-sev-major-bg p-3 text-sm text-fg">
       <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-sev-major" aria-hidden />
       <div className="min-w-0 space-y-1">
         <p>
@@ -399,10 +399,10 @@ function ScanStep({
       className={cn(
         "flex items-start gap-3 rounded-xs border p-3",
         status === "active"
-          ? "border-umich-blue/40 bg-umich-blue/5"
+          ? "border-edge bg-umich-blue/5"
           : status === "paused"
-            ? "border-sev-major/40 bg-sev-major-bg"
-            : "border-border bg-surface",
+            ? "border-edge bg-sev-major-bg"
+            : "border-edge bg-surface-subtle",
       )}
     >
       <span
@@ -533,10 +533,10 @@ function Chip({ tone, children }: { tone: PageCheckState; children: ReactNode })
       className={cn(
         "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-2xs font-semibold",
         tone === "done"
-          ? "border-ok/30 bg-ok-bg text-ok"
+          ? "border-edge bg-ok-bg text-ok"
           : tone === "running"
             ? "border-umich-maize/60 bg-umich-maize/15 text-fg"
-            : "border-border bg-surface text-fg-muted",
+            : "border-edge bg-surface-muted text-fg-muted",
       )}
     >
       <Icon className="h-3 w-3 shrink-0" strokeWidth={3} aria-hidden />
@@ -606,7 +606,7 @@ function PagesTable({
   return (
     <Card className="mt-5 overflow-hidden">
       <div className="px-5 pb-3 pt-4">
-        <h2 id="progress-pages-title" className="text-base font-semibold text-fg">
+        <h2 id="progress-pages-title" className="section-title">
           {tracked ? "Pages and checks" : "Pages"}
         </h2>
         <p className="mt-1 text-sm text-fg-muted">

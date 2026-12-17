@@ -25,7 +25,7 @@ import { useBriefMessage } from "../hooks/useBriefMessage";
 import { parseServerTime } from "../lib/serverTime";
 import { AiStatus } from "./AiStatus";
 import Tabs from "./Tabs";
-import { Button, Card, ExternalLinkButton, LinkButton, relativeTime, StatusMessage } from "./ui";
+import { AI_PANEL, Button, Card, ExternalLinkButton, LinkButton, relativeTime, StatusMessage } from "./ui";
 
 /**
  * "Suggest a fix (AI)" for one occurrence, and the suggestion it produces.
@@ -112,18 +112,18 @@ import { Button, Card, ExternalLinkButton, LinkButton, relativeTime, StatusMessa
  * in "About this suggestion", and the AI warning stays visible (the repo
  * rule to never drop a limitation, privacy or safety fact).
  *
- * **Its own area.** The panel sits in a tinted box with a thick left
- * border, so AI-written content is never mistaken for what the scan found.
- * The heading, icon and border say it as well as the tint, so colour is not
- * the only cue (SC 1.4.1 Use of Color, Level A).
+ * **Its own area.** The panel sits in a tinted box, so AI-written content
+ * is never mistaken for what the scan found. The heading and icon say it as
+ * well as the tint, so colour is not the only cue (SC 1.4.1 Use of Color,
+ * Level A).
  *
  * **Check result.** Each outcome has its own icon *and* sentence, never
  * colour alone (SC 1.4.1 Use of Color, Level A). A pass is described as one
  * rule passing on the suggested code, because that is all it is: it does not
  * show the page meets WCAG.
  */
-/** The AI suggestion card: tinted, with a thick left border (see "Its own area"). */
-const PANEL = "rounded-xs border border-l-4 border-border border-l-umich-blue bg-umich-blue/5 p-3";
+/** The AI suggestion card: tinted (see "Its own area"). */
+const PANEL = AI_PANEL;
 
 /**
  * How long a waiting suggestion has been going, in whole minutes, checked
@@ -580,7 +580,7 @@ function ReadySuggestion({
 }
 
 const CODE_BOX =
-  "mt-1 whitespace-pre-wrap break-words rounded-2xs border border-border bg-surface-muted px-2 py-1.5 font-mono text-xs text-fg";
+  "mt-1 whitespace-pre-wrap break-words rounded-2xs border border-edge bg-surface-muted px-2 py-1.5 font-mono text-xs text-fg";
 
 function DeveloperPanel({ record, leadRef }: {
   record: SuggestionRecord;

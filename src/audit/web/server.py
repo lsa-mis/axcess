@@ -137,6 +137,7 @@ from audit.wcag_version import (
     stored_wcag_version,
 )
 from audit.web import (
+    alt_check_all,
     image_inventory,
     linked_files_queries,
     local_sign_in,
@@ -296,6 +297,9 @@ class LocalLoginScanRequest(BaseModel):
     # the first holds a copy of the sign-in.
     workers: int = Field(default=SIGN_IN_DEFAULTS["workers"], ge=1, le=8)
     show_browser: bool = SIGN_IN_DEFAULTS["show_browser"]
+    # "Open but minimized" (2026-12-14): with ``show_browser``, the scan
+    # stays in the browser the person signed in to, kept minimized.
+    minimize_browser: bool = SIGN_IN_DEFAULTS["minimize_browser"]
     whole_host: bool = SIGN_IN_DEFAULTS["whole_host"]
     # The settings below joined the sign-in scan on 2026-11-16, so its form
     # offers every setting the public form does (the developer's decision).
@@ -436,6 +440,10 @@ class _LocalLoginRun:
     status: str = "verifying_authentication"
     error: str | None = None
     browser_backgrounded: bool = False
+    # "Open but minimized": the scan runs in the signed-in window, kept
+    # minimized. Closing that window still stops the scan, so the progress
+    # page keeps its note, in other words.
+    browser_minimized: bool = False
     task: asyncio.Task[Any] | None = None
     # "Sign in to Google for Google files" (2026-11-26): the Google
     # sign-in, a browser of its own, handed to the document check only
@@ -1243,6 +1251,50 @@ def create_app(
     async def _stop_suggestion_worker() -> None:
         await _stop_worker()
 
+    def _scan_row_running(conn: sqlite3.Connection) -> bool:
+        return (
+            conn.execute("SELECT 1 FROM scans WHERE status = 'running' LIMIT 1").fetchone()
+            is not None
+        )
+
+    def _protected_scan_running(conn: sqlite3.Connection) -> bool:
+        return (
+            _protected_scan_table_exists(conn)
+            and conn.execute(
+                "SELECT 1 FROM protected_scans WHERE protection_status = 'running' "
+                "OR (run_lease_id IS NOT NULL "
+                "AND julianday(run_lease_expires_at) > julianday('now')) LIMIT 1"
+            ).fetchone()
+            is not None
+        )
+
+    def _scan_running_now() -> bool:
+        """Whether any scan is running, by the same checks as ``_ai_busy_reason``."""
+        task = crawl_state.get("task")
+        if isinstance(task, asyncio.Task) and not task.done():
+            return True
+        with get_conn() as conn:
+            return _scan_row_running(conn) or _protected_scan_running(conn)
+
+    # "Suggest alt text for all images" (the report's Images tab): one run
+    # at a time for this process, started only by a person's button. It
+    # waits while a scan runs, because a scan's own AI checks use the same
+    # local model. The checker and the timeout are read for each image, so
+    # the run follows the settings the app has now. The routes are beside
+    # the Images tab's other routes, below.
+    alt_runner = alt_check_all.AltCheckAllRunner(
+        connect=get_conn,
+        blob_store=blob_store,
+        get_factory=lambda: app.state.alt_checker_factory,
+        get_timeout_s=lambda: settings.alt_check_timeout_s,
+        scan_running=_scan_running_now,
+    )
+
+    @app.on_event("shutdown")
+    async def _stop_alt_check_all() -> None:
+        """Quitting Axcess stops the run. The answers written so far are saved."""
+        await alt_runner.stop()
+
     # Desktop AI setup. Only the desktop app has it: a server install keeps
     # the AI settings its administrator chose in the environment.
     ai_state: dict[str, Any] = {"manager": None, "loop": None}
@@ -1272,21 +1324,34 @@ def create_app(
         worker = suggestion_state.get("worker")
         if worker is not None and worker.busy:
             return "Wait for the current AI answer to finish before changing AI settings."
+        # The run reads the checker for each image. Changing the model under
+        # it would mix two models' answers in one run and could stop the
+        # service it is talking to.
+        alt_run_scan_id = alt_runner.active_scan_id
+        if alt_run_scan_id is not None:
+            return (
+                f"Stop suggesting alt text for report #{alt_run_scan_id}, or wait for it to "
+                "finish, before changing AI settings. The Stop button is in that report's "
+                "Images tab."
+            )
         with get_conn() as conn:
             if suggestion_repo.table_exists(conn) and suggestion_repo.queue_length(conn):
                 return "Finish or cancel waiting AI answers before changing AI settings."
-            if conn.execute("SELECT 1 FROM scans WHERE status = 'running' LIMIT 1").fetchone():
+            if _scan_row_running(conn):
                 return "Finish or stop the current scan before changing AI settings."
-            if (
-                _protected_scan_table_exists(conn)
-                and conn.execute(
-                    "SELECT 1 FROM protected_scans WHERE protection_status = 'running' "
-                    "OR (run_lease_id IS NOT NULL "
-                    "AND julianday(run_lease_expires_at) > julianday('now')) LIMIT 1"
-                ).fetchone()
-            ):
+            if _protected_scan_running(conn):
                 return "Finish or stop the protected scan before changing AI settings."
         return None
+
+    def _private_ai_service_stopped() -> bool:
+        """Whether the desktop app's own AI service is the model and is not running."""
+        manager = ai_state.get("manager")
+        return (
+            manager is not None
+            and (ai_config := load_ai_config(settings)) is not None
+            and ai_config.source == "private"
+            and not manager.runtime.running()
+        )
 
     async def _apply_ai_setup() -> None:
         nonlocal settings
@@ -1335,6 +1400,11 @@ def create_app(
         # checked file to the AI folder; switching to it (".../use") is
         # serialized like every other AI change.
         if request.method == "PUT" and request.url.path == "/api/ai/my-models":
+            related = False
+        # Stopping "suggest alt text for all images" queues no work and
+        # changes no setting. Behind this lock it would wait a minute or
+        # more for a one-image check to finish before it could stop the run.
+        if request.method == "POST" and request.url.path.endswith("/images/alt-check-all/cancel"):
             related = False
         if (
             base_settings.desktop
@@ -2081,6 +2151,7 @@ def create_app(
             # public SSO/MFA origins. Scan mode still tightens to the exact
             # target origin before any page evidence is collected.
             allow_any_public_auth_origin=True,
+            minimize_window=config.browser_minimized,
         )
         try:
             pending = sign_ins.add(
@@ -2327,6 +2398,7 @@ def create_app(
                 "status": run.status,
                 "error": None,
                 "browser_backgrounded": False,
+                "browser_minimized": False,
             },
             status_code=201,
             headers={"Cache-Control": "no-store"},
@@ -2420,6 +2492,7 @@ def create_app(
                     "status": run.status,
                     "error": run.error,
                     "browser_backgrounded": run.browser_backgrounded,
+                    "browser_minimized": run.browser_minimized,
                 },
                 headers={"Cache-Control": "no-store"},
             )
@@ -2443,6 +2516,7 @@ def create_app(
                     )
                 ),
                 "browser_backgrounded": False,
+                "browser_minimized": False,
             },
             headers={"Cache-Control": "no-store"},
         )
@@ -3015,6 +3089,16 @@ def create_app(
             raise HTTPException(
                 status_code=409,
                 detail="Stop the scan before you delete this report.",
+            )
+        if alt_runner.active_scan_id == scan_id:
+            # The same reason as a running scan: the run would go on writing
+            # suggestions for a report that is being deleted.
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Stop suggesting alt text for this report before deleting it. "
+                    "The Stop button is in the report's Images tab."
+                ),
             )
         with get_conn() as conn:
             existing = conn.execute(
@@ -3875,8 +3959,12 @@ def create_app(
 
     # The report's Images tab: every image the scan saw, in three groups, with
     # a verdict on its alt text (audit/web/image_inventory.py). Asking the
-    # local model about one image is a separate POST a person makes with a
-    # button; nothing here calls a model on its own.
+    # local model is a separate POST a person makes with a button: for one
+    # image (its row's button), or for every image in the report that has no
+    # suggestion yet (the tab's "Suggest alt text for all images" button,
+    # audit/web/alt_check_all.py, 2026-12-08). Nothing here calls a model on
+    # its own, and both buttons go through the same guards and the same
+    # one-image check (alt_check_all.check_one).
     # The check sends the saved image, its OCR text and nearby page text to
     # the model, and the Images tab says that stays on this computer. So it
     # runs only against a literal loopback Ollama address, the same rule as
@@ -3943,104 +4031,99 @@ def create_app(
         scan is still running, for a protected scan (its images do not leave
         the protected store), and when no model is set. A timeout or an
         unusable answer saves nothing and says so; the tab keeps working.
+        While "suggest alt text for all images" is working, this waits for
+        the image that run is on, then takes the model before the run's next
+        image.
         """
-        from audit.analyzer.vlm.alt_check import AltCheckInput, OllamaError
-
         with get_conn() as conn:
             scan = _load_scan_or_404(conn, scan_id)
             _require_ended_report(scan)
             target = image_inventory.check_target(conn, scan_id, image_id)
         if _protected_scan_owner(resolved_db, scan_id) is not None:
-            raise HTTPException(
-                status_code=403,
-                detail="Images in a protected report are not sent to a model.",
-            )
+            raise HTTPException(status_code=403, detail=alt_check_all.PROTECTED_DETAIL)
         if target is None:
             raise HTTPException(status_code=404, detail="This image is not in this report")
         factory = app.state.alt_checker_factory
         if factory is None:
-            raise HTTPException(
-                status_code=503,
-                detail=(
-                    "No local model is set up to check alt text. "
-                    "Ask the person who runs Axcess to set one."
-                ),
-            )
-        manager = ai_state.get("manager")
-        if (
-            manager is not None
-            and (ai_config := load_ai_config(settings)) is not None
-            and ai_config.source == "private"
-            and not manager.runtime.running()
-        ):
+            raise HTTPException(status_code=503, detail=alt_check_all.NO_MODEL_DETAIL)
+        if _private_ai_service_stopped():
             # Said plainly, not as "did not give a usable answer": nothing
             # was asked, because the service is not running.
-            raise HTTPException(
-                status_code=503,
-                detail=(
-                    "The private AI service is not running. Start it in Settings → "
-                    "AI features, then try again."
-                ),
-            )
-        if not target.can_check:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "The model cannot look at this image: it is drawn in the page code (SVG) "
-                    "or was not saved. Check its alt text by hand."
-                ),
-            )
-        full = blob_store.path_for(str(target.blob_path)).resolve()
+            raise HTTPException(status_code=503, detail=alt_check_all.SERVICE_STOPPED_DETAIL)
         try:
-            full.relative_to(blob_store.root.resolve())
-            image_bytes = full.read_bytes()
-        except (ValueError, OSError) as exc:
-            raise HTTPException(
-                status_code=422, detail="The saved copy of this image is missing."
-            ) from exc
-        given = AltCheckInput(
-            alt_text=target.alt_text,
-            image_text=target.image_text,
-            context_snippet=target.context_snippet,
-        )
-        try:
-            # trust_env=False: proxy settings in the environment
-            # (HTTP_PROXY, ALL_PROXY) must not route the image and page text
-            # through another computer; the service is on this computer.
-            open_client = getattr(factory, "open_client", None)
-            client_cm = open_client() if open_client else httpx.AsyncClient(trust_env=False)
-            async with client_cm as client:
-                checker = factory(client)
-                answer = await asyncio.wait_for(
-                    checker.check(image_bytes, given),
-                    timeout=settings.alt_check_timeout_s,
-                )
-        except TimeoutError as exc:
-            raise HTTPException(
-                status_code=504,
-                detail="The local model took too long to answer. Try again later.",
-            ) from exc
-        except (OllamaError, httpx.HTTPError) as exc:
-            log.warning("alt_check.failed", scan_id=scan_id, image_id=image_id, error=str(exc))
-            raise HTTPException(
-                status_code=502,
-                detail="The local model did not give a usable answer. Nothing was saved.",
-            ) from exc
+            await alt_runner.check_now(scan_id=scan_id, target=target, factory=factory)
+        except alt_check_all.AltCheckError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
         with get_conn() as conn:
-            image_inventory.save_check(
-                conn,
-                scan_id=scan_id,
-                image_id=image_id,
-                verdict=answer.verdict,
-                reason=answer.reason,
-                suggestion=answer.suggestion,
-                model=answer.model,
-                prompt_version=answer.prompt_version,
-            )
             row = image_inventory.get_report_image(conn, scan_id, image_id)
         if row is None:
             raise HTTPException(status_code=404, detail="This image is not in this report")
         return JSONResponse(row.model_dump())
+
+    def _alt_check_all_blocked(
+        scan: dict[str, Any], scan_id: int
+    ) -> alt_check_all.BlockedReason | None:
+        """The one-image check's guards, as the reason a run cannot start.
+
+        In the order ``api_check_image_alt`` applies them, so the two buttons
+        refuse the same reports for the same reason.
+        """
+        if not _is_ended_report(scan):
+            return "not_a_report"
+        if _protected_scan_owner(resolved_db, scan_id) is not None:
+            return "protected"
+        if app.state.alt_checker_factory is None:
+            return "check_off"
+        if _private_ai_service_stopped():
+            return "service_stopped"
+        return None
+
+    @app.get("/api/scans/{scan_id:int}/images/alt-check-all")
+    async def api_alt_check_all_status(scan_id: int) -> JSONResponse:
+        """Where "suggest alt text for all images" stands for this report.
+
+        Reads only: how many images a run would cover, whether one is
+        working, and how the last one ended. It never starts anything.
+        """
+        with get_conn() as conn:
+            scan = _load_scan_or_404(conn, scan_id)
+        status = await alt_runner.status(scan_id, blocked=_alt_check_all_blocked(scan, scan_id))
+        return JSONResponse(status.model_dump())
+
+    @app.post("/api/scans/{scan_id:int}/images/alt-check-all", status_code=202)
+    async def api_alt_check_all_start(scan_id: int) -> JSONResponse:
+        """Start suggesting alt text for every image of this report that has none.
+
+        A person's explicit request from the Images tab, under the one-image
+        check's guards. The work goes on in this process after the answer is
+        sent; the status route says how far it is. Starting the report that
+        is already running changes nothing. Refused while another report's
+        run is working, and when no image is left to ask about.
+        """
+        with get_conn() as conn:
+            scan = _load_scan_or_404(conn, scan_id)
+        try:
+            blocked = _alt_check_all_blocked(scan, scan_id)
+            if blocked is not None:
+                raise alt_check_all.StartRefusedError(blocked)
+            await alt_runner.start(scan_id)
+        except alt_check_all.StartRefusedError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+        status = await alt_runner.status(scan_id)
+        return JSONResponse(status.model_dump(), status_code=202)
+
+    @app.post("/api/scans/{scan_id:int}/images/alt-check-all/cancel")
+    async def api_alt_check_all_cancel(scan_id: int) -> JSONResponse:
+        """Stop this report's run. The suggestions written so far stay saved.
+
+        Stopping when nothing is running, or when the run is another
+        report's, changes nothing and is not an error.
+        """
+        with get_conn() as conn:
+            scan = _load_scan_or_404(conn, scan_id)
+        await alt_runner.stop(scan_id)
+        status = await alt_runner.status(scan_id, blocked=_alt_check_all_blocked(scan, scan_id))
+        return JSONResponse(status.model_dump())
 
     @app.get("/api/scans/{scan_id:int}/images/export.zip")
     def api_scan_images_zip(scan_id: int) -> Response:
@@ -5381,8 +5464,8 @@ async def _run_local_login_background(
     try:
         run.status = "verifying_authentication"
         if not config.browser_headless and not run.session.window_open:
-            # "Show the scanning browser window" is on, and the sign-in window
-            # closed before the start. Open a visible window restored from the
+            # A visible browser was chosen (shown, or kept minimized), and the
+            # sign-in window closed before the start. Open a visible window restored from the
             # copy of the sign-in kept in memory; the scan runs there. With
             # the setting off, the headless handoff below reads the kept copy
             # itself.
@@ -5400,11 +5483,14 @@ async def _run_local_login_background(
             scan_pages = await run.session.switch_to_headless(config.workers)
             run.browser_backgrounded = True
         else:
-            # An explicit visible-browser preference keeps the original
-            # signed-in browser. Do not transfer or minimize its session.
+            # A visible browser, shown or kept minimized, is the original
+            # signed-in browser. Its session is never transferred.
             scan_pages = await run.session.prepare_background_scan_pages(config.workers)
             await run.session.discard_manual_auth_page()
             run.browser_backgrounded = False
+            if config.browser_minimized:
+                await run.session.keep_minimized(scan_pages)
+                run.browser_minimized = True
 
         # The crawl builds the checks, the same ones a public scan gets
         # (``build_page_checks``); this only says how to open pages: in the
@@ -6419,16 +6505,22 @@ def _saved_page_count(conn: sqlite3.Connection, scan_id: int) -> int:
     return int(row["n"]) if row is not None else 0
 
 
-def _require_ended_report(scan: dict[str, Any]) -> None:
-    """Guard the Images tab's alt check and ZIP, and the Pages visited CSV:
-    a report, not a live crawl.
+def _is_ended_report(scan: dict[str, Any]) -> bool:
+    """Whether this scan is a report, not a live crawl.
 
     A report is a completed scan or one that ended with saved pages, however
     it ended (the rule since 2026-11-14, ``sites.group_scans``). A running
-    scan is still adding pages and images, so it is refused until it ends.
+    scan is still adding pages and images.
     """
     ended = scan["status"] != "running"
-    if not (scan["status"] == "completed" or (ended and int(scan.get("page_count") or 0) > 0)):
+    return scan["status"] == "completed" or (ended and int(scan.get("page_count") or 0) > 0)
+
+
+def _require_ended_report(scan: dict[str, Any]) -> None:
+    """Guard the Images tab's alt checks and ZIP, and the Pages visited CSV:
+    a report, not a live crawl, so a running scan is refused until it ends.
+    """
+    if not _is_ended_report(scan):
         raise HTTPException(
             status_code=409,
             detail="This works once the scan has ended and saved pages.",

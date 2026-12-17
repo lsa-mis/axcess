@@ -135,7 +135,7 @@ export default function ReportWorkspaceNav({
   return (
     <Tabs
       mode="nav"
-      attached
+      slides
       label="Report views"
       className="mt-0"
       value={active.key}

@@ -33,7 +33,7 @@ export default function ScopeLine({
   // Messages (Level AA).
   if (state === "idle") {
     return (
-      <StatusMessage id={id} className="text-sm font-semibold text-umich-blue" innerClassName="flex items-start gap-2">
+      <StatusMessage id={id} className="text-sm font-semibold text-fg-accent" innerClassName="flex items-start gap-2">
         <span>{SUMMARY.siteEmpty}</span>
       </StatusMessage>
     );

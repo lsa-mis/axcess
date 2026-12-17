@@ -90,6 +90,11 @@ class ScanFormSettings(BaseModel):
     skip_vlm: bool
     static_only: bool
     show_browser: bool
+    # "Open but minimized": with ``show_browser``, the browser's windows are
+    # kept minimized (2026-12-14). Only counts with ``show_browser``, as
+    # ``send_empty_forms`` only counts with the form check. A client that
+    # sends nothing gets a window it can see, as before.
+    minimize_browser: bool = False
     scan_engine: Literal["axe", "alfa", "both"]
     skip_interaction: bool
     skip_keyboard: bool
@@ -217,6 +222,8 @@ def snapshot_from_config(
         skip_vlm=not _flag(config, "vlm_enabled", default=False),
         static_only=not _flag(config, "js_eager", default=True),
         show_browser=not _flag(config, "browser_headless", default=True),
+        # Absent from scans made before the choice: they were not minimized.
+        minimize_browser=_flag(config, "browser_minimized", default=False),
         scan_engine=engine,
         skip_interaction=not _flag(config, "interaction_checks_enabled", default=True),
         skip_keyboard=not _flag(config, "keyboard_probe_enabled", default=True),
@@ -398,6 +405,7 @@ def build_crawl_config(
         # "unchecked", so the form field is the inversion.
         js_eager=not bool(form.get("static_only")),
         browser_headless=not bool(form.get("show_browser")),
+        browser_minimized=bool(form.get("show_browser")) and bool(form.get("minimize_browser")),
         axe_enabled=scan_engine in {"axe", "both"},
         axe_level=str(form.get("axe_level", "AA")).upper(),
         wcag_version=form.get("wcag_version", DEFAULT_WCAG_VERSION),

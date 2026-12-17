@@ -361,7 +361,7 @@ function SearchPanel({ onClose, scanId }: { onClose: () => void; scanId?: number
 
   return (
     <>
-      <div className="relative z-10 w-full max-w-xl overflow-hidden rounded-xl border border-border bg-surface-raised shadow-2xl">
+      <div className="ax-pop relative z-10 w-full max-w-xl overflow-hidden rounded-xl border border-edge bg-surface-raised shadow-raised">
         <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
           <input
@@ -387,7 +387,7 @@ function SearchPanel({ onClose, scanId }: { onClose: () => void; scanId?: number
             aria-label="Search"
             className="min-w-0 flex-1 bg-transparent text-base text-fg outline-none placeholder:text-fg-subtle"
           />
-          <kbd className="hidden shrink-0 rounded-2xs border border-border bg-surface-muted px-1.5 py-0.5 text-2xs text-fg-subtle sm:inline">
+          <kbd className="hidden shrink-0 rounded-2xs border border-edge bg-surface-muted px-1.5 py-0.5 text-2xs text-fg-subtle sm:inline">
             <span aria-hidden>esc</span>
             <span className="sr-only">Escape closes Search. </span>
           </kbd>
@@ -454,14 +454,14 @@ function SearchPanel({ onClose, scanId }: { onClose: () => void; scanId?: number
 
         <div className="flex items-center gap-3 border-t border-border px-3 py-2 text-2xs text-fg-subtle">
           <span className="inline-flex items-center gap-1">
-            <kbd className="rounded-2xs border border-border bg-surface-muted px-1 py-0.5">
+            <kbd className="rounded-2xs border border-edge bg-surface-muted px-1 py-0.5">
               <span aria-hidden>↑↓</span>
               <span className="sr-only">Up and Down arrows</span>
             </kbd>{" "}
             move<span className="sr-only">. </span>
           </span>
           <span className="inline-flex items-center gap-1">
-            <kbd className="rounded-2xs border border-border bg-surface-muted px-1 py-0.5">
+            <kbd className="rounded-2xs border border-edge bg-surface-muted px-1 py-0.5">
               <span aria-hidden>↵</span>
               <span className="sr-only">Enter</span>
             </kbd>{" "}
@@ -485,7 +485,7 @@ function SearchPanel({ onClose, scanId }: { onClose: () => void; scanId?: number
         type="button"
         aria-label="Close search"
         onClick={onClose}
-        className="absolute inset-0 h-full w-full cursor-default bg-black/40"
+        className="absolute inset-0 h-full w-full cursor-default bg-scrim backdrop-blur-[3px]"
       />
     </>
   );

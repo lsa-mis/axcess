@@ -427,7 +427,11 @@ def list_report_images(
 
 
 def all_report_images(conn: sqlite3.Connection, scan_id: int) -> list[ReportImage]:
-    """Every image of the report, worst verdict first, for the ZIP export."""
+    """Every image of the report, worst verdict first.
+
+    For the ZIP export, and for the order "suggest alt text for all images"
+    works in (:mod:`audit.web.alt_check_all`).
+    """
     rows = _build_rows(conn, scan_id)
     rows.sort(key=lambda row: (_VERDICT_ORDER[row.verdict], -row.page_count, row.image_id))
     return rows
@@ -519,6 +523,21 @@ def check_target(conn: sqlite3.Connection, scan_id: int, image_id: int) -> Check
         ),
         context_snippet=snippet,
     )
+
+
+def has_suggestion(conn: sqlite3.Connection, scan_id: int, image_id: int) -> bool:
+    """Whether the model has already suggested alt text for this image in this report.
+
+    "Suggest alt text for all images" asks this before each image, so it
+    never writes over an answer a person asked for from the image's row
+    while the run was working. One row lookup, where a ``ReportImage`` would
+    cost every page of the scan.
+    """
+    row = conn.execute(
+        "SELECT suggestion FROM alt_text_checks WHERE scan_id = ? AND image_id = ?",
+        (scan_id, image_id),
+    ).fetchone()
+    return row is not None and bool(row["suggestion"])
 
 
 def save_check(

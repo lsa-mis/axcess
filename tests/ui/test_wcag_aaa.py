@@ -425,6 +425,150 @@ async def test_focus_is_never_under_the_top_bar(
     assert not covered, "\n".join(sorted(set(covered)))
 
 
+# The controls a Tab stop leaves hidden: for the focused control, named when any
+# of three points along its middle shows something from outside its own cell (a
+# heading's "?" button sits on the end of its sort button, on purpose). A control
+# wider than the window, the saved copy and a link over more than one line have
+# no such middle, so they are left out.
+_FOCUS_COVERED = """() => {
+  const el = document.activeElement;
+  if (!el || el === document.body || el.tagName === 'IFRAME') return null;
+  const cell = el.closest('th, td');
+  if (!cell || el.getClientRects().length !== 1) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width > innerWidth - 40) return null;
+  const y = r.top + r.height / 2;
+  const hidden = [r.left + 3, r.left + r.width / 2, r.right - 3].filter((x) => {
+    const top = document.elementFromPoint(x, y);
+    return !top || !(cell.contains(top) || top.contains(el));
+  }).length;
+  const name = (el.innerText || el.getAttribute('aria-label') || el.tagName).trim();
+  return hidden ? `${name.slice(0, 40)}: ${hidden} of 3 points hidden` : null;
+}"""
+
+
+@pytest.mark.parametrize("screen", ["/scans", "issues", "documents"])
+async def test_focus_in_a_table_is_never_behind_its_pinned_column(
+    live_server: tuple[str, int], new_page: Any, report: tuple[int, int], screen: str
+) -> None:
+    """SC 2.4.11 Focus Not Obscured, Level AA, at 320 px (400% zoom of 1280).
+
+    A table's first column stays put while the rest scrolls under it, and a
+    browser takes a control under it to be in view. Until December 2026, Tab
+    on Reports at this width moved to "Issue types", "Pages" and "Open latest
+    scan" with each one wholly behind the Site column.
+    """
+    base, _ = live_server
+    scan_id, _page_id = report
+    path = screen if screen.startswith("/") else f"/scans/{scan_id}/{screen}"
+    page = await new_page(viewport={"width": 320, "height": 720})
+    await page.goto(f"{base}/app{path}", wait_until="networkidle")
+    covered = []
+    reached = 0
+    for _ in range(70):
+        await page.keyboard.press("Tab")
+        reached += await page.evaluate("Number(!!document.activeElement.closest('table'))")
+        if hit := await page.evaluate(_FOCUS_COVERED):
+            covered.append(hit)
+    await page.context.close()
+    if screen == "/scans":
+        assert reached, "Tab never reached the Reports table"
+    assert not covered, "\n".join(sorted(set(covered)))
+
+
+# Words that end past the window's edge or past the card that clips them, that
+# run under New scan in the top bar, or that leave the fill of the chosen tab.
+# Text in a table that scrolls by itself is left out (SC 1.4.10 excepts data
+# tables), and so is text cut with dots on purpose, whose whole words are in
+# a tooltip or on the page it opens.
+_TEXT_RUNS_OUT = """() => {
+  const out = [];
+  if (document.documentElement.scrollWidth > document.documentElement.clientWidth) {
+    out.push(`the page scrolls sideways: ${document.documentElement.scrollWidth} px`);
+  }
+  for (const fill of document.querySelectorAll('nav ul > li[aria-hidden=true]')) {
+    const tab = fill.parentElement.querySelector('[aria-current=page]');
+    const short = tab ? tab.getBoundingClientRect().right - fill.getBoundingClientRect().right : 0;
+    if (short > 1) out.push(`${tab.textContent.trim()}: its fill is ${Math.round(short)} px short`);
+  }
+  const newScan = document.querySelector('[role=banner] a[aria-label="Start a new scan"]');
+  const walker = document.createTreeWalker(document.querySelector('#root'), NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!node.textContent.trim()) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const r = range.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) continue;
+    let right = document.documentElement.clientWidth;
+    const inBar = node.parentElement.closest('[role=banner]');
+    if (inBar && newScan && newScan.offsetWidth && !newScan.contains(node)) {
+      right = newScan.getBoundingClientRect().left;
+      // A word that did not fit is on the next line, out of the logo's one line.
+      const line = node.parentElement.parentElement.getBoundingClientRect();
+      if (r.top >= line.bottom) continue;
+    }
+    let skip = false;
+    for (let e = node.parentElement; e && !skip; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      const hidden = cs.visibility === 'hidden' || cs.opacity === '0' || cs.clipPath !== 'none';
+      const scrolls = /auto|scroll/.test(cs.overflowX) && e.scrollWidth > e.clientWidth;
+      if (hidden || scrolls || cs.textOverflow === 'ellipsis' || cs.clip !== 'auto') skip = true;
+      const edge = e.getBoundingClientRect().right;
+      if (/hidden|clip/.test(cs.overflowX)) right = Math.min(right, edge);
+    }
+    const past = Math.round(r.right - right);
+    if (!skip && past > 1) out.push(`${node.textContent.trim().slice(0, 40)}: ${past} px cut off`);
+  }
+  return out;
+}"""
+
+# The four values SC 1.4.12 Text Spacing names, set the way a reader's own
+# style sheet would.
+_TEXT_SPACING = (
+    "* { line-height: 1.5 !important; letter-spacing: 0.12em !important;"
+    " word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }"
+)
+
+
+@pytest.mark.parametrize("spacing", ["", _TEXT_SPACING], ids=["as-set", "wide-spacing"])
+async def test_no_words_run_out_of_a_phone_screen(
+    live_server: tuple[str, int],
+    new_page: Any,
+    report: tuple[int, int],
+    seeded_db: tuple[Path, Path, int],
+    spacing: str,
+) -> None:
+    """SC 1.4.10 Reflow and SC 1.4.12 Text Spacing, both Level AA, at 320 px.
+
+    Until December 2026 an image's page and the Rule check groups were 361 px
+    wide, Coverage was 388 px with the check badges drawn over the names, and
+    with wider spacing the Issues page's scan notes ran out of their card.
+    """
+    base, _ = live_server
+    scan_id, _page_id = report
+    conn = connect(seeded_db[0])
+    try:
+        finding = conn.execute(
+            "SELECT id FROM findings WHERE scan_id = ? LIMIT 1", (scan_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    assert finding is not None, "the seeded report has no image finding to open"
+    screens = [*_screens(*report), f"/scans/{scan_id}/findings/grouped", f"/findings/{finding[0]}"]
+    problems = []
+    for path in screens:
+        page = await new_page(viewport={"width": 320, "height": 720})
+        await page.goto(f"{base}/app{path}", wait_until="networkidle")
+        if spacing:
+            await page.add_style_tag(content=spacing)
+            # The top bar's trail is measured again, in the next frame.
+            await page.wait_for_timeout(300)
+        problems += [f"{path}: {text}" for text in await page.evaluate(_TEXT_RUNS_OUT)]
+        await page.context.close()
+    assert not problems, "\n".join(sorted(set(problems)))
+
+
 async def test_focus_inside_the_saved_copy_shows_a_ring(
     live_server: tuple[str, int], new_page: Any, report: tuple[int, int]
 ) -> None:
@@ -510,6 +654,29 @@ async def test_not_found_has_a_level_one_heading(
         page.get_by_role("heading", level=1, name="Page not found")
     ).to_be_visible()
     await page.context.close()
+
+
+async def test_no_plain_element_carries_a_name(
+    live_server: tuple[str, int], new_page: Any, report: tuple[int, int]
+) -> None:
+    """SC 4.1.2 Name, Role, Value, Level A: ARIA 1.2 forbids a name on an
+    element with no role, and screen readers often leave it out. Each
+    occurrence on a page's details was a named ``div`` that a link moves focus
+    to, so the reader was not told where they were. axe only asks for a review
+    of this, so its own runs pass."""
+    base, _ = live_server
+    problems = []
+    for path in _screens(*report):
+        page = await _open(new_page, base, path)
+        found = await page.evaluate(
+            """() => [...document.querySelectorAll('[aria-label], [aria-labelledby]')]
+              .filter((e) => !e.hasAttribute('role')
+                && /^(DIV|SPAN|P|CODE|STRONG|EM|B|I|PRE|SMALL|TIME|DT|DD)$/.test(e.tagName))
+              .map((e) => e.outerHTML.slice(0, 120))"""
+        )
+        problems += [f"{path}: {html}" for html in found]
+        await page.context.close()
+    assert not problems, "\n".join(problems)
 
 
 async def test_header_separators_are_drawn_not_typed(

@@ -12,6 +12,7 @@ import ExportMenu from "../components/ExportMenu";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
 import {
   Cell,
+  PINNED,
   Row,
   RowHeader,
   SortHeader,
@@ -853,13 +854,14 @@ function IssueTable({
                 align={column === "Priority" ? "left" : undefined}
                 sort={sort}
                 onSort={onSort}
+                data-pinned={column === "Issue" || undefined}
                 className={cn(
                   "px-1.5",
                   // The row header under it (RowHeader) keeps the shared 16px,
                   // so the heading does too, and "Issue type" starts on the
                   // same line as the issue types (the developer's report,
                   // 2026-11-16).
-                  column === "Issue" && "sticky left-0 z-[1] bg-surface-muted px-4",
+                  column === "Issue" && cn(PINNED, "z-[2] bg-surface-muted px-4"),
                   // A number column gets 12px at each side, not 6 and 12: the
                   // heading's words sat 6px from the left line and its arrow
                   // 12px from the right (measured, 2026-11-16), which read
@@ -1137,7 +1139,7 @@ function FindingTypePill({ type, hint = true }: { type: FindingType; hint?: bool
   return (
     <span
       title={hint ? FINDING_TYPE_HELP[type] : undefined}
-      className="inline-flex items-center justify-center whitespace-nowrap rounded-full border border-border-strong px-1.5 py-px text-2xs font-semibold text-fg"
+      className="inline-flex items-center justify-center whitespace-nowrap rounded-full border border-edge bg-fg/[0.07] px-2 py-px text-2xs font-semibold text-fg"
     >
       {FINDING_TYPE_LABELS[type]}
     </span>
@@ -1227,7 +1229,7 @@ function FindingTypeViewLink({
           note: "Every occurrence from the rule checks (axe and Alfa), grouped by WCAG criterion, with its page and element.",
         };
   return (
-    <p className="flex flex-wrap items-center gap-x-2 border-b border-border px-3 py-1 text-xs text-fg-muted">
+    <p className="flex flex-wrap items-center gap-x-2 px-4 py-1 text-xs text-fg-muted">
       <Link
         to={view.to}
         className="inline-flex min-h-target items-center font-semibold text-umich-blue underline underline-offset-2"

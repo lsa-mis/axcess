@@ -119,7 +119,8 @@ its rule engine. Under Advanced settings you can:
   each check only the pages the scan opens in the browser (pages that need
   scripts to show their content), and every page read as plain HTML is
   listed as not checked, with the reason;
-- show the scanning browser window;
+- choose where the scanning browser is: hidden (the default), shown, or open
+  but minimized;
 - turn the image and click-through layers on or off.
 
 Every report shows the number of pages or images actually checked, not merely

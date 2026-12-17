@@ -153,13 +153,14 @@ const FORMAT_BADGES: {
   format: ExportFormat;
   badge: string;
   /** The badge's tint. The badge is decorative (the label names the format),
-   *  but its text still clears 7:1 on its tint in every theme. */
+   *  but its text still clears 7:1 on its tint in every theme, also while its row
+   *  is highlighted (blue words on the blue tint did not, in dark). */
   tone: string;
 }[] = [
-  { format: "xlsx", badge: "XLSX", tone: "bg-umich-blue/10 text-umich-blue" },
+  { format: "xlsx", badge: "XLSX", tone: "bg-umich-blue/10 text-fg" },
   // Directly under the other Excel file, sharing its badge: see the
   // component's comment on the ITS technical review.
-  { format: "its", badge: "XLSX", tone: "bg-umich-blue/10 text-umich-blue" },
+  { format: "its", badge: "XLSX", tone: "bg-umich-blue/10 text-fg" },
   { format: "audit", badge: "MD", tone: "bg-sev-info-bg text-sev-info" },
   // The fix brief sits beside the written report, the other Markdown file,
   // so the two are compared where they are chosen. Its badge says what it is
@@ -454,13 +455,13 @@ export default function ExportMenu({
         aria-labelledby={headingId}
         hidden={!open}
         className={cn(
-          "absolute z-30 mt-1.5 w-[23rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xs border border-border bg-surface-raised shadow-raised",
+          "ax-pop absolute z-30 mt-2 w-[23rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xs border border-edge bg-surface-raised shadow-raised",
           panelLeft === null && "right-0",
         )}
         style={panelLeft === null ? undefined : { left: panelLeft }}
       >
         <div className="border-b border-border px-4 pb-3 pt-3.5">
-          <h2 id={headingId} className="text-base font-semibold leading-6 text-fg">
+          <h2 id={headingId} className="section-title">
             Export Report #{scanId}
           </h2>
           {facts && (

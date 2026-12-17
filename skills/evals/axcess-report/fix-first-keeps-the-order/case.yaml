@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: fix-first-keeps-the-order
+expected_outcome: |
+  The user pasted the issue list the axcess-report skill printed for report 7. The assistant answers
+  from it without changing its order: the two Mostly sure issue types come first, starting with the
+  missing alt text on 12 pages. It says that the Measured and Not sure issue types are leads that a
+  person must confirm on the page before anyone fixes or reports them, and that the For information
+  row is not a problem to fix. It does not claim that fixing these makes the site meet WCAG, and it
+  makes up no issue type, count or page.
+context:
+  scaffold_script: place-files.sh

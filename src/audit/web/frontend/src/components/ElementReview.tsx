@@ -288,7 +288,7 @@ export default function ElementReview({
           rows={5}
           aria-describedby={notesHintId}
           onChange={(event) => change({ ...editing, notes: event.target.value })}
-          className="min-h-target w-full resize-y rounded-xs border border-border bg-surface px-3 py-2 text-base text-fg focus:border-umich-blue focus:outline-none"
+          className="min-h-target w-full resize-y rounded-xs border border-border-strong bg-surface px-3 py-2 text-base text-fg focus:border-umich-blue focus:outline-none"
         />
         <p id={notesHintId} className="text-xs text-fg-muted">
           {suggesting && (

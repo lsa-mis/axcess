@@ -214,7 +214,7 @@ export default function ScanSummaryCard({
   }, [digest]);
 
   return (
-    <div className={cn("rounded-xs border border-border bg-surface shadow-card", className)}>
+    <div className={cn("ax-panel", className)}>
       <aside
         ref={scrollRef}
         aria-labelledby="scan-summary-title"
@@ -228,7 +228,7 @@ export default function ScanSummaryCard({
             id="scan-summary-title"
             ref={titleRef}
             tabIndex={-1}
-            className="text-base font-semibold text-fg focus:outline-none"
+            className="section-title focus:outline-none"
           >
             {SUMMARY.title}
           </h2>
@@ -237,8 +237,8 @@ export default function ScanSummaryCard({
               className={cn(
                 "inline-flex min-h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold",
                 unchanged
-                  ? "border-border bg-surface-muted text-fg-muted"
-                  : "border-umich-blue/30 bg-umich-blue/[0.06] text-fg",
+                  ? "border-edge bg-surface-muted text-fg-muted"
+                  : "border-edge bg-umich-blue/[0.06] text-fg",
               )}
             >
               {unchanged ? (
@@ -352,7 +352,7 @@ export default function ScanSummaryCard({
           more underneath. They cover nothing a keyboard can reach: the
           summary above holds no controls. */}
       {children && (
-        <div className="rounded-b-md border-t border-border bg-surface px-5 pb-5 pt-4 lg:sticky lg:bottom-0 lg:shadow-sticky-footer">
+        <div className="rounded-b-[7px] border-t border-border bg-surface px-5 pb-5 pt-4 lg:sticky lg:bottom-0 lg:shadow-sticky-footer">
           {children}
         </div>
       )}

@@ -89,7 +89,7 @@ export default function MethodCoverageLedger({
   return (
     <Card className={cn("overflow-hidden", className)}>
       <div className="px-4 pb-3 pt-4">
-        <h2 className="text-base font-semibold tracking-[-0.015em] text-fg">
+        <h2 className="section-title">
           What was checked
         </h2>
         <p className="mt-1 text-sm text-fg-muted">
@@ -231,6 +231,19 @@ function MethodRow({
  * the scan, so what it "found" is the evidence that only exists after a
  * control was used. Saying "none" there is a real result, not a gap, it means
  * nothing in this report is hiding behind a menu.
+ *
+ * So Click-Through counts the issue types with at least one occurrence found
+ * after a click: the rows whose ``click_through_occurrence_count`` is above 0.
+ * The server counts, of every occurrence a row reports, the ones with a
+ * ``revealed_by``, and tags a row "After clicking" in the Issues table's
+ * "Where it shows" column (``finding_types``) from that same count, so this
+ * line and the table name the same issue types. It used to look for
+ * ``revealed_by`` in ``row.locations`` instead, but that holds only the first
+ * three places, a sample: an issue type whose after-click occurrences all
+ * came later was missed, and this line could say that nothing appears only
+ * after a click while the table said "After clicking". The rule this rests on
+ * is the repo's own (AGENTS.md, Interface language, rule 5): "Keep text
+ * accurate to the code."
  */
 function findingsFor(
   method: ScanMethodCoverage,
@@ -239,9 +252,7 @@ function findingsFor(
   if (!rows || (method.state !== "checked" && method.state !== "partial")) return null;
 
   if (method.key === "interaction") {
-    const revealed = rows.filter((row) =>
-      row.locations.some((location) => location.revealed_by),
-    );
+    const revealed = rows.filter((row) => row.click_through_occurrence_count > 0);
     return revealed.length === 0
       ? {
           text: "Found: no occurrence in this report appears only after a click.",
@@ -277,12 +288,12 @@ function StateChip({ state }: { state: ScanMethodState }) {
       className={cn(
         "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-2xs font-semibold",
         ran
-          ? "border-ok/30 bg-ok-bg text-ok"
+          ? "border-edge bg-ok-bg text-ok"
           : state === "running"
             ? "border-umich-maize/60 bg-umich-maize/15 text-fg"
             : state === "not_run"
-              ? "border-sev-major/30 bg-sev-major-bg text-sev-major"
-              : "border-border bg-surface text-fg-muted",
+              ? "border-edge bg-sev-major-bg text-sev-major"
+              : "border-edge bg-surface-muted text-fg-muted",
       )}
     >
       <Icon className="h-3 w-3 shrink-0" strokeWidth={3} aria-hidden />

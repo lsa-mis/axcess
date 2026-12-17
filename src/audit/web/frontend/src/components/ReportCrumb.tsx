@@ -576,7 +576,9 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
               label: <CompactReportName site={report.site} id={report.id} />,
               title: report.site ? `Report #${report.id} · ${report.site}` : `Report #${report.id}`,
             }
-          : { to: "/scans", label: <span className="truncate">Reports</span>, title: "Reports" };
+          : // Never cut, as in the whole trail below: the top bar keeps room for
+            // it, with wider text spacing too (AppShell).
+            { to: "/scans", label: <span className="whitespace-nowrap">Reports</span>, title: "Reports" };
     return (
       <nav aria-label="Breadcrumb" className="min-w-0 text-sm">
         <ol className="-m-[3px] flex min-w-0 overflow-hidden p-[3px]">
@@ -696,26 +698,26 @@ function ReportName({
  * site's whole name fits, else "‹ Report #3".
  *
  * At 320 px the link has room for little more than the number. Cut like a
- * long crumb, the site shrank to a stub and the number was cut off too:
- * "‹ _ Report #" (round 3 of the screen reader pass). The number is what
- * tells two reports of one site apart, so it always shows whole, and the
- * site shows whole or not at all (the developer's answer of 2026-12-09; SC
- * 1.4.10 Reflow, Level AA). Done in CSS, with no measuring: the box is one
- * line tall and wraps, and the number comes first, so when the site does
- * not fit beside it, the site moves to the hidden second line. There it is
- * still read, in its place after the number ("Back to Report #3
- * shop.example"), and the name still contains the visible words (SC 2.5.3
- * Label in Name, Level A). The number has come first since 2026-12-15, as
- * in the full trail (see ``ReportName``); until then the site came first,
- * and the number was laid out first and drawn last with a reversed row.
- * The space before the site is kept with `whitespace-pre`: Chromium dropped
- * a plain one ("Back tolocalhost", heard 2026-12-09). Rejected: measuring
- * the width in a script, which needs a second drawing and a resize listener
- * for the same result.
+ * long crumb, the site shrank to a stub and the number was cut off too: "‹ _
+ * Report #" (round 3 of the screen reader pass). The number is what tells two
+ * reports of one site apart, so it always shows whole, and the site shows
+ * whole or not at all (the developer's answer of 2026-12-09; SC 1.4.10
+ * Reflow, Level AA). Done in CSS, with no measuring: the box is one line tall
+ * (24px: the number's tag is 23px) and wraps, and the number comes first, so
+ * when the site does not fit beside it, the site moves to the hidden second
+ * line. There it is still read, in its place after the number ("Back to
+ * Report #3 shop.example"), and the name still contains the visible words (SC
+ * 2.5.3 Label in Name, Level A). The number has come first since 2026-12-15,
+ * as in the full trail (see ``ReportName``); until then the site came first,
+ * and the number was laid out first and drawn last with a reversed row. The
+ * space before the site is kept with `whitespace-pre`: Chromium dropped a
+ * plain one ("Back tolocalhost", heard 2026-12-09). Rejected: measuring the
+ * width in a script, which needs a second drawing and a resize listener for
+ * the same result.
  */
 function CompactReportName({ site, id }: { site: string; id: number }) {
   return (
-    <span className="flex h-5 min-w-0 flex-wrap items-center overflow-hidden">
+    <span className="flex h-6 min-w-0 flex-wrap items-center overflow-hidden">
       <ScanTag id={id} />
       {site && (
         <span className="min-w-0 max-w-full truncate">
@@ -789,6 +791,11 @@ function useLongestFirstCap(
     // late web font changes every text's width.
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
     observer?.observe(list);
+    // Each crumb as well: wider text spacing, set in Settings or by the
+    // reader's own style sheet, widens the crumbs and leaves the line as it
+    // is, so the last crumb was cut off with no dots (SC 1.4.12 Text Spacing,
+    // Level AA). A cap that has settled changes no width, so this ends.
+    for (const crumb of Array.from(list.children)) observer?.observe(crumb);
     void document.fonts?.ready.then(fit);
     return () => observer?.disconnect();
   }, [listRef, trailText, setCap]);

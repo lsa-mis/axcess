@@ -48,7 +48,7 @@ function RunningScanBanner({ scan }: { scan: ScanSummary }) {
   const { found, percent } = share;
   const held = progress ? progress.stage === "waiting_for_connection" : Boolean(scan.waiting_for_connection);
   return (
-    <Card className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-umich-blue/30 bg-umich-blue/5 p-4">
+    <Card className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 bg-umich-blue/10 p-4">
       <div className="min-w-0 flex-1 basis-72">
         <p className="flex items-center gap-2 text-sm text-fg">
           <span

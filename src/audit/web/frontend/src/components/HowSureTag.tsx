@@ -30,8 +30,8 @@ export default function HowSureTag({
     <span
       title={help}
       className={cn(
-        "inline-flex items-center rounded-2xs px-2 py-0.5 text-2xs font-semibold",
-        quiet ? "border border-border bg-surface-muted text-fg-muted" : "bg-sev-major-bg text-sev-major",
+        "inline-flex items-center rounded-2xs border border-edge px-2.5 py-0.5 text-2xs font-semibold",
+        quiet ? "bg-fg/[0.07] text-fg-muted" : "bg-sev-major-bg text-sev-major",
       )}
     >
       {label}

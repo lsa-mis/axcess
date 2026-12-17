@@ -216,7 +216,7 @@ async def test_a_link_whose_focused_look_cannot_be_read_is_said_to_be_off_screen
         assert await page.evaluate(
             """() => {
                 const note = document.getElementById('inspect-box-note');
-                const saved = [...document.querySelectorAll('#inspect-panel-page p')]
+                const saved = [...document.querySelectorAll('main p')]
                     .find((p) => p.textContent.startsWith('A copy the scan saved.'));
                 const frame = document.querySelector('#inspect-panel-page iframe');
                 return saved.nextElementSibling === note

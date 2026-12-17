@@ -1,7 +1,10 @@
 """Ask the local model to judge one image's alt text and suggest better text.
 
-Used only by the report's Images tab, when a person asks for one image
-(``POST /api/scans/{id}/images/{image_id}/alt-check``). It is not part of a
+Used only by the report's Images tab, when a person asks: for one image
+(``POST /api/scans/{id}/images/{image_id}/alt-check``), or for every image of
+the report that has no suggestion yet, one image at a time
+(``POST /api/scans/{id}/images/alt-check-all``,
+:mod:`audit.web.alt_check_all`). It is not part of a
 scan: the scan's own classifier is :mod:`audit.analyzer.vlm.ollama`, and its
 model setting (``vlm_model``) is separate from this one
 (``alt_check_model``), so changing the model here cannot change how a
@@ -91,8 +94,9 @@ class OllamaAltChecker(OllamaBase):
         timeout_s: float = 90.0,
         backend: str = DEFAULT_BACKEND,
     ) -> None:
-        # One attempt: a person is waiting on the button, and the endpoint
-        # has its own deadline.
+        # One attempt: a person is waiting on the button, and the caller
+        # has its own deadline. A run over the whole report counts an
+        # unanswered image and moves on; asking again is the person's choice.
         super().__init__(
             client,
             model=model,

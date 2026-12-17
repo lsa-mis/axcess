@@ -90,4 +90,4 @@ async def test_a_first_scan_shows_on_reports_while_it_runs(
     await playwright_async.expect(site).to_be_visible(timeout=3000)
     await site.click()
     report = table.get_by_role("row").filter(has=page.get_by_role("link", name="Report #99"))
-    await playwright_async.expect(report.get_by_label("Scan status: Scanning")).to_be_visible()
+    await playwright_async.expect(report.get_by_text("Scan status: Scanning")).to_be_visible()

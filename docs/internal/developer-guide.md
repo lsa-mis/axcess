@@ -247,6 +247,7 @@ this folder's settings (`make run` has the same), which stops by itself after
 | `axcess occurrence set-status-many fixed 40 41 42`, `image set-status-many reviewing 3 4` | Change several statuses at once |
 | `axcess occurrence counts 12` | Occurrences by WCAG criterion, level, impact and status |
 | `axcess image list 12 --group without-alt-text`, `image show 12 5`, `image check-alt 12 5` | Every image with its alt text (by `image_id`); ask the AI model on this computer about one |
+| `axcess image check-all-alt 12`, `image check-all-alt-status 12`, `image check-all-alt-stop 12` | Ask the AI model on this computer about every image that has no suggestion yet; see how far it is; stop it |
 | `axcess image picture 12 5`, `occurrence screenshot 12 5 40`, `document picture 12 3` | Save a picture as a file (`--to`). An agent sees it in the answer |
 | `axcess image statuses 12`, `image show-text 3` | The images with text, by the number their status has |
 | `axcess page list 12`, `page show 12 5`, `page states 12 5`, `page code 12 5 --find "<button"` | The pages; one with its occurrences and images; how it looked after a click; a part of its saved code |

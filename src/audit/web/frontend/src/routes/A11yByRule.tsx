@@ -3,7 +3,6 @@ import ImpactChip from "../components/ImpactChip";
 import { Link, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
-  ChevronDown,
   ChevronRight,
   ExternalLink,
   Info,
@@ -16,6 +15,7 @@ import {
   Card,
   ElementCode,
   EmptyState,
+  GroupToggle,
   LinkButton,
   PageHeader,
   PageLink,
@@ -118,7 +118,7 @@ export default function A11yByRuleRoute() {
       />
 
       <Card
-        className="mb-4 border-umich-blue/30 bg-umich-blue/5 p-4"
+        className="mb-4 bg-umich-blue/10 p-4"
         role="note"
       >
         <div className="flex items-start gap-3">
@@ -224,56 +224,43 @@ function RuleGroupCard({
 
   return (
     <Card className="overflow-hidden">
-      {/* A heading round the button, as on Issues (Disclosure in ui.tsx) and
-          in the WAI-ARIA APG accordion pattern: someone who moves by heading
-          found the page's title and none of its groups (heard with Orca,
-          2026-12-08). SC 1.3.1 Info and Relationships (Level A). */}
-      <h2>
-        {/* eslint-disable-next-line react/forbid-elements -- Convert: a card-header disclosure, the job of Disclosure in ui.tsx */}
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          className="focus-inset flex min-h-target w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-muted/60"
-        >
-          <span className="flex items-center gap-3">
-            {open ? (
-              <ChevronDown className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
-            ) : (
-              <ChevronRight className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
-            )}
-            {group.impact && <ImpactChip value={group.impact} />}
-            <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-fg-muted">
-              {CHECK_LABEL[group.pipeline] ?? group.pipeline}
-            </span>
-            {group.pipeline === "alfa" && group.outcome_group && (
-              <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${group.outcome_group === "failed" ? "bg-sev-critical-bg text-sev-critical" : "bg-sev-minor-bg text-sev-minor"}`}>
-                {group.outcome_group === "failed" ? "Failed a standard test (ACT)" : `${REVIEW_TYPE_LABEL.expert_review} (Alfa cannot tell)`}
-              </span>
-            )}
-            <code className="font-mono text-base font-semibold text-fg">
-              {group.rule_id}
-            </code>
-            {group.wcag_sc && (
-              <span className="text-sm text-fg-muted">
-                WCAG {group.wcag_sc}
-                {group.wcag_level && ` · Level ${group.wcag_level}`}
-              </span>
-            )}
-          </span>
-          <span className="text-sm text-fg-muted">
+      <GroupToggle
+        open={open}
+        onToggle={() => setOpen((v) => !v)}
+        facts={
+          <>
             <strong className="text-fg">{group.violation_count}</strong>{" "}
             occurrence{group.violation_count !== 1 ? "s" : ""} on{" "}
             <strong className="text-fg">{group.page_count}</strong> page
             {group.page_count !== 1 ? "s" : ""}
+          </>
+        }
+      >
+        {group.impact && <ImpactChip value={group.impact} />}
+        <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-fg-muted">
+          {CHECK_LABEL[group.pipeline] ?? group.pipeline}
+        </span>
+        {group.pipeline === "alfa" && group.outcome_group && (
+          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${group.outcome_group === "failed" ? "bg-sev-critical-bg text-sev-critical" : "bg-sev-minor-bg text-sev-minor"}`}>
+            {group.outcome_group === "failed" ? "Failed a standard test (ACT)" : `${REVIEW_TYPE_LABEL.expert_review} (Alfa cannot tell)`}
           </span>
-        </button>
-      </h2>
+        )}
+        {/* Breaks inside the name only when one word is wider than the card. */}
+        <code className="min-w-0 font-mono text-base font-semibold text-fg [overflow-wrap:anywhere]">
+          {group.rule_id}
+        </code>
+        {group.wcag_sc && (
+          <span className="text-sm text-fg-muted">
+            WCAG {group.wcag_sc}
+            {group.wcag_level && ` · Level ${group.wcag_level}`}
+          </span>
+        )}
+      </GroupToggle>
 
       {open && (
         <div className="border-t border-border px-4 py-3">
           {group.help && (
-            <div className="mb-3 border-l-4 border-umich-blue bg-umich-blue/5 px-3 py-2">
+            <div className="mb-3 rounded-xs border border-edge bg-umich-blue/[0.08] px-4 py-3">
               <div className="flex items-start gap-2">
                 <Lightbulb
                   className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue"

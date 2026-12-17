@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { cn } from "../lib/cn";
 import { Button, ChangeMessage } from "./ui";
 import { TableBar, TableFoot } from "./table/Table";
 import { useTablePageSize } from "../hooks/usePreferences";
@@ -156,7 +157,7 @@ export function pageItems(page: number, pages: number): (number | null)[] {
  * ``aria-disabled``, so the pager adds that here.
  */
 const ARROW =
-  "min-w-target justify-center px-0 aria-disabled:cursor-not-allowed aria-disabled:border-border aria-disabled:bg-surface-muted aria-disabled:text-fg-subtle aria-disabled:opacity-60 aria-disabled:shadow-none aria-disabled:hover:border-border aria-disabled:hover:bg-surface-muted aria-disabled:active:translate-y-0";
+  "min-w-target justify-center px-0 aria-disabled:cursor-not-allowed aria-disabled:border-edge aria-disabled:bg-surface-muted aria-disabled:text-fg-subtle aria-disabled:opacity-60 aria-disabled:shadow-none aria-disabled:hover:border-edge aria-disabled:hover:bg-surface-muted aria-disabled:active:translate-y-0";
 
 /** The props of `TablePagination`, below; `PagedTable` takes them less `place`. */
 export type TablePaginationProps = {
@@ -281,8 +282,15 @@ export function TablePagination({
           ) : (
             <li key={item}>
               <Button
-                variant={item === page ? "primary" : "secondary"}
-                className="min-w-target justify-center px-3 tabular-nums"
+                // The current page is a chosen state, like the current tab, so
+                // it has the tab's fill and not the main button's: in dark
+                // mode that is maize, and a page number would be as loud as
+                // New scan.
+                variant="secondary"
+                className={cn(
+                  "min-w-target justify-center px-3 tabular-nums",
+                  item === page && "border-umich-blue bg-umich-blue text-fg-inverse hover:bg-umich-blue-600",
+                )}
                 aria-label={`Page ${item} of ${name}`}
                 aria-current={item === page ? "page" : undefined}
                 aria-disabled={disabled || undefined}

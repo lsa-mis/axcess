@@ -2306,7 +2306,7 @@
     "/api/scans/{scan_id}/images/{image_id}/alt-check": {
       "post": {
         "summary": "Api Check Image Alt",
-        "description": "Ask the local model about one image's alt text, keep and return its answer.\n\nA person's explicit request from the Images tab. Refused while the\nscan is still running, for a protected scan (its images do not leave\nthe protected store), and when no model is set. A timeout or an\nunusable answer saves nothing and says so; the tab keeps working.",
+        "description": "Ask the local model about one image's alt text, keep and return its answer.\n\nA person's explicit request from the Images tab. Refused while the\nscan is still running, for a protected scan (its images do not leave\nthe protected store), and when no model is set. A timeout or an\nunusable answer saves nothing and says so; the tab keeps working.\nWhile \"suggest alt text for all images\" is working, this waits for\nthe image that run is on, then takes the model before the run's next\nimage.",
         "operationId": "api_check_image_alt_api_scans__scan_id__images__image_id__alt_check_post",
         "parameters": [
           {
@@ -2320,6 +2320,70 @@
             "in": "path",
             "required": true,
             "schema": {"type": "integer", "title": "Image Id"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}},
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
+    "/api/scans/{scan_id}/images/alt-check-all": {
+      "get": {
+        "summary": "Api Alt Check All Status",
+        "description": "Where \"suggest alt text for all images\" stands for this report.\n\nReads only: how many images a run would cover, whether one is\nworking, and how the last one ended. It never starts anything.",
+        "operationId": "api_alt_check_all_status_api_scans__scan_id__images_alt_check_all_get",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}},
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      },
+      "post": {
+        "summary": "Api Alt Check All Start",
+        "description": "Start suggesting alt text for every image of this report that has none.\n\nA person's explicit request from the Images tab, under the one-image\ncheck's guards. The work goes on in this process after the answer is\nsent; the status route says how far it is. Starting the report that\nis already running changes nothing. Refused while another report's\nrun is working, and when no image is left to ask about.",
+        "operationId": "api_alt_check_all_start_api_scans__scan_id__images_alt_check_all_post",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          }
+        ],
+        "responses": {
+          "202": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}},
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
+    "/api/scans/{scan_id}/images/alt-check-all/cancel": {
+      "post": {
+        "summary": "Api Alt Check All Cancel",
+        "description": "Stop this report's run. The suggestions written so far stay saved.\n\nStopping when nothing is running, or when the run is another\nreport's, changes nothing and is not an error.",
+        "operationId": "api_alt_check_all_cancel_api_scans__scan_id__images_alt_check_all_cancel_post",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
           }
         ],
         "responses": {
@@ -3770,6 +3834,7 @@
           "rps": {"type": "number", "maximum": 5.0, "minimum": 0.1, "title": "Rps", "default": 1.0},
           "workers": {"type": "integer", "maximum": 8.0, "minimum": 1.0, "title": "Workers", "default": 4},
           "show_browser": {"type": "boolean", "title": "Show Browser", "default": false},
+          "minimize_browser": {"type": "boolean", "title": "Minimize Browser", "default": false},
           "whole_host": {"type": "boolean", "title": "Whole Host", "default": false},
           "include_subdomain": {"type": "boolean", "title": "Include Subdomain", "default": false},
           "ignore_robots": {"type": "boolean", "title": "Ignore Robots", "default": true},
@@ -4241,6 +4306,7 @@
           "skip_vlm": {"type": "boolean", "title": "Skip Vlm"},
           "static_only": {"type": "boolean", "title": "Static Only"},
           "show_browser": {"type": "boolean", "title": "Show Browser"},
+          "minimize_browser": {"type": "boolean", "title": "Minimize Browser", "default": false},
           "scan_engine": {"type": "string", "enum": ["axe", "alfa", "both"], "title": "Scan Engine"},
           "skip_interaction": {"type": "boolean", "title": "Skip Interaction"},
           "skip_keyboard": {"type": "boolean", "title": "Skip Keyboard"},

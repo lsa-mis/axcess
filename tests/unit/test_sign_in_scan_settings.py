@@ -60,6 +60,7 @@ def _both(**choices: Any) -> tuple[Any, Any]:
         {"static_only": True, "scan_engine": "alfa"},
         {"skip_rendered_storage": True, "skip_ocr": False, "image_analysis_acknowledged": True},
         {"all_pages": True, "show_browser": True, "skip_forms": False, "send_empty_forms": True},
+        {"show_browser": True, "minimize_browser": True},
     ],
 )
 def test_only_the_sign_in_settings_differ(choices: dict[str, Any]) -> None:

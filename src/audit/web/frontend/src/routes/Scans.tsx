@@ -36,6 +36,7 @@ import LinkMenu, { LINK_MENU_TRIGGER_CLASS } from "../components/LinkMenu";
 import {
   Cell,
   ColumnHeader,
+  PINNED,
   Row,
   RowHeader,
   SortHeader,
@@ -635,7 +636,11 @@ export default function ScansRoute() {
                       column="site"
                       kind="text"
                       wrap="words"
-                      className="sticky left-0 z-[2] bg-surface-muted md:min-w-[15.0625rem] pl-[calc(1rem+var(--target,44px)+0.25rem)]"
+                      data-pinned
+                      className={cn(
+                        PINNED,
+                        "z-[2] bg-surface-muted md:min-w-[15.0625rem] pl-[calc(1rem+var(--target,44px)+0.25rem)]",
+                      )}
                       {...sortProps}
                     >
                       {SORT_LABELS.site}
@@ -725,7 +730,7 @@ export default function ScansRoute() {
         <section className="mt-6" aria-labelledby="protected-reports-heading">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <h2 id="protected-reports-heading" className="text-lg font-semibold text-fg">
+              <h2 id="protected-reports-heading" className="section-title">
                 Sign-in scans
               </h2>
               <p className="mt-1 text-sm text-fg-muted">
@@ -806,8 +811,8 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
   const reportScans = site.scans.filter(isReport);
   return (
     <>
-      {/* An open site takes the shaded stripe whatever its place, so its
-          scan rows' white box stands out from it on every row. */}
+      {/* An open site takes one shade whatever its place, so its scan
+          rows' box stands out from it on every row (OPEN_SITE_SHADE). */}
       <Row index={index} className={cn(expanded && OPEN_SITE_SHADE)}>
         <RowHeader id={rowId} sticky className="min-w-52 max-w-xs py-1 font-normal">
           {/* The site's name toggles its scans too, not only the chevron:
@@ -948,8 +953,12 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
   );
 });
 
-/** The stripe an open site and its scan rows share. */
-const OPEN_SITE_SHADE = "bg-surface-subtle";
+/**
+ * The shade an open site and its scan rows share. In light it is the stripe's
+ * own colour. In dark it is darker than the card, so the box of scans stands
+ * out on it (see --c-surface-well in styles.css).
+ */
+const OPEN_SITE_SHADE = "bg-surface-well";
 
 /**
  * One cell's share of the box drawn around a site's scan rows, so the rows
@@ -958,8 +967,10 @@ const OPEN_SITE_SHADE = "bg-surface-subtle";
  * stay in the table's columns.
  *
  * A box cannot wrap table rows, so each cell paints its piece in a
- * `::before` layer behind its content: white, with the frame's edge on the
- * sides it touches, rounded at the box's four corners, and inset from the
+ * `::before` layer behind its content: white (in dark, lighter
+ * than the shade round it, because there a thing that stands up is lighter;
+ * once it was darker than the shade and read as a hole), with the
+ * frame's edge on the sides it touches, rounded at the box's four corners, and inset from the
  * table's edges so the open site's shade shows round it: 60px on the left,
  * so the box starts under the site's name like a nested list; 16px on the
  * right and at the foot; 8px at the top. The left inset was 16px, the same
@@ -993,7 +1004,7 @@ const SCAN_ROW_HEADER = "whitespace-nowrap py-1 pl-[4.75rem] text-xs font-normal
 const SCAN_ACTIONS = "flex items-center";
 const SCAN_ACTIONS_CELL = "pl-[0.4375rem]";
 /**
- * Delete's padding: 8px each side, half the shared button's 16px, so the
+ * Delete's padding: 8px each side, not the shared button's 20px, so the
  * row is narrower and "Compare with" can start where "Open latest scan"
  * does (the developer's request, 2026-11-20; it was 14px from 2026-11-16).
  * The button is still 44px tall and wider than 44px (SC 2.5.5 Target Size
@@ -1003,7 +1014,7 @@ const DELETE_PADDING = "px-2";
 
 function scanCardCell({ first, last, edge }: { first: boolean; last: boolean; edge?: "start" | "end" }): string {
   return cn(
-    "before:absolute before:-z-10 before:border-border before:bg-surface before:content-['']",
+    "before:absolute before:-z-10 before:border-border before:bg-surface before:content-[''] dark:before:bg-surface-muted",
     edge === "start" ? "before:left-[3.75rem] before:border-l" : "before:left-0",
     edge === "end" ? "before:right-4" : "before:right-0",
     "before:border-r",
