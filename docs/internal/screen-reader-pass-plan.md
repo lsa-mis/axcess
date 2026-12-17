@@ -275,3 +275,14 @@ same app code, when `ui-overhaul` held both branches. Run on this branch since:
 every unit test, and the UI tests of this branch, of dialogs, of downloads and
 of the routes. All passed. Not done: Orca on the redesigned screens. What was
 heard in the rounds above was the screens before the redesign.
+
+### The page inspector's bars and the breadcrumb, merged in (2026-12-17)
+
+`ui-overhaul` was merged in again, up to `aa3af789`: the page inspector's
+calmer bars, the View bar as it was without its line of text, and the
+breadcrumb that names the site before the report. The breadcrumb was the one
+conflict: wide screens follow `ui-overhaul`, and phones keep this branch's
+short back link. On the merged tree: 3,166 unit tests and 1,243 UI tests
+passed; one UI test failed, the API's recorded shape, which lacked the
+report's site address. It was fixed on `ui-overhaul` and passes here.
+Still not done: Orca on the redesigned screens.
