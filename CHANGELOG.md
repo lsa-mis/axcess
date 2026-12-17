@@ -344,6 +344,7 @@ merge.
 
 ### Fixed
 
+- Images and Pages visited have no empty space under their title.
 - **View larger image**, **Issue guidance**, **What do these terms mean?** and
   the other buttons that open a dialog open it each time you press them.
   Pressed again right after Escape, the dialog sometimes stayed shut.
