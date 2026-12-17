@@ -92,7 +92,7 @@ async def test_the_switch_is_off_under_the_document_check(
     )
     # Right after the document check, in the same list.
     names = (
-        await page.get_by_role("group", name="Checks", exact=True)
+        await page.get_by_role("region", name="Checks", exact=True)
         .get_by_role("switch")
         .evaluate_all(_SWITCH_LABELS)
     )
@@ -125,7 +125,7 @@ async def test_the_switch_works_in_a_sign_in_scan_with_its_own_hint(
         )
     )
     names = (
-        await page.get_by_role("group", name="Checks", exact=True)
+        await page.get_by_role("region", name="Checks", exact=True)
         .get_by_role("switch")
         .evaluate_all(_SWITCH_LABELS)
     )

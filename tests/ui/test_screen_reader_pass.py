@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -822,9 +823,16 @@ def test_a_criterions_status_counts_are_its_own(
     """Question 4: the counts were the whole report's ("Reviewing 30" led to 8)."""
     add_rule_check_findings(seeded_db[0], seeded_db[2])
     scan_id = seeded_db[2]
+    # One occurrence of another criterion, so the report holds more than 1.1.1.
+    with sqlite3.connect(seeded_db[0]) as conn:
+        conn.execute(
+            "UPDATE page_a11y_findings SET wcag_sc = '2.4.4', wcag_scs = '2.4.4' "
+            "WHERE id = (SELECT MIN(id) FROM page_a11y_findings WHERE scan_id = ?)",
+            (scan_id,),
+        )
     whole = client.get(f"/api/scans/{scan_id}/a11y").json()["by_status"]
     one = client.get(f"/api/scans/{scan_id}/a11y/findings?wcag_sc=1.1.1").json()
-    assert sum(one["by_status"].values()) == len(one["findings"])
+    assert sum(one["by_status"].values()) == len(one["findings"]) > 0
     assert sum(one["by_status"].values()) < sum(whole.values())
     filtered = client.get(f"/api/scans/{scan_id}/a11y/findings?wcag_sc=1.1.1&status=new").json()
     assert filtered["by_status"] == one["by_status"]
@@ -855,7 +863,9 @@ async def test_an_issue_types_pages_put_its_name_in_the_window_title(
     page = await new_page(viewport={"width": 1280, "height": 900})
     await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
     link = page.get_by_role("table").get_by_role("link").first
-    name = (await link.inner_text()).strip()
+    # The link's shown words, without ", full details" for screen readers.
+    name = (await link.evaluate("el => el.firstChild.textContent")).strip()
+    assert name
     await link.click()
     await expect(page).to_have_title(f"{name}, Issue evidence · Axcess")
 
@@ -906,7 +916,7 @@ async def test_a_page_with_no_title_is_named_by_its_address(
     await page.route(re.compile(r"/api/scans/\d+/issues/[^/?]+(\?|$)"), untitled)
     await page.goto(f"{base}{issue}/pages", wait_until="networkidle")
     # The row's first cell after its header is the page's address.
-    url = await page.locator("tbody tr").first.locator("td").first.inner_text()
+    url = await page.locator("tbody tr").first.locator("th + td").inner_text()
     address = await page.evaluate("u => new URL(u).pathname + new URL(u).search", url)
     await expect(page.get_by_role("link", name=f"Untitled, {address}")).to_be_visible()
 
@@ -1013,7 +1023,9 @@ async def test_an_images_pages_are_rows_named_by_page(
     await page.goto(f"{base}/app/scans/{scan_id}/images", wait_until="networkidle")
     await page.get_by_role("table").get_by_role("link").first.click()
     # The image's own name first, the words of its heading (round 3's question 2).
-    heading = (await page.get_by_role("heading", level=1).inner_text()).strip()
+    title = page.get_by_role("heading", level=1)
+    await expect(title).not_to_have_text("Images")
+    heading = (await title.inner_text()).strip()
     await expect(page).to_have_title(f"{heading}, Image · Axcess")
     table = page.get_by_role("table", name=re.compile("^Pages .* appears on$"))
     header = table.get_by_role("rowheader").first
@@ -1196,15 +1208,14 @@ async def test_a_criterion_square_says_not_in_your_filter_only_outside_it(
 
 
 async def test_reports_to_count_keeps_focus_when_the_counts_change(
-    live_server: tuple[str, int], new_page: Any
+    live_server: tuple[str, int], new_page: Any, choose_option: Any
 ) -> None:
     """A new choice put the page back to "Counting your reports" and took the menu away."""
     base, scan_id = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
     await page.goto(f"{base}/app/coverage/found", wait_until="networkidle")
     menu = page.get_by_role("combobox", name="Reports to count")
-    await menu.focus()
-    await menu.select_option(str(scan_id))
+    await choose_option(page, "Reports to count", str(scan_id))
     await expect(page.get_by_role("status").filter(has_text="Counting 1 report")).to_be_visible()
     await expect(menu).to_be_focused()
 
@@ -1316,6 +1327,9 @@ async def test_the_pairing_code_stays_when_the_identity_check_repeats(
     base, _scan_id = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
     await _sign_in_answers(page)
+    # A code can be made only while the report waits for a sign-in.
+    waiting = {**_SIGN_IN_SCAN, "protection_status": "awaiting_authentication"}
+    await page.route("**/api/protected-scans/70", lambda route: route.fulfill(json=waiting))
     await page.route(
         "**/api/protected-scans/70/agent-enrollments",
         lambda route: route.fulfill(
@@ -1335,7 +1349,7 @@ async def test_the_pairing_code_stays_when_the_identity_check_repeats(
     await expect(code).to_be_visible()
     # A tab that becomes visible asks for the identity check again, as the
     # 15-second repeat does.
-    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    await page.evaluate("document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))")
     await page.wait_for_load_state("networkidle")
     await expect(page.get_by_role("heading", name="Sign-in scan", level=1)).to_be_visible()
     await expect(code).to_be_visible()
@@ -1381,13 +1395,14 @@ async def test_a_sign_in_page_stays_on_view_while_the_same_person_is_checked_aga
         held.set_result(route)
 
     await page.route("**/api/protected-scans/identity-context", identity)
+    await page.clock.install()
     await page.goto(f"{base}/app/scans/70/protected/manual-checks", wait_until="networkidle")
     heading = page.get_by_role("heading", level=1)
     await expect(heading).to_be_visible()
     save = page.get_by_role("button", name=re.compile("^Save"))
     await save.first.focus()
-    # A tab that becomes visible asks again, as the 15-second repeat does.
-    await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    # The check repeats every 15 seconds: move the page's clock on, not wait.
+    await page.clock.fast_forward(15_000)
     pending = await asyncio.wait_for(held, timeout=10)
     await expect(page.get_by_text("Checking that you can open this sign-in scan")).to_have_count(0)
     await expect(heading).to_be_visible()
@@ -1553,7 +1568,7 @@ async def test_each_principles_squares_are_one_tab_stop_moved_by_arrow_keys(
     await page.keyboard.press("Control+Home")
     await expect(squares.first).to_be_focused()
     # Return still chooses; Tab then leaves for the next principle's grid.
-    await page.keyboard.press("Return")
+    await page.keyboard.press("Enter")
     await expect(squares.first).to_have_attribute("aria-pressed", "true")
     await page.keyboard.press("Tab")
     await expect(grids.nth(1).locator('button[tabindex="0"]')).to_be_focused()

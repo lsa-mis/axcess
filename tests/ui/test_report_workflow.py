@@ -1628,13 +1628,14 @@ async def test_images_table_has_a_severity_column_and_rows_do_not_overlap(
     )
     rows = table.get_by_role("row").filter(has=page.get_by_role("cell"))
     assert await rows.count() >= 2
-    # The first cell is the link alone; the severity is in its own cell.
-    first_cells = rows.locator("[role=cell]:first-child")
+    # The first cell names the row and is the link alone; the severity is
+    # in its own cell.
+    first_cells = rows.locator("[role=rowheader]:first-child")
     await playwright_async.expect(first_cells.first).to_have_text(re.compile(r"^Image #\d+$"))
     # Nothing in a row reaches outside it.
     spills = await rows.evaluate_all(
         "rows => rows.filter(r => { const b = r.getBoundingClientRect();"
-        " return [...r.querySelectorAll('[role=cell] *')].some(c => {"
+        " return [...r.querySelectorAll('[role=cell] *, [role=rowheader] *')].some(c => {"
         " const d = c.getBoundingClientRect();"
         " return d.bottom > b.bottom + 0.5 || d.top < b.top - 0.5; }); }).length"
     )
@@ -1708,7 +1709,9 @@ async def test_images_table_header_scrolls_sideways_with_its_rows(
     await page.wait_for_timeout(100)
     headers = table.get_by_role("columnheader")
     first_row = table.get_by_role("row").filter(has=page.get_by_role("cell")).first
-    cells = first_row.get_by_role("cell")
+    # The first cell is the row's header.
+    cells = first_row.locator("[role=rowheader], [role=cell]")
+    await playwright_async.expect(cells).to_have_count(8)
     for index in (0, 5, 7):
         header_box = await headers.nth(index).bounding_box()
         cell_box = await cells.nth(index).bounding_box()

@@ -1303,10 +1303,14 @@ async def test_every_spa_route_has_an_accurate_document_title(
         (f"/app/scans/{scan_id}/review", "Accessibility issues"),
         (f"/app/scans/{scan_id}/manual-checks", "Accessibility issues"),
         (f"/app/scans/{scan_id}/handoff", "Accessibility issues"),
-        (f"/app/scans/{scan_id}/pages/1", "Page details"),
+        # A page about one thing puts that thing first (useTitleSubjectName).
+        (f"/app/scans/{scan_id}/pages/1", "Home, Page details"),
         (f"/app/scans/{scan_id}/pages", "Pages visited"),
         (f"/app/scans/{scan_id}/issues", "Accessibility issues"),
-        (f"/app/scans/{scan_id}/issues/image:logo_adequate", "Issue evidence"),
+        (
+            f"/app/scans/{scan_id}/issues/image:logo_adequate",
+            "Logo alt text uses words from the logo, Issue evidence",
+        ),
         (f"/app/scans/{scan_id}/findings", "Images"),
         (f"/app/scans/{scan_id}/findings/grouped", "Images, grouped by issue type"),
         (f"/app/scans/{scan_id}/a11y", "Rule check issues by WCAG criterion"),
