@@ -165,6 +165,10 @@ merge.
   the number on the highlight matches it, and a screen reader also hears the
   page state. HTML view steps the same way. "N more occurrences are in
   another page state" now names only what the buttons cannot reach.
+- Page inspector: on a page with one flagged element, **Show element** is
+  now **Scroll to element**, which is what it does. It scrolls back to the
+  element and keeps focus on the button; Tab into the copy moves focus onto
+  the element.
 - Page inspector: HTML view's line ("Page code (DOM), as the browser built
   it", how many elements are marked, whether the code was cut short) is in
   the View bar too, where Page view's notes are.

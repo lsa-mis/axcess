@@ -8,8 +8,8 @@ import { cn } from "../lib/cn";
  * the count saying where the reader is, and "Previous element" and "Next
  * element" through them in page order. One control for both views of a
  * page, the saved copy (Inspector) and its page code (DomSource), so they
- * cannot drift apart. One element gets "Show element" in place of Previous
- * and Next.
+ * cannot drift apart. One element gets "Scroll to element" in place of
+ * Previous and Next.
  *
  * The buttons move the highlight and keep focus on the button, so the
  * reader can press again and again; a screen reader hears each element in
@@ -47,7 +47,7 @@ import { cn } from "../lib/cn";
  *   each time.
  *
  * The buttons say what they do in their own words, verb or place and
- * object: "Previous element", "Next element", "Show element" (repo rule:
+ * object: "Previous element", "Next element", "Scroll to element" (repo rule:
  * Interface language rule 8). Those words are the whole
  * accessible name, with no aria-label: the first version showed "Previous"
  * and named it "Previous flagged element" in an aria-label, which the rule
@@ -102,7 +102,7 @@ import { cn } from "../lib/cn";
  *   still being counted: a screen reader waits for the final text rather than
  *   reading each step of it (aria-busy).
  * - ``more`` says other page states may hold elements not counted yet, so one
- *   element so far still gets Previous and Next. "Show element" would be
+ *   element so far still gets Previous and Next. "Scroll to element" would be
  *   replaced under the reader a moment later, and their focus lost with it.
  *
  * ``noun`` names the steps when they are not flagged elements: opened from
@@ -138,9 +138,23 @@ export default function FlaggedStepper({
   className?: string;
 }) {
   const many = count > 1 || more;
-  // How many times "Show element" has been pressed for this one element.
+  // "Scroll to element", for a page with one flagged element, scrolls the
+  // copy (or the page code) back to it and keeps focus on the button. The
+  // copy opens at the element, so it is the way back after scrolling away.
+  // Named for what it does (2026-12-17, the developer's choice): it was
+  // "Show element", which sounded like it took the reader to the element,
+  // but focus stays here, so a screen reader user pressed it and heard only
+  // the count again. Keyboard focus reaches the element by Tab into the
+  // copy, as the component comment says. Rejected: removing the button,
+  // which would leave no quick way back after scrolling, worst in HTML view,
+  // where page code can run to 40,000 lines; and keeping the old name. The
+  // name says the button's purpose (SC 2.4.6 Headings and Labels, Level AA)
+  // in its visible words alone, with no aria-label (SC 2.5.3 Label in Name,
+  // Level A; Interface language rule 8).
+  //
+  // How many times it has been pressed for this one element.
   // Previous and Next change the count, so a screen reader hears each step;
-  // "Show element" changed nothing a screen reader could hear, and Orca
+  // this button changed nothing a screen reader could hear, and Orca
   // said nothing at all when it was pressed (checked in Orca 50 with
   // Firefox, 2026-12-02). So once pressed, the count says what Previous
   // and Next would ("Flagged element 1 of 1"), the same words for the same
@@ -150,7 +164,7 @@ export default function FlaggedStepper({
   // is not announced, and replacing the whole element (a new React key)
   // reached Orca only as a new child of the status, which it skips (see
   // StatusMessage; checked with AT-SPI events, 2026-12-02). Focus stays on the
-  // button, as above. Rejected: moving focus to the element on Show element, which
+  // button, as above. Rejected: moving focus to the element on this button, which
   // would undo the recorded "keep focus on the button" decision.
   const [shown, setShown] = useState(0);
   const [blank, setBlank] = useState(false);
@@ -213,7 +227,7 @@ export default function FlaggedStepper({
               onGo(0);
             }}
           >
-            Show element
+            Scroll to element
           </Button>
         )}
       </span>

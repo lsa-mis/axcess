@@ -345,9 +345,9 @@ async def test_a_long_page_code_field_holds_a_window_that_follows_the_cursor(
         await page.keyboard.press("Control+Home")
         assert (await editor.evaluate(CURSOR_LINE)).strip() == "<!DOCTYPE html>"
 
-        # Show element from the top brings the cursor back to the element,
+        # Scroll to element from the top brings the cursor back to the element,
         # applied when focus returns to the field.
-        await page.get_by_role("button", name="Show element").click()
+        await page.get_by_role("button", name="Scroll to element").click()
         await page.get_by_role("button", name="Copy page code").focus()
         await page.keyboard.press("Tab")
         assert 'id="far"' in await editor.evaluate(CURSOR_LINE)
