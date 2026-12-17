@@ -66,7 +66,9 @@ async def test_a_choice_that_was_not_saved_is_not_shown(
     await page.route("**/api/program-access", fail_changes)
     await page.goto(f"{base}/app/settings", wait_until="networkidle")
     group = page.get_by_role("radiogroup", name="Reports made with a sign-in")
-    await group.get_by_role("radio", name="Allow", exact=True).check(force=True)
+    # Pressed, not ``check()``: that also asks that it stays chosen, and the
+    # failed save can put the choice back before it looks.
+    await group.get_by_role("radio", name="Allow", exact=True).click(force=True)
     await playwright_async.expect(page.get_by_role("alert")).to_contain_text("was not saved")
     await playwright_async.expect(
         group.get_by_role("radio", name="Don\u2019t allow", exact=True)
