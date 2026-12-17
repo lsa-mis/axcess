@@ -850,9 +850,24 @@ async def test_deleting_a_report_from_its_page_is_said_on_reports(
     await page.get_by_role("button", name="Delete report", exact=True).click()
     note = page.get_by_role("status").filter(has_text=f"Report #{scan_id} deleted.")
     await expect(note).to_be_visible()
+    box = await note.bounding_box()
+    assert box and box["height"] > 10, "the message should be shown, not only said"
     await page.reload(wait_until="networkidle")
     await page.evaluate("new Promise((done) => setTimeout(done, 1500))")
     await expect(note).to_have_count(0)
+
+
+async def test_the_empty_deleted_message_leaves_no_gap_over_the_reports(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Its empty line and margin left 37 px more under the title (2026-12-17)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans", wait_until="networkidle")
+    title = await page.get_by_role("heading", name="Reports", level=1).bounding_box()
+    search = await page.get_by_role("searchbox", name="Search sites").bounding_box()
+    assert title and search
+    assert search["y"] - (title["y"] + title["height"]) < 45
 
 
 async def test_an_issue_types_pages_put_its_name_in_the_window_title(

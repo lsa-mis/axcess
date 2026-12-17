@@ -566,7 +566,12 @@ export default function ScansRoute() {
       <PageHeader title="Reports" />
       {/* Always here, so a report's deletion is a change to its text. */}
       <StatusMessage className="sr-only">{deletedNote}</StatusMessage>
-      <StatusMessage className="mb-4 text-sm text-fg">{elsewhereNote}</StatusMessage>
+      {/* Takes no room while it has nothing to say, which is nearly always. Its
+          empty line and margin left 37px more between the title and the table
+          (the developer, 2026-12-17). Still in the page, so its first words
+          are a change that is said (StatusMessage; SC 4.1.3 Status Messages,
+          Level AA). */}
+      <StatusMessage className="mb-4 text-sm text-fg has-[>:empty]:sr-only">{elsewhereNote}</StatusMessage>
 
       {!isLoading && !isError && <RunningScanNotice sites={sites} />}
 
