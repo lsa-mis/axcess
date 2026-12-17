@@ -226,6 +226,8 @@ export interface ScanDetail extends ScanSummary {
   /** Another report of the same site exists, earlier or later, so this
    *  report offers Compare reports. */
   has_other_reports: boolean;
+  /** The site this report is of: the `site_url` of its row in Reports. */
+  site_url: string;
   /** How much of the site this scan covered, as facts rather than a
    *  "partial" or "full" label (src/audit/db/reports.py, ScanCoverage). */
   coverage: ScanCoverage;

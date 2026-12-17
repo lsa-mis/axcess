@@ -909,7 +909,7 @@ export default function InspectorRoute() {
   // From 2026-12-01 to 2026-12-03 Element information opened by itself when
   // the page hid the element, because the reason sat only in that closed
   // section and under the copy. Since the "Where the highlight is" note
-  // moved right under the copy line, the reason is in view without it, and
+  // moved right under the View bar's controls, the reason is in view without it, and
   // opening the section showed the same words twice (the developer's call,
   // 2026-12-03; W3C COGA, "Making Content Usable",
   // https://www.w3.org/TR/coga-usable/, paraphrased: avoid repeating content
@@ -1649,13 +1649,19 @@ export default function InspectorRoute() {
           told the tradeoff: SC 3.1.4 Abbreviations (Level AAA) and the
           repo's rule 3 (plain phrase first, technical term in brackets)
           ask for its meaning to be given; "HTML view" stands without it.
-          "Page view" no longer says the page is a saved copy, so a line
-          under the row says it, and the "?" beside the views says the rest
-          (the developer's choice, 2026-11-27, over moving all of it into
-          the "?": a limitation is never left only behind a button,
-          Interface language rule 4; NN/g, "Tooltip Guidelines",
-          https://www.nngroup.com/articles/tooltip-guidelines/, paraphrased:
-          important information stays on the page).
+          "Page view" does not say the page is a saved copy; the "?" beside
+          the views does, and says how it can look different. Until
+          2026-12-17 a line under the row said it too, "A copy the scan
+          saved. It can look different from the live page." The developer had
+          it removed, after being told the tradeoff: the limitation is now
+          behind a button, which Interface language rule 4 and NN/g
+          ("Tooltip Guidelines",
+          https://www.nngroup.com/articles/tooltip-guidelines/: "Important
+          information should always be on the page") advise against. Tried the
+          same day and put back, at the developer's request: "Saved copy"
+          beside the views, and the Page state list on the views' own row in
+          a white card. A page loaded from the live site just now keeps its
+          line: it may not be what the scan checked.
 
           No "Go to element" button and no line explaining it: keyboard focus
           entering the copy goes to the flagged element (``onFrameLoad``),
@@ -1844,7 +1850,7 @@ export default function InspectorRoute() {
           </span>
         )}
         {/* The View bar's notes: what Page view shows and how to read it,
-            in the bar's box, under its controls: the copy line, where the
+            in the bar's box, under its controls: where the
             highlight is, why a highlight is missing, a copy that may look
             different, and the window the zoom and layout check used. The
             developer asked (2026-12-15) for everything about the view to be
@@ -1865,21 +1871,28 @@ export default function InspectorRoute() {
             be in the page before their message arrives (SC 4.1.3 Status
             Messages, Level AA). */}
         {render.ok && render.dom_html && (
-          <div hidden={tab !== "page"} className="w-full space-y-1 text-xs text-fg-muted">
-            {/* What Page view shows, in one line that stays in view (see the
-                View bar's comment); the "?" beside the views says more. */}
-            <p>
-              {copyName === "Saved copy"
-                ? "A copy the scan saved. It can look different from the live page."
-                : "A copy Axcess loaded from the live site just now. It can look different from how it looked during the scan."}
-            </p>
+          <div
+            hidden={tab !== "page"}
+            // With nothing to say it takes no line of the bar, whose gap would
+            // leave 8px more under the controls than over them. It stays in
+            // the page, because of its live regions.
+            className="w-full space-y-1 text-xs text-fg-muted [&:not(:has(p,span))]:sr-only"
+          >
+            {/* Only for a page loaded just now, not saved by the scan (see
+                the View bar's comment). */}
+            {copyName !== "Saved copy" && (
+              <p>
+                A copy Axcess loaded from the live site just now. It can look different from how it looked during the
+                scan.
+              </p>
+            )}
             {/* Where the highlight is, in words, whenever it is not simply
                 around the element: one that is not drawn ("Not highlighted.
                 It is off the screen in this saved copy."), or one drawn on a
                 list box or around what an element holds. The highlight's
                 place alone cannot say why (SC 1.3.3 Sensory
                 Characteristics, Level A).
-                Right under the line on what the copy is, not under the
+                Right under the bar's controls, not under the
                 copy, at the developer's request (2026-12-03): under a frame
                 three quarters of the screen tall, a reader who saw no
                 highlight had to scroll past the whole page to learn why,

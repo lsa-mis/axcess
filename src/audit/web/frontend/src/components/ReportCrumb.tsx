@@ -12,11 +12,11 @@ import { imageName } from "./ImageParts";
  * The topbar's orientation line for everything under a report, and the only
  * breadcrumb trail on any page.
  *
- * ``Reports › Report #40 app.codegra.de › Contrast (Minimum) › 12 affected
- * pages › Dashboard | Sage Campus``: where you are in the app, which report
- * you are reading (one site can have several, so the number is part of the
- * name, and comes first: see ``ReportName``), and the path from the report
- * down to this page. On the report's own views, Issues,
+ * ``Reports › app.codegra.de › Report #40 › Contrast (Minimum) › 12 affected
+ * pages › Dashboard | Sage Campus``: where you are in the app, which site,
+ * which of its reports you are reading (one site can have several; see the
+ * comment on the site's crumb below), and the path from the report down to
+ * this page. On the report's own views, Issues,
  * Images, Documents and Compare reports, the trail ends at the report: the
  * lit tab already says which view, and "Issues" as a crumb, a tab and a
  * heading was the same word three times on one screen. Images joined the
@@ -533,6 +533,9 @@ function reportTrail(
  * A). Still a "Breadcrumb" navigation landmark, so it is found where the
  * trail is found on a wider screen (SC 3.2.3 Consistent Navigation, Level
  * AA). Rejected: the trail on two lines, which made the bar two lines tall.
+ * From the report itself the step up is Reports, not the site over it: both
+ * open the Reports page, and a site's address does not fit beside the menu
+ * button and New scan at 320 px.
  */
 export default function ReportCrumb({ compact = false }: { compact?: boolean }) {
   const { match, trail } = useReportTrail();
@@ -557,8 +560,14 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
       ? null
       : {
           ...reportTrail(trail, pathname, match.scanId),
-          // Blank until the scan loads: the tag already says "Report #N".
+          // Blank until the scan loads, and then its crumb is left out.
           site: seedUrl ? siteLabel(seedUrl) : "",
+          // Reports, searched for this site and with its scans open, the
+          // same address as searching and opening it there by hand.
+          siteTo: `/scans?${new URLSearchParams({
+            q: siteLabel(scanQuery.data?.site_url ?? ""),
+            open: withoutUserinfo(scanQuery.data?.site_url ?? ""),
+          })}`,
           id: match.scanId,
         };
   const crumbs = report ? report.crumbs : trail;
@@ -618,18 +627,44 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
           {/* The root is never cut: it is short, and it is not measured. */}
           <span className="whitespace-nowrap">Reports</span>
         </Crumb>
+        {/* The site, then the report's number: two crumbs, two places.
+
+            A report belongs to a site, and Reports lists it that way: a row
+            for the site, its reports under it. A trail shows that order, from
+            the widest place to the one you are in, not the order things were
+            opened in (NN/g, "Breadcrumbs: 11 Design Guidelines for Desktop
+            and Mobile", https://www.nngroup.com/articles/breadcrumbs/,
+            paraphrased). The developer's order, 2026-12-17: "Reports ›
+            rossweb.bus.umich.edu/ross-it › Report #100 › Container…".
+
+            From 2026-12-15 it was one crumb, "Report #100
+            rossweb.bus.umich.edu/ross-it", because the number and the site
+            led to one place, and two links side by side to one place are two
+            stops for a keyboard that do the same thing (WCAG technique H2).
+            That still holds, so the site's crumb has a place of its own:
+            Reports with that site's reports open. A crumb is a link to a page
+            above this one, and one with no page would be left out (the same
+            NN/g article, paraphrased).
+
+            Both look like every other crumb. The number was on a grey tag,
+            to set it apart from the site in the same crumb; the arrow on each
+            side does that now, and an underline says it is a link (SC 1.4.1
+            Use of Color, Level A; SC 3.2.4 Consistent Identification, Level
+            AA). It is never cut: it tells two reports of one site apart. The
+            site can be cut, like any long crumb. */}
+        {report?.site && (
+          <Crumb to={report.siteTo} title={report.site}>
+            <CrumbText cap={cap}>{report.site}</CrumbText>
+          </Crumb>
+        )}
         {report &&
           (current ? (
-            <Crumb
-              to={report.reportTo}
-              title={report.site ? `Report #${report.id} · ${report.site}` : `Report #${report.id}`}
-              className="group !no-underline"
-            >
-              <ReportName site={report.site} id={report.id} cap={cap} linked />
+            <Crumb to={report.reportTo}>
+              <span className="whitespace-nowrap">Report #{report.id}</span>
             </Crumb>
           ) : (
-            <Current title={report.site ? `Report #${report.id} · ${report.site}` : `Report #${report.id}`}>
-              <ReportName site={report.site} id={report.id} cap={cap} />
+            <Current title={`Report #${report.id}`}>
+              <span className="whitespace-nowrap">Report #{report.id}</span>
             </Current>
           ))}
         {ancestors.map((ancestor) => (
@@ -648,52 +683,6 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
 }
 
 /**
- * ``Report #40 app.codegra.de``: the report's number, then its site, in one
- * crumb. The number is never cut, since it tells two reports of one site
- * apart; the site can be cut like any long crumb.
- *
- * Number first (the developer's order, 2026-12-15, "Reports › Report #44 ›
- * rooms.si.umich.edu/rooms › …"): the trail names the report the reader is
- * in before the site it is about, so the first words after "Reports" say
- * which report. It was "app.codegra.de Report #40" until then.
- *
- * Still one crumb and one link, not two: the number and the site name the
- * same report and lead to the same place, and two links side by side to one
- * place are two stops for a keyboard and two items for a screen reader with
- * nothing between them (WCAG technique H2, combining adjacent links for the
- * same resource; W3C COGA, "Making Content Usable",
- * https://www.w3.org/TR/coga-usable/, paraphrased: one way to do one thing).
- * The space sits in text, not a margin, so the link's name is "Report #40
- * app.codegra.de". On the link only the site is underlined: an underline on
- * the whole link also ran under that space, a stray stub beside the tag.
- */
-function ReportName({
-  site,
-  id,
-  cap,
-  linked = false,
-}: {
-  site: string;
-  id: number;
-  cap: number | null;
-  linked?: boolean;
-}) {
-  return (
-    <>
-      <span className="shrink-0 whitespace-pre"><ScanTag id={id} /> </span>
-      <CrumbText
-        cap={cap}
-        className={
-          linked ? "underline decoration-1 underline-offset-4 group-hover:decoration-2" : undefined
-        }
-      >
-        {site}
-      </CrumbText>
-    </>
-  );
-}
-
-/**
  * The report in the phone's back link: "‹ Report #3 shop.example" when the
  * site's whole name fits, else "‹ Report #3".
  *
@@ -707,9 +696,9 @@ function ReportName({
  * when the site does not fit beside it, the site moves to the hidden second
  * line. There it is still read, in its place after the number ("Back to
  * Report #3 shop.example"), and the name still contains the visible words (SC
- * 2.5.3 Label in Name, Level A). The number has come first since 2026-12-15,
- * as in the full trail (see ``ReportName``); until then the site came first,
- * and the number was laid out first and drawn last with a reversed row. The
+ * 2.5.3 Label in Name, Level A). The number comes first here, though the full
+ * trail names the site first (since 2026-12-17, as two crumbs): this is one
+ * link to the report, and the number is the part that must always show. The
  * space before the site is kept with `whitespace-pre`: Chromium dropped a
  * plain one ("Back tolocalhost", heard 2026-12-09). Rejected: measuring the
  * width in a script, which needs a second drawing and a resize listener for
@@ -736,7 +725,7 @@ function CompactReportName({ site, id }: { site: string; id: number }) {
  * does not, one shared width cap is found (by water-filling) that makes the
  * line fit exactly: every crumb shorter than the cap is left whole, and only
  * crumbs longer than it are cut to it, with an ellipsis. So a short crumb
- * such as the report name keeps every character while a long title gives
+ * such as a site's address keeps every character while a long title gives
  * up the width, and two long titles are cut to the same length.
  *
  * Cutting a short crumb to save a few pixels removes most of what it says;
@@ -762,7 +751,7 @@ function useLongestFirstCap(
       const first = items[0].getBoundingClientRect();
       const last = items[items.length - 1].getBoundingClientRect();
       // Everything that is not measured text: "Reports", separators,
-      // padding, gaps, and the report number. It does not change with the cap.
+      // padding, gaps, and the report's number. It does not change with the cap.
       const fixed = last.right - first.left - shown;
       // clientWidth counts the list's padding (room for focus rings), which
       // the crumbs cannot use.

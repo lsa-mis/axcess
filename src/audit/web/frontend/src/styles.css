@@ -816,7 +816,8 @@
   @media (forced-colors: active) {
     .segment:is([aria-current], [aria-selected="true"], [aria-pressed="true"], [aria-expanded="true"]),
     .segment:has(:checked),
-    .btn-quiet:is([aria-current], [aria-pressed="true"]) {
+    .btn-quiet:is([aria-current], [aria-pressed="true"]),
+    [role="group"] > .btn-quiet[aria-expanded="true"] {
       forced-color-adjust: none;
       background-color: SelectedItem;
       color: SelectedItemText;
