@@ -2550,7 +2550,7 @@ _FILL_GOOGLE_SIGN_IN = ("/api/google-sign-ins/current", _the_waiting_one)
 _SUGGESTION_PAGE_TEXT = ("answer",)
 _NO_DOCUMENT = "Report #{report} has no document #{document}, or there is no such report."
 _NOT_ON_PAGE = "Report #{report} has no document #{document} on page #{page}."
-_REPORT_PAGE_TEXT = ("seed_url", "failure_reason", "blocked", "progress")
+_REPORT_PAGE_TEXT = ("seed_url", "site_url", "failure_reason", "blocked", "progress")
 #: What a saved file holds is from the scanned site, and an agent may read it.
 _FILE_PAGE_TEXT = ("what is in the file",)
 _PICTURE_PAGE_TEXT = ("the picture, and any words in it",)

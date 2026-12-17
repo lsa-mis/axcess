@@ -166,6 +166,8 @@ def test_api_scan_detail(client: TestClient, seeded_db: tuple[object, object, in
     }
     assert body["previous_scan_id"] is None  # only one scan seeded
     assert body["has_other_reports"] is False  # so no Compare reports tab
+    # The site's row in Reports, which the breadcrumb opens.
+    assert body["site_url"] in {site["site_url"] for site in client.get("/api/sites").json()}
     assert body["blocked"] is None
     assert body["progress"] is None  # not running
     methods = {method["key"]: method for method in body["methods_used"]}

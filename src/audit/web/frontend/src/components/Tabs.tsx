@@ -2,10 +2,12 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { ChevronDown } from "lucide-react";
 import { cn } from "../lib/cn";
+import { Button } from "./ui";
 
 /**
  * The one segmented switcher: a row of chips on a recessed track, the current
- * one filled UMich Blue (`segments` and `segment`, styles.css).
+ * one filled UMich Blue (`segments` and `segment`, styles.css). A `drawer`
+ * row is the exception: buttons side by side, with no track (below).
  *
  * Three of these rows used to exist as three unrelated implementations — the
  * report's underline tabs, the inspector's white-chip tablist, and the
@@ -27,7 +29,9 @@ import { cn } from "../lib/cn";
  * If a future row genuinely needs the APG tab pattern, give it its own
  * component and its own look; do not add a third keyboard model to this one.
  *
- * `mode` picks the semantics, never the styling:
+ * `mode` picks the semantics, and the styling follows from them: one track
+ * where one chip is always chosen (`nav`, `filter`), separate buttons where
+ * each opens something of its own (`drawer`):
  *
  * - `nav` — each chip is a URL, so they are real links marked with
  *   `aria-current="page"`.
@@ -49,6 +53,23 @@ import { cn } from "../lib/cn";
  *   hidden from screen readers, which hear "collapsed" or "expanded"):
  *   without it an open drawer's chip looks the same as a pressed filter.
  *   First used for the page inspector's Analysis bar (2026-12-15).
+ *
+ *   Drawn as the app's own quiet buttons (`Button`, secondary), 8px apart,
+ *   with nothing around the row (2026-12-17). Until then they were chips on
+ *   the same grey track as "Page view | HTML view" just above, so two rows
+ *   that work differently looked the same: on a track one is always chosen,
+ *   and here none may be. A shared box also says its parts are one choice
+ *   (NN/g, "The Principle of Common Region",
+ *   https://www.nngroup.com/articles/common-region/, paraphrased: a box
+ *   groups what is in it, and space alone is enough when it already groups).
+ *   GoFundMe Pro's donation form draws the two apart on one card: "Give once
+ *   | Monthly" is one track, the amounts under it are separate buttons with
+ *   space between. Wise's do too: its SegmentedControl is one filled track,
+ *   its Chips and Buttons stand apart. The developer asked for a white gap
+ *   between the buttons as wide as the one around them, and then whether the
+ *   white frame should go: this is both, since the gap is the card itself.
+ *   Rejected: white lines between the chips with the track kept, which still
+ *   read as one switch with five choices.
  *
  * The active chip is never signalled by colour alone: it also gains a filled
  * shape and the matching ARIA state.
@@ -129,18 +150,21 @@ export default function Tabs({
   }
 
   return (
-    <div role="group" aria-label={label} className={cn(TRACK, className)}>
+    <div
+      role="group"
+      aria-label={label}
+      className={cn(mode === "drawer" ? "flex flex-wrap items-center gap-2" : TRACK, className)}
+    >
       {items.map((item) => {
         const active = item.key === value;
         return mode === "drawer" ? (
-          // eslint-disable-next-line react/forbid-elements -- Keep: the Tabs component's own drawer button
-          <button
+          <Button
             key={item.key}
             type="button"
             aria-expanded={active}
             aria-controls={item.controls}
             onClick={() => onChange?.(active ? "" : item.key)}
-            className={cn(chipClass(active), "gap-1.5")}
+            className={cn("gap-1.5 whitespace-nowrap px-4", active && cn("border-umich-blue", CHIP_ACTIVE))}
           >
             {item.label}
             <ChevronDown
@@ -150,7 +174,7 @@ export default function Tabs({
                 active && "rotate-180",
               )}
             />
-          </button>
+          </Button>
         ) : (
           // eslint-disable-next-line react/forbid-elements -- Keep: the Tabs component's own tab button
           <button

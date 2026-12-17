@@ -70,7 +70,7 @@ async def open_inspector(
 
 
 def box_note(page: Any) -> Any:
-    """The line in the View bar, right after the line on what the copy is,
+    """The line in the View bar, right under its controls,
     that says where the highlight is when it is not simply around the
     element ("Where the highlight is: ..."). It was under the copy until
     2026-12-03, and over the copy, in the Page view panel, until 2026-12-15.

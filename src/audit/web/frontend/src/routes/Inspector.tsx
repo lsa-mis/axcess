@@ -909,7 +909,7 @@ export default function InspectorRoute() {
   // From 2026-12-01 to 2026-12-03 Element information opened by itself when
   // the page hid the element, because the reason sat only in that closed
   // section and under the copy. Since the "Where the highlight is" note
-  // moved right under the copy line, the reason is in view without it, and
+  // moved right under the View bar's controls, the reason is in view without it, and
   // opening the section showed the same words twice (the developer's call,
   // 2026-12-03; W3C COGA, "Making Content Usable",
   // https://www.w3.org/TR/coga-usable/, paraphrased: avoid repeating content
@@ -1609,15 +1609,23 @@ export default function InspectorRoute() {
         </Card>
       )}
 
-      {/* The View bar: which page state (its own row, since 2026-12-15),
-          then how to view the page and, in Page view, the tools for finding
-          the flagged element, all in one row from the left (the developer's
-          layout, 2026-11-27). Under the row, in the same box, the notes on
-          what the view shows (since 2026-12-15; see the notes' own comment
-          below).
+      {/* The View bar: which page state, how to view the page and, in Page
+          view, the tools for finding the flagged element, all in one row
+          from the left (the developer's layout, 2026-11-27, with the Page
+          state list in the row since 2026-12-17). Under the row, in the same
+          box, the notes on what the view shows (since 2026-12-15; see the
+          notes' own comment below).
+
+          A white card, as the Analysis bar under it is (the developer's
+          request, 2026-12-17). It was a grey outlined box, so its switch lay
+          grey on grey and its buttons were white, while the same switch and
+          buttons one bar down were grey on white. Now a control looks the
+          same in both (SC 3.2.4 Consistent Identification, Level AA), and the
+          8px of white around them is the same too. GoFundMe Pro and Wise both
+          put filled controls straight on a white card.
 
           Order, left to right and in keyboard order (SC 2.4.3 Focus Order,
-          Level A): the Page state list, on a row of its own; the two views
+          Level A): the Page state list; the two views, "Saved copy"
           and their "?"; the stepper (count,
           Previous element, Next element; FlaggedStepper), the reader's main
           task; Hide highlights and its "?"; Show at full width. Until
@@ -1645,13 +1653,18 @@ export default function InspectorRoute() {
           told the tradeoff: SC 3.1.4 Abbreviations (Level AAA) and the
           repo's rule 3 (plain phrase first, technical term in brackets)
           ask for its meaning to be given; "HTML view" stands without it.
-          "Page view" no longer says the page is a saved copy, so a line
-          under the row says it, and the "?" beside the views says the rest
-          (the developer's choice, 2026-11-27, over moving all of it into
-          the "?": a limitation is never left only behind a button,
-          Interface language rule 4; NN/g, "Tooltip Guidelines",
-          https://www.nngroup.com/articles/tooltip-guidelines/, paraphrased:
-          important information stays on the page).
+          "Page view" no longer says the page is a saved copy, so the words
+          "Saved copy" stand beside the views, and the "?" after them says
+          the rest: the copy can look different from the live page. The words
+          replaced a line under the row, "A copy the scan saved. It can look
+          different from the live page.", which the developer crossed out
+          (2026-12-17). Not all of it is in the "?", because a limitation is
+          never left only behind a button (Interface language rule 4; NN/g,
+          "Tooltip Guidelines",
+          https://www.nngroup.com/articles/tooltip-guidelines/: "Important
+          information should always be on the page"). A page loaded from the
+          live site just now keeps its line: it may not be what the scan
+          checked, which the two words "Live page" do not say.
 
           No "Go to element" button and no line explaining it: keyboard focus
           entering the copy goes to the flagged element (``onFrameLoad``),
@@ -1660,7 +1673,7 @@ export default function InspectorRoute() {
           returns to the stepper ([data-view-controls]), not to the views. */}
       <div
         ref={toolbarRef}
-        className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xs border border-edge bg-surface-subtle px-3 py-2"
+        className="ax-panel mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 p-2"
       >
         {/* The Page state list, first in the View bar (2026-12-15).
             Which state, then which view of it. Two separate choices, so they
@@ -1672,14 +1685,26 @@ export default function InspectorRoute() {
             shows is in one place (NN/g, "Proximity Principle in Visual
             Design", https://www.nngroup.com/articles/gestalt-proximity/,
             paraphrased: people read things that are close together, in one
-            box, as related). Still its own control, on its own row, before
-            the views in reading and keyboard order (SC 1.3.2 Meaningful
-            Sequence, Level A; SC 2.4.3 Focus Order, Level A). */}
+            box, as related), and on 2026-12-17 into the views' own row.
+
+            First in the row, not last. It says which copy of the page
+            everything after it acts on: the views, the count and the
+            highlights all change with it (SC 1.3.2 Meaningful Sequence, Level
+            A; SC 2.4.3 Focus Order, Level A). Last, it would also move or
+            drop to another line as the tools before it come and go between
+            Page view and HTML view (SC 3.2.3 Consistent Navigation, Level
+            AA), and the far right is where readers look least (see the View
+            bar's comment).
+
+            As wide as its words, never cut to fit: the last control clicked
+            and the count are at their end. When the row is full, the tools
+            for the flagged element go to a second line together, so the first
+            line is what is shown and the second is the element in it. */}
         {offeredStates.length > 0 && (
-          <div className="flex w-full flex-wrap items-center gap-2">
             <Select
               id="inspect-state"
               label="Page state"
+              className="max-w-full"
               aria-describedby={elsewhereText ? ELSEWHERE_ID : undefined}
               value={stateKey ?? ""}
               onChange={(next) => navigate(stateHref(next || null), { replace: true })}
@@ -1707,47 +1732,11 @@ export default function InspectorRoute() {
                 }),
               ]}
             />
-            {/* The previous document stays on screen while the next one loads,
-                so say which is which rather than letting the reviewer read the
-                old state under the new label. Once loaded, nothing is said:
-                "The scan saved this page state after clicking the control."
-                only repeated the chosen option, which already reads "After
-                clicking …". */}
-            {isFetching && (
-              <StatusMessage as="span" className="text-xs text-fg-muted" innerClassName="inline-flex items-center gap-1.5">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                Loading this page state. The previous one stays on screen until it
-                loads.
-              </StatusMessage>
-            )}
-          </div>
         )}
 
-        {/* Where else the occurrences under review are, in one sentence, not
-            a second control.
-
-            The picker shows one page state at a time, so occurrences in the
-            others were out of sight: nothing said a click had revealed more
-            (eb39b33). That was first fixed with a box of pill links, one per
-            page state holding occurrences. But while reviewing an issue type the
-            picker lists exactly those page states, with the same counts, so
-            the pills were a second control for the same choice. Two ways to
-            do one thing make a reader work out whether they differ (W3C COGA,
-            "Making Content Usable", https://www.w3.org/TR/coga-usable/:
-            keep the interface simple and consistent), and a pill per click
-            path wraps into a large block on a busy page, where the select
-            scales to dozens of states. So the select is the one control, and
-            this sentence says what it holds. It is the select's description
-            (aria-describedby), so a screen reader hears it on the control
-            too. The term stays "page state": docs/plain-language.md lists
-            "interaction state" as a word not to use. */}
-        {elsewhereText && (
-          <p id={ELSEWHERE_ID} className="-mt-1 flex w-full items-start gap-2 text-sm text-fg">
-            <Layers className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue" aria-hidden />
-            <span>{elsewhereText}</span>
-          </p>
-        )}
-        <span className="flex items-center gap-0.5">
+        {/* The words and their "?" stay together, and go under the views on a
+            phone, so the two views keep one line (SC 1.4.10 Reflow, AA). */}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2.5">
           <Tabs
             mode="nav"
             label="How to view this page"
@@ -1759,19 +1748,22 @@ export default function InspectorRoute() {
             ]}
           />
           {render.ok && render.dom_html && (
-            <HelpTip question="What do Page view and HTML view show">
-              <p>Both views show a copy of this page, not the live site.</p>
-              <p className="mt-2">
-                {savedStyles
-                  ? "Its styles are the ones the scan saved. Its fonts and images load from the live site now, so they can look different from how they looked during the scan."
-                  : "Its styles, fonts, and images load from the live site now, so the page can look different from how it looked during the scan."}
-              </p>
-              <p className="mt-2">
-                The page&rsquo;s own scripts never run here. So if the site would only show{" "}
-                {fileId != null ? "a link" : "a flagged element"} with JavaScript, Axcess makes it visible to
-                highlight it.
-              </p>
-            </HelpTip>
+            <span className="flex items-center gap-0.5 text-xs font-semibold text-fg-muted">
+              {copyName}
+              <HelpTip question="What do Page view and HTML view show">
+                <p>Both views show a copy of this page, not the live site.</p>
+                <p className="mt-2">
+                  {savedStyles
+                    ? "Its styles are the ones the scan saved. Its fonts and images load from the live site now, so they can look different from how they looked during the scan."
+                    : "Its styles, fonts, and images load from the live site now, so the page can look different from how it looked during the scan."}
+                </p>
+                <p className="mt-2">
+                  The page&rsquo;s own scripts never run here. So if the site would only show{" "}
+                  {fileId != null ? "a link" : "a flagged element"} with JavaScript, Axcess makes it visible to
+                  highlight it.
+                </p>
+              </HelpTip>
+            </span>
           )}
         </span>
         {tab === "page" && render.ok && render.dom_html && (
@@ -1789,9 +1781,7 @@ export default function InspectorRoute() {
                 }
               />
             ) : (
-              <span className="text-xs font-semibold text-fg-subtle">
-                {highlightPending ? "Highlighting…" : copyName}
-              </span>
+              highlightPending && <span className="text-xs font-semibold text-fg-subtle">Highlighting…</span>
             )}
             {hasTarget && (
               <span className="flex items-center gap-0.5">
@@ -1839,8 +1829,46 @@ export default function InspectorRoute() {
             )}
           </span>
         )}
+        {/* The previous document stays on screen while the next one loads, so
+            say which is which rather than letting the reviewer read the old
+            state under the new label. Once loaded, nothing is said: "The scan
+            saved this page state after clicking the control." only repeated
+            the chosen option, which already reads "After clicking …". After
+            the controls, in the room the row has left, so that no control
+            moves as it comes and goes. */}
+        {isFetching && offeredStates.length > 0 && (
+          <StatusMessage as="span" className="text-xs text-fg-muted" innerClassName="inline-flex items-center gap-1.5">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            Loading this page state. The previous one stays on screen until it loads.
+          </StatusMessage>
+        )}
+
+        {/* Where else the occurrences under review are, in one sentence, not
+            a second control.
+
+            The picker shows one page state at a time, so occurrences in the
+            others were out of sight: nothing said a click had revealed more
+            (eb39b33). That was first fixed with a box of pill links, one per
+            page state holding occurrences. But while reviewing an issue type the
+            picker lists exactly those page states, with the same counts, so
+            the pills were a second control for the same choice. Two ways to
+            do one thing make a reader work out whether they differ (W3C COGA,
+            "Making Content Usable", https://www.w3.org/TR/coga-usable/:
+            keep the interface simple and consistent), and a pill per click
+            path wraps into a large block on a busy page, where the select
+            scales to dozens of states. So the select is the one control, and
+            this sentence says what it holds. It is the select's description
+            (aria-describedby), so a screen reader hears it on the control
+            too. The term stays "page state": docs/plain-language.md lists
+            "interaction state" as a word not to use. */}
+        {elsewhereText && (
+          <p id={ELSEWHERE_ID} className="flex w-full items-start gap-2 text-sm text-fg">
+            <Layers className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue" aria-hidden />
+            <span>{elsewhereText}</span>
+          </p>
+        )}
         {/* The View bar's notes: what Page view shows and how to read it,
-            in the bar's box, under its controls: the copy line, where the
+            in the bar's box, under its controls: where the
             highlight is, why a highlight is missing, a copy that may look
             different, and the window the zoom and layout check used. The
             developer asked (2026-12-15) for everything about the view to be
@@ -1861,21 +1889,29 @@ export default function InspectorRoute() {
             be in the page before their message arrives (SC 4.1.3 Status
             Messages, Level AA). */}
         {render.ok && render.dom_html && (
-          <div hidden={tab !== "page"} className="w-full space-y-1 text-xs text-fg-muted">
-            {/* What Page view shows, in one line that stays in view (see the
-                View bar's comment); the "?" beside the views says more. */}
-            <p>
-              {copyName === "Saved copy"
-                ? "A copy the scan saved. It can look different from the live page."
-                : "A copy Axcess loaded from the live site just now. It can look different from how it looked during the scan."}
-            </p>
+          <div
+            hidden={tab !== "page"}
+            // With nothing to say it takes no line of the bar, whose gap would
+            // leave 8px more under the controls than over them. It stays in
+            // the page, because of its live regions.
+            className="w-full space-y-1 text-xs text-fg-muted [&:not(:has(p,span))]:sr-only"
+          >
+            {/* A page loaded just now, not saved by the scan: said in full. For
+                a saved copy the words beside the views say it (see the View
+                bar's comment). */}
+            {copyName !== "Saved copy" && (
+              <p>
+                A copy Axcess loaded from the live site just now. It can look different from how it looked during the
+                scan.
+              </p>
+            )}
             {/* Where the highlight is, in words, whenever it is not simply
                 around the element: one that is not drawn ("Not highlighted.
                 It is off the screen in this saved copy."), or one drawn on a
                 list box or around what an element holds. The highlight's
                 place alone cannot say why (SC 1.3.3 Sensory
                 Characteristics, Level A).
-                Right under the line on what the copy is, not under the
+                Right under the bar's controls, not under the
                 copy, at the developer's request (2026-12-03): under a frame
                 three quarters of the screen tall, a reader who saw no
                 highlight had to scroll past the whole page to learn why,

@@ -168,6 +168,7 @@ from audit.web.comparison import (
     has_other_report,
     previous_scan_id,
     site_history,
+    site_scope,
 )
 from audit.web.continuing import ContinueScanRequest, had_start_sign_in
 from audit.web.coverage_checks import CoverageChecksResponse, coverage_checks
@@ -1746,6 +1747,11 @@ def create_app(
             # then offers Compare reports. ``previous_scan_id`` is only the
             # earlier one, which a site's first report never has.
             "has_other_reports": other_reports,
+            # The site this report is of, as the Reports list names it
+            # (``audit.web.sites``), so the breadcrumb can open that site's
+            # row. Sent, not worked out again in the browser: the start
+            # address ".../ross-it" is the site ".../ross-it/".
+            "site_url": site_scope(str(scan["seed_url"])),
             # How much of the site this scan covered, as facts: pages found,
             # pages visited, the limits chosen, how it ended, and why the
             # pages found were not visited (``coverage.unvisited``, from

@@ -408,6 +408,7 @@ rules 1 and 2 in every theme.
 | 11 | Speed check, New scan's old colours, and the box of scans in dark (2026-12-16) | Done, below |
 | 12 | Dark colours from navy to ink (2026-12-16) | Done, below |
 | 13 | Merge `main`, `code-refactor` and `visible-browser-minimize` into this branch, and run the tests (2026-12-17) | Done, below |
+| 14 | The page inspector's two bars, and the breadcrumb (2026-12-17) | Built, below. Its tests are updated and **not run** |
 
 ### The merge, and its tests (2026-12-17)
 
@@ -439,6 +440,27 @@ run again since:
   (`test_login_scan_starts_from_the_kept_sign_in_after_the_window_closed`, shown
   and minimized), with the developer's go-ahead. All passed.
 - The public site's check.
+
+### The page inspector's bars and the breadcrumb (2026-12-17)
+
+The developer marked up a picture of the page inspector and asked how Wise,
+GoFundMe and NN/g would design it before the changes were made.
+
+| Asked for | What the research says | Built |
+| --- | --- | --- |
+| "Reports > site > Report #100 > issue type" | NN/g: a trail shows the hierarchy, widest first, and each crumb is a link to a page above this one. | That order. The site's crumb opens Reports with that site's reports listed, so it is a place of its own. The number lost its grey tag: the arrows set it apart now. |
+| Page state in the view bar | NN/g: controls near what they act on. | In the same line as Page view and HTML view, first rather than last: everything after it depends on it. Its words are never cut. When the line is full, the tools for the flagged element go to a second line. |
+| View buttons like the ones below, with a white border | GoFundMe Pro and Wise put filled controls straight on a white card. | The View bar is the same white card as the bar under it, with 8px of white around the controls in both. |
+| White between the dropdown buttons, or no white border at all | Both keep one track for a choice where one is always on (GoFundMe Pro's "Give once / Monthly", Wise's SegmentedControl), and space separate buttons apart with no box (GoFundMe Pro's amounts, GoFundMe's "Edit, Copy link, Message team", Wise's Chips). NN/g: use space first, a box only when space is not enough. | Both: the grey box is gone, each button stands alone, and the 8px between them is the card's own white. |
+| Remove "A copy the scan saved. It can look different from the live page." | NN/g: "Important information should always be on the page", not only in a tooltip. | The line is gone. "Saved copy" stands beside the views, and its "?" says how the copy can differ. A page loaded from the live site just now keeps its line. |
+
+Seen in Chromium at 1440, 1280, 768 and 320 px, in light and dark, and at 1440 px
+with Windows High Contrast colours: nothing scrolls sideways.
+
+Not found: Wise publishes no written guidance on these controls (its component
+pages showed only their titles), so what is said of Wise comes from its
+published style sheets. GoFundMe's design system is not public; what is said of
+it comes from pictures of its own screens.
 
 ### What was checked on 2026-12-15
 
@@ -607,7 +629,10 @@ out the menu button, which the pointer rested on in one picture of a pair).
   [Jobber](https://mobbin.com/explore/screens/ef1dc589-8552-457d-a35e-ac87efff11d1)
 - Material Design 3: [dividers](https://m3.material.io/components/divider/guidelines)
   (read through a search extract, not the full page)
-- Nielsen Norman Group: [data tables](https://www.nngroup.com/articles/data-tables/),
+- Nielsen Norman Group: [breadcrumbs](https://www.nngroup.com/articles/breadcrumbs/),
+  [common region](https://www.nngroup.com/articles/common-region/),
+  [tooltips](https://www.nngroup.com/articles/tooltip-guidelines/),
+  [data tables](https://www.nngroup.com/articles/data-tables/),
   [aesthetic-usability effect](https://www.nngroup.com/articles/aesthetic-usability-effect/)
 - Enders: [zebra striping](https://alistapart.com/article/zebrastripingmoredataforthecase/)
 - Dark colours: [GitHub Primer](https://github.com/primer/primitives),
