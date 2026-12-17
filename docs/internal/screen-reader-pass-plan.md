@@ -254,3 +254,24 @@ Before that, someone should spend half an hour with NVDA on Windows on round
 | 7. Round 4, and the desktop window | The same. | Done 2026-12-09. Round 4: 639 found, 639 heard; 19 faults fixed (F44 to F62) and heard again. The desktop window: 767 found, 767 heard; 1 fault (F63) fixed and heard again. Round 3's questions built and heard first. Seven questions for the developer are in the findings; answered "all as recommended", built and heard 2026-12-10. The tests are not run |
 | 8. The task by ear | Three tasks tried; what was found is fixed or listed. | Done 2026-12-10: task 1 right, task 2 not done, task 3 done but its end not said. F64 fixed and heard again; the rest listed, six questions for the developer. The test is not run |
 | 9. Hand over | `docs/internal/screen-reader-pass-findings.md` has the findings and the coverage table, with what was not covered. | Done 2026-12-10: "Hand-over" in the findings |
+
+## With the redesign, and its tests (2026-12-17)
+
+The `ui-overhaul` branch (the redesign, with `main`, `code-refactor` and
+`visible-browser-minimize`) is merged into this one, so this branch holds both.
+`ui-overhaul` does not hold this branch's work. Fixes that belong to this
+branch, made after the two met:
+
+- Manual checks for a sign-in scan keep results that are chosen but not saved.
+- Issues of a sign-in scan stay on view when they are asked for again.
+- Reports has no empty gap over its table. The line that says "Report #12
+  deleted." left it.
+- Search opens each time it is pressed.
+- 13 UI tests match what this branch changed. The steps above say "the tests are
+  not run": they are now, and none of the 13 was a fault in the app.
+
+The whole UI set (1,244) and every unit test (3,167) passed on 2026-12-17 on the
+same app code, when `ui-overhaul` held both branches. Run on this branch since:
+every unit test, and the UI tests of this branch, of dialogs, of downloads and
+of the routes. All passed. Not done: Orca on the redesigned screens. What was
+heard in the rounds above was the screens before the redesign.
