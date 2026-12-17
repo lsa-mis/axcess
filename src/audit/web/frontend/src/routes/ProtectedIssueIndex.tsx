@@ -98,8 +98,14 @@ export default function ProtectedIssueIndexRoute() {
         actions={<LinkButton to={`/scans/${id}/protected`} variant="secondary">Sign-in scan</LinkButton>}
       />
 
-      {(index.isLoading || index.isFetching) && <p aria-live="polite" className="text-sm text-fg-muted">Loading sign-in scan issues…</p>}
-      {!index.isFetching && index.data && (
+      {/* "Loading…" only before the first answer. The issues are asked for again
+          each time the reader comes back to this browser tab, and the table
+          stays in place then. Until 2026-12-17 "Loading…" took its place: focus
+          fell to nothing and a screen reader lost its line. Manual checks does
+          the same, and says why the old person's data never shows
+          (ProtectedManualChecks). SC 2.4.3 Focus Order (Level A). */}
+      {index.isLoading && <p aria-live="polite" className="text-sm text-fg-muted">Loading sign-in scan issues…</p>}
+      {index.data && (
         <>
           <Card className="mb-4 bg-umich-blue/10 p-4 text-sm text-fg">
             <p>

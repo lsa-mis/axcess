@@ -1506,6 +1506,59 @@ async def test_the_sign_in_issues_name_each_rule_in_plain_words(
     await expect(rows.nth(2).get_by_role("cell").nth(1)).to_have_text("sia-r62")
 
 
+async def test_the_sign_in_issues_stay_on_view_while_they_are_asked_for_again(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Coming back to the browser tab put "Loading…" in the table's place, and
+    focus fell to nothing (2026-12-17)."""
+    import asyncio
+
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _sign_in_answers(page)
+    group = {
+        "source_layer": "axe", "rule_id": "image-alt",
+        "title": "Images have no alt text for screen readers", "wcag_sc": "1.1.1",
+        "wcag_level": "A", "impact": "critical", "engine_outcome": "failed",
+        "occurrence_count": 12, "page_count": 5,
+    }  # fmt: skip
+    again: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+    asked = 0
+
+    def answer(count: int) -> dict[str, Any]:
+        return {
+            "scan_id": 70,
+            "groups": [{**group, "occurrence_count": count}],
+            "manual_verification_required": True,
+            "evidence_available": True,
+        }
+
+    async def issues(route: Any) -> None:
+        nonlocal asked
+        asked += 1
+        if asked == 1:
+            await route.fulfill(json=answer(12))
+        elif not again.done():
+            again.set_result(route)
+
+    await page.route("**/api/protected-scans/70/issue-index", issues)
+    await page.goto(f"{base}/app/scans/70/protected/issues", wait_until="networkidle")
+    count = page.get_by_role("table").get_by_role("row").nth(1).get_by_role("cell").nth(4)
+    await expect(count).to_have_text("12")
+    link = page.get_by_role("link", name="Record manual WCAG checks")
+    await link.focus()
+    await page.evaluate("document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))")
+    held = await asyncio.wait_for(again, timeout=10)
+    # The second answer has not come: the first stays, and so does the focus.
+    await page.wait_for_timeout(300)
+    await expect(count).to_have_text("12")
+    await expect(page.get_by_text("Loading sign-in scan issues")).to_have_count(0)
+    await expect(link).to_be_focused()
+    await held.fulfill(json=answer(13))
+    await expect(count).to_have_text("13")
+    await expect(link).to_be_focused()
+
+
 @pytest.mark.parametrize("width", [320, 400])
 async def test_new_scan_gives_the_top_bar_room_below_360_px(
     live_server: tuple[str, int], new_page: Any, width: int

@@ -344,6 +344,8 @@ merge.
 
 ### Fixed
 
+- Issues of a sign-in scan: the table, and your place in it, stay when you go to
+  another browser tab and come back (WCAG 2.4.3).
 - Manual checks for a sign-in scan: results you chose but have not saved stay
   chosen when you save another one, or when you go to another browser tab and
   come back. Focus stays where it was, and a screen reader now says that a
