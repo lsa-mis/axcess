@@ -21,9 +21,10 @@ import gzip
 import io
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self, cast
+from urllib.parse import urlsplit
 
 from PIL import Image, ImageDraw
 
@@ -63,6 +64,7 @@ if TYPE_CHECKING:
         HttpCredentials,
         Page,
         Playwright,
+        Response,
         ViewportSize,
     )
 
@@ -245,6 +247,32 @@ def _draw_issue_outline(
     output = io.BytesIO()
     image.save(output, format="PNG")
     return output.getvalue()
+
+
+def _empty_error_answer(
+    exc: Exception, answers: Sequence[Response], url: str
+) -> FetchResult | None:
+    """The page's own answer, when the site sent an error status and no content.
+
+    The full Chromium (``scan_browser.FULL_CHROMIUM``) then shows an error page
+    of its own, and Playwright reports a load that failed, though the site did
+    answer. Without this the status was lost: a sign-in scan saved such a page
+    with none, and a public scan asked for it a second time. The stripped-down
+    browser used before 2026-12-14 showed an empty page. Nothing is read from
+    the tab, which holds the browser's words, not the site's.
+    """
+    if not answers or "ERR_HTTP_RESPONSE_CODE_FAILURE" not in str(exc):
+        return None
+    answer = answers[-1]
+    # As for every other page: an address that keeps its "#/route".
+    fragment = urlsplit(url).fragment
+    return FetchResult(
+        url=f"{answer.url}#{fragment}" if fragment else answer.url,
+        status_code=answer.status,
+        content_type=answer.headers.get("content-type", "text/html"),
+        body=b"",
+        retry_after=None,
+    )
 
 
 class RenderedPageTooLargeError(FetchError):
@@ -522,6 +550,17 @@ class JsFetcher:
                     guard = await guard_page(
                         page, self._address_rule, credentials=self._http_credentials
                     )
+            # The site's answers for the page itself, in order: see
+            # ``_empty_error_answer``.
+            answers: list[Response] = []
+            main_frame = page.main_frame
+
+            def note_answer(response: Response) -> None:
+                request = response.request
+                if request.is_navigation_request() and request.frame == main_frame:
+                    answers.append(response)
+
+            page.on("response", note_answer)
             try:
                 resp = await page.goto(url, timeout=self._nav_timeout_ms, wait_until="load")
                 if resp is None:
@@ -535,11 +574,16 @@ class JsFetcher:
                 if resp is None:
                     raise FetchError("Browser navigation returned no document response.")
             except Exception as exc:
+                empty = _empty_error_answer(exc, answers, url)
+                if empty is not None:
+                    return empty
                 if self._private_context:
                     raise FetchError("Protected browser navigation failed.") from exc
                 if guard is not None and guard.refused:
                     raise FetchError(f"{url}: {guard.refused}") from exc
                 raise FetchError(f"{url}: {exc}") from exc
+            finally:
+                page.remove_listener("response", note_answer)
             # networkidle can reasonably time out on pages with live connections;
             # we still want the rendered HTML in that case.
             with contextlib.suppress(Exception):

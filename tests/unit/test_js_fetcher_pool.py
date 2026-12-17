@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from typing import Any
 
 import pytest
 
@@ -25,6 +26,15 @@ class _Page:
     same_document: bool = False
     reload_status: int = 200
     reload_calls: int = 0
+    main_frame: object = field(default_factory=object)
+    #: Listeners still on the tab. A reused tab must not collect them.
+    listeners: list[Any] = field(default_factory=list)
+
+    def on(self, event: str, listener: Any) -> None:
+        self.listeners.append((event, listener))
+
+    def remove_listener(self, event: str, listener: Any) -> None:
+        self.listeners.remove((event, listener))
 
     async def goto(self, url: str, *, timeout: int, wait_until: str) -> _Response | None:
         assert timeout == 30_000
@@ -84,6 +94,7 @@ async def test_shared_page_pool_reuses_prepared_tabs_without_opening_new_windows
     }
     assert context.new_page_calls == 0
     assert sum(len(page.goto_calls) for page in pages) == 3
+    assert not any(page.listeners for page in pages)
     assert all(not page.closed for page in pages)
     assert not any(result.interaction_evaluated for result in (first, second, third))
 

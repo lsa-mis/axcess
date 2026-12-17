@@ -344,6 +344,10 @@ merge.
 
 ### Fixed
 
+- A page that answers with an error, such as 404 or 401, and sends no content
+  keeps that status in the report. The full Chromium that scans now use says
+  such a page failed to load, so a sign-in scan saved it with no status, and a
+  public scan asked the site for it twice.
 - On a narrow screen or at 400% zoom, moving through the Reports table with the
   Tab key no longer puts the focus behind the Site column. The table scrolls to
   show the whole button or link (WCAG 2.4.11).
