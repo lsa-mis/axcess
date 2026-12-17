@@ -70,12 +70,19 @@ export default function ProtectedManualChecksRoute() {
   if (!protectedIdentity.mayShow) {
     return <ReportUnavailable error={protectedIdentity.error} access />;
   }
-  if (
-    protectedScan.isLoading ||
-    protectedScan.isFetching ||
-    manualChecks.isLoading ||
-    manualChecks.isFetching
-  ) {
+  // "Loading…" only while there is nothing to show yet. The results are asked
+  // for again each time the reader comes back to this tab, and after each
+  // save; the page stays in place then, and the new answer fills it in. Until
+  // 2026-12-17 "Loading…" took the page's place at each repeat: every result
+  // chosen but not saved went back to the saved one, "saved as Fail" was gone
+  // before it was said, and focus fell to nothing. Saving one result, or
+  // going to the site's tab to check the next one, was enough. Another
+  // person's results still never show: the data is kept by person
+  // (`fingerprint`), and a check that fails hides the page (above and below).
+  // Rejected: keeping unsaved choices outside the page, which would not keep
+  // the reader's place. WCAG 2.2 SC 2.4.3 Focus Order (Level A) and SC 4.1.3
+  // Status Messages (Level AA).
+  if (protectedScan.isLoading || manualChecks.isLoading) {
     return <p className="text-sm text-fg-muted" aria-live="polite">Loading manual checks…</p>;
   }
   if (protectedScan.error || manualChecks.error || !protectedScan.data || !manualChecks.data) {

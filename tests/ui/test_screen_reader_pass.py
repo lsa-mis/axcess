@@ -1414,6 +1414,65 @@ async def test_a_sign_in_page_stays_on_view_while_the_same_person_is_checked_aga
     ).to_be_visible()
 
 
+@pytest.mark.parametrize("asked_again_by", ["saving another result", "coming back to the tab"])
+async def test_a_result_chosen_but_not_saved_stays_when_the_results_are_asked_for_again(
+    live_server: tuple[str, int], new_page: Any, asked_again_by: str
+) -> None:
+    """ "Loading manual checks…" took the page's place: the choice, the focus and
+    the words "saved as Fail" were lost (found 2026-12-16)."""
+    base, _scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _sign_in_answers(page)
+    keyboard = _SIGN_IN_CHECKS["checks"][0]
+    focus_visible = {
+        "criterion": {**keyboard["criterion"], "sc": "2.4.7", "name": "Focus Visible"},
+        "outcome": "not_started",
+        "tested_at": None,
+        "updated_at": None,
+    }
+    saved = {"outcome": keyboard["outcome"]}
+    asked = 0
+
+    async def results(route: Any) -> None:
+        nonlocal asked
+        asked += 1
+        await route.fulfill(json={"scan_id": 70, "checks": [{**keyboard, **saved}, focus_visible]})
+
+    async def save_result(route: Any) -> None:
+        saved.update(route.request.post_data_json)
+        await route.fulfill(json={**keyboard, **saved})
+
+    await page.route("**/api/protected-scans/70/manual-checks", results)
+    await page.route("**/api/protected-scans/70/manual-checks/2.1.1", save_result)
+    await page.goto(f"{base}/app/scans/70/protected/manual-checks", wait_until="networkidle")
+    boxes = page.get_by_role("combobox", name="Result")
+    for index, choice in enumerate(("Fail", "Needs follow-up")):
+        await boxes.nth(index).click()
+        await page.get_by_role("option", name=choice, exact=True).click()
+    button = page.get_by_role("button", name="Save result").first
+    await button.focus()
+    before = asked
+    if asked_again_by == "saving another result":
+        await page.keyboard.press("Enter")
+        await expect(
+            page.get_by_role("status").filter(has_text="WCAG 2.1.1 saved as Fail.")
+        ).to_have_count(1)
+    else:
+        await page.evaluate(
+            "document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))"
+        )
+    for _ in range(50):
+        if asked > before:
+            break
+        await page.wait_for_timeout(100)
+    assert asked > before, "the results were not asked for again"
+    await page.wait_for_load_state("networkidle")
+    # The chosen value: the box's text also holds its other choices, hidden.
+    await expect(boxes.nth(0)).to_have_attribute("data-value", "fail")
+    await expect(boxes.nth(1)).to_have_attribute("data-value", "needs_follow_up")
+    await expect(button).to_be_focused()
+
+
 async def test_the_sign_in_issues_name_each_rule_in_plain_words(
     live_server: tuple[str, int], new_page: Any
 ) -> None:
