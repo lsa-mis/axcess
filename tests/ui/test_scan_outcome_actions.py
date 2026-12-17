@@ -67,7 +67,7 @@ async def _actions(page: Any) -> list[tuple[str, str, str]]:
     """(name, background colour, description) of each action, in order."""
     return await page.evaluate(
         """() => [...document.querySelectorAll('main ul > li')]
-          .map((li) => li.querySelector('a[data-button], button[data-button]'))
+          .map((li) => li.querySelector('a[data-button], button'))
           .filter(Boolean)
           .map((el) => {
             const id = el.getAttribute('aria-describedby');

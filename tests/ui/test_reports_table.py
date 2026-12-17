@@ -744,8 +744,8 @@ async def test_a_scan_waiting_for_its_connection_says_so_on_reports(new_page: An
     await table.get_by_role("button", name=re.compile("site3.example")).click()
     # The row's badge; a second copy, for the other layout, is hidden at 320 px.
     await playwright_async.expect(
-        table.get_by_text("Waiting for connection", exact=True).locator("visible=true")
-    ).to_have_text("Scan status: Waiting for connection")
+        table.get_by_text("Scan status: Waiting for connection", exact=True).locator("visible=true")
+    ).to_have_count(1)
     violations = await _run_axe(page)
     assert not violations, _render_violations(violations)
 
@@ -914,7 +914,7 @@ async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
     await row.get_by_role("button", name=re.compile(r"^Show all 2 scans")).click()
     # One visible badge; the hidden sizing rows (SizerRows) copy its words.
     await playwright_async.expect(
-        table.get_by_text("Not finished", exact=True).locator("visible=true")
+        table.get_by_text("Scan status: Not finished", exact=True).locator("visible=true")
     ).to_have_count(1)
     violations = await _run_axe(page)
     assert not violations, _render_violations(violations)
