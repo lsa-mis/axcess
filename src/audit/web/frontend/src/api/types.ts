@@ -517,6 +517,12 @@ export interface NewScanPayload {
    *  site sign-in), and the document check uses that sign-in only. Off
    *  unless chosen, and only with the document check on. */
   google_sign_in: boolean;
+  /** "Maximum documents to download" (2026-12-18): the most documents the
+   *  document check downloads. Every document found is still listed. */
+  max_documents: number;
+  /** "Download every document it finds": no document limit.
+   *  `max_documents` then only keeps the form's value. */
+  all_documents: boolean;
   /** Skip motion and vision-assisted visual probes. */
   skip_visual: boolean;
   /** Skip the form error check (WCAG 3.3.1). Off unless chosen. */
@@ -633,6 +639,10 @@ export interface LocalLoginScanPayload {
   /** "Sign in to Google for Google files": a second, separate Google window
    *  after the site sign-in, for the document check only. Needs the document check. */
   google_sign_in: boolean;
+  /** As in `NewScanPayload`. */
+  max_documents: number;
+  /** As in `NewScanPayload`. */
+  all_documents: boolean;
   skip_semantic: boolean;
   skip_visual: boolean;
   skip_forms: boolean;

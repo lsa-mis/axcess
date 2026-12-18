@@ -209,7 +209,13 @@ from audit.web.protected_auth import (
     require_protected_report_owner,
     require_same_origin,
 )
-from audit.web.scan_settings import ScanFormSettings, build_crawl_config, new_scan_form
+from audit.web.scan_settings import (
+    MAX_DOCUMENTS,
+    MIN_LIMIT,
+    ScanFormSettings,
+    build_crawl_config,
+    new_scan_form,
+)
 from audit.web.security_log import SecurityLog
 
 log = get_logger(__name__)
@@ -322,6 +328,13 @@ class LocalLoginScanRequest(BaseModel):
     # sign-in, a second, separate Google window. Its session is used by the
     # document check alone, for Google files; needs the document check.
     google_sign_in: bool = SIGN_IN_DEFAULTS["google_sign_in"]
+    # "Maximum documents to download" and "Download every document it finds"
+    # (2026-12-18), as in a public scan: the sign-in form offers every
+    # setting the public form does.
+    max_documents: int = Field(
+        default=SIGN_IN_DEFAULTS["max_documents"], ge=MIN_LIMIT, le=MAX_DOCUMENTS
+    )
+    all_documents: bool = SIGN_IN_DEFAULTS["all_documents"]
     skip_semantic: bool = SIGN_IN_DEFAULTS["skip_semantic"]
     skip_visual: bool = SIGN_IN_DEFAULTS["skip_visual"]
     skip_forms: bool = SIGN_IN_DEFAULTS["skip_forms"]
@@ -2902,10 +2915,15 @@ def create_app(
             field, message = ua_refusal
             return JSONResponse({"error": message, "fields": [field]}, status_code=422)
 
-        # "Scan every page it finds": no page limit, so any max_pages sent
-        # alongside is the form's hidden value, not a limit to check.
-        all_pages = body.get("all_pages") is True
-        limit = limit_refusal({**body, "max_pages": None} if all_pages else body)
+        # "Scan every page it finds" and "Download every document it finds":
+        # no limit, so a max_pages or max_documents sent alongside is the
+        # form's hidden value, not a limit to check.
+        unlimited = {
+            field: None
+            for flag, field in (("all_pages", "max_pages"), ("all_documents", "max_documents"))
+            if body.get(flag) is True
+        }
+        limit = limit_refusal({**body, **unlimited})
         if limit is not None:
             field, message = limit
             return JSONResponse({"error": message, "fields": [field]}, status_code=422)
@@ -2994,6 +3012,8 @@ def create_app(
             form["search"] = snapshot.settings.search
             if form.pop("all_pages"):
                 form["max_pages"] = None
+            if form.pop("all_documents"):
+                form["max_documents"] = None
             # The stored seed: the report goes on under its own address. It
             # carries no user:password@ (migration 0052); the sign-in, when
             # the report had one, was just given again.
@@ -5272,6 +5292,7 @@ def _sign_in_crawl_config(
         "url": body.seed_url,
         "search": body.search,
         "max_pages": None if body.all_pages else body.max_pages,
+        "max_documents": None if body.all_documents else body.max_documents,
     }
     # The AI service on this computer only: signed-in content never goes to
     # another one (``_local_login_model_endpoint``).

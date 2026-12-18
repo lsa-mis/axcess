@@ -79,6 +79,7 @@ from audit.linked_files.office_check import OfficeCheck, check_office, sniff
 from audit.linked_files.pdf_check import PdfCheck, check_pdf
 from audit.linked_files.thumbnail import first_page_jpegs
 from audit.logging import get_logger
+from audit.scan_defaults import SCAN_DEFAULTS
 
 if TYPE_CHECKING:
     from audit.analyzer.interaction.base import RevealedLink
@@ -148,9 +149,12 @@ class _Downloads:
 #: connection gives (``_lost_connection``).
 _NO_ANSWER = frozenset({"broken_link", "timed_out"})
 
-#: PDFs downloaded by ``check_pending`` per scan. The ones the crawler
-#: fetched itself are checked from its response and do not count.
-MAX_DOWNLOADS = 200
+#: Documents downloaded per scan when the scan does not say: New scan's
+#: default for "Maximum documents to download" (``max_documents``), which a
+#: person can change or turn off with "Download every document it finds"
+#: (2026-12-18, the developer's request). The ones the crawler fetched
+#: itself are checked from its response and do not count.
+DEFAULT_MAX_DOWNLOADS: int = SCAN_DEFAULTS["max_documents"]
 #: Downloads at once when the scan does not say. A scan passes its own
 #: number of workers (the developer's choice, 2026-11-30), so the document
 #: check keeps up with the pages that find the files. Each host is still
@@ -177,8 +181,11 @@ class LinkedFileTracker:
         allow_subdomains: bool,
         protected: bool = False,
         concurrency: int = DOWNLOAD_CONCURRENCY,
+        max_downloads: int | None = DEFAULT_MAX_DOWNLOADS,
     ) -> None:
         self._conn = conn
+        #: The most documents this scan downloads; None downloads every one.
+        self._max_downloads = max_downloads
         #: A sign-in scan: the log leaves out file addresses (check_log).
         self._protected = protected
         #: Files whose "could not check" reason is already in the log, so a
@@ -191,7 +198,6 @@ class LinkedFileTracker:
         self._by_content_type = store.content_type_files(conn, scan_id)
         self._candidates: dict[str, list[tuple[int, FoundLink]]] = {}
         self._held = 0
-        self.full = False
         self._downloads: _Downloads | None = None
         # Shared by check_page and check_pending: the download cap counts
         # across the whole scan, and a file being checked for one page is
@@ -282,12 +288,12 @@ class LinkedFileTracker:
         if file_type is not None:
             file_id = self._upsert(link.url, file_type, formats.found_by_for_url(link.url))
         else:
-            file_id = self._by_content_type.get(link.url)
-            if file_id is None:
+            known = self._by_content_type.get(link.url)
+            if known is None:
                 self._hold(page_id, link)
                 return
-        if file_id is not None:
-            self._add_ref(file_id, page_id, link)
+            file_id = known
+        self._add_ref(file_id, page_id, link)
 
     def _hold(self, page_id: int, link: FoundLink) -> None:
         # Only addresses the crawler may fetch can turn out to be files by
@@ -301,9 +307,7 @@ class LinkedFileTracker:
         self._candidates.setdefault(link.url, []).append((page_id, link))
         self._held += 1
 
-    def _upsert(
-        self, url: str, file_type: formats.FileType, found_by: formats.FoundBy
-    ) -> int | None:
+    def _upsert(self, url: str, file_type: formats.FileType, found_by: formats.FoundBy) -> int:
         off_site = not url_policy.is_in_scope(
             url, self._site, allow_subdomains=self._allow_subdomains
         )
@@ -315,10 +319,7 @@ class LinkedFileTracker:
             found_by=found_by,
             off_site=off_site,
         )
-        if file_id is None and not self.full:
-            self.full = True
-            log.warning("linked_files.limit_reached", limit=store.MAX_FILES_PER_SCAN)
-        if file_id is not None and file_id not in self._logged:
+        if file_id not in self._logged:
             status, reason = formats.initial_status(file_type)
             if status == "could_not_check" and reason is not None:
                 self._log_not_checked(file_id, url, store.CheckResult(status, reason))
@@ -360,8 +361,6 @@ class LinkedFileTracker:
             found_by = formats.found_by_for_url(url) if by_url else "content_type"
             with write_batch(self._conn):
                 file_id = self._upsert(url, file_type, found_by)
-                if file_id is None:
-                    return
                 if found_by == "content_type":
                     self._by_content_type[url] = file_id
                     for page_id, link in self._candidates.pop(url, []):
@@ -520,7 +519,7 @@ class LinkedFileTracker:
         self._in_flight.pop(file_id, None)
 
     async def _check_one(self, file_id: int, url: str, downloads: _Downloads) -> None:
-        if self._started >= MAX_DOWNLOADS:
+        if self._max_downloads is not None and self._started >= self._max_downloads:
             self._store(file_id, store.CheckResult("could_not_check", "limit"))
             return
         if url_policy.is_blocked(url, downloads.blocked_url_patterns) or url_policy.is_excluded(
@@ -925,7 +924,7 @@ _REASON_LOG_TEXT: dict[str, str] = {
         "The address is excluded from this scan, or it is one the scan may not load "
         "(a private network address, or an unsafe redirect in a sign-in scan)."
     ),
-    "limit": f"The scan already downloaded {MAX_DOWNLOADS} documents, the most it downloads.",
+    "limit": "The scan already downloaded as many documents as it was set to.",
     "not_checked": "The scan stopped before these documents were checked.",
 }
 

@@ -42,6 +42,10 @@ _FILE: Mapping[str, Any] = json.loads(
 #:   keeping the result, not the file.
 #: * ``google_sign_in`` off (2026-11-26, the developer's request): it opens a
 #:   Google window before the scan.
+#: * ``max_documents`` 200 and ``all_documents`` off (2026-12-18, the
+#:   developer's request to make the limit a choice): the document check
+#:   downloads at most 200 files, as it always had. Every file found is still
+#:   listed in the report.
 #: * ``wcag_version`` 2.1: the current U-M standard.
 #: * ``user_agent_choice`` Chrome's name (2026-11-16;
 #:   ``audit.crawler.user_agent``).

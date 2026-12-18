@@ -636,7 +636,9 @@ records every PDF, Word, Excel, PowerPoint, OpenDocument, RTF and Google file
 the scanned pages link to or show inside the page (in a frame, object or
 embed), including links that appear only after a click, and files on other
 sites. During the scan it downloads each PDF, Word (.docx) and PowerPoint
-(.pptx) file once (at most 10 MB, at most 200 downloads a scan), checks it on
+(.pptx) file once (at most 10 MB each, and at most the scan's "Maximum
+documents to download", 200 unless changed, or every one when "Download every
+document it finds" is on), checks it on
 your computer with no AI, and keeps only the result, in the background while
 the scan goes on to the next page. A Google Doc or Google Slides file is
 downloaded as the Word or PowerPoint file Google exports, and checked as

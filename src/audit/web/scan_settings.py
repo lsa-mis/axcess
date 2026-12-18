@@ -62,6 +62,9 @@ from audit.web.start_address import stored_address
 MIN_LIMIT = 1
 PUBLIC_MAX_PAGES = 20_000
 MAX_DEPTH = 20
+#: The most "Maximum documents to download" takes, the same as the page limit;
+#: "Download every document it finds" has no limit at all.
+MAX_DOCUMENTS = 20_000
 
 ScanMode = Literal["public", "login"]
 
@@ -112,6 +115,12 @@ class ScanFormSettings(BaseModel):
     # sign-in scans too (a second, separate Google window after the site
     # sign-in). A choice, not a secret: the sign-in itself is never kept.
     google_sign_in: bool = False
+    # The most documents the document check downloads (2026-12-18, the
+    # developer's request). With ``all_documents`` there is no limit, and
+    # ``max_documents`` only keeps the form's value, as ``all_pages`` does for
+    # pages. A client that sends neither gets the default, 200.
+    max_documents: int = SCAN_DEFAULTS["max_documents"]
+    all_documents: bool = False
     skip_visual: bool
     # The form error check (WCAG 3.3.1) is off unless chosen: a missing value
     # means skip it.
@@ -237,6 +246,10 @@ def snapshot_from_config(
         # them again turns it on, as a new scan would.
         skip_documents=not _flag(config, "linked_files_enabled", default=True),
         google_sign_in=_flag(config, "google_sign_in", default=False),
+        # Stored as null by a scan with no document limit; a missing key is
+        # an older scan, which downloaded at most 200.
+        max_documents=int(_number(config, "max_documents", SCAN_DEFAULTS["max_documents"])),
+        all_documents="max_documents" in config and config["max_documents"] is None,
         skip_visual=not _flag(config, "visual_checks_enabled", default=False),
         skip_forms=not _flag(config, "form_error_checks_enabled", default=False),
         send_empty_forms=_flag(config, "form_send_empty_forms", default=False),
@@ -258,6 +271,7 @@ def limit_refusal(body: Mapping[str, Any]) -> tuple[str, str] | None:
     bounds = {
         "max_pages": ("Max pages", PUBLIC_MAX_PAGES),
         "max_depth": ("Max link depth", MAX_DEPTH),
+        "max_documents": ("Maximum documents to download", MAX_DOCUMENTS),
     }
     for field, (label, maximum) in bounds.items():
         value = body.get(field)
@@ -316,20 +330,25 @@ def new_scan_form(
     ``static_only``, ``scan_engine`` (axe, alfa or both) and ``wcag_version``.
     """
     all_pages = body.get("all_pages") is True
+    all_documents = body.get("all_documents") is True
+    # The form's hidden value, not a limit: not even read.
     if all_pages:
-        # The form's hidden value, not a limit: not even read.
         body = {**body, "max_pages": None}
+    if all_documents:
+        body = {**body, "max_documents": None}
     form = {
         key: default if body.get(key) is None else type(default)(body[key])
         for key, default in SCAN_DEFAULTS.items()
     }
     del form["all_pages"]
-    for number in ("max_depth", "rps", "workers", "max_pages"):
+    del form["all_documents"]
+    for number in ("max_depth", "rps", "workers", "max_pages", "max_documents"):
         # None of these can be zero, so a zero is no choice.
         form[number] = form[number] or SCAN_DEFAULTS[number]
     return {
         **form,
         "max_pages": None if all_pages else form["max_pages"],
+        "max_documents": None if all_documents else form["max_documents"],
         "url": url,
         "search": search,
         # Render-every-page is the default; `static_only` is the opt-out fast
@@ -429,6 +448,15 @@ def build_crawl_config(
         linked_files_enabled=not bool(form.get("skip_documents")),
         # Only with the document check, which alone uses it.
         google_sign_in=bool(form.get("google_sign_in")) and not bool(form.get("skip_documents")),
+        # None is "Download every document it finds"; a form that says
+        # nothing (an older caller) gets the default, never no limit.
+        max_documents=(
+            SCAN_DEFAULTS["max_documents"]
+            if "max_documents" not in form
+            else None
+            if form["max_documents"] is None
+            else int(form["max_documents"])
+        ),
         visual_checks_enabled=not bool(form.get("skip_visual")),
         form_error_checks_enabled=not bool(form.get("skip_forms", True)),
         form_send_empty_forms=not bool(form.get("skip_forms", True))

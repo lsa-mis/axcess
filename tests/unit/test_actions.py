@@ -115,7 +115,13 @@ def test_a_browser_name_is_a_choice_or_the_text_itself(name: str, sent: dict[str
 
 @pytest.mark.parametrize(
     "choices",
-    [{"max_pages": 5, "every_page": True}, {"form_check": False, "send_empty_forms": True}],
+    [
+        {"max_pages": 5, "every_page": True},
+        {"form_check": False, "send_empty_forms": True},
+        {"max_documents": 5, "every_document": True},
+        {"document_check": False, "every_document": True},
+        {"document_check": False, "max_documents": 5},
+    ],
 )
 def test_two_choices_that_disagree_are_refused(choices: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
@@ -754,6 +760,19 @@ def test_a_reports_settings_are_used_where_nothing_is_chosen() -> None:
     sent = _start_like(_stored_settings(), max_pages=5, keyboard_check=True)
     assert "all_pages" not in sent
     assert (sent["max_pages"], sent["skip_keyboard"]) == (5, False)
+
+
+def test_a_document_limit_is_sent_by_its_own_name_and_beats_a_stored_one() -> None:
+    """``--max-documents`` and ``--every-document`` (2026-12-18); a number
+    chosen now replaces a report's "every document"."""
+    sent = ScanStart(address="https://a.test/", max_documents=40).wire()
+    assert sent == {"url": "https://a.test/", "max_documents": 40}
+    sent = ScanStart(address="https://a.test/", every_document=True).wire()
+    assert sent == {"url": "https://a.test/", "all_documents": True}
+    stored = _stored_settings(all_documents=True, max_documents=200)
+    sent = _start_like(stored, max_documents=40)
+    assert "all_documents" not in sent
+    assert sent["max_documents"] == 40
 
 
 def test_settings_that_cannot_be_repeated_are_refused() -> None:

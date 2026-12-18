@@ -10,6 +10,14 @@ merge.
 
 ### Added
 
+- New scan: under **Check the documents the pages link to**, choose how many
+  documents the scan downloads with **Maximum documents to download** (200
+  unless changed, up to 20,000), or turn on **Download every document it
+  finds** for no limit. Both are in the sign-in form too, and in
+  `axcess scan start` as `--max-documents` and `--every-document`. **What
+  this scan will do** says which. A document past the limit is still listed,
+  and its reason now says how to check it next time. A scan also lists every
+  document it finds: it stopped at 2,000 before.
 - New scan: **Scanning browser window** replaces the "Show the scanning
   browser window" switch with three choices: **Hidden** (the default, as
   before), **Shown**, and **Open but minimized**, a real browser window kept

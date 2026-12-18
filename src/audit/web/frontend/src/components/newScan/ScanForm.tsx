@@ -25,7 +25,7 @@ const GROUP_KEYS: GroupKey[] = ["coverage", "checks", "localAi", "speed"];
 /** The fields a failed submit can name, by the group that holds them. */
 const GROUP_FIELDS: Record<GroupKey, readonly FieldKey[]> = {
   coverage: ["max_pages", "max_depth"],
-  checks: [],
+  checks: ["max_documents"],
   localAi: [],
   speed: ["user_agent"],
 };
@@ -89,6 +89,7 @@ export default function ScanForm({
     static_only: string;
     max_pages: string;
     max_depth: string;
+    max_documents: string;
   };
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   urlInputRef?: Ref<HTMLInputElement>;

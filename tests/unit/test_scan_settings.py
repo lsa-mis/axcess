@@ -22,6 +22,7 @@ from audit.wcag_version import DEFAULT_WCAG_VERSION
 from audit.web import server, start_address
 from audit.web.scan_settings import (
     MAX_DEPTH,
+    MAX_DOCUMENTS,
     PUBLIC_MAX_PAGES,
     ScanFormSettings,
     limit_refusal,
@@ -62,6 +63,8 @@ _CUSTOM_FORM: dict[str, Any] = {
     # Only with the document check, which is off here, so it reads back off;
     # test_google_sign_in_round_trips_with_the_document_check sets it.
     "google_sign_in": False,
+    "max_documents": 50,
+    "all_documents": False,
     "skip_visual": False,
     "skip_forms": False,
     "send_empty_forms": True,
@@ -336,6 +339,12 @@ def test_an_old_or_unreadable_config_falls_back_to_form_defaults(
         ({"max_pages": math.inf}, "max_pages"),
         ({"max_depth": 0}, "max_depth"),
         ({"max_depth": MAX_DEPTH + 1}, "max_depth"),
+        ({"max_documents": None}, None),
+        ({"max_documents": 1}, None),
+        ({"max_documents": MAX_DOCUMENTS}, None),
+        ({"max_documents": 0}, "max_documents"),
+        ({"max_documents": MAX_DOCUMENTS + 1}, "max_documents"),
+        ({"max_documents": 2.5}, "max_documents"),
     ],
 )
 def test_limit_refusal(body: dict[str, Any], field: str | None) -> None:
@@ -389,10 +398,47 @@ def _form(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_a_choice_left_out_or_null_gets_the_default() -> None:
-    expected = {key: value for key, value in SCAN_DEFAULTS.items() if key != "all_pages"}
+    switches = ("all_pages", "all_documents")
+    expected = {key: value for key, value in SCAN_DEFAULTS.items() if key not in switches}
     assert expected.items() <= _form({}).items()
     assert _form(dict.fromkeys(SCAN_DEFAULTS)) == _form({})
 
 
 def test_no_page_limit_ignores_the_limit_sent_with_it() -> None:
     assert _form({"all_pages": True, "max_pages": float("nan")})["max_pages"] is None
+
+
+def test_no_document_limit_ignores_the_limit_sent_with_it() -> None:
+    """ "Download every document it finds" sends the box's value too, which
+    is not a limit then (2026-12-18)."""
+    form = _form({"all_documents": True, "max_documents": float("nan")})
+    assert form["max_documents"] is None
+    assert "all_documents" not in form
+    assert _form({"max_documents": 0})["max_documents"] == SCAN_DEFAULTS["max_documents"]
+
+
+def test_no_document_limit_round_trips_and_keeps_the_form_value() -> None:
+    """A null document limit is stored as null, and comes back as the switch
+    with the default in the box it leaves off."""
+    config = server.build_crawl_config({**_CUSTOM_FORM, "max_documents": None}, Settings())
+    assert config.max_documents is None
+    assert json.loads(config_json_for_scan(config))["max_documents"] is None
+    settings = _round_trip({**_CUSTOM_FORM, "max_documents": None})
+    assert settings == {**_CUSTOM_FORM, "all_documents": True, "max_documents": 200}
+
+
+def test_a_form_without_a_document_limit_keeps_the_default() -> None:
+    """A caller that sends no max_documents (one made before the choice) gets
+    200, never no limit: only an explicit null means every document."""
+    sent = {key: value for key, value in _CUSTOM_FORM.items() if key != "max_documents"}
+    assert server.build_crawl_config(sent, Settings()).max_documents == 200
+    chosen = server.build_crawl_config({**_CUSTOM_FORM, "max_documents": 7}, Settings())
+    assert chosen.max_documents == 7
+
+
+def test_an_older_scan_without_a_document_limit_downloaded_200() -> None:
+    snapshot = snapshot_from_config(
+        scan_id=4, seed_url="https://old.example.test/", config_json="{}"
+    )
+    assert snapshot.settings.all_documents is False
+    assert snapshot.settings.max_documents == 200

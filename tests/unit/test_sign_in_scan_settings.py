@@ -47,6 +47,7 @@ def _both(**choices: Any) -> tuple[Any, Any]:
             "url": body.seed_url,
             "search": body.search,
             "max_pages": None if body.all_pages else body.max_pages,
+            "max_documents": None if body.all_documents else body.max_documents,
         },
         settings,
     )
@@ -61,6 +62,8 @@ def _both(**choices: Any) -> tuple[Any, Any]:
         {"skip_rendered_storage": True, "skip_ocr": False, "image_analysis_acknowledged": True},
         {"all_pages": True, "show_browser": True, "skip_forms": False, "send_empty_forms": True},
         {"show_browser": True, "minimize_browser": True},
+        {"all_documents": True},
+        {"max_documents": 5},
     ],
 )
 def test_only_the_sign_in_settings_differ(choices: dict[str, Any]) -> None:

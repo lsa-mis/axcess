@@ -32,6 +32,7 @@ const FIELD_IDS = {
   start_at: "scan-start-at",
   max_pages: "scan-max-pages",
   max_depth: "scan-max-depth",
+  max_documents: "scan-max-documents",
   static_only: "scan-static-only",
   user_agent: "scan-user-agent",
   authorized: "scan-authorized",
@@ -43,6 +44,7 @@ const ERROR_CLEARED_BY: Partial<Record<FieldKey, ReadonlyArray<keyof ScanSetting
   url: ["url"],
   max_pages: ["max_pages"],
   max_depth: ["max_depth"],
+  max_documents: ["max_documents", "all_documents", "skip_documents"],
   user_agent: ["user_agent", "user_agent_choice"],
   start_at: ["start_at", "url"],
 };

@@ -110,11 +110,13 @@ def test_a_page_cannot_reference_another_scans_file(tmp_db: sqlite3.Connection) 
     )
 
 
-def test_references_and_files_are_bounded(
+def test_references_are_bounded_and_files_are_not(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A file keeps at most MAX_REFS_PER_FILE references, but a scan records
+    every file it finds: there is no cap on files (the developer's decision,
+    2026-12-18; it was 2,000)."""
     monkeypatch.setattr(store, "MAX_REFS_PER_FILE", 2)
-    monkeypatch.setattr(store, "MAX_FILES_PER_SCAN", 1)
     scan, page = _scan_and_page(tmp_db, "a.test")
     file_id = store.upsert_file(
         tmp_db,
@@ -124,13 +126,12 @@ def test_references_and_files_are_bounded(
         found_by="extension",
         off_site=False,
     )
-    assert file_id is not None
     added = [
         store.add_ref(tmp_db, scan_id=scan, file_id=file_id, page_id=page, how="link", link_text=t)
         for t in ("one", "two", "three")
     ]
     assert added == [True, True, False]
-    # The file already recorded is still found; a new one is refused.
+    # The file already recorded is found again, not recorded twice.
     assert (
         store.upsert_file(
             tmp_db,
@@ -142,17 +143,23 @@ def test_references_and_files_are_bounded(
         )
         == file_id
     )
-    assert (
+    others = {
         store.upsert_file(
             tmp_db,
             scan_id=scan,
-            url="https://a.test/y.pdf",
+            url=f"https://a.test/{n}.pdf",
             file_type="pdf",
             found_by="extension",
             off_site=False,
         )
-        is None
-    )
+        for n in range(2_100)
+    }
+    assert len(others) == 2_100
+    assert file_id not in others
+    count = tmp_db.execute(
+        "SELECT COUNT(*) FROM linked_files WHERE scan_id = ?", (scan,)
+    ).fetchone()[0]
+    assert count == 2_101
 
 
 def test_could_not_check_always_has_a_reason(tmp_db: sqlite3.Connection) -> None:

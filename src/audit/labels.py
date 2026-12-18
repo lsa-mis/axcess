@@ -362,7 +362,11 @@ DOCUMENT_REASON_TEXT: dict[str, str] = {
         "Not downloaded: the scan's settings say not to visit this address, or the address is "
         "on a private network."
     ),
-    "limit": "The scan reached its limit of 200 files to download.",
+    "limit": (
+        "Not downloaded: the scan had already downloaded as many documents as it was set to. "
+        "To check it, scan again with a higher “Maximum documents to download”, or with "
+        "“Download every document it finds” turned on."
+    ),
     "not_checked": (
         "Axcess did not finish checking this file. The scan stopped first, or the check ran "
         "into an error."

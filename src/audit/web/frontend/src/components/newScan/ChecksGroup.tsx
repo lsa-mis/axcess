@@ -1,8 +1,10 @@
 import {
+  ALL_DOCUMENTS,
   CLICK_THROUGH_COPY,
   ENGINE,
   FORMS_CHOICE,
   GROUPS,
+  NUMBERS,
   SIGN_IN_NOTES,
   STANDARD,
   SWITCHES,
@@ -10,8 +12,9 @@ import {
 } from "./copy";
 import { CHECK_LABEL } from "../../lib/terms";
 import type { GroupProps } from "./groupProps";
+import NumberField from "./NumberField";
 import PillGroup from "./PillGroup";
-import { isFixed, switchOn, switchPatch } from "./scanPolicy";
+import { isFixed, LIMIT_MIN, switchOn, switchPatch } from "./scanPolicy";
 import SettingsGroup, { SwitchList } from "./SettingsGroup";
 import SwitchRow from "./SwitchRow";
 
@@ -52,8 +55,9 @@ import SwitchRow from "./SwitchRow";
  * avoid (https://www.w3.org/TR/coga-usable/, paraphrased: keep controls
  * predictable) and SC 3.2.2 On Input (Level A) covers.
  */
-export default function ChecksGroup({ settings, update, policy, capabilities }: GroupProps) {
+export default function ChecksGroup({ settings, update, policy, capabilities, errors, fieldIds }: GroupProps) {
   const login = policy.mode === "login";
+  const documentsOn = !isFixed(policy, "skip_documents") && switchOn(settings, "documents");
   const alfaOff = capabilities.alfa?.available === false;
   const alfaReason = alfaOff
     ? `${CHECK_LABEL.alfa} is not available: ${capabilities.alfa?.reason ?? "not installed"}.`
@@ -247,6 +251,56 @@ export default function ChecksGroup({ settings, update, policy, capabilities }: 
             label={SWITCHES.google_sign_in.label}
             hint={login ? SWITCHES.google_sign_in.hintSignInScan : SWITCHES.google_sign_in.hint}
           />
+        )}
+        {/* How many documents the check downloads (2026-12-18, the
+            developer's request; it was always 200): under the document
+            check, and only while it is on, as the Google switch above, since
+            without the check it would do nothing. The same pair of controls
+            as the page limit in "Where the scan goes": a warning-toned
+            switch for no limit, then the number, off while there is no
+            limit, with words to match ("Download every document it finds",
+            "Maximum documents to download"; SC 3.2.4 Consistent
+            Identification, Level AA). Rejected: a "No limit" choice inside
+            the number box (a 0 or an empty box meaning no limit), which a
+            reader cannot see and a screen reader does not say (SC 3.3.2
+            Labels or Instructions, Level A). The box's hint says every
+            document found is still listed, so the limit is not mistaken for
+            a limit on the report (AGENTS.md, Interface language rule 4). The
+            box sits in the list's own row, with the same padding as the
+            site search settings in "Where the scan goes". */}
+        {documentsOn && (
+          <SwitchRow
+            tone="warning"
+            checked={settings.all_documents}
+            onChange={(on) => update({ all_documents: on })}
+            label={ALL_DOCUMENTS.label}
+            hint={ALL_DOCUMENTS.hint}
+          />
+        )}
+        {documentsOn && (
+          <div className="px-2 py-3">
+            <NumberField
+              id={fieldIds.max_documents}
+              label={NUMBERS.max_documents.label}
+              hint={
+                settings.all_documents
+                  ? ALL_DOCUMENTS.maxDocumentsOff
+                  : NUMBERS.max_documents.hint(policy.caps.max_documents)
+              }
+              error={
+                settings.all_documents
+                  ? undefined
+                  : errors.find((error) => error.field === "max_documents")?.message
+              }
+              disabled={settings.all_documents}
+              value={settings.max_documents}
+              min={LIMIT_MIN}
+              max={policy.caps.max_documents}
+              step={1}
+              onChange={(value) => update({ max_documents: value })}
+              inputClassName="w-36"
+            />
+          </div>
         )}
       </SwitchList>
     </SettingsGroup>

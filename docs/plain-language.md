@@ -91,6 +91,7 @@ Use the word in the first column, and never the words in the last.
 | fix | To correct a problem, or the correction itself. | remediate, remediation |
 | start page | The address a scan starts from. The form field is "Website address". | seed URL, entry page, starting page |
 | page limit, link depth | The two settings that bound a scan, as New scan names them: "Maximum pages" and "Maximum link depth" (how many clicks from the start page). In a sentence: "9 over the page limit", "1 beyond the link depth". | max_pages, max depth, depth limit, crawl depth |
+| document limit | The setting that bounds the document check, as New scan names it: "Maximum documents to download" (200 unless changed), or "Download every document it finds" for none. A document past it is listed but not downloaded or checked. | max_documents, download cap, file limit |
 | found but not visited | A page in the scan's scope that the scan learned about but did not test, counted by reason in "How this scan ran": "Found but not visited: 12 pages: 9 over the page limit, …". | unvisited, not crawled, missed, skipped (alone) |
 | sign-in scan | A scan of pages behind a sign-in, with the report it makes. | login scan, protected scan, secure browser flow |
 | helper app | The Axcess companion app that runs a sign-in scan on your computer. | companion (alone), agent |

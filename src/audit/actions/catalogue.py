@@ -1081,6 +1081,15 @@ class ScanChoices(ActionInput):
         "check can also open Google files that need it. It changes nothing in them. When the scan "
         "ends, Axcess signs out and deletes that browser's data.",
     )
+    max_documents: int | None = _choice(
+        "max_documents",
+        "The most documents the document check downloads. Every document found is still listed.",
+    )
+    every_document: bool | None = _choice(
+        "all_documents",
+        "Download every document the pages link to, with no limit. A site with a large document "
+        "library can take many hours.",
+    )
     image_text_check: bool | None = _choice("skip_ocr", "Read text inside images (OCR).")
     ai_image_check: bool | None = _choice(
         "skip_vlm", "Compare image text with alt text, with a local AI model. Slower."
@@ -1172,6 +1181,10 @@ class ScanChoices(ActionInput):
             raise ValueError("Sending empty forms needs the form check.")
         if self.google_sign_in and self.document_check is False:
             raise ValueError("The Google sign-in is for the document check. Keep that check on.")
+        if self.every_document and self.max_documents is not None:
+            raise ValueError("Choose a document limit or every document, not both.")
+        if self.document_check is False and (self.every_document or self.max_documents):
+            raise ValueError("The document limit is for the document check. Keep that check on.")
         if self.minimize_browser and self.show_browser is False:
             raise ValueError("A minimized browser window is a shown one. Keep show_browser on.")
         return self
@@ -1191,6 +1204,8 @@ class ScanChoices(ActionInput):
         # A choice that a stored one would go against.
         if self.max_pages is not None:
             stored.pop("all_pages", None)
+        if self.max_documents is not None:
+            stored.pop("all_documents", None)
         if self.form_check is False:
             stored.pop("send_empty_forms", None)
         if self.document_check is False:
@@ -1436,6 +1451,8 @@ def _report_settings(given: OneReport, answer: Any) -> Any:
     if choices["every_page"]:
         # The form's hidden value, not a limit.
         choices["max_pages"] = None
+    if choices.get("every_document"):
+        choices["max_documents"] = None
     if choices["browser_name"] not in _BROWSER_CHOICES:
         choices["browser_name"] = None
     return {

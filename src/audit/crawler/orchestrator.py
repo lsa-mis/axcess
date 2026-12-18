@@ -92,7 +92,7 @@ from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES
 from audit.linked_files import formats as linked_file_formats
 from audit.linked_files.fetch import FileFetcher
 from audit.linked_files.google import download_with_button
-from audit.linked_files.tracker import GoogleFiles, LinkedFileTracker
+from audit.linked_files.tracker import DEFAULT_MAX_DOWNLOADS, GoogleFiles, LinkedFileTracker
 from audit.logging import get_logger
 from audit.protected.egress import ScanAddressRule
 from audit.synthesizer.findings import synthesize_findings
@@ -412,6 +412,11 @@ class CrawlConfig:
     # the scan's settings; the session itself is ``run_crawl``'s
     # ``google_files``, which only the document check uses.
     google_sign_in: bool = False
+    # The most documents the document check downloads in this scan
+    # (2026-12-18, New scan's "Maximum documents to download"); None downloads
+    # every one it finds ("Download every document it finds"). Not a limit
+    # on the files recorded: every file found is listed in the report.
+    max_documents: int | None = DEFAULT_MAX_DOWNLOADS
     # The row this crawl must write into, when the caller already created it.
     # ``_prepare_scan_row`` and ``_ensure_scan`` each work out "which row is
     # this crawl" from the seed URL, and they do not work it out the same way.
@@ -763,6 +768,7 @@ async def run_crawl(
                 protected=config.browser_only,
                 # As many downloads at once as the scan has workers.
                 concurrency=config.workers,
+                max_downloads=config.max_documents,
             )
             if _linked_files_on(config)
             else None
@@ -1195,6 +1201,9 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             # Whether the document check was signed in to Google (2026-11-26),
             # so "Edit settings and retry" can put the switch back.
             "google_sign_in": config.google_sign_in,
+            # The most documents the scan downloads, null for every one
+            # (2026-12-18). Older reports omit it: they downloaded at most 200.
+            "max_documents": config.max_documents,
             # Read back by the row-discovery predicate, not just by the UI.
             "resumable": config.resumable,
             # Only that the start address had a ``user:password@``, never the

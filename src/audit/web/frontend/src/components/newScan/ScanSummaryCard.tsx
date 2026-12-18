@@ -157,8 +157,16 @@ export default function ScanSummaryCard({
     settings.all_pages && !isFixed(policy, "all_pages")
       ? `Every page it finds, ${limitText(settings.max_depth)} clicks deep`
       : `Up to ${limitText(settings.max_pages)} pages, ${limitText(settings.max_depth)} clicks deep`;
+  // Only while the document check runs: without it nothing is downloaded.
+  const documentsLine =
+    isFixed(policy, "skip_documents") || !switchOn(settings, "documents")
+      ? null
+      : settings.all_documents
+        ? SUMMARY.documentsAll
+        : SUMMARY.documentsUpTo(limitText(settings.max_documents));
   const coverage = [
     pagesLine,
+    documentsLine,
     // The same lines for a sign-in scan, which has offered robots.txt and
     // subdomains since 2026-11-16; it said "Stays on this website" before.
     settings.ignore_robots ? "Ignores robots.txt" : "Follows robots.txt",
