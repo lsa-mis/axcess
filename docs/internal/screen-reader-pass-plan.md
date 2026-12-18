@@ -311,3 +311,31 @@ On the merged tree: 3,185 unit tests, the 138 route tests, and the New scan
 form and Reports table UI tests (57) passed, after that one test was fixed.
 `make lint`, `make typecheck` and the build pass. Still not done: Orca on
 the redesigned screens.
+
+### The page inspector's two views, merged in (2026-12-18)
+
+`ui-overhaul` was merged in again, up to `4a62d62e`, with no conflicts. What
+it changes for a screen reader in the page inspector:
+
+- The drawer row (Issue guidance, Scan evidence, AI analysis assistant,
+  Manual review, Element information) is in HTML view too, at the top of its
+  card, and both views are on one flagged element, so Manual review and
+  Element information are about the element the code shows. The buttons'
+  names did not change: each has an icon before its words, hidden from
+  screen readers.
+- In HTML view, Previous element, Next element and Copy page code are in the
+  View bar, as Page view's are. Tab from them reaches the drawer row, then
+  the code, the same order as Page view (row, then the copy).
+- While HTML view shows, Page view's panel stays laid out behind it, `inert`
+  and invisible, instead of `hidden`: its region is not in the accessibility
+  tree and nothing in it takes focus.
+- HTML view's bar no longer says "Page code (DOM), as the browser built it"
+  or how many elements are marked; the code's name is still "Page code
+  (DOM)".
+
+This branch's Previous and Next stay focusable at either end (`busy`), which
+`ui-overhaul` does not have yet.
+
+On the merged tree: 3,185 unit tests, and 295 UI tests (every inspector test,
+the page inspector, routes, axe and control wording) passed. `make lint`,
+`make typecheck` and the build pass. Not yet heard with Orca.
