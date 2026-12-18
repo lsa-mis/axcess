@@ -853,6 +853,23 @@
   :where([data-card], dialog, .ax-panel, .ax-pop) .btn-quiet:hover {
     background-color: rgb(var(--c-umich-blue) / 0.15);
   }
+  /* `btn-raised`: a quiet button that keeps the page's look inside a card,
+     the look of Search in the sidebar: white with the soft shadow, and in
+     dark a step lighter than a card. The page inspector's drawer row uses it
+     (the developer asked for its buttons to copy Search's colour and shadow,
+     2026-12-18; Tabs.tsx says why). One class of weight, like the card rule
+     above: it wins over that rule by coming after it, and loses to the open
+     button's navy, a utility class that Tailwind puts later still. */
+  .btn-raised {
+    background-color: rgb(var(--c-surface));
+    box-shadow: var(--shadow-sm);
+  }
+  .btn-raised:hover {
+    background-color: rgb(var(--c-surface-lifted));
+  }
+  :where(:root[data-theme="dark"]) .btn-raised {
+    background-color: rgb(var(--c-surface-muted));
+  }
 
   /* Shared form control: visible border, large hit area, and no colour-only state. */
   .field {

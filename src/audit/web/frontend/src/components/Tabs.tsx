@@ -54,11 +54,39 @@ import { Button } from "./ui";
  *   without it an open drawer's chip looks the same as a pressed filter.
  *   First used for the page inspector's Analysis bar (2026-12-15).
  *
- *   Drawn as the app's own quiet buttons (`Button`, secondary): a grey fill
- *   and a hairline edge, 8px apart, with nothing around the row
- *   (2026-12-17). Until then they were chips on the same grey track as
- *   "Page view | HTML view" just above, so two rows that work differently
- *   looked the same: on a track one is always chosen, and here none may be.
+ *   Drawn as the app's own quiet buttons (`Button`, secondary), 8px apart,
+ *   with nothing around the row (2026-12-17), in the look of Search in the
+ *   sidebar (`btn-raised`, styles.css): white with the soft shadow and a
+ *   hairline edge, a step lighter than the card in dark. Inside a card a
+ *   quiet button is otherwise a light blue-grey tint; the developer asked
+ *   for these to copy Search's colour and shadow instead (2026-12-18). It
+ *   is also the look of Next element and Hide highlights in the View bar
+ *   just above, so one kind of button looks the same on the screen (SC 3.2.4
+ *   Consistent Identification, Level AA).
+ *   Each has an icon before its words (the developer's request, 2026-12-18,
+ *   after asking whether icons help people understand). They help some
+ *   readers, not by explaining (the words do that): W3C COGA, "Making
+ *   Content Usable", pattern 4.2.7 "Use Icons that Help the User", says
+ *   "Add familiar icons, images, and symbols to important content such as
+ *   controls and section headings", because people with language, learning
+ *   or reading difficulties "may rely on symbols to understand content";
+ *   each icon should "convey a single meaning", and the same pattern warns
+ *   against "Cluttered, dense pages full of icons"
+ *   (https://www.w3.org/TR/coga-usable/). NN/g found few icons universal
+ *   and most ambiguous, so the words stay ("Icon Usability",
+ *   https://www.nngroup.com/articles/icon-usability/, paraphrased). The
+ *   icons are the ones the app already uses for the same subjects (a light
+ *   bulb for a rule's guidance, the scanning eye for what the scan
+ *   recorded, sparkles for AI, the clipboard for manual checks, "i" for
+ *   information), so one picture keeps one meaning (SC 3.2.4), and they
+ *   are hidden from screen readers, which hear the words. Spacing: 6px
+ *   between icon, words and arrow and 10px at each side, the spacing the
+ *   developer chose for the icon row on 2026-12-18, so the five fit on one
+ *   line in a 1366px window.
+ *   Until 2026-12-17 they were chips
+ *   on the same grey track as "Page view | HTML view" just above, so two
+ *   rows that work differently looked the same: on a track one is always
+ *   chosen, and here none may be.
  *   A shared box also says its parts are one choice (NN/g, "The Principle
  *   of Common Region", https://www.nngroup.com/articles/common-region/,
  *   paraphrased: a box groups what is in it, and space alone is enough when
@@ -70,15 +98,21 @@ import { Button } from "./ui";
  *   them, and then whether the white frame should go: this is both, since
  *   the gap is the card itself.
  *   Rejected:
- *   - A toolbar of borderless buttons (`Button`, ghost), each with an icon,
- *     its words and the arrow, with a fill only under the pointer, as
- *     Atlassian's subtle, GitHub Primer's ActionBar and Fluent 2's toolbar
- *     buttons are drawn. Built on 2026-12-18 and taken back the same day:
- *     reviewers on the developer's team found it did not look enough like
- *     buttons for most people to tell, and chose these grey ones. NN/g found
- *     the same of flat controls: weak signs that a thing can be pressed cost
- *     readers time and certainty ("Flat UI Elements Attract Less Attention
- *     and Cause Uncertainty",
+ *   - The tint a quiet button has inside a card (2026-12-17 to 2026-12-18):
+ *     the developer asked for Search's look.
+ *   - Two other drawn options (2026-12-18): an edge with no fill, which
+ *     looks like the Page state box (in this app a box you type or choose
+ *     in has an edge, a button a fill); and white buttons on a light grey
+ *     strip, a second grey bar under the View bar.
+ *   - A toolbar of borderless buttons (`Button`, ghost), with a fill only
+ *     under the pointer, as Atlassian's subtle, GitHub Primer's ActionBar and
+ *     Fluent 2's toolbar buttons are drawn. Built on 2026-12-18 and taken
+ *     back the same day: reviewers on the developer's team found it did not
+ *     look enough like buttons for most people to tell, and chose buttons
+ *     with a shape. Its icons came back later that day, on these buttons.
+ *     NN/g found the same of flat controls: weak signs that a thing can be
+ *     pressed cost readers time and certainty ("Flat UI Elements Attract
+ *     Less Attention and Cause Uncertainty",
  *     https://www.nngroup.com/articles/flat-ui-less-attention-cause-uncertainty/,
  *     paraphrased), and Understanding SC 1.4.11 Non-text Contrast encourages
  *     a visible edge for readers with cognitive disabilities, though it does
@@ -99,6 +133,9 @@ export type TabItem = {
   to?: string;
   /** `drawer` mode only — the id of the panel this chip opens. */
   controls?: string;
+  /** `drawer` mode only — an icon before the words, hidden from screen
+   *  readers (pass it with `aria-hidden`). Give every chip one or none. */
+  icon?: ReactNode;
 };
 
 /** Recessed track. Chips wrap rather than scroll: a scroll container here
@@ -179,8 +216,9 @@ export default function Tabs({
             aria-expanded={active}
             aria-controls={item.controls}
             onClick={() => onChange?.(active ? "" : item.key)}
-            className={cn("gap-1.5 whitespace-nowrap px-4", active && cn("border-umich-blue", CHIP_ACTIVE))}
+            className={cn("btn-raised gap-1.5 whitespace-nowrap px-2.5", active && cn("border-umich-blue", CHIP_ACTIVE))}
           >
+            {item.icon}
             {item.label}
             <ChevronDown
               aria-hidden

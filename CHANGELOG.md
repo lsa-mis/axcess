@@ -176,8 +176,21 @@ merge.
   how many occurrences it holds and every click to it. The line "A copy the scan
   saved. It can look different from the live page." is gone; the "?" beside
   Page view and HTML view still says so. The buttons under the bar (**Issue
-  guidance**, **Scan evidence** and the rest) are grey buttons with an edge,
-  standing apart with no box around them, and the open one is navy.
+  guidance**, **Scan evidence** and the rest) are white buttons with a soft
+  shadow, like **Search** in the sidebar, standing apart with no box around
+  them, and the open one is navy. In HTML
+  view, **Previous element**, **Next element** and **Copy page code** are in
+  the bar too, in the same place as Page view's, not above the code.
+- Page inspector: Page view and HTML view are on the same flagged element.
+  HTML view opens on the element Page view is on, and its **Previous
+  element** and **Next element** move Page view too, so both say the same
+  number. The buttons under the bar (**Issue guidance** and the rest) are in
+  HTML view too, so **Manual review** and **Element information** are about
+  the element the code shows, and each has an icon before its words. An
+  unsaved review is kept when you change view. The lines "Page code (DOM), as
+  the browser built it" and "2 flagged elements are marked in the code below."
+  are gone; the count is in **Flagged element 1 of 2**. A note still shows
+  when no flagged element was found in the code, or the code was cut short.
 - Page inspector: **Previous element** and **Next element** go through every
   flagged element on the page, in all its page states. From the last one in
   a page state, **Next element** opens the next page state on its first

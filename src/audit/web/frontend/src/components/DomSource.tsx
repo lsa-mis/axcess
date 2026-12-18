@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import FlaggedStepper from "./FlaggedStepper";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, Copy } from "lucide-react";
@@ -243,11 +244,21 @@ function lastAtOrBefore(values: number[], value: number): number {
  *   <textarea> gives line reading, selection, search and copying
  *   with no roles or key handling of our own, apart from Page Up and Page
  *   Down, which in a one-row field would move only one line.
+ * - Previous / Next and Copy page code are drawn where the caller says
+ *   (`controlsIn`), through a portal, so the page inspector can put them in
+ *   its View bar, where Page view's Previous / Next are (the developer's
+ *   request, 2026-12-18; Inspector's View bar comment says why). This view
+ *   still owns them, and they still sit before the code in the page, so
+ *   Tab goes from Copy page code into the code. Without `controlsIn` they
+ *   are drawn above the code, after the line count.
  */
 export default function DomSource({
   html,
   locate,
   onMarked,
+  controlsIn,
+  start,
+  onMove,
   across,
   className,
 }: {
@@ -255,18 +266,29 @@ export default function DomSource({
   locate: (doc: Document) => Element[];
   /** How many flagged elements were found in this capture. */
   onMarked?: (count: number) => void;
+  /** Where to draw Previous / Next and Copy page code, through a portal.
+   *  Left out or not yet mounted, they are drawn above the code. */
+  controlsIn?: HTMLElement | null;
+  /**
+   * The flagged element to start on, counted in this code: the one the
+   * caller's other view is on, or the one the stepper was going to in a page
+   * state it came to (Previous lands on the last one). When it changes, this
+   * view goes to it.
+   */
+  start?: number;
+  /** Told the element Previous / Next went to in this code, so the caller's
+   *  other view can follow (the page inspector's one element, in both views). */
+  onMove?: (index: number) => void;
   /**
    * The page's other page states, when the stepper goes through those too, as
    * in Page view (FlaggedStepper says why). Left out, it stays in this code.
    */
   across?: {
-    /** The page state this code is of: a new one starts at ``startAt``. */
+    /** The page state this code is of: a new one starts at ``start``. */
     state: string;
     /** Flagged elements in the page states before this one, and after it. */
     before: number;
     after: number;
-    /** The element to start on in a page state the stepper came to. */
-    startAt: number;
     /** Go to element ``index`` of the page, counted across its page states. */
     onLeave: (index: number) => void;
     busy: boolean;
@@ -301,8 +323,9 @@ export default function DomSource({
   const followRef = useRef<() => void>(() => {});
   useEffect(() => onMarked?.(marked), [marked, onMarked]);
   // Which flagged element the reader is on, for Previous / Next. Starts on
-  // the first and is reset when the capture changes. A page state the stepper
-  // came to starts where it was going: Previous lands on the last one.
+  // ``start`` (the first when there is none) and goes back to it when the
+  // capture or ``start`` changes. A page state the stepper came to starts
+  // where it was going: Previous lands on the last one.
   // It is reset while rendering, not in an effect: an effect runs after the
   // new code is on screen, and that one render would number the old place
   // against the new page state's start. Stepping into a page state from its
@@ -311,11 +334,11 @@ export default function DomSource({
   // Focus Order, Level A). React's pattern for this: "Adjusting some state
   // when a prop changes", https://react.dev/learn/you-might-not-need-an-effect.
   const stateShown = across?.state;
-  const startAt = Math.max(0, Math.min(across?.startAt ?? 0, markStarts.length - 1));
+  const startAt = Math.max(0, Math.min(start ?? 0, markStarts.length - 1));
   const [current, setCurrent] = useState(startAt);
-  const [placedFor, setPlacedFor] = useState({ html, stateShown });
-  if (placedFor.html !== html || placedFor.stateShown !== stateShown) {
-    setPlacedFor({ html, stateShown });
+  const [placedFor, setPlacedFor] = useState({ html, stateShown, startAt });
+  if (placedFor.html !== html || placedFor.stateShown !== stateShown || placedFor.startAt !== startAt) {
+    setPlacedFor({ html, stateShown, startAt });
     setCurrent(startAt);
   }
   // This code's elements, as counted across the page's page states.
@@ -467,6 +490,7 @@ export default function DomSource({
     setCurrent(bounded);
     placeCaret(markStarts[bounded]);
     virtualizer.scrollToIndex(markStarts[bounded], { align: "center" });
+    onMove?.(bounded);
   };
   // Land on the flagged markup as soon as the source is shown: nobody should
   // have to scroll a 40,000-line document to find one element. The text
@@ -516,6 +540,27 @@ export default function DomSource({
     }
   };
 
+  const controls = (
+    <>
+      {markStarts.length > 0 && (
+        // Previous / Next step through the flagged elements in document
+        // order; the count between them says where you are. One element
+        // still gets a single "Jump" so the control matches the job.
+        <FlaggedStepper
+          count={total}
+          index={before + current}
+          onGo={goTo}
+          busy={across?.busy}
+          more={across?.more}
+        />
+      )}
+      <Button type="button" size="sm" className="min-h-target" onClick={copy} aria-live="polite">
+        {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
+        {copied ? "Copied" : "Copy page code"}
+      </Button>
+    </>
+  );
+
   return (
     <div className={cn("flex min-w-0 flex-col gap-2", className)}>
       <div className="flex flex-wrap items-center gap-2">
@@ -523,25 +568,9 @@ export default function DomSource({
           {lines.length.toLocaleString()} lines
           {truncated ? " (only these lines are shown; the page code goes on past the last one)" : ""}
         </span>
-        <span className="ml-auto flex flex-wrap gap-2">
-          {markStarts.length > 0 && (
-            // Previous / Next step through the flagged elements in document
-            // order; the count between them says where you are. One element
-            // still gets a single "Jump" so the control matches the job.
-            <FlaggedStepper
-              count={total}
-              index={before + current}
-              onGo={goTo}
-              busy={across?.busy}
-              more={across?.more}
-            />
-          )}
-          <Button type="button" size="sm" className="min-h-target" onClick={copy} aria-live="polite">
-            {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
-            {copied ? "Copied" : "Copy page code"}
-          </Button>
-        </span>
+        {!controlsIn && <span className="ml-auto flex flex-wrap gap-2">{controls}</span>}
       </div>
+      {controlsIn && createPortal(controls, controlsIn)}
       <label id={labelId} htmlFor={`${labelId}-code`} className="sr-only">
         Page code (DOM)
       </label>

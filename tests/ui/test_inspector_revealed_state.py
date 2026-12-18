@@ -359,7 +359,9 @@ async def test_the_open_list_marks_a_missing_state_while_viewing_another(
         # name is what a screen reader hears: sentence case, not the chip's
         # uppercase styling, and separated from the state's own name.
         await playwright_async.expect(option).to_have_accessible_name(
-            re.compile(r"^No longer here, After “Filter”\. 1 occurrence\. Click “Filter”\.$"),
+            # Chromium puts a space before the full stop after the state's
+            # name, which a screen reader does not say.
+            re.compile(r"^No longer here, After “Filter” ?\. 1 occurrence\. Click “Filter”\.$"),
             timeout=10000,
         )
     finally:
@@ -403,8 +405,13 @@ async def test_the_page_state_list_is_on_the_views_row_after_them(
             await picker.element_handle(),
         )
         assert placed == {"sameBox": True, "after": True, "sameRow": True}
-        # The closed box names the choice in short: no count in it.
-        await playwright_async.expect(picker).to_have_text("At page load")
+        # The closed box names the choice in short: no count in it. Its
+        # visible text only: the box also holds every choice, laid out
+        # unseen to set its width. "No longer here" is the choice's tag.
+        await playwright_async.expect(picker).to_have_text(
+            re.compile(r"At page load$"), use_inner_text=True
+        )
+        await playwright_async.expect(picker).not_to_contain_text("occurrence", use_inner_text=True)
     finally:
         await page.context.close()
 
