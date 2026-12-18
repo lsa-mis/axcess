@@ -1,4 +1,22 @@
-"""Continuing a report that was not finished.
+"""Continuing a report: the pages and documents it missed.
+
+Since 2026-12-18 (the developer's decision) **Continue scan** carries on
+any report that missed something, not only one cut off when Axcess closed:
+pages over its page limit, pages not reached before it was stopped, pages
+beyond its link depth, and documents over its document limit, not checked
+before it ended, or whose download timed out. The person chooses, in the
+Continue scan dialog, whether to visit pages, check documents or both, and
+the limits for this run (:class:`ContinueScanRequest`); every other setting
+stays the report's own, because its evidence so far was gathered with
+them. What a report missed is :class:`ContinueOptions`. Each run is
+recorded (``audit.db.scan_runs``), because each has its own limits.
+
+Stopping is still not pausing: Stop empties the queue, and nothing carries
+a stopped report on unless someone asks with Continue scan. The pages it
+missed are found again from ``crawl_known_urls``, not from a kept queue.
+
+The rest of this note is about "Not finished", which the Reports list
+still shows by itself (:func:`can_continue`).
 
 A scan ends ``interrupted`` in two ways, and they mean different things:
 
@@ -7,9 +25,9 @@ A scan ends ``interrupted`` in two ways, and they mean different things:
 - **Not finished.** Axcess closed (or crashed) mid-scan. The addresses it
   had still to visit stay in the queue, so the same report can carry on.
 
-The queue is what tells them apart (``WORK_WAITING_SQL``). Only a report
-that is not finished can be continued, and only when someone asks for it
-with **Continue scan** (``POST /api/scans/{id}/continue``). Until
+The queue is what tells them apart (``WORK_WAITING_SQL``). A report that
+is not finished is continued only when someone asks for it with **Continue
+scan** (``POST /api/scans/{id}/continue``). Until
 2026-11-20, starting any new scan of the same address quietly continued
 the last unfinished report instead of making a new one: "Scan again" from
 report #70 gave back report #71, three days old and made by an older
@@ -30,13 +48,24 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from audit.crawler.orchestrator import RESUMABLE_SCAN_SQL, WORK_WAITING_SQL, CrawlConfig
+from audit.crawler.orchestrator import (
+    RESUMABLE_SCAN_SQL,
+    WORK_WAITING_SQL,
+    CrawlConfig,
+    queue_missed_pages,
+    retry_failed_pages,
+)
 from audit.crawler.start_sign_in import StartSignIn, sign_in_for
+from audit.db import crawl_coverage, scan_runs
+from audit.db.linked_files import MISSED_REASONS, reopen_for_continuing
+from audit.db.reports import scan_coverage
+from audit.web.scan_settings import limit_refusal, snapshot_from_config
 
 _CONTINUABLE_SQL = f"status = 'interrupted' AND {RESUMABLE_SCAN_SQL} AND {WORK_WAITING_SQL}"
 
@@ -107,14 +136,81 @@ def with_stored_user_agent(
 
 
 class ContinueScanRequest(BaseModel):
-    """``POST /api/scans/{id}/continue``: the start address's sign-in, given
-    again for a report that had one. Empty for every other report."""
+    """``POST /api/scans/{id}/continue``: what this run does, and the start
+    address's sign-in, given again for a report that had one.
+
+    Every field may be left out: the run then visits the pages and checks
+    the documents the report missed, with the report's own limits.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     # Bounded like a header value; a site's password is never this long.
     user_name: str | None = Field(default=None, max_length=1024)
     password: str | None = Field(default=None, max_length=1024)
+    #: Visit the pages the report found and did not visit.
+    visit_pages: bool = True
+    #: Check the documents the report did not get to.
+    check_documents: bool = True
+    # The run's limits. Left out: the report's own. Checked by
+    # :func:`choice_refusal` with New scan's own bounds and words.
+    # ``max_pages`` counts the pages this run adds, as the crawl counts it.
+    max_pages: int | None = None
+    all_pages: bool = False
+    max_depth: int | None = None
+    max_documents: int | None = None
+    all_documents: bool = False
+
+
+#: Shown when a run would visit no page and check no document.
+NOTHING_CHOSEN = "Choose pages, documents or both to continue the scan."
+
+
+def choice_refusal(request: ContinueScanRequest | None) -> tuple[list[str], str] | None:
+    """``(fields, message)`` when the run would do nothing or a limit is out
+    of range, else None."""
+    if request is None:
+        return None
+    if not (request.visit_pages or request.check_documents):
+        return ["visit_pages", "check_documents"], NOTHING_CHOSEN
+    refused = limit_refusal(
+        {
+            "max_pages": request.max_pages,
+            "max_depth": request.max_depth,
+            "max_documents": request.max_documents,
+        }
+    )
+    if refused is not None:
+        return [refused[0]], refused[1]
+    return None
+
+
+def visits_pages(request: ContinueScanRequest | None) -> bool:
+    """Whether the run visits pages (it does unless the person said not to)."""
+    return request is None or request.visit_pages
+
+
+def apply_choices(form: dict[str, Any], request: ContinueScanRequest | None) -> None:
+    """Put the person's limits for this run over the report's own, in ``form``.
+
+    A limit for a part the run leaves out is not applied: a run that only
+    checks documents keeps the report's page limit and link depth, so the
+    report still says what its pages were visited with.
+    """
+    if request is None:
+        return
+    if request.visit_pages:
+        if request.all_pages:
+            form["max_pages"] = None
+        elif request.max_pages is not None:
+            form["max_pages"] = request.max_pages
+        if request.max_depth is not None:
+            form["max_depth"] = request.max_depth
+    if request.check_documents:
+        if request.all_documents:
+            form["max_documents"] = None
+        elif request.max_documents is not None:
+            form["max_documents"] = request.max_documents
 
 
 #: Shown when a report that had a sign-in is continued without one.
@@ -148,3 +244,219 @@ def sign_in_to_continue(
     if request is None or not (request.user_name or request.password):
         return SIGN_IN_NEEDED
     return sign_in_for(seed_url, username=request.user_name or "", password=request.password or "")
+
+
+# ------------------------------------------------- what a report missed
+
+
+class DepthCount(BaseModel):
+    """Pages found this many clicks from the start page."""
+
+    depth: int
+    pages: int
+
+
+class MissedDocuments(BaseModel):
+    """Documents the report did not get to, by reason."""
+
+    #: Over the scan's "Maximum documents to download".
+    limit: int
+    #: Not checked before the scan ended, or the check ran into an error.
+    not_checked: int
+    #: The download got no answer in time.
+    timed_out: int
+    #: Waiting to be checked when Axcess closed mid-scan.
+    waiting: int
+
+
+class ContinueOptions(BaseModel):
+    """What Continue scan can add to one report, and its starting limits."""
+
+    #: False for a report made with a sign-in: its signed-in browser closed
+    #: with the scan, so it cannot be carried on (``resumable: false``).
+    can_continue: bool
+    #: Found within the link depth and not visited: over the page limit, or
+    #: not reached before the scan ended.
+    pages_waiting: int
+    #: Pages whose load failed with an error. Tried again with the pages.
+    pages_failed: int
+    #: Found beyond the link depth, by depth. A deeper "Maximum link depth"
+    #: adds the pages at each depth it reaches.
+    pages_beyond_depth: list[DepthCount]
+    documents: MissedDocuments
+    #: Whether the report checked documents at all.
+    documents_checked: bool
+    #: The report's latest limits, where the dialog starts. None: no limit.
+    max_pages: int | None
+    max_depth: int
+    max_documents: int | None
+    #: The start address had a user name and password, which Axcess does
+    #: not keep; continuing asks for them again.
+    sign_in_needed: bool
+
+    def missed(self) -> int:
+        """Everything the report missed, whatever the run's limits."""
+        documents = self.documents
+        return (
+            self.pages_waiting
+            + self.pages_failed
+            + sum(count.pages for count in self.pages_beyond_depth)
+            + documents.limit
+            + documents.not_checked
+            + documents.timed_out
+            + documents.waiting
+        )
+
+
+#: How a report can end and still be continued.
+_ENDED = ("completed", "interrupted", "failed")
+
+
+def _stored(config_json: str | bytes | None) -> dict[str, Any]:
+    try:
+        stored: Any = json.loads(config_json or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return stored if isinstance(stored, dict) else {}
+
+
+def _int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _is_protected(conn: sqlite3.Connection, scan_id: int) -> bool:
+    if not _has_protected_scans(conn):
+        return False
+    row = conn.execute("SELECT 1 FROM protected_scans WHERE scan_id = ?", (scan_id,)).fetchone()
+    return row is not None
+
+
+def _missed_pages(
+    conn: sqlite3.Connection, scan_id: int, max_depth: int
+) -> tuple[int, list[DepthCount]]:
+    """Pages found and not visited: within ``max_depth``, and by depth beyond it.
+
+    A report from before migration 0051 kept no list of the pages it found;
+    only the addresses still waiting in its queue are known.
+    """
+    if not crawl_coverage.has_known(conn, scan_id):
+        row = conn.execute(
+            "SELECT COUNT(*) FROM jobs WHERE state IN ('pending', 'leased') "
+            "AND json_extract(payload_json, '$.scan_id') = ?",
+            (scan_id,),
+        ).fetchone()
+        return int(row[0]), []
+    within = 0
+    beyond: dict[int, int] = {}
+    for page in crawl_coverage.unvisited_pages(conn, scan_id=scan_id):
+        if page.min_depth <= max_depth:
+            within += 1
+        else:
+            beyond[page.min_depth] = beyond.get(page.min_depth, 0) + 1
+    return within, [DepthCount(depth=d, pages=n) for d, n in sorted(beyond.items())]
+
+
+def _missed_documents(conn: sqlite3.Connection, scan_id: int) -> MissedDocuments:
+    counts = {"limit": 0, "not_checked": 0, "timed_out": 0, "waiting": 0}
+    rows = conn.execute(
+        "SELECT status, reason, COUNT(*) AS n FROM linked_files WHERE scan_id = ? "
+        "AND (status = 'pending' OR (status = 'could_not_check' AND reason IN (?, ?, ?))) "
+        "GROUP BY status, reason",
+        (scan_id, "not_checked", *MISSED_REASONS),
+    ).fetchall()
+    for row in rows:
+        key = "waiting" if row["status"] == "pending" else str(row["reason"])
+        counts[key] += int(row["n"])
+    return MissedDocuments(**counts)
+
+
+def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> ContinueOptions | None:
+    """What Continue scan can add to ``scan``; None while it runs, for a
+    protected report, and for a report that has not ended."""
+    scan_id = int(scan["id"])
+    if str(scan["status"]) not in _ENDED or _is_protected(conn, scan_id):
+        return None
+    config_json = scan.get("config_json")
+    settings = snapshot_from_config(
+        scan_id=scan_id, seed_url=str(scan["seed_url"]), config_json=config_json
+    ).settings
+    waiting, beyond = _missed_pages(conn, scan_id, settings.max_depth)
+    failed = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE state = 'failed' "
+        "AND json_extract(payload_json, '$.scan_id') = ?",
+        (scan_id,),
+    ).fetchone()
+    return ContinueOptions(
+        can_continue=_stored(config_json).get("resumable", True) is not False,
+        pages_waiting=waiting,
+        pages_failed=int(failed[0]),
+        pages_beyond_depth=beyond,
+        documents=_missed_documents(conn, scan_id),
+        documents_checked=not settings.skip_documents,
+        max_pages=None if settings.all_pages else settings.max_pages,
+        max_depth=settings.max_depth,
+        max_documents=None if settings.all_documents else settings.max_documents,
+        sign_in_needed=had_start_sign_in(config_json),
+    )
+
+
+def can_continue_report(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> bool:
+    """Whether Continue scan may carry ``scan`` on: it is not finished, or it
+    missed pages or documents and was not made with a sign-in."""
+    if can_continue(conn, int(scan["id"])):
+        return True
+    options = continue_options(conn, scan)
+    return options is not None and options.can_continue and options.missed() > 0
+
+
+class RunPrepared(BaseModel):
+    """What was put back in the queue for a continued run (for the log)."""
+
+    run: int
+    pages_queued: int
+    failed_pages_retried: int
+    documents_reopened: int
+
+
+def prepare_run(
+    conn: sqlite3.Connection,
+    scan: Mapping[str, Any],
+    request: ContinueScanRequest | None,
+    config: CrawlConfig,
+) -> RunPrepared:
+    """Close the report's latest run, queue what the person chose, and mark
+    the report running. ``config`` is the run's own (its limits applied).
+
+    The run that ends gets the ending the report shows now, before its row
+    reads "running" again (``scan_runs.close_latest``).
+    """
+    scan_id = int(scan["id"])
+    coverage = scan_coverage(conn, scan, page_count=int(scan.get("page_count") or 0))
+    if scan_runs.has_table(conn) and not coverage.runs:
+        # A report made by a path that recorded no run: its first run is
+        # recorded now, with the limits it ran with, so the next is its own.
+        stored = _stored(scan.get("config_json"))
+        scan_runs.begin(
+            conn,
+            scan_id,
+            max_pages=coverage.page_limit,
+            max_depth=coverage.depth_limit,
+            max_documents=_int(stored.get("max_documents")),
+        )
+    ended = coverage.runs[-1].ended if coverage.runs else coverage.ended
+    scan_runs.close_latest(conn, scan_id, ended="stopped" if ended == "running" else ended)
+    pages = failed = documents = 0
+    if config.visit_pages:
+        failed = retry_failed_pages(conn, scan_id)
+        pages = queue_missed_pages(conn, scan_id, max_depth=config.max_depth)
+    if request is None or request.check_documents:
+        documents = reopen_for_continuing(conn, scan_id)
+    conn.execute(
+        "UPDATE scans SET status = 'running', finished_at = NULL, failure_reason = NULL "
+        "WHERE id = ?",
+        (scan_id,),
+    )
+    run = len(scan_runs.rows(conn, scan_id)) + 1
+    return RunPrepared(
+        run=run, pages_queued=pages, failed_pages_retried=failed, documents_reopened=documents
+    )

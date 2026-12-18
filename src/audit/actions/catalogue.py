@@ -292,6 +292,59 @@ class OneReport(ActionInput):
     report: int = ReportNumber
 
 
+class ContinueScan(ActionInput):
+    report: int = ReportNumber
+    pages: bool = Field(
+        default=True,
+        serialization_alias="visit_pages",
+        description="Visit the pages the report found and did not visit.",
+    )
+    documents: bool = Field(
+        default=True,
+        serialization_alias="check_documents",
+        description="Check the documents the report did not get to.",
+    )
+    # The limits for this run, under New scan's names; the server checks
+    # them, as for ``scan start``. Left out: the report's own.
+    max_pages: int | None = Field(
+        default=None,
+        description="Stop after this run adds this many pages. Default: the report's own.",
+    )
+    every_page: bool = Field(
+        default=False,
+        serialization_alias="all_pages",
+        description="No page limit for this run.",
+    )
+    max_depth: int | None = Field(
+        default=None,
+        description="How many clicks from the start page to follow. A deeper one adds the pages "
+        "the report found beyond its link depth. Default: the report's own.",
+    )
+    max_documents: int | None = Field(
+        default=None,
+        description="Stop after this run downloads this many documents. Default: the report's own.",
+    )
+    every_document: bool = Field(
+        default=False,
+        serialization_alias="all_documents",
+        description="No document limit for this run.",
+    )
+
+    @model_validator(mode="after")
+    def _no_two_answers(self) -> Self:
+        if self.every_page and self.max_pages is not None:
+            raise ValueError("Choose a page limit or every page, not both.")
+        if self.every_document and self.max_documents is not None:
+            raise ValueError("Choose a document limit or every document, not both.")
+        return self
+
+    def wire(self) -> dict[str, Any]:
+        # Only what the person changed: the server's defaults are these
+        # fields' defaults, and a report that needs its sign-in again gets
+        # nothing else beside it.
+        return self.model_dump(by_alias=True, exclude_none=True, exclude_defaults=True)
+
+
 class ReportCompare(ActionInput):
     report: int = ReportNumber
     earlier: int | None = Field(
@@ -3617,17 +3670,24 @@ ACTIONS: tuple[Action[Any], ...] = (
     ),
     Action(
         name="scan continue",
-        summary="Continue a scan that was cut off when Axcess closed (Not finished). It adds to "
-        "the same report.",
-        input=OneReport,
+        summary="Continue a scan: visit the pages and check the documents a report missed (over "
+        "its limits, or not reached before it ended), and add them to the same report.",
+        input=ContinueScan,
         method="POST",
         path="/api/scans/{scan_id:int}/continue",
         missing=_NO_REPORT,
         result=_started,
         lines=plain.scan_continued,
         confirm=lambda given: (
-            f"Continue report #{given.report}? Axcess visits the pages this report had not "
-            "reached yet, with the settings it started with, and adds them to the same report."
+            f"Continue report #{given.report}? Axcess "
+            + {
+                (True, True): "visits the pages and checks the documents this report missed",
+                (True, False): "visits the pages this report missed",
+                (False, True): "checks the documents this report missed",
+                (False, False): "has nothing to do: choose pages, documents or both",
+            }[(given.pages, given.documents)]
+            + ", with the settings it started with and the limits you gave, and adds them to "
+            "the same report."
         ),
         visits_site=True,
     ),

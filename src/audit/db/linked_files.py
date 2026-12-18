@@ -299,14 +299,25 @@ def mark_unchecked(conn: sqlite3.Connection, scan_id: int) -> int:
 
 #: Reasons a continued report checks again (``reopen_for_continuing``).
 _REOPENED_REASONS = ("not_checked", "type_not_checked_yet", "google_file")
+#: Reasons that say only that the scan did not get to the file, checked
+#: again when continuing (2026-12-18): the scan's document limit, and a
+#: download that got no answer in time.
+MISSED_REASONS = ("limit", "timed_out")
+#: Reasons decided by what an older build could check, not by the scan.
+_TYPE_REASONS = ("type_not_checked_yet", "google_file")
 
 
 def reopen_for_continuing(conn: sqlite3.Connection, scan_id: int) -> int:
     """Put back in the queue the files a continued report can still check.
 
-    For **Continue scan** (``audit.web.continuing``). Two kinds of row:
+    For **Continue scan** (``audit.web.continuing``), when the person keeps
+    documents in the run. Three kinds of row:
 
     - ``not_checked``: the scan stopped before the file's check finished.
+    - ``limit``, over the scan's document limit, and ``timed_out``, a
+      download that got no answer in time (since 2026-12-18). The
+      continued run's own "Maximum documents to download" decides how many
+      are checked.
     - A type the build that started the report could not check yet, which
       this one can: ``type_not_checked_yet`` on a Word or PowerPoint file,
       ``google_file`` on a Google Doc or Slides deck (both checked since
@@ -317,14 +328,16 @@ def reopen_for_continuing(conn: sqlite3.Connection, scan_id: int) -> int:
     """
     from audit.linked_files.google import export_address
 
+    reasons = _REOPENED_REASONS + MISSED_REASONS
+    placeholders = ", ".join("?" * len(reasons))
     reopened: list[int] = []
     rows = conn.execute(
-        "SELECT id, url, file_type, reason FROM linked_files "
-        "WHERE scan_id = ? AND status = 'could_not_check' AND reason IN (?, ?, ?)",
-        (scan_id, *_REOPENED_REASONS),
+        "SELECT id, url, file_type, reason FROM linked_files "  # noqa: S608, placeholders only
+        f"WHERE scan_id = ? AND status = 'could_not_check' AND reason IN ({placeholders})",
+        (scan_id, *reasons),
     ).fetchall()
     for file_id, url, file_type, reason in rows:
-        if reason != "not_checked":
+        if reason in _TYPE_REASONS:
             if initial_status(file_type)[0] != "pending":
                 continue
             if file_type in {"google_doc", "google_slides"} and export_address(url) is None:

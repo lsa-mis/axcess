@@ -534,7 +534,7 @@ def scan_started(_given: Any, result: Any) -> Iterator[str]:
     yield f"In the app: {result['app_address']}"
 
 
-def scan_continued(_given: catalogue.OneReport, result: Any) -> Iterator[str]:
+def scan_continued(_given: catalogue.ContinueScan, result: Any) -> Iterator[str]:
     number = result["scan_id"]
     yield f"The scan goes on. It adds to report #{number}."
     yield f"To see how far it is: axcess scan status {number}"

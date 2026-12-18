@@ -47,6 +47,6 @@ report's own: its evidence so far was gathered with them.
 | Step | Status |
 | --- | --- |
 | 1. `scan_runs` migration, storage, run start in `run_crawl`, coverage by run | done |
-| 2. Missed work counts, wider eligibility, request options, queueing, route, action catalogue | in progress |
-| 3. Frontend: dialog, summary line, Documents line, runs in "How this scan ran" | to do |
+| 2. Missed work counts, wider eligibility, request options, queueing, route, action catalogue | done |
+| 3. Frontend: dialog, summary line, Documents line, runs in "How this scan ran" | in progress |
 | 4. Tests (not run until a merge is asked for), docs | to do |

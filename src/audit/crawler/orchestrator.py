@@ -1276,6 +1276,42 @@ def _retry_failed_pages(conn: sqlite3.Connection, scan_id: int) -> int:
     return retried
 
 
+def queue_missed_pages(conn: sqlite3.Connection, scan_id: int, *, max_depth: int) -> int:
+    """Queue the pages a report found but did not visit, for Continue scan.
+
+    Pages over its page limit (never queued: ``_consider_url`` stops at the
+    limit) and pages not reached before it was stopped (Stop empties the
+    queue) are only in ``crawl_known_urls``. Each linked page within
+    ``max_depth`` is queued at its own depth, shallowest first, as the scan
+    found them. Pages only the sitemap names are left to
+    ``_queue_sitemap_pages``, which queues them after the links run out, as
+    in any scan. Its failed pages go back separately (``queue.retry_failed``).
+
+    A page already in the queue keeps its place (the dedupe key). Returns
+    how many were queued.
+    """
+    queued = 0
+    for page in crawl_coverage.unvisited_pages(conn, scan_id=scan_id):
+        if not page.linked or page.min_depth > max_depth:
+            continue
+        job_id = queue.enqueue(
+            conn,
+            JOB_KIND,
+            {"url": page.url, "depth": page.min_depth, "scan_id": scan_id},
+            dedupe_key=_dedupe_key(scan_id, page.url),
+        )
+        if job_id is not None:
+            queued += 1
+    if queued:
+        log.info("crawl.missed_pages_queued", scan_id=scan_id, count=queued)
+    return queued
+
+
+def retry_failed_pages(conn: sqlite3.Connection, scan_id: int) -> int:
+    """Put a report's pages that failed to load back in the queue."""
+    return queue.retry_failed(conn, JOB_KIND, scan_id=scan_id)
+
+
 def _has_outstanding_work(conn: sqlite3.Connection, scan_id: int) -> bool:
     """True while ``scan_id`` has a page waiting or checked out by a worker."""
     row = conn.execute(

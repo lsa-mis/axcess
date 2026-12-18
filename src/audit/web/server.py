@@ -79,7 +79,6 @@ from audit.crawler.orchestrator import (
 from audit.crawler.search import SearchConfig, search_url_allowed
 from audit.crawler.user_agent import chosen_user_agent
 from audit.db import repo
-from audit.db.linked_files import reopen_for_continuing
 from audit.db.reports import end_scan, scan_coverage
 from audit.db.schema import connect
 from audit.exports.audit_report import render_audit_report
@@ -1717,7 +1716,7 @@ def create_app(
 
     @app.get("/api/scans/{scan_id:int}")
     def api_scan_detail(scan_id: int, background: BackgroundTasks) -> JSONResponse:
-        from audit.web.continuing import can_continue
+        from audit.web.continuing import can_continue, continue_options
 
         with get_conn() as conn:
             scan = _load_scan_or_404(conn, scan_id)
@@ -1753,6 +1752,7 @@ def create_app(
             )
             method_coverage = _scan_method_coverage(conn, scan_id)
             unfinished = can_continue(conn, scan_id)
+            continuing = continue_options(conn, scan)
         payload: dict[str, Any] = {
             **_scan_row_to_summary(scan, can_continue=unfinished),
             "error_count": int(scan.get("error_count") or 0),
@@ -1773,6 +1773,10 @@ def create_app(
             # audit.db.crawl_coverage). This replaces the old "partial
             # report" label for a stopped scan.
             "coverage": coverage.model_dump(),
+            # What Continue scan can add: the pages and documents this
+            # report missed, by reason, and the limits it starts from
+            # (audit.web.continuing). None while it runs.
+            "continuing": None if continuing is None else continuing.model_dump(),
             "blocked": blocked,
             "progress": progress,
             # Axe counters denormalized on scans for cheap reads. The SPA
@@ -2967,14 +2971,17 @@ def create_app(
     async def api_continue_scan(
         scan_id: int, body: Annotated[ContinueScanRequest | None, Body()] = None
     ) -> JSONResponse:
-        """Continue a report that is not finished (``audit.web.continuing``).
+        """Continue a report: visit the pages and check the documents it
+        missed, and add them to it (``audit.web.continuing``).
 
-        The same report, with the settings it started with, picks up the
-        addresses still waiting. Files an older build closed only because it
-        could not check them yet are checked too. Refused for a report that
-        was stopped, finished or failed: those have nothing waiting, and
-        "Scan again" makes a new report. A report whose start address had a
-        ``user:password@`` needs it again in ``body`` (review M5).
+        The same report, with the settings it started with, except the
+        limits ``body`` gives for this run. It visits the pages it found and
+        did not visit, the pages that failed to load, and checks the
+        documents it did not get to, unless ``body`` leaves pages or
+        documents out. Refused for a report that missed nothing, and for a
+        sign-in report: "Scan again" makes a new report. A report whose start
+        address had a ``user:password@`` needs it again in ``body`` (review
+        M5).
         """
         from audit.web import continuing, scan_settings
 
@@ -2990,7 +2997,7 @@ def create_app(
             )
         with get_conn() as conn:
             scan = _load_scan_or_404(conn, scan_id)
-            if not continuing.can_continue(conn, scan_id):
+            if not continuing.can_continue_report(conn, scan):
                 return JSONResponse(
                     {
                         "error": "This report has nothing left to scan. "
@@ -2998,6 +3005,9 @@ def create_app(
                     },
                     status_code=409,
                 )
+            refused = continuing.choice_refusal(body)
+            if refused is not None:
+                return JSONResponse({"error": refused[1], "fields": refused[0]}, status_code=422)
             sign_in = continuing.sign_in_to_continue(
                 str(scan["seed_url"]), scan.get("config_json"), body
             )
@@ -3023,19 +3033,21 @@ def create_app(
             # The Google sign-in ended (signed out, deleted) with the scan
             # it was for; a continued scan checks Google files without it.
             form["google_sign_in"] = False
+            # This run's limits, when the person chose others.
+            continuing.apply_choices(form, body)
             config = continuing.with_stored_user_agent(
                 build_crawl_config(form, settings),
                 scan.get("config_json"),
                 server_user_agent=settings.user_agent,
             )
-            config = replace(config, scan_id=scan_id, start_sign_in=sign_in)
-            reopened = reopen_for_continuing(conn, scan_id)
-            conn.execute(
-                "UPDATE scans SET status = 'running', finished_at = NULL, "
-                "failure_reason = NULL WHERE id = ?",
-                (scan_id,),
+            config = replace(
+                config,
+                scan_id=scan_id,
+                start_sign_in=sign_in,
+                visit_pages=continuing.visits_pages(body),
             )
-        log.info("web.scan_continued", scan_id=scan_id, files_reopened=reopened)
+            prepared = continuing.prepare_run(conn, scan, body, config)
+        log.info("web.scan_continued", scan_id=scan_id, **prepared.model_dump())
         crawl_state["scan_id"] = scan_id
 
         async def _runner() -> None:
