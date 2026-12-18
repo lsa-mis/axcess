@@ -114,7 +114,7 @@ Every component has variants for each listed state. The Focus state shows the 3 
 
 | # | Component | Variants and states | Spec |
 |---|---|---|---|
-| 1 | Button | Primary, Secondary, Ghost, Danger × Default, Hover, Pressed, Focus, Disabled | 44 px high (Run scan: 52), px 16, `label`, radius 8. Secondary: surface fill with a 1 px `border/control`. Every button has visible text; an icon is optional and sits on the left. Disabled: 60% opacity plus `aria-disabled`, still focusable. |
+| 1 | Button | Primary, Secondary, Ghost, Danger × Default, Hover, Pressed, Focus, Disabled | 44 px high (Run scan: 52), px 16, `label`, radius 8. Secondary: surface fill with a 1 px `border/control`. Ghost: no fill and a transparent edge until pointed at, for a row of related buttons, such as the page inspector's drawer row (Atlassian's subtle and GitHub Primer's invisible buttons are the same idea). Every button has visible text; an icon is optional and sits on the left. Disabled: 60% opacity plus `aria-disabled`, still focusable. |
 | 2 | Link | Default, Hover, Focus, Visited | Always underlined, 1 px, offset 3. Hover: 2 px underline. |
 | 3 | Severity badge | Blocker, Critical, Major, Minor, Best practice × Small (24 high, row) and Large (32 high, panel and tile) | Shape icon plus the word. Radius 5, px 8, 1 px border in the fg color. Blocker is filled; the others are tinted. |
 | 4 | Status badge | New, Needs review, Confirmed, Ticketed, Fixed, Came back, Accepted risk, Dismissed | Neutral surface with a 1 px `border/control` and fg text plus an icon (the current StatusChip is neutral on purpose). Two exceptions: Fixed uses `success/*`, and Came back uses fg text on the Maize band with stripes on its left 8 px. |

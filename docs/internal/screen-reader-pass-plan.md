@@ -286,3 +286,28 @@ short back link. On the merged tree: 3,166 unit tests and 1,243 UI tests
 passed; one UI test failed, the API's recorded shape, which lacked the
 report's site address. It was fixed on `ui-overhaul` and passes here.
 Still not done: Orca on the redesigned screens.
+
+### The document limit, the Checks parts, one scroll bar and two tables, merged in (2026-12-18)
+
+`ui-overhaul` was merged in again, up to `a5421a52`: the document limit in New
+scan, Checks in three parts with headings, one scroll bar style, the Reports
+table's columns kept from page to page, and the Images table's two text
+columns at the same width. Nine files had conflicts. Where the two branches
+disagreed, this branch's screen reader decisions were kept:
+
+- New scan's settings section stays a plain box (not a fieldset), and the
+  Checks parts are headings only (`SettingsSection`), not fieldsets with the
+  heading in their legend as on `ui-overhaul`, which Orca would likely read
+  as "Standard, panel" and then "Standard, heading level 3". Not yet heard
+  with Orca.
+- The summary says "Maximum documents to download is empty" for an empty
+  box, as it does for the page limits, not "?".
+- The Reports row's shown address stays hidden from screen readers, now in
+  the name block the row and its sizing row share; Continue scan keeps `busy`.
+- The form's error box is the named group, so the document limit's UI test
+  looks for it by that name.
+
+On the merged tree: 3,185 unit tests, the 138 route tests, and the New scan
+form and Reports table UI tests (57) passed, after that one test was fixed.
+`make lint`, `make typecheck` and the build pass. Still not done: Orca on
+the redesigned screens.

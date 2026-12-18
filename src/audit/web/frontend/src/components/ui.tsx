@@ -1185,6 +1185,12 @@ export type SelectOption = {
    * meaning must be in its words, never in its color alone.
    */
   badge?: ReactNode;
+  /**
+   * A second, quieter line under the label, in the open list only: what helps
+   * a reader choose but would make the closed box long ("4 occurrences. Click
+   * “Menu”."). It is read as part of the option's name, after the label.
+   */
+  detail?: string;
 };
 
 /** How long a pause ends a type-to-find run, matching platform selects. */
@@ -1247,6 +1253,13 @@ const TYPEAHEAD_RESET_MS = 500;
  * opened, but it keeps focus. With `disabled`, a status saved from a table row
  * left the reader on nothing (heard with Orca, 2026-12-08). SC 2.4.3 Focus
  * Order (Level A).
+ *
+ * An option's `detail` is its second line, in the open list only (2026-12-17,
+ * for the page inspector's Page state list): the box stays as short as the
+ * label, and the list still says everything a reader needs to choose (SC
+ * 2.4.6 Headings and Labels, Level AA). It is in the option's own text, so a
+ * screen reader hears it with the label. A list with details stops at 34rem
+ * and wraps, so one long line does not make it as wide as the window.
  */
 export function Select({
   label,
@@ -1488,7 +1501,12 @@ export function Select({
           aria-labelledby={labelId}
           hidden={!open}
           onMouseDown={(event) => event.preventDefault()}
-          className="absolute left-0 z-30 mt-1.5 max-h-80 w-max min-w-full max-w-[calc(100vw-2rem)] ax-pop overflow-auto rounded-xs border border-edge bg-surface-raised p-2 shadow-raised"
+          className={cn(
+            "absolute left-0 z-30 mt-1.5 max-h-80 w-max min-w-full ax-pop overflow-auto rounded-xs border border-edge bg-surface-raised p-2 shadow-raised",
+            options.some((option) => option.detail)
+              ? "max-w-[min(34rem,calc(100vw-4rem))]"
+              : "max-w-[calc(100vw-2rem)]",
+          )}
         >
           {options.map((option, index) => (
             // Keyboard selection lives on the trigger, which keeps focus and
@@ -1518,7 +1536,15 @@ export function Select({
                 aria-hidden
               />
               {option.badge}
-              <span>{option.label}</span>
+              {option.detail ? (
+                <span className="min-w-0">
+                  {option.label}
+                  <span className="sr-only">. </span>
+                  <span className="block text-xs font-normal text-fg-muted">{option.detail}</span>
+                </span>
+              ) : (
+                <span>{option.label}</span>
+              )}
             </li>
           ))}
         </ul>

@@ -1080,3 +1080,44 @@ async def test_a_report_that_is_not_deleted_keeps_focus_and_says_why(new_page: A
     await playwright_async.expect(button).to_be_focused()
     await playwright_async.expect(button).not_to_have_attribute("aria-disabled", "true")
     assert asked == 1
+
+
+async def test_the_columns_keep_their_widths_from_page_to_page(new_page: Any) -> None:
+    """Every page of sites has the same column widths (the developer's
+    request, 2026-12-18), and the table never scrolls up and down.
+
+    The hidden sizing rows hold every site in the list, not only the page's,
+    so a long address or a longer rule check on one page widens its column
+    on every page. Their zero-height boxes are ``relative``, so a status
+    badge's screen-reader-only words stay clipped inside them: before, they
+    sat 14px below the table and gave its region a scroll bar of its own.
+    """
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    sites = [_site(index, 3) for index in reversed(range(1, 24))]
+    # Only the last page has a long address and a lone rule check.
+    long_url = "https://www.engineering-department.example/about/history-and-traditions/"
+    sites[-1] = {**sites[-1], "site_url": long_url}
+    sites[-1]["most_recent_report"] = {**sites[-1]["most_recent_report"], "rule_checks": ["alfa"]}
+    page = await _open_reports(new_page, sites)
+    await page.set_viewport_size({"width": 1600, "height": 900})
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    region = page.get_by_role("region", name="Public reports table")
+    pagination = page.get_by_role("navigation", name="Public reports: page controls", exact=True)
+
+    async def widths() -> list[float]:
+        return await table.locator("thead th").evaluate_all(
+            "els => els.map(e => Math.round(e.getBoundingClientRect().width))"
+        )
+
+    first = await widths()
+    assert await region.evaluate("el => el.scrollHeight <= el.clientHeight")
+    pages = ["1"]
+    for number in ("2", "3"):
+        await pagination.get_by_role("button", name=f"Page {number} of public reports").click()
+        await playwright_async.expect(
+            pagination.get_by_role("button", name=f"Page {number} of public reports")
+        ).to_have_attribute("aria-current", "page")
+        pages.append(number)
+        assert await widths() == first, (pages, first, await widths())
+        assert await region.evaluate("el => el.scrollHeight <= el.clientHeight"), pages

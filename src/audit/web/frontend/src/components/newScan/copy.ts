@@ -71,7 +71,7 @@ export const GROUPS = {
   },
   checks: {
     legend: "Checks",
-    description: "What Axcess tests on each page.",
+    description: "What Axcess tests on each web page, and in the documents the pages link to.",
   },
   localAi: {
     // "Local AI checks" (2026-11-02, the developer's name; it was "AI checks on
@@ -143,7 +143,7 @@ export const SWITCHES = {
     label: "Check the documents the pages link to",
     // Word and PowerPoint files, Google Docs and Slides are checked since
     // 2026-11-17 (linked_files/office_check.py); the picture is a PDF's only.
-    hint: "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file, Google Doc and Google Slides file during the scan. Axcess downloads each of them once to this computer (up to 200, each up to 10 MB), also from other sites. It keeps the result and a picture of a PDF’s first page, not the file.",
+    hint: "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file, Google Doc and Google Slides file during the scan. Axcess downloads each of them once to this computer (each up to 10 MB, and as many as you choose below), also from other sites. It keeps the result and a picture of a PDF’s first page, not the file.",
     // A sign-in scan's own hint, in place of the one above, not added to
     // it: the public hint says files on other sites are downloaded, which
     // is not true behind a sign-in (AGENTS.md, Interface language rule 5).
@@ -153,7 +153,7 @@ export const SWITCHES = {
     driveRobotsNote:
       "While Axcess follows robots.txt, it does not download files kept in Google Drive: Google asks scanners not to.",
     hintSignedIn:
-      "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file during the scan. Axcess downloads each of them once through your signed-in browser, as you, also from other sites (up to 200, each up to 10 MB). Another site you are also signed in to sees the download as you. It keeps the result and a picture of a PDF’s first page, not the file.",
+      "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file during the scan. Axcess downloads each of them once through your signed-in browser, as you, also from other sites (each up to 10 MB, and as many as you choose below). Another site you are also signed in to sees the download as you. It keeps the result and a picture of a PDF’s first page, not the file.",
   },
   // Under the document check, shown while it is on (the developer's
   // request, 2026-11-26). Every privacy fact stays in the hint (AGENTS.md,
@@ -274,11 +274,30 @@ export const ALL_PAGES = {
   maxPagesOff: "Off while the scan visits every page it finds.",
 } as const;
 
+/**
+ * How many documents the document check downloads (2026-12-18, the
+ * developer's request): a number, or no limit. The same two controls as the
+ * page limit above (ALL_PAGES, "Maximum pages"), worded the same way, so one
+ * kind of choice looks and reads alike (SC 3.2.4 Consistent Identification,
+ * Level AA). Every document found is listed whatever the limit; only the
+ * download and check stop, and the report says why for each one left.
+ */
+export const ALL_DOCUMENTS = {
+  label: "Download every document it finds",
+  hint: "No document limit. The scan downloads and checks every document the pages link to. A site with a large document library can take many hours.",
+  maxDocumentsOff: "Off while the scan downloads every document it finds.",
+} as const;
+
 export const NUMBERS = {
   max_pages: {
     label: "Maximum pages",
     hint: (max: number) =>
       `The scan stops after this many pages, or sooner when it finds no more pages to visit. Enter a whole number from 1 to ${max.toLocaleString()}.`,
+  },
+  max_documents: {
+    label: "Maximum documents to download",
+    hint: (max: number) =>
+      `The scan stops downloading documents after this many. It still lists every document it finds, and the report says which ones it did not check. Enter a whole number from 1 to ${max.toLocaleString()}.`,
   },
   max_depth: {
     label: "Maximum link depth",
@@ -311,6 +330,20 @@ export const NUMBERS = {
     hint:
       "How many pages this computer works on at the same time. Higher is faster but puts more load on the site. Axcess recommends 4. The maximum is 8. If the site signs out part of the scan, Axcess goes back to one page at a time and says so in the report.",
   },
+} as const;
+
+/**
+ * The three parts of the Checks group, each a heading
+ * (SettingsGroup's `section`). "Standard" is the word the summary beside
+ * the form uses for the same settings, and "Documents" the report's tab
+ * for what that part checks (W3C COGA, paraphrased: the same word for the
+ * same thing). "Checks on each web page" is the developer's wording
+ * (2026-12-18).
+ */
+export const CHECK_SECTIONS = {
+  standard: "Standard",
+  pages: "Checks on each web page",
+  documents: "Documents",
 } as const;
 
 export const STANDARD = {
@@ -606,6 +639,10 @@ export const SUMMARY = {
   userAgentAxcess: "Tells the site it is Axcess, a scanner",
   /** A Pages to scan line during a Fast scan. */
   htmlOnly: "Fast scan: the browser opens only pages that need scripts",
+  // The document check's limit (2026-12-18), as the page limit's line says
+  // its own: what the scan will do, in the form's words.
+  documentsAll: "Downloads every document it finds",
+  documentsUpTo: (count: string) => `Downloads up to ${count} documents`,
   loginPrivacy: "Axcess uploads nothing. It deletes the sign-in cookie (session cookie) when the scan ends.",
   localModels:
     "Uses only AI models already on this computer. Axcess downloads nothing, and no image leaves this computer. The AI service may use several gigabytes (GB) of memory while it runs.",

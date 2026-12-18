@@ -240,7 +240,10 @@ export const LINKED_FILE_REASON_TEXT: Record<LinkedFileReason, string> = {
   // one on a private network, which a scan of a public site never loads.
   blocked:
     "Not downloaded: the scan's settings say not to visit this address, or the address is on a private network.",
-  limit: "The scan reached its limit of 200 files to download.",
+  // The limit is New scan's "Maximum documents to download" (2026-12-18),
+  // so the way to check the file is named, as robots.txt's is above.
+  limit:
+    "Not downloaded: the scan had already downloaded as many documents as it was set to. To check it, scan again with a higher “Maximum documents to download”, or with “Download every document it finds” turned on.",
   // True however the scan ended (2026-11-17): a file is left "not checked"
   // when the scan stops first, and also when its check fails, which a
   // completed scan's report had wrongly called a stop.

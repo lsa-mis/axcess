@@ -65,7 +65,9 @@ _RAIL_NAME = {
 # Switches in the Checks group that are not checks, so not on the rail's
 # lists: "Sign in to Google for Google files" (2026-11-26) changes how the
 # document check downloads Google files, and the rail lists that check.
-_NOT_A_CHECK = {"Sign in to Google for Google files"}
+# Switches in the Checks group that change how a check works, not whether
+# one runs, so the rail does not list them.
+_NOT_A_CHECK = {"Sign in to Google for Google files", "Download every document it finds"}
 
 
 # Interactive elements in the form that are shorter than 44 px. Native
@@ -606,6 +608,81 @@ async def test_scan_every_page_it_finds(live_server: tuple[str, int], new_page: 
     ).to_be_visible()
     await playwright_async.expect(
         page.get_by_role("switch", name=re.compile(r"^Scan every page it finds"))
+    ).not_to_be_checked()
+
+
+async def test_download_every_document_it_finds(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The document check's limit (2026-12-18): "Maximum documents to
+    download" (200 unless changed) and "Download every document it finds",
+    the same pair as the page limit. Both show only while the document check
+    is on, the rail says what the scan will download, an out-of-range number
+    is named in the alert, and the sign-in form offers them too."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    posted: list[dict[str, Any]] = []
+
+    async def capture(route: Any) -> None:
+        posted.append(route.request.post_data_json)
+        await route.fulfill(status=409, json={"error": "A crawl is already running."})
+
+    await page.route("**/api/scans", capture)
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await _open_groups(page)
+    expect = playwright_async.expect
+    summary = page.get_by_role("complementary", name="What this scan will do")
+    check = page.get_by_role("switch", name=re.compile(r"^Check the documents the pages link to"))
+    every = page.get_by_role("switch", name=re.compile(r"^Download every document it finds"))
+    box = page.get_by_role("spinbutton", name="Maximum documents to download")
+    await expect(check).to_be_checked()
+    await expect(every).not_to_be_checked()
+    await expect(box).to_have_value("200")
+    await expect(summary).to_contain_text("Downloads up to 200 documents")
+
+    await every.check()
+    await expect(box).to_be_disabled()
+    hint_id = (await box.get_attribute("aria-describedby") or "").split()[0]
+    await expect(page.locator(f"#{hint_id}")).to_have_text(
+        "Off while the scan downloads every document it finds."
+    )
+    await expect(summary).to_contain_text("Downloads every document it finds")
+
+    # Without the document check nothing is downloaded, so neither shows.
+    await check.uncheck()
+    await expect(every).to_have_count(0)
+    await expect(box).to_have_count(0)
+    await expect(summary).not_to_contain_text("Downloads")
+    await check.check()
+
+    # A number out of range is named, and nothing is posted.
+    await every.uncheck()
+    await box.fill("0")
+    await page.get_by_role("textbox", name="Website address", exact=True).fill(
+        "https://example.com/"
+    )
+    await page.get_by_role("button", name="Start scan").click()
+    alert = page.get_by_role("group", name="The scan could not start")
+    await expect(alert).to_be_focused()
+    await expect(
+        alert.get_by_role("link", name="Maximum documents to download must be at least 1.")
+    ).to_be_visible()
+    assert await box.get_attribute("aria-invalid") == "true"
+    assert not posted
+
+    await box.fill("50")
+    await expect(summary).to_contain_text("Downloads up to 50 documents")
+    async with page.expect_response("**/api/scans"):
+        await page.get_by_role("button", name="Start scan").click()
+    assert posted and (posted[-1]["max_documents"], posted[-1]["all_documents"]) == (50, False)
+
+    await page.goto(f"{base}/app/scans/new?mode=login", wait_until="networkidle")
+    await _open_groups(page)
+    await expect(
+        page.get_by_role("spinbutton", name="Maximum documents to download")
+    ).to_have_value("200")
+    await expect(
+        page.get_by_role("switch", name=re.compile(r"^Download every document it finds"))
     ).not_to_be_checked()
 
 

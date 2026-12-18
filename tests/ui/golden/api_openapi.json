@@ -3843,6 +3843,14 @@
           "skip_markup": {"type": "boolean", "title": "Skip Markup", "default": false},
           "skip_documents": {"type": "boolean", "title": "Skip Documents", "default": false},
           "google_sign_in": {"type": "boolean", "title": "Google Sign In", "default": false},
+          "max_documents": {
+            "type": "integer",
+            "maximum": 20000.0,
+            "minimum": 1.0,
+            "title": "Max Documents",
+            "default": 200
+          },
+          "all_documents": {"type": "boolean", "title": "All Documents", "default": false},
           "skip_semantic": {"type": "boolean", "title": "Skip Semantic", "default": true},
           "skip_visual": {"type": "boolean", "title": "Skip Visual", "default": true},
           "skip_forms": {"type": "boolean", "title": "Skip Forms", "default": true},
@@ -4316,6 +4324,8 @@
           "skip_markup": {"type": "boolean", "title": "Skip Markup", "default": false},
           "skip_documents": {"type": "boolean", "title": "Skip Documents", "default": false},
           "google_sign_in": {"type": "boolean", "title": "Google Sign In", "default": false},
+          "max_documents": {"type": "integer", "title": "Max Documents", "default": 200},
+          "all_documents": {"type": "boolean", "title": "All Documents", "default": false},
           "skip_visual": {"type": "boolean", "title": "Skip Visual"},
           "skip_forms": {"type": "boolean", "title": "Skip Forms", "default": true},
           "send_empty_forms": {"type": "boolean", "title": "Send Empty Forms", "default": false},

@@ -22,6 +22,8 @@
     "skip_markup": false,
     "skip_documents": false,
     "google_sign_in": false,
+    "max_documents": 200,
+    "all_documents": false,
     "skip_visual": true,
     "skip_forms": false,
     "send_empty_forms": false,

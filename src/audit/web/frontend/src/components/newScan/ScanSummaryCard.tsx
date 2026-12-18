@@ -163,8 +163,19 @@ export default function ScanSummaryCard({
   const pagesLine = Number.isFinite(settings.max_depth)
     ? `${pagesPart}, ${settings.max_depth.toLocaleString()} clicks deep`
     : `${pagesPart}, maximum link depth is empty`;
+  // Only while the document check runs: without it nothing is downloaded.
+  // An empty box says it is empty, as the page limits above do.
+  const documentsLine =
+    isFixed(policy, "skip_documents") || !switchOn(settings, "documents")
+      ? null
+      : settings.all_documents
+        ? SUMMARY.documentsAll
+        : Number.isFinite(settings.max_documents)
+          ? SUMMARY.documentsUpTo(settings.max_documents.toLocaleString())
+          : "Maximum documents to download is empty";
   const coverage = [
     pagesLine,
+    documentsLine,
     // The same lines for a sign-in scan, which has offered robots.txt and
     // subdomains since 2026-11-16; it said "Stays on this website" before.
     settings.ignore_robots ? "Ignores robots.txt" : "Follows robots.txt",

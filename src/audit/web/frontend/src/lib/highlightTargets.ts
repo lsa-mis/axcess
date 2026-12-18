@@ -201,19 +201,27 @@ export function findTargetElement(doc: Document, target: Target): Element | null
 }
 
 /**
- * How many of ``targets`` are located in ``html``, without re-serializing.
- * One that no saved copy can hold counts too: it is not missing from this
- * one, so the state picker does not call it "No longer here".
+ * What one saved copy holds of ``targets``, without re-serializing it.
+ *
+ * ``found`` is how many are located. One that no saved copy can hold counts
+ * too: it is not missing from this one, so the state picker does not call it
+ * "No longer here". ``elements`` is how many different elements those are,
+ * the steps ``buildHighlightedHtml`` would give: what the stepper counts
+ * for a page state that is not on screen.
  */
-export function countFound(html: string | null, targets: Target[]): number {
-  if (!html || targets.length === 0) return 0;
+export function countFound(html: string | null, targets: Target[]): { found: number; elements: number } {
+  if (!html || targets.length === 0) return { found: 0, elements: 0 };
   try {
     const doc = new DOMParser().parseFromString(html, "text/html");
-    return locateTargets(doc, targets).filter(
-      (located) => located.status === "found" || located.status === "unreachable",
-    ).length;
+    const elements = new Set<Element>();
+    let found = 0;
+    for (const located of locateTargets(doc, targets)) {
+      if (located.status === "found" || located.status === "unreachable") found += 1;
+      if (located.status === "found") for (const element of located.elements) elements.add(element);
+    }
+    return { found, elements: elements.size };
   } catch {
-    return 0;
+    return { found: 0, elements: 0 };
   }
 }
 

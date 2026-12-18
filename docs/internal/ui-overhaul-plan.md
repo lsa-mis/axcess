@@ -409,6 +409,9 @@ rules 1 and 2 in every theme.
 | 12 | Dark colours from navy to ink (2026-12-16) | Done, below |
 | 13 | Merge `main`, `code-refactor` and `visible-browser-minimize` into this branch, and run the tests (2026-12-17) | Done, below |
 | 14 | The page inspector's two bars, and the breadcrumb (2026-12-17) | Built, below. The View bar was put back the same day, without its line of text |
+| 15 | Page state: a short box beside the views, and one stepper across page states (2026-12-17) | Built, below. Tests written, not yet run |
+| 16 | The drawer row as a toolbar (2026-12-18) | Built, below. Tests not yet run |
+| 17 | New scan's Checks in three parts, one scroll bar style, steady Reports columns, Images column widths (2026-12-18) | Built, below. Tests not yet run |
 
 ### The merge, and its tests (2026-12-17)
 
@@ -469,6 +472,148 @@ Not found: Wise publishes no written guidance on these controls (its component
 pages showed only their titles), so what is said of Wise comes from its
 published style sheets. GoFundMe's design system is not public; what is said of
 it comes from pictures of its own screens.
+
+### Page state: a short box, and one stepper across page states (2026-12-17)
+
+The developer asked how NN/g and complex desktop apps would handle the Page
+state list, and for several options. Six were drawn on the app's own parts,
+with the developer's page and with a busy page of 8 page states
+(`artifacts/page-inspector-options/`, kept out of git): tabs that scroll to
+the right, a short box beside the views, the clicks as numbered steps, a list
+beside the page, a stepper that goes through every occurrence, and the short
+box attached to the page. The developer chose the short box with the stepper.
+
+| Found | Where |
+| --- | --- |
+| Tab labels should be 1 or 2 words, and a tab row that overflows hides its last tabs | NN/g, "Tabs, Used Right" |
+| Playwright and Cypress list the steps beside the page, and choosing one shows the page at that step | Playwright Trace Viewer, Cypress open mode |
+| axe DevTools steps through every place of one issue with two arrows | Deque's documentation |
+| In 57 to 73 of every 100 lists there are 2 choices, in 15 to 22 there are 5 to 8, and the longest has 35 | The two reports databases on the developer's computer, counted read-only |
+| The last click alone tells the choices of a list apart in 95 to 99 of every 100 lists, and is about 20 letters long, not about 40 | The same |
+| In 62 to 81 of every 100 lists, the issue shows only after a click | The same |
+
+Built:
+
+- The Page state list is on the views' row, after them. The closed box names
+  only the last click; the open list adds each choice's count and every
+  click on a second line. Two page states that end with the same click say
+  every click. A line under the bar that said every click ("To get here,
+  click “Open Maizey Chat”, then “Expand to full screen”.") was removed on
+  2026-12-18, the developer's decision: with the list closed, only the last
+  click shows.
+- Previous element and Next element go through every flagged element of the
+  page, in the Page state list's order, and change the page state when they
+  leave one. Focus stays on the button; the copy opens on the element the
+  stepper was going to (the last one after Previous); the number on the
+  highlight is the page's. HTML view steps the same way.
+- The page states not on screen are counted in the background from their
+  saved copies. The page as it loaded is counted only from a saved copy: the
+  server now says whether one exists (`saved_copy`), so counting never loads
+  the live site.
+- A saved copy is fetched once, not again every 5 seconds, since it never
+  changes.
+
+Tradeoffs told to the developer: the stepper and the list both change the
+page state (the repo's "One control, one job" rule); the developer chose
+both. The buttons keep "element", not "occurrence", because one element can
+hold several occurrences (FlaggedStepper). With several flagged elements,
+the stepper still wraps to a second row in a 1440 px window.
+
+Checked on 2026-12-17, in one hidden browser on a made-up report: pictures
+at 1440 px (light and dark) and 320 px (no sideways scroll); the number on
+the highlight matches the stepper; and where focus goes, traced with focus
+events, when Next and Previous cross page states in both views. That trace
+found focus falling to the page in HTML view: for one render the new
+page state's code was numbered from the old place, which made Next look like
+the last element and disabled it. DomSource now resets its place while
+rendering, and the trace shows the pressed button keeping focus both ways.
+`make lint`, `make typecheck` and the build pass. The new and changed UI
+tests are written but have not been run. Not checked: a screen reader,
+Firefox.
+
+Found, not changed (existing behaviour): when Next reaches the last element,
+or Previous the first, the button is disabled while it has focus, and
+Chromium moves focus to the page (SC 2.4.3 Focus Order, Level A).
+
+### The drawer row as a toolbar (2026-12-18)
+
+The developer found the row of drawer buttons over the page copy (**Issue
+guidance**, **Scan evidence**, **AI analysis assistant**, **Manual review**,
+**Element information**) still ugly, and asked how other apps draw a row of
+buttons like it before changing it.
+
+| Found | Where |
+| --- | --- |
+| Subtle buttons "are best used in spaces where it's already clear items can be interacted with", such as toolbars | Atlassian, Button |
+| An ActionBar's buttons have no border or background until hovered, keep 8px from a bordered box's edge, and all have the same kind of content | GitHub Primer, ActionBar guidelines |
+| A toolbar's buttons are subtle by default; many minor actions use subtle or transparent buttons "to avoid a busy layout" | Microsoft Fluent 2, Button usage and the Toolbar source |
+| macOS toolbar items have no bezel | Apple, Human Interface Guidelines, Toolbars |
+| Weak signifiers cost readers time and certainty; keep some sign that a thing can be pressed | NN/g, "Flat UI Elements Attract Less Attention and Cause Uncertainty" |
+| WCAG does not ask for a visible edge on a button its words identify, but encourages one for readers with cognitive disabilities | Understanding SC 1.4.11 Non-text Contrast |
+| VS Code's panel (Problems, Output, Terminal) is a row of underlined tabs | VS Code |
+
+Built: the app's ghost buttons, 4px apart. Each has an icon, its words and
+the arrow, 6px apart, with 10px at each side (the developer chose this from
+three drawn spacings: with 8px and 12px the row was 1,028px wide and its last
+button went to a second line in a 1366px window; now it is 986px and fits),
+in the quiet text colour, with a light fill under the pointer; the
+open one is navy (light blue in dark), like the chosen view above. The icons
+are the ones the app already uses for each subject: a light bulb for a rule's
+guidance, the scanning eye for what the scan recorded, sparkles for AI, the
+clipboard for manual checks, "i" for information. Not built: underlined tabs
+(a tab row says one is always chosen, and the line under the report tabs was
+removed), pills (too round), and the grey buttons as they were.
+
+The cost, told to the developer: no edge at rest, which WCAG allows and the
+W3C still encourages. The icon, the arrow, the row and the hover fill are
+what say "button".
+
+Checked in one hidden browser on a made-up report: pictures at 1440 px in
+light and dark, closed and with one drawer open, and at 320 px, where the
+buttons wrap one to a line and nothing scrolls sideways. `make lint`, `make
+typecheck` and the build pass. The UI tests that cover the row find its
+buttons by name, which has not changed; they have not been run.
+
+### Checks in parts, scroll bars, and two tables' columns (2026-12-18)
+
+**Checks in three parts.** The developer asked whether New scan's Checks
+group, thirteen settings in one ruled run, should be split, and how other
+tools do it.
+
+| Found | Where |
+| --- | --- |
+| "Group related settings under section headers"; sub-options go in an expander under their setting | Microsoft, Guidelines for app settings |
+| Group settings "in smaller relevant groups" with "headings between groups"; a separate screen only for "15 or more settings"; a dependent setting goes below the one it depends on | Android, Settings |
+| The crawl settings come in labelled blocks (Resource Links, Page Links, Crawl Behaviour) | Screaming Frog |
+| The rule engine version, the standard and best practices sit together, apart from scan size | Deque axe Monitor, Basic Settings |
+| Chunked content is easier to scan, understand and remember | NN/g, "How Chunking Helps Content Processing" |
+
+Built: **Standard**, **Checks on each web page** (the developer's wording)
+and **Documents**, each a fieldset whose legend holds a level 3 heading with
+an icon in a small tinted square (SettingsGroup's new `section` look), 32px
+apart. The forms question moved to the end of its part, in a padded row.
+Not built: Documents as a fifth disclosure, small uppercase headings (some
+screen readers spell short uppercase words), a tinted panel per part.
+
+**One scroll bar style.** The wide tables' bar became every scroll bar's
+style, the page's own included. Its grey passed 3:1 only on white, so it is
+now a steel blue (#6E83A3) with 3.25:1 or more on every surface, light or
+dark, and the accent colour under the pointer.
+
+**Reports columns.** The sizing rows now hold every site in the list, so
+the columns are the same on every page; a badge's screen-reader-only words
+had also given the table an up-and-down scroll bar.
+
+**Images columns.** Text in the image and Current alt text are 19% of the
+table each: a quarter, then a fifth, pushed "Suggest alt text" onto two
+lines at 1280px.
+
+Checked in one hidden browser, with scroll bars shown where they mattered:
+New scan at 1280 px in light and dark and at 320 px, nothing scrolling
+sideways; Reports on 31 made-up sites at 1600 and 1100 px, column widths
+equal on pages 1 to 3 and no up-and-down overflow; Images at 1280, 1600 and
+1920 px. `make lint`, `make typecheck` and the build pass. The UI tests
+were updated or added and have not been run.
 
 ### What was checked on 2026-12-15
 

@@ -10,6 +10,14 @@ merge.
 
 ### Added
 
+- New scan: under **Check the documents the pages link to**, choose how many
+  documents the scan downloads with **Maximum documents to download** (200
+  unless changed, up to 20,000), or turn on **Download every document it
+  finds** for no limit. Both are in the sign-in form too, and in
+  `axcess scan start` as `--max-documents` and `--every-document`. **What
+  this scan will do** says which. A document past the limit is still listed,
+  and its reason now says how to check it next time. A scan also lists every
+  document it finds: it stopped at 2,000 before.
 - New scan: **Scanning browser window** replaces the "Show the scanning
   browser window" switch with three choices: **Hidden** (the default, as
   before), **Shown**, and **Open but minimized**, a real browser window kept
@@ -118,6 +126,20 @@ merge.
   Windows High Contrast bring the outlines back.
 - The report's tabs no longer have a line and a pointer under them.
 - A switch with a few choices, as in Settings, shows a tick on the chosen one.
+- New scan: **Checks** is in three parts, each with a heading and an icon:
+  **Standard** (the level, the WCAG version and the rule check tool),
+  **Checks on each web page**, and **Documents** (the document check and its
+  settings). The forms question is now last in its part.
+- Every scroll bar in the app, the page's own included, looks like the one
+  over a wide table: a thin steel-blue bar that is always shown and turns
+  navy under the pointer (light blue in dark). The grey bars with arrow
+  buttons are gone. The bar has at least 3:1 contrast on every background
+  it sits on.
+- Images tab: **Text in the image** and **Current alt text**, the two the
+  verdict compares, are the same width and the widest columns. The alt text
+  had what the other columns left, sometimes one word to a line. An image's
+  file name wraps after a hyphen, as on the Documents tab, not in the middle
+  of a word.
 
 - Scans without a window now run the full Chromium, the same browser as a
   visible window, instead of Playwright's stripped-down headless build,
@@ -148,11 +170,27 @@ merge.
   none of the three is bold. The notes about the view (where the highlight
   is, why one is missing, the window the zoom and layout check used) are in
   the View bar, under Page view and HTML view.
-- Page inspector: the **Page state** list is the first row of the View bar. The
-  line "A copy the scan saved. It can look different from the live page." is
-  gone; the "?" beside Page view and HTML view still says so. The buttons
-  under the bar (**Issue guidance**, **Scan evidence** and the rest) stand
-  apart, with no grey box around them.
+- Page inspector: the **Page state** list is on the same line as Page view
+  and HTML view, after them, and short: it names only the last click, such
+  as After “Expand to full screen”. The open list says, under each choice,
+  how many occurrences it holds and every click to it. The line "A copy the scan
+  saved. It can look different from the live page." is gone; the "?" beside
+  Page view and HTML view still says so. The buttons under the bar (**Issue
+  guidance**, **Scan evidence** and the rest) are a quiet toolbar: each has
+  an icon, its words and an arrow, with no fill or edge until you point at
+  it, and the open one is navy.
+- Page inspector: **Previous element** and **Next element** go through every
+  flagged element on the page, in all its page states. From the last one in
+  a page state, **Next element** opens the next page state on its first
+  element, and the **Page state** list shows it; **Previous element** comes
+  back to the last one. The count is the page's ("Flagged element 3 of 4"),
+  the number on the highlight matches it, and a screen reader also hears the
+  page state. HTML view steps the same way. "N more occurrences are in
+  another page state" now names only what the buttons cannot reach.
+- Page inspector: on a page with one flagged element, **Show element** is
+  now **Scroll to element**, which is what it does. It scrolls back to the
+  element and keeps focus on the button; Tab into the copy moves focus onto
+  the element.
 - Page inspector: HTML view's line ("Page code (DOM), as the browser built
   it", how many elements are marked, whether the code was cut short) is in
   the View bar too, where Page view's notes are.
@@ -349,6 +387,10 @@ merge.
 
 ### Fixed
 
+- Reports: the table's columns keep their widths from one page of sites to
+  the next. They moved by up to 35px when a page had a longer address or a
+  different rule check. The table also no longer has a scroll bar of its
+  own going up and down.
 - Issues of a sign-in scan: the table, and your place in it, stay when you go to
   another browser tab and come back (WCAG 2.4.3).
 - Manual checks for a sign-in scan: results you chose but have not saved stay

@@ -32,6 +32,7 @@ from ._dialogs import escape_then_press_at_once
 from .test_accessibility_axe import _render_violations, _run_axe
 from .test_control_text_purpose import _vague_controls
 from .test_report_images import _Gate, _other_report, _photo, _set_scan_status
+from .test_table_scrollbar import _SCROLLBAR_HEIGHT
 
 pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 
@@ -210,13 +211,15 @@ async def test_the_images_table_counts_pages_and_links_each_image(
         await playwright_async.expect(row.get_by_role("cell").last).to_have_text("1")
         headers = await table.get_by_role("columnheader").all_inner_texts()
         assert headers[-1].strip() == "Pages it appears on", headers
-        # Most of the room goes to the text in the image (2026-12-08).
+        # Most of the room goes to the text in the image (2026-12-08), and the
+        # alt text it is compared with is as wide (2026-12-18).
         widths = {}
-        for name in ("Text in the image", "Suggested alt text"):
+        for name in ("Text in the image", "Current alt text", "Suggested alt text"):
             box = await table.get_by_role("columnheader", name=name).bounding_box()
             assert box
             widths[name] = box["width"]
         assert widths["Text in the image"] > widths["Suggested alt text"], widths
+        assert abs(widths["Text in the image"] - widths["Current alt text"]) <= 1, widths
         await _photo_page(page, base, scan_id)
         await playwright_async.expect(
             page.get_by_text("Text in the image", exact=True)
@@ -399,7 +402,8 @@ async def test_image_viewer_zooms_and_scrolls_by_keyboard(
 
         # Zoomed: the region scrolls both ways and takes a Tab stop.
         await playwright_async.expect(region).to_have_attribute("tabindex", "0")
-        assert "ax-scrollbar" in (await region.get_attribute("class") or "")
+        # With the app's scroll bars: every scroll area has them (styles.css).
+        assert await page.evaluate(_SCROLLBAR_HEIGHT) == "24px"
         sizes = await region.evaluate(
             "el => [el.scrollWidth > el.clientWidth, el.scrollHeight > el.clientHeight]"
         )

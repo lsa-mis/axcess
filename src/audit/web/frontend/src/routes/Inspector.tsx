@@ -2,7 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { exactTime } from "../lib/serverTime";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Layers, Loader2 } from "lucide-react";
+import {
+  Check,
+  ClipboardCheck,
+  ExternalLink,
+  Info,
+  Layers,
+  Lightbulb,
+  Loader2,
+  ScanEye,
+  Sparkles,
+  type LucideIcon,
+} from "lucide-react";
 import DomSource from "../components/DomSource";
 import FixSuggestion, { SuggestionsBlockedNote, useSavedSuggestion } from "../components/FixSuggestion";
 import FlaggedStepper from "../components/FlaggedStepper";
@@ -333,9 +344,16 @@ export default function InspectorRoute() {
       queryFn: () => api.getPageInspection(scan, page, key),
       enabled: inspectEnabled,
       retry: false,
+      // A saved page state never changes, so it is fetched once: stepping
+      // back to it is then instant, and it is not checked again.
+      staleTime: Infinity,
     })),
   });
-  const captureVersions = stateCaptures.map((query) => query.dataUpdatedAt).join(",");
+  // A failed fetch counts as an answer too, or its page state would be
+  // waited for forever.
+  const captureVersions = stateCaptures
+    .map((query) => `${query.dataUpdatedAt}:${query.errorUpdatedAt}`)
+    .join(",");
   // Stamped with the capture versions it was computed from, so "every check
   // has finished" means for these captures, not for an earlier set.
   const [checked, setChecked] = useState<{
@@ -343,34 +361,24 @@ export default function InspectorRoute() {
     missing: ReadonlyMap<string, MissingCount>;
   }>(() => ({ versions: "", missing: new Map() }));
   const missingByState = checked.missing;
-  useEffect(() => {
-    let cancelled = false;
-    const versions = captureVersions;
-    const captures = checkedStates.map((key, index) => [key, stateCaptures[index]?.data] as const);
-    scheduleIdle(() => {
-      if (cancelled) return;
-      const next = new Map<string, MissingCount>();
-      for (const [key, inspection] of captures) {
-        const stateTargets = targets.filter((target) => target.stateKey === key);
-        // A state that was never captured has its own message; there is no
-        // document to be missing anything from.
-        if (!inspection?.render.ok || !inspection.render.dom_html || !stateTargets.length) continue;
-        const html = prepareCapture(
-          inspection.render.dom_html,
-          inspection.render.final_url || inspection.page.url || null,
-          savedStylesFor(inspection)?.url ?? null,
-        );
-        const found = countFound(html, stateTargets);
-        next.set(key, { missing: stateTargets.length - found, total: stateTargets.length });
-      }
-      setChecked({ versions, missing: next });
+  // How many flagged elements each page state's saved copy holds, by state
+  // key ("" for page load), for the stepper that goes through all of them.
+  // From the checks below for the page states not on screen, and from the
+  // highlight for the one on screen. Kept with the page and issue they are
+  // for (``openingScope``), and only added to, so a count once known stays.
+  const [stepCounts, setStepCounts] = useState<{ scope: string; counts: ReadonlyMap<string, number> }>(() => ({
+    scope: "",
+    counts: new Map(),
+  }));
+  const recordElements = useCallback((scope: string, entries: [string, number][]) => {
+    setStepCounts((previous) => {
+      const base = previous.scope === scope ? previous.counts : new Map<string, number>();
+      if (previous.scope === scope && entries.every(([key, count]) => base.get(key) === count)) return previous;
+      const next = new Map(base);
+      for (const [key, count] of entries) next.set(key, count);
+      return { scope, counts: next };
     });
-    return () => {
-      cancelled = true;
-    };
-    // captureVersions stands in for stateCaptures, a new array every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [captureVersions, checkedStates, targets]);
+  }, []);
   // Where to open when the URL does not say. An issue present at page load
   // opens there. One found only after clicks opens on the first state (in
   // the order the probe reached them) whose capture actually holds its
@@ -402,14 +410,19 @@ export default function InspectorRoute() {
   const requestedState = params.get("state");
   const stateKey = requestedState ?? defaultStateKey;
 
-  const { data, isLoading, isFetching, error } = useQuery({
+  const { data, isLoading, isPlaceholderData, error } = useQuery({
     // The state belongs in the key: without it every finding on the page
     // would share one cached document and the picker would appear to do
-    // nothing.
-    queryKey: ["page-inspection", scan, page, stateKey],
+    // nothing. Page load is null whether the URL says nothing or "state=",
+    // so the two share one copy with the check below.
+    queryKey: ["page-inspection", scan, page, stateKey || null],
     queryFn: () => api.getPageInspection(scan, page, stateKey),
     enabled: inspectEnabled && stateKey !== undefined,
     retry: false,
+    // A saved copy never changes, so it is not fetched again when the reader
+    // comes back to it (the stepper goes back and forth between page states).
+    // A page loaded from the live site is loaded again, as before.
+    staleTime: (query) => (query.state.data?.render.source === "live" ? 5_000 : Infinity),
     // Hold the document already on screen while the next one is fetched.
     // Without it a state the cache has not seen makes `isLoading` true, the
     // route returns its spinner, and the picker the reviewer just operated is
@@ -426,6 +439,75 @@ export default function InspectorRoute() {
     const qs = next.toString();
     return `/scans/${scan}/pages/${page}/inspect${qs ? `?${qs}` : ""}`;
   };
+
+  // The page as it loaded is checked too when the issue is there as well as
+  // in a page state, so the stepper can count it while another page state is
+  // on screen. Only a saved copy: without one, asking for it loads the live
+  // site, which is done only when the reader asks to see it.
+  const loadCheck = reviewing && issueAtLoad && findingStateKeys.size > 0 && data?.page.saved_copy === true;
+  const loadCapture = useQuery({
+    queryKey: ["page-inspection", scan, page, null],
+    queryFn: () => api.getPageInspection(scan, page, null),
+    enabled: inspectEnabled && loadCheck,
+    retry: false,
+    staleTime: Infinity,
+  });
+  const loadVersion = `${loadCapture.dataUpdatedAt}:${loadCapture.errorUpdatedAt}`;
+  // Each copy is read once for one set of targets: the checks run again as
+  // every other page state's copy arrives, and parsing a big page takes a
+  // moment, so 35 page states would otherwise be read hundreds of times.
+  const counted = useRef(
+    new Map<string, { inspection: PageInspection; targets: Target[]; result: ReturnType<typeof countFound> }>(),
+  );
+  useEffect(() => {
+    let cancelled = false;
+    const versions = captureVersions;
+    const scope = openingScope;
+    const captures: (readonly [string, PageInspection | undefined, boolean])[] = [
+      ...checkedStates.map(
+        (key, index) => [key, stateCaptures[index]?.data, stateCaptures[index]?.isError ?? false] as const,
+      ),
+      ...(loadCheck ? [["", loadCapture.data, loadCapture.isError] as const] : []),
+    ];
+    scheduleIdle(() => {
+      if (cancelled) return;
+      const next = new Map<string, MissingCount>();
+      const elements: [string, number][] = [];
+      for (const [key, inspection, failed] of captures) {
+        const stateTargets = targets.filter((target) => (target.stateKey ?? "") === key);
+        // A state that was never captured has its own message; there is no
+        // document to be missing anything from, and nothing to step to.
+        if (!inspection?.render.ok || !inspection.render.dom_html || !stateTargets.length) {
+          if (inspection || failed) elements.push([key, 0]);
+          continue;
+        }
+        const known = counted.current.get(key);
+        const result =
+          known?.inspection === inspection && known.targets === targets
+            ? known.result
+            : countFound(
+                prepareCapture(
+                  inspection.render.dom_html,
+                  inspection.render.final_url || inspection.page.url || null,
+                  savedStylesFor(inspection)?.url ?? null,
+                  inspection.render.frames,
+                ),
+                stateTargets,
+              );
+        counted.current.set(key, { inspection, targets, result });
+        next.set(key, { missing: stateTargets.length - result.found, total: stateTargets.length });
+        elements.push([key, result.elements]);
+      }
+      setChecked({ versions, missing: next });
+      recordElements(scope, elements);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // captureVersions and loadVersion stand in for the queries, new objects
+    // every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [captureVersions, loadVersion, checkedStates, targets, loadCheck, openingScope, recordElements]);
 
   // Which rendering is on screen. In the URL rather than in state so the row
   // below can be links — and so "the Loaded DOM of page 12" is something you
@@ -542,23 +624,6 @@ export default function InspectorRoute() {
     }
     return out;
   }, [data?.render.state_key, loadStateCount, offeredStates, occurrencesByState]);
-  const elsewhereCount = elsewhere.reduce((total, state) => total + state.count, 0);
-  // The sentence under the Page state list: where else the occurrences are,
-  // or, opened from a document, which states show its hidden links.
-  const elsewhereText =
-    elsewhere.length > 0
-      ? elsewhereSentence(elsewhereCount, elsewhere.length, Boolean(activeStateKey))
-      : documentStates && !activeStateKey
-        ? documentStatesSentence(
-            documentStates.states.map((state) => {
-              const saved = data?.states.find((s) => s.state_key === state.state_key);
-              return { chain: saved ? clickChain(saved) : "a control", count: state.places.length };
-            }),
-            documentStates.never_shown,
-            documentStates.unchecked_states,
-          )
-        : null;
-
   const scopedTargets = useMemo(
     () => targets.filter((target) => target.stateKey === activeStateKey),
     [targets, activeStateKey],
@@ -689,10 +754,17 @@ export default function InspectorRoute() {
       return;
     }
     setHighlight(null); // the frame waits while the outline is baked
+    const key = activeStateKey ?? "";
+    const scope = openingScope;
     scheduleIdle(() => {
       if (request !== highlightRequest.current) return; // superseded
-      setHighlight(buildHighlightedHtml(html, scopedTargets));
+      const result = buildHighlightedHtml(html, scopedTargets);
+      setHighlight(result);
+      // The page state on screen counts what its highlight found.
+      recordElements(scope, [[key, result.found]]);
     });
+    // The page state and scope change with the document and its targets.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentHtml, scopedTargets]);
 
   const pageDoc = showHighlights && highlight ? highlight.srcDoc : (documentHtml ?? "");
@@ -706,13 +778,11 @@ export default function InspectorRoute() {
   // Only what this view can hold: a view whose targets are all in other
   // states has nothing to highlight, and must not wait for it forever.
   const highlightPending = showHighlights && scopedTargets.length > 0 && highlight === null;
-  // Whether the toolbar steps through outlined elements (FlaggedStepper).
-  const stepping = !highlightPending && showHighlights && highlightedCount > 0;
 
   /** Missing elements for one picker option; the state on screen uses its highlight. */
   const missingFor = (key: string): MissingCount | undefined => {
     if (key === (activeStateKey ?? "")) {
-      return highlight && !isFetching
+      return highlight && !isPlaceholderData
         ? {
             // One no saved copy can hold is not missing from this one.
             missing: highlight.total - highlight.located - unreachableCount,
@@ -722,6 +792,24 @@ export default function InspectorRoute() {
     }
     return missingByState.get(key);
   };
+
+  // Where the stepper is going when Previous or Next leaves the page state
+  // on screen: which page state ("" for page load), and which of its
+  // flagged elements, from 0. ``done`` once the copy has opened on it (or
+  // there was nothing to open on). Kept after that, so HTML view starts on
+  // the same element. Cleared by a choice in the Page state list.
+  const [arrival, setArrival] = useState<{ key: string; index: number; done: boolean } | null>(null);
+  useEffect(() => setArrival(null), [openingScope]);
+  // The same, for the frame's load handlers, which outlive a render.
+  const arrivalRef = useRef(arrival);
+  arrivalRef.current = arrival;
+  const activeKeyRef = useRef(activeStateKey);
+  activeKeyRef.current = activeStateKey;
+  // The page state whose copy the frame has opened on a flagged element.
+  const landedRef = useRef<string | null>(null);
+  // Where this page state's elements start among the page's, and how many
+  // the page has: the box's number ("4 of 15") is the stepper's.
+  const numberingRef = useRef({ before: 0, total: 0 });
 
   // Best-effort: if the sandbox permits contentDocument access, bring the
   // highlighted element into view. Never required, the outline is baked in.
@@ -734,8 +822,20 @@ export default function InspectorRoute() {
         if (doc) {
           // The first outlined element in document order, so the view and
           // "Flagged element 1 of N" agree; the targets themselves when the
-          // highlights are hidden.
-          if (showMark(doc, 0)) return;
+          // highlights are hidden. A page state the stepper came to opens on
+          // the element it was going to: its last one after Previous.
+          const landing = arrivalRef.current;
+          const going = landing && !landing.done && landing.key === (activeKeyRef.current ?? "");
+          const marks = doc.querySelectorAll(`.${HIGHLIGHT_CLASS}`).length;
+          const index = going ? Math.max(0, Math.min(landing.index, marks - 1)) : 0;
+          if (showMark(doc, index)) {
+            landedRef.current = activeKeyRef.current ?? "";
+            if (going) {
+              setPageMark(index);
+              setArrival((was) => (was && !was.done ? { ...was, done: true } : was));
+            }
+            return;
+          }
           let el: Element | null = null;
           for (const t of scopedTargets) {
             if (el) break;
@@ -806,8 +906,7 @@ export default function InspectorRoute() {
           back?.isConnected && !back.matches(":disabled")
             ? back
             : (toolbarRef.current?.querySelector<HTMLElement>("[data-view-controls] button:not(:disabled)") ??
-              // The views, not the Page state list that is first in the bar
-              // since 2026-12-15: the same place as before it moved in.
+              // The views, the first control in the bar.
               toolbarRef.current?.querySelector<HTMLElement>("nav a[href]"));
         if (!target) return;
         event.preventDefault();
@@ -935,7 +1034,7 @@ export default function InspectorRoute() {
    * numbered box over it, scrolled to the centre, and described. False when
    * the document has no outlined elements (highlights off, or none found).
    */
-  function showMark(doc: Document, index: number): boolean {
+  function showMark(doc: Document, index: number, centre = true): boolean {
     const marks = Array.from(doc.querySelectorAll<HTMLElement>(`.${HIGHLIGHT_CLASS}`));
     if (marks.length === 0) {
       spotlight(null, "", doc);
@@ -945,12 +1044,17 @@ export default function InspectorRoute() {
     }
     marks.forEach((mark, i) => markCurrent(mark, i === index));
     const target = marks[index] ?? null;
-    spotlight(target, marks.length > 1 ? `${index + 1} of ${marks.length}` : "Flagged element", doc, (el) =>
+    // Numbered as the stepper numbers it: across the page's page states, so
+    // the box and the stepper never give one element two numbers.
+    const { before, total } = numberingRef.current;
+    const all = Math.max(total, before + marks.length);
+    const place = before + index + 1;
+    spotlight(target, all > 1 ? `${place} of ${all}` : "Flagged element", doc, (el) =>
       setCurrentElement(describeElement(el)),
     );
-    noteCurrent(doc, target, marks.length > 1 ? `Flagged element ${index + 1} of ${marks.length}` : "Flagged element");
+    noteCurrent(doc, target, all > 1 ? `Flagged element ${place} of ${all}` : "Flagged element");
     setLandsOnElement(canFocusInCopy(target));
-    if (target) keepCentered(target);
+    if (target && centre) keepCentered(target);
     return true;
   }
 
@@ -1252,6 +1356,146 @@ export default function InspectorRoute() {
     [scopedTargets],
   );
 
+  // One stepper for the whole page: Previous and Next go on into the next
+  // page state that holds the issue, in the Page state list's order, and
+  // the list then shows that page state (FlaggedStepper says why).
+  const activeKey = activeStateKey ?? "";
+  const arriving = arrival !== null && !arrival.done;
+  const elementCounts = stepCounts.scope === openingScope ? stepCounts.counts : NO_COUNTS;
+  const walkKeys = useMemo(
+    () =>
+      reviewing
+        ? [
+            ...(issueAtLoad ? [""] : []),
+            ...offeredStates.filter((state) => findingStateKeys.has(state.state_key)).map((state) => state.state_key),
+          ]
+        : [],
+    [reviewing, issueAtLoad, offeredStates, findingStateKeys],
+  );
+  // Page load without a saved copy is counted only once the reader has seen
+  // it: counting it would load the live site (``loadCheck``).
+  const countable = (key: string) => key !== "" || key === activeKey || loadCheck;
+  const counting = walkKeys.some((key) => countable(key) && !elementCounts.has(key));
+  const groups = (walkKeys.length > 0 ? walkKeys : [activeKey])
+    .map((key) => ({ key, count: elementCounts.get(key) ?? 0 }))
+    .filter((group) => group.count > 0 || group.key === activeKey);
+  const startOf = (key: string) => {
+    let start = 0;
+    for (const group of groups) {
+      if (group.key === key) return start;
+      start += group.count;
+    }
+    return start;
+  };
+  const pageTotal = groups.reduce((total, group) => total + group.count, 0);
+  const activeBefore = startOf(activeKey);
+  const activeCount = elementCounts.get(activeKey) ?? 0;
+  numberingRef.current = { before: activeBefore, total: pageTotal };
+  const stepIndex = arrival && !arrival.done ? startOf(arrival.key) + arrival.index : activeBefore + pageMark;
+  const acrossStates = walkKeys.length > 1;
+
+  /** Go to element ``index`` of the page, counted across its page states. */
+  const goToElement = (index: number) => {
+    let rest = index;
+    for (const group of groups) {
+      if (rest < group.count) {
+        const going = arrival && !arrival.done ? arrival : null;
+        if (group.key === (going?.key ?? activeKey)) {
+          // Pressed again before the copy opened: it opens there instead.
+          if (going) {
+            if (tab === "page") setArrival({ ...going, index: rest });
+          } else goToPageMark(rest);
+        } else if (!(going && tab === "dom")) {
+          setArrival({ key: group.key, index: rest, done: false });
+          navigate(stateHref(group.key || null), { replace: true });
+        }
+        return;
+      }
+      rest -= group.count;
+    }
+  };
+  // Arrived, but nothing to open on (HTML view, highlights hidden, or none
+  // found in this copy): the stepper stops waiting.
+  useEffect(() => {
+    if (!arrival || arrival.done || arrival.key !== activeKey || isPlaceholderData) return;
+    if (
+      tab === "dom" ||
+      !data?.render.ok ||
+      !data.render.dom_html ||
+      !showHighlights ||
+      (!highlightPending && highlightedCount === 0)
+    ) {
+      setArrival({ ...arrival, done: true });
+    }
+  }, [arrival, activeKey, isPlaceholderData, tab, data, showHighlights, highlightPending, highlightedCount]);
+  // The other page states counted after the copy opened: number its box
+  // again, without moving it ("1 of 4" becomes "1 of 15").
+  useEffect(() => {
+    if (arriving || landedRef.current !== activeKey) return;
+    try {
+      const doc = frameRef.current?.contentDocument;
+      if (doc) showMark(doc, pageMark, false);
+    } catch {
+      // Opaque document: nothing to number.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBefore, pageTotal]);
+  // Whether the toolbar steps through outlined elements (FlaggedStepper).
+  // It stays while the stepper is on its way to another page state, so
+  // focus stays on the button that was pressed.
+  const stepping =
+    showHighlights && ((!highlightPending && highlightedCount > 0) || (arriving && tab === "page"));
+
+  // The Page state list's words for each page state: the last click, "After
+  // “Expand to full screen”", so the box stays short (the developer's choice,
+  // 2026-12-17). Every click, and the count, are in the open list. Two page
+  // states that end with the same click say
+  // every click, so no two choices read the same (SC 2.4.6 Headings and
+  // Labels, Level AA).
+  const stateNames = useMemo(() => {
+    const names = new Map<string, { label: string; steps: string[] }>();
+    for (const state of offeredStates) {
+      const path = state.path_labels.length > 0 ? state.path_labels : [state.revealed_by];
+      const last = path[path.length - 1] ?? "";
+      names.set(state.state_key, {
+        label: `After “${shortName(last, BOX_NAME_LETTERS)}”`,
+        steps: path.map((name) => shortName(name)),
+      });
+    }
+    const uses = new Map<string, number>();
+    for (const name of names.values()) uses.set(name.label, (uses.get(name.label) ?? 0) + 1);
+    for (const state of offeredStates) {
+      const name = names.get(state.state_key);
+      if (name && (uses.get(name.label) ?? 0) > 1) name.label = `After ${clickChain(state)}`;
+    }
+    return names;
+  }, [offeredStates]);
+
+  // The sentence under the Page state list: where else the occurrences are,
+  // or, opened from a document, which states show its hidden links. Only the
+  // occurrences the stepper cannot reach: Next goes to the others, and its
+  // count says how many there are.
+  const walking = tab === "dom" ? domMarkCount > 0 : stepping;
+  const reached = (key: string) =>
+    walking &&
+    walkKeys.includes(key) &&
+    (elementCounts.get(key) ?? (countable(key) ? 1 : 0)) > 0;
+  const unreached = elsewhere.filter((state) => !reached(state.key));
+  const elsewhereCount = unreached.reduce((total, state) => total + state.count, 0);
+  const elsewhereText =
+    unreached.length > 0
+      ? elsewhereSentence(elsewhereCount, unreached.length, Boolean(activeStateKey))
+      : documentStates && !activeStateKey
+        ? documentStatesSentence(
+            documentStates.states.map((state) => {
+              const saved = data?.states.find((s) => s.state_key === state.state_key);
+              return { chain: saved ? clickChain(saved) : "a control", count: state.places.length };
+            }),
+            documentStates.never_shown,
+            documentStates.unchecked_states,
+          )
+        : null;
+
   if (error) {
     return (
       <EmptyState
@@ -1369,12 +1613,20 @@ export default function InspectorRoute() {
     reviewDraft !== undefined &&
     (reviewDraft.decision !== (savedReview?.decision ?? null) ||
       reviewDraft.notes !== (savedReview?.notes ?? ""));
-  const drawers: Array<{ key: string; id: string; name: string; label: ReactNode; content: ReactNode }> = [];
+  const drawers: Array<{
+    key: string;
+    id: string;
+    name: string;
+    label: ReactNode;
+    icon: LucideIcon;
+    content: ReactNode;
+  }> = [];
   if (issueDetail) {
     drawers.push({
       key: "guidance",
       id: "inspect-guidance",
       name: "Issue guidance",
+      icon: Lightbulb,
       label: "Issue guidance",
       content: <IssueGuidance detail={issueDetail} />,
     });
@@ -1384,6 +1636,7 @@ export default function InspectorRoute() {
       key: "evidence",
       id: "inspect-evidence",
       name: "Scan evidence",
+      icon: ScanEye,
       // The count is part of the button's name ("Scan evidence 9
       // occurrences"), right after the words it counts.
       label: (
@@ -1410,6 +1663,7 @@ export default function InspectorRoute() {
       key: "ai",
       id: "inspect-ai",
       name: "AI analysis assistant",
+      icon: Sparkles,
       label: "AI analysis assistant",
       content: (
         <>
@@ -1439,6 +1693,7 @@ export default function InspectorRoute() {
       key: "review",
       id: "inspect-review",
       name: "Manual review",
+      icon: ClipboardCheck,
       label: (
         <>
           Manual review
@@ -1486,6 +1741,7 @@ export default function InspectorRoute() {
       key: "element",
       id: "inspect-element",
       name: "Element information",
+      icon: Info,
       label: "Element information",
       content: (
         <ElementInformation
@@ -1613,18 +1869,18 @@ export default function InspectorRoute() {
         </Card>
       )}
 
-      {/* The View bar: which page state (its own row, since 2026-12-15),
-          then how to view the page and, in Page view, the tools for finding
-          the flagged element, all in one row from the left (the developer's
-          layout, 2026-11-27). Under the row, in the same box, the notes on
-          what the view shows (since 2026-12-15; see the notes' own comment
-          below).
+      {/* The View bar: how to view the page, which page state, and, in Page
+          view, the tools for finding the flagged element, all in one row
+          from the left (the developer's layout, 2026-11-27; the Page state
+          list joined the row on 2026-12-17). Under the row, in the same box,
+          the notes on what the view shows (since 2026-12-15; see the notes'
+          own comment below).
 
           Order, left to right and in keyboard order (SC 2.4.3 Focus Order,
-          Level A): the Page state list, on a row of its own; the two views
-          and their "?"; the stepper (count,
-          Previous element, Next element; FlaggedStepper), the reader's main
-          task; Hide highlights and its "?"; Show at full width. Until
+          Level A): the two views and their "?"; the Page state list; the
+          stepper (count, Previous element, Next element; FlaggedStepper),
+          the reader's main task; Hide highlights and its "?"; Show at full
+          width. Until
           2026-11-27 the tabs were a row of their own and Hide highlights
           and Show at full width sat at the far right of a toolbar under
           them. The developer moved everything left because buttons at the
@@ -1672,91 +1928,6 @@ export default function InspectorRoute() {
         ref={toolbarRef}
         className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xs border border-edge bg-surface-subtle px-3 py-2"
       >
-        {/* The Page state list, first in the View bar (2026-12-15).
-            Which state, then which view of it. Two separate choices, so they
-            are two separate controls rather than one row mixing both axes. A
-            select, not the segmented row beside it: a busy page can reach a
-            dozen states and chips would wrap into a block. Until 2026-12-15
-            it sat over the bar, on its own; the developer chose to bring it
-            into the bar's box, so every choice about what the page area
-            shows is in one place (NN/g, "Proximity Principle in Visual
-            Design", https://www.nngroup.com/articles/gestalt-proximity/,
-            paraphrased: people read things that are close together, in one
-            box, as related). Still its own control, on its own row, before
-            the views in reading and keyboard order (SC 1.3.2 Meaningful
-            Sequence, Level A; SC 2.4.3 Focus Order, Level A). */}
-        {offeredStates.length > 0 && (
-          <div className="flex w-full flex-wrap items-center gap-2">
-            <Select
-              id="inspect-state"
-              label="Page state"
-              aria-describedby={elsewhereText ? ELSEWHERE_ID : undefined}
-              value={stateKey ?? ""}
-              onChange={(next) => navigate(stateHref(next || null), { replace: true })}
-              options={[
-                {
-                  value: "",
-                  label: `At page load${occurrencesHere(loadStateCount)}`,
-                  badge: issueOnlyAfterClicks ? (
-                    <IssueNotHereChip />
-                  ) : (
-                    <MissingChip count={missingFor("")} />
-                  ),
-                },
-                ...offeredStates.map((state) => {
-                  const count = occurrencesByState.get(state.state_key) ?? 0;
-                  // The whole chain, not just the last control: reaching a
-                  // nested state by hand means repeating every step. The count
-                  // says where this issue actually is, so the reviewer picks a
-                  // state instead of trying them.
-                  return {
-                    value: state.state_key,
-                    label: `After clicking ${clickChain(state)}${occurrencesHere(count)}`,
-                    badge: <MissingChip count={missingFor(state.state_key)} />,
-                  };
-                }),
-              ]}
-            />
-            {/* The previous document stays on screen while the next one loads,
-                so say which is which rather than letting the reviewer read the
-                old state under the new label. Once loaded, nothing is said:
-                "The scan saved this page state after clicking the control."
-                only repeated the chosen option, which already reads "After
-                clicking …". */}
-            {isFetching && (
-              <StatusMessage as="span" className="text-xs text-fg-muted" innerClassName="inline-flex items-center gap-1.5">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                Loading this page state. The previous one stays on screen until it
-                loads.
-              </StatusMessage>
-            )}
-          </div>
-        )}
-
-        {/* Where else the occurrences under review are, in one sentence, not
-            a second control.
-
-            The picker shows one page state at a time, so occurrences in the
-            others were out of sight: nothing said a click had revealed more
-            (eb39b33). That was first fixed with a box of pill links, one per
-            page state holding occurrences. But while reviewing an issue type the
-            picker lists exactly those page states, with the same counts, so
-            the pills were a second control for the same choice. Two ways to
-            do one thing make a reader work out whether they differ (W3C COGA,
-            "Making Content Usable", https://www.w3.org/TR/coga-usable/:
-            keep the interface simple and consistent), and a pill per click
-            path wraps into a large block on a busy page, where the select
-            scales to dozens of states. So the select is the one control, and
-            this sentence says what it holds. It is the select's description
-            (aria-describedby), so a screen reader hears it on the control
-            too. The term stays "page state": docs/plain-language.md lists
-            "interaction state" as a word not to use. */}
-        {elsewhereText && (
-          <p id={ELSEWHERE_ID} className="-mt-1 flex w-full items-start gap-2 text-sm text-fg">
-            <Layers className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue" aria-hidden />
-            <span>{elsewhereText}</span>
-          </p>
-        )}
         <span className="flex items-center gap-0.5">
           <Tabs
             mode="nav"
@@ -1784,17 +1955,101 @@ export default function InspectorRoute() {
             </HelpTip>
           )}
         </span>
+        {/* The Page state list: which page state the copy shows. On the
+            views' row since 2026-12-17, after them, and short: the closed box
+            names only the last click ("After “Expand to full screen”"), and
+            the open list adds a second line to each choice with its count
+            and every click ("1 occurrence. Click “Open Maizey Chat”, then
+            “Expand to full screen”."). The developer chose this from six
+            drawn options (artifacts/page-inspector-options, kept out of git):
+            the list on a row of its own with every click and the count in
+            the box made the bar two rows tall and the box as wide as the
+            longest path. In the reports on the developer's computer the
+            last click alone told the choices of a list apart in 95 to 99 of
+            every 100 lists, and was about 20 letters long, not about 40.
+            - Rejected: one tab per page state, scrolling sideways. Tabs
+              suit 1 or 2 words, and a row that overflows hides its last
+              choices (NN/g, "Tabs, Used Right",
+              https://www.nngroup.com/articles/tabs-used-right/,
+              paraphrased), and lists of 5 to 35 page states are common.
+            - After the views, not before them: the views stay first and
+              never move (SC 3.2.3 Consistent Navigation, Level AA), and the
+              list sits beside the stepper, which changes it too
+              (FlaggedStepper). It was first in the bar, on a row of its
+              own, from 2026-12-15 to 2026-12-17.
+            - The box is as wide as its longest choice, so the stepper beside
+              it does not move when Next changes the page state under the
+              reader's pointer. Its label goes above it when the row is too
+              narrow for both (``stacked="when-narrow"``), so its list opens
+              at the bar's left edge on a phone (SC 1.4.10 Reflow, Level AA).
+            - No line under the row repeats the chosen page state's clicks
+              (the developer's decision, 2026-12-18). From 2026-12-17 to
+              2026-12-18 a line said "To get here, click “Open Maizey
+              Chat”, then “Expand to full screen”." when a page state took
+              more than one click or its name was cut short, and it was the
+              list's description. The developer was told what goes with it
+              and removed it: with the list closed, only the last click
+              shows, and a screen reader on the closed box hears only that
+              name. Every click is still in the open list, under each
+              choice, and in each choice's accessible name, so it is one
+              step away, not gone (SC 2.4.6 Headings and Labels, Level AA,
+              is met by the name, which tells the choices apart).
+            A select, not a segmented row: a busy page can reach dozens of
+            states. Still its own control: which page state and which view
+            are two choices. */}
+        {offeredStates.length > 0 && (
+          <Select
+            id="inspect-state"
+            label="Page state"
+            stacked="when-narrow"
+            aria-describedby={elsewhereText ? ELSEWHERE_ID : undefined}
+            value={stateKey ?? ""}
+            onChange={(next) => {
+              setArrival(null);
+              navigate(stateHref(next || null), { replace: true });
+            }}
+            options={[
+              {
+                value: "",
+                label: "At page load",
+                detail: stateDetail(loadStateCount, "Before any click."),
+                badge: issueOnlyAfterClicks ? <IssueNotHereChip /> : <MissingChip count={missingFor("")} />,
+              },
+              ...offeredStates.map((state) => {
+                const name = stateNames.get(state.state_key);
+                // The count says where this issue actually is, so the
+                // reviewer picks a state instead of trying them.
+                return {
+                  value: state.state_key,
+                  label: name?.label ?? `After ${clickChain(state)}`,
+                  detail: stateDetail(
+                    occurrencesByState.get(state.state_key) ?? 0,
+                    `Click ${clickSteps(name?.steps ?? [state.revealed_by])}.`,
+                  ),
+                  badge: <MissingChip count={missingFor(state.state_key)} />,
+                };
+              }),
+            ]}
+          />
+        )}
         {tab === "page" && render.ok && render.dom_html && (
           <span data-view-controls className="flex flex-wrap items-center gap-2">
             {stepping ? (
               <FlaggedStepper
                 noun={stepperNoun}
-                count={highlightedCount}
-                index={pageMark}
-                onGo={goToPageMark}
+                count={pageTotal}
+                index={stepIndex}
+                onGo={goToElement}
+                busy={arriving || counting}
+                more={counting}
                 detail={
                   currentElement
-                    ? `${currentElement.kind}${currentElement.text ? `, “${currentElement.text}”` : ""}`
+                    ? `${currentElement.kind}${currentElement.text ? `, “${currentElement.text}”` : ""}${
+                        // Which page state it is in, when Next can change it.
+                        acrossStates
+                          ? `. Page state: ${activeStateKey ? (stateNames.get(activeStateKey)?.label ?? "") : "At page load"}`
+                          : ""
+                      }`
                     : undefined
                 }
               />
@@ -1818,7 +2073,7 @@ export default function InspectorRoute() {
                   <HelpTip question="What do the highlights mean">
                     <p>
                       {highlightedCount > 1
-                        ? `Dashed red outlines mark the ${highlightedCount} ${fileId != null ? `links to ${documentQuote}` : "flagged elements"} on this page. The one you are on has a numbered blue box with a yellow ring, and the rest of the page is dimmed.`
+                        ? `Dashed red outlines mark the ${highlightedCount} ${fileId != null ? `links to ${documentQuote}` : "flagged elements"} ${acrossStates ? "in this page state" : "on this page"}. The one you are on has a numbered blue box with a yellow ring, and the rest of the page is dimmed.`
                         : // Never describe a box that is not drawn (see ``drawsNoBox``).
                           drawsNoBox(currentElement?.where ?? null)
                           ? `The ${fileId != null ? `link to ${documentQuote}` : "flagged element"} is not highlighted.`
@@ -1848,6 +2103,54 @@ export default function InspectorRoute() {
               </Button>
             )}
           </span>
+        )}
+        {/* The previous document stays on screen while the next one loads,
+            so say which is which rather than letting the reviewer read the
+            old state under the new label. Once loaded, nothing is said:
+            "The scan saved this page state after clicking the control."
+            only repeated the chosen option. A line of its own under the row
+            since 2026-12-17: beside the list it pushed the stepper along
+            under the reader's pointer. Only while the previous copy is
+            really on screen (isPlaceholderData): a copy already fetched
+            shows at once. */}
+        {isPlaceholderData && offeredStates.length > 0 && (
+          <StatusMessage
+            as="div"
+            className="w-full text-xs text-fg-muted"
+            innerClassName="inline-flex items-center gap-1.5"
+          >
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            Loading this page state. The previous one stays on screen until it loads.
+          </StatusMessage>
+        )}
+        {/* Where else the occurrences under review are, in one sentence, not
+            a second control.
+
+            The picker shows one page state at a time, so occurrences in the
+            others were out of sight: nothing said a click had revealed more
+            (eb39b33). That was first fixed with a box of pill links, one per
+            page state holding occurrences. But while reviewing an issue type the
+            picker lists exactly those page states, with the same counts, so
+            the pills were a second control for the same choice. Two ways to
+            do one thing make a reader work out whether they differ (W3C COGA,
+            "Making Content Usable", https://www.w3.org/TR/coga-usable/:
+            keep the interface simple and consistent), and a pill per click
+            path wraps into a large block on a busy page, where the select
+            scales to dozens of states. So the select is the one control, and
+            this sentence says what it holds. It is the select's description
+            (aria-describedby), so a screen reader hears it on the control
+            too. The term stays "page state": docs/plain-language.md lists
+            "interaction state" as a word not to use.
+            Since 2026-12-17 Next goes into the other page states, and its
+            count says how many there are in all, so the sentence names only
+            what the stepper cannot reach: occurrences in a page state whose
+            copy no longer holds them, everything while the highlights are
+            hidden, and everything from a page state with none. */}
+        {elsewhereText && (
+          <p id={ELSEWHERE_ID} className="flex w-full items-start gap-2 text-sm text-fg">
+            <Layers className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue" aria-hidden />
+            <span>{elsewhereText}</span>
+          </p>
         )}
         {/* The View bar's notes: what Page view shows and how to read it,
             in the bar's box, under its controls: where the
@@ -2186,6 +2489,7 @@ export default function InspectorRoute() {
                   items={drawers.map((drawer) => ({
                     key: drawer.key,
                     label: drawer.label,
+                    icon: <drawer.icon className="h-4 w-4 shrink-0" aria-hidden />,
                     controls: `${drawer.id}-panel`,
                   }))}
                   className="m-2 w-fit max-w-full"
@@ -2290,7 +2594,24 @@ export default function InspectorRoute() {
                 prints one node per line, with each flagged element marked
                 as a block, matching the page view. */}
             {tab === "dom" && (
-              <DomSource html={render.dom_html} locate={locateFlagged} onMarked={setDomMarkCount} />
+              <DomSource
+                html={render.dom_html}
+                locate={locateFlagged}
+                onMarked={setDomMarkCount}
+                across={
+                  acrossStates
+                    ? {
+                        state: activeKey,
+                        before: activeBefore,
+                        after: pageTotal - activeBefore - activeCount,
+                        startAt: arrival?.key === activeKey ? arrival.index : 0,
+                        onLeave: goToElement,
+                        busy: arriving || counting,
+                        more: counting,
+                      }
+                    : undefined
+                }
+              />
             )}
           </div>
         ) : (
@@ -2686,6 +3007,19 @@ function MissingChip({ count }: { count: MissingCount | undefined }) {
  */
 /** The sentence under the Page state picker, and the picker's description. */
 const ELSEWHERE_ID = "inspect-state-elsewhere";
+/** Letters of the last click the closed Page state box shows. */
+const BOX_NAME_LETTERS = 32;
+const NO_COUNTS: ReadonlyMap<string, number> = new Map();
+
+/** "“Menu”, then “Help”": every click to a page state, in order. */
+function clickSteps(steps: string[]): string {
+  return steps.map((name) => `“${name}”`).join(", then ");
+}
+
+/** The Page state list's second line: "2 occurrences. Click “Menu”." */
+function stateDetail(count: number, rest: string): string {
+  return count > 0 ? `${plural(count, "occurrence")}. ${rest}` : rest;
+}
 
 /**
  * "3 more occurrences are in 2 other page states. Choose one in the Page
@@ -2846,11 +3180,6 @@ function unreachableSentence(count: number, where: Unreachable): string {
 }
 
 /**
- * How many of the occurrences under review a page state holds, in words:
- * ": 19 occurrences". A bare "(19)" left the reader to guess what was
- * counted. Nothing is added when the page state holds none.
- */
-/**
  * The controls clicked to reach a page state, in order: "“Menu” → “Help”".
  * The whole chain, not just the last control, since reaching a nested state
  * by hand means repeating every step. A control's name is its text, which
@@ -2881,11 +3210,6 @@ function shortName(name: string, max = 40): string {
   const cut = text.slice(0, max);
   const space = cut.lastIndexOf(" ");
   return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s·,.;:–-]+$/, "")}…`;
-}
-
-function occurrencesHere(count: number): string {
-  if (count === 0) return "";
-  return `: ${count.toLocaleString()} occurrence${count === 1 ? "" : "s"}`;
 }
 
 /**

@@ -228,8 +228,10 @@ def _choice_value(name: str, value: Any) -> str:
     if isinstance(value, bool):
         return "On" if value else "Off"
     if value is None:
-        # The two choices that can be without a value.
-        return "No limit" if name == "max_pages" else "Another one, which Axcess does not repeat"
+        # The choices that can be without a value.
+        if name in ("max_pages", "max_documents"):
+            return "No limit"
+        return "Another one, which Axcess does not repeat"
     return f"{value:,}" if isinstance(value, int) else text(value)
 
 

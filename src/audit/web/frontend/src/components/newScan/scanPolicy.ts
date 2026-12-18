@@ -30,6 +30,7 @@ export type FieldKey =
   | "start_at"
   | "max_pages"
   | "max_depth"
+  | "max_documents"
   | "user_agent"
   | "authorized"
   | "image_ack"
@@ -38,7 +39,7 @@ export type FieldError = { field: FieldKey; message: string };
 
 export type ScanPolicy = {
   mode: ScanMode;
-  caps: { max_pages: number; max_depth: number; rps: number; workers: number };
+  caps: { max_pages: number; max_depth: number; max_documents: number; rps: number; workers: number };
   /** The scan that runs when nothing is touched; what the default card lists. */
   defaults: ScanSettings;
   /** Settings this mode pins; the form neither shows nor sends a control for them. */
@@ -78,6 +79,8 @@ const SETTING_KEYS = [
   "skip_markup",
   "skip_documents",
   "google_sign_in",
+  "max_documents",
+  "all_documents",
   "skip_visual",
   "skip_forms",
   "send_empty_forms",
@@ -185,7 +188,9 @@ export const PUBLIC_POLICY: ScanPolicy = {
   mode: "public",
   // 20,000 pages at most (2026-11-16, the developer's decision; it was
   // 10,000). Mirrors PUBLIC_MAX_PAGES in src/audit/web/scan_settings.py.
-  caps: { max_pages: 20000, max_depth: 20, rps: 50, workers: 32 },
+  // Maximum documents to download: 20,000 in both modes, as the page
+  // limit's public cap. Mirrors MAX_DOCUMENTS in scan_settings.py.
+  caps: { max_pages: 20000, max_depth: 20, max_documents: 20000, rps: 50, workers: 32 },
   defaults: PUBLIC_DEFAULTS,
   fixed: {},
   fixedNote: null,
@@ -214,7 +219,7 @@ export const LOGIN_POLICY: ScanPolicy = {
   // under the public 20,000: it mirrors LocalLoginScanRequest in
   // src/audit/web/server.py and the sign-in index's own 10,000-page limit
   // (src/audit/protected/companion.py, repository.py).
-  caps: { max_pages: 10000, max_depth: 20, rps: 5, workers: 8 },
+  caps: { max_pages: 10000, max_depth: 20, max_documents: 20000, rps: 5, workers: 8 },
   defaults: LOGIN_DEFAULTS,
   // Nothing is fixed (2026-11-16, the developer's decision): the sign-in
   // form offers every setting the public form does, 1:1, and
@@ -272,14 +277,15 @@ export function isDefault(settings: ScanSettings, policy: ScanPolicy): boolean {
 export const LIMIT_MIN = 1;
 
 /**
- * A message for Max pages or Max link depth, or null when the value is
+ * A message for one of the limits (Maximum pages, Maximum link depth,
+ * Maximum documents to download), or null when the value is
  * usable. The number field hands over `NaN` for an empty box, so "empty"
  * is its own message rather than a silent 0 or a silent default. Nothing is
  * clamped: a value outside the range is named, with the range, so the
  * reader decides what they meant.
  */
 export function limitError(
-  key: "max_pages" | "max_depth",
+  key: "max_pages" | "max_depth" | "max_documents",
   value: number,
   policy: ScanPolicy,
 ): string | null {
@@ -306,6 +312,11 @@ export function validateScan(
     if (key === "max_pages" && settings.all_pages && !isFixed(policy, "all_pages")) continue;
     const message = limitError(key, settings[key], policy);
     if (message) errors.push({ field: key, message });
+  }
+  // Only while its box is on: the document check on, with a limit.
+  if (!settings.skip_documents && !settings.all_documents) {
+    const message = limitError("max_documents", settings.max_documents, policy);
+    if (message) errors.push({ field: "max_documents", message });
   }
   if (settings.user_agent_choice === CUSTOM_USER_AGENT_CHOICE) {
     const message = userAgentError(settings.user_agent);
@@ -384,6 +395,8 @@ export function toLocalLoginPayload(
     // hidden while the check is off, so a hidden "on" is never sent (the
     // server refuses the pair).
     google_sign_in: !settings.skip_documents && settings.google_sign_in,
+    max_documents: settings.max_documents,
+    all_documents: settings.all_documents,
     skip_semantic: settings.skip_semantic,
     skip_visual: settings.skip_visual,
     skip_forms: settings.skip_forms,

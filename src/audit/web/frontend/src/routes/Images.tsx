@@ -561,22 +561,33 @@ export default function ImagesRoute() {
           <TableEmpty>No images match. Clear the filter or shorten your search.</TableEmpty>
         ) : (
           <TableRegion label={IMAGE_GROUP_LABEL[group]} busy={loadingOther}>
-            {/* "Text in the image" is the widest column and "Suggested alt
-                text" a narrow one (the developer's request, 2026-12-08). It
-                was the other way round: at 1280px the text had 106px, one or
-                two words to a line, beside a 279px suggestion. The text is
-                what the alt text and the suggestion are compared with, so it
-                should be easy to read (SC 1.4.8 Visual Presentation, Level
-                AAA, paraphrased: lines of a comfortable length). A share of
-                the table, not a fixed width, so it grows on a wide screen.
-                Rejected: a wider table, which would scroll sideways further.
-                The suggestion's 13rem still holds its buttons on one line. */}
+            {/* "Text in the image" and "Current alt text" are the widest
+                columns, 19% of the table each, and "Suggested alt
+                text" a narrow one. The text was made the widest on
+                2026-12-08 (the developer's request): at 1280px it had 106px,
+                one or two words to a line, beside a 279px suggestion. The
+                alt text then had no width of its own and got what the other
+                columns left: 104px at 1280px and 157px on the developer's
+                wider window, a word to a line, beside 391px of text (the
+                developer's request, 2026-12-18: "the width of some column is
+                weird"). The two are what the verdict compares, so they sit
+                side by side at the same width, both easy to read (SC 1.4.8
+                Visual Presentation, Level AAA, paraphrased: lines of a
+                comfortable length). A share of the table, not a fixed
+                width, so they grow on a wide screen. 19%, not more: at
+                1280px, where the table is at its 60rem minimum, a quarter
+                each left the verdict's tag on three lines and "Suggest alt
+                text" on two, and a fifth still pushed "Suggest alt text"
+                onto two; 19% takes what the two had together before (365px
+                against 363px), so the other columns keep their widths. Rejected: a wider table, which would
+                scroll sideways further. The suggestion's 13rem still holds
+                its buttons on one line. */}
             <Table caption={`${IMAGE_GROUP_LABEL[group]}, with a verdict on each image's alt text`} className="min-w-[60rem]">
               <TableHead>
                 <tr>
                   <ColumnHeader className="w-44">Image</ColumnHeader>
-                  <ColumnHeader className="w-[27%]">Text in the image</ColumnHeader>
-                  <ColumnHeader>Current alt text</ColumnHeader>
+                  <ColumnHeader className="w-[19%]">Text in the image</ColumnHeader>
+                  <ColumnHeader className="w-[19%]">Current alt text</ColumnHeader>
                   <ColumnHeader className="w-52">Alt text verdict</ColumnHeader>
                   <ColumnHeader className="w-52">Suggested alt text</ColumnHeader>
                   <ColumnHeader numeric className="w-28">
@@ -670,12 +681,18 @@ function ImageRow({
             Purpose (Link Only), Level AAA), as the Documents tab says it.
             It opened the image viewer until then; the viewer is on the
             image's page now. At least 44px tall (SC 2.5.5). */}
+        {/* The name wraps as the Documents tab's file names do
+            (overflow-wrap: anywhere): after a hyphen where it can, and
+            inside a word only where a part is longer than the column, so
+            "university-of-michigan-alumni" breaks after "michigan-", not in
+            the middle of it, as `break-all` did (SC 3.2.4 Consistent
+            Identification, Level AA: the same thing shown the same way). */}
         <Link
           to={withReturnTrail(imagePath(scanId, image.image_id), IMAGES_VIEW, backTo)}
           className="group flex min-h-target flex-col items-start gap-1 rounded-xs text-umich-blue focus-visible:outline-none focus-visible:shadow-focus"
         >
           <ImageThumb image={image} />
-          <span className="break-all text-xs font-semibold underline underline-offset-2 group-hover:text-umich-blue-600">
+          <span className="text-xs font-semibold underline underline-offset-2 [overflow-wrap:anywhere] group-hover:text-umich-blue-600">
             {name}
           </span>
           <span className="sr-only">, full details</span>
