@@ -86,8 +86,7 @@ To reproduce a problem that appears only after a click:
    **Page state** list offers At page load and each state where they appear.
    An entry such as After “Settings” says under it "2 occurrences. Click
    “Menu”, then “Settings”.", every control in order, and shows the page
-   code the scan saved. Once chosen, the same clicks are in a line under the
-   list.
+   code the scan saved.
 3. On the live page, use each control in that order, then find the element by
    its element locator (CSS selector).
 

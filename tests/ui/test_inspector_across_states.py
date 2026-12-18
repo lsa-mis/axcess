@@ -28,7 +28,6 @@ playwright_async = pytest.importorskip("playwright.async_api")
 
 ISSUE_KEY = "axe:aria-input-field-name"
 CHAT, FULL = "https://x.test/|#chat|Open Maizey Chat", "https://x.test/|#full|Expand to full screen"
-PATH = "To get here, click “Open Maizey Chat”, then “Expand to full screen”."
 
 
 def _copy(*ids: str) -> bytes:
@@ -140,11 +139,12 @@ async def test_next_goes_on_into_the_next_page_state_and_previous_comes_back(
 
         await page.keyboard.press("Enter")
         await assert_on(4, "After “Expand to full screen”", "full-1")
-        # The box names the last click; the line under it says every click,
-        # and is the list's description.
+        # The box names only the last click, and no line under the bar
+        # repeats every click (the developer's decision, 2026-12-18): the
+        # open list says them (the next test).
         await expect(picker).to_have_text("After “Expand to full screen”")
-        await expect(page.get_by_text(PATH, exact=True)).to_be_visible()
-        await expect(picker).to_have_accessible_description(re.compile(re.escape(PATH)))
+        await expect(page.get_by_text("To get here")).to_have_count(0)
+        await expect(picker).not_to_have_accessible_description(re.compile("click", re.IGNORECASE))
         await expect(following).to_be_disabled()
 
         # Previous comes back, onto the last element of each page state.

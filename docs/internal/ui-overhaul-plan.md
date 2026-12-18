@@ -494,9 +494,11 @@ Built:
 
 - The Page state list is on the views' row, after them. The closed box names
   only the last click; the open list adds each choice's count and every
-  click on a second line; a line under the bar says every click when there
-  was more than one. Two page states that end with the same click say every
-  click.
+  click on a second line. Two page states that end with the same click say
+  every click. A line under the bar that said every click ("To get here,
+  click “Open Maizey Chat”, then “Expand to full screen”.") was removed on
+  2026-12-18, the developer's decision: with the list closed, only the last
+  click shows.
 - Previous element and Next element go through every flagged element of the
   page, in the Page state list's order, and change the page state when they
   leave one. Focus stays on the button; the copy opens on the element the

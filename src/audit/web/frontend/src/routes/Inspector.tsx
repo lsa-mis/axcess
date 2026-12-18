@@ -1437,20 +1437,18 @@ export default function InspectorRoute() {
 
   // The Page state list's words for each page state: the last click, "After
   // “Expand to full screen”", so the box stays short (the developer's choice,
-  // 2026-12-17). Every click, and the count, are in the open list and in the
-  // line under the box. Two page states that end with the same click say
+  // 2026-12-17). Every click, and the count, are in the open list. Two page
+  // states that end with the same click say
   // every click, so no two choices read the same (SC 2.4.6 Headings and
   // Labels, Level AA).
   const stateNames = useMemo(() => {
-    const names = new Map<string, { label: string; steps: string[]; cut: boolean }>();
+    const names = new Map<string, { label: string; steps: string[] }>();
     for (const state of offeredStates) {
       const path = state.path_labels.length > 0 ? state.path_labels : [state.revealed_by];
       const last = path[path.length - 1] ?? "";
-      const short = shortName(last, BOX_NAME_LETTERS);
       names.set(state.state_key, {
-        label: `After “${short}”`,
+        label: `After “${shortName(last, BOX_NAME_LETTERS)}”`,
         steps: path.map((name) => shortName(name)),
-        cut: short !== shortName(last),
       });
     }
     const uses = new Map<string, number>();
@@ -1461,8 +1459,6 @@ export default function InspectorRoute() {
     }
     return names;
   }, [offeredStates]);
-  const chosenName = stateKey ? stateNames.get(stateKey) : undefined;
-  const statePath = chosenName && (chosenName.steps.length > 1 || chosenName.cut) ? chosenName.steps : null;
 
   // The sentence under the Page state list: where else the occurrences are,
   // or, opened from a document, which states show its hidden links. Only the
@@ -1488,9 +1484,6 @@ export default function InspectorRoute() {
             documentStates.unchecked_states,
           )
         : null;
-  const stateDescription = [statePath ? STATE_PATH_ID : null, elsewhereText ? ELSEWHERE_ID : null]
-    .filter(Boolean)
-    .join(" ");
 
   if (error) {
     return (
@@ -1962,10 +1955,18 @@ export default function InspectorRoute() {
               reader's pointer. Its label goes above it when the row is too
               narrow for both (``stacked="when-narrow"``), so its list opens
               at the bar's left edge on a phone (SC 1.4.10 Reflow, Level AA).
-            - The clicks to a page state that took more than one click, or
-              whose name the box cut short, are in a line under the row
-              (STATE_PATH_ID), which is the list's description, so a screen
-              reader hears them on the control (aria-describedby).
+            - No line under the row repeats the chosen page state's clicks
+              (the developer's decision, 2026-12-18). From 2026-12-17 to
+              2026-12-18 a line said "To get here, click “Open Maizey
+              Chat”, then “Expand to full screen”." when a page state took
+              more than one click or its name was cut short, and it was the
+              list's description. The developer was told what goes with it
+              and removed it: with the list closed, only the last click
+              shows, and a screen reader on the closed box hears only that
+              name. Every click is still in the open list, under each
+              choice, and in each choice's accessible name, so it is one
+              step away, not gone (SC 2.4.6 Headings and Labels, Level AA,
+              is met by the name, which tells the choices apart).
             A select, not a segmented row: a busy page can reach dozens of
             states. Still its own control: which page state and which view
             are two choices. */}
@@ -1974,7 +1975,7 @@ export default function InspectorRoute() {
             id="inspect-state"
             label="Page state"
             stacked="when-narrow"
-            aria-describedby={stateDescription || undefined}
+            aria-describedby={elsewhereText ? ELSEWHERE_ID : undefined}
             value={stateKey ?? ""}
             onChange={(next) => {
               setArrival(null);
@@ -2094,21 +2095,6 @@ export default function InspectorRoute() {
             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
             Loading this page state. The previous one stays on screen until it loads.
           </StatusMessage>
-        )}
-        {/* Every click to the chosen page state, when the box does not say
-            them all (see the Page state list's comment). Reaching a nested
-            page state by hand means repeating every step. */}
-        {statePath && (
-          <p id={STATE_PATH_ID} className="w-full text-xs text-fg-muted">
-            To get here, click{" "}
-            {statePath.map((step, index) => (
-              <span key={index}>
-                {index > 0 && ", then "}
-                <span className="font-semibold text-fg">“{step}”</span>
-              </span>
-            ))}
-            .
-          </p>
         )}
         {/* Where else the occurrences under review are, in one sentence, not
             a second control.
@@ -2988,8 +2974,6 @@ function MissingChip({ count }: { count: MissingCount | undefined }) {
  */
 /** The sentence under the Page state picker, and the picker's description. */
 const ELSEWHERE_ID = "inspect-state-elsewhere";
-/** The line under the Page state list saying every click to the one chosen. */
-const STATE_PATH_ID = "inspect-state-path";
 /** Letters of the last click the closed Page state box shows. */
 const BOX_NAME_LETTERS = 32;
 const NO_COUNTS: ReadonlyMap<string, number> = new Map();

@@ -151,8 +151,7 @@ merge.
 - Page inspector: the **Page state** list is on the same line as Page view
   and HTML view, after them, and short: it names only the last click, such
   as After “Expand to full screen”. The open list says, under each choice,
-  how many occurrences it holds and every click to it, and a line under the
-  bar says every click when it took more than one. The line "A copy the scan
+  how many occurrences it holds and every click to it. The line "A copy the scan
   saved. It can look different from the live page." is gone; the "?" beside
   Page view and HTML view still says so. The buttons under the bar (**Issue
   guidance**, **Scan evidence** and the rest) stand apart, with no grey box
