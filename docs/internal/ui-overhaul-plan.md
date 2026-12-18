@@ -410,6 +410,7 @@ rules 1 and 2 in every theme.
 | 13 | Merge `main`, `code-refactor` and `visible-browser-minimize` into this branch, and run the tests (2026-12-17) | Done, below |
 | 14 | The page inspector's two bars, and the breadcrumb (2026-12-17) | Built, below. The View bar was put back the same day, without its line of text |
 | 15 | Page state: a short box beside the views, and one stepper across page states (2026-12-17) | Built, below. Tests written, not yet run |
+| 16 | The drawer row as a toolbar (2026-12-18) | Built, below. Tests not yet run |
 
 ### The merge, and its tests (2026-12-17)
 
@@ -532,6 +533,42 @@ Firefox.
 Found, not changed (existing behaviour): when Next reaches the last element,
 or Previous the first, the button is disabled while it has focus, and
 Chromium moves focus to the page (SC 2.4.3 Focus Order, Level A).
+
+### The drawer row as a toolbar (2026-12-18)
+
+The developer found the row of drawer buttons over the page copy (**Issue
+guidance**, **Scan evidence**, **AI analysis assistant**, **Manual review**,
+**Element information**) still ugly, and asked how other apps draw a row of
+buttons like it before changing it.
+
+| Found | Where |
+| --- | --- |
+| Subtle buttons "are best used in spaces where it's already clear items can be interacted with", such as toolbars | Atlassian, Button |
+| An ActionBar's buttons have no border or background until hovered, keep 8px from a bordered box's edge, and all have the same kind of content | GitHub Primer, ActionBar guidelines |
+| A toolbar's buttons are subtle by default; many minor actions use subtle or transparent buttons "to avoid a busy layout" | Microsoft Fluent 2, Button usage and the Toolbar source |
+| macOS toolbar items have no bezel | Apple, Human Interface Guidelines, Toolbars |
+| Weak signifiers cost readers time and certainty; keep some sign that a thing can be pressed | NN/g, "Flat UI Elements Attract Less Attention and Cause Uncertainty" |
+| WCAG does not ask for a visible edge on a button its words identify, but encourages one for readers with cognitive disabilities | Understanding SC 1.4.11 Non-text Contrast |
+| VS Code's panel (Problems, Output, Terminal) is a row of underlined tabs | VS Code |
+
+Built: the app's ghost buttons, 4px apart. Each has an icon, its words and
+the arrow, in the quiet text colour, with a light fill under the pointer; the
+open one is navy (light blue in dark), like the chosen view above. The icons
+are the ones the app already uses for each subject: a light bulb for a rule's
+guidance, the scanning eye for what the scan recorded, sparkles for AI, the
+clipboard for manual checks, "i" for information. Not built: underlined tabs
+(a tab row says one is always chosen, and the line under the report tabs was
+removed), pills (too round), and the grey buttons as they were.
+
+The cost, told to the developer: no edge at rest, which WCAG allows and the
+W3C still encourages. The icon, the arrow, the row and the hover fill are
+what say "button".
+
+Checked in one hidden browser on a made-up report: pictures at 1440 px in
+light and dark, closed and with one drawer open, and at 320 px, where the
+buttons wrap one to a line and nothing scrolls sideways. `make lint`, `make
+typecheck` and the build pass. The UI tests that cover the row find its
+buttons by name, which has not changed; they have not been run.
 
 ### What was checked on 2026-12-15
 

@@ -2,7 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { serverDate } from "../lib/serverTime";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Layers, Loader2 } from "lucide-react";
+import {
+  Check,
+  ClipboardCheck,
+  ExternalLink,
+  Info,
+  Layers,
+  Lightbulb,
+  Loader2,
+  ScanEye,
+  Sparkles,
+  type LucideIcon,
+} from "lucide-react";
 import DomSource from "../components/DomSource";
 import FixSuggestion, { SuggestionsBlockedNote, useSavedSuggestion } from "../components/FixSuggestion";
 import FlaggedStepper from "../components/FlaggedStepper";
@@ -1601,12 +1612,20 @@ export default function InspectorRoute() {
     reviewDraft !== undefined &&
     (reviewDraft.decision !== (savedReview?.decision ?? null) ||
       reviewDraft.notes !== (savedReview?.notes ?? ""));
-  const drawers: Array<{ key: string; id: string; name: string; label: ReactNode; content: ReactNode }> = [];
+  const drawers: Array<{
+    key: string;
+    id: string;
+    name: string;
+    label: ReactNode;
+    icon: LucideIcon;
+    content: ReactNode;
+  }> = [];
   if (issueDetail) {
     drawers.push({
       key: "guidance",
       id: "inspect-guidance",
       name: "Issue guidance",
+      icon: Lightbulb,
       label: "Issue guidance",
       content: <IssueGuidance detail={issueDetail} />,
     });
@@ -1616,6 +1635,7 @@ export default function InspectorRoute() {
       key: "evidence",
       id: "inspect-evidence",
       name: "Scan evidence",
+      icon: ScanEye,
       // The count is part of the button's name ("Scan evidence 9
       // occurrences"), right after the words it counts.
       label: (
@@ -1642,6 +1662,7 @@ export default function InspectorRoute() {
       key: "ai",
       id: "inspect-ai",
       name: "AI analysis assistant",
+      icon: Sparkles,
       label: "AI analysis assistant",
       content: (
         <>
@@ -1671,6 +1692,7 @@ export default function InspectorRoute() {
       key: "review",
       id: "inspect-review",
       name: "Manual review",
+      icon: ClipboardCheck,
       label: (
         <>
           Manual review
@@ -1718,6 +1740,7 @@ export default function InspectorRoute() {
       key: "element",
       id: "inspect-element",
       name: "Element information",
+      icon: Info,
       label: "Element information",
       content: (
         <ElementInformation
@@ -2457,6 +2480,7 @@ export default function InspectorRoute() {
                   items={drawers.map((drawer) => ({
                     key: drawer.key,
                     label: drawer.label,
+                    icon: <drawer.icon className="h-4 w-4 shrink-0" aria-hidden />,
                     controls: `${drawer.id}-panel`,
                   }))}
                   className="m-2 w-fit max-w-full"
