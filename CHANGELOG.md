@@ -177,7 +177,9 @@ merge.
   saved. It can look different from the live page." is gone; the "?" beside
   Page view and HTML view still says so. The buttons under the bar (**Issue
   guidance**, **Scan evidence** and the rest) are grey buttons with an edge,
-  standing apart with no box around them, and the open one is navy.
+  standing apart with no box around them, and the open one is navy. In HTML
+  view, **Previous element**, **Next element** and **Copy page code** are in
+  the bar too, in the same place as Page view's, not above the code.
 - Page inspector: **Previous element** and **Next element** go through every
   flagged element on the page, in all its page states. From the last one in
   a page state, **Next element** opens the next page state on its first

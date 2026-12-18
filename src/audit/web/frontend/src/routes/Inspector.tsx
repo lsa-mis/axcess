@@ -1337,6 +1337,9 @@ export default function InspectorRoute() {
   // beside the source. Stable across renders so the source is not re-walked
   // on every state change.
   const [domMarkCount, setDomMarkCount] = useState(0);
+  // Where HTML view draws its Previous / Next and Copy page code: a place in
+  // the View bar, where Page view's stepper is (see the View bar's comment).
+  const [domControls, setDomControls] = useState<HTMLElement | null>(null);
   const locateFlagged = useCallback(
     (doc: Document) =>
       scopedTargets
@@ -1866,11 +1869,21 @@ export default function InspectorRoute() {
           The row wraps, so nothing scrolls sideways at 320 px (SC 1.4.10
           Reflow, Level AA).
 
-          The stepper and the highlight buttons show only in Page view: they
-          act on the page copy, and HTML view marks its elements on its own.
-          The views stay first, in the same place in both views, so the way
-          back to Page view never moves (SC 3.2.3 Consistent Navigation,
-          Level AA).
+          Each view puts its own tools in the same place, after the Page
+          state list. Page view: its stepper, Hide highlights and their "?".
+          HTML view: its own stepper, which moves through the code, and Copy
+          page code. HTML view's were in a row above the code, at its right
+          edge, until 2026-12-18; the developer had them moved into the bar,
+          as its notes were on 2026-12-15, so Previous element and Next
+          element are in one place whichever view is open (SC 3.2.3
+          Consistent Navigation, Level AA; COGA, "Making Content Usable",
+          https://www.w3.org/TR/coga-usable/, paraphrased: the same thing in
+          the same place). DomSource still owns them and draws them here
+          through a portal (``domControls``); they come before the code, so
+          Tab goes from Copy page code into the code, as it did. The line
+          count ("902 lines") stays above the code: it describes the code,
+          and is not a tool. The views stay first, in the same place in both
+          views, so the way back to Page view never moves (SC 3.2.3).
 
           The tabs are named "Page view" and "HTML view" (the developer's
           names, 2026-11-27, replacing "Saved copy" and "Page code (DOM)").
@@ -2076,6 +2089,11 @@ export default function InspectorRoute() {
               </Button>
             )}
           </span>
+        )}
+        {/* HTML view's tools: DomSource draws its Previous / Next and Copy
+            page code here (``domControls``; the bar's comment says why). */}
+        {tab === "dom" && render.ok && render.dom_html && (
+          <span ref={setDomControls} className="flex flex-wrap items-center gap-2" />
         )}
         {/* The previous document stays on screen while the next one loads,
             so say which is which rather than letting the reviewer read the
@@ -2555,7 +2573,8 @@ export default function InspectorRoute() {
         {render.ok && render.dom_html ? (
           <div className="p-3">
             {/* What this view shows, and how many elements it marks, is said
-                in the View bar (its notes' comment says why). */}
+                in the View bar (its notes' comment says why), and its
+                Previous / Next and Copy page code are there too. */}
             {/* Scanned page markup is untrusted and rendered as text, never
                 executed: DomSource re-walks DOMParser's inert document and
                 prints one node per line, with each flagged element marked
@@ -2565,6 +2584,7 @@ export default function InspectorRoute() {
                 html={render.dom_html}
                 locate={locateFlagged}
                 onMarked={setDomMarkCount}
+                controlsIn={domControls}
                 across={
                   acrossStates
                     ? {

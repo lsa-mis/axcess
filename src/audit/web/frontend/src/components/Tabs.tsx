@@ -70,6 +70,10 @@ import { Button } from "./ui";
  *   them, and then whether the white frame should go: this is both, since
  *   the gap is the card itself.
  *   Rejected:
+ *   - White buttons with the soft shadow, like Next element and Hide
+ *     highlights in the View bar, and two other drawn options (an edge
+ *     with no fill, white buttons on a grey strip): the developer looked at
+ *     them and kept these grey ones (2026-12-18).
  *   - A toolbar of borderless buttons (`Button`, ghost), each with an icon,
  *     its words and the arrow, with a fill only under the pointer, as
  *     Atlassian's subtle, GitHub Primer's ActionBar and Fluent 2's toolbar

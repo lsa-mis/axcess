@@ -412,6 +412,7 @@ rules 1 and 2 in every theme.
 | 15 | Page state: a short box beside the views, and one stepper across page states (2026-12-17) | Built, below. Tests written, not yet run |
 | 16 | The drawer row as a toolbar (2026-12-18) | Built, then taken back the same day: the grey buttons are restored (below) |
 | 17 | New scan's Checks in three parts, one scroll bar style, steady Reports columns, Images column widths (2026-12-18) | Built, below. Tests not yet run |
+| 18 | The drawer row's look decided; HTML view's Previous / Next and Copy page code in the View bar (2026-12-18) | Built, below. Tests written, not yet run |
 
 ### The merge, and its tests (2026-12-17)
 
@@ -629,6 +630,35 @@ sideways; Reports on 31 made-up sites at 1600 and 1100 px, column widths
 equal on pages 1 to 3 and no up-and-down overflow; Images at 1280, 1600 and
 1920 px. `make lint`, `make typecheck` and the build pass. The UI tests
 were updated or added and have not been run.
+
+### The drawer row's look, and HTML view's tools in the View bar (2026-12-18)
+
+**The drawer row.** After the grey buttons came back, the developer asked
+whether they could look like buttons and still be cleaner. Three options
+were drawn on the page, in light and dark: white buttons with the soft
+shadow, like Next element and Hide highlights in the View bar; an edge and
+no fill; white buttons on a light grey strip. The developer first chose the
+white buttons, then, before they were committed, kept the grey ones. Nothing
+changed in the code but a line in the rationale (`components/Tabs.tsx`),
+so the three are not drawn again.
+
+**HTML view's tools.** In HTML view, Previous element, Next element and Copy
+page code were in a row above the code, at its right edge, while Page view's
+Previous / Next are in the View bar. The developer asked for them in the bar.
+They are now after the views and the Page state list, in the same place as
+Page view's, and Copy page code is where Hide highlights is in Page view
+(SC 3.2.3 Consistent Navigation, Level AA). This follows the developer's
+move of HTML view's notes into the bar on 2026-12-15. `DomSource` still owns
+them and draws them into the bar through a portal (`controlsIn`), so how they
+work has not changed. The line count ("17 lines") stays above the code.
+
+Checked in one hidden browser on a made-up report: at 1440 px the two views'
+bars match; Next element moves the code's cursor to the next flagged element
+and keeps focus; Tab from Copy page code goes into the code; at 320 px the
+buttons wrap one to a line and nothing scrolls sideways. `make lint`, `make
+typecheck` and the build pass. A check that the buttons are in the bar, not
+the code's panel, was added to `test_header_and_view_notes`
+(`tests/ui/test_inspector_review.py`); it has not been run.
 
 ### What was checked on 2026-12-15
 

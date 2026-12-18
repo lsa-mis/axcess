@@ -446,6 +446,20 @@ async def test_header_and_view_notes(
         }""",
         await dom_line.element_handle(),
     )
+    # HTML view's Previous / Next and Copy page code are in the bar too, where
+    # Page view's stepper is, not above the code (2026-12-18).
+    for name in ("Next element", "Copy page code"):
+        control = page.get_by_role("button", name=name)
+        await expect(control).to_be_visible()
+        assert not await control.evaluate(in_dom_panel), name
+        assert await views.evaluate(
+            """(nav, control) => {
+                let box = nav.parentElement;
+                while (box && !box.contains(control)) box = box.parentElement;
+                return box !== null && !box.contains(document.getElementById('inspect-panel-dom'));
+            }""",
+            await control.element_handle(),
+        ), name
 
 
 async def test_inspector_still_outlines_when_reviews_cannot_be_read(
