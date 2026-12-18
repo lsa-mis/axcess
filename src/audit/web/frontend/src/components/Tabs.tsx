@@ -54,11 +54,18 @@ import { Button } from "./ui";
  *   without it an open drawer's chip looks the same as a pressed filter.
  *   First used for the page inspector's Analysis bar (2026-12-15).
  *
- *   Drawn as the app's own quiet buttons (`Button`, secondary): a grey fill
- *   and a hairline edge, 8px apart, with nothing around the row
- *   (2026-12-17). Until then they were chips on the same grey track as
- *   "Page view | HTML view" just above, so two rows that work differently
- *   looked the same: on a track one is always chosen, and here none may be.
+ *   Drawn as the app's own quiet buttons (`Button`, secondary), 8px apart,
+ *   with nothing around the row (2026-12-17), in the look of Search in the
+ *   sidebar (`btn-raised`, styles.css): white with the soft shadow and a
+ *   hairline edge, a step lighter than the card in dark. Inside a card a
+ *   quiet button is otherwise a light blue-grey tint; the developer asked
+ *   for these to copy Search's colour and shadow instead (2026-12-18). It
+ *   is also the look of Next element and Hide highlights in the View bar
+ *   just above, so one kind of button looks the same on the screen (SC 3.2.4
+ *   Consistent Identification, Level AA). Until 2026-12-17 they were chips
+ *   on the same grey track as "Page view | HTML view" just above, so two
+ *   rows that work differently looked the same: on a track one is always
+ *   chosen, and here none may be.
  *   A shared box also says its parts are one choice (NN/g, "The Principle
  *   of Common Region", https://www.nngroup.com/articles/common-region/,
  *   paraphrased: a box groups what is in it, and space alone is enough when
@@ -70,10 +77,12 @@ import { Button } from "./ui";
  *   them, and then whether the white frame should go: this is both, since
  *   the gap is the card itself.
  *   Rejected:
- *   - White buttons with the soft shadow, like Next element and Hide
- *     highlights in the View bar, and two other drawn options (an edge
- *     with no fill, white buttons on a grey strip): the developer looked at
- *     them and kept these grey ones (2026-12-18).
+ *   - The tint a quiet button has inside a card (2026-12-17 to 2026-12-18):
+ *     the developer asked for Search's look.
+ *   - Two other drawn options (2026-12-18): an edge with no fill, which
+ *     looks like the Page state box (in this app a box you type or choose
+ *     in has an edge, a button a fill); and white buttons on a light grey
+ *     strip, a second grey bar under the View bar.
  *   - A toolbar of borderless buttons (`Button`, ghost), each with an icon,
  *     its words and the arrow, with a fill only under the pointer, as
  *     Atlassian's subtle, GitHub Primer's ActionBar and Fluent 2's toolbar
@@ -183,7 +192,7 @@ export default function Tabs({
             aria-expanded={active}
             aria-controls={item.controls}
             onClick={() => onChange?.(active ? "" : item.key)}
-            className={cn("gap-1.5 whitespace-nowrap px-4", active && cn("border-umich-blue", CHIP_ACTIVE))}
+            className={cn("btn-raised gap-1.5 whitespace-nowrap px-4", active && cn("border-umich-blue", CHIP_ACTIVE))}
           >
             {item.label}
             <ChevronDown

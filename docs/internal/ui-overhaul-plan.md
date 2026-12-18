@@ -638,9 +638,14 @@ whether they could look like buttons and still be cleaner. Three options
 were drawn on the page, in light and dark: white buttons with the soft
 shadow, like Next element and Hide highlights in the View bar; an edge and
 no fill; white buttons on a light grey strip. The developer first chose the
-white buttons, then, before they were committed, kept the grey ones. Nothing
-changed in the code but a line in the rationale (`components/Tabs.tsx`),
-so the three are not drawn again.
+white buttons, then, before they were committed, kept the grey ones, and then
+asked for the buttons to copy the colour and shadow of Search in the sidebar.
+That is the white buttons' look: inside a card a quiet button is otherwise a
+light blue-grey tint, and a new class, `btn-raised` (styles.css), gives the
+drawer row the page's look instead. Measured in a hidden browser: the drawer
+buttons' fill, shadow and edge are the same as Search's, and as Next
+element's, in light and in dark; the open one is still navy (light blue in
+dark). Other quiet buttons inside cards keep the tint.
 
 **HTML view's tools.** In HTML view, Previous element, Next element and Copy
 page code were in a row above the code, at its right edge, while Page view's

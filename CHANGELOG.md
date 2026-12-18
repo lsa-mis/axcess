@@ -176,8 +176,9 @@ merge.
   how many occurrences it holds and every click to it. The line "A copy the scan
   saved. It can look different from the live page." is gone; the "?" beside
   Page view and HTML view still says so. The buttons under the bar (**Issue
-  guidance**, **Scan evidence** and the rest) are grey buttons with an edge,
-  standing apart with no box around them, and the open one is navy. In HTML
+  guidance**, **Scan evidence** and the rest) are white buttons with a soft
+  shadow, like **Search** in the sidebar, standing apart with no box around
+  them, and the open one is navy. In HTML
   view, **Previous element**, **Next element** and **Copy page code** are in
   the bar too, in the same place as Page view's, not above the code.
 - Page inspector: **Previous element** and **Next element** go through every
