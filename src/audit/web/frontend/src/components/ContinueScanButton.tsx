@@ -57,6 +57,13 @@ import { Button } from "./ui";
  * - An error shows as text beside it, with role="alert", as Delete's does
  *   (SC 3.3.1 Error Identification, Level A).
  */
+/**
+ * The button's own classes over the ghost look, shared with the Reports
+ * table's sizing rows (routes/Scans.tsx, SizerRows), whose stand-in must be
+ * as wide as the button.
+ */
+export const CONTINUE_SCAN_CLASS = "whitespace-nowrap px-1 text-umich-blue";
+
 export default function ContinueScanButton({
   scanId,
   site,
@@ -103,7 +110,7 @@ export default function ContinueScanButton({
       <Button
         variant="ghost"
         disabled={mutation.isPending}
-        className="whitespace-nowrap px-1 text-umich-blue"
+        className={CONTINUE_SCAN_CLASS}
         onClick={() => {
           setError(null);
           if (signInNeeded) {

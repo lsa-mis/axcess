@@ -382,6 +382,10 @@ merge.
 
 ### Fixed
 
+- Reports: the table's columns keep their widths from one page of sites to
+  the next. They moved by up to 35px when a page had a longer address or a
+  different rule check. The table also no longer has a scroll bar of its
+  own going up and down.
 - Images and Pages visited have no empty space under their title.
 - **View larger image**, **Issue guidance**, **What do these terms mean?** and
   the other buttons that open a dialog open it each time you press them.

@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, PlusCircle, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Play, PlusCircle, RotateCw, Trash2 } from "lucide-react";
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import {
@@ -28,8 +28,8 @@ import type { ProtectedScanStatus, ProtectedScanSummary, ScanSummary, SiteGroup 
 import { confirmDestructive } from "../hooks/usePreferences";
 import BreakableUrl from "../components/BreakableUrl";
 import RunningScanNotice from "../components/RunningScanNotice";
-import ScanAgainLink from "../components/ScanAgainLink";
-import ContinueScanButton from "../components/ContinueScanButton";
+import ScanAgainLink, { SCAN_AGAIN_LINK_CLASS } from "../components/ScanAgainLink";
+import ContinueScanButton, { CONTINUE_SCAN_CLASS } from "../components/ContinueScanButton";
 import LinkMenu, { LINK_MENU_TRIGGER_CLASS } from "../components/LinkMenu";
 import {
   Cell,
@@ -626,7 +626,7 @@ export default function ScansRoute() {
                     );
                   })}
                 </tbody>
-                <SizerRows sites={sitePages.pageRows} />
+                <SizerRows sites={sortedSites} />
               </Table>
             </TableRegion>
           </PagedTable>
@@ -725,7 +725,7 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
       {/* An open site takes one shade whatever its place, so its scan
           rows' box stands out from it on every row (OPEN_SITE_SHADE). */}
       <Row index={index} className={cn(expanded && OPEN_SITE_SHADE)}>
-        <RowHeader id={rowId} sticky className="min-w-52 max-w-xs py-1 font-normal">
+        <RowHeader id={rowId} sticky className={SITE_ROW_HEADER}>
           {/* The site's name toggles its scans too, not only the chevron:
               the whole block is one button. Its name starts with what it
               does and then reads the visible text, so a voice-control user
@@ -748,14 +748,7 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
               <span className="sr-only">
                 {`${expanded ? "Hide" : "Show"} all ${site.scan_count} ${site.scan_count === 1 ? "scan" : "scans"} for `}
               </span>
-              <span className="block break-words font-semibold text-fg underline-offset-2 group-hover:underline" title={withoutUserinfo(site.site_url)}>
-                <BreakableUrl text={label} />
-              </span>
-              {/* All the site's scans, here rather than in a column: every
-                  column is about the latest report (one header row). */}
-              <span className="block text-xs text-fg-muted">
-                {`${site.scan_count.toLocaleString()} ${site.scan_count === 1 ? "scan" : "scans"}`}
-              </span>
+              <SiteNameLines site={site} label={label} />
             </span>
           </button>
         </RowHeader>
@@ -801,10 +794,7 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
               {/* Both actions shown side by side, as in the scan rows: see
                   "Actions" in the comment above. */}
               <div className="flex items-center justify-between gap-2">
-                <Link
-                  to={`/scans/${completed.id}`}
-                  className="report-link inline-flex min-h-target items-center px-1 font-semibold"
-                >
+                <Link to={`/scans/${completed.id}`} className={OPEN_LATEST_CLASS}>
                   Open latest scan
                   <span className="sr-only"> of {label}, the most recent report</span>
                 </Link>
@@ -853,6 +843,33 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
     </>
   );
 });
+
+/** A site row's header cell (SiteRows), shared with its sizing row. */
+const SITE_ROW_HEADER = "min-w-52 max-w-xs py-1 font-normal";
+/** A site row's "Open latest scan" link (SiteRows), shared with its sizing row. */
+const OPEN_LATEST_CLASS = "report-link inline-flex min-h-target items-center px-1 font-semibold";
+
+/**
+ * A site's name and how many scans it has, in its row header (SiteRows)
+ * and in its sizing row (SizerRows), so the two are always the same width.
+ */
+function SiteNameLines({ site, label }: { site: SiteGroup; label: string }) {
+  return (
+    <>
+      <span
+        className="block break-words font-semibold text-fg underline-offset-2 group-hover:underline"
+        title={withoutUserinfo(site.site_url)}
+      >
+        <BreakableUrl text={label} />
+      </span>
+      {/* All the site's scans, here rather than in a column: every
+          column is about the latest report (one header row). */}
+      <span className="block text-xs text-fg-muted">
+        {`${site.scan_count.toLocaleString()} ${site.scan_count === 1 ? "scan" : "scans"}`}
+      </span>
+    </>
+  );
+}
 
 /**
  * The shade an open site and its scan rows share. In light it is the stripe's
@@ -1073,9 +1090,22 @@ function RuleChecksCell({ scan, className }: { scan: ScanSummary; className?: st
 }
 
 /**
- * Hidden rows that size the columns as if every site on this page were open,
- * so opening one does not move the column lines (the developer's request,
- * 2026-11-16: the grid an open site needs is the grid from the start).
+ * Hidden rows that size the columns as if every site in the list were on
+ * the page and open, so neither opening a site nor turning to another page
+ * moves the column lines (the developer's requests: 2026-11-16, the grid an
+ * open site needs is the grid from the start; 2026-12-18, the columns stay
+ * the same from page to page).
+ *
+ * Every site, not only the page's: with the page's sites alone, each page
+ * sized its columns by its own words (a long address, "Continue scan"
+ * against "Scan again", "axe and Alfa"), so Site and the columns beside it
+ * moved by up to 35px from one page to the next, and the reader lost their
+ * place in the grid (W3C COGA "Making Content Usable",
+ * https://www.w3.org/TR/coga-usable/, paraphrased: keep the layout
+ * predictable). So each site has a row here for its own row (its name and
+ * count, its latest report's numbers and actions) as well as one per scan.
+ * A search or a new sort can still change the widths: the list itself
+ * changed. Rejected: a fixed table layout, for the reason on COLUMN_WIDTHS.
  *
  * A table's columns take their width from their widest cell, and a closed
  * site's scan rows are not drawn, so the columns grew the moment a site
@@ -1089,7 +1119,10 @@ function RuleChecksCell({ scan, className }: { scan: ScanSummary; className?: st
  *
  * In a ``tfoot``, not the body, so a row count of the body is the rows a
  * reader sees. Zero height (``py-0`` and an empty-height box around each
- * cell's words), hidden (``invisible``, which also keeps it out of the tab
+ * cell's words; the box is ``relative`` so it also clips the badge's
+ * screen-reader-only words, which are positioned absolutely: without it they
+ * were placed against the scrolling region, 14px below the table, and gave
+ * the region a scroll bar of its own, up and down), hidden (``invisible``, which also keeps it out of the tab
  * order) and ``aria-hidden``, so it is never seen, heard or reached. Its
  * stand-ins for links and buttons are plain text with their classes, not
  * controls.
@@ -1106,12 +1139,88 @@ function RuleChecksCell({ scan, className }: { scan: ScanSummary; className?: st
  * were measured with.
  */
 function SizerRows({ sites }: { sites: readonly SiteGroup[] }) {
-  const sized = (children: ReactNode) => <div className="h-0 overflow-hidden">{children}</div>;
+  const sized = (children: ReactNode) => <div className="relative h-0 overflow-hidden">{children}</div>;
+  // The site row's second action (SiteRows): Continue scan for a scan that
+  // can go on, else Scan again, each with its icon.
+  const nextAction = (scan: ScanSummary) =>
+    scan.can_continue ? (
+      <span className={cn(buttonClasses("ghost"), CONTINUE_SCAN_CLASS)}>
+        <Play className="h-4 w-4 shrink-0" aria-hidden />
+        Continue scan
+      </span>
+    ) : (
+      <span className={SCAN_AGAIN_LINK_CLASS}>
+        <RotateCw className="h-4 w-4 shrink-0" aria-hidden />
+        Scan again
+      </span>
+    );
   return (
     <tfoot aria-hidden="true" className="invisible hidden md:table-footer-group">
       {sites.flatMap((site) => {
         const reports = site.scans.filter(isReport);
-        return site.scans.map((scan) => {
+        const completed = site.most_recent_report;
+        // The site's own row (SiteRows), with the same words and classes:
+        // its row header's padding (RowHeader's px-4 and SITE_ROW_HEADER),
+        // the expand arrow's target-wide box and 4px gap, then the name.
+        const siteRow = (
+          <tr key={`${site.site_url}-site`}>
+            <td className={cn("px-4 leading-6", SITE_ROW_HEADER, "py-0")}>
+              {sized(
+                <span className="flex items-start gap-1">
+                  <span className="min-w-target shrink-0" />
+                  <span className="min-w-0">
+                    <SiteNameLines site={site} label={siteLabel(site.site_url)} />
+                  </span>
+                </span>,
+              )}
+            </td>
+            {completed ? (
+              <>
+                <Cell className="whitespace-nowrap py-0">
+                  {sized(relativeTime(completed.finished_at ?? completed.started_at))}
+                </Cell>
+                <Cell numeric className="py-0">
+                  {sized(
+                    <ShownCount
+                      shown={site.most_recent_report_shown_issue_count}
+                      total={site.most_recent_report_issue_count ?? 0}
+                    />,
+                  )}
+                </Cell>
+                <Cell numeric className="py-0">
+                  {sized(
+                    <ShownCount
+                      shown={site.most_recent_report_shown_occurrence_count}
+                      total={site.most_recent_report_occurrence_count ?? 0}
+                    />,
+                  )}
+                </Cell>
+                <Cell numeric className="py-0">
+                  {sized(completed.page_count.toLocaleString())}
+                </Cell>
+                <Cell className="whitespace-nowrap py-0">
+                  {sized(completed.rule_checks ? ruleChecksText(completed.rule_checks) : "Not recorded")}
+                </Cell>
+                <Cell className="whitespace-nowrap px-3 py-0">
+                  {sized(
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={OPEN_LATEST_CLASS}>Open latest scan</span>
+                      {nextAction(completed)}
+                    </div>,
+                  )}
+                </Cell>
+              </>
+            ) : (
+              <>
+                <Cell colSpan={5} className="py-0">
+                  {sized("No report yet. Expand the site to open its other scans.")}
+                </Cell>
+                <Cell className="whitespace-nowrap py-0">{sized(nextAction(site.most_recent))}</Cell>
+              </>
+            )}
+          </tr>
+        );
+        return [siteRow, ...site.scans.map((scan) => {
           const compare = isReport(scan) && reports.length > 1;
           const counted = isReport(scan) ? null : "Not counted";
           return (
@@ -1164,7 +1273,7 @@ function SizerRows({ sites }: { sites: readonly SiteGroup[] }) {
               </Cell>
             </tr>
           );
-        });
+        })];
       })}
     </tfoot>
   );
