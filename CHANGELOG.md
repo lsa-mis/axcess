@@ -135,6 +135,11 @@ merge.
   navy under the pointer (light blue in dark). The grey bars with arrow
   buttons are gone. The bar has at least 3:1 contrast on every background
   it sits on.
+- Images tab: **Text in the image** and **Current alt text**, the two the
+  verdict compares, are the same width and the widest columns. The alt text
+  had what the other columns left, sometimes one word to a line. An image's
+  file name wraps after a hyphen, as on the Documents tab, not in the middle
+  of a word.
 
 - Scans without a window now run the full Chromium, the same browser as a
   visible window, instead of Playwright's stripped-down headless build,

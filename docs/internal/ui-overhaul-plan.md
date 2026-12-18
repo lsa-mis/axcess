@@ -411,6 +411,7 @@ rules 1 and 2 in every theme.
 | 14 | The page inspector's two bars, and the breadcrumb (2026-12-17) | Built, below. The View bar was put back the same day, without its line of text |
 | 15 | Page state: a short box beside the views, and one stepper across page states (2026-12-17) | Built, below. Tests written, not yet run |
 | 16 | The drawer row as a toolbar (2026-12-18) | Built, below. Tests not yet run |
+| 17 | New scan's Checks in three parts, one scroll bar style, steady Reports columns, Images column widths (2026-12-18) | Built, below. Tests not yet run |
 
 ### The merge, and its tests (2026-12-17)
 
@@ -572,6 +573,47 @@ light and dark, closed and with one drawer open, and at 320 px, where the
 buttons wrap one to a line and nothing scrolls sideways. `make lint`, `make
 typecheck` and the build pass. The UI tests that cover the row find its
 buttons by name, which has not changed; they have not been run.
+
+### Checks in parts, scroll bars, and two tables' columns (2026-12-18)
+
+**Checks in three parts.** The developer asked whether New scan's Checks
+group, thirteen settings in one ruled run, should be split, and how other
+tools do it.
+
+| Found | Where |
+| --- | --- |
+| "Group related settings under section headers"; sub-options go in an expander under their setting | Microsoft, Guidelines for app settings |
+| Group settings "in smaller relevant groups" with "headings between groups"; a separate screen only for "15 or more settings"; a dependent setting goes below the one it depends on | Android, Settings |
+| The crawl settings come in labelled blocks (Resource Links, Page Links, Crawl Behaviour) | Screaming Frog |
+| The rule engine version, the standard and best practices sit together, apart from scan size | Deque axe Monitor, Basic Settings |
+| Chunked content is easier to scan, understand and remember | NN/g, "How Chunking Helps Content Processing" |
+
+Built: **Standard**, **Checks on each web page** (the developer's wording)
+and **Documents**, each a fieldset whose legend holds a level 3 heading with
+an icon in a small tinted square (SettingsGroup's new `section` look), 32px
+apart. The forms question moved to the end of its part, in a padded row.
+Not built: Documents as a fifth disclosure, small uppercase headings (some
+screen readers spell short uppercase words), a tinted panel per part.
+
+**One scroll bar style.** The wide tables' bar became every scroll bar's
+style, the page's own included. Its grey passed 3:1 only on white, so it is
+now a steel blue (#6E83A3) with 3.25:1 or more on every surface, light or
+dark, and the accent colour under the pointer.
+
+**Reports columns.** The sizing rows now hold every site in the list, so
+the columns are the same on every page; a badge's screen-reader-only words
+had also given the table an up-and-down scroll bar.
+
+**Images columns.** Text in the image and Current alt text are 19% of the
+table each: a quarter, then a fifth, pushed "Suggest alt text" onto two
+lines at 1280px.
+
+Checked in one hidden browser, with scroll bars shown where they mattered:
+New scan at 1280 px in light and dark and at 320 px, nothing scrolling
+sideways; Reports on 31 made-up sites at 1600 and 1100 px, column widths
+equal on pages 1 to 3 and no up-and-down overflow; Images at 1280, 1600 and
+1920 px. `make lint`, `make typecheck` and the build pass. The UI tests
+were updated or added and have not been run.
 
 ### What was checked on 2026-12-15
 

@@ -211,13 +211,15 @@ async def test_the_images_table_counts_pages_and_links_each_image(
         await playwright_async.expect(row.get_by_role("cell").last).to_have_text("1")
         headers = await table.get_by_role("columnheader").all_inner_texts()
         assert headers[-1].strip() == "Pages it appears on", headers
-        # Most of the room goes to the text in the image (2026-12-08).
+        # Most of the room goes to the text in the image (2026-12-08), and the
+        # alt text it is compared with is as wide (2026-12-18).
         widths = {}
-        for name in ("Text in the image", "Suggested alt text"):
+        for name in ("Text in the image", "Current alt text", "Suggested alt text"):
             box = await table.get_by_role("columnheader", name=name).bounding_box()
             assert box
             widths[name] = box["width"]
         assert widths["Text in the image"] > widths["Suggested alt text"], widths
+        assert abs(widths["Text in the image"] - widths["Current alt text"]) <= 1, widths
         await _photo_page(page, base, scan_id)
         await playwright_async.expect(
             page.get_by_text("Text in the image", exact=True)
