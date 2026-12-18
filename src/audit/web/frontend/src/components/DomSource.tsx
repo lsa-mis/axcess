@@ -257,6 +257,8 @@ export default function DomSource({
   locate,
   onMarked,
   controlsIn,
+  start,
+  onMove,
   across,
   className,
 }: {
@@ -268,17 +270,25 @@ export default function DomSource({
    *  Left out or not yet mounted, they are drawn above the code. */
   controlsIn?: HTMLElement | null;
   /**
+   * The flagged element to start on, counted in this code: the one the
+   * caller's other view is on, or the one the stepper was going to in a page
+   * state it came to (Previous lands on the last one). When it changes, this
+   * view goes to it.
+   */
+  start?: number;
+  /** Told the element Previous / Next went to in this code, so the caller's
+   *  other view can follow (the page inspector's one element, in both views). */
+  onMove?: (index: number) => void;
+  /**
    * The page's other page states, when the stepper goes through those too, as
    * in Page view (FlaggedStepper says why). Left out, it stays in this code.
    */
   across?: {
-    /** The page state this code is of: a new one starts at ``startAt``. */
+    /** The page state this code is of: a new one starts at ``start``. */
     state: string;
     /** Flagged elements in the page states before this one, and after it. */
     before: number;
     after: number;
-    /** The element to start on in a page state the stepper came to. */
-    startAt: number;
     /** Go to element ``index`` of the page, counted across its page states. */
     onLeave: (index: number) => void;
     busy: boolean;
@@ -313,8 +323,9 @@ export default function DomSource({
   const followRef = useRef<() => void>(() => {});
   useEffect(() => onMarked?.(marked), [marked, onMarked]);
   // Which flagged element the reader is on, for Previous / Next. Starts on
-  // the first and is reset when the capture changes. A page state the stepper
-  // came to starts where it was going: Previous lands on the last one.
+  // ``start`` (the first when there is none) and goes back to it when the
+  // capture or ``start`` changes. A page state the stepper came to starts
+  // where it was going: Previous lands on the last one.
   // It is reset while rendering, not in an effect: an effect runs after the
   // new code is on screen, and that one render would number the old place
   // against the new page state's start. Stepping into a page state from its
@@ -323,11 +334,11 @@ export default function DomSource({
   // Focus Order, Level A). React's pattern for this: "Adjusting some state
   // when a prop changes", https://react.dev/learn/you-might-not-need-an-effect.
   const stateShown = across?.state;
-  const startAt = Math.max(0, Math.min(across?.startAt ?? 0, markStarts.length - 1));
+  const startAt = Math.max(0, Math.min(start ?? 0, markStarts.length - 1));
   const [current, setCurrent] = useState(startAt);
-  const [placedFor, setPlacedFor] = useState({ html, stateShown });
-  if (placedFor.html !== html || placedFor.stateShown !== stateShown) {
-    setPlacedFor({ html, stateShown });
+  const [placedFor, setPlacedFor] = useState({ html, stateShown, startAt });
+  if (placedFor.html !== html || placedFor.stateShown !== stateShown || placedFor.startAt !== startAt) {
+    setPlacedFor({ html, stateShown, startAt });
     setCurrent(startAt);
   }
   // This code's elements, as counted across the page's page states.
@@ -479,6 +490,7 @@ export default function DomSource({
     setCurrent(bounded);
     placeCaret(markStarts[bounded]);
     virtualizer.scrollToIndex(markStarts[bounded], { align: "center" });
+    onMove?.(bounded);
   };
   // Land on the flagged markup as soon as the source is shown: nobody should
   // have to scroll a 40,000-line document to find one element. The text

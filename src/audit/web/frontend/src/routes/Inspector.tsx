@@ -2,7 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { serverDate } from "../lib/serverTime";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Layers, Loader2 } from "lucide-react";
+import {
+  Check,
+  ClipboardCheck,
+  ExternalLink,
+  Info,
+  Layers,
+  Lightbulb,
+  Loader2,
+  ScanEye,
+  Sparkles,
+  type LucideIcon,
+} from "lucide-react";
 import DomSource from "../components/DomSource";
 import FixSuggestion, { SuggestionsBlockedNote, useSavedSuggestion } from "../components/FixSuggestion";
 import FlaggedStepper from "../components/FlaggedStepper";
@@ -1406,12 +1417,13 @@ export default function InspectorRoute() {
       rest -= group.count;
     }
   };
-  // Arrived, but nothing to open on (HTML view, highlights hidden, or none
-  // found in this copy): the stepper stops waiting.
+  // Arrived, but nothing to open on (highlights hidden, or none found in
+  // this copy): the stepper stops waiting. In HTML view too the copy opens
+  // on the element (``scrollToElement``), since it stays laid out there
+  // (``domShared``), so HTML view waits for it as Page view does.
   useEffect(() => {
     if (!arrival || arrival.done || arrival.key !== activeKey || isPlaceholderData) return;
     if (
-      tab === "dom" ||
       !data?.render.ok ||
       !data.render.dom_html ||
       !showHighlights ||
@@ -1419,7 +1431,7 @@ export default function InspectorRoute() {
     ) {
       setArrival({ ...arrival, done: true });
     }
-  }, [arrival, activeKey, isPlaceholderData, tab, data, showHighlights, highlightPending, highlightedCount]);
+  }, [arrival, activeKey, isPlaceholderData, data, showHighlights, highlightPending, highlightedCount]);
   // The other page states counted after the copy opened: number its box
   // again, without moving it ("1 of 4" becomes "1 of 15").
   useEffect(() => {
@@ -1437,6 +1449,30 @@ export default function InspectorRoute() {
   // focus stays on the button that was pressed.
   const stepping =
     showHighlights && ((!highlightPending && highlightedCount > 0) || (arriving && tab === "page"));
+  // One element the reader is on, in both views (the developer's request,
+  // 2026-12-18). HTML view's Previous / Next move Page view's copy too
+  // (``goToPageMark``), so the drawers about the element follow the code;
+  // and HTML view opens on the element Page view is on. Until then each
+  // view had its own: Page view said "26 of 26" while HTML view said "24 of
+  // 26", and a review could have been saved for the element Page view was
+  // on while the code showed another. The copy stays laid out, though out
+  // of sight, while HTML view shows, so what Element information measures
+  // (size, whether the page hides it) is still right. Only while both
+  // views found the same elements: each finds them in its own copy of the
+  // page code, in document order, so the same count means the same
+  // elements in the same order. Otherwise HTML view steps on its own and
+  // leaves out the drawers about the element.
+  const domShared = stepping && !arriving && domMarkCount === highlightedCount;
+  // Where HTML view starts: where the stepper is going in a page state it
+  // came to, else the element Page view is on.
+  const domStart =
+    arrival && !arrival.done && arrival.key === activeKey
+      ? arrival.index
+      : domShared
+        ? pageMark
+        : arrival?.key === activeKey
+          ? arrival.index
+          : 0;
 
   // The Page state list's words for each page state: the last click, "After
   // “Expand to full screen”", so the box stays short (the developer's choice,
@@ -1604,12 +1640,25 @@ export default function InspectorRoute() {
     reviewDraft !== undefined &&
     (reviewDraft.decision !== (savedReview?.decision ?? null) ||
       reviewDraft.notes !== (savedReview?.notes ?? ""));
-  const drawers: Array<{ key: string; id: string; name: string; label: ReactNode; content: ReactNode }> = [];
+  // The drawers about the element the reader is on (the AI suggestion, the
+  // review, Element information) show in HTML view only while it is on the
+  // same element as Page view (``domShared``); the others are about the
+  // issue type or the page state, and show in both.
+  const elementDrawers = tab === "page" || domShared;
+  const drawers: Array<{
+    key: string;
+    id: string;
+    name: string;
+    label: ReactNode;
+    icon: LucideIcon;
+    content: ReactNode;
+  }> = [];
   if (issueDetail) {
     drawers.push({
       key: "guidance",
       id: "inspect-guidance",
       name: "Issue guidance",
+      icon: Lightbulb,
       label: "Issue guidance",
       content: <IssueGuidance detail={issueDetail} />,
     });
@@ -1619,6 +1668,7 @@ export default function InspectorRoute() {
       key: "evidence",
       id: "inspect-evidence",
       name: "Scan evidence",
+      icon: ScanEye,
       // The count is part of the button's name ("Scan evidence 9
       // occurrences"), right after the words it counts.
       label: (
@@ -1640,11 +1690,12 @@ export default function InspectorRoute() {
   // The suggestion needs only the occurrence, so it must not wait for, or
   // vanish with, the saved copy; keyed on the occurrence so stepping never
   // shows the last element's suggestion.
-  if (showSuggestion && currentOccurrence) {
+  if (elementDrawers && showSuggestion && currentOccurrence) {
     drawers.push({
       key: "ai",
       id: "inspect-ai",
       name: "AI analysis assistant",
+      icon: Sparkles,
       label: "AI analysis assistant",
       content: (
         <>
@@ -1669,11 +1720,12 @@ export default function InspectorRoute() {
   // The review needs the element described, so it waits for the copy. The
   // form stops at 36rem, a readable width for its notes and the widest
   // button ("Mark 2 elements not checked yet as repeats").
-  if (showReview && currentElement) {
+  if (elementDrawers && showReview && currentElement) {
     drawers.push({
       key: "review",
       id: "inspect-review",
       name: "Manual review",
+      icon: ClipboardCheck,
       label: (
         <>
           Manual review
@@ -1716,11 +1768,12 @@ export default function InspectorRoute() {
       ),
     });
   }
-  if (showHighlights && highlightedCount > 0 && currentElement) {
+  if (elementDrawers && showHighlights && highlightedCount > 0 && currentElement) {
     drawers.push({
       key: "element",
       id: "inspect-element",
       name: "Element information",
+      icon: Info,
       label: "Element information",
       content: (
         <ElementInformation
@@ -1733,6 +1786,106 @@ export default function InspectorRoute() {
       ),
     });
   }
+
+  /*
+   * The Analysis bar: what is known about the issue type and the
+   * flagged element the reader is on, as a row of buttons, each
+   * opening its drawer under the row, one at a time (the
+   * developer's layout, 2026-12-15). In order, left to right:
+   * Issue guidance, Scan evidence, AI analysis assistant, Manual
+   * review, Element information. A drawer's button shows only
+   * when it has something to show.
+   *
+   * Why a row. The developer chose a stack of closed sections
+   * (carets) on 2026-11-27, and asked on 2026-12-15 for this row
+   * instead, unless it was less accessible for blind users. It is
+   * not: each button is a disclosure button (Tabs, mode
+   * "drawer"; WAI-ARIA APG Disclosure pattern,
+   * https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/), so a
+   * screen reader hears its name and whether it is open, and each
+   * open drawer starts with a heading of its own, so moving by
+   * heading still finds it (SC 1.3.1 Info and Relationships,
+   * Level A). Two costs, both told to the developer: the open
+   * drawer comes after the whole row, so a keyboard reader passes
+   * the buttons after the one they pressed to reach it; and only
+   * one drawer is open at a time, so reading the guidance while
+   * writing a review is a back-and-forth (the reason the stack
+   * was chosen). The row keeps the copy higher on the screen
+   * than a stack of open sections did, and the open drawer is
+   * remembered (see ``openDrawer``).
+   *
+   * Closing a drawer hides it, it never removes it: each drawer
+   * stays in the page (hidden), so a choice made or notes typed in
+   * Manual review are still there after a look at Scan evidence.
+   * The inspector also keeps each element's unsaved review while
+   * the page is open. While the element on screen has an edit not
+   * saved, the Manual review button says "Not saved yet" on a tag,
+   * and the words are in its name, so a screen reader hears
+   * "Manual review, Not saved yet". The words are the form's own
+   * ("Not saved yet" beside Save review), not "Unsaved", so one
+   * thing has one name (repo Interface language rule 1; W3C COGA,
+   * "Making Content Usable", https://www.w3.org/TR/coga-usable/).
+   * Words, not a dot alone, so it is not shown by colour or shape
+   * only (SC 1.4.1 Use of Color, Level A).
+   *
+   * Above the copy, under the View bar, so all of it is about
+   * the element the stepper is on and follows Previous / Next
+   * (W3C COGA, "Making Content Usable", paraphrased: keep related
+   * content together). In both views, at the top of the view's card
+   * (the developer's request, 2026-12-18): it is about the issue and the
+   * element, not about Page view, so it stays in one place whichever view
+   * is open (SC 3.2.3 Consistent Navigation, Level AA). Written once, here,
+   * and drawn only in the view that shows, so no id is in the page twice.
+   * Until 2026-12-18 it was in Page view only. In HTML view the drawers
+   * about the element show only while the two views are on the same
+   * element (``domShared``). The drawers' headings are level 2: they
+   * sit straight under the page's h1. On screen the pressed
+   * button names the open drawer, so its heading is for screen
+   * readers only (sr-only).
+   *
+   * The drawer names are the developer's (2026-11-27), in
+   * docs/plain-language.md. "Scan evidence" was "Evidence from
+   * the scan", and its count ("9 occurrences") is part of its
+   * button's name. Issue guidance is the same guidance as the
+   * issue type page's dialog, here in the page, not a dialog.
+   * The AI suggestion and the review shared one row (suggestion
+   * two thirds, review one third) from 2026-11-11 to 2026-11-27.
+   * Element information is the facts table removed on 2026-11-10
+   * and asked back on 2026-11-27 (see
+   * components/ElementInformation.tsx).
+   */
+  const analysisBar =
+    drawers.length > 0 ? (
+      <div className="border-b border-border">
+        <Tabs
+          mode="drawer"
+          label="Issue and element details"
+          value={openDrawer}
+          onChange={chooseDrawer}
+          items={drawers.map((drawer) => ({
+            key: drawer.key,
+            label: drawer.label,
+            icon: <drawer.icon className="h-4 w-4 shrink-0" aria-hidden />,
+            controls: `${drawer.id}-panel`,
+          }))}
+          className="m-2 w-fit max-w-full"
+        />
+        {drawers.map((drawer) => (
+          <section
+            key={drawer.key}
+            id={`${drawer.id}-panel`}
+            aria-labelledby={`${drawer.id}-heading`}
+            hidden={openDrawer !== drawer.key}
+            className="border-t border-border p-4"
+          >
+            <h2 id={`${drawer.id}-heading`} className="sr-only">
+              {drawer.name}
+            </h2>
+            {drawer.content}
+          </section>
+        ))}
+      </div>
+    ) : null;
 
   return (
     <>
@@ -1871,8 +2024,9 @@ export default function InspectorRoute() {
 
           Each view puts its own tools in the same place, after the Page
           state list. Page view: its stepper, Hide highlights and their "?".
-          HTML view: its own stepper, which moves through the code, and Copy
-          page code. HTML view's were in a row above the code, at its right
+          HTML view: its stepper, which moves through the code and, while the
+          two views agree (``domShared``), Page view's copy with it, so both
+          are on one element; and Copy page code. HTML view's were in a row above the code, at its right
           edge, until 2026-12-18; the developer had them moved into the bar,
           as its notes were on 2026-12-15, so Previous element and Next
           element are in one place whichever view is open (SC 3.2.3
@@ -2366,29 +2520,29 @@ export default function InspectorRoute() {
             )}
           </div>
         )}
-        {/* HTML view's notes, in the same place as Page view's: what the
-            view shows, how many flagged elements it marks, and whether the
-            code was cut short. They were a header inside HTML view's panel
-            until 2026-12-15; the developer chose to move them into the bar
-            too, so the notes about a view are in one place in both views
+        {/* HTML view's notes, in the same place as Page view's, and only
+            when something is wrong: no flagged element found in this code,
+            or the code cut short. They were a header inside HTML view's
+            panel until 2026-12-15; the developer chose to move them into the
+            bar too, so the notes about a view are in one place in both views
             (SC 3.2.3 Consistent Navigation, Level AA; NN/g, "Proximity
             Principle in Visual Design",
             https://www.nngroup.com/articles/gestalt-proximity/, paraphrased).
-            Only while HTML view shows: the count comes from its code, which
-            is drawn only then. */}
-        {tab === "dom" && render.ok && render.dom_html && (
+            Two lines the developer removed (2026-12-18): "Page code (DOM),
+            as the browser built it", and "2 flagged elements are marked in
+            the code below." The count is in the stepper beside them
+            ("Flagged element 1 of 2"), and the code's own name for screen
+            readers is still "Page code (DOM)". Lost with the first line: that
+            this is the code as the browser built it, not the file the site
+            sent. Only while HTML view shows: whether any was found comes
+            from its code, which is drawn only then. */}
+        {tab === "dom" && render.ok && render.dom_html && ((hasScopedTarget && domMarkCount === 0) || render.dom_truncated) && (
           <div className="w-full space-y-1 text-xs text-fg-muted">
-            <p>Page code (DOM), as the browser built it</p>
-            {hasScopedTarget && (
+            {hasScopedTarget && domMarkCount === 0 && (
               <p>
-                {domMarkCount > 0
-                  ? fileId != null
-                    ? `${domMarkCount === 1 ? "1 link" : `${domMarkCount} links`} to ${documentQuote} ${domMarkCount === 1 ? "is" : "are"} marked in the code below.`
-                    : `${domMarkCount} flagged ${domMarkCount === 1 ? "element is" : "elements are"} marked in the code below.`
-                  : fileId != null
-                    ? `Axcess could not find the link to ${documentQuote} in this page code.`
-                    : (missingReason?.whenNoneFound ??
-                      "Axcess could not find the flagged element in this page code.")}
+                {fileId != null
+                  ? `Axcess could not find the link to ${documentQuote} in this page code.`
+                  : (missingReason?.whenNoneFound ?? "Axcess could not find the flagged element in this page code.")}
               </p>
             )}
             {render.dom_truncated && (
@@ -2398,103 +2552,29 @@ export default function InspectorRoute() {
         )}
       </div>
 
+      {/* The two views' panels, in one box, so Page view's can sit behind
+          HTML view's at the same width. */}
+      <div className="relative">
+      {/* Page view's panel stays laid out while HTML view shows, out of
+          sight (invisible, no height, behind) and out of reach (inert, so no
+          focus and nothing for a screen reader), not `hidden`: HTML view
+          moves its copy to the element the code is on (``domShared``), and a
+          hidden frame has no layout, so Element information would measure
+          the element as having no size. The same width as HTML view's
+          panel, so the copy lays out as it shows. */}
       <div
         id="inspect-panel-page"
         role="region"
         aria-label={render.ok ? "Page view" : "Page"}
-        className="ax-panel"
-        hidden={tab !== "page"}
+        className={cn(
+          "ax-panel",
+          tab !== "page" && "pointer-events-none invisible absolute inset-x-0 top-0 -z-10 h-0 overflow-hidden",
+        )}
+        inert={tab !== "page"}
       >
         {render.ok && render.dom_html ? (
           <div>
-            {/* The Analysis bar: what is known about the issue type and the
-                flagged element the reader is on, as a row of buttons, each
-                opening its drawer under the row, one at a time (the
-                developer's layout, 2026-12-15). In order, left to right:
-                Issue guidance, Scan evidence, AI analysis assistant, Manual
-                review, Element information. A drawer's button shows only
-                when it has something to show.
-
-                Why a row. The developer chose a stack of closed sections
-                (carets) on 2026-11-27, and asked on 2026-12-15 for this row
-                instead, unless it was less accessible for blind users. It is
-                not: each button is a disclosure button (Tabs, mode
-                "drawer"; WAI-ARIA APG Disclosure pattern,
-                https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/), so a
-                screen reader hears its name and whether it is open, and each
-                open drawer starts with a heading of its own, so moving by
-                heading still finds it (SC 1.3.1 Info and Relationships,
-                Level A). Two costs, both told to the developer: the open
-                drawer comes after the whole row, so a keyboard reader passes
-                the buttons after the one they pressed to reach it; and only
-                one drawer is open at a time, so reading the guidance while
-                writing a review is a back-and-forth (the reason the stack
-                was chosen). The row keeps the copy higher on the screen
-                than a stack of open sections did, and the open drawer is
-                remembered (see ``openDrawer``).
-
-                Closing a drawer hides it, it never removes it: each drawer
-                stays in the page (hidden), so a choice made or notes typed in
-                Manual review are still there after a look at Scan evidence.
-                The inspector also keeps each element's unsaved review while
-                the page is open. While the element on screen has an edit not
-                saved, the Manual review button says "Not saved yet" on a tag,
-                and the words are in its name, so a screen reader hears
-                "Manual review, Not saved yet". The words are the form's own
-                ("Not saved yet" beside Save review), not "Unsaved", so one
-                thing has one name (repo Interface language rule 1; W3C COGA,
-                "Making Content Usable", https://www.w3.org/TR/coga-usable/).
-                Words, not a dot alone, so it is not shown by colour or shape
-                only (SC 1.4.1 Use of Color, Level A).
-
-                Above the copy, under the View bar, so all of it is about
-                the element the stepper is on and follows Previous / Next
-                (W3C COGA, "Making Content Usable", paraphrased: keep related
-                content together). The drawers' headings are level 2: they
-                sit straight under the page's h1. On screen the pressed
-                button names the open drawer, so its heading is for screen
-                readers only (sr-only).
-
-                The drawer names are the developer's (2026-11-27), in
-                docs/plain-language.md. "Scan evidence" was "Evidence from
-                the scan", and its count ("9 occurrences") is part of its
-                button's name. Issue guidance is the same guidance as the
-                issue type page's dialog, here in the page, not a dialog.
-                The AI suggestion and the review shared one row (suggestion
-                two thirds, review one third) from 2026-11-11 to 2026-11-27.
-                Element information is the facts table removed on 2026-11-10
-                and asked back on 2026-11-27 (see
-                components/ElementInformation.tsx). */}
-            {drawers.length > 0 && (
-              <div className="border-b border-border">
-                <Tabs
-                  mode="drawer"
-                  label="Issue and element details"
-                  value={openDrawer}
-                  onChange={chooseDrawer}
-                  items={drawers.map((drawer) => ({
-                    key: drawer.key,
-                    label: drawer.label,
-                    controls: `${drawer.id}-panel`,
-                  }))}
-                  className="m-2 w-fit max-w-full"
-                />
-                {drawers.map((drawer) => (
-                  <section
-                    key={drawer.key}
-                    id={`${drawer.id}-panel`}
-                    aria-labelledby={`${drawer.id}-heading`}
-                    hidden={openDrawer !== drawer.key}
-                    className="border-t border-border p-4"
-                  >
-                    <h2 id={`${drawer.id}-heading`} className="sr-only">
-                      {drawer.name}
-                    </h2>
-                    {drawer.content}
-                  </section>
-                ))}
-              </div>
-            )}
+            {tab === "page" && analysisBar}
             {/* Sandboxed with scripts disabled: the page's own JS never runs,
                 but `allow-same-origin` lets us reach in to outline the flagged
                 element. This is the "point at the issue" affordance, no
@@ -2571,6 +2651,8 @@ export default function InspectorRoute() {
         hidden={tab !== "dom"}
       >
         {render.ok && render.dom_html ? (
+          <div>
+            {tab === "dom" && analysisBar}
           <div className="p-3">
             {/* What this view shows, and how many elements it marks, is said
                 in the View bar (its notes' comment says why), and its
@@ -2585,13 +2667,14 @@ export default function InspectorRoute() {
                 locate={locateFlagged}
                 onMarked={setDomMarkCount}
                 controlsIn={domControls}
+                start={domStart}
+                onMove={domShared ? goToPageMark : undefined}
                 across={
                   acrossStates
                     ? {
                         state: activeKey,
                         before: activeBefore,
                         after: pageTotal - activeBefore - activeCount,
-                        startAt: arrival?.key === activeKey ? arrival.index : 0,
                         onLeave: goToElement,
                         busy: arriving || counting,
                         more: counting,
@@ -2600,6 +2683,7 @@ export default function InspectorRoute() {
                 }
               />
             )}
+          </div>
           </div>
         ) : (
           <div className="p-6 text-sm text-fg-muted">
@@ -2610,6 +2694,7 @@ export default function InspectorRoute() {
                 : render.error || "This page could not be shown."}
           </div>
         )}
+      </div>
       </div>
     </>
   );

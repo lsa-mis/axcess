@@ -39,6 +39,22 @@ CURSOR_LINE = """e => e.value.split('\\n')[
     e.value.slice(0, e.selectionStart).split('\\n').length - 1]"""
 
 
+async def _tab_into_code(page: Any) -> None:
+    """Press Tab from the control just before the code, as a keyboard user would.
+
+    Since 2026-12-18 the drawer row (Issue guidance and the rest) is above the
+    code in HTML view too, after Copy page code in the View bar. Its drawers
+    start closed, so its last button is the code's neighbour; without the row
+    it is Copy page code.
+    """
+    row = page.get_by_role("group", name="Issue and element details", exact=True)
+    if await row.count():
+        await row.get_by_role("button").last.focus()
+    else:
+        await page.get_by_role("button", name="Copy page code").focus()
+    await page.keyboard.press("Tab")
+
+
 def _seed(db_path: Path, scan_id: int) -> int:
     """Give a page the capture and one finding per input; returns the page id."""
     conn = connect(db_path)
@@ -180,7 +196,7 @@ async def test_the_page_code_view_lets_a_keyboard_reach_the_flagged_code(
     live_server: tuple[str, int],
     new_page: Any,
 ) -> None:
-    """Tab from Copy page code lands in a text field on the flagged element.
+    """Tab into the code lands in a text field on the flagged element.
 
     The coloured rows are drawn only near the scroll position, so a screen
     reader reading them ran out of code. It now reads a text field holding
@@ -213,8 +229,7 @@ async def test_the_page_code_view_lets_a_keyboard_reach_the_flagged_code(
         assert len(text.split("\n")) == lines
         assert await page.locator("[data-index]:not([aria-hidden=true])").count() == 0
 
-        await page.get_by_role("button", name="Copy page code").focus()
-        await page.keyboard.press("Tab")
+        await _tab_into_code(page)
         await playwright_async.expect(editor).to_be_focused()
         assert 'id="field-1"' in await editor.evaluate(CURSOR_LINE)
         # The code's own status, not the stepper's count in the group.
@@ -247,8 +262,7 @@ async def test_the_page_code_view_lets_a_keyboard_reach_the_flagged_code(
         following = group.get_by_role("button", name="Next element")
         await following.click()
         await playwright_async.expect(following).to_be_focused()
-        await page.get_by_role("button", name="Copy page code").focus()
-        await page.keyboard.press("Tab")
+        await _tab_into_code(page)
         assert 'id="field-2"' in await editor.evaluate(CURSOR_LINE)
         await playwright_async.expect(said).to_have_text(
             "Flagged element 2 of 3, the one you are on"
@@ -326,8 +340,7 @@ async def test_a_long_page_code_field_holds_a_window_that_follows_the_cursor(
         )
         assert len((await editor.input_value()).split("\n")) == 400
 
-        await page.get_by_role("button", name="Copy page code").focus()
-        await page.keyboard.press("Tab")
+        await _tab_into_code(page)
         assert 'id="far"' in await editor.evaluate(CURSOR_LINE)
         caret = page.locator("[data-caret]")
         start = int(await caret.get_attribute("data-index") or "-1")
@@ -348,8 +361,7 @@ async def test_a_long_page_code_field_holds_a_window_that_follows_the_cursor(
         # Scroll to element from the top brings the cursor back to the element,
         # applied when focus returns to the field.
         await page.get_by_role("button", name="Scroll to element").click()
-        await page.get_by_role("button", name="Copy page code").focus()
-        await page.keyboard.press("Tab")
+        await _tab_into_code(page)
         assert 'id="far"' in await editor.evaluate(CURSOR_LINE)
 
         # Nothing typed changes the code or moves the cursor.

@@ -384,7 +384,7 @@ async def test_header_and_view_notes(
     """The header says the page title, the page URL, then the issue type; the
     title is larger than the two lines under it but not bold. The notes on
     what each view shows are in the View bar, not in the view's panel
-    (2026-12-15)."""
+    (2026-12-15); HTML view has none while all is well (2026-12-18)."""
     base, scan_id = live_server
     page_id = seed(seeded_db[0], scan_id, CAPTURE, RULE, FINDINGS)
     page = await open_inspector(new_page, base, scan_id, page_id, RULE)
@@ -429,23 +429,14 @@ async def test_header_and_view_notes(
     )
     assert same_box
 
-    # HTML view's notes are in the same place: in the bar, not in its panel.
+    # HTML view says nothing about its code while all is well: the line
+    # naming it and the count of marked elements were removed at the
+    # developer's request (2026-12-18); the count is in the stepper.
     await page.get_by_role("link", name="HTML view", exact=True).click()
-    dom_line = page.get_by_text("Page code (DOM), as the browser built it", exact=True)
-    marked = page.get_by_text("2 flagged elements are marked in the code below.")
-    await expect(dom_line).to_be_visible()
-    await expect(marked).to_be_visible()
+    await expect(page.get_by_label("Page code (DOM)", exact=True)).to_be_attached()
+    await expect(page.get_by_text("as the browser built it", exact=False)).to_have_count(0)
+    await expect(page.get_by_text("marked in the code below", exact=False)).to_have_count(0)
     in_dom_panel = "el => document.getElementById('inspect-panel-dom').contains(el)"
-    assert not await dom_line.evaluate(in_dom_panel)
-    assert not await marked.evaluate(in_dom_panel)
-    assert await views.evaluate(
-        """(nav, note) => {
-            let box = nav.parentElement;
-            while (box && !box.contains(note)) box = box.parentElement;
-            return box !== null && !box.contains(document.getElementById('inspect-panel-dom'));
-        }""",
-        await dom_line.element_handle(),
-    )
     # HTML view's Previous / Next and Copy page code are in the bar too, where
     # Page view's stepper is, not above the code (2026-12-18).
     for name in ("Next element", "Copy page code"):
@@ -460,6 +451,76 @@ async def test_header_and_view_notes(
             }""",
             await control.element_handle(),
         ), name
+
+
+async def test_both_views_are_on_one_element(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Page view and HTML view are on the same flagged element (2026-12-18).
+
+    HTML view opens on the element Page view is on, its Previous / Next move
+    Page view too, and the drawer row is in both views, so Element
+    information and Manual review are about the element the code shows. An
+    unsaved review is kept when the view changes. Page view's copy stays
+    laid out behind HTML view (so Element information can measure it), out
+    of reach: no region, nothing to focus.
+    """
+    base, scan_id = live_server
+    capture = (
+        "<!doctype html><html><body><main>"
+        '<button id="one">First</button><p>Some text between.</p><button id="two">Second</button>'
+        "</main></body></html>"
+    )
+    findings = [
+        ("#one", '<button id="one">First</button>'),
+        ("#two", '<button id="two">Second</button>'),
+    ]
+    page_id = seed(seeded_db[0], scan_id, capture, RULE, findings)
+    page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    info = page.locator("#inspect-element-panel")
+    await _drawer_button(page, "Element information").click()
+    await page.get_by_role("button", name="Next element").click()
+    await expect(info).to_contain_text("“Second”")
+
+    await page.get_by_role("link", name="HTML view", exact=True).click()
+    # The row in HTML view's card, not Page view's row before it is redrawn.
+    bar = page.locator("#inspect-panel-dom").get_by_role(
+        "group", name="Issue and element details", exact=True
+    )
+    await expect(bar.get_by_role("button")).to_have_text(
+        [
+            "Issue guidance",
+            re.compile(r"^Scan evidence 2 occurrences$"),
+            "Manual review",
+            "Element information",
+        ]
+    )
+    editor = page.get_by_label("Page code (DOM)", exact=True)
+    await expect(editor).to_be_attached()
+    line = "e => e.value.split('\\n')[e.value.slice(0, e.selectionStart).split('\\n').length - 1]"
+    assert 'id="two"' in await editor.evaluate(line)
+    await expect(info).to_contain_text("“Second”")
+    # Measured in the copy behind, not as an element with no size.
+    await expect(info).not_to_contain_text("0 pixels wide")
+    await expect(page.get_by_role("region", name="Page view")).to_have_count(0)
+
+    await page.get_by_role("button", name="Previous element").click()
+    await expect(info).to_contain_text("“First”")
+    await page.get_by_role("link", name="Page view", exact=True).click()
+    await expect(info).to_contain_text("“First”")
+
+    # An unsaved review is kept when the view changes.
+    await open_manual_review(page)
+    await (
+        page.locator("#inspect-review-panel")
+        .get_by_role("textbox", name="Issue notes")
+        .fill("Checked by hand")
+    )
+    await page.get_by_role("link", name="HTML view", exact=True).click()
+    await expect(_drawer_button(page, "Manual review")).to_have_accessible_name(UNSAVED)
+    await expect(
+        page.locator("#inspect-review-panel").get_by_role("textbox", name="Issue notes")
+    ).to_have_value("Checked by hand")
 
 
 async def test_inspector_still_outlines_when_reviews_cannot_be_read(

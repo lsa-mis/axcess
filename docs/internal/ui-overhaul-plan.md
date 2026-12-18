@@ -413,6 +413,7 @@ rules 1 and 2 in every theme.
 | 16 | The drawer row as a toolbar (2026-12-18) | Built, then taken back the same day: the grey buttons are restored (below) |
 | 17 | New scan's Checks in three parts, one scroll bar style, steady Reports columns, Images column widths (2026-12-18) | Built, below. Tests not yet run |
 | 18 | The drawer row's look decided; HTML view's Previous / Next and Copy page code in the View bar (2026-12-18) | Built, below. Tests written, not yet run |
+| 19 | One element in both views; the drawer row in HTML view; icons on the drawer buttons (2026-12-18) | Done, below. Inspector UI tests run and pass |
 
 ### The merge, and its tests (2026-12-17)
 
@@ -664,6 +665,79 @@ buttons wrap one to a line and nothing scrolls sideways. `make lint`, `make
 typecheck` and the build pass. A check that the buttons are in the bar, not
 the code's panel, was added to `test_header_and_view_notes`
 (`tests/ui/test_inspector_review.py`); it has not been run.
+
+### One element in both views, the drawer row in HTML view, and icons (2026-12-18)
+
+The developer asked whether the drawer row (Issue guidance, Scan evidence,
+AI analysis assistant, Manual review, Element information) should be in HTML
+view too, and whether icons would help. Built on request, not committed.
+
+**One element.** Each view had its own place among the flagged elements:
+Page view said "26 of 26" while HTML view said "24 of 26", and Manual review
+and Element information were always about Page view's element. Showing the
+row in HTML view as it was would have let a review be saved for one element
+while the code showed another. Now HTML view opens on Page view's element
+(`DomSource`'s `start`), and its Previous / Next move Page view's copy too
+(`onMove`, `goToPageMark`). Page view's panel stays laid out behind HTML
+view, invisible, with no height and `inert`, instead of `hidden`, because a
+hidden frame has no layout and Element information would measure the
+element as having no size. Across page states, HTML view now waits for the
+copy to open on the element, as Page view does. The two views share the
+element only while both found the same number of flagged elements (each
+finds them in document order); otherwise HTML view steps on its own and
+leaves out the drawers about the element.
+
+**The row in HTML view.** Written once (`analysisBar`) and drawn at the top
+of the open view's card, so no id is in the page twice. Tab from Copy page
+code now reaches the row before the code, as in Page view, where Tab from
+Hide highlights reaches the row before the copy.
+
+**Icons.** The ones the app already uses for each subject, before the words,
+hidden from screen readers. W3C COGA pattern 4.2.7, "Use Icons that Help the
+User", asks for familiar icons on controls, one meaning each, and warns
+against pages dense with icons; NN/g's "Icon Usability" finds most icons
+ambiguous, so the words stay. 6px between icon, words and arrow, 10px at
+each side: the five buttons are 1,011px wide and fit on one line in a 1366px
+window (1,012px of room); at 1280px the last one wraps, as before. While
+Manual review says "Not saved yet" the row is wider and wraps at 1366px too,
+as it did without icons.
+
+Checked in one hidden browser on made-up reports: HTML view opens on Page
+view's element and the code's cursor is on it; Previous in HTML view moves
+Element information to the other element, with its measured size; Page view
+comes back on that element; an unsaved review keeps its notes and "Not saved
+yet" across the change of view; across page states in HTML view the count,
+the code's cursor and Element information's locator agree both ways, and the
+pressed button keeps focus; Page view's region is not in the accessibility
+tree while HTML view shows. Found, not changed (existing behaviour): Previous
+on the first element is disabled while it has focus, and focus falls to the
+page (SC 2.4.3 Focus Order, Level A), as with Next on the last one.
+
+**HTML view's two lines removed (the developer's request, the same day).**
+"Page code (DOM), as the browser built it" and "2 flagged elements are
+marked in the code below." are gone from the View bar, so in HTML view it is
+one line, as in Page view. The count is in the stepper; the code is still
+named "Page code (DOM)" for screen readers. Lost: that this is the code as
+the browser built it, not the file the site sent (it could go in the "?"
+beside the views, if the developer wants it kept). The notes that say
+something is wrong stay: no flagged element found in this code, and "Cut
+short". `test_header_and_view_notes` now checks the two lines are gone.
+
+Tests: a new `test_both_views_are_on_one_element`
+(`tests/ui/test_inspector_review.py`); the four places in
+`tests/ui/test_inspector_stepping.py` that pressed Tab from Copy page code
+into the code now press it from the control just before the code.
+
+Run before the merge the developer asked for: every `tests/ui/test_inspector_*.py`,
+`test_page_inspector.py`, `test_routes.py`, `test_accessibility_axe.py` and
+`test_control_text_purpose.py`: 290 passed, 5 failed. One was the new test,
+which read the drawer row before HTML view had drawn it. Four were Page state
+tests from row 15, written then and not run until now: they read the box's
+whole text, which also holds every choice laid out unseen to set its width,
+and expected no space before the full stop in each choice's name, where
+Chromium puts one that a screen reader does not say. The tests now read the
+visible text (`use_inner_text`) and allow the space; the code did not
+change. All five pass.
 
 ### What was checked on 2026-12-15
 

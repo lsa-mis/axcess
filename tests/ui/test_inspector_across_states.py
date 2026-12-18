@@ -125,7 +125,9 @@ async def test_next_goes_on_into_the_next_page_state_and_previous_comes_back(
             await expect(frame.get_by_text(f"{n} of 4", exact=True)).to_be_attached()
 
         await assert_on(1, "At page load", "load-1")
-        await expect(picker).to_have_text("At page load")
+        # The box's text holds every choice, laid out unseen to set its
+        # width: what shows is its visible text.
+        await expect(picker).to_have_text("At page load", use_inner_text=True)
         await following.click()
         await assert_on(2, "At page load", "load-2")
 
@@ -133,7 +135,7 @@ async def test_next_goes_on_into_the_next_page_state_and_previous_comes_back(
         await following.click()
         await assert_on(3, "After “Open Maizey Chat”", "chat-1")
         await expect(picker).to_have_attribute("data-value", CHAT)
-        await expect(picker).to_have_text("After “Open Maizey Chat”")
+        await expect(picker).to_have_text("After “Open Maizey Chat”", use_inner_text=True)
         # Focus stayed on the button, so the reader can press it again.
         await expect(following).to_be_focused()
 
@@ -142,7 +144,7 @@ async def test_next_goes_on_into_the_next_page_state_and_previous_comes_back(
         # The box names only the last click, and no line under the bar
         # repeats every click (the developer's decision, 2026-12-18): the
         # open list says them (the next test).
-        await expect(picker).to_have_text("After “Expand to full screen”")
+        await expect(picker).to_have_text("After “Expand to full screen”", use_inner_text=True)
         await expect(page.get_by_text("To get here")).to_have_count(0)
         await expect(picker).not_to_have_accessible_description(re.compile("click", re.IGNORECASE))
         await expect(following).to_be_disabled()
@@ -179,15 +181,20 @@ async def test_the_page_state_list_says_the_count_and_every_click(
         picker = page.get_by_role("combobox", name="Page state")
         await picker.click()
         options = page.get_by_role("option")
+        # Chromium puts a space before the full stop that ends the choice's
+        # name (its parts are laid out side by side), which a screen reader
+        # does not say.
         await expect(options.nth(0)).to_have_accessible_name(
-            "At page load. 2 occurrences. Before any click."
+            re.compile(r"^At page load ?\. 2 occurrences\. Before any click\.$")
         )
         await expect(options.nth(1)).to_have_accessible_name(
-            "After “Open Maizey Chat”. 1 occurrence. Click “Open Maizey Chat”."
+            re.compile(r"^After “Open Maizey Chat” ?\. 1 occurrence\. Click “Open Maizey Chat”\.$")
         )
         await expect(options.nth(2)).to_have_accessible_name(
-            "After “Expand to full screen”. 1 occurrence. "
-            "Click “Open Maizey Chat”, then “Expand to full screen”."
+            re.compile(
+                r"^After “Expand to full screen” ?\. 1 occurrence\. "
+                r"Click “Open Maizey Chat”, then “Expand to full screen”\.$"
+            )
         )
         # The list is on the views' row, after them.
         views = page.get_by_role("navigation", name="How to view this page")
