@@ -410,7 +410,7 @@ rules 1 and 2 in every theme.
 | 13 | Merge `main`, `code-refactor` and `visible-browser-minimize` into this branch, and run the tests (2026-12-17) | Done, below |
 | 14 | The page inspector's two bars, and the breadcrumb (2026-12-17) | Built, below. The View bar was put back the same day, without its line of text |
 | 15 | Page state: a short box beside the views, and one stepper across page states (2026-12-17) | Built, below. Tests written, not yet run |
-| 16 | The drawer row as a toolbar (2026-12-18) | Built, below. Tests not yet run |
+| 16 | The drawer row as a toolbar (2026-12-18) | Built, then taken back the same day: the grey buttons are restored (below) |
 | 17 | New scan's Checks in three parts, one scroll bar style, steady Reports columns, Images column widths (2026-12-18) | Built, below. Tests not yet run |
 
 ### The merge, and its tests (2026-12-17)
@@ -573,6 +573,21 @@ light and dark, closed and with one drawer open, and at 320 px, where the
 buttons wrap one to a line and nothing scrolls sideways. `make lint`, `make
 typecheck` and the build pass. The UI tests that cover the row find its
 buttons by name, which has not changed; they have not been run.
+
+**Taken back (2026-12-18).** Reviewers on the developer's team found the
+borderless buttons did not look enough like buttons for most people to tell
+them apart from the text around them, and chose the grey buttons as they were.
+The developer asked for them back. The row is again the app's quiet
+(secondary) buttons: a grey fill and an edge, 8px apart, words and the arrow,
+with no icons, as on 2026-12-17. This is the cost the toolbar section above
+names (NN/g's weak signifiers, and the edge Understanding SC 1.4.11
+encourages). Measured in one hidden browser on a made-up report, with a
+fifth button added for AI analysis assistant: the five are 961px wide and fit
+on one line in a 1366px window; at 1280px the last one goes to a second
+line, as it did before the toolbar. Pictures at 1440px, closed and with Scan
+evidence open, in light and dark, match the picture the team chose.
+`make lint`, `make typecheck` and the build pass; the UI tests have not been
+run (they find the buttons by name, which has not changed).
 
 ### Checks in parts, scroll bars, and two tables' columns (2026-12-18)
 
