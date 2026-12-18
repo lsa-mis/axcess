@@ -552,7 +552,10 @@ buttons like it before changing it.
 | VS Code's panel (Problems, Output, Terminal) is a row of underlined tabs | VS Code |
 
 Built: the app's ghost buttons, 4px apart. Each has an icon, its words and
-the arrow, in the quiet text colour, with a light fill under the pointer; the
+the arrow, 6px apart, with 10px at each side (the developer chose this from
+three drawn spacings: with 8px and 12px the row was 1,028px wide and its last
+button went to a second line in a 1366px window; now it is 986px and fits),
+in the quiet text colour, with a light fill under the pointer; the
 open one is navy (light blue in dark), like the chosen view above. The icons
 are the ones the app already uses for each subject: a light bulb for a rule's
 guidance, the scanning eye for what the scan recorded, sparkles for AI, the

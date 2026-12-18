@@ -58,8 +58,18 @@ import { Button } from "./ui";
  *   research, 2026-12-18): borderless buttons (`Button`, ghost), 4px apart,
  *   each an icon, its words and the arrow, in the quiet text colour; a light
  *   fill shows under the pointer, and the open one is filled navy like the
- *   chosen view in "Page view | HTML view". This is how design systems draw
- *   a row of related buttons:
+ *   chosen view in "Page view | HTML view". Spacing: 6px between icon, words
+ *   and arrow, 10px at each side, so 24px from one button's arrow to the
+ *   next one's icon, four times the space inside a button, which keeps each
+ *   one a unit (NN/g, "Proximity Principle in Visual Design",
+ *   https://www.nngroup.com/articles/gestalt-proximity/, paraphrased). The
+ *   developer chose it (2026-12-18) from three drawn spacings: 8px inside
+ *   and 12px at each side made the row 1,028px wide, so at 1366px its last
+ *   button went to a second line; this is 986px and fits there. 12px
+ *   between buttons looked airier and wrapped at 1366px too. At 1280px the
+ *   row wraps whatever the spacing, as the grey row before it did.
+ *   6px between icon and words is Fluent 2's medium button. This is how
+ *   design systems draw a row of related buttons:
  *   - Atlassian: subtle buttons "are best used in spaces where it's already
  *     clear items can be interacted with", such as toolbars and groups of
  *     buttons side by side (paraphrased;
@@ -205,7 +215,7 @@ export default function Tabs({
             aria-controls={item.controls}
             onClick={() => onChange?.(active ? "" : item.key)}
             className={cn(
-              "gap-2 whitespace-nowrap px-3 text-fg-muted hover:text-fg",
+              "gap-1.5 whitespace-nowrap px-2.5 text-fg-muted hover:text-fg",
               active && cn("border-umich-blue", CHIP_ACTIVE, "hover:text-fg-inverse"),
             )}
           >
