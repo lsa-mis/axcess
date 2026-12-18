@@ -176,9 +176,8 @@ merge.
   how many occurrences it holds and every click to it. The line "A copy the scan
   saved. It can look different from the live page." is gone; the "?" beside
   Page view and HTML view still says so. The buttons under the bar (**Issue
-  guidance**, **Scan evidence** and the rest) are a quiet toolbar: each has
-  an icon, its words and an arrow, with no fill or edge until you point at
-  it, and the open one is navy.
+  guidance**, **Scan evidence** and the rest) are grey buttons with an edge,
+  standing apart with no box around them, and the open one is navy.
 - Page inspector: **Previous element** and **Next element** go through every
   flagged element on the page, in all its page states. From the last one in
   a page state, **Next element** opens the next page state on its first
