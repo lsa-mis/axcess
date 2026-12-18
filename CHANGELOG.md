@@ -126,6 +126,10 @@ merge.
   Windows High Contrast bring the outlines back.
 - The report's tabs no longer have a line and a pointer under them.
 - A switch with a few choices, as in Settings, shows a tick on the chosen one.
+- New scan: **Checks** is in three parts, each with a heading and an icon:
+  **Standard** (the level, the WCAG version and the rule check tool),
+  **Checks on each web page**, and **Documents** (the document check and its
+  settings). The forms question is now last in its part.
 
 - Scans without a window now run the full Chromium, the same browser as a
   visible window, instead of Playwright's stripped-down headless build,

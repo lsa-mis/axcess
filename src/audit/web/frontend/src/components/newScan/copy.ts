@@ -71,7 +71,7 @@ export const GROUPS = {
   },
   checks: {
     legend: "Checks",
-    description: "What Axcess tests on each page.",
+    description: "What Axcess tests on each web page, and in the documents the pages link to.",
   },
   localAi: {
     // "Local AI checks" (2026-11-02, the developer's name; it was "AI checks on
@@ -330,6 +330,20 @@ export const NUMBERS = {
     hint:
       "How many pages this computer works on at the same time. Higher is faster but puts more load on the site. Axcess recommends 4. The maximum is 8. If the site signs out part of the scan, Axcess goes back to one page at a time and says so in the report.",
   },
+} as const;
+
+/**
+ * The three parts of the Checks group, each a heading
+ * (SettingsGroup's `section`). "Standard" is the word the summary beside
+ * the form uses for the same settings, and "Documents" the report's tab
+ * for what that part checks (W3C COGA, paraphrased: the same word for the
+ * same thing). "Checks on each web page" is the developer's wording
+ * (2026-12-18).
+ */
+export const CHECK_SECTIONS = {
+  standard: "Standard",
+  pages: "Checks on each web page",
+  documents: "Documents",
 } as const;
 
 export const STANDARD = {

@@ -65,7 +65,9 @@ _RAIL_NAME = {
 # Switches in the Checks group that are not checks, so not on the rail's
 # lists: "Sign in to Google for Google files" (2026-11-26) changes how the
 # document check downloads Google files, and the rail lists that check.
-_NOT_A_CHECK = {"Sign in to Google for Google files"}
+# Switches in the Checks group that change how a check works, not whether
+# one runs, so the rail does not list them.
+_NOT_A_CHECK = {"Sign in to Google for Google files", "Download every document it finds"}
 
 
 # Interactive elements in the form that are shorter than 44 px. Native
