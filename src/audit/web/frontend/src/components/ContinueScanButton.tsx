@@ -214,7 +214,7 @@ function ContinueScanDialog({
           {scanQuery.isError ? (
             <>
               <p className="text-sm font-semibold text-sev-critical" role="alert">
-                Axcess could not load what this report missed. Close this and try again.
+                Axcess could not load the pages and documents left to check. Close this and try again.
               </p>
               <div className="flex justify-end">
                 <Button type="button" variant="secondary" onClick={onClose}>
@@ -223,7 +223,7 @@ function ContinueScanDialog({
               </div>
             </>
           ) : !scanQuery.data ? (
-            <StatusMessage className="text-sm text-fg-muted">Loading what this report missed…</StatusMessage>
+            <StatusMessage className="text-sm text-fg-muted">Loading the pages and documents left to check…</StatusMessage>
           ) : !options || !options.can_continue ? (
             <>
               <p className="text-sm">
@@ -258,6 +258,9 @@ function limitError(label: string, value: number, max: number): string | undefin
 /**
  * What the run does, and its limits.
  *
+ * - The words are the terms table's (docs/plain-language.md): pages are
+ *   "found but not visited", documents "not checked yet". "Missed" is a
+ *   word that table rules out, so no interface text uses it.
  * - Two groups, Pages and Documents, each a `<fieldset>` with a `<legend>`
  *   (technique H71), in the order the run does them. Each opens with a
  *   switch that keeps that part in the run, with the counts as its hint,
@@ -403,8 +406,9 @@ function ContinueScanForm({
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
       <p className="text-sm">
-        Axcess visits the pages and checks the documents this report missed, and adds them to this report. It uses
-        the settings the report started with. Only the limits below can change for this run.
+        Axcess visits the pages this report found but did not visit, checks the documents it did not check, and adds
+        them to this report. It uses the settings the report started with. Only the limits below can change for this
+        run.
       </p>
 
       <fieldset className="flex flex-col gap-2">
@@ -412,7 +416,7 @@ function ContinueScanForm({
         <SwitchRow
           checked={visitPages}
           onChange={setVisitPages}
-          label="Visit the pages this report missed"
+          label="Visit the pages found but not visited"
           hint={pagesHint}
         />
         {visitPages && (
@@ -465,7 +469,7 @@ function ContinueScanForm({
           <SwitchRow
             checked={checkDocuments}
             onChange={setCheckDocuments}
-            label="Check the documents this report missed"
+            label="Check the documents not checked yet"
             hint={documentsHint}
           />
           {checkDocuments && (

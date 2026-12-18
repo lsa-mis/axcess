@@ -871,13 +871,49 @@ async def test_sites_stay_open_when_coming_back_by_the_navigation(new_page: Any)
     await page.context.close()
 
 
+def _continue_options(**changes: Any) -> dict[str, Any]:
+    """What a report missed, as the scan detail's ``continuing`` says it."""
+    return {
+        "can_continue": True,
+        "pages_waiting": 5,
+        "pages_failed": 0,
+        "pages_beyond_depth": [],
+        "documents": {"limit": 0, "not_checked": 0, "timed_out": 0, "waiting": 0},
+        "documents_checked": True,
+        "max_pages": 50,
+        "max_depth": 4,
+        "max_documents": 200,
+        "sign_in_needed": False,
+        **changes,
+    }
+
+
+async def _route_scan_detail(page: Any, scan_id: int, site: str, options: dict[str, Any]) -> None:
+    """The report's own data, which the Continue scan dialog reads when it opens."""
+
+    async def detail(route: Any) -> None:
+        await route.fulfill(
+            json={
+                "id": scan_id,
+                "seed_url": site,
+                "status": "interrupted",
+                "started_at": "2026-12-12 14:02:00",
+                "finished_at": None,
+                "coverage": {"unvisited": None},
+                "continuing": options,
+            }
+        )
+
+    await page.route(f"**/api/scans/{scan_id}", detail)
+
+
 async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
     new_page: Any,
 ) -> None:
     """A report cut off when Axcess closed, with pages still waiting, is
     "Not finished" and offers Continue scan, not Scan again (the developer's
-    decision, 2026-11-20). Continue asks first, then carries on the same
-    report and opens its progress page."""
+    decision, 2026-11-20). Continue opens a dialog first (2026-12-18), then
+    carries on the same report and opens its progress page."""
     if not (DIST / "index.html").exists():
         pytest.skip("Build the frontend first")
     url = "https://unfinished.example/"
@@ -894,10 +930,11 @@ async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
         "scans": [unfinished, older],
     }
     page = await _open_reports(new_page, [site])
-    continued: list[str] = []
+    await _route_scan_detail(page, 71, url, _continue_options())
+    sent: list[Any] = []
 
     async def continue_scan(route: Any) -> None:
-        continued.append(route.request.method)
+        sent.append(route.request.post_data_json)
         await route.fulfill(status=202, json={"scan_id": 71})
 
     await page.route("**/api/scans/71/continue", continue_scan)
@@ -919,32 +956,75 @@ async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
     violations = await _run_axe(page)
     assert not violations, _render_violations(violations)
 
-    # It asks first: dismissing starts nothing.
-    async def dismiss(dialog: Any) -> None:
-        await dialog.dismiss()
-
-    async def accept(dialog: Any) -> None:
-        assert "Continue report #71 (unfinished.example)?" in dialog.message
-        await dialog.accept()
-
-    # By keyboard, as the Scan again test does.
-    page.once("dialog", dismiss)
+    # By keyboard: it opens a dialog first, and Escape starts nothing and
+    # puts focus back on the button.
     await button.focus()
     await page.keyboard.press("Enter")
-    await page.wait_for_timeout(300)
-    assert continued == []
-    page.once("dialog", accept)
-    await button.focus()
+    dialog = page.get_by_role("dialog", name="Continue report #71 (unfinished.example)?")
+    await playwright_async.expect(dialog).to_be_visible()
+    await playwright_async.expect(
+        dialog.get_by_role("switch", name="Visit the pages found but not visited")
+    ).to_be_checked()
+    await playwright_async.expect(
+        dialog.get_by_role("spinbutton", name="Maximum pages to add")
+    ).to_have_value("50")
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+    await page.keyboard.press("Escape")
+    await playwright_async.expect(dialog).to_be_hidden()
+    await playwright_async.expect(button).to_be_focused()
+    assert sent == []
+
+    await page.keyboard.press("Enter")
+    await dialog.get_by_role("spinbutton", name="Maximum pages to add").fill("20")
+    await dialog.get_by_role("button", name="Continue scan").focus()
     await page.keyboard.press("Enter")
     await page.wait_for_url(re.compile(r"/app/scans/71$"))
-    assert continued == ["POST"]
+    # No document was missed, so the run leaves documents out.
+    assert sent == [
+        {"visit_pages": True, "check_documents": False, "max_depth": 4, "max_pages": 20}
+    ]
+
+
+async def test_continue_scan_says_when_nothing_is_chosen(new_page: Any) -> None:
+    """With pages and documents both left out, Continue scan sends nothing
+    and says why, and focus goes to the message (SC 3.3.1)."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://unfinished.example/"
+    unfinished = {**_scan(72, "interrupted", site=url), "can_continue": True}
+    site = {
+        "site_url": url,
+        "scan_count": 1,
+        "report_count": 1,
+        "most_recent": unfinished,
+        "most_recent_report": unfinished,
+        "most_recent_report_issue_count": 0,
+        "most_recent_report_occurrence_count": 0,
+        "scans": [unfinished],
+    }
+    page = await _open_reports(new_page, [site])
+    await _route_scan_detail(page, 72, url, _continue_options())
+    sent: list[Any] = []
+    await page.route("**/api/scans/72/continue", lambda route: sent.append(route))
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    await table.get_by_role("button", name=re.compile(r"^Continue scan")).click()
+    dialog = page.get_by_role("dialog", name=re.compile(r"^Continue report #72"))
+    await dialog.get_by_role("switch", name="Visit the pages found but not visited").uncheck()
+    await dialog.get_by_role("button", name="Continue scan").click()
+    alert = dialog.get_by_role("alert")
+    await playwright_async.expect(alert).to_have_text(
+        "Choose pages, documents or both to continue the scan."
+    )
+    await playwright_async.expect(alert).to_be_focused()
+    assert sent == []
 
 
 async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: Any) -> None:
     """A report whose start address had a user name and password: Axcess
-    keeps neither after a scan (review M5, 2026-12-04), so Continue scan
-    opens a dialog that asks for both, by keyboard alone, and sends them
-    with the request (the developer chose the dialog, 2026-12-04)."""
+    keeps neither after a scan (review M5, 2026-12-04), so the Continue scan
+    dialog asks for both, by keyboard alone, and sends them with the request
+    (the developer chose the dialog, 2026-12-04)."""
     if not (DIST / "index.html").exists():
         pytest.skip("Build the frontend first")
     url = "https://staging.example/"
@@ -964,6 +1044,7 @@ async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: 
         "scans": [unfinished],
     }
     page = await _open_reports(new_page, [site])
+    await _route_scan_detail(page, 81, url, _continue_options(sign_in_needed=True))
     sent: list[Any] = []
 
     async def continue_scan(route: Any) -> None:
@@ -986,7 +1067,7 @@ async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: 
     await page.keyboard.press("Enter")
     dialog = page.get_by_role("dialog", name="Continue report #81 (staging.example)?")
     await playwright_async.expect(dialog).to_be_visible()
-    await playwright_async.expect(dialog.get_by_label("User name")).to_be_focused()
+    await playwright_async.expect(dialog.get_by_label("User name")).to_be_visible()
     violations = await _run_axe(page)
     assert not violations, _render_violations(violations)
 
@@ -998,14 +1079,21 @@ async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: 
 
     # Without a password the server's refusal shows inside the dialog.
     await page.keyboard.press("Enter")
-    await page.keyboard.type("auditor")
-    await page.keyboard.press("Enter")
+    await dialog.get_by_label("User name").fill("auditor")
+    await dialog.get_by_label("User name").press("Enter")
     await playwright_async.expect(dialog.get_by_role("alert")).to_contain_text("Enter them again")
 
     await dialog.get_by_label("Password").fill("s3cret")
     await dialog.get_by_label("Password").press("Enter")
     await page.wait_for_url(re.compile(r"/app/scans/81$"))
-    assert sent[-1] == {"user_name": "auditor", "password": "s3cret"}
+    assert sent[-1] == {
+        "visit_pages": True,
+        "check_documents": False,
+        "max_depth": 4,
+        "max_pages": 50,
+        "user_name": "auditor",
+        "password": "s3cret",
+    }
 
 
 async def test_the_columns_keep_their_widths_from_page_to_page(new_page: Any) -> None:

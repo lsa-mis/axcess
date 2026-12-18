@@ -1,9 +1,12 @@
-"""Scan again makes a new report; Continue scan carries on an unfinished one.
+"""Scan again makes a new report; Continue scan carries a report on.
 
 Until 2026-11-20, starting a scan of an address with an unfinished report
 quietly continued that report: "Scan again" from report #70 gave back
 report #71, three days old. The developer's decision: a new scan always
 makes a new report, and continuing is its own action (audit.web.continuing).
+Since 2026-12-18 Continue scan also carries on a report a person stopped, or
+one that stopped at a limit, when it missed pages or documents, with the
+limits the person chooses for that run.
 """
 
 from __future__ import annotations
@@ -137,7 +140,7 @@ def test_continue_scan_carries_on_the_same_report_with_its_own_settings(
     assert tuple(doc) == ("pending", None)
 
 
-def test_a_stopped_report_is_not_continued(
+def test_a_stopped_report_that_missed_nothing_is_not_continued(
     client: TestClient, seeded_db: tuple[Path, Path, int], no_crawl: list[Any]
 ) -> None:
     scan_id = _interrupted(seeded_db[0], waiting=False)
@@ -228,3 +231,124 @@ def test_a_new_scan_keeps_the_start_address_password_in_memory_only(
     assert seed == SEED
     assert "s3cret" not in stored
     assert json.loads(stored)["start_address_sign_in"] is True
+
+
+# --- The pages and documents a report missed (2026-12-18) ---
+
+
+def _missed(db_path: Path, scan_id: int) -> None:
+    """Pages found and not visited (within and beyond the link depth of 4),
+    and a document over the document limit."""
+    with connect(db_path) as conn:
+        for path, depth in (("over-the-limit", 1), ("deeper", 4), ("too-deep", 5)):
+            conn.execute(
+                "INSERT INTO crawl_known_urls (scan_id, url_normalized, linked, min_depth) "
+                "VALUES (?, ?, 1, ?)",
+                (scan_id, f"{SEED}{path}", depth),
+            )
+        conn.execute(
+            "INSERT INTO linked_files (scan_id, url, file_type, found_by, status, reason) "
+            "VALUES (?, ?, 'pdf', 'extension', 'could_not_check', 'limit')",
+            (scan_id, f"{SEED}over.pdf"),
+        )
+        conn.commit()
+
+
+def _queued(db_path: Path, scan_id: int) -> set[str]:
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT json_extract(payload_json, '$.url') FROM jobs WHERE state = 'pending' "
+            "AND json_extract(payload_json, '$.scan_id') = ?",
+            (scan_id,),
+        ).fetchall()
+    return {str(row[0]) for row in rows}
+
+
+def test_the_report_says_what_it_missed(
+    client: TestClient, seeded_db: tuple[Path, Path, int], no_crawl: list[Any]
+) -> None:
+    scan_id = _interrupted(seeded_db[0], waiting=False)
+    _missed(seeded_db[0], scan_id)
+    continuing = client.get(f"/api/scans/{scan_id}").json()["continuing"]
+    assert continuing["can_continue"] is True
+    assert continuing["pages_waiting"] == 2
+    assert continuing["pages_beyond_depth"] == [{"depth": 5, "pages": 1}]
+    assert continuing["documents"]["limit"] == 1
+    assert (continuing["max_pages"], continuing["max_depth"]) == (50, 4)
+
+
+def test_a_stopped_report_that_missed_pages_continues_with_the_limits_chosen(
+    client: TestClient, seeded_db: tuple[Path, Path, int], no_crawl: list[Any]
+) -> None:
+    scan_id = _interrupted(seeded_db[0], waiting=False)
+    _missed(seeded_db[0], scan_id)
+
+    response = client.post(f"/api/scans/{scan_id}/continue", json={"max_pages": 20, "max_depth": 5})
+
+    assert response.status_code == 202, response.text
+    config = no_crawl[-1]
+    assert (config.scan_id, config.max_pages, config.max_depth) == (scan_id, 20, 5)
+    assert config.visit_pages is True
+    assert _queued(seeded_db[0], scan_id) == {
+        f"{SEED}over-the-limit",
+        f"{SEED}deeper",
+        f"{SEED}too-deep",
+    }
+    with connect(seeded_db[0]) as conn:
+        doc = conn.execute("SELECT status FROM linked_files WHERE scan_id = ?", (scan_id,))
+        assert doc.fetchone()[0] == "pending"
+        run = conn.execute(
+            "SELECT ended FROM scan_runs WHERE scan_id = ? ORDER BY run", (scan_id,)
+        ).fetchall()
+    # The run that ended is closed before the next one starts.
+    assert [row[0] for row in run] == ["stopped"]
+
+
+def test_a_documents_only_run_keeps_the_report_page_limits(
+    client: TestClient, seeded_db: tuple[Path, Path, int], no_crawl: list[Any]
+) -> None:
+    scan_id = _interrupted(seeded_db[0], waiting=False)
+    _missed(seeded_db[0], scan_id)
+    response = client.post(
+        f"/api/scans/{scan_id}/continue",
+        json={"visit_pages": False, "max_pages": 20, "all_documents": True},
+    )
+    assert response.status_code == 202, response.text
+    config = no_crawl[-1]
+    assert config.visit_pages is False
+    assert (config.max_pages, config.max_depth, config.max_documents) == (50, 4, None)
+    assert _queued(seeded_db[0], scan_id) == set()
+
+
+def test_a_run_that_would_do_nothing_is_refused(
+    client: TestClient, seeded_db: tuple[Path, Path, int], no_crawl: list[Any]
+) -> None:
+    scan_id = _interrupted(seeded_db[0], waiting=False)
+    _missed(seeded_db[0], scan_id)
+    response = client.post(
+        f"/api/scans/{scan_id}/continue", json={"visit_pages": False, "check_documents": False}
+    )
+    assert response.status_code == 422
+    assert response.json()["fields"] == ["visit_pages", "check_documents"]
+    assert no_crawl == []
+
+
+def test_a_run_limit_out_of_range_is_refused_by_name(
+    client: TestClient, seeded_db: tuple[Path, Path, int], no_crawl: list[Any]
+) -> None:
+    scan_id = _interrupted(seeded_db[0], waiting=False)
+    _missed(seeded_db[0], scan_id)
+    response = client.post(f"/api/scans/{scan_id}/continue", json={"max_pages": 0})
+    assert response.status_code == 422
+    assert response.json()["fields"] == ["max_pages"]
+    assert no_crawl == []
+
+
+def test_a_sign_in_report_that_missed_pages_is_not_continued(
+    client: TestClient, seeded_db: tuple[Path, Path, int], no_crawl: list[Any]
+) -> None:
+    scan_id = _interrupted(seeded_db[0], waiting=False, config={"resumable": False})
+    _missed(seeded_db[0], scan_id)
+    assert client.get(f"/api/scans/{scan_id}").json()["continuing"]["can_continue"] is False
+    assert client.post(f"/api/scans/{scan_id}/continue").status_code == 409
+    assert no_crawl == []

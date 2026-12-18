@@ -401,6 +401,36 @@ def test_a_site_password_is_asked_for_by_name_and_sent_once() -> None:
     assert "s3cret" not in str(seen[0].url)
 
 
+def test_continuing_sends_only_the_choices_changed_under_the_server_names() -> None:
+    """``axcess scan continue 2 --no-pages --every-document``: the server's
+    defaults are the command's, so only what was changed is sent."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(202, json={"scan_id": 2})
+
+    action = _action("scan continue")
+    run_action(
+        action,
+        action.input(report=2, pages=False, every_document=True, max_depth=4),
+        SERVER,
+        client="command-line",
+        transport=httpx.MockTransport(handler),
+    )
+    assert seen[0].url.path == "/api/scans/2/continue"
+    assert json.loads(seen[0].content) == {
+        "visit_pages": False,
+        "all_documents": True,
+        "max_depth": 4,
+    }
+
+
+def test_continuing_refuses_two_answers_for_one_limit() -> None:
+    with pytest.raises(ValidationError, match="page limit or every page"):
+        _action("scan continue").input(report=2, max_pages=10, every_page=True)
+
+
 # ------------------------------------------------------- finding the server
 
 

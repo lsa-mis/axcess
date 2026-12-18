@@ -3670,8 +3670,9 @@ ACTIONS: tuple[Action[Any], ...] = (
     ),
     Action(
         name="scan continue",
-        summary="Continue a scan: visit the pages and check the documents a report missed (over "
-        "its limits, or not reached before it ended), and add them to the same report.",
+        summary="Continue a scan: visit the pages a report found but did not visit, and check the "
+        "documents it did not check (over its limits, or not reached before it ended), and add "
+        "them to the same report.",
         input=ContinueScan,
         method="POST",
         path="/api/scans/{scan_id:int}/continue",
@@ -3681,9 +3682,10 @@ ACTIONS: tuple[Action[Any], ...] = (
         confirm=lambda given: (
             f"Continue report #{given.report}? Axcess "
             + {
-                (True, True): "visits the pages and checks the documents this report missed",
-                (True, False): "visits the pages this report missed",
-                (False, True): "checks the documents this report missed",
+                (True, True): "visits the pages this report found but did not visit and "
+                "checks the documents it did not check",
+                (True, False): "visits the pages this report found but did not visit",
+                (False, True): "checks the documents this report did not check",
                 (False, False): "has nothing to do: choose pages, documents or both",
             }[(given.pages, given.documents)]
             + ", with the settings it started with and the limits you gave, and adds them to "

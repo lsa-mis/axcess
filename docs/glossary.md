@@ -349,7 +349,8 @@ start page than the scan was set to follow), blocked (the site's robots.txt
 asked scanners to stay out, or it is a link a scan never follows, such as
 Sign out), or not reached before the scan ended (it was stopped or failed).
 It gives counts only, not a list. Reports from before these pages were
-counted say "Not recorded".
+counted say "Not recorded". [Continue scan](#continue-scan) can visit them
+and add them to the same report.
 
 ### When a scan does not complete
 
@@ -357,15 +358,45 @@ How a scan that did not complete ended, as the Reports list shows it:
 
 | Status | What happened | What you can do |
 | --- | --- | --- |
-| Stopped | A person pressed Stop. The pages it had not reached yet are dropped. | **Scan again** makes a new report. |
-| Not finished | Axcess closed during the scan. The pages it had not reached yet are kept. | **Continue scan** carries on the same report, with the settings it started with. |
+| Stopped | A person pressed Stop. The scan stops visiting pages, and the report keeps what it found. | **Continue scan**, under "Pages visited", visits the pages it found but did not visit. **Scan again** makes a new report. |
+| Not finished | Axcess closed during the scan. The pages it had not reached yet are kept. | **Continue scan** carries on the same report. The Reports list shows it in the report's row. |
 
 Both are still reports when they saved a page. **Scan again** always makes
 a new report: it never continues an older one (since 2026-11-20). A
-sign-in scan cut off this way cannot be continued, because its signed-in
-browser closed with Axcess. When a report is continued, Axcess also checks
-the files it had not finished checking, and files the version that started
-the report could not open yet (such as Google Docs before 2026-11-18).
+sign-in scan cannot be continued, because its signed-in browser closed
+when the scan ended. When a report is continued, Axcess also checks the
+files it had not finished checking, and files the version that started the
+report could not open yet (such as Google Docs before 2026-11-18).
+
+### Continue scan
+
+Adds to a report the pages it found but did not visit and the documents it
+did not check, without starting a new report (since 2026-12-18). It is
+offered under "Pages visited" in the report summary, under "Could not
+check" on the Documents tab, and in the Reports list for a report that is
+[not finished](#when-a-scan-does-not-complete). Each shows only when the
+report has something left to visit or check: pages over its page limit,
+beyond its link depth, or not reached before it ended, and documents over
+its document limit, not checked before it ended, or whose download got no
+answer in time. Pages that could not be loaded are tried again.
+
+Continue scan opens a dialog. You choose whether to visit the pages, check
+the documents, or both, and the limits for this [run](#run): "Maximum
+pages to add", "Maximum link depth" and "Maximum documents to download". Every
+other setting stays the report's own (its checks, WCAG version, scope and
+browser name), because the report's evidence so far was gathered with
+them. A report made with a sign-in cannot be continued. The command is
+`axcess scan continue`.
+
+### Run
+
+One time a scan ran for a report. A report has one run, and one more each
+time [Continue scan](#continue-scan) carries it on. Each run has its own
+limits: "Maximum pages to add" counts only the pages that run adds. When a
+report has more than one run, "How this scan ran" lists them in place of
+the page limit and link depth: when each started, its limits, how many
+pages it added, and how it ended. The Reports list's "Scanned" column shows
+when the latest run ended.
 
 ### Waiting for connection
 

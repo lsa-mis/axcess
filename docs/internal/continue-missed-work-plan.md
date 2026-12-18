@@ -49,4 +49,8 @@ report's own: its evidence so far was gathered with them.
 | 1. `scan_runs` migration, storage, run start in `run_crawl`, coverage by run | done |
 | 2. Missed work counts, wider eligibility, request options, queueing, route, action catalogue | done |
 | 3. Frontend: dialog, summary line, Documents line, runs in "How this scan ran" | done |
-| 4. Tests (not run until a merge is asked for), docs | in progress |
+| 4. Tests (not run until a merge is asked for), docs | done: tests written, not run yet |
+
+Left for a merge: run the gates in AGENTS.md ("Verification"), which have
+not run on this branch, and try the feature on a real report in the app
+(stop a scan early, then Continue scan with a larger page limit).
