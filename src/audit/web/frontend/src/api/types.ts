@@ -58,6 +58,74 @@ export interface ContinueScanSignIn {
   password: string;
 }
 
+/** `POST /api/scans/{id}/continue`: what this run does (`ContinueScanRequest`
+ *  in audit/web/continuing.py). A limit left out is the report's own. */
+export interface ContinueScanChoices {
+  visit_pages: boolean;
+  check_documents: boolean;
+  /** The most pages this run adds. */
+  max_pages?: number;
+  all_pages?: boolean;
+  max_depth?: number;
+  max_documents?: number;
+  all_documents?: boolean;
+}
+
+/** Pages found this many clicks from the start page. */
+export interface DepthCount {
+  depth: number;
+  pages: number;
+}
+
+/** What Continue scan can add to one report, and the limits it starts from
+ *  (`ContinueOptions` in audit/web/continuing.py). */
+export interface ContinueOptions {
+  /** False for a report made with a sign-in: its signed-in browser closed. */
+  can_continue: boolean;
+  /** Found within the link depth and not visited: over the page limit, or
+   *  not reached before the scan ended. */
+  pages_waiting: number;
+  /** Pages whose load failed with an error; tried again with the pages. */
+  pages_failed: number;
+  /** Found beyond the link depth, by depth. */
+  pages_beyond_depth: DepthCount[];
+  documents: {
+    /** Over the scan's "Maximum documents to download". */
+    limit: number;
+    /** Not checked before the scan ended, or the check ran into an error. */
+    not_checked: number;
+    /** The download got no answer in time. */
+    timed_out: number;
+    /** Waiting to be checked when Axcess closed mid-scan. */
+    waiting: number;
+  };
+  /** Whether the report checked documents at all. */
+  documents_checked: boolean;
+  /** The report's latest limits; null means no limit. */
+  max_pages: number | null;
+  max_depth: number;
+  max_documents: number | null;
+  /** The start address had a user name and password, asked for again. */
+  sign_in_needed: boolean;
+}
+
+/** One run of a scan (`ScanRun` in audit/db/scan_runs.py): the first, then
+ *  one for each time Continue scan carried the report on. */
+export interface ScanRun {
+  run: number;
+  started_at: string | null;
+  /** Null for the latest run while it runs. */
+  finished_at: string | null;
+  ended: ScanEndReason;
+  /** Null means no limit; 0 means the run checked documents only. */
+  page_limit: number | null;
+  depth_limit: number | null;
+  /** Null means no limit. */
+  document_limit: number | null;
+  pages_at_start: number;
+  pages_added: number;
+}
+
 /** A rule check by its pipeline key (labels: RULE_CHECK_TOOL in lib/terms.ts). */
 export type RuleCheck = "axe" | "alfa";
 
@@ -210,6 +278,9 @@ export interface ScanCoverage {
   depth_limit: number | null;
   /** Why the pages found were not visited; null when not counted. */
   unvisited: UnvisitedCounts | null;
+  /** Each run, first to latest (migration 0053). Absent from an older
+   *  server: read as one run. */
+  runs?: ScanRun[];
 }
 
 export interface ScanDetail extends ScanSummary {
@@ -231,6 +302,9 @@ export interface ScanDetail extends ScanSummary {
   /** How much of the site this scan covered, as facts rather than a
    *  "partial" or "full" label (src/audit/db/reports.py, ScanCoverage). */
   coverage: ScanCoverage;
+  /** What Continue scan can add; null while the scan runs or for a
+   *  protected report. Absent from an older server. */
+  continuing?: ContinueOptions | null;
   blocked: null | {
     status_code: number;
     title: string | null;

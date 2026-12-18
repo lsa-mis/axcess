@@ -802,7 +802,6 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
                   <ContinueScanButton
                     scanId={completed.id}
                     site={label}
-                    signInNeeded={completed.start_address_sign_in}
                   />
                 ) : (
                   <ScanAgainLink scanId={completed.id} site={label} look="link" />
@@ -820,7 +819,6 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
                 <ContinueScanButton
                   scanId={site.most_recent.id}
                   site={label}
-                  signInNeeded={site.most_recent.start_address_sign_in}
                 />
               ) : (
                 <ScanAgainLink scanId={site.most_recent.id} site={label} look="link" />

@@ -1,4 +1,5 @@
 import type {
+  ContinueScanChoices,
   ContinueScanSignIn,
   DocumentHiddenLinksResponse,
   DocumentLinkStates,
@@ -619,10 +620,10 @@ export const api = {
    * start address had a user name and password needs them again in
    * `signIn` (422 without them).
    */
-  continueScan: (id: number, signIn?: ContinueScanSignIn) =>
+  continueScan: (id: number, signIn?: ContinueScanSignIn, choices?: ContinueScanChoices) =>
     request<{ scan_id: number }>(`/api/scans/${id}/continue`, {
       method: "POST",
-      ...(signIn ? { body: JSON.stringify(signIn) } : {}),
+      ...(signIn || choices ? { body: JSON.stringify({ ...choices, ...signIn }) } : {}),
     }),
   cancelScan: (id: number) =>
     request<{ ok: boolean; stopped: boolean }>(`/api/scans/${id}/cancel`, { method: "POST" }),
