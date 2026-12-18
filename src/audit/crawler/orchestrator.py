@@ -79,7 +79,7 @@ from audit.crawler.url_policy import (
     stored_host_pattern,
     stored_subdomain_rule,
 )
-from audit.db import crawl_coverage, queue, repo
+from audit.db import crawl_coverage, queue, repo, scan_runs
 from audit.db.reports import end_scan
 from audit.db.schema import write_batch
 from audit.extractor.downloader import (
@@ -133,6 +133,12 @@ class CrawlConfig:
     # ``None`` is no page limit: the crawl ends when it runs out of in-scope
     # pages within ``max_depth`` (New scan's "Scan every page it finds").
     max_pages: int | None = 500
+    # False for a Continue scan run that only checks the documents the
+    # report missed (audit.web.continuing): no page is queued or visited,
+    # the sitemap is not read, and the counts of pages not visited stay as
+    # the last run that visited pages left them. Not stored on the scan:
+    # it describes one run, and scan_runs records it (max_pages 0).
+    visit_pages: bool = True
     max_depth: int = 10
     # Read sitemap.xml, and the sitemaps robots.txt names. A page that
     # nothing links to is otherwise invisible to the crawl. Links come first
@@ -599,6 +605,16 @@ async def run_crawl(
     # stored config. Read them back so every engine below uses the version
     # the report will claim, and the scope covers what the report covered.
     config = _keep_stored_fixed_settings(conn, scan_id, config)
+    # Each run keeps its own limits: the page and document limits count one
+    # run (``CrawlSummary.pages_fetched`` starts at 0), so a continued
+    # report's "How this scan ran" lists them run by run (migration 0053).
+    scan_runs.begin(
+        conn,
+        scan_id,
+        max_pages=config.max_pages if config.visit_pages else 0,
+        max_depth=config.max_depth,
+        max_documents=config.max_documents,
+    )
     scope = url_policy.build_scope(
         normalized_seed,
         whole_host=config.whole_host,
@@ -614,7 +630,8 @@ async def run_crawl(
     # Only with work still waiting, the same rule ``_ensure_scan`` adopts an
     # interrupted scan by: Stop empties the queue but keeps failed jobs, and
     # a stopped scan taken over by a new run must not start crawling again.
-    _retry_failed_pages(conn, scan_id)
+    if config.visit_pages:
+        _retry_failed_pages(conn, scan_id)
     # If we're reusing a scan whose queue was built under different scope
     # rules (e.g. path-scope was added after the scan started, or the user
     # re-submitted the seed with a tighter prefix), drop pending jobs that
@@ -648,8 +665,9 @@ async def run_crawl(
                     "to scan it."
                 ),
             )
-    _seed_queue(conn, scan_id, entry_url)
-    if config.search and config.search.page_url:
+    if config.visit_pages:
+        _seed_queue(conn, scan_id, entry_url)
+    if config.visit_pages and config.search and config.search.page_url:
         if not search_url_allowed(config.search, config.seed_url, whole_host=config.whole_host):
             raise ValueError("Search page must be inside the scan scope.")
         _seed_queue(conn, scan_id, url_policy.normalize(config.search.page_url))
@@ -877,7 +895,10 @@ async def run_crawl(
                 summary.resolved = synth.resolved
             except Exception as exc:
                 log.warning("synthesize.failed", scan_id=scan_id, error=str(exc))
-        _count_unvisited(ctx)
+        # A documents-only run learned nothing about the pages, so the
+        # counts of pages not visited stay as the last run left them.
+        if config.visit_pages:
+            _count_unvisited(ctx)
         _finalize_scan(conn, scan_id, summary)
         _log_crawl_ended(
             conn,
@@ -1821,6 +1842,9 @@ async def _build_semantic_analyzers(
 
 async def _worker(ctx: _WorkerContext) -> None:
     """Lease and process jobs until both queue and peers are idle."""
+    # A documents-only run visits no page; the document check runs after.
+    if not ctx.config.visit_pages:
+        return
     while True:
         if ctx.browser_closed:
             return
@@ -2922,8 +2946,16 @@ def _reads_sitemaps(config: CrawlConfig) -> bool:
     through the signed-in browser's request client), but it is
     ``documents_signed_in``, so both are checked. The report says "A scan
     that signs in does not read the sitemap".
+
+    Nor for a Continue scan run that only checks documents: it visits no
+    page, so it has no use for the sitemap's addresses.
     """
-    return config.read_sitemaps and not config.browser_only and not config.documents_signed_in
+    return (
+        config.read_sitemaps
+        and config.visit_pages
+        and not config.browser_only
+        and not config.documents_signed_in
+    )
 
 
 def _set_event() -> asyncio.Event:

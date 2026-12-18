@@ -1743,8 +1743,10 @@ def create_app(
                 _scan_progress(
                     conn,
                     scan_id,
-                    page_limit=coverage.page_limit,
-                    pages_saved=coverage.pages_visited,
+                    # The running run's own: a continued run's page limit
+                    # counts the pages it adds (migration 0053).
+                    page_limit=coverage.run_page_limit(),
+                    pages_saved=coverage.pages_this_run(),
                 )
                 if scan["status"] == "running"
                 else None
