@@ -130,6 +130,11 @@ merge.
   **Standard** (the level, the WCAG version and the rule check tool),
   **Checks on each web page**, and **Documents** (the document check and its
   settings). The forms question is now last in its part.
+- Every scroll bar in the app, the page's own included, looks like the one
+  over a wide table: a thin steel-blue bar that is always shown and turns
+  navy under the pointer (light blue in dark). The grey bars with arrow
+  buttons are gone. The bar has at least 3:1 contrast on every background
+  it sits on.
 
 - Scans without a window now run the full Chromium, the same browser as a
   visible window, instead of Playwright's stripped-down headless build,

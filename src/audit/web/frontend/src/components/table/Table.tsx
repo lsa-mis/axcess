@@ -387,10 +387,11 @@ export function TableRegion({
           2026-11-16). Shown only while the table scrolls. It is the
           browser's own scroll bar, on a strip as wide as the region with a
           track as wide as the table, kept in step with the region (the
-          effect above), and styled thin and always visible
-          (.ax-scrollbar in styles.css), so it does not fade away as
-          overlay scroll bars do on a Mac. Its target size, contrast and
-          forced-colours behaviour are set out there.
+          effect above), and drawn as every scroll bar in the app is (the
+          scroll bar block in styles.css): thin and always visible, so it
+          does not fade away as overlay scroll bars do on a Mac. Its target
+          size, contrast and forced-colours behaviour are set out there.
+          `data-table-scrollbar` is how the UI tests find it.
           It is for the pointer only, as a browser's own scroll bar is: a
           scroll bar is never a Tab stop. The keyboard way to scroll is to
           focus the scrolling box and use the arrow keys, and the region
@@ -411,7 +412,8 @@ export function TableRegion({
           ref={setTop}
           aria-hidden="true"
           tabIndex={-1}
-          className={cn("ax-scrollbar overflow-x-auto overflow-y-hidden", CARD_EDGE)}
+          data-table-scrollbar=""
+          className={cn("overflow-x-auto overflow-y-hidden", CARD_EDGE)}
         >
           <div style={{ width: scrollWidth, height: 1 }} />
         </div>

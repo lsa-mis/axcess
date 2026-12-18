@@ -234,8 +234,8 @@ export function CurrentAlt({ image }: { image: ReportImage }) {
  * (SC 4.1.3 Status Messages, Level AA).
  *
  * Zoomed, the picture scrolls inside its own box, sideways and up and down,
- * with the app's scroll bars (.ax-scrollbar in styles.css: 24px, always
- * shown, 3:1 contrast), the style first made for wide tables. While it
+ * with the app's scroll bars (the scroll bar block in styles.css: 24px,
+ * always shown, 3:1 contrast), the style every scroll area in the app has. While it
  * scrolls, the box is a region named "…, zoomed in" in the Tab order, so
  * the arrow keys scroll it (SC 2.1.1 Keyboard, Level A), as a wide table's
  * region does. Fitted, it is a plain box with no role, name or Tab stop: a
@@ -347,7 +347,7 @@ export function ImageViewer({ image, onClose }: { image: ReportImage | null; onC
               aria-label={zoomed ? `${name}, zoomed in` : undefined}
               // In the Tab order only while it scrolls (see the comment above).
               tabIndex={zoomed ? 0 : -1}
-              className="ax-scrollbar max-h-[65vh] overflow-auto rounded-xs focus:outline-none focus-visible:shadow-focus"
+              className="max-h-[65vh] overflow-auto rounded-xs focus:outline-none focus-visible:shadow-focus"
             >
               <img
                 ref={picture}

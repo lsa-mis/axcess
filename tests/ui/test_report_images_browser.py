@@ -32,6 +32,7 @@ from ._dialogs import escape_then_press_at_once
 from .test_accessibility_axe import _render_violations, _run_axe
 from .test_control_text_purpose import _vague_controls
 from .test_report_images import _Gate, _other_report, _photo, _set_scan_status
+from .test_table_scrollbar import _SCROLLBAR_HEIGHT
 
 pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 
@@ -399,7 +400,8 @@ async def test_image_viewer_zooms_and_scrolls_by_keyboard(
 
         # Zoomed: the region scrolls both ways and takes a Tab stop.
         await playwright_async.expect(region).to_have_attribute("tabindex", "0")
-        assert "ax-scrollbar" in (await region.get_attribute("class") or "")
+        # With the app's scroll bars: every scroll area has them (styles.css).
+        assert await page.evaluate(_SCROLLBAR_HEIGHT) == "24px"
         sizes = await region.evaluate(
             "el => [el.scrollWidth > el.clientWidth, el.scrollHeight > el.clientHeight]"
         )
