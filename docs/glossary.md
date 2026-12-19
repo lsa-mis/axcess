@@ -390,7 +390,10 @@ beyond its link depth, or not reached before it ended, and documents over
 its document limit, not checked before it ended, or whose download got no
 answer in time, and Google files that need a Google sign-in. Pages that
 could not be loaded are tried again when trying again may help: no answer,
-a busy server, or a [bot check](#bot-check) (since 2026-12-19). It is one sentence that ends with the
+a busy server, or a [bot check](#bot-check) (since 2026-12-19). Sitemaps
+the report's pages point to that no run read yet (the scan was stopped, or
+reached its sitemap limits) are read first, and the pages they list are
+visited (since 2026-12-19). It is one sentence that ends with the
 action, such as "72 pages not visited yet, continue scan." (since
 2026-12-19), and it looks like a link but opens a dialog.
 

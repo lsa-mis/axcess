@@ -93,7 +93,7 @@ from audit.crawler.orchestrator import (
 )
 from audit.crawler.render_detect import BotCheckService
 from audit.crawler.start_sign_in import StartSignIn, sign_in_for
-from audit.db import crawl_coverage, scan_runs
+from audit.db import crawl_coverage, scan_runs, sitemap_places
 from audit.db.linked_files import MISSED_REASONS, count_needing_google, reopen_for_continuing
 from audit.db.reports import scan_coverage
 from audit.web.scan_settings import PUBLIC_MAX_PAGES, limit_refusal, snapshot_from_config
@@ -387,6 +387,11 @@ class ContinueOptions(BaseModel):
     #: The report's latest "Scanning browser window", where the dialog's
     #: choice starts.
     browser_window: BrowserWindow = "hidden"
+    #: Sitemaps the report's pages point to that no run read yet (stopped,
+    #: over the sitemap caps or time limit): the run reads them first, and
+    #: finds the pages they list (``sitemap_places``). 0 for a report made
+    #: before they were kept; its run finds them in its saved pages.
+    sitemaps_not_read: int = 0
     #: Found beyond the link depth, by depth. A deeper "Maximum link depth"
     #: adds the pages at each depth it reaches.
     pages_beyond_depth: list[DepthCount]
@@ -409,6 +414,7 @@ class ContinueOptions(BaseModel):
         return (
             self.pages_waiting
             + self.pages_failed
+            + self.sitemaps_not_read
             + sum(count.pages for count in self.pages_beyond_depth)
             + documents.limit
             + documents.not_checked
@@ -547,6 +553,7 @@ def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> Conti
         pages_failed=failed,
         pages_not_scanned=_not_scanned(conn, scan_id),
         browser_window=_browser_window(settings.show_browser, settings.minimize_browser),
+        sitemaps_not_read=sitemap_places.count_not_read(conn, scan_id),
         pages_beyond_depth=beyond,
         documents=_missed_documents(conn, scan_id),
         documents_checked=not settings.skip_documents,

@@ -72,7 +72,13 @@ from audit.crawler.render_detect import (
 )
 from audit.crawler.robots import RobotsChecker
 from audit.crawler.search import SearchConfig, SearchExplorer, search_url_allowed
-from audit.crawler.sitemap import FolderQueue, SitemapPlace, SitemapReader, sitemap_hints
+from audit.crawler.sitemap import (
+    FolderQueue,
+    SitemapHints,
+    SitemapPlace,
+    SitemapReader,
+    sitemap_hints,
+)
 from audit.crawler.start_sign_in import StartSignIn, split_start_address, strip_userinfo
 from audit.crawler.style_snapshot import SheetRef, StoredStyles, StyleSnapshot
 from audit.crawler.url_policy import (
@@ -81,7 +87,7 @@ from audit.crawler.url_policy import (
     stored_host_pattern,
     stored_subdomain_rule,
 )
-from audit.db import crawl_coverage, queue, repo, scan_runs
+from audit.db import crawl_coverage, queue, repo, scan_runs, sitemap_places
 from audit.db.reports import end_scan
 from audit.db.schema import write_batch
 from audit.extractor.downloader import (
@@ -1781,6 +1787,10 @@ class _WorkerContext:
     # sitemap, as in a context built for a test.
     sitemap_reader: SitemapReader | None = None
     sitemap_folders: FolderQueue | None = None
+    # A report made before migration 0055 kept no list of where its pages
+    # pointed: the folder reader first finds it again in the page code the
+    # report saved (``_recall_sitemap_places``).
+    recall_saved_pages: bool = False
     # Set while the folder reader is not reading (waiting, or not started).
     sitemap_idle: asyncio.Event = field(default_factory=lambda: _set_event())
     sitemap_task: asyncio.Task[None] | None = None
@@ -2974,7 +2984,9 @@ async def _enqueue_children(
     # Where the page says its site's sitemaps are: a sitemap file it names,
     # or its site's home folder (_read_folder_sitemaps).
     if ctx.sitemap_folders is not None:
-        ctx.sitemap_folders.add_hints(sitemap_hints(base_url, body))
+        taken = ctx.sitemap_folders.add_hints(sitemap_hints(base_url, body))
+        # Kept, so a continued run reads what this one does not get to.
+        sitemap_places.record(ctx.conn, ctx.scan_id, taken)
 
 
 async def _consider_url(
@@ -3080,21 +3092,90 @@ def _start_sitemap_reading(ctx: _WorkerContext, client: httpx.AsyncClient, seed_
 
     One reader for the whole crawl, so its caps are the crawl's and no file
     is read twice. Names tried in a folder, and a sitemap a page links to,
-    follow robots.txt unless the scan ignores it. A crawl that continues a
-    report starts with the folders of every address the report found, as
-    guesses: what the report's pages pointed to is not stored, and its
-    sitemaps' pages are already in the report. A crawl whose link depth
+    follow robots.txt unless the scan ignores it. A crawl whose link depth
     reaches no sitemap page reads only the start's sitemaps, as before, for
     the report's counts.
+
+    A crawl that continues a report (the developer, 2026-12-19: "when doing
+    continue scans, if sitemap is not scanned you need to scan it") starts
+    with what the report's pages pointed to and no run read yet: a run that
+    was stopped, reached its sitemap caps or time limit, or closed with the
+    app, left them (``sitemap_places``, migration 0055). They come first,
+    as where a page points always does. The ones read are not read again,
+    nor guessed: their pages are already in the report, and Continue scan
+    visits them. Then the folders of every address the report found, as
+    guesses. A report made before 0055 kept no such list; the folder reader
+    finds it again in the page code the report saved
+    (``_recall_sitemap_places``).
     """
     allowed = ctx.robots.allowed if not ctx.config.ignore_robots else _always_allowed
     ctx.sitemap_reader = SitemapReader(client, throttle=ctx.limiter.throttle, allowed=allowed)
     if ctx.config.max_depth < _SITEMAP_DEPTH:
         return
     folders = FolderQueue(seed_url, ctx.scope.path_prefix)
+    for url in sitemap_places.read_places(ctx.conn, ctx.scan_id):
+        folders.already_read(url)
+    folders.add_hints(sitemap_places.not_read(ctx.conn, ctx.scan_id))
     for url in crawl_coverage.known_addresses(ctx.conn, scan_id=ctx.scan_id):
         folders.add_address(url)
+    if not sitemap_places.kept(ctx.conn, ctx.scan_id):
+        if _has_saved_pages(ctx.conn, ctx.scan_id):
+            ctx.recall_saved_pages = True
+        else:
+            sitemap_places.mark_kept(ctx.conn, ctx.scan_id)
     ctx.sitemap_folders = folders
+
+
+def _has_saved_pages(conn: sqlite3.Connection, scan_id: int) -> bool:
+    """Whether a page of ``scan_id`` has its page code saved."""
+    row = conn.execute(
+        "SELECT 1 FROM pages WHERE scan_id = ? AND rendered_html IS NOT NULL LIMIT 1", (scan_id,)
+    ).fetchone()
+    return row is not None
+
+
+#: Saved pages read at a time when a report's places are found again.
+_RECALL_BATCH = 50
+
+
+async def _recall_sitemap_places(ctx: _WorkerContext, places: FolderQueue) -> None:
+    """Find again where a report's pages point, from the page code it saved.
+
+    For a report made before migration 0055, which kept no list: without
+    it, its continued run would never come back to the sitemaps its first
+    run did not get to. Each saved page is read as it was when visited
+    (``sitemap_hints``), off the event loop, a batch at a time; what is
+    found is kept, so the next run does not read the pages again. A page
+    with no saved copy (the scan chose not to store rendered pages) adds
+    nothing. Stopped before the end, it starts again next time.
+    """
+    after = 0
+    found = 0
+    while True:
+        batch = list(
+            sitemap_places.saved_pages(ctx.conn, ctx.scan_id, after=after, limit=_RECALL_BATCH)
+        )
+        if not batch:
+            break
+        for hints in await asyncio.to_thread(_hints_of_saved_pages, batch):
+            taken = places.add_hints(hints)
+            sitemap_places.record(ctx.conn, ctx.scan_id, taken)
+            found += len(taken.sitemaps) + len(taken.homes)
+        after = batch[-1][0]
+    sitemap_places.mark_kept(ctx.conn, ctx.scan_id)
+    log.info("crawl.sitemap_places_recalled", scan_id=ctx.scan_id, places=found)
+
+
+def _hints_of_saved_pages(batch: list[tuple[int, str, bytes]]) -> list[SitemapHints]:
+    """Where each saved page points; a copy that cannot be read is skipped."""
+    hints: list[SitemapHints] = []
+    for _page_id, url, saved in batch:
+        try:
+            body = gzip.decompress(saved)
+        except (OSError, EOFError):
+            continue
+        hints.append(sitemap_hints(url, body))
+    return hints
 
 
 async def _always_allowed(_url: str) -> bool:
@@ -3178,6 +3259,8 @@ async def _read_folder_sitemaps(ctx: _WorkerContext) -> None:
     reader, places = ctx.sitemap_reader, ctx.sitemap_folders
     if reader is None or places is None:
         return
+    if ctx.recall_saved_pages:
+        await _recall_sitemap_places(ctx, places)
     await ctx.sitemap_read.wait()
     try:
         # A closed browser ends the crawl (the app quitting, or a crash):
@@ -3202,6 +3285,8 @@ async def _read_folder_sitemaps(ctx: _WorkerContext) -> None:
             await ctx.connection.wait_until_back()
             try:
                 urls = await _read_place(ctx, reader, place)
+                # Kept as read, so a continued run does not read it again.
+                sitemap_places.mark_read(ctx.conn, ctx.scan_id, place.url)
                 if urls:
                     new = await _record_sitemap_addresses(ctx, urls)
                     log.info(

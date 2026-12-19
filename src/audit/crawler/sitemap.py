@@ -623,18 +623,28 @@ class FolderQueue:
         for depth, folder in enumerate(folders_below(url, self._prefix)):
             self._push(depth, SitemapPlace(folder))
 
-    def add_hints(self, hints: SitemapHints) -> None:
+    def add_hints(self, hints: SitemapHints) -> SitemapHints:
         """Queue where a page points: its sitemap files, and its site's home.
 
         A home outside the scan's folder is left out: the one above it is
         read at the start (``sitemap_folders``), and one beside it lists
-        only pages the scan leaves out.
+        only pages the scan leaves out. Returns what it took, for the crawl
+        to keep (``sitemap_places``).
         """
+        homes = tuple(home for home in hints.homes if self._in_scope(home))
         for sitemap_url in hints.sitemaps:
             self._push(0, SitemapPlace(sitemap_url, "sitemap"))
-        for home in hints.homes:
-            if self._in_scope(home):
-                self._push(urlsplit(home).path.count("/"), SitemapPlace(home, "home"))
+        for home in homes:
+            self._push(urlsplit(home).path.count("/"), SitemapPlace(home, "home"))
+        return SitemapHints(sitemaps=hints.sitemaps, homes=homes)
+
+    def already_read(self, url: str) -> None:
+        """An earlier run of the scan read the place at ``url``: never queue it.
+
+        Nor a guess of the same folder: a home's address is its folder's.
+        """
+        self._waiting.pop(url, None)
+        self._popped.add(url)
 
     def close(self, kind: PlaceKind) -> None:
         """Drop the waiting places of ``kind`` and queue no more: its cap is reached."""

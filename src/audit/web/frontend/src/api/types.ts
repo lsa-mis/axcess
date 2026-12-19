@@ -137,6 +137,9 @@ export interface ContinueOptions {
   /** The report's latest "Scanning browser window". Absent from servers
    *  before 2026-12-19. */
   browser_window?: BrowserWindowChoice;
+  /** Sitemaps the report's pages point to that no run read yet; the run
+   *  reads them first. Absent from servers before 2026-12-19. */
+  sitemaps_not_read?: number;
   /** Found beyond the link depth, by depth. */
   pages_beyond_depth: DepthCount[];
   documents: {

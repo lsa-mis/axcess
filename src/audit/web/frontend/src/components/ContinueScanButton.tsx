@@ -158,10 +158,20 @@ function googleFilesWaiting(options: ContinueOptions): number {
   return options.documents.google_sign_in ?? 0;
 }
 
+/** Sitemaps the report's pages point to that no run read yet. */
+function sitemapsNotRead(options: ContinueOptions): number {
+  return options.sitemaps_not_read ?? 0;
+}
+
 /** Whether the report missed anything Continue scan can visit or check. */
 function missedAnything(options: ContinueOptions): boolean {
   return (
-    pagesNotVisited(options) + options.pages_failed + documentsNotChecked(options) + googleFilesWaiting(options) > 0
+    pagesNotVisited(options) +
+      options.pages_failed +
+      sitemapsNotRead(options) +
+      documentsNotChecked(options) +
+      googleFilesWaiting(options) >
+    0
   );
 }
 
@@ -209,6 +219,9 @@ export function ContinueMissed({ scan, part }: { scan: ScanDetail; part: "pages"
         ]
       : [
           pages > 0 ? `${plural(pages, "page", "pages")} not visited yet` : null,
+          sitemapsNotRead(options) > 0
+            ? `${plural(sitemapsNotRead(options), "sitemap", "sitemaps")} not read yet`
+            : null,
           documents + google > 0 ? `${plural(documents + google, "document", "documents")} not checked yet` : null,
         ]
   ).filter((fact): fact is string => fact !== null);
@@ -435,6 +448,15 @@ function limitError(label: string, value: number, max: number): string | undefin
  *   that page says it starts a new report. If the sign-in ends without a
  *   run, the form comes back with the choices as they were, under a line
  *   that says what happened (SC 4.1.3 Status Messages, Level AA).
+ * - Sitemaps not read yet (the developer, 2026-12-19: "when doing continue
+ *   scans, if sitemap is not scanned you need to scan it"): the sitemaps the
+ *   report's pages point to that no run read, counted in the Pages switch's
+ *   hint, since reading them is part of visiting pages and finds pages the
+ *   counts above cannot include yet. Not a switch of its own: the run always
+ *   reads them when it visits pages, so a second control would only turn
+ *   off half of one job (one control, one job). The summary's Continue
+ *   scan sentence counts them too, so a report whose pages were all
+ *   visited still offers to read them.
  * - Why pages were not scanned (the developer's request, 2026-12-19: "on
  *   page could not scan we also list a reason somewhere ... maybe in the
  *   continue scan dialogue"): a list in the Pages group, under its switch,
@@ -478,7 +500,7 @@ function ContinueScanForm({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const caps = PUBLIC_POLICY.caps;
-  const pagesMissed = pagesNotVisited(options) + options.pages_failed;
+  const pagesMissed = pagesNotVisited(options) + options.pages_failed + sitemapsNotRead(options);
   const googleFiles = googleFilesWaiting(options);
   const documentsMissed = documentsNotChecked(options);
   const [visitPages, setVisitPages] = useState(pagesMissed > 0);
@@ -533,6 +555,9 @@ function ContinueScanForm({
       : "No page found within the link depth is waiting.",
     options.pages_failed > 0
       ? `${plural(options.pages_failed, "page", "pages")} that could not be loaded ${options.pages_failed === 1 ? "is" : "are"} tried again.`
+      : null,
+    sitemapsNotRead(options) > 0
+      ? `${plural(sitemapsNotRead(options), "sitemap", "sitemaps")} the pages point to ${sitemapsNotRead(options) === 1 ? "was" : "were"} not read yet. The run reads ${sitemapsNotRead(options) === 1 ? "it" : "them"} first and visits the pages ${sitemapsNotRead(options) === 1 ? "it lists" : "they list"}.`
       : null,
     "Pages the run finds on the way are visited too.",
   ]
