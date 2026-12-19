@@ -1,5 +1,8 @@
 """Continue scan for the pages and documents a report missed (2026-12-18).
 
+Since 2026-12-19 a run may sign in to Google, and then also checks the
+Google files that needed a sign-in.
+
 audit.web.continuing: any report that missed pages (over its page limit,
 not reached before it was stopped, beyond its link depth) or documents
 (over the document limit, not checked before it ended, no answer in time)
@@ -264,6 +267,87 @@ def test_the_run_limits_replace_only_the_parts_it_keeps() -> None:
         kept, continuing.ContinueScanRequest(visit_pages=False, max_pages=50, max_depth=4)
     )
     assert kept == {"max_pages": 2, "max_depth": 2, "max_documents": 1}
+
+
+# --- a run signed in to Google (2026-12-19) ----------------------------------------
+
+DOC = "https://docs.google.com/document/d/1ZgSJQ3EuyzIiNEN2C2xdgm_eAQ2sVBkGIBLPiWEBMkE/edit"
+
+
+def _google_file(
+    conn: sqlite3.Connection, scan_id: int, *, file_type: str = "google_doc", status: int = 401
+) -> int:
+    """A Google file that sent Google's sign-in page (HTTP 401), or another error."""
+    cur = conn.execute(
+        "INSERT INTO linked_files (scan_id, url, file_type, found_by, status, reason, "
+        "http_status) VALUES (?, ?, ?, 'host', 'could_not_check', 'http_error', ?)",
+        (scan_id, f"{DOC}?{file_type}{status}", file_type, status),
+    )
+    return int(cur.lastrowid or 0)
+
+
+def _status(conn: sqlite3.Connection, file_id: int) -> str:
+    row = conn.execute("SELECT status FROM linked_files WHERE id = ?", (file_id,)).fetchone()
+    return str(row[0])
+
+
+def test_a_report_counts_the_google_files_that_need_a_sign_in(tmp_db: sqlite3.Connection) -> None:
+    scan_id = _scan(tmp_db)
+    _google_file(tmp_db, scan_id)
+    _google_file(tmp_db, scan_id, file_type="google_drive")
+    _google_file(tmp_db, scan_id, status=404)  # a broken link: no sign-in helps
+    # A PDF behind the site's own sign-in: a Google sign-in does not open it.
+    tmp_db.execute(
+        "INSERT INTO linked_files (scan_id, url, file_type, found_by, status, reason, "
+        "http_status) VALUES (?, ?, 'pdf', 'extension', 'could_not_check', 'http_error', 401)",
+        (scan_id, SEED + "private.pdf"),
+    )
+    other = _scan(tmp_db)
+    _google_file(tmp_db, other)
+    options = continuing.continue_options(tmp_db, _row(tmp_db, scan_id))
+    assert options is not None
+    assert options.documents.google_sign_in == 2
+    # Only those files are left, and they make the report one to continue.
+    assert options.missed() == 2
+    assert continuing.can_continue_report(tmp_db, _row(tmp_db, scan_id))
+
+
+def test_only_a_run_signed_in_to_google_reopens_them(tmp_db: sqlite3.Connection) -> None:
+    scan_id = _scan(tmp_db, "interrupted")
+    google = _google_file(tmp_db, scan_id)
+    broken = _google_file(tmp_db, scan_id, status=404)
+    without = continuing.prepare_run(
+        tmp_db, _row(tmp_db, scan_id), None, CrawlConfig(seed_url=SEED)
+    )
+    assert without.documents_reopened == 0
+    assert _status(tmp_db, google) == "could_not_check"
+
+    tmp_db.execute("UPDATE scans SET status = 'interrupted' WHERE id = ?", (scan_id,))
+    request = continuing.ContinueScanRequest(google_sign_in=True)
+    signed_in = continuing.prepare_run(
+        tmp_db, _row(tmp_db, scan_id), request, CrawlConfig(seed_url=SEED, google_sign_in=True)
+    )
+    assert signed_in.documents_reopened == 1
+    assert (_status(tmp_db, google), _status(tmp_db, broken)) == ("pending", "could_not_check")
+
+
+def test_a_google_sign_in_needs_the_documents() -> None:
+    request = continuing.ContinueScanRequest(check_documents=False, google_sign_in=True)
+    assert continuing.choice_refusal(request) == (
+        ["google_sign_in"],
+        continuing.GOOGLE_NEEDS_DOCUMENTS,
+    )
+
+
+def test_a_run_waiting_for_google_keeps_no_start_address_password() -> None:
+    request = continuing.ContinueScanRequest(
+        user_name="ada", password="s3cret", google_sign_in=True
+    )
+    waiting = continuing.ContinueWithGoogle.waiting(7, request, CrawlConfig(seed_url=SEED))
+    assert waiting.request is not None
+    assert (waiting.request.user_name, waiting.request.password) == (None, None)
+    assert waiting.request.google_sign_in is True
+    assert waiting.scan_id == 7
 
 
 # --- each run, and how the report says it ended -----------------------------------

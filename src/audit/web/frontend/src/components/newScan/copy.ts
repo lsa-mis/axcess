@@ -167,6 +167,12 @@ export const SWITCHES = {
     // The sign-in scan's own hint (2026-11-26): the same facts, plus the
     // two windows, which one is for what, and that both browsers' data
     // goes when the scan ends.
+    // Continue scan's own hint (2026-12-19): the same facts for one run,
+    // plus the Google files already waiting for a sign-in (said before it,
+    // by the dialog), and that the report then counts as made with a
+    // sign-in, which decides whether programs may use it (Settings).
+    hintContinue:
+      "Off by default. When on, a browser window opens before this run for you to sign in to Google. Axcess then checks the Google Docs, Slides and Drive files that need a sign-in, in this report and on the pages this run adds, and reads when each Google file was created and last changed. It opens only the Google files the pages link to, as Google’s robots.txt allows, and changes nothing. When the run ends, Axcess signs out and deletes that browser’s data. From then on the report counts as made with a sign-in (Settings, “Reports made with a sign-in”).",
     hintSignInScan:
       "Off by default. When on, after you sign in to the site, a second, separate browser window opens for you to sign in to Google. Axcess then checks Google Docs and Slides that need a sign-in, and reads when each Google Doc, Sheet and Slides file was created and last changed (File, Details). Files kept in Google Drive download with this sign-in too, when robots.txt allows. It opens only the Google files the pages link to, as Google’s robots.txt allows, one each second, and changes nothing. Axcess uses the Google window only for these Google files. It checks the site’s pages in the site’s own browser, without your Google sign-in. When the scan ends, Axcess signs out of Google and deletes both browsers’ data.",
   },
@@ -437,6 +443,42 @@ export const GOOGLE_SIGN_IN = {
       "Axcess could not open the Google window. Check that Chromium for Playwright is installed, then try again.",
     gone:
       "This Google sign-in has ended. Axcess keeps it only while Axcess runs. Start the scan again to sign in again.",
+  },
+} as const;
+
+/**
+ * The same card in Continue scan's dialog (2026-12-19, the developer's
+ * choice): the words that differ because the run adds to a report instead
+ * of starting one. Everything else is the card's own words, so one sign-in
+ * reads the same way in both places (SC 3.2.4 Consistent Identification,
+ * Level AA).
+ */
+export const GOOGLE_SIGN_IN_CONTINUE = {
+  ...GOOGLE_SIGN_IN,
+  open: {
+    title: GOOGLE_SIGN_IN.open.title,
+    detail:
+      "A browser window opened. Sign in to Google there, with the account that can open the site’s Google files. Then come back and continue the scan.",
+  },
+  closed: {
+    title: GOOGLE_SIGN_IN.closed.title,
+    detail: "Axcess has kept your Google sign-in, so you can continue the scan or reopen the window.",
+  },
+  whatHappens: "What happens when you continue",
+  steps: [
+    "Axcess checks that Google says you are signed in.",
+    "It closes the Google window and uses your sign-in in a hidden browser, only for the Google files the pages link to.",
+    "When the run ends, Axcess signs out of Google and deletes that browser’s data.",
+  ],
+  start: "I’m signed in to Google, continue scan",
+  starting: "Continuing the scan…",
+  ended: {
+    cancelled:
+      "You cancelled the Google sign-in. Axcess signed out of Google, closed the window and deleted that browser’s data. Your choices are still filled in.",
+    expired: (minutes: number) =>
+      `The Google window was closed for ${minutes} minutes, so Axcess signed out of Google and deleted that browser’s data. Your choices are still filled in.`,
+    failed: GOOGLE_SIGN_IN.ended.failed,
+    gone: "This Google sign-in has ended. Axcess keeps it only while Axcess runs. Continue the scan again to sign in again.",
   },
 } as const;
 

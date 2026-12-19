@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Play, PlusCircle, RotateCw, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, PlusCircle, RotateCw, Trash2 } from "lucide-react";
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { api } from "../api/client";
 import {
@@ -257,7 +257,10 @@ const PROTECTED_STATUS_LABEL: Record<ProtectedScanStatus, string> = {
  *   "Not finished", not "Stopped": a scan a person stopped is over, and
  *   keeps "Scan again". Before, "Scan again" quietly continued such a
  *   report; see ContinueScanButton for why that became its own action. A
- *   new report of the site is still on New scan.
+ *   new report of the site is still on New scan. Since 2026-12-19 it is
+ *   an underlined link-look button with no icon, like "Open latest scan"
+ *   beside it (the developer's choice, after being told that "Scan again",
+ *   which it replaces, keeps its icon; see ContinueScanButton).
  */
 type SortKey = "site" | "completed" | "pages" | "issues" | "kinds" | "checks";
 
@@ -1139,13 +1142,11 @@ function RuleChecksCell({ scan, className }: { scan: ScanSummary; className?: st
 function SizerRows({ sites }: { sites: readonly SiteGroup[] }) {
   const sized = (children: ReactNode) => <div className="relative h-0 overflow-hidden">{children}</div>;
   // The site row's second action (SiteRows): Continue scan for a scan that
-  // can go on, else Scan again, each with its icon.
+  // can go on (a link-look button, no icon, since 2026-12-19), else Scan
+  // again with its icon.
   const nextAction = (scan: ScanSummary) =>
     scan.can_continue ? (
-      <span className={cn(buttonClasses("ghost"), CONTINUE_SCAN_CLASS)}>
-        <Play className="h-4 w-4 shrink-0" aria-hidden />
-        Continue scan
-      </span>
+      <span className={cn(buttonClasses("link"), CONTINUE_SCAN_CLASS)}>Continue scan</span>
     ) : (
       <span className={SCAN_AGAIN_LINK_CLASS}>
         <RotateCw className="h-4 w-4 shrink-0" aria-hidden />

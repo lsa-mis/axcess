@@ -31,7 +31,7 @@ def no_crawl(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
     started: list[Any] = []
 
-    async def _record(db_path: Path, config: object) -> None:
+    async def _record(db_path: Path, config: object, *, google_files: Any = None) -> None:
         started.append(config)
 
     monkeypatch.setattr(server, "_run_background_crawl", _record)

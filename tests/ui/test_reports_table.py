@@ -1020,6 +1020,84 @@ async def test_continue_scan_says_when_nothing_is_chosen(new_page: Any) -> None:
     assert sent == []
 
 
+async def test_continue_scan_can_sign_in_to_google_for_google_files(new_page: Any) -> None:
+    """New scan's "Sign in to Google for Google files" in the dialog
+    (2026-12-19): it says how many Google files wait for it, is needed when
+    they are all that is left, and once sent the dialog shows the Google
+    sign-in card, to continue from there."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://unfinished.example/"
+    unfinished = {**_scan(73, "interrupted", site=url), "can_continue": True}
+    site = {
+        "site_url": url,
+        "scan_count": 1,
+        "report_count": 1,
+        "most_recent": unfinished,
+        "most_recent_report": unfinished,
+        "most_recent_report_issue_count": 0,
+        "most_recent_report_occurrence_count": 0,
+        "scans": [unfinished],
+    }
+    page = await _open_reports(new_page, [site])
+    documents = {"limit": 0, "not_checked": 0, "timed_out": 0, "waiting": 0, "google_sign_in": 2}
+    await _route_scan_detail(page, 73, url, _continue_options(pages_waiting=0, documents=documents))
+    sign_in = {
+        "sign_in_id": "AbCdEfGhIjKlMnOp",
+        "status": "awaiting_authentication",
+        "window_open": True,
+        "error": None,
+        "keep_minutes": 30,
+        "already_waiting": False,
+        "settings": None,
+        "continues_report": 73,
+    }
+    sent: list[Any] = []
+
+    async def continue_scan(route: Any) -> None:
+        sent.append(route.request.post_data_json)
+        await route.fulfill(status=202, json={"google_sign_in": sign_in})
+
+    await page.route("**/api/scans/73/continue", continue_scan)
+    await page.route(
+        f"**/api/google-sign-ins/{sign_in['sign_in_id']}",
+        lambda route: route.fulfill(json=sign_in),
+    )
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    await table.get_by_role("button", name=re.compile(r"^Continue scan")).click()
+    dialog = page.get_by_role("dialog", name=re.compile(r"^Continue report #73"))
+    google = dialog.get_by_role("switch", name="Sign in to Google for Google files")
+    await playwright_async.expect(google).not_to_be_checked()
+    await playwright_async.expect(google).to_have_accessible_description(
+        re.compile(r"^2 Google files in this report need a Google sign-in\. Off by default\.")
+    )
+    # Only those files are left: without the sign-in the run would do nothing.
+    await dialog.get_by_role("button", name="Continue scan").click()
+    await playwright_async.expect(dialog.get_by_role("alert")).to_have_text(
+        "Only Google files that need a Google sign-in are left. Turn on "
+        "“Sign in to Google for Google files” to check them."
+    )
+    assert sent == []
+
+    await google.check()
+    await dialog.get_by_role("button", name="Continue scan").click()
+    heading = dialog.get_by_role("heading", name="Sign in to Google", level=3)
+    await playwright_async.expect(heading).to_be_focused()
+    await playwright_async.expect(
+        dialog.get_by_role("button", name="I\u2019m signed in to Google, continue scan")
+    ).to_be_visible()
+    assert sent == [
+        {
+            "visit_pages": False,
+            "check_documents": True,
+            "max_documents": 200,
+            "google_sign_in": True,
+        }
+    ]
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+
 async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: Any) -> None:
     """A report whose start address had a user name and password: Axcess
     keeps neither after a scan (review M5, 2026-12-04), so the Continue scan

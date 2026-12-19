@@ -1071,8 +1071,10 @@ def _config_json_taking_over(conn: sqlite3.Connection, scan_id: int, config: Cra
 
     A report made with a sign-in stays one when it is continued without it: its
     first pages and files came through the sign-in, and that decides whether
-    programs may use it (``audit.web.program_access``). Continue scan always
-    goes on without the Google sign-in, which ended with the first run.
+    programs may use it (``audit.web.program_access``). The same holds for a
+    Google sign-in: a run signs in to Google only when the person asks
+    (Continue scan, since 2026-12-19), and once any run did, the report
+    stays one made with a sign-in.
     """
     new = json.loads(config_json_for_scan(_keep_stored_fixed_settings(conn, scan_id, config)))
     row = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()

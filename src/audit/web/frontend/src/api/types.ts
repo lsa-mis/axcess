@@ -69,7 +69,16 @@ export interface ContinueScanChoices {
   max_depth?: number;
   max_documents?: number;
   all_documents?: boolean;
+  /** Sign in to Google first, for the Google files (New scan's "Sign in to
+   *  Google for Google files"). Needs `check_documents`. */
+  google_sign_in?: boolean;
 }
+
+/** `POST /api/scans/{id}/continue`: the run started, or, with
+ *  `google_sign_in`, the Google sign-in to finish first. */
+export type ContinueScanResult =
+  | { scan_id: number; google_sign_in?: undefined }
+  | { scan_id?: undefined; google_sign_in: GoogleSignInState };
 
 /** Pages found this many clicks from the start page. */
 export interface DepthCount {
@@ -98,6 +107,9 @@ export interface ContinueOptions {
     timed_out: number;
     /** Waiting to be checked when Axcess closed mid-scan. */
     waiting: number;
+    /** Google files that need a Google sign-in; only a run signed in to
+     *  Google checks them again. Absent from servers before 2026-12-19. */
+    google_sign_in?: number;
   };
   /** Whether the report checked documents at all. */
   documents_checked: boolean;
@@ -791,8 +803,11 @@ export interface GoogleSignInState {
   keep_minutes: number;
   /** True when the form was sent while this sign-in was already waiting. */
   already_waiting: boolean;
-  /** The settings the scan will run with, to refill New scan. */
+  /** The settings the scan will run with, to refill New scan. None for a
+   *  sign-in that continues a report. */
   settings: NewScanPayload | null;
+  /** The report this sign-in continues (Continue scan); null for a new scan. */
+  continues_report?: number | null;
 }
 
 /** `POST /api/scans`: the new scan, or, with `google_sign_in`, the Google sign-in to finish first. */

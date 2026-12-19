@@ -295,7 +295,15 @@ export function linkedFileReasonText(
   // may open it (a Google Drive file shared only with signed-in accounts
   // redirects to Google's sign-in page, which Axcess reports as 401).
   if (reason === "http_error" && (httpStatus === 401 || httpStatus === 403)) {
-    return `The file needs a sign-in. Only people with access can open it (HTTP ${httpStatus}).`;
+    // A Google file that sent Google's sign-in page (401) is checked by a
+    // run signed in to Google (2026-12-19; linked_files.count_needing_google
+    // on the server), so the way to check it is named, as for the limit.
+    const google = httpStatus === 401 && (fileType === "google_doc" || fileType === "google_slides" || fileType === "google_drive");
+    return `The file needs a sign-in. Only people with access can open it (HTTP ${httpStatus}).${
+      google
+        ? " To check it, use Continue scan on the Documents tab with “Sign in to Google for Google files” turned on, or scan again with it on."
+        : ""
+    }`;
   }
   if (reason === "http_error") {
     return `${LINKED_FILE_REASON_TEXT.http_error}${httpStatus != null ? ` (HTTP ${httpStatus})` : ""}.`;

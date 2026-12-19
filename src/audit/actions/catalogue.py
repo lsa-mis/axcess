@@ -329,6 +329,12 @@ class ContinueScan(ActionInput):
         serialization_alias="all_documents",
         description="No document limit for this run.",
     )
+    google_sign_in: bool = Field(
+        default=False,
+        description="Sign in to Google first, to check the Google files that need a sign-in. A "
+        "window opens on this computer for a person to sign in; the run starts with axcess "
+        "google-sign-in start-scan.",
+    )
 
     @model_validator(mode="after")
     def _no_two_answers(self) -> Self:
@@ -336,6 +342,8 @@ class ContinueScan(ActionInput):
             raise ValueError("Choose a page limit or every page, not both.")
         if self.every_document and self.max_documents is not None:
             raise ValueError("Choose a document limit or every document, not both.")
+        if self.google_sign_in and not self.documents:
+            raise ValueError("The Google sign-in is for documents: leave out --no-documents.")
         return self
 
     def wire(self) -> dict[str, Any]:
@@ -2535,14 +2543,19 @@ NEW_SCAN = "/scans/new"
 
 
 def _sign_in(_given: ActionInput, answer: Any) -> Any:
-    """A sign-in as a program needs it: no scan settings, only the address."""
+    """A sign-in as a program needs it: no scan settings, only the address.
+
+    A Google sign-in that continues a report (``continues_report``) waits in
+    that report's Continue scan dialog, not on New scan.
+    """
     settings = answer.get("settings")
     kept = {name: value for name, value in answer.items() if name != "settings"}
+    continues = answer.get("continues_report")
     return {
         **kept,
         "address": settings and settings["url"],
         "needs_google": bool(settings and settings["google_sign_in"]),
-        "app_address": NEW_SCAN,
+        "app_address": report_address(continues) if continues else NEW_SCAN,
     }
 
 
@@ -3585,7 +3598,7 @@ ACTIONS: tuple[Action[Any], ...] = (
     Action(
         name="google-sign-in start-scan",
         summary="Start the scan, once the person has said that they are signed in to Google. It "
-        "makes a new report.",
+        "makes a new report, or continues the report the sign-in was opened for.",
         input=WaitingSignIn,
         method="POST",
         path="/api/google-sign-ins/{sign_in_id}/start",
@@ -3690,6 +3703,12 @@ ACTIONS: tuple[Action[Any], ...] = (
             }[(given.pages, given.documents)]
             + ", with the settings it started with and the limits you gave, and adds them to "
             "the same report."
+            + (
+                " First a Google window opens on this computer for a person to sign in. The "
+                "report then counts as made with a sign-in."
+                if given.google_sign_in
+                else ""
+            )
         ),
         visits_site=True,
     ),

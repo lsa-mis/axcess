@@ -132,8 +132,8 @@ export function SummaryStat({
  * extra height keeps it on the same line as the other numbers' labels.
  *
  * Last, what the report missed and Continue scan (`ContinueMissed`; the
- * developer's placement, 2026-12-18): "72 pages not visited yet, 45
- * documents not checked yet", then the button that visits and checks them.
+ * developer's placement, 2026-12-18), one sentence since 2026-12-19: "72
+ * pages not visited yet, 45 documents not checked yet, continue scan."
  * Under the number it adds to, after the facts about that number, so the
  * reader meets the gap before the action that fills it (SC 2.4.3 Focus
  * Order, Level A). See ContinueScanButton for why it is here and not in the

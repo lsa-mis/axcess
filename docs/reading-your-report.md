@@ -193,17 +193,21 @@ counts on each page in this table, but only once in the Issues table.
 ### Continue scan: visit the pages and check the documents left
 
 When the scan found pages it did not visit, or documents it did not check,
-the last line under **Pages visited** says how many, such as "72 pages not
-visited yet, 45 documents not checked yet", and **Continue scan** follows
-it. The Documents tab has the same button under **Could not check**. Continue
-scan adds those pages and documents to this report; it does not make a new
-report. The line does not show while the scan runs, or when nothing is left.
+the last line under **Pages visited** says how many and ends with
+**continue scan**, such as "72 pages not visited yet, 45 documents not
+checked yet, continue scan." The Documents tab has the same line under
+**Could not check**, such as "45 not checked yet, 3 need a Google sign-in,
+continue scan." **Continue scan** looks like a link, but it opens a dialog
+and goes nowhere else. It adds those pages and documents to this report; it
+does not make a new report. The line does not show while the scan runs, or
+when nothing is left.
 
 The pages it can visit are the ones [found but not
 visited](glossary.md#pages-found-but-not-visited): over the page limit,
 beyond the link depth, or not reached before the scan was stopped or ended.
 The documents are the ones over the document limit, not checked before the
-scan ended, or whose download got no answer in time.
+scan ended, or whose download got no answer in time, and Google files that
+need a Google sign-in.
 
 **Continue scan** opens a dialog. It says what is left and lets you change
 the limits for this [run](glossary.md#run):
@@ -214,6 +218,7 @@ the limits for this [run](glossary.md#run):
 | Maximum pages to add | How many pages this run adds, not the report's total. **Scan every page it finds** removes the limit. |
 | Maximum link depth | Pages deeper than this stay not visited. The dialog says how many pages were found at each depth beyond the report's own, so you can see what a larger number adds. |
 | Check the documents not checked yet | Downloads and checks the documents left, and the documents the new pages link to. Shown only when the report checked documents. |
+| Sign in to Google for Google files | Off unless you turn it on. A Google window opens before the run, for you to sign in. The run then checks the Google Docs, Slides and Drive files that need a sign-in, in this report and on the new pages. When the run ends, Axcess signs out of Google and deletes that browser's data. The report then counts as made with a sign-in (Settings, "Reports made with a sign-in"). |
 | Maximum documents to download | How many documents this run downloads. **Download every document it finds** removes the limit. |
 
 Turn one of the two off to leave that part as it is. With documents off, the
@@ -225,9 +230,15 @@ report's results so far were found with them, and the new pages are checked
 the same way. Pages the site asked scanners to stay out of (robots.txt) stay
 blocked.
 
-A report made with a sign-in cannot be continued: its signed-in browser
-closed when the scan ended. The line says so, and **Scan again** makes a
-new report. A report whose start address held a password asks for it again.
+With **Sign in to Google for Google files** on, **Continue scan** opens the
+Google window, and the dialog shows the same Google sign-in steps as New
+scan. Sign in, then press **I'm signed in to Google, continue scan**. If you
+close the dialog, the Google window stays open; open the dialog again to
+return to it.
+
+A report made with a sign-in to the site cannot be continued: its signed-in
+browser closed when the scan ended. The line says so, and **Scan again**
+makes a new report. A report whose start address held a password asks for it again.
 The command is `axcess scan continue`.
 
 Each time Continue scan runs, the report gets a new run. When it has more

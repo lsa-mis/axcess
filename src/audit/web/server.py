@@ -169,7 +169,7 @@ from audit.web.comparison import (
     site_history,
     site_scope,
 )
-from audit.web.continuing import ContinueScanRequest, had_start_sign_in
+from audit.web.continuing import ContinueScanRequest, ContinueWithGoogle, had_start_sign_in
 from audit.web.coverage_checks import CoverageChecksResponse, coverage_checks
 from audit.web.coverage_status import ROADMAP, SHIPPED, roadmap_counts
 from audit.web.export_options import ExportOptions, PanelFormat, build_export_options
@@ -566,6 +566,9 @@ class GoogleSignInResponse(BaseModel):
     keep_minutes: int = SIGN_IN_KEEP_MINUTES
     already_waiting: bool = False
     settings: ScanFormSettings | None = None
+    #: The report this sign-in continues (Continue scan, 2026-12-19); None
+    #: for a new scan. Its ``settings`` are then None: nothing refills New scan.
+    continues_report: int | None = None
 
 
 class CurrentGoogleSignInResponse(BaseModel):
@@ -2576,13 +2579,20 @@ def create_app(
     def _google_state(
         pending: PendingSignIn[GoogleBrowserSession], *, already_waiting: bool = False
     ) -> GoogleSignInResponse:
+        payload = pending.payload
+        continuing_run = payload if isinstance(payload, ContinueWithGoogle) else None
         return GoogleSignInResponse(
             sign_in_id=pending.id,
             status=pending.status,
             window_open=pending.window_open,
             already_waiting=already_waiting,
-            settings=_sign_in_form_settings(pending.payload),
+            settings=None if continuing_run else _sign_in_form_settings(payload),
+            continues_report=continuing_run.scan_id if continuing_run else None,
         )
+
+    def _google_purpose(payload: Any) -> int | None:
+        """The report a Google sign-in continues; None for a new scan."""
+        return payload.scan_id if isinstance(payload, ContinueWithGoogle) else None
 
     def _google_json(state: GoogleSignInResponse, status_code: int = 200) -> JSONResponse:
         return JSONResponse(
@@ -2645,8 +2655,17 @@ def create_app(
             return
         google_sign_ins.window_opened(pending.id)
 
-    async def _open_google_sign_in(request: Request, config: CrawlConfig) -> JSONResponse:
-        """Open the Google window for a public scan; the scan starts later."""
+    async def _open_google_sign_in(
+        request: Request, config: CrawlConfig | ContinueWithGoogle
+    ) -> JSONResponse:
+        """Open the Google window for a public scan, or for a continued run
+        of a report (``ContinueWithGoogle``); the scan starts later.
+
+        Axcess keeps one Google sign-in at a time. One already waiting for
+        the same purpose (a new scan, or the same report) is given back; one
+        for another purpose is not, so "start" can never begin a scan the
+        person did not ask for here (2026-12-19).
+        """
         refused = _local_only(request)
         if refused is not None:
             return refused
@@ -2654,6 +2673,20 @@ def create_app(
         existing = google_sign_ins.current()
         if existing is not None:
             _sync_google_window(existing)
+            other = _google_purpose(existing.payload)
+            if other != _google_purpose(config):
+                return _google_error(
+                    (
+                        f"A Google sign-in to continue report #{other} is in progress. "
+                        "Continue or cancel it from that report first."
+                    )
+                    if other is not None
+                    else (
+                        "A Google sign-in for a new scan is in progress. "
+                        "Start or cancel it on New scan first."
+                    ),
+                    409,
+                )
             return JSONResponse(
                 {
                     "google_sign_in": _google_state(existing, already_waiting=True).model_dump(
@@ -2771,6 +2804,8 @@ def create_app(
                 "Google and deleted that browser's data. Start the scan again.",
                 503,
             )
+        if isinstance(taken.payload, ContinueWithGoogle):
+            return await _start_continued_with_google(taken.payload, session)
         config: CrawlConfig = taken.payload
         scan_id = _prepare_scan_row(resolved_db, config)
         config = replace(config, scan_id=scan_id)
@@ -2783,6 +2818,54 @@ def create_app(
         return JSONResponse(
             {"scan_id": scan_id}, status_code=201, headers={"Cache-Control": "no-store"}
         )
+
+    async def _start_continued_with_google(
+        waiting: ContinueWithGoogle, session: GoogleBrowserSession
+    ) -> JSONResponse:
+        """Continue the report the Google sign-in was opened for (2026-12-19).
+
+        The report is checked again: it may have been deleted, or continued
+        another way, while the person signed in. Then nothing can use the
+        sign-in, so it is ended here (sign out, delete), as the crawl would.
+        """
+        from audit.web import continuing
+
+        prepared = None
+        with get_conn() as conn:
+            row = conn.execute("SELECT * FROM scans WHERE id = ?", (waiting.scan_id,)).fetchone()
+            scan = dict(row) if row is not None else None
+            if scan is not None and continuing.can_continue_report(conn, scan):
+                prepared = continuing.prepare_run(conn, scan, waiting.request, waiting.config)
+        if prepared is None:
+            with contextlib.suppress(Exception):
+                await session.close()
+            return _google_error(
+                f"Report #{waiting.scan_id} has nothing left to scan now, or was deleted. "
+                "Axcess signed out of Google and deleted that browser's data.",
+                409,
+            )
+        return _start_continued_run(waiting.config, prepared, google=session)
+
+    def _start_continued_run(
+        config: CrawlConfig,
+        prepared: Any,
+        *,
+        google: GoogleBrowserSession | None = None,
+    ) -> JSONResponse:
+        """Run a continued report's prepared run (``continuing.prepare_run``)."""
+        log.info(
+            "web.scan_continued",
+            scan_id=config.scan_id,
+            google_sign_in=google is not None,
+            **prepared.model_dump(),
+        )
+        crawl_state["scan_id"] = config.scan_id
+
+        async def _runner() -> None:
+            await _run_background_crawl(resolved_db, config, google_files=google)
+
+        crawl_state["task"] = asyncio.create_task(_runner())
+        return JSONResponse({"scan_id": config.scan_id}, status_code=202)
 
     @app.post("/api/google-sign-ins/{sign_in_id}/reopen", response_model=GoogleSignInResponse)
     async def api_reopen_google_sign_in(request: Request, sign_in_id: str) -> JSONResponse:
@@ -2969,7 +3052,9 @@ def create_app(
 
     @app.post("/api/scans/{scan_id:int}/continue")
     async def api_continue_scan(
-        scan_id: int, body: Annotated[ContinueScanRequest | None, Body()] = None
+        request: Request,
+        scan_id: int,
+        body: Annotated[ContinueScanRequest | None, Body()] = None,
     ) -> JSONResponse:
         """Continue a report: visit the pages and check the documents it
         missed, and add them to it (``audit.web.continuing``).
@@ -2982,6 +3067,11 @@ def create_app(
         sign-in report: "Scan again" makes a new report. A report whose start
         address had a ``user:password@`` needs it again in ``body`` (review
         M5).
+
+        With ``google_sign_in`` (2026-12-19) nothing starts yet: the Google
+        window opens, as for a new scan, and the answer is the Google
+        sign-in (``{"google_sign_in": ...}``, 202). "I'm signed in to Google,
+        continue scan" (``/api/google-sign-ins/{id}/start``) starts the run.
         """
         from audit.web import continuing, scan_settings
 
@@ -3030,9 +3120,9 @@ def create_app(
             # carries no user:password@ (migration 0052); the sign-in, when
             # the report had one, was just given again.
             form["url"] = str(scan["seed_url"])
-            # The Google sign-in ended (signed out, deleted) with the scan
-            # it was for; a continued scan checks Google files without it.
-            form["google_sign_in"] = False
+            # A Google sign-in ends (signed out, deleted) with the run it was
+            # for; this run signs in to Google again only when asked.
+            form["google_sign_in"] = bool(body and body.google_sign_in)
             # This run's limits, when the person chose others.
             continuing.apply_choices(form, body)
             config = continuing.with_stored_user_agent(
@@ -3046,15 +3136,23 @@ def create_app(
                 start_sign_in=sign_in,
                 visit_pages=continuing.visits_pages(body),
             )
-            prepared = continuing.prepare_run(conn, scan, body, config)
-        log.info("web.scan_continued", scan_id=scan_id, **prepared.model_dump())
-        crawl_state["scan_id"] = scan_id
-
-        async def _runner() -> None:
-            await _run_background_crawl(resolved_db, config)
-
-        crawl_state["task"] = asyncio.create_task(_runner())
-        return JSONResponse({"scan_id": scan_id}, status_code=202)
+            if body is not None and body.google_sign_in and not config.google_sign_in:
+                # The report did not check documents, so this run checks none.
+                return JSONResponse(
+                    {
+                        "error": "This report did not check documents, so it has no Google "
+                        "files to check.",
+                        "fields": ["google_sign_in"],
+                    },
+                    status_code=422,
+                )
+            if not config.google_sign_in:
+                prepared = continuing.prepare_run(conn, scan, body, config)
+        if config.google_sign_in:
+            return await _open_google_sign_in(
+                request, continuing.ContinueWithGoogle.waiting(scan_id, body, config)
+            )
+        return _start_continued_run(config, prepared)
 
     @app.post("/api/scans/{scan_id:int}/cancel")
     async def api_cancel_scan(scan_id: int) -> JSONResponse:

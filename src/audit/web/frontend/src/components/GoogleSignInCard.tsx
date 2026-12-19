@@ -3,7 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { ApiError, api } from "../api/client";
 import type { GoogleSignInState, NewScanPayload } from "../api/types";
 import { Button, Card, StatusMessage } from "./ui";
-import { GOOGLE_SIGN_IN } from "./newScan/copy";
+import { GOOGLE_SIGN_IN, GOOGLE_SIGN_IN_CONTINUE } from "./newScan/copy";
 import type { SignInEnd } from "./LocalLoginScan";
 
 const ENDED = new Set<GoogleSignInState["status"]>(["cancelled", "expired", "failed"]);
@@ -47,18 +47,33 @@ function errorText(error: unknown): string {
  * than leaving it to be discovered (docs/plain-language.md: never drop a
  * limit). The window's state is said in the heading and the text, never by
  * colour alone (SC 1.4.1 Use of Color, Level A).
+ *
+ * `purpose="continue"` (2026-12-19) is the same card in Continue scan's
+ * dialog, before a run signed in to Google: the same faces and buttons, with
+ * "continue" for "start" (GOOGLE_SIGN_IN_CONTINUE). The start route knows
+ * from the sign-in itself which report it continues. In the dialog the card
+ * drops its own frame and takes a level 3 heading under the dialog's title,
+ * so the headings stay in order (SC 1.3.1 Info and Relationships, Level A)
+ * and the dialog does not hold a card inside a box.
  */
 export function GoogleSignInCard({
   signInId,
   alreadyWaiting,
   onEnded,
   onStarted,
+  purpose = "scan",
 }: {
   signInId: string;
   alreadyWaiting: boolean;
   onEnded: (reason: SignInEnd, settings: NewScanPayload | null, keepMinutes: number) => void;
   onStarted: (scanId: number) => void;
+  /** "continue": in Continue scan's dialog, for a run of a report. */
+  purpose?: "scan" | "continue";
 }) {
+  const words = purpose === "continue" ? GOOGLE_SIGN_IN_CONTINUE : GOOGLE_SIGN_IN;
+  const inDialog = purpose === "continue";
+  const Heading = inDialog ? "h3" : "h2";
+  const SubHeading = inDialog ? "h4" : "h3";
   const status = useQuery({
     queryKey: ["google-sign-in", signInId],
     queryFn: () => api.getGoogleSignIn(signInId),
@@ -111,7 +126,7 @@ export function GoogleSignInCard({
   const data = status.data;
   const face: "opening" | "open" | "closed" =
     !data || data.status === "opening_browser" ? "opening" : data.window_open ? "open" : "closed";
-  const copy = GOOGLE_SIGN_IN[face];
+  const copy = words[face];
 
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -126,17 +141,17 @@ export function GoogleSignInCard({
     resetReopen();
   }, [face, resetStart, resetReopen]);
 
-  return (
-    <Card className="max-w-3xl p-6 [overflow-anchor:none]">
-      <p className="text-xs font-semibold text-umich-blue">{GOOGLE_SIGN_IN.eyebrow}</p>
-      <h2
+  const body = (
+    <>
+      <p className="text-xs font-semibold text-umich-blue">{words.eyebrow}</p>
+      <Heading
         ref={heading}
         tabIndex={-1}
-        className="mt-1 text-xl font-bold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue"
+        className={`mt-1 ${inDialog ? "text-lg" : "text-xl"} font-bold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue`}
       >
         {copy.title}
-      </h2>
-      {alreadyWaiting && <p className="mt-2 text-sm text-fg-muted">{GOOGLE_SIGN_IN.alreadyWaiting}</p>}
+      </Heading>
+      {alreadyWaiting && <p className="mt-2 text-sm text-fg-muted">{words.alreadyWaiting}</p>}
       <StatusMessage className="mt-2 text-sm text-fg-muted">
         {copy.detail}
       </StatusMessage>
@@ -149,15 +164,15 @@ export function GoogleSignInCard({
 
       {face === "closed" && (
         <p className="mt-4 rounded-xs border border-edge bg-surface-subtle p-4 text-sm text-fg-muted">
-          {GOOGLE_SIGN_IN.forget(data?.keep_minutes ?? 30)}
+          {words.forget(data?.keep_minutes ?? 30)}
         </p>
       )}
 
       {face === "open" && (
         <div className="ax-panel mt-4 p-3">
-          <h3 className="text-sm font-semibold text-fg">{GOOGLE_SIGN_IN.whatHappens}</h3>
+          <SubHeading className="text-sm font-semibold text-fg">{words.whatHappens}</SubHeading>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fg-muted">
-            {GOOGLE_SIGN_IN.steps.map((step) => (
+            {words.steps.map((step) => (
               <li key={step}>{step}</li>
             ))}
           </ul>
@@ -190,18 +205,23 @@ export function GoogleSignInCard({
       <div className="mt-5 flex flex-wrap gap-3">
         {face !== "opening" && (
           <Button variant="primary" onClick={() => start.mutate()} disabled={busy}>
-            {start.isPending ? GOOGLE_SIGN_IN.starting : GOOGLE_SIGN_IN.start}
+            {start.isPending ? words.starting : words.start}
           </Button>
         )}
         {face === "closed" && (
           <Button onClick={() => reopen.mutate()} disabled={busy}>
-            {reopen.isPending ? GOOGLE_SIGN_IN.reopening : GOOGLE_SIGN_IN.reopen}
+            {reopen.isPending ? words.reopening : words.reopen}
           </Button>
         )}
         <Button onClick={() => cancel.mutate()} disabled={busy}>
-          {cancel.isPending ? GOOGLE_SIGN_IN.cancelling : GOOGLE_SIGN_IN.cancel}
+          {cancel.isPending ? words.cancelling : words.cancel}
         </Button>
       </div>
-    </Card>
+    </>
+  );
+  return inDialog ? (
+    <section className="[overflow-anchor:none]">{body}</section>
+  ) : (
+    <Card className="max-w-3xl p-6 [overflow-anchor:none]">{body}</Card>
   );
 }

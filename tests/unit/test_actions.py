@@ -431,6 +431,46 @@ def test_continuing_refuses_two_answers_for_one_limit() -> None:
         _action("scan continue").input(report=2, max_pages=10, every_page=True)
 
 
+def test_continuing_with_google_waits_for_the_person_to_sign_in() -> None:
+    """``axcess scan continue 2 --google-sign-in`` (2026-12-19): the server
+    opens the Google window and answers with the sign-in; the command says
+    what to do next and where, and that it continues report 2."""
+    seen: list[httpx.Request] = []
+    waiting = {
+        "sign_in_id": "abc123",
+        "status": "awaiting_authentication",
+        "window_open": True,
+        "error": None,
+        "keep_minutes": 30,
+        "already_waiting": False,
+        "settings": None,
+        "continues_report": 2,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(202, json={"google_sign_in": waiting})
+
+    action = _action("scan continue")
+    given = action.input(report=2, google_sign_in=True)
+    result = run_action(
+        action, given, SERVER, client="command-line", transport=httpx.MockTransport(handler)
+    )
+    assert json.loads(seen[0].content) == {"google_sign_in": True}
+    assert result["scan_id"] is None
+    lines = list(action.lines(given, result))
+    assert lines[0] == "Report #2 is not continued yet: it waits for a person to sign in to Google."
+    assert "It continues report #2." in lines
+    assert "When you are signed in: axcess google-sign-in start-scan" in lines
+    # It waits in that report's Continue scan dialog, not on New scan.
+    assert lines[-1] == "In the app: /scans/2"
+
+
+def test_continuing_with_google_needs_the_documents() -> None:
+    with pytest.raises(ValidationError, match="Google sign-in is for documents"):
+        _action("scan continue").input(report=2, documents=False, google_sign_in=True)
+
+
 # ------------------------------------------------------- finding the server
 
 

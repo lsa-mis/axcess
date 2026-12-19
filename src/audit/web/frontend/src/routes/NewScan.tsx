@@ -328,6 +328,11 @@ export default function NewScanRoute() {
     setCheckGoogleSignIn(false);
     const found = waitingGoogleSignIn.data?.sign_in;
     if (!found || (found.status !== "opening_browser" && found.status !== "awaiting_authentication")) return;
+    // One that continues a report (2026-12-19) waits in that report's
+    // Continue scan dialog, not here: its start adds to that report, and
+    // this form's entries are not its settings. Starting a scan here while
+    // it waits is refused with words that say where it is.
+    if (found.continues_report != null) return;
     setGoogleAlreadyWaiting(false);
     setSearchParams(
       (previous) => {

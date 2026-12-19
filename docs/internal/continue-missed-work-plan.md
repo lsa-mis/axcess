@@ -50,7 +50,12 @@ report's own: its evidence so far was gathered with them.
 | 2. Missed work counts, wider eligibility, request options, queueing, route, action catalogue | done |
 | 3. Frontend: dialog, summary line, Documents line, runs in "How this scan ran" | done |
 | 4. Tests (not run until a merge is asked for), docs | done: tests written, not run yet |
+| 5. The developer's changes of 2026-12-19: every main button light blue in dark mode; Continue scan an underlined link-look button with no icon, everywhere, ending the sentence "131 pages not visited yet, continue scan."; "Sign in to Google for Google files" in the dialog (continue route opens the Google window, `ContinueWithGoogle`, the Google start route continues the report, Google files that answered 401 are reopened; `axcess scan continue --google-sign-in`) | done: tests written, not run yet |
 
 Left for a merge: run the gates in AGENTS.md ("Verification"), which have
 not run on this branch, and try the feature on a real report in the app
-(stop a scan early, then Continue scan with a larger page limit).
+(stop a scan early, then Continue scan with a larger page limit, and once
+with the Google sign-in on). The API goldens (`tests/ui/golden`) are out of
+date since step 2: the continue request's fields, the scan detail's
+`continuing` and the Google sign-in's `continues_report`. Regenerate them
+with `AUDIT_UPDATE_GOLDEN=1` (see `tests/ui/_golden.py`) and review the diff.

@@ -305,13 +305,33 @@ _REOPENED_REASONS = ("not_checked", "type_not_checked_yet", "google_file")
 MISSED_REASONS = ("limit", "timed_out")
 #: Reasons decided by what an older build could check, not by the scan.
 _TYPE_REASONS = ("type_not_checked_yet", "google_file")
+#: A Google file that answered as needing a sign-in: Google sent its
+#: sign-in page, which ``google._get`` records as HTTP 401. A continued run
+#: signed in to Google checks it again (2026-12-19). A Google Sheet never
+#: gets here: Sheets are not downloaded at all (``google_file``).
+_NEEDS_GOOGLE_SQL = (
+    "status = 'could_not_check' AND reason = 'http_error' AND http_status = 401 "
+    "AND file_type IN ('google_doc', 'google_slides', 'google_drive')"
+)
 
 
-def reopen_for_continuing(conn: sqlite3.Connection, scan_id: int) -> int:
+def count_needing_google(conn: sqlite3.Connection, scan_id: int) -> int:
+    """How many of the report's Google files need a Google sign-in."""
+    row = conn.execute(
+        f"SELECT COUNT(*) FROM linked_files WHERE scan_id = ? AND {_NEEDS_GOOGLE_SQL}",  # noqa: S608
+        (scan_id,),
+    ).fetchone()
+    return int(row[0])
+
+
+def reopen_for_continuing(
+    conn: sqlite3.Connection, scan_id: int, *, google_sign_in: bool = False
+) -> int:
     """Put back in the queue the files a continued report can still check.
 
     For **Continue scan** (``audit.web.continuing``), when the person keeps
-    documents in the run. Three kinds of row:
+    documents in the run. Three kinds of row, and a fourth with
+    ``google_sign_in``:
 
     - ``not_checked``: the scan stopped before the file's check finished.
     - ``limit``, over the scan's document limit, and ``timed_out``, a
@@ -323,6 +343,8 @@ def reopen_for_continuing(conn: sqlite3.Connection, scan_id: int) -> int:
       ``google_file`` on a Google Doc or Slides deck (both checked since
       2026-11-18). A Doc published to the web still has no file to download
       (``google.export_address``), so it keeps its reason.
+    - With ``google_sign_in``, a run signed in to Google: the Google files
+      that needed a sign-in (``count_needing_google``).
 
     Returns how many files were put back.
     """
@@ -343,6 +365,14 @@ def reopen_for_continuing(conn: sqlite3.Connection, scan_id: int) -> int:
             if file_type in {"google_doc", "google_slides"} and export_address(url) is None:
                 continue
         reopened.append(int(file_id))
+    if google_sign_in:
+        reopened += [
+            int(row[0])
+            for row in conn.execute(
+                f"SELECT id FROM linked_files WHERE scan_id = ? AND {_NEEDS_GOOGLE_SQL}",  # noqa: S608
+                (scan_id,),
+            )
+        ]
     conn.executemany(
         "UPDATE linked_files SET status = 'pending', reason = NULL WHERE id = ? AND scan_id = ?",
         [(file_id, scan_id) for file_id in reopened],

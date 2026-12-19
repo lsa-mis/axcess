@@ -1,5 +1,6 @@
 import type {
   ContinueScanChoices,
+  ContinueScanResult,
   ContinueScanSignIn,
   DocumentHiddenLinksResponse,
   DocumentLinkStates,
@@ -621,7 +622,7 @@ export const api = {
    * `signIn` (422 without them).
    */
   continueScan: (id: number, signIn?: ContinueScanSignIn, choices?: ContinueScanChoices) =>
-    request<{ scan_id: number }>(`/api/scans/${id}/continue`, {
+    request<ContinueScanResult>(`/api/scans/${id}/continue`, {
       method: "POST",
       ...(signIn || choices ? { body: JSON.stringify({ ...choices, ...signIn }) } : {}),
     }),

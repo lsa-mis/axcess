@@ -534,8 +534,15 @@ def scan_started(_given: Any, result: Any) -> Iterator[str]:
     yield f"In the app: {result['app_address']}"
 
 
-def scan_continued(_given: catalogue.ContinueScan, result: Any) -> Iterator[str]:
+def scan_continued(given: catalogue.ContinueScan, result: Any) -> Iterator[str]:
     number = result["scan_id"]
+    if number is None:
+        yield (
+            f"Report #{given.report} is not continued yet: it waits for a person to sign in to "
+            "Google."
+        )
+        yield from google_sign_in(given, result["google_sign_in"])
+        return
     yield f"The scan goes on. It adds to report #{number}."
     yield f"To see how far it is: axcess scan status {number}"
     yield f"In the app: {result['app_address']}"
@@ -1246,12 +1253,13 @@ def _sign_in_lines(group: str, result: Any) -> Iterator[str]:
     what = "Google sign-in" if group == "google-sign-in" else "Sign-in"
     where = f" to {text(result['site'])}" if result.get("site") else ""
     yield f"{what}{where}: {_SIGN_IN_STATUS[result['status']]}"
+    if result.get("continues_report"):
+        yield f"It continues report #{result['continues_report']}."
     if result["error"]:
         yield text(result["error"])
     if result["already_waiting"]:
-        yield (
-            "It was already waiting. Axcess keeps one at a time, so no new window was opened. Its "
-            f"scan would start at {text(result['address'])}"
+        yield "It was already waiting. Axcess keeps one at a time, so no new window was opened." + (
+            f" Its scan would start at {text(result['address'])}" if result["address"] else ""
         )
     waiting = result["status"] == "awaiting_authentication"
     google = result.get("google")

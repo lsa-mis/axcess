@@ -11,6 +11,15 @@ stays the report's own, because its evidence so far was gathered with
 them. What a report missed is :class:`ContinueOptions`. Each run is
 recorded (``audit.db.scan_runs``), because each has its own limits.
 
+Since 2026-12-19 (the developer's choice) a run can sign in to Google for
+Google files, as New scan's "Sign in to Google for Google files" does: the
+continue route opens the Google window and keeps the run waiting
+(:class:`ContinueWithGoogle`), and "I'm signed in to Google, continue
+scan" starts it with that sign-in. The run then also checks the Google
+files that needed a sign-in (``linked_files.count_needing_google``). The
+report is from then on one made with a sign-in, for programs
+(``program_access``), as a scan signed in to Google always is.
+
 Stopping is still not pausing: Stop empties the queue, and nothing carries
 a stopped report on unless someone asks with Continue scan. The pages it
 missed are found again from ``crawl_known_urls``, not from a kept queue.
@@ -49,7 +58,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -63,7 +72,7 @@ from audit.crawler.orchestrator import (
 )
 from audit.crawler.start_sign_in import StartSignIn, sign_in_for
 from audit.db import crawl_coverage, scan_runs
-from audit.db.linked_files import MISSED_REASONS, reopen_for_continuing
+from audit.db.linked_files import MISSED_REASONS, count_needing_google, reopen_for_continuing
 from audit.db.reports import scan_coverage
 from audit.web.scan_settings import limit_refusal, snapshot_from_config
 
@@ -160,10 +169,18 @@ class ContinueScanRequest(BaseModel):
     max_depth: int | None = None
     max_documents: int | None = None
     all_documents: bool = False
+    #: Sign in to Google first, for the Google files (New scan's "Sign in to
+    #: Google for Google files"). Needs ``check_documents``.
+    google_sign_in: bool = False
 
 
 #: Shown when a run would visit no page and check no document.
 NOTHING_CHOSEN = "Choose pages, documents or both to continue the scan."
+#: Shown when the Google sign-in is asked for without the documents.
+GOOGLE_NEEDS_DOCUMENTS = (
+    "Sign in to Google for Google files needs “Check the documents not checked yet”. "
+    "Turn that on, or turn the Google sign-in off."
+)
 
 
 def choice_refusal(request: ContinueScanRequest | None) -> tuple[list[str], str] | None:
@@ -173,6 +190,8 @@ def choice_refusal(request: ContinueScanRequest | None) -> tuple[list[str], str]
         return None
     if not (request.visit_pages or request.check_documents):
         return ["visit_pages", "check_documents"], NOTHING_CHOSEN
+    if request.google_sign_in and not request.check_documents:
+        return ["google_sign_in"], GOOGLE_NEEDS_DOCUMENTS
     refused = limit_refusal(
         {
             "max_pages": request.max_pages,
@@ -267,6 +286,9 @@ class MissedDocuments(BaseModel):
     timed_out: int
     #: Waiting to be checked when Axcess closed mid-scan.
     waiting: int
+    #: Google files that need a Google sign-in. Only a run signed in to
+    #: Google checks them again.
+    google_sign_in: int = 0
 
 
 class ContinueOptions(BaseModel):
@@ -305,6 +327,7 @@ class ContinueOptions(BaseModel):
             + documents.not_checked
             + documents.timed_out
             + documents.waiting
+            + documents.google_sign_in
         )
 
 
@@ -367,7 +390,7 @@ def _missed_documents(conn: sqlite3.Connection, scan_id: int) -> MissedDocuments
     for row in rows:
         key = "waiting" if row["status"] == "pending" else str(row["reason"])
         counts[key] += int(row["n"])
-    return MissedDocuments(**counts)
+    return MissedDocuments(**counts, google_sign_in=count_needing_google(conn, scan_id))
 
 
 def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> ContinueOptions | None:
@@ -407,6 +430,27 @@ def can_continue_report(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> bo
         return True
     options = continue_options(conn, scan)
     return options is not None and options.can_continue and options.missed() > 0
+
+
+@dataclass(frozen=True)
+class ContinueWithGoogle:
+    """A continued run waiting for its Google sign-in: what the Google
+    sign-in keeps (``PendingSignIn.payload``) in place of a new scan's
+    ``CrawlConfig``, until "I'm signed in to Google, continue scan".
+    """
+
+    scan_id: int
+    request: ContinueScanRequest | None
+    config: CrawlConfig
+
+    @classmethod
+    def waiting(
+        cls, scan_id: int, request: ContinueScanRequest | None, config: CrawlConfig
+    ) -> ContinueWithGoogle:
+        """Kept without the start address's user name and password, which
+        only ``config`` needs, for the crawl."""
+        kept = request and request.model_copy(update={"user_name": None, "password": None})
+        return cls(scan_id=scan_id, request=kept, config=config)
 
 
 class RunPrepared(BaseModel):
@@ -450,7 +494,7 @@ def prepare_run(
         failed = retry_failed_pages(conn, scan_id)
         pages = queue_missed_pages(conn, scan_id, max_depth=config.max_depth)
     if request is None or request.check_documents:
-        documents = reopen_for_continuing(conn, scan_id)
+        documents = reopen_for_continuing(conn, scan_id, google_sign_in=config.google_sign_in)
     conn.execute(
         "UPDATE scans SET status = 'running', finished_at = NULL, failure_reason = NULL "
         "WHERE id = ?",

@@ -378,15 +378,23 @@ check" on the Documents tab, and in the Reports list for a report that is
 report has something left to visit or check: pages over its page limit,
 beyond its link depth, or not reached before it ended, and documents over
 its document limit, not checked before it ended, or whose download got no
-answer in time. Pages that could not be loaded are tried again.
+answer in time, and Google files that need a Google sign-in. Pages that
+could not be loaded are tried again. It is one sentence that ends with the
+action, such as "72 pages not visited yet, continue scan." (since
+2026-12-19), and it looks like a link but opens a dialog.
 
 Continue scan opens a dialog. You choose whether to visit the pages, check
 the documents, or both, and the limits for this [run](#run): "Maximum
-pages to add", "Maximum link depth" and "Maximum documents to download". Every
-other setting stays the report's own (its checks, WCAG version, scope and
-browser name), because the report's evidence so far was gathered with
-them. A report made with a sign-in cannot be continued. The command is
-`axcess scan continue`.
+pages to add", "Maximum link depth" and "Maximum documents to download".
+You can also turn on "Sign in to Google for Google files" (since
+2026-12-19): a Google window opens first, you sign in, and the run checks
+the Google files that need a sign-in. The report then counts as made with
+a sign-in, for the `axcess` command and AI agents (Settings, "Reports made
+with a sign-in"). Every other setting stays the report's own (its checks,
+WCAG version, scope and browser name), because the report's evidence so
+far was gathered with them. A report made with a sign-in to the site
+cannot be continued. The command is `axcess scan continue`, with
+`--google-sign-in` for the Google sign-in.
 
 ### Run
 

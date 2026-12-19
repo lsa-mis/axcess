@@ -497,11 +497,13 @@ def test_a_closed_window_is_forgotten_after_the_limit(
     assert fake_google.instances[0].closed == 1
 
 
-def test_continuing_a_scan_never_signs_in_to_google(
+def test_continuing_a_scan_signs_in_to_google_only_when_asked(
     seeded_db: tuple[Path, Path, int],
     fake_google: type[FakeGoogleSession],
     started_crawls: list[dict[str, Any]],
 ) -> None:
+    """The report's own Google sign-in ended with its first run. A continued
+    run signs in again only when the person asks (since 2026-12-19)."""
     from audit.crawler.orchestrator import CrawlConfig, config_json_for_scan
 
     config = CrawlConfig(seed_url="https://www.example.edu/", google_sign_in=True)
@@ -527,3 +529,169 @@ def test_continuing_a_scan_never_signs_in_to_google(
     assert fake_google.instances == []
     assert started_crawls[0]["google_files"] is None
     assert started_crawls[0]["config"].google_sign_in is False
+
+
+# --- Continue scan signed in to Google (2026-12-19) -------------------------------
+
+GOOGLE_DOC = "https://docs.google.com/document/d/1ZgSJQ3EuyzIiNEN2C2xdgm_eAQ2sVBkGIBLPiWEBMkE/edit"
+
+
+def _stopped_with_a_private_doc(seeded_db: tuple[Path, Path, int]) -> tuple[int, int]:
+    """A stopped public report: a page found and not visited, and a Google
+    Doc that sent Google's sign-in page (HTTP 401)."""
+    from audit.crawler.orchestrator import CrawlConfig, config_json_for_scan
+
+    config = CrawlConfig(seed_url="https://www.example.edu/", max_pages=5)
+    with connect(seeded_db[0]) as conn:
+        scan_id = int(
+            conn.execute(
+                "INSERT INTO scans (seed_url, status, page_count, config_json) "
+                "VALUES (?, 'interrupted', 1, ?)",
+                ("https://www.example.edu/", config_json_for_scan(config)),
+            ).lastrowid
+            or 0
+        )
+        conn.execute(
+            "INSERT INTO crawl_known_urls (scan_id, url_normalized, linked, min_depth) "
+            "VALUES (?, ?, 1, 1)",
+            (scan_id, "https://www.example.edu/later"),
+        )
+        doc = int(
+            conn.execute(
+                "INSERT INTO linked_files (scan_id, url, file_type, found_by, status, reason, "
+                "http_status) VALUES (?, ?, 'google_doc', 'host', 'could_not_check', "
+                "'http_error', 401)",
+                (scan_id, GOOGLE_DOC),
+            ).lastrowid
+            or 0
+        )
+        conn.commit()
+    return scan_id, doc
+
+
+def _scan_status(seeded_db: tuple[Path, Path, int], scan_id: int) -> str | None:
+    with connect(seeded_db[0]) as conn:
+        row = conn.execute("SELECT status FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    return None if row is None else str(row[0])
+
+
+def test_continuing_with_google_waits_for_the_sign_in_then_runs_with_it(
+    seeded_db: tuple[Path, Path, int],
+    fake_google: type[FakeGoogleSession],
+    started_crawls: list[dict[str, Any]],
+) -> None:
+    scan_id, doc = _stopped_with_a_private_doc(seeded_db)
+    with _local(_app(seeded_db)) as client:
+        options = client.get(f"/api/scans/{scan_id}").json()["continuing"]
+        assert options["documents"]["google_sign_in"] == 1
+
+        response = client.post(
+            f"/api/scans/{scan_id}/continue", headers=ORIGIN, json={"google_sign_in": True}
+        )
+        assert response.status_code == 202, response.text
+        sign_in = response.json()["google_sign_in"]
+        assert "scan_id" not in response.json()
+        assert sign_in["continues_report"] == scan_id
+        # Nothing refills New scan from a continue's sign-in.
+        assert sign_in["settings"] is None
+        _wait(client, sign_in["sign_in_id"])
+        current = client.get("/api/google-sign-ins/current", headers=ORIGIN).json()["sign_in"]
+        assert current["continues_report"] == scan_id
+        # Nothing runs, and nothing in the report changes, before the sign-in.
+        assert _scan_status(seeded_db, scan_id) == "interrupted"
+        assert started_crawls == []
+
+        fake_google.signed_in = True
+        started = client.post(f"/api/google-sign-ins/{sign_in['sign_in_id']}/start", headers=ORIGIN)
+        assert started.status_code == 202, started.text
+        assert started.json() == {"scan_id": scan_id}
+    assert len(started_crawls) == 1
+    run = started_crawls[0]
+    assert run["config"].scan_id == scan_id
+    assert run["config"].google_sign_in is True
+    assert run["google_files"] is fake_google.instances[0]
+    with connect(seeded_db[0]) as conn:
+        status = conn.execute("SELECT status FROM linked_files WHERE id = ?", (doc,)).fetchone()
+        queued = conn.execute(
+            "SELECT COUNT(*) FROM jobs WHERE state = 'pending' "
+            "AND json_extract(payload_json, '$.scan_id') = ?",
+            (scan_id,),
+        ).fetchone()
+    assert status[0] == "pending"
+    assert queued[0] == 1
+
+
+def test_one_google_sign_in_never_starts_another_kind_of_scan(
+    seeded_db: tuple[Path, Path, int],
+    fake_google: type[FakeGoogleSession],
+    started_crawls: list[dict[str, Any]],
+) -> None:
+    """Axcess keeps one Google sign-in. One for a new scan is not handed to
+    Continue scan, nor the other way round: its start would begin a scan the
+    person did not ask for there."""
+    scan_id, _doc = _stopped_with_a_private_doc(seeded_db)
+    with _local(_app(seeded_db)) as client:
+        new_scan = client.post("/api/scans", headers=ORIGIN, json=SCAN_BODY).json()
+        _wait(client, new_scan["google_sign_in"]["sign_in_id"])
+        refused = client.post(
+            f"/api/scans/{scan_id}/continue", headers=ORIGIN, json={"google_sign_in": True}
+        )
+        assert refused.status_code == 409
+        assert "new scan" in refused.json()["error"]
+        client.post(
+            f"/api/google-sign-ins/{new_scan['google_sign_in']['sign_in_id']}/cancel",
+            headers=ORIGIN,
+        )
+
+        waiting = client.post(
+            f"/api/scans/{scan_id}/continue", headers=ORIGIN, json={"google_sign_in": True}
+        ).json()["google_sign_in"]
+        _wait(client, waiting["sign_in_id"])
+        again = client.post(
+            f"/api/scans/{scan_id}/continue", headers=ORIGIN, json={"google_sign_in": True}
+        )
+        assert again.json()["google_sign_in"]["already_waiting"] is True
+        blocked = client.post("/api/scans", headers=ORIGIN, json=SCAN_BODY)
+        assert blocked.status_code == 409
+        assert f"report #{scan_id}" in blocked.json()["error"]
+    assert started_crawls == []
+
+
+def test_a_google_sign_in_without_the_documents_is_refused(
+    seeded_db: tuple[Path, Path, int],
+    fake_google: type[FakeGoogleSession],
+    started_crawls: list[dict[str, Any]],
+) -> None:
+    scan_id, _doc = _stopped_with_a_private_doc(seeded_db)
+    with _local(_app(seeded_db)) as client:
+        response = client.post(
+            f"/api/scans/{scan_id}/continue",
+            headers=ORIGIN,
+            json={"check_documents": False, "google_sign_in": True},
+        )
+    assert response.status_code == 422
+    assert response.json()["fields"] == ["google_sign_in"]
+    assert fake_google.instances == []
+
+
+def test_a_report_deleted_while_signing_in_ends_the_sign_in(
+    seeded_db: tuple[Path, Path, int],
+    fake_google: type[FakeGoogleSession],
+    started_crawls: list[dict[str, Any]],
+) -> None:
+    scan_id, _doc = _stopped_with_a_private_doc(seeded_db)
+    with _local(_app(seeded_db)) as client:
+        sign_in = client.post(
+            f"/api/scans/{scan_id}/continue", headers=ORIGIN, json={"google_sign_in": True}
+        ).json()["google_sign_in"]
+        _wait(client, sign_in["sign_in_id"])
+        deleted = client.delete(f"/api/scans/{scan_id}", headers=ORIGIN)
+        assert deleted.status_code == 200, deleted.text
+        fake_google.signed_in = True
+        response = client.post(
+            f"/api/google-sign-ins/{sign_in['sign_in_id']}/start", headers=ORIGIN
+        )
+    assert response.status_code == 409
+    assert "signed out of Google" in response.json()["error"]
+    assert fake_google.instances[0].closed == 1
+    assert started_crawls == []

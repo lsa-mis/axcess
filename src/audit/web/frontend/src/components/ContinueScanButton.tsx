@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
@@ -6,8 +6,11 @@ import { api } from "../api/client";
 import type { ContinueOptions, ContinueScanChoices, ContinueScanSignIn, ScanDetail } from "../api/types";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { useScanQuery } from "../hooks/useScanQuery";
+import { cn } from "../lib/cn";
 import { serverDate } from "../lib/serverTime";
-import { ALL_DOCUMENTS, ALL_PAGES, NUMBERS } from "./newScan/copy";
+import { GoogleSignInCard } from "./GoogleSignInCard";
+import type { SignInEnd } from "./LocalLoginScan";
+import { ALL_DOCUMENTS, ALL_PAGES, GOOGLE_SIGN_IN_CONTINUE, NUMBERS, SWITCHES } from "./newScan/copy";
 import NumberField from "./newScan/NumberField";
 import { LIMIT_MIN, PUBLIC_DEFAULTS, PUBLIC_POLICY } from "./newScan/scanPolicy";
 import SwitchRow from "./newScan/SwitchRow";
@@ -40,9 +43,9 @@ import { Button, StatusMessage } from "./ui";
  *   one way to do one thing); and a place in the report header, which a
  *   recorded decision keeps to the heading and Export report
  *   (routes/Issues.tsx).
- * - A button, not a link: it acts here instead of opening a form. Starting
- *   a crawl of a real site must not follow from one stray click (the rule
- *   ScanAgainLink records), so it always opens a dialog first.
+ * - A button: it acts here instead of opening a form at another address.
+ *   Starting a crawl of a real site must not follow from one stray click
+ *   (the rule ScanAgainLink records), so it always opens a dialog first.
  * - One dialog for every report (`ContinueScanDialog`). It replaced
  *   window.confirm, which cannot hold choices: the person may leave pages
  *   or documents out of the run, and choose its limits ("continue with
@@ -54,11 +57,23 @@ import { Button, StatusMessage } from "./ui";
  *   and returns focus to this button (WAI-ARIA APG Dialog (Modal) pattern,
  *   https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/). A real
  *   `<form>`, so Enter in a field sends it.
- * - Quiet look: no border, the link colour, and no underline, which in the
- *   Reports table marks a link (a button that looked like a link would
- *   promise to go somewhere). Real text in the name: the visible words
- *   first, then screen-reader-only words naming the report and site
- *   (technique C7; SC 2.5.3 Label in Name, Level A). No `aria-label`.
+ * - It looks like a link, everywhere (the developer's choice, 2026-12-19):
+ *   underlined, in the link colour, with no icon (Button's `link` look,
+ *   `report-link`). Under a number it ends the sentence that says what is
+ *   left: "131 pages not visited yet, continue scan." On Reports it matches
+ *   "Open latest scan" beside it. It stays a `<button>`, because it opens a
+ *   dialog here and goes to no other address (WAI-ARIA APG Button pattern,
+ *   https://www.w3.org/WAI/ARIA/apg/patterns/button/), so a screen reader
+ *   says "button". The tradeoffs, told to the developer before they chose:
+ *   a sighted reader may expect a link to go somewhere, and on Reports
+ *   "Scan again", which it replaces in some rows, keeps its icon. Until then
+ *   it was a quiet button with a play icon and no underline.
+ * - Real text in the name. On Reports the visible words come first, then
+ *   screen-reader-only words naming the report and site (technique C7; SC
+ *   2.5.3 Label in Name, Level A). In a sentence the words are only
+ *   "continue scan": the sentence says what it continues, and the screen is
+ *   that report's (SC 2.4.4 Link Purpose (In Context), Level A, applied to
+ *   a control). No `aria-label`.
  * - An error loading the dialog's data, or from the server, shows as text
  *   inside the dialog with role="alert" (SC 3.3.1 Error Identification,
  *   Level A).
@@ -68,16 +83,41 @@ import { Button, StatusMessage } from "./ui";
  * table's sizing rows (routes/Scans.tsx, SizerRows), whose stand-in must be
  * as wide as the button.
  */
-export const CONTINUE_SCAN_CLASS = "whitespace-nowrap px-1 text-umich-blue";
+export const CONTINUE_SCAN_CLASS = "whitespace-nowrap";
 
-export default function ContinueScanButton({ scanId, site }: { scanId: number; site: string }) {
+/**
+ * In a sentence the 44px target keeps the line's own height: a negative
+ * margin as tall as the extra, as "List the pages visited" has
+ * (ReportSummary, PagesVisitedAfter).
+ */
+const IN_SENTENCE_CLASS = "-my-[calc((var(--target,44px)_-_1.25rem)/2)]";
+
+export default function ContinueScanButton({
+  scanId,
+  site,
+  inSentence = false,
+}: {
+  scanId: number;
+  site: string;
+  /** Ends a sentence that says what is left: lower-case words, nothing hidden. */
+  inSentence?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant="ghost" className={CONTINUE_SCAN_CLASS} onClick={() => setOpen(true)}>
-        <Play className="h-4 w-4 shrink-0" aria-hidden />
-        Continue scan
-        <span className="sr-only">: report #{scanId}, {site}</span>
+      <Button
+        variant="link"
+        className={cn(CONTINUE_SCAN_CLASS, inSentence && IN_SENTENCE_CLASS)}
+        onClick={() => setOpen(true)}
+      >
+        {inSentence ? (
+          "continue scan"
+        ) : (
+          <>
+            Continue scan
+            <span className="sr-only">: report #{scanId}, {site}</span>
+          </>
+        )}
       </Button>
       <ContinueScanDialog open={open} scanId={scanId} site={site} onClose={() => setOpen(false)} />
     </>
@@ -97,9 +137,16 @@ function documentsNotChecked(options: ContinueOptions): number {
   return limit + not_checked + timed_out + waiting;
 }
 
+/** Google files that need a Google sign-in, which only a run signed in to Google checks. */
+function googleFilesWaiting(options: ContinueOptions): number {
+  return options.documents.google_sign_in ?? 0;
+}
+
 /** Whether the report missed anything Continue scan can visit or check. */
 function missedAnything(options: ContinueOptions): boolean {
-  return pagesNotVisited(options) + options.pages_failed + documentsNotChecked(options) > 0;
+  return (
+    pagesNotVisited(options) + options.pages_failed + documentsNotChecked(options) + googleFilesWaiting(options) > 0
+  );
 }
 
 /**
@@ -111,39 +158,64 @@ function missedAnything(options: ContinueOptions): boolean {
  * is for "Could not check" on the Documents tab: it names only the
  * documents that number counts (over the limit, not checked before the scan
  * ended, no answer in time), not those still waiting when Axcess closed,
- * which are not "Could not check" yet. Pages that could not be loaded are
- * not repeated: "3 pages could not be loaded" is already on the line above,
- * and the dialog says they are tried again.
+ * which are not "Could not check" yet. Google files that need a Google
+ * sign-in (2026-12-19) are said apart there, "3 need a Google sign-in",
+ * since only a run signed in to Google checks them; under "Pages visited"
+ * they are among the documents not checked yet. Pages that could not be
+ * loaded are not repeated: "3 pages could not be loaded" is already on the
+ * line above, and the dialog says they are tried again.
+ *
+ * One sentence, the action last (the developer's wording, 2026-12-19): "131
+ * pages not visited yet, continue scan." The reader meets what is left,
+ * then what to do about it, in one line (W3C COGA, "Making Content
+ * Usable": related content together). A report with only pages that could
+ * not be loaded has no count here, so its line is "Continue scan" alone.
  *
  * Nothing shows while the scan runs, or when it missed nothing. A report
- * made with a sign-in cannot be continued (its signed-in browser closed
- * with the scan), so it gets a sentence saying so in place of the button:
- * a disabled button could not be reached by Tab or say why (SC 2.1.1
- * Keyboard and SC 3.3.2 Labels or Instructions, Level A).
+ * made with a sign-in to the site cannot be continued (its signed-in
+ * browser closed with the scan), so its sentence says so in place of the
+ * action: a disabled button could not be reached by Tab or say why (SC
+ * 2.1.1 Keyboard and SC 3.3.2 Labels or Instructions, Level A).
  */
 export function ContinueMissed({ scan, part }: { scan: ScanDetail; part: "pages" | "documents" }) {
   const options = scan.continuing;
   if (!options || !missedAnything(options)) return null;
   const pages = pagesNotVisited(options);
   const documents = documentsNotChecked(options);
+  const google = googleFilesWaiting(options);
   const couldNotCheck = documents - options.documents.waiting;
-  if (part === "documents" && couldNotCheck === 0) return null;
-  const facts =
+  if (part === "documents" && couldNotCheck + google === 0) return null;
+  const facts = (
     part === "documents"
-      ? [`${couldNotCheck.toLocaleString()} not checked yet`]
+      ? [
+          couldNotCheck > 0 ? `${couldNotCheck.toLocaleString()} not checked yet` : null,
+          google > 0 ? `${google.toLocaleString()} ${google === 1 ? "needs" : "need"} a Google sign-in` : null,
+        ]
       : [
           pages > 0 ? `${plural(pages, "page", "pages")} not visited yet` : null,
-          documents > 0 ? `${plural(documents, "document", "documents")} not checked yet` : null,
-        ].filter((fact): fact is string => fact !== null);
+          documents + google > 0 ? `${plural(documents + google, "document", "documents")} not checked yet` : null,
+        ]
+  ).filter((fact): fact is string => fact !== null);
+  const said = facts.join(", ");
+  if (!options.can_continue) {
+    return (
+      <span className="block">
+        {said && `${said}. `}
+        <span className="text-fg-muted">
+          A report made with a sign-in to the site cannot be continued. Scan again makes a new report.
+        </span>
+      </span>
+    );
+  }
   return (
     <span className="block">
-      {facts.length > 0 && <span className="block">{facts.join(", ")}</span>}
-      {options.can_continue ? (
-        <ContinueScanButton scanId={scan.id} site={siteName(scan.seed_url)} />
+      {said ? (
+        <>
+          {said},{" "}
+          <ContinueScanButton scanId={scan.id} site={siteName(scan.seed_url)} inSentence />.
+        </>
       ) : (
-        <span className="block text-fg-muted">
-          A report made with a sign-in cannot be continued. Scan again makes a new report.
-        </span>
+        <ContinueScanButton scanId={scan.id} site={siteName(scan.seed_url)} />
       )}
     </span>
   );
@@ -180,6 +252,13 @@ export function scanWhen(value: string | null | undefined): string | null {
  * modal dialog would drop focus to the page. Its content is made fresh each
  * time it opens: the choices start again from the report's own, and a
  * typed password is gone once it closes.
+ *
+ * A Google sign-in still waiting for this report (the dialog was closed
+ * while the Google window was open) comes back when the dialog opens again,
+ * as New scan returns to its own (SC 3.3.7 Redundant Entry, Level A). Closing
+ * the dialog does not end it: the Google window is still in front of the
+ * person, and the card says how long Axcess keeps the sign-in once that
+ * window closes.
  */
 function ContinueScanDialog({
   open,
@@ -194,6 +273,18 @@ function ContinueScanDialog({
 }) {
   const dialogRef = useModalDialog(open, onClose);
   const scanQuery = useScanQuery(open ? scanId : 0);
+  // Not answered off this computer (the Google window opens only here): the
+  // form then shows as usual.
+  const googleQuery = useQuery({
+    queryKey: ["google-sign-in", "current"],
+    queryFn: api.getCurrentGoogleSignIn,
+    enabled: open,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const waitingSignIn = googleQuery.data?.sign_in;
+  const waitingHere = waitingSignIn?.continues_report === scanId ? waitingSignIn.sign_in_id : null;
   const titleId = useId();
   const options = scanQuery.data?.continuing ?? null;
   return (
@@ -222,13 +313,13 @@ function ContinueScanDialog({
                 </Button>
               </div>
             </>
-          ) : !scanQuery.data ? (
+          ) : !scanQuery.data || googleQuery.isPending ? (
             <StatusMessage className="text-sm text-fg-muted">Loading the pages and documents left to check…</StatusMessage>
           ) : !options || !options.can_continue ? (
             <>
               <p className="text-sm">
                 {options
-                  ? "A report made with a sign-in cannot be continued. Scan again makes a new report."
+                  ? "A report made with a sign-in to the site cannot be continued. Scan again makes a new report."
                   : "This report cannot be continued while it is scanning."}
               </p>
               <div className="flex justify-end">
@@ -238,7 +329,7 @@ function ContinueScanDialog({
               </div>
             </>
           ) : (
-            <ContinueScanForm scan={scanQuery.data} options={options} onClose={onClose} />
+            <ContinueScanForm scan={scanQuery.data} options={options} waitingSignIn={waitingHere} onClose={onClose} />
           )}
         </div>
       )}
@@ -247,6 +338,12 @@ function ContinueScanDialog({
 }
 
 type Errors = Partial<Record<"max_pages" | "max_depth" | "max_documents" | "choice", string>>;
+
+/** What the dialog says after a Google sign-in ended without a run. */
+function signInEndText(reason: SignInEnd, minutes: number): string {
+  const ended = GOOGLE_SIGN_IN_CONTINUE.ended;
+  return reason === "expired" ? ended.expired(minutes) : ended[reason];
+}
 
 /** A whole number from LIMIT_MIN to `max`, or the message saying so. */
 function limitError(label: string, value: number, max: number): string | undefined {
@@ -297,23 +394,50 @@ function limitError(label: string, value: number, max: number): string | undefin
  *   closes, sent or not.
  * - The buttons say what they do: "Cancel continuing" and "Continue scan"
  *   (docs/plain-language.md rule 8).
+ * - "Sign in to Google for Google files" (the developer's request,
+ *   2026-12-19: "the option of sign in scan for documents"): New scan's own
+ *   switch, with its words, under the document check and only while that is
+ *   on, as on New scan (SC 3.2.4 Consistent Identification, Level AA). Off
+ *   by default, as there, because it opens a window and signs in. Its hint
+ *   first says how many of this report's Google files need the sign-in,
+ *   then what the sign-in does and ends with, and that the report then
+ *   counts as made with a sign-in for programs (Settings): a privacy fact
+ *   that is not dropped (docs/plain-language.md rule 4). With it on,
+ *   Continue scan opens the Google window, and the dialog shows New scan's
+ *   Google sign-in card in place of the form (GoogleSignInCard,
+ *   purpose="continue"), so the person signs in and continues without
+ *   leaving the report. Sending the person to New scan's page was rejected:
+ *   that page says it starts a new report. If the sign-in ends without a
+ *   run, the form comes back with the choices as they were, under a line
+ *   that says what happened (SC 4.1.3 Status Messages, Level AA).
  */
 function ContinueScanForm({
   scan,
   options,
+  waitingSignIn,
   onClose,
 }: {
   scan: ScanDetail;
   options: ContinueOptions;
+  /** A Google sign-in already waiting for this report, to show at once. */
+  waitingSignIn: string | null;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const caps = PUBLIC_POLICY.caps;
   const pagesMissed = pagesNotVisited(options) + options.pages_failed;
+  const googleFiles = googleFilesWaiting(options);
   const documentsMissed = documentsNotChecked(options);
   const [visitPages, setVisitPages] = useState(pagesMissed > 0);
-  const [checkDocuments, setCheckDocuments] = useState(options.documents_checked && documentsMissed > 0);
+  const [checkDocuments, setCheckDocuments] = useState(
+    options.documents_checked && documentsMissed + googleFiles > 0,
+  );
+  const [googleSignIn, setGoogleSignIn] = useState(false);
+  const [signIn, setSignIn] = useState<{ id: string; alreadyWaiting: boolean } | null>(
+    waitingSignIn ? { id: waitingSignIn, alreadyWaiting: false } : null,
+  );
+  const [signInEnded, setSignInEnded] = useState<string | null>(null);
   const [allPages, setAllPages] = useState(options.max_pages === null);
   const [maxPages, setMaxPages] = useState(options.max_pages ?? PUBLIC_DEFAULTS.max_pages);
   const [maxDepth, setMaxDepth] = useState(options.max_depth);
@@ -326,15 +450,23 @@ function ContinueScanForm({
   // In the order the fields are on screen, for focus on the first problem.
   const ids = { max_pages: useId(), max_depth: useId(), max_documents: useId(), choice: useId() };
 
+  const started = async () => {
+    onClose();
+    await queryClient.invalidateQueries({ queryKey: ["scans"] });
+    await queryClient.invalidateQueries({ queryKey: ["scan", scan.id] });
+    navigate(`/scans/${scan.id}`);
+  };
   const mutation = useMutation({
     mutationFn: (sent: { signIn?: ContinueScanSignIn; choices: ContinueScanChoices }) =>
       api.continueScan(scan.id, sent.signIn, sent.choices),
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       setPassword("");
-      onClose();
-      await queryClient.invalidateQueries({ queryKey: ["scans"] });
-      await queryClient.invalidateQueries({ queryKey: ["scan", scan.id] });
-      navigate(`/scans/${scan.id}`);
+      if (result.google_sign_in) {
+        setSignInEnded(null);
+        setSignIn({ id: result.google_sign_in.sign_in_id, alreadyWaiting: result.google_sign_in.already_waiting });
+        return;
+      }
+      await started();
     },
     onError: (err: unknown) => setServerError(err instanceof Error ? err.message : String(err)),
   });
@@ -370,7 +502,14 @@ function ContinueScanForm({
         ]
           .filter(Boolean)
           .join(", ")}. Documents the run finds on new pages are checked too.`
-      : "No document is waiting. Documents the run finds on new pages are checked.";
+      : googleFiles > 0
+        ? "Only Google files that need a Google sign-in are waiting. Documents the run finds on new pages are checked."
+        : "No document is waiting. Documents the run finds on new pages are checked.";
+  const googleHint = `${
+    googleFiles > 0
+      ? `${plural(googleFiles, "Google file", "Google files")} in this report ${googleFiles === 1 ? "needs" : "need"} a Google sign-in. `
+      : ""
+  }${SWITCHES.google_sign_in.hintContinue}`;
   const blocked = scan.coverage.unvisited?.blocked ?? 0;
   const madeOn = scanWhen(scan.started_at);
 
@@ -383,6 +522,8 @@ function ContinueScanForm({
     if (checkDocuments && !allDocuments)
       found.max_documents = limitError(NUMBERS.max_documents.label, maxDocuments, caps.max_documents);
     if (!visitPages && !checkDocuments) found.choice = "Choose pages, documents or both to continue the scan.";
+    else if (!visitPages && !googleSignIn && documentsMissed === 0 && googleFiles > 0)
+      found.choice = `Only Google files that need a Google sign-in are left. Turn on “${SWITCHES.google_sign_in.label}” to check them.`;
     setErrors(found);
     const first = (Object.keys(ids) as (keyof typeof ids)[]).find((key) => found[key]);
     if (first) {
@@ -396,6 +537,7 @@ function ContinueScanForm({
       check_documents: checkDocuments,
       ...(visitPages ? { max_depth: maxDepth, ...(allPages ? { all_pages: true } : { max_pages: maxPages }) } : {}),
       ...(checkDocuments ? (allDocuments ? { all_documents: true } : { max_documents: maxDocuments }) : {}),
+      ...(checkDocuments && googleSignIn ? { google_sign_in: true } : {}),
     };
     mutation.mutate({
       choices,
@@ -403,12 +545,30 @@ function ContinueScanForm({
     });
   };
 
+  if (signIn) {
+    // In place of the form, not inside it: the card's buttons must not send it.
+    return (
+      <GoogleSignInCard
+        key={signIn.id}
+        purpose="continue"
+        signInId={signIn.id}
+        alreadyWaiting={signIn.alreadyWaiting}
+        onStarted={() => void started()}
+        onEnded={(reason, _settings, minutes) => {
+          setSignIn(null);
+          setSignInEnded(signInEndText(reason, minutes));
+        }}
+      />
+    );
+  }
+
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+      {signInEnded && <StatusMessage className="text-sm font-semibold">{signInEnded}</StatusMessage>}
       <p className="text-sm">
         Axcess visits the pages this report found but did not visit, checks the documents it did not check, and adds
         them to this report. It uses the settings the report started with. Only the limits below can change for this
-        run.
+        run{options.documents_checked ? ", and you can sign in to Google for its Google files" : ""}.
       </p>
 
       <fieldset className="flex flex-col gap-2">
@@ -474,6 +634,12 @@ function ContinueScanForm({
           />
           {checkDocuments && (
             <>
+              <SwitchRow
+                checked={googleSignIn}
+                onChange={setGoogleSignIn}
+                label={SWITCHES.google_sign_in.label}
+                hint={googleHint}
+              />
               <SwitchRow
                 tone="warning"
                 checked={allDocuments}
