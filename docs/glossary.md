@@ -335,10 +335,13 @@ each scan. Neither part shows that a site meets WCAG. Not to be confused with
 How a scan moves through a site: Axcess starts at the address you give,
 follows links and buttons to find more pages, and tests each page in the
 [scope](#scope). It also reads the site's sitemap (the list of pages a site
-publishes for search engines). The pages links lead to come first; the pages
-only the sitemap lists are tested after them, if the page limit leaves room.
-A scan that signs in does not read the sitemap. A page found only through the
-sitemap is marked that way in the scan's data.
+publishes for search engines). It looks where the site's robots.txt file says,
+and for the usual file names (such as `sitemap.xml` and `sitemaps.xml`) in the
+folder you scan, each folder above it, and the site's top folder. The pages
+links lead to come first; the pages only the sitemap lists are tested after
+them, if the page limit leaves room. A scan that signs in does not read the
+sitemap. A page found only through the sitemap is marked that way in the
+scan's data.
 
 ### Pages found but not visited
 

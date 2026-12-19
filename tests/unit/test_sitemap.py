@@ -98,15 +98,19 @@ def test_discover_includes_robots_and_conventional() -> None:
         "https://example.com/custom.xml",
         "https://example.com/sitemap.xml",
         "https://example.com/sitemap_index.xml",
+        "https://example.com/sitemaps.xml",
+        "https://example.com/wp-sitemap.xml",
     ]
 
 
 def test_discover_dedupes_overlap() -> None:
     out = discover_sitemaps(
         "https://example.com/",
-        robots_declared=["https://example.com/sitemap.xml"],
+        robots_declared=["https://example.com/sitemaps.xml"],
     )
     assert out == [
+        "https://example.com/sitemaps.xml",
         "https://example.com/sitemap.xml",
         "https://example.com/sitemap_index.xml",
+        "https://example.com/wp-sitemap.xml",
     ]

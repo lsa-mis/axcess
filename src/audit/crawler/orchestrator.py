@@ -140,11 +140,13 @@ class CrawlConfig:
     # it describes one run, and scan_runs records it (max_pages 0).
     visit_pages: bool = True
     max_depth: int = 10
-    # Read sitemap.xml, and the sitemaps robots.txt names. A page that
-    # nothing links to is otherwise invisible to the crawl. Links come first
-    # and the sitemap fills in: the sitemap's addresses are recorded at the
-    # start, and the ones no link reached are queued only when the links run
-    # out, in the order the sitemap lists them, counting toward
+    # Read the site's sitemaps: the ones robots.txt names, then every name in
+    # ``sitemap.SITEMAP_NAMES`` in the scan's folder, each folder above it
+    # and the root (``discover_sitemaps``). A page that nothing links to is
+    # otherwise invisible to the crawl. Links come first and the sitemap
+    # fills in: the sitemap's addresses are recorded at the start, and the
+    # ones no link reached are queued only when the links run out, in the
+    # order the sitemap lists them, counting toward
     # ``max_pages`` like any other page. The coverage ticket first queued
     # them right after the starting address; a sitemap longer than the page
     # limit then filled it, and pages found only by links were never visited,

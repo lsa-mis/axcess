@@ -15,7 +15,7 @@ import pytest
 import respx
 
 from audit.crawler.links import discover_links
-from audit.crawler.sitemap import discover_sitemaps, read_site_sitemaps
+from audit.crawler.sitemap import discover_sitemaps, read_site_sitemaps, sitemap_folders
 from audit.crawler.url_policy import normalize
 from audit.db import crawl_coverage
 
@@ -324,12 +324,98 @@ def _urls(*locs: str) -> str:
     return _URLSET.format("".join(f"<url><loc>{loc}</loc></url>" for loc in locs))
 
 
-def test_discover_sitemaps_adds_the_scanned_folder() -> None:
-    assert discover_sitemaps(BASE, [], path_prefix="/docs/") == [
-        "https://x.test/sitemap.xml",
-        "https://x.test/sitemap_index.xml",
-        "https://x.test/docs/sitemap.xml",
+def _missing_elsewhere() -> None:
+    """Every request no earlier route matches answers 404, as on a real site.
+
+    Added last: respx matches routes in the order they were added.
+    """
+    respx.route().mock(return_value=httpx.Response(404))
+
+
+def test_discover_sitemaps_tries_every_name_in_the_folder_and_each_one_above() -> None:
+    # Nearest folder first, the root last, and the robots.txt sitemaps before
+    # them all. The names come from the developer's list of real sitemap
+    # addresses on umich.edu sites (2026-12-19).
+    names = ["sitemap.xml", "sitemap_index.xml", "sitemaps.xml", "wp-sitemap.xml"]
+    assert discover_sitemaps(
+        "https://x.test/a/b/", ["https://x.test/declared.xml"], path_prefix="/a/b/"
+    ) == [
+        "https://x.test/declared.xml",
+        *(f"https://x.test/a/b/{name}" for name in names),
+        *(f"https://x.test/a/{name}" for name in names),
+        *(f"https://x.test/{name}" for name in names),
     ]
+
+
+def test_sitemap_folders_end_at_the_root() -> None:
+    assert sitemap_folders(BASE, "/docs/") == ["https://x.test/docs/", "https://x.test/"]
+    assert sitemap_folders(BASE, "/") == ["https://x.test/"]
+    assert sitemap_folders(BASE, "") == ["https://x.test/"]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_read_site_sitemaps_finds_a_plural_folder_sitemap_and_wordpress_s_own() -> None:
+    # rossweb.bus.umich.edu publishes /academics/sitemaps.xml; WordPress 5.5
+    # and later publishes /wp-sitemap.xml. Neither name was tried before.
+    respx.get("https://x.test/docs/sitemaps.xml").mock(
+        return_value=httpx.Response(200, content=_urls("https://x.test/docs/plural.html"))
+    )
+    respx.get("https://x.test/wp-sitemap.xml").mock(
+        return_value=httpx.Response(200, content=_urls("https://x.test/docs/wp.html"))
+    )
+    _missing_elsewhere()
+    async with httpx.AsyncClient() as client:
+        urls = await read_site_sitemaps(client, BASE, [], path_prefix="/docs/")
+    assert urls == ["https://x.test/docs/plural.html", "https://x.test/docs/wp.html"]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_sitemap_that_several_names_redirect_to_is_read_once() -> None:
+    # WordPress with Yoast: /sitemap.xml and /wp-sitemap.xml both redirect to
+    # /sitemap_index.xml, which robots.txt names too.
+    to_index = httpx.Response(301, headers={"location": "/sitemap_index.xml"})
+    respx.get("https://x.test/sitemap.xml").mock(return_value=to_index)
+    respx.get("https://x.test/wp-sitemap.xml").mock(return_value=to_index)
+    index = respx.get("https://x.test/sitemap_index.xml").mock(
+        return_value=httpx.Response(
+            200,
+            content=_INDEX.format("<sitemap><loc>https://x.test/page-sitemap.xml</loc></sitemap>"),
+        )
+    )
+    child = respx.get("https://x.test/page-sitemap.xml").mock(
+        return_value=httpx.Response(200, content=_urls("https://x.test/docs/p.html"))
+    )
+    _missing_elsewhere()
+    async with httpx.AsyncClient() as client:
+        urls = await read_site_sitemaps(client, BASE, ["https://x.test/sitemap_index.xml"])
+    assert urls == ["https://x.test/docs/p.html"]
+    assert index.call_count == 1
+    assert child.call_count == 1
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_child_two_indexes_list_is_read_once() -> None:
+    respx.get("https://x.test/sitemap.xml").mock(
+        return_value=httpx.Response(
+            200, content=_INDEX.format("<sitemap><loc>https://x.test/shared.xml</loc></sitemap>")
+        )
+    )
+    respx.get("https://x.test/sitemaps.xml").mock(
+        return_value=httpx.Response(
+            200, content=_INDEX.format("<sitemap><loc>https://x.test/shared.xml</loc></sitemap>")
+        )
+    )
+    shared = respx.get("https://x.test/shared.xml").mock(
+        return_value=httpx.Response(200, content=_urls("https://x.test/docs/s.html"))
+    )
+    _missing_elsewhere()
+    async with httpx.AsyncClient() as client:
+        urls = await read_site_sitemaps(client, BASE, [])
+    assert urls == ["https://x.test/docs/s.html"]
+    assert shared.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -352,13 +438,13 @@ async def test_read_site_sitemaps_reads_robots_lines_and_stays_on_the_host() -> 
             200, content=_urls("https://x.test/docs/s.html", "https://x.test/docs/c.html")
         )
     )
-    respx.get("https://x.test/sitemap_index.xml").mock(return_value=httpx.Response(404))
     other = respx.get("https://other.test/child.xml").mock(
         return_value=httpx.Response(200, content=_urls("https://other.test/z"))
     )
     elsewhere = respx.get("https://elsewhere.test/robots-said.xml").mock(
         return_value=httpx.Response(200, content=_urls("https://x.test/docs/e.html"))
     )
+    _missing_elsewhere()
 
     async with httpx.AsyncClient() as client:
         urls = await read_site_sitemaps(
@@ -378,7 +464,7 @@ async def test_read_site_sitemaps_stops_at_the_cap() -> None:
     respx.get("https://x.test/sitemap.xml").mock(
         return_value=httpx.Response(200, content=_urls(*(f"https://x.test/{i}" for i in range(9))))
     )
-    respx.get("https://x.test/sitemap_index.xml").mock(return_value=httpx.Response(404))
+    _missing_elsewhere()
     async with httpx.AsyncClient() as client:
         urls = await read_site_sitemaps(client, "https://x.test/", [], max_urls=3)
     assert len(urls) == 3
@@ -405,6 +491,7 @@ async def test_read_site_sitemaps_requests_no_file_once_the_cap_is_reached() -> 
         return_value=httpx.Response(200, content=_urls("https://x.test/later"))
     )
     index = respx.get("https://x.test/sitemap_index.xml").mock(return_value=httpx.Response(404))
+    _missing_elsewhere()
     async with httpx.AsyncClient() as client:
         urls = await read_site_sitemaps(client, "https://x.test/", [], max_urls=3)
     assert urls == ["https://x.test/0", "https://x.test/1", "https://x.test/2"]
@@ -421,6 +508,6 @@ async def test_a_sitemap_over_the_size_cap_is_not_read(monkeypatch: pytest.Monke
     respx.get("https://x.test/sitemap.xml").mock(
         return_value=httpx.Response(200, content=_urls(*(f"https://x.test/{i}" for i in range(20))))
     )
-    respx.get("https://x.test/sitemap_index.xml").mock(return_value=httpx.Response(404))
+    _missing_elsewhere()
     async with httpx.AsyncClient() as client:
         assert await read_site_sitemaps(client, "https://x.test/", []) == []

@@ -31,7 +31,7 @@ src/audit/
     render_detect.py          is_js_only, is_challenge_response
     rate_limit.py             HostLimiter (token bucket and semaphore)
     search.py                 configured search journeys
-    sitemap.py                sitemap parser (the crawl does not use it)
+    sitemap.py                finds and reads the site's sitemaps (read_site_sitemaps)
 
   extractor/
     html_images.py            extract_image_refs(body, base_url)

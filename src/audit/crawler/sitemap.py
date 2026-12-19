@@ -1,17 +1,19 @@
 """Sitemap discovery and XML parsing.
 
 Handles both ``urlset`` and ``sitemapindex`` documents. ``discover_sitemaps``
-unions robots-declared sitemaps with conventional ``/sitemap.xml`` and
-``/sitemap_index.xml`` locations, plus ``sitemap.xml`` inside the scan's
-folder when the scan is limited to one. Parsing uses ``defusedxml`` to block
-XXE and billion-laughs attacks.
+lists the sitemaps robots.txt names, then every name in ``SITEMAP_NAMES`` in
+the scan's folder, each folder above it and the host root, nearest first.
+Parsing uses ``defusedxml`` to block XXE and billion-laughs attacks.
 
 ``read_site_sitemaps`` is what a crawl calls: it reads only sitemaps on the
 scanned host (a robots.txt may name one anywhere, and the crawler must not
 fetch arbitrary addresses on a site's say-so), and it stops at a fixed number
 of files, addresses and bytes so a huge or looping sitemap cannot stall a
 scan. The address cap is shared across an index's children: once it is
-reached, no further sitemap file is requested.
+reached, no further sitemap file is requested. No file is requested twice in
+one crawl, a redirect's target included: on WordPress ``/sitemap.xml`` and
+``/wp-sitemap.xml`` often redirect to the ``/sitemap_index.xml`` that is
+also tried by name, and reading it three times would spend the file cap.
 Gzipped sitemap files (``.xml.gz``) are not read.
 """
 
@@ -43,6 +45,17 @@ MAX_SITEMAP_BYTES = 50 * 1024 * 1024
 # Redirects followed for one sitemap file, each checked against the host.
 _MAX_REDIRECTS = 5
 
+#: The names a site publishes a sitemap under, tried in every folder
+#: ``discover_sitemaps`` lists. ``sitemap.xml`` is the protocol's own name;
+#: ``sitemap_index.xml`` is Yoast's index; ``sitemaps.xml`` is the plural
+#: some sites use (rossweb.bus.umich.edu has one in its root and in 22
+#: section folders); ``wp-sitemap.xml`` is WordPress's own sitemap since
+#: version 5.5. Before 2026-12-19 only the first two were tried, in the root,
+#: and ``sitemap.xml`` in the scan's folder. The developer's list of 38 real
+#: sitemap addresses on umich.edu sites (2026-12-19) had about three in four
+#: under other names or folders; a robots.txt may still have named some.
+SITEMAP_NAMES = ("sitemap.xml", "sitemap_index.xml", "sitemaps.xml", "wp-sitemap.xml")
+
 #: Wraps each request in the crawl's per-host rate limit (``HostLimiter.throttle``).
 Throttle = Callable[[str], AbstractAsyncContextManager[None]]
 
@@ -57,7 +70,9 @@ class _Budget:
 
     Checked before each file is requested, so an index of large children
     stops requesting them once the addresses run out, rather than reading
-    every child and cutting the list afterwards.
+    every child and cutting the list afterwards. ``files`` is every address
+    requested, a redirect's target included: what ``MAX_SITEMAP_FILES``
+    counts, and the files not to request again.
     """
 
     urls_left: int
@@ -73,7 +88,12 @@ class _Budget:
 
 
 async def _get_sitemap(
-    client: httpx.AsyncClient, url: str, *, same_host_only: bool, throttle: Throttle
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    same_host_only: bool,
+    throttle: Throttle,
+    budget: _Budget,
 ) -> bytes | None:
     """The body of one sitemap file, following redirects one at a time.
 
@@ -81,7 +101,10 @@ async def _get_sitemap(
     Each request takes its own turn of the rate limit, as a page does. With
     ``same_host_only`` a redirect to another host is not followed: the
     crawler reads only the scanned host's sitemaps, and letting the client
-    follow redirects itself would fetch wherever the site pointed.
+    follow redirects itself would fetch wherever the site pointed. A
+    redirect to a file this crawl already requested is not followed either
+    (``budget.files`` records each redirect's target), so a sitemap that
+    several names lead to is read once.
     """
     for _ in range(_MAX_REDIRECTS + 1):
         async with throttle(url), client.stream("GET", url, follow_redirects=False) as resp:
@@ -94,6 +117,10 @@ async def _get_sitemap(
         if same_host_only and not _same_host(target, url):
             log.info("sitemap.redirect_other_host", url=url, to=target)
             return None
+        if target in budget.files:
+            log.info("sitemap.already_read", url=url, to=target)
+            return None
+        budget.files.append(target)
         url = target
     log.warning("sitemap.too_many_redirects", url=url)
     return None
@@ -125,17 +152,19 @@ async def urls_from_sitemap(
     Returns an empty list on fetch failure or malformed XML. Recursion stops at
     ``_MAX_DEPTH`` to bound work on pathological sitemap graphs, after
     ``MAX_SITEMAP_FILES`` files, and once ``max_urls`` addresses are read: no
-    further file is requested then. With ``same_host_only`` an index's
-    children, or a redirect, on another host are skipped. ``throttle`` wraps
-    each request in the crawl's rate limit.
+    further file is requested then. A file already requested, by its own
+    address or as a redirect's target, is not requested again: two indexes
+    may list the same child. With ``same_host_only`` an index's children, or
+    a redirect, on another host are skipped. ``throttle`` wraps each request
+    in the crawl's rate limit.
     """
     budget = _budget if _budget is not None else _Budget(urls_left=max_urls)
-    if depth > _MAX_DEPTH or budget.spent():
+    if depth > _MAX_DEPTH or budget.spent() or sitemap_url in budget.files:
         return []
     budget.files.append(sitemap_url)
     try:
         content = await _get_sitemap(
-            client, sitemap_url, same_host_only=same_host_only, throttle=throttle
+            client, sitemap_url, same_host_only=same_host_only, throttle=throttle, budget=budget
         )
     except httpx.HTTPError as exc:
         log.warning("sitemap.fetch_failed", url=sitemap_url, error=str(exc))
@@ -197,29 +226,39 @@ def _same_host(url: str, other: str) -> bool:
     )
 
 
-def discover_sitemaps(
-    seed_url: str, robots_declared: list[str], *, path_prefix: str = "/"
-) -> list[str]:
-    """Union of robots-declared sitemaps with conventional locations, deduped.
+def sitemap_folders(seed_url: str, path_prefix: str = "/") -> list[str]:
+    """The scan's folder and every folder above it, nearest first, ending at the root.
 
-    ``path_prefix`` is the scan's folder (``/docs/``). When it is not the
-    whole host, ``/docs/sitemap.xml`` is tried too: a section of a large site
-    often publishes its own.
+    ``path_prefix`` is the scan's folder (``/a/b/``), so a scan of
+    ``https://x.test/a/b/`` gives ``/a/b/``, ``/a/`` and ``/``. A section of a
+    large site often publishes its own sitemap, and so may the sections
+    above it.
     """
     parts = urlsplit(seed_url)
     base = f"{parts.scheme}://{parts.netloc}/"
+    segments = [segment for segment in path_prefix.split("/") if segment]
+    return [
+        base + "".join(f"{segment}/" for segment in segments[:n])
+        for n in range(len(segments), -1, -1)
+    ]
+
+
+def discover_sitemaps(
+    seed_url: str, robots_declared: list[str], *, path_prefix: str = "/"
+) -> list[str]:
+    """Every sitemap address a crawl tries, in order, without repeats.
+
+    The sitemaps robots.txt names come first: they are the site's own word.
+    Then every name in ``SITEMAP_NAMES`` in each folder ``sitemap_folders``
+    gives, nearest first, so the sitemap of the folder being scanned is read
+    before a whole-site one fills the address cap with pages outside it.
+    Every name is tried, not only the first one that answers: a folder may
+    publish two different sitemaps (``sitemap.xml`` and ``sitemaps.xml``).
+    """
     candidates = list(robots_declared)
-    for name in ("sitemap.xml", "sitemap_index.xml"):
-        candidates.append(urljoin(base, name))
-    if path_prefix not in ("", "/"):
-        candidates.append(urljoin(base, path_prefix.lstrip("/") + "sitemap.xml"))
-    seen: set[str] = set()
-    out: list[str] = []
-    for url in candidates:
-        if url not in seen:
-            seen.add(url)
-            out.append(url)
-    return out
+    for folder in sitemap_folders(seed_url, path_prefix):
+        candidates.extend(urljoin(folder, name) for name in SITEMAP_NAMES)
+    return list(dict.fromkeys(candidates))
 
 
 async def read_site_sitemaps(
@@ -233,7 +272,7 @@ async def read_site_sitemaps(
 ) -> list[str]:
     """Every address the site's sitemaps list, in the order they list them.
 
-    Reads robots-declared and conventional sitemaps on the seed's host only,
+    Reads the sitemaps ``discover_sitemaps`` lists on the seed's host only,
     deduplicated, and stops after ``max_urls`` addresses: the budget is
     shared by every file read, so no file is requested once it is spent.
     ``throttle`` wraps each request in the crawl's rate limit. The caller
@@ -245,8 +284,6 @@ async def read_site_sitemaps(
     for sitemap_url in discover_sitemaps(seed_url, robots_declared, path_prefix=path_prefix):
         if not _same_host(sitemap_url, seed_url):
             log.info("sitemap.other_host_skipped", url=sitemap_url)
-            continue
-        if sitemap_url in budget.files:
             continue
         if budget.spent():
             break
