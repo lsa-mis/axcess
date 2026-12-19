@@ -70,7 +70,7 @@ from audit.crawler.render_detect import (
 )
 from audit.crawler.robots import RobotsChecker
 from audit.crawler.search import SearchConfig, SearchExplorer, search_url_allowed
-from audit.crawler.sitemap import read_site_sitemaps
+from audit.crawler.sitemap import FolderQueue, SitemapReader
 from audit.crawler.start_sign_in import StartSignIn, split_start_address, strip_userinfo
 from audit.crawler.style_snapshot import SheetRef, StoredStyles, StyleSnapshot
 from audit.crawler.url_policy import (
@@ -142,12 +142,16 @@ class CrawlConfig:
     max_depth: int = 10
     # Read the site's sitemaps: the ones robots.txt names, then every name in
     # ``sitemap.SITEMAP_NAMES`` in the scan's folder, each folder above it
-    # and the root (``discover_sitemaps``). A page that nothing links to is
-    # otherwise invisible to the crawl. Links come first and the sitemap
-    # fills in: the sitemap's addresses are recorded at the start, and the
-    # ones no link reached are queued only when the links run out, in the
-    # order the sitemap lists them, counting toward
-    # ``max_pages`` like any other page. The coverage ticket first queued
+    # and the root, and, while the crawl runs, in the folders below it that
+    # found pages are in (``audit.crawler.sitemap``: a sitemap can be in any
+    # folder). A page that nothing links to is otherwise invisible to the
+    # crawl. Links come first and the sitemap fills in: the sitemap's
+    # addresses are recorded when read, and the ones no link reached are
+    # queued only when the links run out, in the order the sitemaps list
+    # them, counting toward ``max_pages`` like any other page. The pages
+    # past the page limit stay "found, not visited" for Continue scan: the
+    # developer chose not to visit them past the limit (2026-12-19).
+    # The coverage ticket first queued
     # them right after the starting address; a sitemap longer than the page
     # limit then filled it, and pages found only by links were never visited,
     # so the developer changed the order (2026-11-30). Ignored by a
@@ -839,9 +843,13 @@ async def run_crawl(
                     # Cleared before any worker starts, so none passes the
                     # wait before the reader has begun.
                     ctx.sitemap_read.clear()
-                    tg.create_task(_read_sitemap_pages(ctx, client, normalized_seed))
+                    _start_sitemap_reading(ctx, client, normalized_seed)
+                    tg.create_task(_read_sitemap_pages(ctx, normalized_seed))
+                    if ctx.sitemap_folders is not None:
+                        ctx.sitemap_task = tg.create_task(_read_folder_sitemaps(ctx))
+                ctx.workers_running = config.workers
                 for _ in range(config.workers):
-                    tg.create_task(_worker(ctx))
+                    tg.create_task(_counted_worker(ctx))
             # After the last page and before synthesis: the PDF checks the
             # pages queued and still running, then anything still waiting.
             # Inside this block so a stop during it is an interrupted scan
@@ -1734,8 +1742,8 @@ class _WorkerContext:
     # browser crashing). Workers stop and the scan ends interrupted, so it
     # can be continued (see _worker).
     browser_closed: bool = False
-    # The sitemap's pages: set when the sitemaps have been read, and whether
-    # they have been queued, which happens once, when the links run out
+    # The sitemap's pages: set when the start's sitemaps have been read. The
+    # pages they list are queued when the links run out
     # (_queue_sitemap_pages). Set from the start, so a context with no
     # sitemap reader never waits for one; the crawl clears it only when it
     # starts the reader. Unset by default, a worker built without the reader
@@ -1743,7 +1751,16 @@ class _WorkerContext:
     # out.
     sitemap_read: asyncio.Event = field(default_factory=lambda: _set_event())
     sitemap_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    sitemap_queued: bool = False
+    # The crawl's sitemap reader, and the folders it still has to look in
+    # for sitemaps (_read_folder_sitemaps). None when the crawl reads no
+    # sitemap, as in a context built for a test.
+    sitemap_reader: SitemapReader | None = None
+    sitemap_folders: FolderQueue | None = None
+    # Set while the folder reader is not reading (waiting, or not started).
+    sitemap_idle: asyncio.Event = field(default_factory=lambda: _set_event())
+    sitemap_task: asyncio.Task[None] | None = None
+    # Workers not finished; the last to finish stops the folder reader.
+    workers_running: int = 0
     # Whether the site can still be reached. A page that fails to load is
     # checked against it before it is recorded; when the site cannot be
     # reached the page goes back to the queue and the workers wait
@@ -1910,14 +1927,17 @@ async def _worker(ctx: _WorkerContext) -> None:
                 and queue.pending_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id) == 0
             ):
                 # The links have run out: the sitemap's pages no link led
-                # to come next, once (_queue_sitemap_pages). The crawl ends
-                # only when they are done too.
+                # to come next (_queue_sitemap_pages). The crawl ends only
+                # when they are done too, and the folder reader has no more
+                # folders to look in: a folder's sitemap may list more.
                 await _queue_sitemap_pages(ctx)
                 if (
                     ctx.in_flight == 0
                     and queue.pending_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id) == 0
                 ):
-                    return
+                    if not _finding_sitemap_pages(ctx):
+                        return
+                    await asyncio.sleep(0.2)
                 continue
             await asyncio.sleep(0.05)
             continue
@@ -2902,6 +2922,9 @@ async def _consider_url(
     known = crawl_coverage.note_known(
         ctx.conn, scan_id=ctx.scan_id, url=normalized, depth=depth, via=via
     )
+    # Its folders may have sitemaps of their own (_read_folder_sitemaps).
+    if ctx.sitemap_folders is not None:
+        ctx.sitemap_folders.add_address(normalized)
     if known.outcome is not None:
         return known.new
     # Checked once, when first known, rather than queued and refused at lease
@@ -2939,10 +2962,52 @@ async def _consider_url(
 _SITEMAP_DEPTH = 1
 
 
-async def _read_sitemap_pages(
-    ctx: _WorkerContext, client: httpx.AsyncClient, seed_url: str
-) -> None:
-    """Record the in-scope pages the site's sitemaps list, without queueing them.
+def _start_sitemap_reading(ctx: _WorkerContext, client: httpx.AsyncClient, seed_url: str) -> None:
+    """Give the crawl its sitemap reader, and the folders to look in later.
+
+    One reader for the whole crawl, so its caps are the crawl's and no file
+    is read twice. Names tried in a folder follow robots.txt unless the scan
+    ignores it. A crawl that continues a report starts with the folders of
+    every address the report found, so a folder a run before it found is
+    looked in again (the folders tried are not stored). A crawl whose link
+    depth reaches no sitemap page reads only the start's sitemaps, as
+    before, for the report's counts.
+    """
+    allowed = ctx.robots.allowed if not ctx.config.ignore_robots else _always_allowed
+    ctx.sitemap_reader = SitemapReader(client, throttle=ctx.limiter.throttle, allowed=allowed)
+    if ctx.config.max_depth < _SITEMAP_DEPTH:
+        return
+    folders = FolderQueue(seed_url, ctx.scope.path_prefix)
+    for url in crawl_coverage.known_addresses(ctx.conn, scan_id=ctx.scan_id):
+        folders.add_address(url)
+    ctx.sitemap_folders = folders
+
+
+async def _always_allowed(_url: str) -> bool:
+    return True
+
+
+async def _record_sitemap_addresses(ctx: _WorkerContext, urls: list[str]) -> int:
+    """Record the in-scope addresses a sitemap listed, without queueing them.
+
+    How many were new to the crawl.
+    """
+    new = 0
+    for raw in urls:
+        try:
+            normalized = url_policy.normalize(raw)
+        except ValueError:
+            continue
+        if await _consider_url(
+            ctx, normalized, depth=_SITEMAP_DEPTH, via="sitemap", source="sitemap"
+        ):
+            new += 1
+    ctx.summary.pages_from_sitemap += new
+    return new
+
+
+async def _read_sitemap_pages(ctx: _WorkerContext, seed_url: str) -> None:
+    """Record the in-scope pages the start's sitemaps list, without queueing them.
 
     Runs beside the workers, so reading the sitemaps never delays the first
     page. Each sitemap file takes its own turn of the host's rate limit, like
@@ -2950,30 +3015,96 @@ async def _read_sitemap_pages(
     links. ``ctx.sitemap_read`` is set however it ends.
     """
     try:
+        if ctx.sitemap_reader is None:
+            return
         info = await ctx.robots.get_info(seed_url)
-        urls = await read_site_sitemaps(
-            client,
-            seed_url,
-            info.sitemaps,
-            path_prefix=ctx.scope.path_prefix,
-            throttle=ctx.limiter.throttle,
+        urls = list(
+            dict.fromkeys(
+                await ctx.sitemap_reader.read_site(
+                    seed_url, info.sitemaps, path_prefix=ctx.scope.path_prefix
+                )
+            )
         )
-        new = 0
-        for raw in urls:
-            try:
-                normalized = url_policy.normalize(raw)
-            except ValueError:
-                continue
-            if await _consider_url(
-                ctx, normalized, depth=_SITEMAP_DEPTH, via="sitemap", source="sitemap"
-            ):
-                new += 1
-        ctx.summary.pages_from_sitemap += new
+        new = await _record_sitemap_addresses(ctx, urls)
         log.info("crawl.sitemaps_read", listed=len(urls), new=new)
     except Exception as exc:
         log.warning("crawl.sitemap_failed", error_type=type(exc).__name__)
     finally:
         ctx.sitemap_read.set()
+
+
+async def _read_folder_sitemaps(ctx: _WorkerContext) -> None:
+    """Look for sitemaps in the folders of the pages the crawl finds.
+
+    A sitemap can be in any folder (the developer, 2026-12-19): each WordPress
+    site in a folder of rossweb.bus.umich.edu has its own, and the root's
+    lists none of them. So every folder below the scan's folder that a found
+    address is in is looked in once, shallowest first, and each other host
+    in scope gets the start's set (``sitemap.FolderQueue``). The pages found
+    are recorded like the start's sitemap pages and queued with them, when
+    the links run out.
+
+    Runs beside the workers and takes the site's rate limit like a page, up
+    to ``sitemap.MAX_SITEMAP_FOLDERS`` folders. Stopped when the workers end
+    (``_counted_worker``): the page limit is reached, or nothing is left. A
+    folder not looked in by then is looked in by Continue scan. A failure in
+    one folder only loses that folder.
+    """
+    reader, folders = ctx.sitemap_reader, ctx.sitemap_folders
+    if reader is None or folders is None:
+        return
+    await ctx.sitemap_read.wait()
+    try:
+        while not reader.spent():
+            place = folders.pop()
+            if place is None:
+                ctx.sitemap_idle.set()
+                await folders.waiting.wait()
+                continue
+            ctx.sitemap_idle.clear()
+            try:
+                if place.host:
+                    info = await ctx.robots.get_info(place.url)
+                    urls = await reader.read_site(
+                        place.url, info.sitemaps, path_prefix=ctx.scope.path_prefix
+                    )
+                else:
+                    urls = await reader.read_folder(place.url)
+                if urls:
+                    new = await _record_sitemap_addresses(ctx, urls)
+                    log.info(
+                        "crawl.folder_sitemaps_read", place=place.url, listed=len(urls), new=new
+                    )
+            except Exception as exc:
+                log.warning(
+                    "crawl.folder_sitemap_failed", place=place.url, error_type=type(exc).__name__
+                )
+        log.info("crawl.folder_sitemaps_cap_reached")
+    finally:
+        ctx.sitemap_idle.set()
+
+
+def _finding_sitemap_pages(ctx: _WorkerContext) -> bool:
+    """Whether the folder reader may still record sitemap pages."""
+    task, folders = ctx.sitemap_task, ctx.sitemap_folders
+    if task is None or task.done() or folders is None:
+        return False
+    return not ctx.sitemap_idle.is_set() or len(folders) > 0
+
+
+async def _counted_worker(ctx: _WorkerContext) -> None:
+    """A worker; the last one to finish stops the folder reader.
+
+    The folder reader looks for pages to visit; once no worker will visit
+    one (the page limit is reached, or nothing is left), it stops rather
+    than hold the scan open.
+    """
+    try:
+        await _worker(ctx)
+    finally:
+        ctx.workers_running -= 1
+        if ctx.workers_running <= 0 and ctx.sitemap_task is not None:
+            ctx.sitemap_task.cancel()
 
 
 def _reads_sitemaps(config: CrawlConfig) -> bool:
@@ -3006,7 +3137,7 @@ def _set_event() -> asyncio.Event:
 
 
 async def _queue_sitemap_pages(ctx: _WorkerContext) -> None:
-    """Queue the sitemap's pages not visited yet, once, when the links run out.
+    """Queue the sitemap's pages not visited yet, when the links run out.
 
     Links first, the sitemap fills in (the developer's decision,
     2026-11-30): a scan visits every page its links lead to, within its
@@ -3015,15 +3146,14 @@ async def _queue_sitemap_pages(ctx: _WorkerContext) -> None:
     limit filled it, and a page found only by its links was never visited.
     A sitemap page the page limit then leaves out is counted as not visited.
 
-    Every worker that finds the queue empty calls this; the lock makes the
-    first one do the work and the others wait for it, then find the queue
-    filled (or still empty, and stop).
+    Every worker that finds the queue empty calls this, each time it does:
+    a folder's sitemap read since (_read_folder_sitemaps) may have listed
+    more. A page already queued is not queued again (the job's dedupe key).
+    The lock makes the first worker do the work and the others wait for it,
+    then find the queue filled (or still empty).
     """
     async with ctx.sitemap_lock:
-        if ctx.sitemap_queued:
-            return
         await ctx.sitemap_read.wait()
-        ctx.sitemap_queued = True
         if ctx.config.max_depth < _SITEMAP_DEPTH:
             return
         queued = 0
@@ -3036,7 +3166,8 @@ async def _queue_sitemap_pages(ctx: _WorkerContext) -> None:
             )
             if job_id is not None:
                 queued += 1
-        log.info("crawl.sitemap_pages_queued", queued=queued)
+        if queued:
+            log.info("crawl.sitemap_pages_queued", queued=queued)
 
 
 def _is_queued(ctx: _WorkerContext, url: str) -> bool:

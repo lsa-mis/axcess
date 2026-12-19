@@ -325,6 +325,15 @@ def sitemap_not_visited(conn: sqlite3.Connection, *, scan_id: int) -> list[str]:
     return [str(r["url_normalized"]) for r in rows]
 
 
+def known_addresses(conn: sqlite3.Connection, *, scan_id: int) -> list[str]:
+    """Every address the scan has found, in the order first learned of."""
+    rows = conn.execute(
+        "SELECT url_normalized FROM crawl_known_urls WHERE scan_id = ? ORDER BY rowid",
+        (scan_id,),
+    ).fetchall()
+    return [str(r["url_normalized"]) for r in rows]
+
+
 def page_exists(conn: sqlite3.Connection, *, scan_id: int, url: str) -> bool:
     """Whether a page row was recorded under exactly this requested address."""
     row = conn.execute(

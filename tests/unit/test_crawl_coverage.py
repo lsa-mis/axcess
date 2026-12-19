@@ -14,8 +14,15 @@ import httpx
 import pytest
 import respx
 
+from audit.crawler import sitemap
 from audit.crawler.links import discover_links
-from audit.crawler.sitemap import discover_sitemaps, read_site_sitemaps, sitemap_folders
+from audit.crawler.sitemap import (
+    FolderQueue,
+    SitemapReader,
+    folders_below,
+    read_site_sitemaps,
+    sitemap_folders,
+)
 from audit.crawler.url_policy import normalize
 from audit.db import crawl_coverage
 
@@ -332,19 +339,110 @@ def _missing_elsewhere() -> None:
     respx.route().mock(return_value=httpx.Response(404))
 
 
-def test_discover_sitemaps_tries_every_name_in_the_folder_and_each_one_above() -> None:
+def _requested() -> list[str]:
+    return [str(call.request.url) for call in respx.calls]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_the_start_tries_every_name_in_the_folder_and_each_one_above() -> None:
     # Nearest folder first, the root last, and the robots.txt sitemaps before
     # them all. The names come from the developer's list of real sitemap
     # addresses on umich.edu sites (2026-12-19).
+    _missing_elsewhere()
+    async with httpx.AsyncClient() as client:
+        await read_site_sitemaps(
+            client, "https://x.test/a/b/", ["https://x.test/declared.xml"], path_prefix="/a/b/"
+        )
     names = ["sitemap.xml", "sitemap_index.xml", "sitemaps.xml", "wp-sitemap.xml"]
-    assert discover_sitemaps(
-        "https://x.test/a/b/", ["https://x.test/declared.xml"], path_prefix="/a/b/"
-    ) == [
+    assert _requested() == [
         "https://x.test/declared.xml",
         *(f"https://x.test/a/b/{name}" for name in names),
         *(f"https://x.test/a/{name}" for name in names),
         *(f"https://x.test/{name}" for name in names),
     ]
+
+
+def test_folders_below_the_scan_s_folder_shallowest_first() -> None:
+    assert folders_below("https://x.test/a/b/page") == ["https://x.test/a/", "https://x.test/a/b/"]
+    # An address ending in a slash is a folder itself.
+    assert folders_below("https://x.test/a/b/") == ["https://x.test/a/", "https://x.test/a/b/"]
+    assert folders_below("https://x.test/page") == []
+    # The scan's folder and those above it are the start's.
+    assert folders_below("https://x.test/a/b/c", "/a/") == ["https://x.test/a/b/"]
+
+
+def test_the_folder_queue_gives_a_new_host_first_then_the_shallowest_folder_once() -> None:
+    queue = FolderQueue("https://x.test/", "/")
+    queue.add_address("https://x.test/2025/10/03/post/")
+    queue.add_address("https://x.test/academics/programs/")
+    queue.add_address("https://sub.x.test/page")
+    queue.add_address("https://x.test/academics/")
+    places = []
+    while (place := queue.pop()) is not None:
+        places.append((place.url, place.host))
+    assert places == [
+        ("https://sub.x.test/", True),
+        ("https://x.test/2025/", False),
+        ("https://x.test/academics/", False),
+        ("https://x.test/2025/10/", False),
+        ("https://x.test/academics/programs/", False),
+        ("https://x.test/2025/10/03/", False),
+        ("https://x.test/2025/10/03/post/", False),
+    ]
+    # The start host is not among them: its start set is read at the start.
+    assert not queue.waiting.is_set()
+    # A folder queued once is not queued again.
+    queue.add_address("https://x.test/academics/")
+    assert queue.pop() is None
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_folder_is_tried_once_and_robots_txt_decides_each_name() -> None:
+    _missing_elsewhere()
+
+    async def allowed(url: str) -> bool:
+        return not url.endswith("/wp-sitemap.xml")
+
+    async with httpx.AsyncClient() as client:
+        reader = SitemapReader(client, allowed=allowed)
+        await reader.read_folder("https://x.test/a/")
+        await reader.read_folder("https://x.test/a/")
+    assert _requested() == [
+        "https://x.test/a/sitemap.xml",
+        "https://x.test/a/sitemap_index.xml",
+        "https://x.test/a/sitemaps.xml",
+    ]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_the_folder_cap_stops_the_names() -> None:
+    _missing_elsewhere()
+    async with httpx.AsyncClient() as client:
+        reader = SitemapReader(client, max_folders=2)
+        for folder in ("a", "b", "c"):
+            await reader.read_folder(f"https://x.test/{folder}/")
+        assert reader.spent()
+    assert len(_requested()) == 2 * len(sitemap.SITEMAP_NAMES)
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_names_that_are_not_sitemaps_do_not_spend_the_file_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sitemap, "MAX_SITEMAP_FILES", 2)
+    respx.get("https://x.test/e/sitemaps.xml").mock(
+        return_value=httpx.Response(200, content=_urls("https://x.test/e/page"))
+    )
+    _missing_elsewhere()
+    async with httpx.AsyncClient() as client:
+        reader = SitemapReader(client)
+        for folder in ("a", "b", "c", "d"):
+            assert await reader.read_folder(f"https://x.test/{folder}/") == []
+        assert await reader.read_folder("https://x.test/e/") == ["https://x.test/e/page"]
 
 
 def test_sitemap_folders_end_at_the_root() -> None:

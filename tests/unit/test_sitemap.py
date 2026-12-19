@@ -6,7 +6,7 @@ import httpx
 import pytest
 import respx
 
-from audit.crawler.sitemap import discover_sitemaps, urls_from_sitemap
+from audit.crawler.sitemap import read_site_sitemaps, urls_from_sitemap
 
 URLSET_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -89,12 +89,15 @@ async def test_urls_from_network_error_returns_empty() -> None:
         assert await urls_from_sitemap(client, "https://example.com/sitemap.xml") == []
 
 
-def test_discover_includes_robots_and_conventional() -> None:
-    out = discover_sitemaps(
-        "https://example.com/start",
-        robots_declared=["https://example.com/custom.xml"],
-    )
-    assert out == [
+@pytest.mark.asyncio
+@respx.mock
+async def test_the_start_reads_robots_then_every_name_at_the_root() -> None:
+    respx.route().mock(return_value=httpx.Response(404))
+    async with httpx.AsyncClient() as client:
+        await read_site_sitemaps(
+            client, "https://example.com/start", ["https://example.com/custom.xml"]
+        )
+    assert [str(call.request.url) for call in respx.calls] == [
         "https://example.com/custom.xml",
         "https://example.com/sitemap.xml",
         "https://example.com/sitemap_index.xml",
@@ -103,12 +106,15 @@ def test_discover_includes_robots_and_conventional() -> None:
     ]
 
 
-def test_discover_dedupes_overlap() -> None:
-    out = discover_sitemaps(
-        "https://example.com/",
-        robots_declared=["https://example.com/sitemaps.xml"],
-    )
-    assert out == [
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_name_robots_txt_already_gave_is_requested_once() -> None:
+    respx.route().mock(return_value=httpx.Response(404))
+    async with httpx.AsyncClient() as client:
+        await read_site_sitemaps(
+            client, "https://example.com/", ["https://example.com/sitemaps.xml"]
+        )
+    assert [str(call.request.url) for call in respx.calls] == [
         "https://example.com/sitemaps.xml",
         "https://example.com/sitemap.xml",
         "https://example.com/sitemap_index.xml",
