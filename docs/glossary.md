@@ -479,8 +479,10 @@ out (its robots.txt file) are counted under
 
 A page some sites show in place of the page asked for, to tell people from
 programs, such as Cloudflare's "Just a moment...". It usually answers with
-an error code (HTTP 403 or 503). Axcess names the service when the page
-does (Cloudflare, Amazon's firewall (AWS WAF), DataDome). It waits up to 15
+an error code (HTTP 403 or 503), and sometimes with an empty page and a code
+that looks like success (HTTP 202, Amazon's firewall). Axcess names the
+service when the page or its answer does (Cloudflare, Amazon's firewall (AWS
+WAF), DataDome). It waits up to 15
 seconds for the check to clear by itself, or up to a minute in a shown
 browser window, where you can answer a check that asks you to confirm you
 are human. A page a bot check stopped is listed as "Blocked by a bot

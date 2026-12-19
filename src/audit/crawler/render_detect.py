@@ -16,6 +16,7 @@ spot them without false-positiving on real error pages.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -95,14 +96,38 @@ _CHALLENGE_MARKERS: tuple[tuple[bytes, BotCheckService], ...] = (
 )
 
 
-def bot_check_service(status_code: int, body: bytes) -> BotCheckService | None:
+def bot_check_from_headers(headers: Mapping[str, str]) -> BotCheckService | None:
+    """The service whose bot check an answer is, from a header it sets only there.
+
+    Cloudflare marks a challenge with ``cf-mitigated: challenge``; AWS WAF
+    marks a challenge or a picture puzzle with ``x-amzn-waf-action``. Seen on
+    real sites on 2026-12-19 (``tests/real_pages/bot_check_pages.py``): every
+    Cloudflare check there carried its header, and AWS WAF's check on
+    dribbble.com answered HTTP 202 with an empty page, so no word in the page
+    and no error code could tell it from a page that loaded. DataDome's
+    ``x-datadome`` header is left out: it marks every answer from a site
+    DataDome protects, not only its checks; its page's own words name it.
+    """
+    if (headers.get("cf-mitigated") or "").strip().lower() == "challenge":
+        return "cloudflare"
+    if (headers.get("x-amzn-waf-action") or "").strip().lower() in ("challenge", "captcha"):
+        return "aws_waf"
+    return None
+
+
+def bot_check_service(
+    status_code: int, body: bytes, *, header: BotCheckService | None = None
+) -> BotCheckService | None:
     """The service whose bot check the response is, or None when it is none.
 
-    A bot check needs BOTH a plausible status code and at least one known
-    marker in the body, so a static ``403 Forbidden`` page with no JS
-    challenge stays treated as a real 403. A service's own marker wins over
-    "other", wherever it is in the body.
+    ``header`` is what the answer's headers said (``bot_check_from_headers``),
+    which decides by itself. Otherwise a bot check needs BOTH a plausible
+    status code and at least one known marker in the body, so a static
+    ``403 Forbidden`` page with no JS challenge stays treated as a real 403.
+    A service's own marker wins over "other", wherever it is in the body.
     """
+    if header is not None:
+        return header
     if status_code not in _CHALLENGE_STATUSES or not body:
         return None
     # The markers are short and the bodies are small (< 50KB for most
@@ -114,9 +139,11 @@ def bot_check_service(status_code: int, body: bytes) -> BotCheckService | None:
     return named[0] if named else "other"
 
 
-def is_challenge_response(status_code: int, body: bytes) -> bool:
+def is_challenge_response(
+    status_code: int, body: bytes, *, header: BotCheckService | None = None
+) -> bool:
     """Return True if the response looks like a bot-check interstitial."""
-    return bot_check_service(status_code, body) is not None
+    return bot_check_service(status_code, body, header=header) is not None
 
 
 # Password / OTP / WebAuthn form controls. A session that has lapsed usually

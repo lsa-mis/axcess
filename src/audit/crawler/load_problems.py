@@ -170,7 +170,9 @@ def problem_of_answer(
     result: FetchResult, *, sent_to_sign_in: bool
 ) -> tuple[LoadProblem | None, BotCheckService | None]:
     """What a page's answer says its code cannot: a bot check or a sign-in."""
-    service = bot_check_service(result.status_code, result.body or b"")
+    service = bot_check_service(
+        result.status_code, result.body or b"", header=result.bot_check_header
+    )
     if service is not None:
         return "bot_check", service
     if result.status_code == 401 or sent_to_sign_in:

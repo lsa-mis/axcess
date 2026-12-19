@@ -30,7 +30,11 @@ from audit.crawler.load_problems import (
     wait_before_next_try,
 )
 from audit.crawler.orchestrator import CrawlConfig
-from audit.crawler.render_detect import bot_check_service, is_challenge_response
+from audit.crawler.render_detect import (
+    bot_check_from_headers,
+    bot_check_service,
+    is_challenge_response,
+)
 from audit.db import queue
 from audit.exports.pages_csv import load_result_label
 from audit.web import continuing, pages_queries
@@ -483,3 +487,63 @@ def test_a_start_page_stopped_by_a_bot_check_is_named_for_the_notice(
     )
     assert blocked is not None
     assert (blocked["bot_check"], blocked["bot_check_service"]) == (True, "cloudflare")
+
+
+# --- real pages batch (tests/real_pages/bot_check_pages.py, 2026-12-19) --------
+#
+# Cut-down copies of what real sites answered, with their ids and cookies
+# left out. dribbble.com's AWS WAF check was missed before the header rule.
+
+_CLOUDFLARE_2026 = (
+    b'<!DOCTYPE html><html lang="en-US"><head><title>Just a moment...</title></head><body>'
+    b"<noscript>Enable JavaScript and cookies to continue</noscript>"
+    b"<script>(function(){window._cf_chl_opt = {cvId: '3'};}());</script></body></html>"
+)
+_DATADOME_2026 = (
+    b'<html lang="en"><head><title>tripadvisor.com</title></head><body style="margin:0">'
+    b'<p id="cmsg">Please enable JS and disable any ad blocker</p>'
+    b"<script data-cfasync=\"false\">var dd={'rt':'i','host':'geo.captcha-delivery.com'}</script>"
+    b'<script data-cfasync="false" src="https://ct.captcha-delivery.com/i.js"></script>'
+    b"</body></html>"
+)
+
+
+def test_real_cloudflare_check_is_caught_by_its_words_and_by_its_header() -> None:
+    # producthunt.com, stackoverflow.com, npmjs.com, w3.org.
+    assert bot_check_service(403, _CLOUDFLARE_2026) == "cloudflare"
+    header = bot_check_from_headers({"server": "cloudflare", "cf-mitigated": "challenge"})
+    assert header == "cloudflare"
+    assert bot_check_service(403, b"", header=header) == "cloudflare"
+
+
+def test_real_datadome_check_is_caught_by_its_words() -> None:
+    # tripadvisor.com, leboncoin.fr. Its x-datadome header marks every
+    # answer from such a site, so it is not read.
+    assert bot_check_service(403, _DATADOME_2026) == "datadome"
+    assert bot_check_from_headers({"x-datadome": "protected"}) is None
+
+
+def test_real_aws_waf_check_with_an_empty_page_is_caught_by_its_header() -> None:
+    # dribbble.com/tags/accessibility: HTTP 202, no body at all.
+    assert bot_check_service(202, b"") is None  # what the words alone say
+    header = bot_check_from_headers({"server": "awselb/2.0", "x-amzn-waf-action": "challenge"})
+    assert header == "aws_waf"
+    assert bot_check_service(202, b"", header=header) == "aws_waf"
+    assert bot_check_from_headers({"x-amzn-waf-action": "captcha"}) == "aws_waf"
+
+
+@pytest.mark.asyncio
+async def test_a_plain_fetch_keeps_the_check_s_header_for_the_crawl() -> None:
+    from audit.crawler.fetcher import StaticFetcher
+
+    def waf(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            202,
+            headers={"x-amzn-waf-action": "challenge", "content-type": "text/html"},
+            content=b"",
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(waf)) as client:
+        result = await StaticFetcher(client).fetch("https://dribbble.test/tags/a")
+    assert result.bot_check_header == "aws_waf"
+    assert problem_of_answer(result, sent_to_sign_in=False) == ("bot_check", "aws_waf")

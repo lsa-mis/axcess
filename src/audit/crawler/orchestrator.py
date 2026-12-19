@@ -3617,7 +3617,7 @@ def _should_escalate_to_js(ctx: _WorkerContext, result: FetchResult) -> bool:
     body = result.body or b""
     if result.is_html and result.is_ok and is_js_only(body):
         return True
-    return is_challenge_response(result.status_code, body)
+    return is_challenge_response(result.status_code, body, header=result.bot_check_header)
 
 
 def _store_screenshot(

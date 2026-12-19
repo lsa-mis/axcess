@@ -48,7 +48,11 @@ from audit.crawler import live_progress
 from audit.crawler.fetcher import FetchError, FetchResult, parse_retry_after
 from audit.crawler.frame_snapshot import SavedFrame, capture_frames
 from audit.crawler.minimized_browser import MinimizedWindows, ReusedWindows
-from audit.crawler.render_detect import is_challenge_response, looks_like_authentication_page
+from audit.crawler.render_detect import (
+    bot_check_from_headers,
+    is_challenge_response,
+    looks_like_authentication_page,
+)
 from audit.crawler.scan_browser import PageGuard, guard_page, launch_scan_browser
 from audit.crawler.search import SearchExplorer
 from audit.crawler.style_snapshot import SheetCache, StyleSnapshot, capture_styles, concatenate
@@ -270,9 +274,11 @@ async def _wait_out_bot_check(
     chance to. Now the page waits up to ``seconds`` for the check to go,
     reading it once a second, and the answer kept is the latest one for the
     page itself (``answers``, main-frame navigations). A page that is no
-    bot check returns at once, so the wait costs nothing elsewhere.
+    bot check returns at once, so the wait costs nothing elsewhere. A check is
+    known by its page's words or by its answer's header: AWS WAF's sends an
+    empty page with HTTP 202 (``render_detect.bot_check_from_headers``).
     """
-    if not is_challenge_response(resp.status, await _page_bytes(page)):
+    if not _is_bot_check(resp, await _page_bytes(page)):
         return resp
     loop = asyncio.get_running_loop()
     deadline = loop.time() + seconds
@@ -280,11 +286,16 @@ async def _wait_out_bot_check(
         await asyncio.sleep(1.0)
         latest = answers[-1] if answers else resp
         body = await _page_bytes(page)
-        if body and not is_challenge_response(latest.status, body):
+        if body and not _is_bot_check(latest, body):
             with contextlib.suppress(Exception):
                 await page.wait_for_load_state("load", timeout=10_000)
             return answers[-1] if answers else latest
     return resp
+
+
+def _is_bot_check(answer: Response, body: bytes) -> bool:
+    """Whether a page's answer, with the page's code as it is now, is a bot check."""
+    return is_challenge_response(answer.status, body, header=bot_check_from_headers(answer.headers))
 
 
 async def _page_bytes(page: Page) -> bytes:
@@ -318,6 +329,7 @@ def _empty_error_answer(
         content_type=answer.headers.get("content-type", "text/html"),
         body=b"",
         retry_after=parse_retry_after(answer.headers.get("retry-after")),
+        bot_check_header=bot_check_from_headers(answer.headers),
     )
 
 
@@ -999,6 +1011,7 @@ class JsFetcher:
                 content_type=headers.get("content-type", "text/html"),
                 body=html.encode("utf-8", errors="replace"),
                 retry_after=parse_retry_after(headers.get("retry-after")),
+                bot_check_header=bot_check_from_headers(headers),
                 axe_violations=tuple(axe_violations),
                 axe_checked=axe_checked,
                 keyboard_traps=tuple(keyboard_traps),
