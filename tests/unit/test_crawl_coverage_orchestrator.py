@@ -1,15 +1,17 @@
 """The crawl's side of coverage: sitemap reading, page depth, and duplicates.
 
-Each test is a fix from the review of PR #59 (2026-11-30): a sign-in scan
-that loads pages without scripts read the sitemap anonymously, a page the
-sitemap lists lost its links when a link reached it deeper first, and a
+The first tests are fixes from the review of PR #59 (2026-11-30): a sign-in
+scan that loads pages without scripts read the sitemap anonymously, a page
+the sitemap lists lost its links when a link reached it deeper first, and a
 retried page that had been redirected was skipped as a duplicate of itself.
+The full crawls after them cover sitemaps in folders (2026-12-19).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import sqlite3
 from types import SimpleNamespace
@@ -21,6 +23,7 @@ import pytest
 from audit.crawler import orchestrator, url_policy
 from audit.crawler.fetcher import FetchResult
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, _LazyJs, _WorkerContext
+from audit.crawler.sitemap import SitemapReader
 
 SEED = "https://x.test/docs/"
 
@@ -189,11 +192,62 @@ async def test_a_whole_site_crawl_reads_a_sitemap_in_a_folder_it_finds(
 
 
 @pytest.mark.asyncio
-async def test_the_page_limit_ends_the_crawl_while_folders_are_still_waiting(
+async def test_the_sitemap_search_goes_on_past_the_page_limit_without_visiting(
     tmp_db: sqlite3.Connection,
 ) -> None:
-    # A folder's sitemap that never answers: the crawl must still end when
-    # its page limit is reached, not wait for the folder reader.
+    # The developer's choice (2026-12-19): the pages found do not depend on
+    # when the limit was reached, and Continue scan gets them all. The page
+    # limit still holds: the page the folder's sitemap lists is found, not
+    # visited.
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_site)) as client:
+        summary = await asyncio.wait_for(
+            orchestrator.run_crawl(tmp_db, _crawl_config(max_pages=1), http_client=client),
+            timeout=60,
+        )
+    pages = tmp_db.execute(
+        "SELECT COUNT(*) FROM pages WHERE scan_id = ?", (summary.scan_id,)
+    ).fetchone()[0]
+    assert pages == 1
+    hidden = tmp_db.execute(
+        "SELECT in_sitemap, outcome FROM crawl_known_urls WHERE scan_id = ? AND url_normalized = ?",
+        (summary.scan_id, "https://site.test/academics/hidden/"),
+    ).fetchone()
+    assert hidden is not None
+    assert hidden["in_sitemap"] == 1
+    assert hidden["outcome"] != "visited"
+
+
+@pytest.mark.asyncio
+async def test_stopping_a_scan_stops_the_sitemap_search(tmp_db: sqlite3.Connection) -> None:
+    # A folder's sitemap that never answers, read after the page limit:
+    # Stop scan (the crawl task cancelled) still ends the crawl at once.
+    answered = asyncio.Event()
+
+    async def slow_site(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/academics/") and request.url.path.endswith(".xml"):
+            answered.set()
+            await asyncio.sleep(3600)
+        return _site(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(slow_site)) as client:
+        crawl = asyncio.ensure_future(
+            orchestrator.run_crawl(tmp_db, _crawl_config(max_pages=1), http_client=client)
+        )
+        await asyncio.wait_for(answered.wait(), timeout=60)
+        crawl.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(crawl, timeout=60)
+    assert crawl.done()
+
+
+@pytest.mark.asyncio
+async def test_a_slow_sitemap_does_not_hold_a_finished_scan_open(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A folder's sitemap that never answers, read after the page limit: the
+    # search ends when its time after the last page is up.
+    monkeypatch.setattr(orchestrator, "_SITEMAP_SEARCH_AFTER_PAGES_SECONDS", 0.5)
+
     async def slow_site(request: httpx.Request) -> httpx.Response:
         if request.url.path.startswith("/academics/") and request.url.path.endswith(".xml"):
             await asyncio.sleep(3600)
@@ -201,13 +255,68 @@ async def test_the_page_limit_ends_the_crawl_while_folders_are_still_waiting(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(slow_site)) as client:
         summary = await asyncio.wait_for(
-            orchestrator.run_crawl(tmp_db, _crawl_config(max_pages=2), http_client=client),
+            orchestrator.run_crawl(tmp_db, _crawl_config(max_pages=1), http_client=client),
             timeout=60,
         )
+    assert summary.status == "completed"
     pages = tmp_db.execute(
         "SELECT COUNT(*) FROM pages WHERE scan_id = ?", (summary.scan_id,)
     ).fetchone()[0]
-    assert pages == 2
+    assert pages == 1
+
+
+@pytest.mark.asyncio
+async def test_a_folder_a_page_names_as_its_home_is_read_without_guessing(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every WordPress page names its site's home (rossweb's /academics/,
+    # 2026-12-19). With no guess allowed, only that pointer finds the page.
+    monkeypatch.setattr(
+        orchestrator, "SitemapReader", functools.partial(SitemapReader, max_guesses=0)
+    )
+    home = '<link rel="https://api.w.org/" href="https://site.test/academics/wp-json/">'
+
+    def wordpress_site(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/academics/":
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                text=f"<!doctype html><html lang=en><title>t</title>{home}<main>A</main></html>",
+            )
+        return _site(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wordpress_site)) as client:
+        summary = await asyncio.wait_for(
+            orchestrator.run_crawl(tmp_db, _crawl_config(), http_client=client), timeout=60
+        )
+    visited = {
+        str(row["url_normalized"])
+        for row in tmp_db.execute(
+            "SELECT url_normalized FROM pages WHERE scan_id = ?", (summary.scan_id,)
+        )
+    }
+    assert "https://site.test/academics/hidden/" in visited
+
+
+@pytest.mark.asyncio
+async def test_with_no_pointer_and_no_guess_the_folder_s_sitemap_is_not_found(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The other half of the test above: the same site without the home
+    # pointer. With guesses allowed, a guess finds the page
+    # (test_a_whole_site_crawl_reads_a_sitemap_in_a_folder_it_finds).
+    monkeypatch.setattr(
+        orchestrator, "SitemapReader", functools.partial(SitemapReader, max_guesses=0)
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_site)) as client:
+        summary = await asyncio.wait_for(
+            orchestrator.run_crawl(tmp_db, _crawl_config(), http_client=client), timeout=60
+        )
+    known = tmp_db.execute(
+        "SELECT 1 FROM crawl_known_urls WHERE scan_id = ? AND url_normalized = ?",
+        (summary.scan_id, "https://site.test/academics/hidden/"),
+    ).fetchone()
+    assert known is None
 
 
 def test_continuing_a_report_looks_in_the_folders_it_found(tmp_db: sqlite3.Connection) -> None:

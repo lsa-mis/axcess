@@ -16,6 +16,10 @@ export function formatScanEta(
   if (eta.state === "waiting") {
     return "Not known while the scan waits for the connection";
   }
+  // A site's sitemaps have no length known in advance.
+  if (eta.state === "sitemaps") {
+    return "Not known while Axcess reads the site’s sitemaps";
+  }
   if (eta.min_seconds == null || eta.max_seconds == null) {
     return "Working out the time from how fast pages load";
   }

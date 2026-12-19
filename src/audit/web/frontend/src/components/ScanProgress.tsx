@@ -94,6 +94,12 @@ export default function ScanProgressView({
   const held = stage === "waiting_for_connection" ? (progress?.connection ?? null) : null;
   const discovered = progress?.discovered ?? 0;
   const completed = progress?.completed ?? 0;
+  // Set while no page is being checked and the crawl reads the site's
+  // sitemaps for more pages, which it goes on doing past the page limit
+  // (_read_folder_sitemaps in audit/crawler/orchestrator.py).
+  const sitemaps = stage === "reading_sitemaps";
+  const pageLimit = scan.coverage.page_limit;
+  const limitReached = pageLimit != null && completed >= pageLimit;
   const share = checkedShare(progress, scan.coverage.page_limit);
   const percent = share.percent;
   const checks = scan.methods_used.filter((method) => method.enabled && method.key in CHECK_NAME);
@@ -133,7 +139,9 @@ export default function ScanProgressView({
       <StatusMessage className="sr-only" aria-live="polite" aria-atomic="true">
         {preparing
           ? "All pages are checked. Preparing the report."
-          : held
+          : sitemaps
+            ? sitemapSentence(limitReached)
+            : held
             ? `Scan paused: Axcess cannot reach ${held.host}. It goes on by itself when the connection is back. ${percent}% checked: ${checkedCountText(share)}.`
             : `${percent}% checked: ${checkedCountText(share)}. ${progress?.leased ?? 0} being checked now.`}
       </StatusMessage>
@@ -142,6 +150,8 @@ export default function ScanProgressView({
         progress={progress}
         preparing={preparing}
         held={held}
+        sitemaps={sitemaps}
+        limitReached={limitReached}
         stage={stage}
         discovered={discovered}
         completed={completed}
@@ -168,10 +178,29 @@ export default function ScanProgressView({
   );
 }
 
+/**
+ * What the scan does while it reads the site's sitemaps with no page being
+ * checked, in one sentence for the card and its announcement. Without it the
+ * card said "Preparing your report" for the minute or two the crawl still
+ * reads sitemaps after the page limit, which was not true (plain-language
+ * rule 5: text matches what the code does). With the page limit reached it
+ * says the pages found are not checked now, and that Continue scan can check
+ * them, so a reader does not wait for them (W3C COGA, "Making Content
+ * Usable", https://www.w3.org/TR/coga-usable/, paraphrased: say what is
+ * happening and what comes next).
+ */
+function sitemapSentence(limitReached: boolean): string {
+  return limitReached
+    ? "The page limit is reached, so no more pages are checked. Axcess is reading the site’s sitemaps to count the pages left, which Continue scan can check later."
+    : "Axcess is reading the site’s sitemaps for pages no link led to. It checks the ones it finds next.";
+}
+
 function ProgressCard({
   progress,
   preparing,
   held,
+  sitemaps,
+  limitReached,
   stage,
   discovered,
   completed,
@@ -182,6 +211,8 @@ function ProgressCard({
   progress: ScanProgress | null;
   preparing: boolean;
   held: ScanConnectionWait | null;
+  sitemaps: boolean;
+  limitReached: boolean;
   stage: ScanProgress["stage"];
   discovered: number;
   completed: number;
@@ -201,14 +232,30 @@ function ProgressCard({
     {
       title: "Find pages",
       status: preparing ? "done" : held ? "paused" : "active",
-      detail: `${discovered.toLocaleString()} found · ${(progress?.pending ?? 0).toLocaleString()} waiting`,
+      detail: sitemaps
+        ? `${discovered.toLocaleString()} found · reading the site’s sitemaps`
+        : `${discovered.toLocaleString()} found · ${(progress?.pending ?? 0).toLocaleString()} waiting`,
     },
     {
       title: "Check pages",
-      status: preparing ? "done" : held ? "paused" : stage === "starting" ? "waiting" : "active",
+      // While the sitemaps are read no page is being checked: done when the
+      // page limit is reached, otherwise waiting for the pages they list.
+      status: preparing
+        ? "done"
+        : held
+          ? "paused"
+          : sitemaps
+            ? limitReached
+              ? "done"
+              : "waiting"
+            : stage === "starting"
+              ? "waiting"
+              : "active",
       detail: held
         ? `${completed.toLocaleString()} checked · paused until the connection is back`
-        : `${completed.toLocaleString()} checked · ${(progress?.leased ?? 0).toLocaleString()} now`,
+        : sitemaps
+          ? `${completed.toLocaleString()} checked${limitReached ? " · page limit reached" : ""}`
+          : `${completed.toLocaleString()} checked · ${(progress?.leased ?? 0).toLocaleString()} now`,
     },
     {
       title: "Prepare report",
@@ -225,7 +272,13 @@ function ProgressCard({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
           <h2 className="section-title">
-            {preparing ? "Preparing your report" : held ? "Waiting for the connection" : "Finding and checking pages"}
+            {preparing
+              ? "Preparing your report"
+              : held
+                ? "Waiting for the connection"
+                : sitemaps
+                  ? "Reading the site’s sitemaps"
+                  : "Finding and checking pages"}
           </h2>
           {/* The percent leads; the counts it comes from follow, since the
               total grows as the scan finds links. The total is the page
@@ -254,6 +307,7 @@ function ProgressCard({
       </div>
 
       {held && <ConnectionWait held={held} />}
+      {sitemaps && <p className="mt-3 text-sm text-fg">{sitemapSentence(limitReached)}</p>}
 
       {/* The count above is the accessible version of this bar. */}
       <div aria-hidden className="mt-4 h-3 overflow-hidden rounded-full bg-surface-muted ring-1 ring-inset ring-border">

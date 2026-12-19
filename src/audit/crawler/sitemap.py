@@ -3,17 +3,28 @@
 Handles both ``urlset`` and ``sitemapindex`` documents. Parsing uses
 ``defusedxml`` to block XXE and billion-laughs attacks.
 
-A sitemap can be in any folder, not only at a site's root (the developer,
-2026-12-19): rossweb.bus.umich.edu is one WordPress site per folder, each
-with its own ``/folder/sitemaps.xml``, and its root sitemap lists none of
-them. So a crawl keeps one :class:`SitemapReader` and reads, in order:
+A sitemap can be in any folder (the developer, 2026-12-19):
+rossweb.bus.umich.edu is one WordPress site per folder, each with its own
+``/folder/sitemaps.xml``, and its root sitemap lists none of them. So a
+crawl keeps one :class:`SitemapReader` and reads, in order:
 
 1. at the start (``SitemapReader.read_site``), the sitemaps robots.txt
    names, then every name in ``SITEMAP_NAMES`` in the scan's folder, each
    folder above it and the root (``sitemap_folders``);
-2. while it visits pages, every name in each folder below the scan's folder
-   that a found address is in, shallowest first (:class:`FolderQueue`), and
-   the same start-up set for each other host in scope.
+2. while it visits pages, where the pages point (:func:`sitemap_hints`): a
+   sitemap file a page names, and every name in a folder a page names as
+   its site's home, such as the ``wp-json`` address every WordPress page
+   carries; and the start-up set for each other host in scope;
+3. last, as a guess, every name in the shallowest folders that found
+   addresses are in, up to ``MAX_SITEMAP_GUESSES`` of them, and only once
+   no page is waiting to be visited (:class:`FolderQueue`).
+
+Guessing came first until 2026-12-19, in up to 50 folders: about 200
+requests a crawl, most answered "not found". Every rossweb page names its
+own site's home (``<link rel="https://api.w.org/"
+href=".../academics/wp-json/">``), so the pages say which of the 29
+folders its home page links to are sites, and the guesses are kept for a
+site whose pages say nothing.
 
 The reader reads only a sitemap on the host it is reading for (a robots.txt
 may name one anywhere, and the crawler must not fetch arbitrary addresses on
@@ -32,14 +43,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import heapq
+import re
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
+from typing import Literal
 from urllib.parse import urljoin, urlsplit
 from xml.etree.ElementTree import Element
 
 import httpx
 from defusedxml import ElementTree as defused_et  # noqa: N813
+from selectolax.parser import HTMLParser
 
 from audit.logging import get_logger
 
@@ -51,15 +65,21 @@ _MAX_DEPTH = 3
 # far above the default page limit, so no real site is cut short by it.
 MAX_SITEMAP_URLS = 50_000
 # Sitemap files read in one crawl: every one requested, except a name tried
-# in a folder that did not answer with a sitemap (MAX_SITEMAP_FOLDERS bounds
-# those). 50 until 2026-12-19, when sitemaps in folders were added: rossweb's
-# 22 folder sites have an index and about three files each.
+# in a folder that did not answer with a sitemap (MAX_SITEMAP_FOLDERS and
+# MAX_SITEMAP_GUESSES bound those). 50 until 2026-12-19, when sitemaps in
+# folders were added: rossweb's 22 folder sites have an index and about
+# three files each.
 MAX_SITEMAP_FILES = 200
-# Folders tried by name in one crawl, the start's included. Each costs up to
-# one request per name (four), taking the site's rate limit like a page: 50
-# folders is at most 200 requests, under two minutes at the default two a
-# second, and the shallowest folders are tried first.
+# Folders tried by name because the site points there: the scan's folder
+# and each folder above it, each other host's start set, and each folder a
+# page names as its site's home. Each costs up to one request per name
+# (four), taking the site's rate limit like a page.
 MAX_SITEMAP_FOLDERS = 50
+# Folders tried by name only because a found address is in them, with no
+# page pointing there: the last resort, for a site whose pages say nothing
+# (2026-12-19). At most 40 requests, the shallowest folders first. It was
+# 50 folders, the whole folder allowance, before pages' pointers were read.
+MAX_SITEMAP_GUESSES = 10
 # The protocol's per-file limit too (50 MB uncompressed). A larger response
 # is not a sitemap; it is dropped rather than read into memory.
 MAX_SITEMAP_BYTES = 50 * 1024 * 1024
@@ -303,13 +323,14 @@ def folders_below(url: str, path_prefix: str = "/") -> list[str]:
 
 
 class SitemapReader:
-    """One crawl's sitemap reading: at the start, and in folders found later.
+    """One crawl's sitemap reading: at the start, and where the crawl leads later.
 
     One budget for the whole crawl, so its caps hold however many folders
     the crawl finds, and no file is requested twice. ``allowed`` is the
-    crawl's robots.txt rule: a name tried in a folder is a guess, so it is
-    requested only where robots.txt allows; a sitemap robots.txt names, or
-    an index lists, is the site's own word and is read.
+    crawl's robots.txt rule: a name tried in a folder is a guess, and a
+    sitemap a page links to is a link, so both are requested only where
+    robots.txt allows; a sitemap robots.txt names, or an index lists, is the
+    site's own word and is read.
     """
 
     def __init__(
@@ -320,25 +341,43 @@ class SitemapReader:
         allowed: Allowed = _always_allowed,
         max_urls: int = MAX_SITEMAP_URLS,
         max_folders: int = MAX_SITEMAP_FOLDERS,
+        max_guesses: int = MAX_SITEMAP_GUESSES,
     ) -> None:
         self._client = client
         self._throttle = throttle
         self._allowed = allowed
         self._budget = _Budget(urls_left=max_urls)
         self._max_folders = max_folders
+        self._max_guesses = max_guesses
+        #: Every folder tried, whether the site pointed there or not: none
+        #: is tried twice.
         self._folders: set[str] = set()
+        self._pointed = 0
+        self._guessed = 0
 
     def spent(self) -> bool:
-        """Whether a cap is reached, so nothing more will be read."""
-        return self._budget.spent() or len(self._folders) >= self._max_folders
+        """Whether the files or addresses cap is reached, so nothing more is read."""
+        return self._budget.spent()
 
-    async def read(self, sitemap_url: str, *, site: str) -> list[str]:
+    def folders_left(self, *, guess: bool = False) -> bool:
+        """Whether a folder of this kind may still be tried (``read_folder``)."""
+        if self.spent():
+            return False
+        if guess:
+            return self._guessed < self._max_guesses
+        return self._pointed < self._max_folders
+
+    async def read(self, sitemap_url: str, *, site: str, ask_robots: bool = False) -> list[str]:
         """The addresses one sitemap lists, an index's children's included.
 
-        Nothing for a sitemap on another host than ``site``'s.
+        Nothing for a sitemap on another host than ``site``'s. With
+        ``ask_robots`` (a sitemap a page links to), nothing where robots.txt
+        does not allow it.
         """
         if not _same_host(sitemap_url, site):
             log.info("sitemap.other_host_skipped", url=sitemap_url)
+            return []
+        if ask_robots and not await self._allowed(sitemap_url):
             return []
         return await urls_from_sitemap(
             self._client,
@@ -348,17 +387,23 @@ class SitemapReader:
             _budget=self._budget,
         )
 
-    async def read_folder(self, folder: str) -> list[str]:
+    async def read_folder(self, folder: str, *, guess: bool = False) -> list[str]:
         """The addresses the sitemaps in ``folder`` list, under every name.
 
         Every name in ``SITEMAP_NAMES`` is tried, not only the first that
         answers: a folder may publish two different sitemaps
-        (``sitemap.xml`` and ``sitemaps.xml``). Nothing for a folder already
-        tried, or once a cap is reached.
+        (``sitemap.xml`` and ``sitemaps.xml``). ``guess`` is for a folder no
+        page pointed to; it counts toward ``MAX_SITEMAP_GUESSES`` instead
+        of ``MAX_SITEMAP_FOLDERS``. Nothing for a folder already tried, or
+        once its cap is reached.
         """
-        if folder in self._folders or self.spent():
+        if folder in self._folders or not self.folders_left(guess=guess):
             return []
         self._folders.add(folder)
+        if guess:
+            self._guessed += 1
+        else:
+            self._pointed += 1
         urls: list[str] = []
         for name in SITEMAP_NAMES:
             sitemap_url = urljoin(folder, name)
@@ -421,63 +466,197 @@ async def read_site_sitemaps(
     return urls[:max_urls]
 
 
+#: What a page says about its site's sitemaps, from its HTML (``sitemap_hints``).
+#: A sitemap file's name, as a page links to it: ``sitemap.xml``,
+#: ``sitemaps.xml``, ``page-sitemap1.xml``, ``wp-sitemap.xml``. Gzipped ones
+#: are not read, so not matched.
+_SITEMAP_FILE = re.compile(r"sitemap[^/]*\.xml$", re.IGNORECASE)
+#: The WordPress REST API's link relation. Every WordPress page carries
+#: ``<link rel="https://api.w.org/" href="{home}/wp-json/">`` by default, the
+#: home of the site it belongs to, which in a WordPress network in folders is
+#: the folder (rossweb.bus.umich.edu/academics/wp-json/, checked 2026-12-19).
+_WORDPRESS_API = "https://api.w.org/"
+#: Pointers read from one page at most: a page names one or two, and a page
+#: of thousands of sitemap links must not fill the queue.
+_MAX_HINTS = 20
+
+
+@dataclass(frozen=True)
+class SitemapHints:
+    """Where one page points for its site's sitemaps."""
+
+    #: Sitemap files the page names (``<link rel="sitemap">``, a link to
+    #: ``sitemap*.xml``).
+    sitemaps: tuple[str, ...] = ()
+    #: Folders the page names as its site's home.
+    homes: tuple[str, ...] = ()
+
+
+def _folder_of(url: str) -> str:
+    """``url`` up to its last ``/``, without query or fragment."""
+    parts = urlsplit(url)
+    path = parts.path or "/"
+    return f"{parts.scheme}://{parts.netloc}{path[: path.rfind('/') + 1]}"
+
+
+def sitemap_hints(page_url: str, body: bytes | str) -> SitemapHints:
+    """Where a page says its site's sitemaps are, from its HTML alone.
+
+    Sitemap files: ``<link rel="sitemap" href>``, and any link whose file
+    name is ``sitemap*.xml`` (a footer's "Sitemap" link). Site homes: the
+    folder of the WordPress REST API link (``rel="https://api.w.org/"``,
+    ``{home}/wp-json/``), of the ``EditURI`` link WordPress also adds
+    (``{home}/xmlrpc.php?rsd``), and of a ``rel="home"`` link, which
+    WordPress themes put on the site's name. Only addresses on the page's
+    own host, at most ``_MAX_HINTS`` of each.
+
+    Rejected: reading the home from where a page loads its files
+    (``/wp-content/``). A WordPress network in folders loads every site's
+    files from the root's ``/wp-content/``, so it would name the root.
+    """
+    try:
+        tree = HTMLParser(body)
+    except Exception:  # selectolax can raise on exotic inputs
+        return SitemapHints()
+    sitemaps: dict[str, None] = {}
+    homes: dict[str, None] = {}
+    for node in tree.css("link[href], a[href], area[href]"):
+        href = (node.attributes.get("href") or "").strip()
+        if not href or href.lower().startswith(("javascript:", "mailto:", "#")):
+            continue
+        try:
+            url = urljoin(page_url, href)
+        except ValueError:
+            continue
+        if not _same_host(url, page_url):
+            continue
+        rels = (node.attributes.get("rel") or "").lower().split()
+        path = urlsplit(url).path
+        if (node.tag == "link" and "sitemap" in rels) or _SITEMAP_FILE.search(path):
+            if len(sitemaps) < _MAX_HINTS:
+                sitemaps[url.split("#", 1)[0]] = None
+            continue
+        if len(homes) >= _MAX_HINTS:
+            continue
+        if node.tag == "link" and _WORDPRESS_API in rels:
+            home = _folder_of(url)
+            if home.endswith("/wp-json/"):
+                home = home[: -len("wp-json/")]
+            homes[home] = None
+        elif (node.tag == "link" and "edituri" in rels) or "home" in rels:
+            homes[_folder_of(url)] = None
+    return SitemapHints(sitemaps=tuple(sitemaps), homes=tuple(homes))
+
+
+#: What a place is, in the order the crawl looks (``FolderQueue``): a sitemap
+#: file a page names, another host's start set, a folder a page names as its
+#: site's home, then a folder no page pointed to.
+PlaceKind = Literal["sitemap", "host", "home", "guess"]
+_ORDER: dict[str, int] = {"sitemap": 0, "host": 1, "home": 2, "guess": 3}
+
+
 @dataclass(frozen=True)
 class SitemapPlace:
-    """Where to look for sitemaps next: a folder, or a host's start set."""
+    """Where to look for sitemaps next."""
 
     url: str
-    #: True for another host in scope: its robots.txt sitemaps and its
-    #: start folders (``SitemapReader.read_site``), not one folder.
-    host: bool = False
+    kind: PlaceKind = "guess"
 
 
 class FolderQueue:
     """The places a crawl still has to look for sitemaps, each once.
 
-    Fed with every address the crawl finds (``add_address``). The shallowest
-    place comes out first: a section's own site is usually one folder down
-    (rossweb's ``/academics/``), and the folder cap is spent on those before
-    a dated post's ``/2025/10/03/``. A new host in scope comes before any
-    folder. The start host is known from the start: its start set is read
-    before the crawl looks anywhere else.
+    Fed with every address the crawl finds (``add_address``) and with what
+    each page it visits points to (``add_hints``). Where the site points
+    comes out first: a sitemap file a page names, a new host in scope, then
+    a folder a page names as its site's home. A folder no page pointed to
+    comes last, and only when the caller allows guessing (``pop``). Within
+    each, the shallowest place first: a section's own site is usually one
+    folder down (rossweb's ``/academics/``), not a dated post's
+    ``/2025/10/03/``. A folder first queued as a guess and then named as a
+    home moves up. The start host is known from the start: its start set is
+    read before the crawl looks anywhere else. A closed kind (``close``) is
+    dropped and not queued again: its cap is reached.
     """
 
     def __init__(self, seed_url: str, path_prefix: str = "/") -> None:
-        self._prefix = path_prefix
+        self._prefix = path_prefix if path_prefix.endswith("/") else path_prefix + "/"
         self._hosts = {urlsplit(seed_url).netloc.lower()}
-        self._seen: set[str] = set()
-        self._heap: list[tuple[int, int, SitemapPlace]] = []
+        #: Each place still waiting, with its kind; a place leaves when popped.
+        self._waiting: dict[str, PlaceKind] = {}
+        #: Every place popped, so none is tried twice. A place dropped by
+        #: ``close`` is not in it: a guess dropped may still be named a home.
+        self._popped: set[str] = set()
+        self._closed: set[PlaceKind] = set()
+        self._heap: list[tuple[int, int, int, SitemapPlace]] = []
         self._order = 0
-        #: Set while a place is waiting, for the crawl's folder reader.
+        #: Set when a place is queued, for the crawl's sitemap reader.
         self.waiting = asyncio.Event()
 
     def __len__(self) -> int:
-        return len(self._heap)
+        return len(self._waiting)
 
     def _push(self, depth: int, place: SitemapPlace) -> None:
-        if place.url in self._seen:
+        if place.kind in self._closed:
             return
-        self._seen.add(place.url)
-        heapq.heappush(self._heap, (depth, self._order, place))
+        current = self._waiting.get(place.url)
+        if current is not None:
+            if _ORDER[place.kind] >= _ORDER[current]:
+                return
+        elif place.url in self._popped:
+            return
+        self._waiting[place.url] = place.kind
+        heapq.heappush(self._heap, (_ORDER[place.kind], depth, self._order, place))
         self._order += 1
         self.waiting.set()
 
+    def _in_scope(self, folder: str) -> bool:
+        return urlsplit(folder).path.startswith(self._prefix)
+
     def add_address(self, url: str) -> None:
-        """Queue the places ``url`` shows: its host if new, and its folders."""
+        """Queue the places ``url`` shows: its host if new, and its folders, as guesses."""
         parts = urlsplit(url)
         host = parts.netloc.lower()
         if host and host not in self._hosts:
             self._hosts.add(host)
-            self._push(-1, SitemapPlace(f"{parts.scheme}://{parts.netloc}/", host=True))
+            self._push(-1, SitemapPlace(f"{parts.scheme}://{parts.netloc}/", "host"))
         for depth, folder in enumerate(folders_below(url, self._prefix)):
             self._push(depth, SitemapPlace(folder))
 
-    def pop(self) -> SitemapPlace | None:
-        """The next place to look, or None when nothing is waiting."""
-        if not self._heap:
-            self.waiting.clear()
-            return None
-        place = heapq.heappop(self._heap)[2]
-        if not self._heap:
-            self.waiting.clear()
-        return place
+    def add_hints(self, hints: SitemapHints) -> None:
+        """Queue where a page points: its sitemap files, and its site's home.
+
+        A home outside the scan's folder is left out: the one above it is
+        read at the start (``sitemap_folders``), and one beside it lists
+        only pages the scan leaves out.
+        """
+        for sitemap_url in hints.sitemaps:
+            self._push(0, SitemapPlace(sitemap_url, "sitemap"))
+        for home in hints.homes:
+            if self._in_scope(home):
+                self._push(urlsplit(home).path.count("/"), SitemapPlace(home, "home"))
+
+    def close(self, kind: PlaceKind) -> None:
+        """Drop the waiting places of ``kind`` and queue no more: its cap is reached."""
+        self._closed.add(kind)
+        for url in [url for url, waiting in self._waiting.items() if waiting == kind]:
+            del self._waiting[url]
+
+    def pop(self, *, guesses: bool = True) -> SitemapPlace | None:
+        """The next place to look, or None when nothing may be tried now.
+
+        A guess only with ``guesses``: guesses come last, so without it
+        None means only guesses are waiting.
+        """
+        while self._heap:
+            place = self._heap[0][3]
+            if self._waiting.get(place.url) != place.kind:
+                heapq.heappop(self._heap)  # moved up, popped or closed
+                continue
+            if place.kind == "guess" and not guesses:
+                return None
+            heapq.heappop(self._heap)
+            del self._waiting[place.url]
+            self._popped.add(place.url)
+            return place
+        return None

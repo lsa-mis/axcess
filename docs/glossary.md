@@ -338,12 +338,17 @@ follows links and buttons to find more pages, and tests each page in the
 publishes for search engines). It looks where the site's robots.txt file says,
 and for the usual file names (such as `sitemap.xml` and `sitemaps.xml`) in the
 folder you scan, each folder above it, and the site's top folder. A section of
-a site can have a sitemap of its own, so while the scan runs it also looks in
-the folders of the pages it finds, the top ones first, up to 50 folders. The
-pages links lead to come first; the pages only a sitemap lists are tested
-after them, if the page limit leaves room. Continue scan can visit the ones
-the page limit left out. A scan that signs in does not read the sitemap. A
-page found only through the sitemap is marked that way in the scan's data.
+a site can have a sitemap of its own, so while the scan runs it also looks
+where the pages point: a sitemap a page links to, and the folder a page names
+as its site's home (every WordPress page names one), up to 50 folders. Last,
+it tries the usual names in up to 10 of the top folders its pages are in. It
+goes on reading sitemaps for up to 3 minutes after the page limit is reached,
+without testing more pages, so the count of pages found does not depend on
+when the limit was reached. The pages links lead to come first; the pages only a sitemap lists
+are tested after them, if the page limit leaves room. Continue scan can visit
+the ones the page limit left out. A scan that signs in does not read the
+sitemap. A page found only through the sitemap is marked that way in the
+scan's data.
 
 ### Pages found but not visited
 

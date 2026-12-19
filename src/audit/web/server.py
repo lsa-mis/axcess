@@ -5987,9 +5987,13 @@ def _scan_progress(
         stage = "waiting_for_connection"
     elif leased == 0 and (pending == 0 or (page_limit is not None and pages_saved >= page_limit)):
         # The crawl queue is settled, or the page limit is reached, but the
-        # scan row is still running: final synthesis and report
-        # materialization are the only remaining work.
-        stage = "preparing_report"
+        # scan row is still running. Either the crawl is still reading the
+        # site's sitemaps for pages (it goes on past the page limit, so the
+        # pages found do not depend on when the limit was reached), or final
+        # synthesis and report materialization are the only remaining work.
+        stage = (
+            "reading_sitemaps" if live_progress.is_reading_sitemaps(scan_id) else "preparing_report"
+        )
     else:
         stage = "scanning"
     eta = _estimate_scan_eta(
@@ -6116,6 +6120,15 @@ def _estimate_scan_eta(
         # connection is lost, which nothing here can know.
         return {
             "state": "waiting",
+            "min_seconds": None,
+            "max_seconds": None,
+            "based_on_pages": completed,
+        }
+    if stage == "reading_sitemaps":
+        # Sitemaps have no length known in advance, and no page is being
+        # checked to time.
+        return {
+            "state": "sitemaps",
             "min_seconds": None,
             "max_seconds": None,
             "based_on_pages": completed,

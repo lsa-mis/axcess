@@ -18,10 +18,12 @@ from audit.crawler import sitemap
 from audit.crawler.links import discover_links
 from audit.crawler.sitemap import (
     FolderQueue,
+    SitemapHints,
     SitemapReader,
     folders_below,
     read_site_sitemaps,
     sitemap_folders,
+    sitemap_hints,
 )
 from audit.crawler.url_policy import normalize
 from audit.db import crawl_coverage
@@ -380,21 +382,99 @@ def test_the_folder_queue_gives_a_new_host_first_then_the_shallowest_folder_once
     queue.add_address("https://x.test/academics/")
     places = []
     while (place := queue.pop()) is not None:
-        places.append((place.url, place.host))
+        places.append((place.url, place.kind))
     assert places == [
-        ("https://sub.x.test/", True),
-        ("https://x.test/2025/", False),
-        ("https://x.test/academics/", False),
-        ("https://x.test/2025/10/", False),
-        ("https://x.test/academics/programs/", False),
-        ("https://x.test/2025/10/03/", False),
-        ("https://x.test/2025/10/03/post/", False),
+        ("https://sub.x.test/", "host"),
+        ("https://x.test/2025/", "guess"),
+        ("https://x.test/academics/", "guess"),
+        ("https://x.test/2025/10/", "guess"),
+        ("https://x.test/academics/programs/", "guess"),
+        ("https://x.test/2025/10/03/", "guess"),
+        ("https://x.test/2025/10/03/post/", "guess"),
     ]
     # The start host is not among them: its start set is read at the start.
-    assert not queue.waiting.is_set()
     # A folder queued once is not queued again.
     queue.add_address("https://x.test/academics/")
     assert queue.pop() is None
+    assert len(queue) == 0
+
+
+def test_where_pages_point_comes_before_any_guess() -> None:
+    # The rossweb case (2026-12-19): the home page links to 29 folders, and
+    # only the pages inside a folder say whether it is a site of its own.
+    queue = FolderQueue("https://x.test/", "/")
+    queue.add_address("https://x.test/business-cards/")
+    queue.add_address("https://x.test/academics/news/")
+    queue.add_hints(
+        SitemapHints(
+            sitemaps=("https://x.test/footer-sitemap.xml",),
+            homes=("https://x.test/academics/news/", "https://x.test/academics/"),
+        )
+    )
+    # Guesses wait while pages are still to be visited.
+    assert queue.pop(guesses=False) == sitemap.SitemapPlace(
+        "https://x.test/footer-sitemap.xml", "sitemap"
+    )
+    assert [queue.pop(guesses=False), queue.pop(guesses=False)] == [
+        sitemap.SitemapPlace("https://x.test/academics/", "home"),
+        sitemap.SitemapPlace("https://x.test/academics/news/", "home"),
+    ]
+    assert queue.pop(guesses=False) is None
+    assert len(queue) == 1
+    # A folder a page named as a home is not guessed again; the rest is.
+    assert queue.pop() == sitemap.SitemapPlace("https://x.test/business-cards/", "guess")
+    assert queue.pop() is None
+
+
+def test_a_home_outside_the_scan_s_folder_is_left_out() -> None:
+    queue = FolderQueue("https://x.test/it/", "/it/")
+    queue.add_hints(
+        SitemapHints(homes=("https://x.test/", "https://x.test/hr/", "https://x.test/it/help/"))
+    )
+    assert queue.pop() == sitemap.SitemapPlace("https://x.test/it/help/", "home")
+    assert queue.pop() is None
+
+
+def test_a_closed_kind_is_dropped_but_a_guess_can_still_be_named_a_home() -> None:
+    queue = FolderQueue("https://x.test/", "/")
+    queue.add_address("https://x.test/a/page")
+    queue.close("guess")
+    assert len(queue) == 0
+    queue.add_address("https://x.test/b/page")
+    assert queue.pop() is None
+    queue.add_hints(SitemapHints(homes=("https://x.test/a/",)))
+    assert queue.pop() == sitemap.SitemapPlace("https://x.test/a/", "home")
+
+
+def test_sitemap_hints_read_a_wordpress_site_s_home_and_its_sitemap_links() -> None:
+    # Cut down from rossweb.bus.umich.edu/academics/ (fetched 2026-12-19):
+    # every page names its folder site's home twice.
+    page = """<html><head>
+    <link rel="https://api.w.org/" href="https://rossweb.bus.umich.edu/academics/wp-json/" />
+    <link rel="EditURI" type="application/rsd+xml"
+          href="https://rossweb.bus.umich.edu/academics/xmlrpc.php?rsd" />
+    <link rel="sitemap" type="application/xml" href="/academics/sitemaps.xml">
+    </head><body>
+    <a class="brand" href="https://rossweb.bus.umich.edu/academics/" rel="home">Academics</a>
+    <a href="/page-sitemap1.xml">Pages</a>
+    <a href="https://rossweb.bus.umich.edu/sitemap.xml.gz">Not read</a>
+    <a href="https://other.test/sitemap.xml">Another site</a>
+    <a href="https://other.test/" rel="home">Another site's home</a>
+    <a href="/academics/programs/">Programs</a>
+    </body></html>"""
+    hints = sitemap_hints("https://rossweb.bus.umich.edu/academics/programs/mba", page)
+    assert hints == SitemapHints(
+        sitemaps=(
+            "https://rossweb.bus.umich.edu/academics/sitemaps.xml",
+            "https://rossweb.bus.umich.edu/page-sitemap1.xml",
+        ),
+        homes=("https://rossweb.bus.umich.edu/academics/",),
+    )
+
+
+def test_sitemap_hints_of_a_page_that_says_nothing() -> None:
+    assert sitemap_hints("https://x.test/a/", "<p>No pointers.</p>") == SitemapHints()
+    assert sitemap_hints("https://x.test/a/", b"") == SitemapHints()
 
 
 @pytest.mark.asyncio
@@ -424,8 +504,54 @@ async def test_the_folder_cap_stops_the_names() -> None:
         reader = SitemapReader(client, max_folders=2)
         for folder in ("a", "b", "c"):
             await reader.read_folder(f"https://x.test/{folder}/")
-        assert reader.spent()
+        assert not reader.folders_left()
+        # Guesses have a cap of their own.
+        assert reader.folders_left(guess=True)
     assert len(_requested()) == 2 * len(sitemap.SITEMAP_NAMES)
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_guesses_have_a_smaller_cap_of_their_own() -> None:
+    _missing_elsewhere()
+    async with httpx.AsyncClient() as client:
+        reader = SitemapReader(client, max_guesses=1)
+        await reader.read_folder("https://x.test/a/", guess=True)
+        await reader.read_folder("https://x.test/b/", guess=True)
+        assert not reader.folders_left(guess=True)
+        # A folder the site points to is still read.
+        await reader.read_folder("https://x.test/c/")
+    assert _requested() == [
+        *(f"https://x.test/a/{name}" for name in sitemap.SITEMAP_NAMES),
+        *(f"https://x.test/c/{name}" for name in sitemap.SITEMAP_NAMES),
+    ]
+    assert sitemap.MAX_SITEMAP_GUESSES < sitemap.MAX_SITEMAP_FOLDERS
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_sitemap_a_page_links_to_follows_robots_txt() -> None:
+    respx.get("https://x.test/a/sitemaps.xml").mock(
+        return_value=httpx.Response(200, content=_urls("https://x.test/a/page"))
+    )
+    _missing_elsewhere()
+
+    async def allowed(url: str) -> bool:
+        return "/private/" not in url
+
+    async with httpx.AsyncClient() as client:
+        reader = SitemapReader(client, allowed=allowed)
+        found = await reader.read(
+            "https://x.test/a/sitemaps.xml", site="https://x.test/a/sitemaps.xml", ask_robots=True
+        )
+        refused = await reader.read(
+            "https://x.test/private/sitemap.xml",
+            site="https://x.test/private/sitemap.xml",
+            ask_robots=True,
+        )
+    assert found == ["https://x.test/a/page"]
+    assert refused == []
+    assert _requested() == ["https://x.test/a/sitemaps.xml"]
 
 
 @pytest.mark.asyncio

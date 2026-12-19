@@ -184,8 +184,11 @@ export interface ScanProgress {
    * Pipeline stage derived from queue state; never an estimated percentage.
    * "waiting_for_connection": the site stopped answering mid-scan and the
    * scan waits for it (audit/crawler/connection.py).
+   * "reading_sitemaps": no page is being checked, and the crawl reads the
+   * site's sitemaps for more pages; it goes on past the page limit
+   * (_read_folder_sitemaps in audit/crawler/orchestrator.py).
    */
-  stage: "starting" | "scanning" | "waiting_for_connection" | "preparing_report";
+  stage: "starting" | "scanning" | "waiting_for_connection" | "reading_sitemaps" | "preparing_report";
   /** All crawl jobs discovered so far. This may grow as new links are found. */
   discovered: number;
   completed: number;
@@ -196,7 +199,7 @@ export interface ScanProgress {
   rendered_pages: number;
   static_pages: number;
   eta: {
-    state: "estimating" | "range" | "waiting" | "finalizing";
+    state: "estimating" | "range" | "waiting" | "sitemaps" | "finalizing";
     min_seconds: number | null;
     max_seconds: number | null;
     based_on_pages: number;

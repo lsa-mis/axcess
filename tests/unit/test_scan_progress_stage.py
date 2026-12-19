@@ -91,3 +91,33 @@ def test_only_a_running_scan_can_be_waiting_for_its_connection(
         live_progress.forget(scan_id)
 
     assert summary["waiting_for_connection"] is False
+
+
+def test_a_scan_reading_sitemaps_after_its_page_limit_says_so(tmp_db: sqlite3.Connection) -> None:
+    """Past the page limit the crawl may still read sitemaps (2026-12-19).
+
+    "Preparing your report" was not true then. The crawl records the
+    reading in ``live_progress``; when it is done, the stage is the report's.
+    """
+    scan_id = _scan_with_jobs(tmp_db, completed=5, pending=71)
+    live_progress.reading_sitemaps(scan_id, reading=True)
+    try:
+        reading = _scan_progress(tmp_db, scan_id, page_limit=5, pages_saved=5)
+        live_progress.reading_sitemaps(scan_id, reading=False)
+        done = _scan_progress(tmp_db, scan_id, page_limit=5, pages_saved=5)
+    finally:
+        live_progress.forget(scan_id)
+
+    assert reading["stage"] == "reading_sitemaps"
+    assert reading["eta"]["state"] == "sitemaps"
+    assert done["stage"] == "preparing_report"
+
+
+def test_a_scan_reading_sitemaps_while_pages_load_is_scanning(tmp_db: sqlite3.Connection) -> None:
+    scan_id = _scan_with_jobs(tmp_db, completed=3, pending=71)
+    live_progress.reading_sitemaps(scan_id, reading=True)
+    try:
+        progress = _scan_progress(tmp_db, scan_id, page_limit=50, pages_saved=3)
+    finally:
+        live_progress.forget(scan_id)
+    assert progress["stage"] == "scanning"
