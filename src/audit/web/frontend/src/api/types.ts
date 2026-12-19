@@ -72,6 +72,39 @@ export interface ContinueScanChoices {
   /** Sign in to Google first, for the Google files (New scan's "Sign in to
    *  Google for Google files"). Needs `check_documents`. */
   google_sign_in?: boolean;
+  /** Where the browser that loads the pages is for this run; left out, the
+   *  report's own. Only with `visit_pages`. */
+  browser_window?: BrowserWindowChoice;
+}
+
+/** New scan's "Scanning browser window" choices (`BrowserWindow` in
+ *  newScan/scanPolicy.ts, `continuing.BrowserWindow`). */
+export type BrowserWindowChoice = "hidden" | "shown" | "minimized";
+
+/** Whose bot check stopped a page (`render_detect.BotCheckService`). */
+export type BotCheckService = "cloudflare" | "aws_waf" | "datadome" | "other";
+
+/** Why a saved page was not scanned (`load_problems.PageReason`). */
+export type PageReason =
+  | "bot_check"
+  | "sign_in"
+  | "timed_out"
+  | "connection_failed"
+  | "not_loaded"
+  | "too_many_requests"
+  | "server_error"
+  | "not_found"
+  | "access_refused"
+  | "error_status";
+
+/** Pages a report saved but could not scan, for one reason
+ *  (`continuing.NotScannedCount`). */
+export interface NotScannedCount {
+  reason: PageReason;
+  bot_check: BotCheckService | null;
+  pages: number;
+  /** Whether Continue scan tries these pages again. */
+  tried_again: boolean;
 }
 
 /** `POST /api/scans/{id}/continue`: the run started, or, with
@@ -94,8 +127,16 @@ export interface ContinueOptions {
   /** Found within the link depth and not visited: over the page limit, or
    *  not reached before the scan ended. */
   pages_waiting: number;
-  /** Pages whose load failed with an error; tried again with the pages. */
+  /** Pages tried again with the pages: those whose checks failed, and those
+   *  saved as not loaded where trying again may help (no answer, a "not
+   *  now" answer, a bot check). */
   pages_failed: number;
+  /** Every page saved but not scanned, by reason, most first. Absent from
+   *  servers before 2026-12-19. */
+  pages_not_scanned?: NotScannedCount[];
+  /** The report's latest "Scanning browser window". Absent from servers
+   *  before 2026-12-19. */
+  browser_window?: BrowserWindowChoice;
   /** Found beyond the link depth, by depth. */
   pages_beyond_depth: DepthCount[];
   documents: {
@@ -325,6 +366,10 @@ export interface ScanDetail extends ScanSummary {
     title: string | null;
     seed_url: string;
     page_count: number;
+    /** The start page was a bot check's page (Cloudflare's "Just a
+     *  moment..."). Absent from servers before 2026-12-19. */
+    bot_check?: boolean;
+    bot_check_service?: BotCheckService | null;
   };
   progress: ScanProgress | null;
   /** Pages on which axe successfully ran. Always ≤ page_count. */
@@ -1657,6 +1702,11 @@ export interface ScanPageRow {
   /** The HTTP status the server answered with; null when the fetch failed. */
   status_code: number | null;
   load_result: PageLoadResult;
+  /** Why the page was not scanned; null when it was. Absent from servers
+   *  before 2026-12-19. */
+  reason?: PageReason | null;
+  /** Whose bot check stopped it, when its page named the service. */
+  bot_check?: BotCheckService | null;
   /** Every occurrence stored on this page, as its Page details lists them. */
   occurrence_count: number;
   /** Images found on this page, as its Page details lists them. */

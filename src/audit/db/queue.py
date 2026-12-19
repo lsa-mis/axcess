@@ -8,8 +8,13 @@ State machine::
 
     pending -> leased -> completed
                        `-> failed
-    leased  -> pending  (reclaim_expired; release, which gives the try back)
+    leased  -> pending  (reclaim_expired; release, which gives the try back;
+                         try_later, which keeps the try and sets a wait)
     failed  -> pending  (retry_failed, when a scan is continued)
+
+A pending job with a ``not_before`` time (migration 0054) is not leased
+before then. It still counts as pending, so a crawl does not end while a
+page waits to be tried again.
 """
 
 from __future__ import annotations
@@ -70,6 +75,9 @@ def lease(
 ) -> Job | None:
     """Atomically claim one pending job of ``kind``. Returns ``None`` when queue is empty.
 
+    A job waiting to be tried again (``try_later``) is not claimed before its
+    ``not_before`` time.
+
     The claim is expressed as a single ``UPDATE ... WHERE id = (SELECT ...) RETURNING``
     so concurrent callers cannot double-lease the same row.
     """
@@ -86,12 +94,13 @@ def lease(
              WHERE id = (
                    SELECT id FROM jobs
                     WHERE state = 'pending' AND kind = ?
+                      AND (not_before IS NULL OR not_before <= ?)
                     ORDER BY id
                     LIMIT 1
              )
              RETURNING id, kind, payload_json, attempts
             """,
-            (_iso(lease_until), _iso(current), kind),
+            (_iso(lease_until), _iso(current), kind, _iso(current)),
         )
     else:
         cur = conn.execute(
@@ -105,12 +114,13 @@ def lease(
                    SELECT id FROM jobs
                     WHERE state = 'pending' AND kind = ?
                       AND json_extract(payload_json, '$.scan_id') = ?
+                      AND (not_before IS NULL OR not_before <= ?)
                     ORDER BY id
                     LIMIT 1
              )
              RETURNING id, kind, payload_json, attempts
             """,
-            (_iso(lease_until), _iso(current), kind, scan_id),
+            (_iso(lease_until), _iso(current), kind, scan_id, _iso(current)),
         )
     row = cur.fetchone()
     if row is None:
@@ -182,6 +192,35 @@ def release(conn: sqlite3.Connection, job_id: int, *, now: datetime | None = Non
     )
 
 
+def try_later(
+    conn: sqlite3.Connection,
+    job_id: int,
+    *,
+    wait_seconds: float,
+    error: str,
+    now: datetime | None = None,
+) -> None:
+    """Return a leased job to ``pending``, to be leased again after a wait.
+
+    For a page that did not load while its site could still be reached
+    (``audit.crawler.load_problems``). Unlike :func:`release`, the try it
+    used counts: the caller stops trying after its own number of tries.
+    """
+    ready = _now(now) + timedelta(seconds=max(0.0, wait_seconds))
+    conn.execute(
+        """
+        UPDATE jobs
+           SET state = 'pending',
+               not_before = ?,
+               last_error = ?,
+               lease_until = NULL,
+               updated_at = ?
+         WHERE id = ? AND state = 'leased'
+        """,
+        (_iso(ready), error, _iso(_now(now)), job_id),
+    )
+
+
 def retry_failed(
     conn: sqlite3.Connection,
     kind: str,
@@ -199,13 +238,43 @@ def retry_failed(
     cur = conn.execute(
         """
         UPDATE jobs
-           SET state = 'pending', attempts = 0, lease_until = NULL, updated_at = ?
+           SET state = 'pending', attempts = 0, lease_until = NULL, not_before = NULL,
+               updated_at = ?
          WHERE state = 'failed' AND kind = ?
            AND json_extract(payload_json, '$.scan_id') = ?
         """,
         (_iso(_now(now)), kind, scan_id),
     )
     return int(cur.rowcount)
+
+
+def retry_completed(
+    conn: sqlite3.Connection,
+    dedupe_keys: list[str],
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Put completed jobs back to ``pending`` with no tries used, by dedupe key.
+
+    For a page that was saved as not loaded and is tried again when its scan
+    is continued (``orchestrator.retry_failed_pages``). Returns the count.
+    """
+    ts = _iso(_now(now))
+    retried = 0
+    for start in range(0, len(dedupe_keys), 500):
+        chunk = dedupe_keys[start : start + 500]
+        placeholders = ", ".join("?" for _ in chunk)
+        cur = conn.execute(
+            f"""
+            UPDATE jobs
+               SET state = 'pending', attempts = 0, lease_until = NULL, not_before = NULL,
+                   last_error = NULL, updated_at = ?
+             WHERE state = 'completed' AND dedupe_key IN ({placeholders})
+            """,  # noqa: S608 - placeholders only
+            (ts, *chunk),
+        )
+        retried += int(cur.rowcount)
+    return retried
 
 
 def reclaim_expired(conn: sqlite3.Connection, *, now: datetime | None = None) -> int:
@@ -249,4 +318,25 @@ def pending_count(
             (kind, scan_id),
         )
     row = cur.fetchone()
+    return int(row["n"]) if row is not None else 0
+
+
+def waiting_count(
+    conn: sqlite3.Connection,
+    kind: str,
+    *,
+    scan_id: int,
+    now: datetime | None = None,
+) -> int:
+    """Count one scan's pending jobs still waiting to be tried again.
+
+    They are pending (:func:`pending_count` counts them) but not ready:
+    their ``not_before`` time (:func:`try_later`) is still to come.
+    """
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM jobs WHERE state = 'pending' AND kind = ? "
+        "AND json_extract(payload_json, '$.scan_id') = ? "
+        "AND not_before IS NOT NULL AND not_before > ?",
+        (kind, scan_id, _iso(_now(now))),
+    ).fetchone()
     return int(row["n"]) if row is not None else 0

@@ -57,13 +57,15 @@ from audit.analyzer.vlm.ollama import OllamaProvider
 from audit.analyzer.vlm.vision import OllamaVisionProvider
 from audit.blob_store import BlobStore
 from audit.config import get_settings
-from audit.crawler import live_progress, url_policy
+from audit.crawler import live_progress, load_problems, url_policy
 from audit.crawler.connection import ConnectionLostError, ConnectionWatch
 from audit.crawler.fetcher import FetchError, FetchResult, PageFetcher, StaticFetcher
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.links import discover_links
+from audit.crawler.load_problems import TryPageAgain
 from audit.crawler.rate_limit import HostLimiter
 from audit.crawler.render_detect import (
+    BotCheckService,
     is_challenge_response,
     is_js_only,
     looks_like_authentication_page,
@@ -1324,8 +1326,27 @@ def queue_missed_pages(conn: sqlite3.Connection, scan_id: int, *, max_depth: int
 
 
 def retry_failed_pages(conn: sqlite3.Connection, scan_id: int) -> int:
-    """Put a report's pages that failed to load back in the queue."""
-    return queue.retry_failed(conn, JOB_KIND, scan_id=scan_id)
+    """Put a report's pages that could not be loaded back in the queue.
+
+    For Continue scan: pages whose checks failed (``queue.retry_failed``),
+    and saved pages that got no answer, a "not now" answer or a bot check
+    (``load_problems.continue_tries_again``), each with its tries back. Their
+    jobs were completed when they were saved, and kept, so each goes back
+    to pending under its own dedupe key. Returns how many.
+    """
+    retried = queue.retry_failed(conn, JOB_KIND, scan_id=scan_id)
+    retried += queue.retry_completed(
+        conn,
+        [
+            _dedupe_key(scan_id, str(row["url"]))
+            for row in conn.execute(
+                "SELECT p.url_normalized AS url FROM pages p WHERE p.scan_id = ? AND "  # noqa: S608
+                + load_problems.CONTINUE_TRIES_AGAIN_SQL,
+                (scan_id,),
+            ).fetchall()
+        ],
+    )
+    return retried
 
 
 def _has_outstanding_work(conn: sqlite3.Connection, scan_id: int) -> bool:
@@ -1927,22 +1948,24 @@ async def _worker(ctx: _WorkerContext) -> None:
             continue
         job = queue.lease(ctx.conn, JOB_KIND, lease_secs=120, scan_id=ctx.scan_id)
         if job is None:
-            if (
-                ctx.in_flight == 0
-                and queue.pending_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id) == 0
-            ):
+            # Pages waiting to be tried again (load_problems) are pending but
+            # not ready: they do not hold back the sitemap's pages, and they
+            # keep the crawl open until their last try.
+            if ctx.in_flight == 0 and _ready_pages(ctx) == 0:
                 # The links have run out: the sitemap's pages no link led
                 # to come next (_queue_sitemap_pages). The crawl ends only
                 # when they are done too, and the folder reader has no more
                 # folders to look in: a folder's sitemap may list more.
                 await _queue_sitemap_pages(ctx)
-                if (
-                    ctx.in_flight == 0
-                    and queue.pending_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id) == 0
-                ):
+                pending = queue.pending_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id)
+                if ctx.in_flight == 0 and pending == 0:
                     if not _finding_sitemap_pages(ctx):
                         return
                     await asyncio.sleep(0.2)
+                elif _ready_pages(ctx) == 0:
+                    # Only pages waiting for their next try: check twice a
+                    # second, not twenty times.
+                    await asyncio.sleep(0.5)
                 continue
             await asyncio.sleep(0.05)
             continue
@@ -1952,6 +1975,19 @@ async def _worker(ctx: _WorkerContext) -> None:
             with live_progress.page(ctx.scan_id, str(job.payload["url"]), _tracked_checks(ctx)):
                 await _process_job(ctx, job)
             queue.complete(ctx.conn, job.id)
+        except TryPageAgain as again:
+            # The page did not load and has tries left (load_problems). It
+            # goes back in the queue to wait, the try counted, and this
+            # worker takes the next page meanwhile.
+            queue.try_later(ctx.conn, job.id, wait_seconds=again.wait_seconds, error=again.why)
+            live_progress.forget_page(ctx.scan_id, str(job.payload["url"]))
+            log.info(
+                "crawl.page_try_again",
+                id=job.id,
+                tries=job.attempts,
+                wait_seconds=again.wait_seconds,
+                why=again.why,
+            )
         except ConnectionLostError:
             # The site could not be reached when this page failed, so the
             # page is not recorded as one that could not be loaded. It goes
@@ -1992,6 +2028,15 @@ async def _worker(ctx: _WorkerContext) -> None:
         finally:
             ctx.in_flight -= 1
             ctx.unfetched.discard(job.id)
+
+
+def _ready_pages(ctx: _WorkerContext) -> int:
+    """Pages waiting in the queue that may be taken now, not waiting for
+    their next try (``queue.try_later``)."""
+    pending = queue.pending_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id)
+    if pending == 0:
+        return 0
+    return pending - queue.waiting_count(ctx.conn, JOB_KIND, scan_id=ctx.scan_id)
 
 
 def _tracked_checks(ctx: _WorkerContext) -> list[str]:
@@ -2366,8 +2411,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 except FetchError as static_exc:
                     await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(static_exc))
-                    ctx.summary.errors += 1
-                    _record_page(ctx, url, status_code=None, result=None, render_mode="static")
+                    _no_answer(ctx, job, url, static_exc, render_mode="static")
                     return
             render_mode = "static"
     else:
@@ -2399,8 +2443,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                         protected_context=True,
                         error_type=type(exc).__name__,
                     )
-                    ctx.summary.errors += 1
-                    _record_page(ctx, url, status_code=None, result=None, render_mode="js")
+                    _no_answer(ctx, job, url, exc, render_mode="js")
                     return
             else:
                 try:
@@ -2408,8 +2451,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 except FetchError as exc:
                     await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(exc))
-                    ctx.summary.errors += 1
-                    _record_page(ctx, url, status_code=None, result=None, render_mode="static")
+                    _no_answer(ctx, job, url, exc, render_mode="static")
                     return
                 render_mode = "static"
 
@@ -2430,13 +2472,30 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             log.warning("crawl.js_fetch_failed", url=url, error=str(exc))
             browser_failure = str(exc)
 
+    problem, bot_check = _answer_problem(url, result)
+    if load_problems.tries_again_in_run(result, problem) and load_problems.has_tries_left(
+        job.attempts
+    ):
+        # "Not now" from the site: wait as long as it asks, or longer each
+        # try, and let other pages go on (load_problems).
+        raise TryPageAgain(
+            load_problems.wait_before_next_try(job.attempts, result.retry_after),
+            f"http_{result.status_code}",
+        )
+
     duplicate_of = _fetched_duplicate(ctx, url, result)
     if duplicate_of is not None:
         _skip_duplicate(ctx, url, duplicate_of, depth=depth, fetched=True)
         return
 
     page_id = _record_page(
-        ctx, url, status_code=result.status_code, result=result, render_mode=render_mode
+        ctx,
+        url,
+        status_code=result.status_code,
+        result=result,
+        render_mode=render_mode,
+        problem=problem,
+        bot_check=bot_check,
     )
     ctx.summary.pages_fetched += 1
     # The site answered, so a later failure may mean the connection is lost.
@@ -2752,6 +2811,8 @@ def _record_page(
     status_code: int | None,
     result: FetchResult | None,
     render_mode: str,
+    problem: str | None = None,
+    bot_check: str | None = None,
 ) -> int | None:
     title = _extract_title(result.body) if result and result.is_html else None
     html_hash = hashlib.sha256(result.body).hexdigest() if result and result.body else None
@@ -2782,6 +2843,8 @@ def _record_page(
         render_mode=render_mode,
         html_hash=html_hash,
         rendered_html=rendered_html,
+        load_problem=problem,
+        bot_check=bot_check,
     )
     crawl_coverage.set_outcome(ctx.conn, scan_id=ctx.scan_id, url=url, outcome="visited")
     if ctx.config.store_rendered_html:
@@ -2806,6 +2869,47 @@ def _record_page(
             # The inspector shows a note in place of each frame without them.
             log.warning("frames.persist_failed", page_id=page_id, error_type=type(exc).__name__)
     return page_id
+
+
+def _no_answer(
+    ctx: _WorkerContext, job: queue.Job, url: str, exc: FetchError, *, render_mode: str
+) -> None:
+    """A page that got no answer while its site could still be reached.
+
+    Raises :class:`TryPageAgain` while the page has tries left; after its
+    last, saves it as not loaded, with why when the error says
+    (``load_problems.problem_of_error``).
+    """
+    if load_problems.has_tries_left(job.attempts):
+        raise TryPageAgain(load_problems.wait_before_next_try(job.attempts), "no_answer")
+    ctx.summary.errors += 1
+    _record_page(
+        ctx,
+        url,
+        status_code=None,
+        result=None,
+        render_mode=render_mode,
+        problem=load_problems.problem_of_error(exc),
+    )
+
+
+def _landed_normalized(url: str, result: FetchResult) -> str:
+    """Where the request for ``url`` ended, normalized as page addresses are."""
+    landed = result.url or url
+    try:
+        return url_policy.normalize(landed)
+    except ValueError:
+        return landed
+
+
+def _answer_problem(
+    url: str, result: FetchResult
+) -> tuple[load_problems.LoadProblem | None, BotCheckService | None]:
+    """What the page's answer says its code cannot: a bot check or a sign-in."""
+    return load_problems.problem_of_answer(
+        result,
+        sent_to_sign_in=load_problems.sent_to_sign_in(url, _landed_normalized(url, result), result),
+    )
 
 
 def _store_styles(ctx: _WorkerContext, snapshot: StyleSnapshot) -> StoredStyles | None:
@@ -3316,12 +3420,9 @@ def _fetched_duplicate(ctx: _WorkerContext, url: str, result: FetchResult) -> st
       case. Different content under such an address stays its own page.
     """
     landed = result.url or url
-    try:
-        landed_normalized = url_policy.normalize(landed)
-    except ValueError:
-        landed_normalized = landed
+    landed_normalized = _landed_normalized(url, result)
     if landed_normalized != url:
-        if result.is_html and looks_like_authentication_page(landed, result.body):
+        if load_problems.sent_to_sign_in(url, landed_normalized, result):
             return None
         existing = crawl_coverage.page_for_address(
             ctx.conn, scan_id=ctx.scan_id, url=landed_normalized, raw=landed

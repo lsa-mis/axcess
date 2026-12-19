@@ -336,6 +336,12 @@ class ContinueScan(ActionInput):
         "window opens on this computer for a person to sign in; the run starts with axcess "
         "google-sign-in start-scan.",
     )
+    browser_window: Literal["hidden", "shown", "minimized"] | None = Field(
+        default=None,
+        description="Where the browser that loads the pages is for this run: hidden, shown, or "
+        "minimized. A shown window may get past a bot check that stopped a hidden one; not every "
+        "check. Default: the report's own.",
+    )
 
     @model_validator(mode="after")
     def _no_two_answers(self) -> Self:
@@ -345,6 +351,8 @@ class ContinueScan(ActionInput):
             raise ValueError("Choose a document limit or every document, not both.")
         if self.google_sign_in and not self.documents:
             raise ValueError("The Google sign-in is for documents: leave out --no-documents.")
+        if self.browser_window is not None and not self.pages:
+            raise ValueError("The browser window is for pages: leave out --no-pages.")
         return self
 
     def wire(self) -> dict[str, Any]:

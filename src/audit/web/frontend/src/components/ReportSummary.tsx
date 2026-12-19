@@ -5,6 +5,7 @@ import type { IssueRow, ScanDetail } from "../api/types";
 import MethodCoverageLedger, { methodsRan } from "./MethodCoverageLedger";
 import { Card, Disclosure } from "./ui";
 import { cn } from "../lib/cn";
+import { BOT_CHECK_NAMES } from "../lib/pageLabels";
 import { CLICK_THROUGH_STATES_LABEL, unvisitedPagesText } from "../lib/labels";
 import { SCAN_END_LABEL } from "../lib/terms";
 import { NUMBERS } from "./newScan/copy";
@@ -647,6 +648,29 @@ export function GlossaryList({
   );
 }
 
+/**
+ * The start page did not load: what stopped the scan, and what to try.
+ *
+ * Shown over a report's summary on Issues (and on "No report was
+ * produced"). Until 2026-12-19 it was drawn only on the second, which shows
+ * only for a scan that saved no page, while the server sends it only for a
+ * scan that saved its start page: it never showed. A report stopped at
+ * Cloudflare's "Just a moment..." said so nowhere.
+ *
+ * A bot check (the developer's request, 2026-12-19: the text says a bot
+ * check such as Cloudflare stopped the scan, and suggests a visible browser
+ * window) is named, with the service when its page named it, and explained
+ * in one sentence, since "bot check" is not an everyday term (SC 3.1.3
+ * Unusual Words, Level AAA). The suggestion names the control it means,
+ * "Scanning browser window" in Continue scan, by its own words (SC 3.3.3
+ * Error Suggestion, Level AA), and says it may not work: a shown window
+ * gets past some checks and not all (AGENTS.md Interface language rule 4).
+ * It points at Continue scan in the summary below rather than adding a
+ * second Continue scan button here (one control, one job).
+ *
+ * Coverage is said as a fact, the pages the report holds, never as
+ * "incomplete" (AGENTS.md: a report is never called partial).
+ */
 export function BlockedScanNotice({
   scanId,
   blocked,
@@ -654,6 +678,8 @@ export function BlockedScanNotice({
   scanId: number;
   blocked: NonNullable<ScanDetail["blocked"]>;
 }) {
+  const holds = `report ${scanId} holds ${blocked.page_count.toLocaleString()} ${blocked.page_count === 1 ? "page" : "pages"}`;
+  const name = blocked.bot_check_service ? BOT_CHECK_NAMES[blocked.bot_check_service] : null;
   return (
     <Card className="mb-4 bg-sev-critical-bg p-4">
       <div className="flex items-start gap-3">
@@ -661,16 +687,30 @@ export function BlockedScanNotice({
           className="mt-0.5 h-5 w-5 text-sev-critical"
           aria-hidden
         />
-        <div className="text-sm">
-          <strong className="text-sev-critical">
-            The website returned an error (HTTP {blocked.status_code})
-          </strong>
-          {blocked.title && <>, &ldquo;{blocked.title}&rdquo;</>}. Axcess could
-          not get past the start page, so report {scanId} is incomplete. Try
-          again on a different network: <Link to="/scans/new">start a new scan</Link>.
-          If the site needs you to sign in, and you have permission, use a
-          sign-in scan.
-        </div>
+        {blocked.bot_check ? (
+          <div className="text-sm">
+            <strong className="text-sev-critical">
+              A bot check{name ? ` (${name})` : ""} stopped Axcess at the start page
+            </strong>{" "}
+            (HTTP {blocked.status_code}
+            {blocked.title && <>, &ldquo;{blocked.title}&rdquo;</>}). A bot
+            check is a page some sites show to tell people from programs.
+            Axcess could not get past it, so {holds}. A shown browser window
+            may get past some bot checks, but not all. To try, use Continue
+            scan below and choose &ldquo;Shown&rdquo; under &ldquo;Scanning
+            browser window&rdquo;.
+          </div>
+        ) : (
+          <div className="text-sm">
+            <strong className="text-sev-critical">
+              The website returned an error (HTTP {blocked.status_code})
+            </strong>
+            {blocked.title && <>, &ldquo;{blocked.title}&rdquo;</>}. Axcess could
+            not get past the start page, so {holds}. Try again on a different
+            network: <Link to="/scans/new">start a new scan</Link>. If the site
+            needs you to sign in, and you have permission, use a sign-in scan.
+          </div>
+        )}
       </div>
     </Card>
   );

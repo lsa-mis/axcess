@@ -196,7 +196,7 @@ class StaticFetcher:
             status_code=resp.status_code,
             content_type=resp.headers.get("content-type", ""),
             body=body,
-            retry_after=_parse_retry_after(resp.headers.get("retry-after")),
+            retry_after=parse_retry_after(resp.headers.get("retry-after")),
         )
 
 
@@ -263,7 +263,7 @@ class AuthenticatedStaticFetcher:
                     status_code=status,
                     content_type=headers.get("content-type", ""),
                     body=body,
-                    retry_after=_parse_retry_after(headers.get("retry-after")),
+                    retry_after=parse_retry_after(headers.get("retry-after")),
                 )
             except FetchError:
                 raise
@@ -277,7 +277,7 @@ class AuthenticatedStaticFetcher:
         raise FetchError("too many redirects")
 
 
-def _parse_retry_after(raw: str | None) -> float | None:
+def parse_retry_after(raw: str | None) -> float | None:
     """Parse ``Retry-After`` (RFC 7231 §7.1.3) as either seconds or HTTP-date.
 
     Returns the delay in seconds from now, or ``None`` if missing/unparseable.

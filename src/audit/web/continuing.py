@@ -27,6 +27,14 @@ leaves it out, so "131 pages not visited yet, continue scan" visits them
 rather than the report's 30. A scan never visits past its own page limit:
 the pages a sitemap lists past it stay "found, not visited" for this.
 
+Since 2026-12-19 (the developer's decision) the run also tries again the
+pages the report saved as not loaded, when trying again may help: no
+answer, a "not now" answer, or a bot check (``load_problems``). The dialog
+lists every page that was not scanned by reason (:class:`NotScannedCount`),
+and the run can use another "Scanning browser window" than the report's
+(``browser_window``): a window on screen may get past a bot check that
+stopped a hidden one. Only the window changes; every check stays the same.
+
 Stopping is still not pausing: Stop empties the queue, and nothing carries
 a stopped report on unless someone asks with Continue scan. The pages it
 missed are found again from ``crawl_known_urls``, not from a kept queue.
@@ -66,10 +74,16 @@ import json
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from audit.crawler.load_problems import (
+    CONTINUE_TRIES_AGAIN_SQL,
+    PageReason,
+    continue_tries_again,
+    page_reason,
+)
 from audit.crawler.orchestrator import (
     RESUMABLE_SCAN_SQL,
     WORK_WAITING_SQL,
@@ -77,11 +91,16 @@ from audit.crawler.orchestrator import (
     queue_missed_pages,
     retry_failed_pages,
 )
+from audit.crawler.render_detect import BotCheckService
 from audit.crawler.start_sign_in import StartSignIn, sign_in_for
 from audit.db import crawl_coverage, scan_runs
 from audit.db.linked_files import MISSED_REASONS, count_needing_google, reopen_for_continuing
 from audit.db.reports import scan_coverage
 from audit.web.scan_settings import PUBLIC_MAX_PAGES, limit_refusal, snapshot_from_config
+
+#: New scan's "Scanning browser window" choices (``browserWindow`` in
+#: scanPolicy.ts).
+BrowserWindow = Literal["hidden", "shown", "minimized"]
 
 _CONTINUABLE_SQL = f"status = 'interrupted' AND {RESUMABLE_SCAN_SQL} AND {WORK_WAITING_SQL}"
 
@@ -182,6 +201,9 @@ class ContinueScanRequest(BaseModel):
     #: Sign in to Google first, for the Google files (New scan's "Sign in to
     #: Google for Google files"). Needs ``check_documents``.
     google_sign_in: bool = False
+    #: Where the browser that loads the pages is for this run. Left out:
+    #: the report's own. Only for a run that visits pages.
+    browser_window: BrowserWindow | None = None
 
 
 #: Shown when a run would visit no page and check no document.
@@ -264,6 +286,10 @@ def apply_choices(form: dict[str, Any], request: ContinueScanRequest | None) -> 
             form["max_pages"] = request.max_pages
         if request.max_depth is not None:
             form["max_depth"] = request.max_depth
+        if request.browser_window is not None:
+            # As New scan's form sends it (``browserWindowPatch``).
+            form["show_browser"] = request.browser_window != "hidden"
+            form["minimize_browser"] = request.browser_window == "minimized"
     if request.check_documents:
         if request.all_documents:
             form["max_documents"] = None
@@ -330,6 +356,18 @@ class MissedDocuments(BaseModel):
     google_sign_in: int = 0
 
 
+class NotScannedCount(BaseModel):
+    """Pages the report saved but could not scan, for one reason."""
+
+    reason: PageReason
+    #: Whose bot check, for ``bot_check`` when the page named it.
+    bot_check: BotCheckService | None = None
+    pages: int
+    #: Whether Continue scan tries these pages again
+    #: (``load_problems.continue_tries_again``).
+    tried_again: bool
+
+
 class ContinueOptions(BaseModel):
     """What Continue scan can add to one report, and its starting limits."""
 
@@ -339,8 +377,16 @@ class ContinueOptions(BaseModel):
     #: Found within the link depth and not visited: over the page limit, or
     #: not reached before the scan ended.
     pages_waiting: int
-    #: Pages whose load failed with an error. Tried again with the pages.
+    #: Pages tried again with the pages: those whose checks failed, and those
+    #: saved as not loaded where trying again may help (no answer, a "not
+    #: now" answer, a bot check).
     pages_failed: int
+    #: Every page saved but not scanned, by reason, most first; tried again
+    #: or not.
+    pages_not_scanned: list[NotScannedCount] = Field(default_factory=list)
+    #: The report's latest "Scanning browser window", where the dialog's
+    #: choice starts.
+    browser_window: BrowserWindow = "hidden"
     #: Found beyond the link depth, by depth. A deeper "Maximum link depth"
     #: adds the pages at each depth it reaches.
     pages_beyond_depth: list[DepthCount]
@@ -434,6 +480,55 @@ def _missed_documents(conn: sqlite3.Connection, scan_id: int) -> MissedDocuments
     return MissedDocuments(**counts, google_sign_in=count_needing_google(conn, scan_id))
 
 
+def _not_scanned(conn: sqlite3.Connection, scan_id: int) -> list[NotScannedCount]:
+    """The report's saved pages that were not scanned, counted by reason."""
+    counts: dict[tuple[str, str | None], NotScannedCount] = {}
+    rows = conn.execute(
+        "SELECT status_code, load_problem, bot_check, COUNT(*) AS n FROM pages "
+        "WHERE scan_id = ? AND (status_code IS NULL OR status_code >= 400 "
+        "OR load_problem IS NOT NULL) GROUP BY status_code, load_problem, bot_check",
+        (scan_id,),
+    ).fetchall()
+    for row in rows:
+        reason = page_reason(row["status_code"], row["load_problem"])
+        if reason is None:
+            continue
+        bot = row["bot_check"] if reason == "bot_check" else None
+        again = continue_tries_again(row["status_code"], row["load_problem"])
+        key = (reason, bot)
+        found = counts.get(key)
+        if found is None:
+            counts[key] = NotScannedCount(
+                reason=reason, bot_check=bot, pages=int(row["n"]), tried_again=again
+            )
+        else:
+            # One reason, several codes (500 and 503): tried again if any is.
+            found.pages += int(row["n"])
+            found.tried_again = found.tried_again or again
+    return sorted(counts.values(), key=lambda count: (-count.pages, count.reason))
+
+
+def _pages_tried_again(conn: sqlite3.Connection, scan_id: int) -> int:
+    """Pages Continue scan tries again: failed checks and saved pages
+    (``orchestrator.retry_failed_pages``), each address once."""
+    row = conn.execute(
+        "SELECT COUNT(*) FROM ("  # noqa: S608 - a fixed SQL fragment, no input
+        "SELECT json_extract(payload_json, '$.url') AS url FROM jobs WHERE state = 'failed' "
+        "AND json_extract(payload_json, '$.scan_id') = ? "
+        "UNION SELECT p.url_normalized FROM pages p WHERE p.scan_id = ? AND "
+        + CONTINUE_TRIES_AGAIN_SQL
+        + ")",
+        (scan_id, scan_id),
+    ).fetchone()
+    return int(row[0])
+
+
+def _browser_window(show_browser: bool, minimize_browser: bool) -> BrowserWindow:
+    if not show_browser:
+        return "hidden"
+    return "minimized" if minimize_browser else "shown"
+
+
 def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> ContinueOptions | None:
     """What Continue scan can add to ``scan``; None while it runs, for a
     protected report, and for a report that has not ended."""
@@ -445,20 +540,18 @@ def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> Conti
         scan_id=scan_id, seed_url=str(scan["seed_url"]), config_json=config_json
     ).settings
     waiting, beyond = _missed_pages(conn, scan_id, settings.max_depth)
-    failed = conn.execute(
-        "SELECT COUNT(*) FROM jobs WHERE state = 'failed' "
-        "AND json_extract(payload_json, '$.scan_id') = ?",
-        (scan_id,),
-    ).fetchone()
+    failed = _pages_tried_again(conn, scan_id)
     return ContinueOptions(
         can_continue=_stored(config_json).get("resumable", True) is not False,
         pages_waiting=waiting,
-        pages_failed=int(failed[0]),
+        pages_failed=failed,
+        pages_not_scanned=_not_scanned(conn, scan_id),
+        browser_window=_browser_window(settings.show_browser, settings.minimize_browser),
         pages_beyond_depth=beyond,
         documents=_missed_documents(conn, scan_id),
         documents_checked=not settings.skip_documents,
         max_pages=starting_page_limit(
-            None if settings.all_pages else settings.max_pages, waiting + int(failed[0])
+            None if settings.all_pages else settings.max_pages, waiting + failed
         ),
         max_depth=settings.max_depth,
         max_documents=None if settings.all_documents else settings.max_documents,

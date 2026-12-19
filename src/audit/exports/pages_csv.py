@@ -79,8 +79,34 @@ def http_status_label(status: int | None) -> str:
     return f"Server response code {status} (HTTP)"
 
 
-def load_result_label(load_result: LoadResult, status: int | None) -> str:
-    """How one page loaded; ``pageLoadLabel`` in pageLabels.ts."""
+#: The service a bot check names; ``BOT_CHECK_NAMES`` in pageLabels.ts.
+BOT_CHECK_NAMES = {
+    "cloudflare": "Cloudflare",
+    "aws_waf": "Amazon\u2019s firewall (AWS WAF)",
+    "datadome": "DataDome",
+}
+
+
+def load_result_label(
+    load_result: LoadResult,
+    status: int | None,
+    reason: str | None = None,
+    bot_check: str | None = None,
+) -> str:
+    """How one page loaded, and why it was not scanned; ``pageLoadLabel``
+    in pageLabels.ts."""
+    if reason == "bot_check":
+        named = BOT_CHECK_NAMES.get(bot_check or "")
+        parts = [part for part in (named, None if status is None else f"HTTP {status}") if part]
+        return f"Blocked by a bot check ({', '.join(parts)})" if parts else "Blocked by a bot check"
+    if reason == "sign_in" and status != 401:
+        return "Sent to a sign-in page"
+    if reason == "timed_out":
+        return "Could not be loaded: the site did not answer in time"
+    if reason == "connection_failed":
+        return "Could not be loaded: Axcess could not connect to the page"
+    if reason == "too_many_requests":
+        return f"The site asked Axcess to slow down (too many requests, HTTP {status})"
     if load_result == "not_loaded":
         return "Could not be loaded"
     return http_status_label(status)
@@ -107,7 +133,7 @@ def render_pages_csv(rows: Iterable[ScanPageRow], *, scan_id: int, app_base_url:
             [
                 _text(row.title or ""),
                 _text(row.url),
-                load_result_label(row.load_result, row.status_code),
+                load_result_label(row.load_result, row.status_code, row.reason, row.bot_check),
                 "" if row.status_code is None else str(row.status_code),
                 count(row.occurrence_count),
                 count(row.image_count),

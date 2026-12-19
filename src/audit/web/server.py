@@ -6192,7 +6192,8 @@ def _detect_blocked_scan(
         return None
     seed = str(scan["seed_url"])
     row = conn.execute(
-        "SELECT status_code, title FROM pages WHERE scan_id = ? AND url_normalized = ? LIMIT 1",
+        "SELECT status_code, title, load_problem, bot_check FROM pages "
+        "WHERE scan_id = ? AND url_normalized = ? LIMIT 1",
         (scan_id, seed),
     ).fetchone()
     if row is None:
@@ -6204,11 +6205,17 @@ def _detect_blocked_scan(
         return None
     # Non-2xx seed: show warning. Include the scan in the signal so the UI can
     # suggest re-running with --use-js / "Use real browser" when relevant.
+    # A bot check (Cloudflare's "Just a moment...") is named, so the notice
+    # can say what stopped the scan and suggest a window on screen
+    # (``load_problems``). Older reports stored none.
+    bot_check = row["load_problem"] == "bot_check"
     return {
         "status_code": int(code),
         "title": row["title"],
         "seed_url": seed,
         "page_count": page_count,
+        "bot_check": bot_check,
+        "bot_check_service": row["bot_check"] if bot_check else None,
     }
 
 

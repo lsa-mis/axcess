@@ -389,7 +389,8 @@ report has something left to visit or check: pages over its page limit,
 beyond its link depth, or not reached before it ended, and documents over
 its document limit, not checked before it ended, or whose download got no
 answer in time, and Google files that need a Google sign-in. Pages that
-could not be loaded are tried again. It is one sentence that ends with the
+could not be loaded are tried again when trying again may help: no answer,
+a busy server, or a [bot check](#bot-check) (since 2026-12-19). It is one sentence that ends with the
 action, such as "72 pages not visited yet, continue scan." (since
 2026-12-19), and it looks like a link but opens a dialog.
 
@@ -402,11 +403,16 @@ turn on "Sign in to Google for Google files" (since
 2026-12-19): a Google window opens first, you sign in, and the run checks
 the Google files that need a sign-in. The report then counts as made with
 a sign-in, for the `axcess` command and AI agents (Settings, "Reports made
-with a sign-in"). Every other setting stays the report's own (its checks,
+with a sign-in"). The dialog lists the pages the report saved but could not
+scan, by [reason](#pages-not-reached), and whether this run tries them again
+(since 2026-12-19). You can also choose the "Scanning browser window" for
+this run: a shown window may get past some bot checks, but not all. Every
+other setting stays the report's own (its checks,
 WCAG version, scope and browser name), because the report's evidence so
 far was gathered with them. A report made with a sign-in to the site
 cannot be continued. The command is `axcess scan continue`, with
-`--google-sign-in` for the Google sign-in.
+`--google-sign-in` for the Google sign-in and `--browser-window` for the
+window.
 
 ### Run
 
@@ -451,10 +457,35 @@ address does not wait forever.
 Pages the scan tried but could not load, which the report summary counts
 under the number of pages visited ("3 pages could not be loaded"); a page
 that answered with an error, such as "Sign-in required", is listed with that
-status instead. Pages the scan skipped because the site asked scanners to stay
+status instead.
+
+A page that gets no answer, or an answer that means "not now" (a busy
+server, "too many requests"), is tried up to 3 times in a scan (since
+2026-12-19). It waits 20 seconds before its second try and 60 before its
+third, or as long as the site asks (its Retry-After answer, up to 2
+minutes). Other pages go on meanwhile. After the third try it is saved as
+not loaded, and [Continue scan](#continue-scan) tries it again.
+
+"Pages visited" says why each of these pages was not scanned: blocked by a
+[bot check](#bot-check), sent to a sign-in page, the site did not answer in
+time, Axcess could not connect to the page, the site asked Axcess to slow
+down (too many requests), a server error, or page not found. The Continue
+scan dialog counts them by the same reasons. Pages the scan skipped because the site asked scanners to stay
 out (its robots.txt file) are counted under
 [pages found but not visited](#pages-found-but-not-visited); pages outside the
 [scope](#scope) are not counted at all.
+
+### Bot check
+
+A page some sites show in place of the page asked for, to tell people from
+programs, such as Cloudflare's "Just a moment...". It usually answers with
+an error code (HTTP 403 or 503). Axcess names the service when the page
+does (Cloudflare, Amazon's firewall (AWS WAF), DataDome). It waits up to 15
+seconds for the check to clear by itself, or up to a minute in a shown
+browser window, where you can answer a check that asks you to confirm you
+are human. A page a bot check stopped is listed as "Blocked by a bot
+check", and Continue scan tries it again. A shown browser window may get
+past some bot checks, but not all.
 
 ### Scope
 

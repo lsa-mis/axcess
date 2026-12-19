@@ -3,15 +3,31 @@ import { Play } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { api } from "../api/client";
-import type { ContinueOptions, ContinueScanChoices, ContinueScanSignIn, ScanDetail } from "../api/types";
+import type {
+  BrowserWindowChoice,
+  ContinueOptions,
+  ContinueScanChoices,
+  ContinueScanSignIn,
+  ScanDetail,
+} from "../api/types";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { cn } from "../lib/cn";
+import { BOT_CHECK_NAMES, notScannedPhrase } from "../lib/pageLabels";
 import { serverDate } from "../lib/serverTime";
 import { GoogleSignInCard } from "./GoogleSignInCard";
 import type { SignInEnd } from "./LocalLoginScan";
-import { ALL_DOCUMENTS, ALL_PAGES, GOOGLE_SIGN_IN_CONTINUE, NUMBERS, SWITCHES } from "./newScan/copy";
+import {
+  ALL_DOCUMENTS,
+  ALL_PAGES,
+  BROWSER_WINDOW,
+  GOOGLE_SIGN_IN_CONTINUE,
+  NUMBERS,
+  SWITCHES,
+  TAB_LOGIN,
+} from "./newScan/copy";
 import NumberField from "./newScan/NumberField";
+import PillGroup from "./newScan/PillGroup";
 import { LIMIT_MIN, PUBLIC_DEFAULTS, PUBLIC_POLICY } from "./newScan/scanPolicy";
 import SwitchRow from "./newScan/SwitchRow";
 import TextField from "./newScan/TextField";
@@ -419,6 +435,33 @@ function limitError(label: string, value: number, max: number): string | undefin
  *   that page says it starts a new report. If the sign-in ends without a
  *   run, the form comes back with the choices as they were, under a line
  *   that says what happened (SC 4.1.3 Status Messages, Level AA).
+ * - Why pages were not scanned (the developer's request, 2026-12-19: "on
+ *   page could not scan we also list a reason somewhere ... maybe in the
+ *   continue scan dialogue"): a list in the Pages group, under its switch,
+ *   one line per reason with its count, most first, and whether this run
+ *   tries those pages again (`load_problems.continue_tries_again`). A list
+ *   (`<ul>`, technique H48) and not more sentences in the switch's hint:
+ *   the hint is read with the switch each time focus reaches it, and up to
+ *   ten reasons would bury the switch's name. The reasons use the words of
+ *   the Pages visited list (`pageLoadLabel`, `notScannedPhrase`; SC 3.2.4
+ *   Consistent Identification, Level AA). Pages behind a sign-in say what
+ *   would check them, a new sign-in scan, named by New scan's tab, since
+ *   Continue scan cannot sign in (SC 3.3.3 Error Suggestion, Level AA).
+ * - "Scanning browser window" (the developer's decision, 2026-12-19): New
+ *   scan's own choice (PillGroup, `list` layout, BROWSER_WINDOW's words and
+ *   hints; SC 3.2.4), in the Pages group under the limits, only while
+ *   pages are visited, because the window loads pages and nothing else. It
+ *   starts at the report's own window, not at "Shown": a window on screen
+ *   for each page at once is a change the person should choose, and the
+ *   other settings start at the report's too. When a bot check stopped
+ *   pages, the group's hint says so, names the service, and suggests
+ *   "Shown", saying plainly that it may get past some checks and not all,
+ *   and that a shown window waits up to a minute for a person to answer a
+ *   check (`BOT_CHECK_WAIT_SHOWN_SECONDS`), so the suggestion promises no
+ *   more than the code does (AGENTS.md Interface language rule 5).
+ *   Rejected: a separate "Try again in a shown window" button, a second
+ *   control for the same choice (W3C COGA, "Making Content Usable",
+ *   https://www.w3.org/TR/coga-usable/: one way to do one thing).
  */
 function ContinueScanForm({
   scan,
@@ -450,6 +493,7 @@ function ContinueScanForm({
   const [allPages, setAllPages] = useState(options.max_pages === null);
   const [maxPages, setMaxPages] = useState(options.max_pages ?? PUBLIC_DEFAULTS.max_pages);
   const [maxDepth, setMaxDepth] = useState(options.max_depth);
+  const [browserWindow, setBrowserWindow] = useState<BrowserWindowChoice>(options.browser_window ?? "hidden");
   const [allDocuments, setAllDocuments] = useState(options.max_documents === null);
   const [maxDocuments, setMaxDocuments] = useState(options.max_documents ?? PUBLIC_DEFAULTS.max_documents);
   const [userName, setUserName] = useState("");
@@ -519,6 +563,16 @@ function ContinueScanForm({
       ? `${plural(googleFiles, "Google file", "Google files")} in this report ${googleFiles === 1 ? "needs" : "need"} a Google sign-in. `
       : ""
   }${SWITCHES.google_sign_in.hintContinue}`;
+  const notScanned = options.pages_not_scanned ?? [];
+  const botChecks = notScanned.filter((row) => row.reason === "bot_check");
+  const botChecked = botChecks.reduce((sum, row) => sum + row.pages, 0);
+  const botNames = [
+    ...new Set(botChecks.map((row) => (row.bot_check ? BOT_CHECK_NAMES[row.bot_check] : null)).filter(Boolean)),
+  ];
+  const windowHint =
+    botChecked > 0
+      ? `A bot check${botNames.length > 0 ? ` (${botNames.join(", ")})` : ""} stopped ${plural(botChecked, "page", "pages")}. A shown window may get past some bot checks, but not all. Choose “${BROWSER_WINDOW.shown.label}” to try. In a shown window Axcess waits up to a minute on each bot check, so you can answer it if it asks you to confirm you are human.`
+      : undefined;
   const blocked = scan.coverage.unvisited?.blocked ?? 0;
   const madeOn = scanWhen(scan.started_at);
 
@@ -544,7 +598,13 @@ function ContinueScanForm({
     const choices: ContinueScanChoices = {
       visit_pages: visitPages,
       check_documents: checkDocuments,
-      ...(visitPages ? { max_depth: maxDepth, ...(allPages ? { all_pages: true } : { max_pages: maxPages }) } : {}),
+      ...(visitPages
+        ? {
+            max_depth: maxDepth,
+            ...(allPages ? { all_pages: true } : { max_pages: maxPages }),
+            ...(options.browser_window ? { browser_window: browserWindow } : {}),
+          }
+        : {}),
       ...(checkDocuments ? (allDocuments ? { all_documents: true } : { max_documents: maxDocuments }) : {}),
       ...(checkDocuments && googleSignIn ? { google_sign_in: true } : {}),
     };
@@ -576,8 +636,9 @@ function ContinueScanForm({
       {signInEnded && <StatusMessage className="text-sm font-semibold">{signInEnded}</StatusMessage>}
       <p className="text-sm">
         Axcess visits the pages this report found but did not visit, checks the documents it did not check, and adds
-        them to this report. It uses the settings the report started with. Only the limits below can change for this
-        run{options.documents_checked ? ", and you can sign in to Google for its Google files" : ""}.
+        them to this report. It uses the settings the report started with. Only the limits and the scanning browser
+        window below can change for this run
+        {options.documents_checked ? ", and you can sign in to Google for its Google files" : ""}.
       </p>
 
       <fieldset className="flex flex-col gap-2">
@@ -588,6 +649,21 @@ function ContinueScanForm({
           label="Visit the pages found but not visited"
           hint={pagesHint}
         />
+        {notScanned.length > 0 && (
+          <div className="px-2 text-sm">
+            <p>Pages this report saved but could not scan, and why:</p>
+            <ul className="list-disc pl-6">
+              {notScanned.map((row) => (
+                <li key={`${row.reason}-${row.bot_check ?? ""}`}>
+                  {plural(row.pages, "page", "pages")} {notScannedPhrase(row.reason, row.bot_check)}:{" "}
+                  {row.tried_again ? "tried again." : "not tried again."}
+                  {row.reason === "sign_in" &&
+                    ` Continue scan cannot sign in. To check them, start a new scan of the type “${TAB_LOGIN}”.`}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {visitPages && (
           <>
             <SwitchRow
@@ -628,6 +704,25 @@ function ContinueScanForm({
                 inputClassName="w-36"
               />
             </div>
+            {options.browser_window && (
+              <PillGroup
+                name="continue-browser-window"
+                layout="list"
+                label={BROWSER_WINDOW.label}
+                hint={windowHint}
+                value={browserWindow}
+                onChange={setBrowserWindow}
+                options={[
+                  { value: "hidden", label: BROWSER_WINDOW.hidden.label, hint: BROWSER_WINDOW.hidden.hint },
+                  { value: "shown", label: BROWSER_WINDOW.shown.label, hint: BROWSER_WINDOW.shown.hint },
+                  {
+                    value: "minimized",
+                    label: BROWSER_WINDOW.minimized.label,
+                    hint: `${BROWSER_WINDOW.minimized.hint} ${BROWSER_WINDOW.minimized.publicNote}`,
+                  },
+                ]}
+              />
+            )}
           </>
         )}
       </fieldset>
