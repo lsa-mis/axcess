@@ -3123,7 +3123,11 @@ def create_app(
             # A Google sign-in ends (signed out, deleted) with the run it was
             # for; this run signs in to Google again only when asked.
             form["google_sign_in"] = bool(body and body.google_sign_in)
-            # This run's limits, when the person chose others.
+            # This run's limits: the page limit starts where the dialog
+            # starts it, then the person's own choices.
+            continuing.apply_starting_page_limit(
+                form, body, continuing.continue_options(conn, scan)
+            )
             continuing.apply_choices(form, body)
             config = continuing.with_stored_user_agent(
                 build_crawl_config(form, settings),

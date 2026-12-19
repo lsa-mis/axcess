@@ -25,6 +25,7 @@ from audit.crawler.orchestrator import CrawlConfig
 from audit.db import crawl_coverage, queue, scan_runs
 from audit.db.reports import scan_coverage
 from audit.web import continuing
+from audit.web.scan_settings import PUBLIC_MAX_PAGES
 
 SEED = "https://continue.example.test/"
 MIGRATION = Path(__file__).parents[2] / "src/audit/db/migrations/0053_scan_runs"
@@ -102,6 +103,39 @@ def _limited_report(conn: sqlite3.Connection) -> int:
 # --- what a report missed ------------------------------------------------------
 
 
+def test_the_page_limit_starts_high_enough_for_the_pages_waiting() -> None:
+    # "131 pages not visited yet, continue scan" on a 30-page report.
+    assert continuing.starting_page_limit(30, 131) == 131
+    # Never lower than the report's own: the run visits pages it finds too.
+    assert continuing.starting_page_limit(30, 5) == 30
+    assert continuing.starting_page_limit(None, 131) is None
+    assert continuing.starting_page_limit(30, 10**6) == PUBLIC_MAX_PAGES
+
+
+def test_a_run_left_without_a_page_limit_starts_where_the_dialog_does(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    scan_id = _limited_report(tmp_db)
+    options = continuing.continue_options(tmp_db, _row(tmp_db, scan_id))
+    assert options is not None
+    form: dict[str, Any] = {"max_pages": 2, "max_depth": 2, "max_documents": 1}
+    continuing.apply_starting_page_limit(form, None, options)
+    continuing.apply_choices(form, None)
+    assert form["max_pages"] == 3
+    # The person's own choice is put over it.
+    chosen: dict[str, Any] = {"max_pages": 2, "max_depth": 2, "max_documents": 1}
+    request = continuing.ContinueScanRequest(max_pages=1)
+    continuing.apply_starting_page_limit(chosen, request, options)
+    continuing.apply_choices(chosen, request)
+    assert chosen["max_pages"] == 1
+    # A run that visits no page keeps the report's page limit.
+    kept: dict[str, Any] = {"max_pages": 2, "max_depth": 2, "max_documents": 1}
+    continuing.apply_starting_page_limit(
+        kept, continuing.ContinueScanRequest(visit_pages=False), options
+    )
+    assert kept["max_pages"] == 2
+
+
 def test_unvisited_pages_are_shallowest_first_and_a_folder_twin_once(
     tmp_db: sqlite3.Connection,
 ) -> None:
@@ -134,7 +168,9 @@ def test_a_report_stopped_at_its_page_limit_can_be_continued(tmp_db: sqlite3.Con
     assert [(d.depth, d.pages) for d in options.pages_beyond_depth] == [(3, 1), (4, 1)]
     assert (options.documents.limit, options.documents.timed_out) == (1, 1)
     assert (options.documents.not_checked, options.documents.waiting) == (1, 0)
-    assert (options.max_pages, options.max_depth, options.max_documents) == (2, 2, 1)
+    # The page limit of 2 is raised to the 3 pages waiting, so continuing at
+    # once visits them all (the developer, 2026-12-19).
+    assert (options.max_pages, options.max_depth, options.max_documents) == (3, 2, 1)
     # "Not finished" is still only a report Axcess closed mid-scan.
     assert not continuing.can_continue(tmp_db, scan_id)
     assert continuing.can_continue_report(tmp_db, _row(tmp_db, scan_id))

@@ -341,10 +341,9 @@ folder you scan, each folder above it, and the site's top folder. A section of
 a site can have a sitemap of its own, so while the scan runs it also looks in
 the folders of the pages it finds, the top ones first, up to 50 folders. The
 pages links lead to come first; the pages only a sitemap lists are tested
-after them, if the page limit leaves room. Continue scan can visit the ones the
-page limit left out. A scan that signs in does not read the
-sitemap. A page found only through the sitemap is marked that way in the
-scan's data.
+after them, if the page limit leaves room. Continue scan can visit the ones
+the page limit left out. A scan that signs in does not read the sitemap. A
+page found only through the sitemap is marked that way in the scan's data.
 
 ### Pages found but not visited
 
@@ -392,7 +391,9 @@ action, such as "72 pages not visited yet, continue scan." (since
 Continue scan opens a dialog. You choose whether to visit the pages, check
 the documents, or both, and the limits for this [run](#run): "Maximum
 pages to add", "Maximum link depth" and "Maximum documents to download".
-You can also turn on "Sign in to Google for Google files" (since
+"Maximum pages to add" starts at the number of pages waiting, or at the
+report's page limit when that is higher (since 2026-12-19). You can also
+turn on "Sign in to Google for Google files" (since
 2026-12-19): a Google window opens first, you sign in, and the run checks
 the Google files that need a sign-in. The report then counts as made with
 a sign-in, for the `axcess` command and AI agents (Settings, "Reports made

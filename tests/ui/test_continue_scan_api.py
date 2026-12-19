@@ -277,6 +277,19 @@ def test_the_report_says_what_it_missed(
     assert (continuing["max_pages"], continuing["max_depth"]) == (50, 4)
 
 
+def test_continuing_without_limits_raises_the_page_limit_to_the_pages_waiting(
+    client: TestClient, seeded_db: tuple[Path, Path, int], no_crawl: list[Any]
+) -> None:
+    # A one-page report with two pages waiting within its link depth: the
+    # dialog starts at 2, and so does a run that leaves the limit out.
+    scan_id = _interrupted(seeded_db[0], waiting=False, config={"max_pages": 1})
+    _missed(seeded_db[0], scan_id)
+    assert client.get(f"/api/scans/{scan_id}").json()["continuing"]["max_pages"] == 2
+    response = client.post(f"/api/scans/{scan_id}/continue")
+    assert response.status_code == 202, response.text
+    assert no_crawl[-1].max_pages == 2
+
+
 def test_a_stopped_report_that_missed_pages_continues_with_the_limits_chosen(
     client: TestClient, seeded_db: tuple[Path, Path, int], no_crawl: list[Any]
 ) -> None:

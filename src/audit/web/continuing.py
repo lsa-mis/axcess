@@ -20,6 +20,13 @@ files that needed a sign-in (``linked_files.count_needing_google``). The
 report is from then on one made with a sign-in, for programs
 (``program_access``), as a scan signed in to Google always is.
 
+Since 2026-12-19 (the developer's decision: "continue scan needs to readjust
+the page limit") a run's page limit starts high enough for every page
+waiting (:func:`starting_page_limit`), in the dialog and for a request that
+leaves it out, so "131 pages not visited yet, continue scan" visits them
+rather than the report's 30. A scan never visits past its own page limit:
+the pages a sitemap lists past it stay "found, not visited" for this.
+
 Stopping is still not pausing: Stop empties the queue, and nothing carries
 a stopped report on unless someone asks with Continue scan. The pages it
 missed are found again from ``crawl_known_urls``, not from a kept queue.
@@ -74,7 +81,7 @@ from audit.crawler.start_sign_in import StartSignIn, sign_in_for
 from audit.db import crawl_coverage, scan_runs
 from audit.db.linked_files import MISSED_REASONS, count_needing_google, reopen_for_continuing
 from audit.db.reports import scan_coverage
-from audit.web.scan_settings import limit_refusal, snapshot_from_config
+from audit.web.scan_settings import PUBLIC_MAX_PAGES, limit_refusal, snapshot_from_config
 
 _CONTINUABLE_SQL = f"status = 'interrupted' AND {RESUMABLE_SCAN_SQL} AND {WORK_WAITING_SQL}"
 
@@ -149,7 +156,9 @@ class ContinueScanRequest(BaseModel):
     address's sign-in, given again for a report that had one.
 
     Every field may be left out: the run then visits the pages and checks
-    the documents the report missed, with the report's own limits.
+    the documents the report missed, with the report's own limits, except
+    the page limit, which starts where the dialog starts it
+    (:func:`starting_page_limit`).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -161,8 +170,9 @@ class ContinueScanRequest(BaseModel):
     visit_pages: bool = True
     #: Check the documents the report did not get to.
     check_documents: bool = True
-    # The run's limits. Left out: the report's own. Checked by
-    # :func:`choice_refusal` with New scan's own bounds and words.
+    # The run's limits. Left out: the report's own (the page limit:
+    # :func:`starting_page_limit`). Checked by :func:`choice_refusal` with
+    # New scan's own bounds and words.
     # ``max_pages`` counts the pages this run adds, as the crawl counts it.
     max_pages: int | None = None
     all_pages: bool = False
@@ -207,6 +217,35 @@ def choice_refusal(request: ContinueScanRequest | None) -> tuple[list[str], str]
 def visits_pages(request: ContinueScanRequest | None) -> bool:
     """Whether the run visits pages (it does unless the person said not to)."""
     return request is None or request.visit_pages
+
+
+def starting_page_limit(report_limit: int | None, pages_left: int) -> int | None:
+    """Where a continued run's page limit starts: high enough for the pages left.
+
+    The report's own page limit, raised to ``pages_left`` (the pages waiting
+    within its link depth and the ones tried again), up to New scan's
+    maximum. Never lower than the report's own: the run also visits the pages
+    it finds on the way, as the report's runs did. None, no limit, when the
+    report had none.
+    """
+    if report_limit is None:
+        return None
+    return min(max(report_limit, pages_left), PUBLIC_MAX_PAGES)
+
+
+def apply_starting_page_limit(
+    form: dict[str, Any], request: ContinueScanRequest | None, options: ContinueOptions | None
+) -> None:
+    """Start the run's page limit where the dialog starts it, in ``form``.
+
+    So a request that leaves the limit out (the command, an agent) gets what
+    the dialog would have shown. Before :func:`apply_choices`, which puts
+    the person's own choice over it. A run that visits no page keeps the
+    report's page limit (see there).
+    """
+    if options is None or not visits_pages(request) or form.get("max_pages") is None:
+        return
+    form["max_pages"] = options.max_pages
 
 
 def apply_choices(form: dict[str, Any], request: ContinueScanRequest | None) -> None:
@@ -308,7 +347,9 @@ class ContinueOptions(BaseModel):
     documents: MissedDocuments
     #: Whether the report checked documents at all.
     documents_checked: bool
-    #: The report's latest limits, where the dialog starts. None: no limit.
+    #: Where the dialog's limits start. None: no limit. The page limit is
+    #: the report's latest, raised to the pages waiting
+    #: (:func:`starting_page_limit`); the others are the report's latest.
     max_pages: int | None
     max_depth: int
     max_documents: int | None
@@ -416,7 +457,9 @@ def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> Conti
         pages_beyond_depth=beyond,
         documents=_missed_documents(conn, scan_id),
         documents_checked=not settings.skip_documents,
-        max_pages=None if settings.all_pages else settings.max_pages,
+        max_pages=starting_page_limit(
+            None if settings.all_pages else settings.max_pages, waiting + int(failed[0])
+        ),
         max_depth=settings.max_depth,
         max_documents=None if settings.all_documents else settings.max_documents,
         sign_in_needed=had_start_sign_in(config_json),

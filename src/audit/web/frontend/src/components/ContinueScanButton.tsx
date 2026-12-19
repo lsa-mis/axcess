@@ -373,7 +373,16 @@ function limitError(label: string, value: number, max: number): string | undefin
  *   the document check is off.
  * - Every switch starts on where there is something to do, and the limits
  *   start at the report's own, so pressing Continue scan at once does what
- *   the button says.
+ *   the button says. One exception: "Maximum pages to add" starts at the
+ *   report's page limit raised to the pages waiting within the link depth
+ *   (the server's `starting_page_limit`; the developer, 2026-12-19:
+ *   "continue scan needs to readjust the page limit"). Started at a 30-page
+ *   report's 30, "131 pages not visited yet, continue scan" visited 30 of
+ *   them. Its hint says where it starts, because the number no longer
+ *   matches the report's limit (SC 3.3.2 Labels or Instructions, Level A).
+ *   Raising it on its own when the link depth changes was rejected: a
+ *   number that changes in another field goes unnoticed by a screen reader
+ *   user. The depth's hint already says how many pages each depth adds.
  * - "Maximum link depth" says how many more pages each depth adds, worked
  *   out from the pages found beyond it, so the reader sees what a higher
  *   number gives before choosing it.
@@ -595,7 +604,7 @@ function ContinueScanForm({
                 hint={
                   allPages
                     ? ALL_PAGES.maxPagesOff
-                    : `This run stops after it adds this many pages, or sooner when it has no more pages to visit. Enter a whole number from ${LIMIT_MIN} to ${caps.max_pages.toLocaleString()}.`
+                    : `This run stops after it adds this many pages, or sooner when it has no more pages to visit. It starts at the number of pages waiting, or at the report’s page limit when that is higher. Enter a whole number from ${LIMIT_MIN} to ${caps.max_pages.toLocaleString()}.`
                 }
                 error={allPages ? undefined : errors.max_pages}
                 disabled={allPages}

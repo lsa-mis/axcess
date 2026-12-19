@@ -215,7 +215,7 @@ the limits for this [run](glossary.md#run):
 | Choice | What it does |
 | --- | --- |
 | Visit the pages found but not visited | Visits the pages left, and the pages it finds on the way. Pages that could not be loaded are tried again. |
-| Maximum pages to add | How many pages this run adds, not the report's total. **Scan every page it finds** removes the limit. |
+| Maximum pages to add | How many pages this run adds, not the report's total. It starts at the number of pages waiting, or at the report's page limit when that is higher. **Scan every page it finds** removes the limit. |
 | Maximum link depth | Pages deeper than this stay not visited. The dialog says how many pages were found at each depth beyond the report's own, so you can see what a larger number adds. |
 | Check the documents not checked yet | Downloads and checks the documents left, and the documents the new pages link to. Shown only when the report checked documents. |
 | Sign in to Google for Google files | Off unless you turn it on. A Google window opens before the run, for you to sign in. The run then checks the Google Docs, Slides and Drive files that need a sign-in, in this report and on the new pages. When the run ends, Axcess signs out of Google and deletes that browser's data. The report then counts as made with a sign-in (Settings, "Reports made with a sign-in"). |

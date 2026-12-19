@@ -308,7 +308,8 @@ class ContinueScan(ActionInput):
     # them, as for ``scan start``. Left out: the report's own.
     max_pages: int | None = Field(
         default=None,
-        description="Stop after this run adds this many pages. Default: the report's own.",
+        description="Stop after this run adds this many pages. Default: the report's own, "
+        "raised to the number of pages waiting.",
     )
     every_page: bool = Field(
         default=False,
