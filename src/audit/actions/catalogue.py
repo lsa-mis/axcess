@@ -2567,7 +2567,7 @@ _FILL_GOOGLE_SIGN_IN = ("/api/google-sign-ins/current", _the_waiting_one)
 _SUGGESTION_PAGE_TEXT = ("answer",)
 _NO_DOCUMENT = "Report #{report} has no document #{document}, or there is no such report."
 _NOT_ON_PAGE = "Report #{report} has no document #{document} on page #{page}."
-_REPORT_PAGE_TEXT = ("seed_url", "site_url", "failure_reason", "blocked", "progress")
+_REPORT_PAGE_TEXT = ("seed_url", "address", "site_url", "failure_reason", "blocked", "progress")
 #: What a saved file holds is from the scanned site, and an agent may read it.
 _FILE_PAGE_TEXT = ("what is in the file",)
 _PICTURE_PAGE_TEXT = ("the picture, and any words in it",)
@@ -2581,7 +2581,7 @@ ACTIONS: tuple[Action[Any], ...] = (
         path="/api/scans",
         result=_report_list,
         lines=plain.report_list,
-        page_text=("reports[].seed_url",),
+        page_text=("reports[].seed_url", "reports[].address", "reports[].site_url"),
     ),
     Action(
         name="report show",
@@ -2676,7 +2676,11 @@ ACTIONS: tuple[Action[Any], ...] = (
         page_text=(
             "sites[].site_url",
             "sites[].most_recent.seed_url",
+            "sites[].most_recent.address",
+            "sites[].most_recent.site_url",
             "sites[].most_recent_report.seed_url",
+            "sites[].most_recent_report.address",
+            "sites[].most_recent_report.site_url",
         ),
     ),
     Action(

@@ -429,6 +429,10 @@ Write out the organization's name: `bus*` or `*.edu` alone would match
 websites run by anyone, so Axcess does not accept them. Wildcards go in the
 site name only, not in the rest of the address.
 
+The report is listed and named by the address with wildcards, such as
+`*.bus.umich.edu`, as a site of its own. Compare reports compares it only
+with other reports of that same address.
+
 ### Site to start at
 
 The one site a scan with a [wildcard](#wildcard) begins from. Axcess asks for

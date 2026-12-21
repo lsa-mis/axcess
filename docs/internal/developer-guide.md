@@ -225,6 +225,20 @@ pattern as `host_pattern` in `config_json`, beside the real start address
 in `seed_url`; a continued scan keeps it (`_keep_stored_fixed_settings`).
 Tests: `tests/unit/test_address_pattern.py`.
 
+The report is named by its pattern and is a site of its own (decided
+2026-12-21). `comparison.site_scope` puts the pattern in place of the start
+host, so `*.mheducation.com` started at `mheducation.com` is the site
+`https://*.mheducation.com/`. That one key decides the Reports list's row,
+the breadcrumb, and which reports Compare reports pairs: a wildcard report
+is compared only with reports of the same pattern, never with a scan of one
+of its sites, whose other sites' issues would count as new.
+`comparison.report_site` reads it from a `scans` row. Each report in the
+API carries `address` (the address as typed, which every screen names the
+report by) and `site_url` (that key) beside `seed_url` (where it started,
+which Scan again and Continue scan use). Tests:
+`test_an_address_with_wildcards_is_a_site_of_its_own` in
+`tests/unit/test_sites.py` and `tests/unit/test_report_comparison.py`.
+
 ## The `axcess` command
 
 `axcess` does what the app window does, through the running server. It never

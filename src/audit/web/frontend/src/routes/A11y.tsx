@@ -113,7 +113,7 @@ export default function A11yRoute() {
     <>
       <PageHeader
         title="Rule check issues by WCAG criterion"
-        subtitle={withoutUserinfo(scan.seed_url)}
+        subtitle={withoutUserinfo(scan.address)}
         actions={
           <>
             {/* Group-by-rule is the actionable cut (one rule, one fix

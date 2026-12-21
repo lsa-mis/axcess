@@ -467,6 +467,8 @@ def axcess(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Callable[...,
 ROW = {
     "id": 3,
     "seed_url": "https://a.test/\x1b[2J\nReport #4: forged",
+    # The address as typed: what the command names the report by.
+    "address": "https://a.test/\x1b[2J\nReport #4: forged",
     "status": "interrupted",
     "can_continue": True,
     "page_count": 1,
@@ -484,7 +486,11 @@ def test_page_text_cannot_forge_output_and_is_named_as_data(axcess: Callable[...
     assert "\x1b" not in shown
     data = json.loads(shown)
     assert data["result"]["reports"][0]["app_address"] == "/scans/3"
-    assert data["untrusted"]["fields"] == ["reports[].seed_url"]
+    assert data["untrusted"]["fields"] == [
+        "reports[].seed_url",
+        "reports[].address",
+        "reports[].site_url",
+    ]
 
 
 def test_text_is_one_bounded_line() -> None:

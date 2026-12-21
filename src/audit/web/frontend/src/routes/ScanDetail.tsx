@@ -140,7 +140,7 @@ export default function ScanDetailRoute() {
 
   return (
     <>
-      <PageHeader title={`Report #${data.id}`} subtitle={withoutUserinfo(data.seed_url)} />
+      <PageHeader title={`Report #${data.id}`} subtitle={withoutUserinfo(data.address)} />
 
       {data.blocked && (
         <BlockedScanNotice scanId={data.id} blocked={data.blocked} />

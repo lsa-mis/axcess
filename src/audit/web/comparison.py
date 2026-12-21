@@ -12,6 +12,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, Field
 
@@ -170,8 +171,17 @@ def _protected(conn: sqlite3.Connection, scan_id: int) -> bool:
     )
 
 
-def site_scope(seed_url: str) -> str:
+def site_scope(seed_url: str, host_pattern: str | None = None) -> str:
     """Normalized seed scope: the key that makes two reports the same site.
+
+    A report whose address had wildcards is the site its pattern names, with
+    the pattern in place of the host it started at: ``*.mheducation.com``
+    started at ``mheducation.com`` is ``https://*.mheducation.com/``. It
+    covered every site the pattern matches, so it is not the same site as a
+    scan of ``mheducation.com`` alone: its own row in Reports, and compared
+    only with reports of the same pattern, so a comparison never counts the
+    other sites' issues as new (the developer's decision, 2026-12-21). The
+    start address stays in ``seed_url``; Scan again and Continue scan use it.
 
     An older report can carry a seed too malformed for ``urlsplit`` (a stray
     "[" in the host). Its raw address is its scope, a site of its own, so one
@@ -179,9 +189,32 @@ def site_scope(seed_url: str) -> str:
     previous-report lookup.
     """
     try:
-        return url_policy.normalize(url_policy.normalize_seed_url(seed_url))
+        scope = url_policy.normalize(url_policy.normalize_seed_url(seed_url))
+        if not host_pattern:
+            return scope
+        parts = urlsplit(scope)
+        port = f":{parts.port}" if parts.port else ""
+        return urlunsplit(parts._replace(netloc=f"{host_pattern}{port}"))
     except ValueError:
         return seed_url.strip()
+
+
+def report_site(scan: Any) -> str:
+    """The site a report is of (:func:`site_scope`), from its ``scans`` row.
+
+    The one place that reads the row for it, so the Reports list, the
+    breadcrumb and Compare reports always agree. The row needs ``seed_url``
+    and ``config_json``.
+    """
+    row = scan if isinstance(scan, dict) else dict(scan)
+    return site_scope(str(row["seed_url"]), report_host_pattern(row))
+
+
+def report_host_pattern(scan: Any) -> str | None:
+    """The pattern of a report whose address had wildcards, from its
+    ``scans`` row's ``config_json``; None for every other report."""
+    row = scan if isinstance(scan, dict) else dict(scan)
+    return url_policy.stored_host_pattern(_config(row))
 
 
 def _load_scan(conn: sqlite3.Connection, scan_id: int) -> dict[str, Any]:
@@ -206,15 +239,16 @@ def previous_scan_id(conn: sqlite3.Connection, scan: dict[str, Any]) -> int | No
     if _protected(conn, int(scan["id"])):
         return None
     rows = conn.execute(
-        "SELECT id, seed_url FROM scans WHERE (status = 'completed' OR page_count > 0) "
+        "SELECT id, seed_url, config_json FROM scans "
+        "WHERE (status = 'completed' OR page_count > 0) "
         "AND (julianday(started_at) < julianday(?) OR "
         "(julianday(started_at) = julianday(?) AND id < ?)) "
         "ORDER BY julianday(started_at) DESC, id DESC",
         (str(scan["started_at"]), str(scan["started_at"]), int(scan["id"])),
     )
-    scope = site_scope(str(scan["seed_url"]))
+    scope = report_site(scan)
     for row in rows:
-        if not _protected(conn, int(row["id"])) and site_scope(str(row["seed_url"])) == scope:
+        if not _protected(conn, int(row["id"])) and report_site(row) == scope:
             return int(row["id"])
     return None
 
@@ -231,15 +265,13 @@ def has_other_report(conn: sqlite3.Connection, scan: dict[str, Any]) -> bool:
     """
     if _protected(conn, int(scan["id"])):
         return False
-    scope = site_scope(str(scan["seed_url"]))
+    scope = report_site(scan)
     rows = conn.execute(
-        "SELECT id, seed_url FROM scans WHERE (status = 'completed' OR page_count > 0) AND id != ?",
+        "SELECT id, seed_url, config_json FROM scans "
+        "WHERE (status = 'completed' OR page_count > 0) AND id != ?",
         (int(scan["id"]),),
     )
-    return any(
-        site_scope(str(row["seed_url"])) == scope and not _protected(conn, int(row["id"]))
-        for row in rows
-    )
+    return any(report_site(row) == scope and not _protected(conn, int(row["id"])) for row in rows)
 
 
 def _identity(scan: dict[str, Any]) -> ReportIdentity:
@@ -679,7 +711,7 @@ def compare_reports(
     baseline = _load_scan(conn, baseline_id)
     if baseline_id == scan_id:
         raise ComparisonError("Choose two different reports.")
-    if site_scope(str(current["seed_url"])) != site_scope(str(baseline["seed_url"])):
+    if report_site(current) != report_site(baseline):
         raise ComparisonError("Choose two reports of the same site (the same website address).")
     earlier = conn.execute(
         "SELECT julianday(?) < julianday(?) OR (julianday(?) = julianday(?) AND ? < ?)",
@@ -863,14 +895,14 @@ def site_history(
     Before or After of a comparison never disagree.
     """
     scan = _load_scan(conn, scan_id)
-    scope = site_scope(str(scan["seed_url"]))
+    scope = report_site(scan)
     same_site = [
         row
         for row in conn.execute(
-            "SELECT id, seed_url, started_at, finished_at FROM scans "
+            "SELECT id, seed_url, config_json, started_at, finished_at FROM scans "
             "WHERE (status = 'completed' OR page_count > 0) ORDER BY julianday(started_at), id"
         )
-        if site_scope(str(row["seed_url"])) == scope and not _protected(conn, int(row["id"]))
+        if report_site(row) == scope and not _protected(conn, int(row["id"]))
     ]
     return SiteHistory(
         site_url=scope,

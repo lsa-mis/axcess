@@ -167,8 +167,9 @@ from audit.web.comparison import (
     compare_reports,
     has_other_report,
     previous_scan_id,
+    report_host_pattern,
+    report_site,
     site_history,
-    site_scope,
 )
 from audit.web.continuing import ContinueScanRequest, had_start_sign_in
 from audit.web.coverage_checks import CoverageChecksResponse, coverage_checks
@@ -1760,11 +1761,6 @@ def create_app(
             # then offers Compare reports. ``previous_scan_id`` is only the
             # earlier one, which a site's first report never has.
             "has_other_reports": other_reports,
-            # The site this report is of, as the Reports list names it
-            # (``audit.web.sites``), so the breadcrumb can open that site's
-            # row. Sent, not worked out again in the browser: the start
-            # address ".../ross-it" is the site ".../ross-it/".
-            "site_url": site_scope(str(scan["seed_url"])),
             # How much of the site this scan covered, as facts: pages found,
             # pages visited, the limits chosen, how it ended, and why the
             # pages found were not visited (``coverage.unvisited``, from
@@ -5206,9 +5202,21 @@ def _scan_row_to_summary(scan: Any, *, can_continue: bool = False) -> dict[str, 
     carry it on (``audit.web.continuing``).
     """
     row = dict(scan) if not isinstance(scan, dict) else scan
+    host_pattern = report_host_pattern(row)
     return {
         "id": int(row["id"]),
         "seed_url": str(row["seed_url"]),
+        # The address as it was typed, for every place that names the
+        # report: ``https://*.mheducation.com/`` for one whose address had
+        # wildcards, which ``seed_url`` (where it started) would name as one
+        # site of many. The start address for every other report.
+        "address": start_address.stored_address(str(row["seed_url"]), host_pattern)[0],
+        # The site this report is of, as the Reports list groups and names
+        # it (``audit.web.sites``), so the breadcrumb can open that site's
+        # row. Sent, not worked out again in the browser: the start
+        # address ".../ross-it" is the site ".../ross-it/", and an address
+        # with wildcards is its pattern's site (``comparison.site_scope``).
+        "site_url": report_site(row),
         "status": str(row["status"]),
         "page_count": int(row.get("page_count") or 0),
         # DOM states reached by operating controls: menus opened, dialogs

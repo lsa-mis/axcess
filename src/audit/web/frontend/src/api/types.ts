@@ -23,7 +23,23 @@ export type ScanStatus = "running" | "completed" | "failed" | "interrupted";
 
 export interface ScanSummary {
   id: number;
+  /** Where the scan started. Scan again and Continue scan use it. For an
+   *  address with wildcards it is one site of many: name the report by
+   *  `address`. */
   seed_url: string;
+  /** The address as it was typed, for every place that names the report:
+   *  `https://*.mheducation.com/` for an address with wildcards, the start
+   *  address for every other report (audit/web/server.py,
+   *  _scan_row_to_summary). Every screen names a report by this, so a
+   *  report has one name everywhere and matches its row in Reports (WCAG
+   *  2.2 SC 3.2.4 Consistent Identification, Level AA). Rejected: naming
+   *  it by `seed_url`, which called a scan of every site under
+   *  mheducation.com "mheducation.com", a different scan (the developer,
+   *  2026-12-21). */
+  address: string;
+  /** The site this report is of: the `site_url` of its row in Reports. An
+   *  address with wildcards is its pattern's site (comparison.site_scope). */
+  site_url: string;
   status: ScanStatus;
   page_count: number;
   /** DOM states reached by operating controls, menus opened, dialogs shown,
@@ -226,8 +242,6 @@ export interface ScanDetail extends ScanSummary {
   /** Another report of the same site exists, earlier or later, so this
    *  report offers Compare reports. */
   has_other_reports: boolean;
-  /** The site this report is of: the `site_url` of its row in Reports. */
-  site_url: string;
   /** How much of the site this scan covered, as facts rather than a
    *  "partial" or "full" label (src/audit/db/reports.py, ScanCoverage). */
   coverage: ScanCoverage;

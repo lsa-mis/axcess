@@ -2,7 +2,9 @@
 
 A site is a normalized seed scope, the same key that decides which earlier
 report a scan is compared with, so the list and "compare to previous" never
-disagree about whether two reports cover the same site.
+disagree about whether two reports cover the same site. A report whose
+address had wildcards is the site its pattern names
+(``comparison.report_site``), so ``*.mheducation.com`` is a row of its own.
 
 Each group names two scans that can differ: the most recent scan of any
 status, and the most recent *report*: a completed scan, or any scan that
@@ -22,14 +24,21 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from audit.web import issues
-from audit.web.comparison import site_scope
 
 
 class ScanSummaryModel(BaseModel):
     """The ``ScanSummary`` shape ``GET /api/scans`` returns per row."""
 
     id: int
+    #: Where the scan started. For an address with wildcards, one site of
+    #: many: name the report by ``address``, and group it by ``site_url``.
     seed_url: str
+    #: The address as it was typed: ``https://*.mheducation.com/`` for an
+    #: address with wildcards, the start address for every other report.
+    address: str
+    #: The site the report is of (``comparison.report_site``): the key the
+    #: list groups by and Compare reports pairs by.
+    site_url: str
     status: str
     page_count: int
     dom_state_count: int
@@ -106,7 +115,7 @@ def group_scans(conn: sqlite3.Connection, summaries: Iterable[dict[str, Any]]) -
     """
     by_site: dict[str, list[dict[str, Any]]] = {}
     for summary in sorted(summaries, key=lambda s: int(s["id"]), reverse=True):
-        by_site.setdefault(site_scope(str(summary["seed_url"])), []).append(summary)
+        by_site.setdefault(str(summary["site_url"]), []).append(summary)
 
     groups: list[SiteGroup] = []
     for site_url, scans in by_site.items():

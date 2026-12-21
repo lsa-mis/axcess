@@ -113,6 +113,12 @@ merge.
 
 ### Changed
 
+- A report whose address had wildcards, such as `*.mheducation.com`, is
+  listed and named by that address everywhere: in Reports, where it is a site
+  of its own, in its title and breadcrumb, and in `axcess report list`. Before,
+  it was named and listed by the one site it started at, such as
+  `mheducation.com`, beside scans of that site alone. Compare reports now
+  compares it only with other reports of the same address.
 - A new look for the whole app. Cards float on a softly tinted page with wide,
   faint shadows instead of grey outlines. Page titles are larger and bolder,
   and report numbers are bolder. Buttons have a quiet fill and no outline, and

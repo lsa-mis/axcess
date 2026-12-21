@@ -104,7 +104,7 @@ export default function ScanProgressView({
   const rows = pageRows(progress);
   const documents = rows.some((row) => "documents" in row.checks);
   const columns = [...checks.map((method) => method.key), ...(documents ? ["documents"] : [])];
-  const site = siteLabel(scan.seed_url);
+  const site = siteLabel(scan.address);
 
   return (
     <>

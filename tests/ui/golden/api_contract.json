@@ -9,6 +9,7 @@
     "content_type": "application/json",
     "body": [
       {
+        "address": "string",
         "can_continue": "boolean",
         "dom_state_count": "integer",
         "finding_count": "integer",
@@ -17,6 +18,7 @@
         "page_count": "integer",
         "rule_checks": ["string"],
         "seed_url": "string",
+        "site_url": "string",
         "start_address_sign_in": "boolean",
         "started_at": "string",
         "status": "string",
@@ -30,6 +32,7 @@
     "body": [
       {
         "most_recent": {
+          "address": "string",
           "can_continue": "boolean",
           "dom_state_count": "integer",
           "finding_count": "integer",
@@ -38,12 +41,14 @@
           "page_count": "integer",
           "rule_checks": [],
           "seed_url": "string",
+          "site_url": "string",
           "start_address_sign_in": "boolean",
           "started_at": "string",
           "status": "string",
           "waiting_for_connection": "boolean"
         },
         "most_recent_report": {
+          "address": "string",
           "can_continue": "boolean",
           "dom_state_count": "integer",
           "finding_count": "integer",
@@ -52,6 +57,7 @@
           "page_count": "integer",
           "rule_checks": [],
           "seed_url": "string",
+          "site_url": "string",
           "start_address_sign_in": "boolean",
           "started_at": "string",
           "status": "string",
@@ -65,6 +71,7 @@
         "scan_count": "integer",
         "scans": [
           {
+            "address": "string",
             "can_continue": "boolean",
             "dom_state_count": "integer",
             "finding_count": "integer",
@@ -73,6 +80,7 @@
             "page_count": "integer",
             "rule_checks": ["string"],
             "seed_url": "string",
+            "site_url": "string",
             "start_address_sign_in": "boolean",
             "started_at": "string",
             "status": "string",
@@ -87,6 +95,7 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "address": "string",
       "alfa_cant_tell_total": "integer",
       "alfa_failed_total": "integer",
       "alfa_pages_scanned": "integer",
@@ -150,6 +159,7 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "address": "string",
       "alfa_cant_tell_total": "integer",
       "alfa_failed_total": "integer",
       "alfa_pages_scanned": "integer",
@@ -241,6 +251,7 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "address": "string",
       "alfa_cant_tell_total": "integer",
       "alfa_failed_total": "integer",
       "alfa_pages_scanned": "integer",
@@ -299,6 +310,7 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "address": "string",
       "alfa_cant_tell_total": "integer",
       "alfa_failed_total": "integer",
       "alfa_pages_scanned": "integer",

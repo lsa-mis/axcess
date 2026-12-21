@@ -168,7 +168,7 @@ def report_list(_given: catalogue.ReportList, result: Any) -> Iterator[str]:
             else f", {_count(report_row['page_count'], 'page')}"
         )
         yield (
-            f"Report #{report_row['id']}: {text(report_row['seed_url'])} "
+            f"Report #{report_row['id']}: {text(report_row['address'])} "
             f"({_scan_status(report_row)}{pages}, started {_when(report_row['started_at'])}) "
             f"{report_row['app_address']}"
         )
@@ -180,7 +180,7 @@ def report(_given: Any, result: Any) -> Iterator[str]:
     coverage = result["coverage"]
     found = coverage["pages_found"]
     limit = coverage["page_limit"]
-    yield f"Report #{result['id']}: {text(result['seed_url'])}"
+    yield f"Report #{result['id']}: {text(result['address'])}"
     yield f"Status: {_scan_status(result)}"
     if result["status"] != "running":
         yield f"How it ended: {SCAN_END_LABEL.get(coverage['ended'], text(coverage['ended']))}"

@@ -241,7 +241,7 @@ export default function IssuesRoute() {
   const exportMenu = (
     <ExportMenu
       scanId={scan.id}
-      site={siteLabel(scan.seed_url)}
+      site={siteLabel(scan.address)}
       pageCount={scan.page_count}
       issueGroups={data.total_unfiltered}
       // Also when only the default view holds rows back: the export has them.

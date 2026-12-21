@@ -506,11 +506,11 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
   const scanQuery = useScanQuery(typeof match?.scanId === "number" ? match.scanId : 0);
   const listRef = useRef<HTMLOListElement | null>(null);
   const [cap, setCap] = useState<number | null>(null);
-  const trailText = trail.map((crumb) => crumb.label).join("\n") + (scanQuery.data?.seed_url ?? "");
+  const trailText = trail.map((crumb) => crumb.label).join("\n") + (scanQuery.data?.address ?? "");
   useLongestFirstCap(listRef, trailText, setCap);
   if (!match) return null;
 
-  const seedUrl = scanQuery.data?.seed_url;
+  const address = scanQuery.data?.address;
   // A route with no report yet (New scan) has no report crumb: the trail is
   // Reports and then the page itself.
   const report =
@@ -519,7 +519,7 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
       : {
           ...reportTrail(trail, pathname, match.scanId),
           // Blank until the scan loads, and then its crumb is left out.
-          site: seedUrl ? siteLabel(seedUrl) : "",
+          site: address ? siteLabel(address) : "",
           // Reports, searched for this site and with its scans open, the
           // same address as searching and opening it there by hand.
           siteTo: `/scans?${new URLSearchParams({

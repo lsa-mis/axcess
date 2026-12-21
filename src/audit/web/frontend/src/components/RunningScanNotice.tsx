@@ -59,7 +59,7 @@ function RunningScanBanner({ scan }: { scan: ScanSummary }) {
             aria-hidden
           />
           <span className="break-all">
-            {held ? "Waiting for the connection to" : "Scanning"} <strong>{siteLabel(scan.seed_url)}</strong>
+            {held ? "Waiting for the connection to" : "Scanning"} <strong>{siteLabel(scan.address)}</strong>
             {found > 0 && (
               <>
                 {" · "}
@@ -79,7 +79,7 @@ function RunningScanBanner({ scan }: { scan: ScanSummary }) {
         to={`/scans/${scan.id}`}
         className="text-sm font-semibold text-umich-blue underline underline-offset-2"
       >
-        View progress<span className="sr-only"> of the scan of {siteLabel(scan.seed_url)}</span>
+        View progress<span className="sr-only"> of the scan of {siteLabel(scan.address)}</span>
       </Link>
     </Card>
   );

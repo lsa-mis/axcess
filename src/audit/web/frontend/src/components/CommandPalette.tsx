@@ -175,7 +175,7 @@ export default function CommandPalette({
     }
 
     for (const s of scansQuery.data ?? []) {
-      const label = siteLabel(s.seed_url);
+      const label = siteLabel(s.address);
       if (!q || label.toLowerCase().includes(q) || `#${s.id}`.includes(q) || `report #${s.id}`.includes(q) || `scan ${s.id}`.includes(q) || String(s.id).includes(q)) {
         out.push({
           id: `scan-${s.id}`,
