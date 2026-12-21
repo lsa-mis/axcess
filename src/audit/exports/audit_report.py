@@ -45,6 +45,7 @@ from audit import coverage_matrix, evaluation
 from audit.analyzer.alfa_evidence import (
     STRUCTURED_TARGET_LABEL,
     bounded_summary,
+    element_html,
     normalize_finding,
 )
 from audit.exports import interaction_coverage
@@ -1603,7 +1604,12 @@ def _locations_for_ids(
                     revealed_by=str(r["revealed_by"] or "") or None,
                     finding_id=int(r["finding_id"]),
                     status=str(r["status"] or "new"),
-                    html_snippet=str(r["html_snippet"] or "") or None,
+                    html_snippet=(
+                        element_html(r["html_snippet"])
+                        if r["pipeline"] == "alfa"
+                        else str(r["html_snippet"] or "")
+                    )
+                    or None,
                     report=report or None,
                 )
             )
