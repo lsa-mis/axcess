@@ -523,8 +523,35 @@ def _changed(what: str, result: Any) -> Iterator[str]:
 # -------------------------------------------------------------------- scans
 
 
+#: Said wherever a scan waits in line (``audit.web.scan_queue``).
+WAITING_FORGOTTEN = "Scans that are waiting are forgotten if Axcess quits."
+
+
+def _waiting_lines(waiting: Any, *, first: str) -> Iterator[str]:
+    """A scan that was put in line, because another scan runs."""
+    place = waiting["place"]
+    yield first
+    yield (
+        "It starts next, when the running scan ends."
+        if place == 1
+        else f"It is number {place} in line. It starts when the scans before it end."
+    )
+    yield f"Waiting scan number: {waiting['id']} (not a report number)"
+    yield "To see the line: axcess scan waiting"
+    yield f"To cancel it: axcess scan cancel-waiting {waiting['id']}"
+    yield WAITING_FORGOTTEN
+
+
 def scan_started(_given: Any, result: Any) -> Iterator[str]:
     number = result["scan_id"]
+    if number is None and result.get("waiting"):
+        yield from _waiting_lines(
+            result["waiting"],
+            first="Another scan is running, so this scan waits in line. Its report is made "
+            "when it starts.",
+        )
+        yield f"In the app: {result['app_address']}"
+        return
     if number is None:
         yield "The scan has not started yet: it waits for a person to sign in to Google."
         yield from google_sign_in(_given, result["google_sign_in"])
@@ -536,6 +563,13 @@ def scan_started(_given: Any, result: Any) -> Iterator[str]:
 
 def scan_continued(given: catalogue.ContinueScan, result: Any) -> Iterator[str]:
     number = result["scan_id"]
+    if number is None and result.get("waiting"):
+        yield from _waiting_lines(
+            result["waiting"],
+            first=f"Another scan is running, so report #{given.report} waits in line to continue.",
+        )
+        yield f"In the app: {result['app_address']}"
+        return
     if number is None:
         yield (
             f"Report #{given.report} is not continued yet: it waits for a person to sign in to "
@@ -545,6 +579,41 @@ def scan_continued(given: catalogue.ContinueScan, result: Any) -> Iterator[str]:
         return
     yield f"The scan goes on. It adds to report #{number}."
     yield f"To see how far it is: axcess scan status {number}"
+    yield f"In the app: {result['app_address']}"
+
+
+def scan_line(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
+    running = result["running_scan_id"]
+    if running is None:
+        yield "No scan is running."
+    else:
+        yield (
+            f"Running now: report #{running}, {text(result['running_address'])} "
+            f"{result['running_app_address']}"
+        )
+    waiting = result["waiting"]
+    if not waiting:
+        yield "No scan is waiting."
+        return
+    yield f"Waiting to start, in order (at most {result['max_waiting']}):"
+    for entry in waiting:
+        what = (
+            f"continue report #{entry['continues_report']}"
+            if entry["continues_report"]
+            else "new report"
+        )
+        yield (
+            f"{entry['place']}. {text(entry['address'])} ({what}; waiting scan number "
+            f"{entry['id']}, added {_when(entry['added_at'])})"
+        )
+    yield "To cancel one: axcess scan cancel-waiting <waiting scan number>"
+    yield WAITING_FORGOTTEN
+    yield f"In the app: {result['app_address']}"
+    yield PAGE_TEXT_NOTICE
+
+
+def waiting_cancelled(given: catalogue.WaitingScan, result: Any) -> Iterator[str]:
+    yield f"Waiting scan {given.waiting} is cancelled. It will not start."
     yield f"In the app: {result['app_address']}"
 
 

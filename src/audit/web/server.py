@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import gzip
 import json
 import math
@@ -18,7 +19,7 @@ import re
 import shutil
 import sqlite3
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter
@@ -77,6 +78,7 @@ from audit.crawler.orchestrator import (
     run_crawl,
 )
 from audit.crawler.search import SearchConfig, search_url_allowed
+from audit.crawler.start_sign_in import strip_userinfo
 from audit.crawler.user_agent import chosen_user_agent
 from audit.db import repo
 from audit.db.reports import end_scan, scan_coverage
@@ -208,6 +210,14 @@ from audit.web.protected_auth import (
     require_protected_report_owner,
     require_same_origin,
 )
+from audit.web.scan_queue import (
+    MAX_WAITING,
+    ScanQueue,
+    ScanQueueView,
+    WaitingAdded,
+    WaitingFullError,
+    WaitingScan,
+)
 from audit.web.scan_settings import (
     MAX_DOCUMENTS,
     MIN_LIMIT,
@@ -218,6 +228,12 @@ from audit.web.scan_settings import (
 from audit.web.security_log import SecurityLog
 
 log = get_logger(__name__)
+#: A scan that signs in to Google, refused before its window opens while
+#: another scan runs or waits (``audit.web.scan_queue``).
+_SIGN_IN_NO_WAITING = (
+    "A scan is already running. A scan that uses a sign-in does not wait in line. Start "
+    "this scan when no scan is running or waiting."
+)
 #: How long quitting waits for a running scan to stop and close its browser
 #: (``_stop_running_crawl``). The desktop backend gives up on the whole
 #: shutdown a little after this (``audit.desktop_server``).
@@ -1066,6 +1082,11 @@ def create_app(
         "task": None,
         "scan_id": None,
     }
+    # The scans waiting for this one to end (audit.web.scan_queue): New scan
+    # and Continue scan wait here instead of being refused, and the next
+    # starts when the running scan ends. In memory, like crawl_state.
+    scan_queue = ScanQueue()
+    app.state.scan_queue = scan_queue
     # The reference crawler's useful interaction is deliberately small: open
     # a visible browser, wait for the auditor, then crawl with that exact
     # authenticated context. Keep those local sessions in process memory so
@@ -1182,7 +1203,14 @@ def create_app(
         after the desktop app closed (2026-11-20). Stopped here, the crawl's
         own cleanup closes the browser, and the report is left "Not
         finished", so Continue scan can carry it on.
+
+        The scans waiting in line are forgotten first (they live in memory
+        only, as the Reports page says), so the stopped scan's end starts
+        none of them.
         """
+        forgotten = scan_queue.close()
+        if forgotten:
+            log.info("web.shutdown_forgot_waiting_scans", count=forgotten)
         task = crawl_state.get("task")
         if not isinstance(task, asyncio.Task) or task.done():
             return
@@ -1292,6 +1320,141 @@ def create_app(
         with get_conn() as conn:
             return _scan_row_running(conn) or _protected_scan_running(conn)
 
+    def _crawl_running() -> bool:
+        task = crawl_state.get("task")
+        return isinstance(task, asyncio.Task) and not task.done()
+
+    def _scan_busy() -> bool:
+        """Whether a new scan must wait: one runs, or others wait already.
+        The line is checked too so that nothing passes the scans waiting in
+        the moment between a scan's end and the next one's start."""
+        return _crawl_running() or bool(scan_queue)
+
+    def _running_scan_id() -> int | None:
+        scan_id_val = crawl_state.get("scan_id")
+        return int(scan_id_val) if _crawl_running() and isinstance(scan_id_val, int) else None
+
+    def _launch(scan_id: int, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        """Run ``work`` as the one running scan. Every scan starts here, so
+        each one's end starts the next waiting scan (``_start_next_waiting``).
+
+        The end runs in an empty context, not the request's that started the
+        scan: that request's security event and program access are over.
+        """
+        crawl_state["scan_id"] = scan_id
+        task = asyncio.create_task(work)
+        crawl_state["task"] = task
+        task.add_done_callback(_start_next_waiting, context=contextvars.Context())
+        return task
+
+    def _run_continued(
+        config: CrawlConfig, prepared: Any, *, google: GoogleBrowserSession | None = None
+    ) -> None:
+        """Run a continued report's prepared run (``continuing.prepare_run``).
+        ``config`` carries the report's number (``scan_id``)."""
+        scan_id = int(config.scan_id or 0)
+        log.info(
+            "web.scan_continued",
+            scan_id=scan_id,
+            google_sign_in=google is not None,
+            **prepared.model_dump(),
+        )
+        _launch(scan_id, _run_background_crawl(resolved_db, config, google_files=google))
+
+    def _prepare_continue(
+        scan_id: int, request: ContinueScanRequest | None, config: CrawlConfig
+    ) -> Any | None:
+        """Check a report again just before its continued run starts, and
+        prepare the run (``continuing.prepare_run``). None when it was
+        deleted, or has nothing left to scan, since the person asked: a run
+        that waited for a Google sign-in or in line."""
+        from audit.web import continuing
+
+        with get_conn() as conn:
+            row = conn.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone()
+            scan = dict(row) if row is not None else None
+            if scan is None or not continuing.can_continue_report(conn, scan):
+                return None
+            return continuing.prepare_run(conn, scan, request, config)
+
+    def _start_waiting(entry: WaitingScan) -> bool:
+        """Start one waiting scan. False when it can no longer start: the
+        report it continues was deleted, or has nothing left to scan."""
+        if entry.continues_report is None:
+            scan_id = _prepare_scan_row(resolved_db, entry.config)
+            log.info("web.waiting_scan_started", waiting_id=entry.id, scan_id=scan_id)
+            config = replace(entry.config, scan_id=scan_id)
+            _launch(scan_id, _run_background_crawl(resolved_db, config))
+            return True
+        prepared = _prepare_continue(entry.continues_report, entry.request, entry.config)
+        if prepared is None:
+            log.info(
+                "web.waiting_scan_dropped", waiting_id=entry.id, scan_id=entry.continues_report
+            )
+            return False
+        log.info("web.waiting_scan_started", waiting_id=entry.id, scan_id=entry.continues_report)
+        _run_continued(entry.config, prepared)
+        return True
+
+    def _start_next_waiting(ended: asyncio.Task[Any]) -> None:
+        """A scan ended (finished, stopped, failed or cancelled): start the
+        first waiting scan that can start. Nothing when another scan has
+        already taken its place, or when Axcess is quitting (the line is
+        closed then)."""
+        if crawl_state.get("task") is not ended:
+            return
+        while (entry := scan_queue.next()) is not None:
+            try:
+                if _start_waiting(entry):
+                    return
+            except Exception as exc:
+                # The next waiting scan starts in its place.
+                log.warning("web.waiting_scan_failed_to_start", waiting_id=entry.id, error=str(exc))
+
+    def _add_waiting(
+        config: CrawlConfig,
+        *,
+        continues_report: int | None = None,
+        request: ContinueScanRequest | None = None,
+    ) -> JSONResponse:
+        """Put a scan in the line, and answer as ``WaitingAdded`` (202):
+        nothing has started, so there is no report number yet."""
+        try:
+            entry = scan_queue.add(config, continues_report=continues_report, request=request)
+        except WaitingFullError:
+            return JSONResponse(
+                {
+                    "error": f"{MAX_WAITING} scans are already waiting. Wait for one to "
+                    "start, or cancel one on Reports, then try again.",
+                    "running_scan_id": _running_scan_id(),
+                },
+                status_code=409,
+            )
+        security_log.note(waiting=entry.id)
+        if not entry.made_with_sign_in:
+            security_log.note(address=security_log.site(entry.address))
+        log.info(
+            "web.scan_waiting",
+            waiting_id=entry.id,
+            continues_report=continues_report,
+            place=len(scan_queue),
+        )
+        answer = WaitingAdded(waiting=scan_queue.view(entry))
+        return JSONResponse(answer.model_dump(), status_code=202)
+
+    def _sign_in_busy_text(kept: str) -> str | None:
+        """Why a scan that uses a sign-in cannot start now, or None when it
+        can. It does not wait in line: its sign-in waits in a window for a
+        person (``audit.web.scan_queue``). ``kept``: what Axcess kept for
+        later, "your sign-in" or "your Google sign-in"."""
+        if not _scan_busy():
+            return None
+        when = "no scan is running or waiting" if scan_queue else "that scan finishes"
+        return (
+            "A scan is already running. A scan that uses a sign-in does not wait in line. "
+            f"Axcess has kept {kept}, so you can start this scan when {when}."
+        )
+
     # "Suggest alt text for all images" (the report's Images tab): one run
     # at a time for this process, started only by a person's button. It
     # waits while a scan runs, because a scan's own AI checks use the same
@@ -1318,12 +1481,15 @@ def create_app(
 
     def _work_in_progress() -> bool:
         """Whether this server is doing something a person started and would
-        lose if it ended now: a scan, a sign-in waiting in its window, an AI
-        answer being written, or an AI download. A server started without a
+        lose if it ended now: a scan, a scan waiting in line, a sign-in
+        waiting in its window, an AI answer being written, or an AI
+        download. A server started without a
         window (``audit.desktop_server``, ``--stop-when-idle``) ends only when
         this is false and nobody has asked it anything for a while."""
         tasks = (crawl_state.get("task"), sign_in_watch.get("task"), google_watch.get("task"))
         if any(isinstance(task, asyncio.Task) and not task.done() for task in tasks):
+            return True
+        if scan_queue:
             return True
         worker = suggestion_state.get("worker")
         if worker is not None and worker.busy:
@@ -2331,23 +2497,14 @@ def create_app(
             )
 
         def busy() -> JSONResponse | None:
-            task = crawl_state.get("task")
-            if isinstance(task, asyncio.Task) and not task.done():
-                scan_id_val = crawl_state.get("scan_id")
-                return JSONResponse(
-                    {
-                        "error": (
-                            "A scan is already running. Axcess has kept your sign-in, so you "
-                            "can start this scan when that scan finishes."
-                        ),
-                        "running_scan_id": (
-                            int(scan_id_val) if isinstance(scan_id_val, int) else None
-                        ),
-                    },
-                    status_code=409,
-                    headers={"Cache-Control": "no-store"},
-                )
-            return None
+            refused = _sign_in_busy_text("your sign-in")
+            if refused is None:
+                return None
+            return JSONResponse(
+                {"error": refused, "running_scan_id": _running_scan_id()},
+                status_code=409,
+                headers={"Cache-Control": "no-store"},
+            )
 
         if (running := busy()) is not None:
             return running
@@ -2415,11 +2572,9 @@ def create_app(
         config = replace(config, scan_id=scan_id)
         run = _LocalLoginRun(scan_id=scan_id, session=taken.session, google=google)
         local_login_runs[scan_id] = run
-        crawl_state["scan_id"] = scan_id
-        run.task = asyncio.create_task(
-            _run_local_login_background(resolved_db, resolved_blob, config, run)
+        run.task = _launch(
+            scan_id, _run_local_login_background(resolved_db, resolved_blob, config, run)
         )
-        crawl_state["task"] = run.task
         return JSONResponse(
             {
                 "scan_id": scan_id,
@@ -2771,14 +2926,8 @@ def create_app(
             return _google_error("Wait for the Google window to open, then sign in.", 409)
 
         def busy() -> JSONResponse | None:
-            task = crawl_state.get("task")
-            if isinstance(task, asyncio.Task) and not task.done():
-                return _google_error(
-                    "A scan is already running. Axcess has kept your Google sign-in, so you "
-                    "can start this scan when that scan finishes.",
-                    409,
-                )
-            return None
+            refused = _sign_in_busy_text("your Google sign-in")
+            return None if refused is None else _google_error(refused, 409)
 
         if (running := busy()) is not None:
             return running
@@ -2809,12 +2958,7 @@ def create_app(
         config: CrawlConfig = taken.payload
         scan_id = _prepare_scan_row(resolved_db, config)
         config = replace(config, scan_id=scan_id)
-        crawl_state["scan_id"] = scan_id
-
-        async def _runner() -> None:
-            await _run_background_crawl(resolved_db, config, google_files=session)
-
-        crawl_state["task"] = asyncio.create_task(_runner())
+        _launch(scan_id, _run_background_crawl(resolved_db, config, google_files=session))
         return JSONResponse(
             {"scan_id": scan_id}, status_code=201, headers={"Cache-Control": "no-store"}
         )
@@ -2828,14 +2972,7 @@ def create_app(
         another way, while the person signed in. Then nothing can use the
         sign-in, so it is ended here (sign out, delete), as the crawl would.
         """
-        from audit.web import continuing
-
-        prepared = None
-        with get_conn() as conn:
-            row = conn.execute("SELECT * FROM scans WHERE id = ?", (waiting.scan_id,)).fetchone()
-            scan = dict(row) if row is not None else None
-            if scan is not None and continuing.can_continue_report(conn, scan):
-                prepared = continuing.prepare_run(conn, scan, waiting.request, waiting.config)
+        prepared = _prepare_continue(waiting.scan_id, waiting.request, waiting.config)
         if prepared is None:
             with contextlib.suppress(Exception):
                 await session.close()
@@ -2853,18 +2990,7 @@ def create_app(
         google: GoogleBrowserSession | None = None,
     ) -> JSONResponse:
         """Run a continued report's prepared run (``continuing.prepare_run``)."""
-        log.info(
-            "web.scan_continued",
-            scan_id=config.scan_id,
-            google_sign_in=google is not None,
-            **prepared.model_dump(),
-        )
-        crawl_state["scan_id"] = config.scan_id
-
-        async def _runner() -> None:
-            await _run_background_crawl(resolved_db, config, google_files=google)
-
-        crawl_state["task"] = asyncio.create_task(_runner())
+        _run_continued(config, prepared, google=google)
         return JSONResponse({"scan_id": config.scan_id}, status_code=202)
 
     @app.post("/api/google-sign-ins/{sign_in_id}/reopen", response_model=GoogleSignInResponse)
@@ -2931,17 +3057,6 @@ def create_app(
         validation_error = _validate_seed_url(url)
         if validation_error is not None:
             return JSONResponse({"error": validation_error}, status_code=400)
-
-        task = crawl_state.get("task")
-        if isinstance(task, asyncio.Task) and not task.done():
-            scan_id_val = crawl_state.get("scan_id")
-            return JSONResponse(
-                {
-                    "error": "A scan is already running.",
-                    "running_scan_id": int(scan_id_val) if isinstance(scan_id_val, int) else None,
-                },
-                status_code=409,
-            )
 
         requested_engine = str(body.get("scan_engine") or "").strip().lower()
         # Existing API callers use the pre-selector `skip_axe` field. Preserve
@@ -3035,19 +3150,25 @@ def create_app(
         )
         config = start_address.with_start(build_crawl_config(form, settings), start)
         if config.google_sign_in:
+            if _scan_busy():
+                # Refused before the Google window opens: a scan that signs
+                # in to Google does not wait in line (audit.web.scan_queue).
+                return JSONResponse(
+                    {"error": _SIGN_IN_NO_WAITING, "running_scan_id": _running_scan_id()},
+                    status_code=409,
+                )
             # No scan yet: the Google window opens first, and the scan starts
             # from "I'm signed in to Google, start scan".
             return await _open_google_sign_in(request, config)
+        if _scan_busy():
+            # Checked last, after every refusal above, so a mistake in the
+            # form is said now and not when the scan's turn comes.
+            return _add_waiting(config)
         # Always a new report (audit.web.continuing), handed to the crawler
         # by ID so it never goes looking for an older one to continue.
         scan_id = _prepare_scan_row(resolved_db, config)
         config = replace(config, scan_id=scan_id)
-        crawl_state["scan_id"] = scan_id
-
-        async def _runner() -> None:
-            await _run_background_crawl(resolved_db, config)
-
-        crawl_state["task"] = asyncio.create_task(_runner())
+        _launch(scan_id, _run_background_crawl(resolved_db, config))
         return JSONResponse({"scan_id": scan_id}, status_code=201)
 
     @app.post("/api/scans/{scan_id:int}/continue")
@@ -3072,16 +3193,24 @@ def create_app(
         window opens, as for a new scan, and the answer is the Google
         sign-in (``{"google_sign_in": ...}``, 202). "I'm signed in to Google,
         continue scan" (``/api/google-sign-ins/{id}/start``) starts the run.
+
+        While another scan runs (2026-12-19) the run waits in line
+        (``audit.web.scan_queue``; ``WaitingAdded``, 202) and is prepared
+        when its turn comes, unless it signs in to Google: that is refused.
         """
         from audit.web import continuing, scan_settings
 
-        task = crawl_state.get("task")
-        if isinstance(task, asyncio.Task) and not task.done():
-            scan_id_val = crawl_state.get("scan_id")
+        if _running_scan_id() == scan_id:
+            return JSONResponse(
+                {"error": f"Report #{scan_id} is being scanned now.", "running_scan_id": scan_id},
+                status_code=409,
+            )
+        if scan_queue.continuing(scan_id) is not None:
             return JSONResponse(
                 {
-                    "error": "A scan is already running.",
-                    "running_scan_id": int(scan_id_val) if isinstance(scan_id_val, int) else None,
+                    "error": f"Report #{scan_id} is already waiting to continue. Reports lists "
+                    "the scans that are waiting.",
+                    "running_scan_id": _running_scan_id(),
                 },
                 status_code=409,
             )
@@ -3150,12 +3279,22 @@ def create_app(
                     },
                     status_code=422,
                 )
-            if not config.google_sign_in:
+            busy = _scan_busy()
+            if config.google_sign_in and busy:
+                return JSONResponse(
+                    {"error": _SIGN_IN_NO_WAITING, "running_scan_id": _running_scan_id()},
+                    status_code=409,
+                )
+            if not config.google_sign_in and not busy:
                 prepared = continuing.prepare_run(conn, scan, body, config)
         if config.google_sign_in:
             return await _open_google_sign_in(
                 request, continuing.ContinueWithGoogle.waiting(scan_id, body, config)
             )
+        if busy:
+            # Prepared when its turn comes (``_start_waiting``): until then
+            # the report stays as it is.
+            return _add_waiting(config, continues_report=scan_id, request=body)
         return _start_continued_run(config, prepared)
 
     @app.post("/api/scans/{scan_id:int}/cancel")
@@ -3202,6 +3341,47 @@ def create_app(
         # ``stopped``: false when there was nothing to stop, so a caller that
         # cannot see the report (``axcess scan stop``) does not claim it did.
         return JSONResponse({"ok": True, "stopped": running})
+
+    @app.get("/api/scan-queue", response_model=ScanQueueView)
+    async def api_scan_queue() -> JSONResponse:
+        """The scan running now and the scans waiting to start after it, in
+        order (``audit.web.scan_queue``). The app's Reports page, New scan
+        and a running scan's page show them; ``axcess scan waiting`` lists
+        them. A program not allowed to see sign-in reports does not see
+        such a scan, running or waiting (``program_access``)."""
+        running_id = _running_scan_id()
+        running_address: str | None = None
+        if running_id is not None:
+            with get_conn() as conn:
+                row = conn.execute(
+                    "SELECT seed_url FROM scans WHERE id = ?", (running_id,)
+                ).fetchone()
+            if row is None:
+                running_id = None
+            else:
+                running_address = strip_userinfo(str(row["seed_url"]))
+        view = ScanQueueView(
+            running_scan_id=running_id,
+            running_address=running_address,
+            waiting=scan_queue.views(hide_sign_in=program_access.sign_in_reports_hidden.get()),
+        )
+        return JSONResponse(view.model_dump(), headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/scan-queue/{waiting_id:int}/cancel")
+    async def api_cancel_waiting_scan(waiting_id: int) -> JSONResponse:
+        """Take a scan out of the line before it starts. Nothing was saved
+        for it, so nothing else changes. 404 once it has started, or was
+        cancelled already."""
+        entry = scan_queue.get(waiting_id)
+        hidden = program_access.sign_in_reports_hidden.get()
+        if entry is None or (hidden and entry.made_with_sign_in):
+            raise HTTPException(
+                status_code=404,
+                detail="This scan is not waiting any more. It may have started.",
+            )
+        scan_queue.cancel(waiting_id)
+        log.info("web.waiting_scan_cancelled", waiting_id=waiting_id, reason="person")
+        return JSONResponse({"ok": True, "cancelled": waiting_id})
 
     @app.delete("/api/scans/{scan_id:int}")
     async def api_delete_scan(scan_id: int) -> JSONResponse:
@@ -3300,6 +3480,11 @@ def create_app(
                     (scan_id,),
                 )
                 conn.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
+        # A Continue scan waiting to add to it has nothing left to add to.
+        waiting = scan_queue.continuing(scan_id)
+        if waiting is not None:
+            scan_queue.cancel(waiting.id)
+            log.info("web.waiting_scan_cancelled", waiting_id=waiting.id, reason="report deleted")
         return JSONResponse({"ok": True, "deleted_scan_id": scan_id})
 
     @app.get("/api/scans/{scan_id:int}/evaluation")

@@ -365,6 +365,70 @@ async def test_wcag_version_defaults_to_21_and_rides_in_the_payload(
     ).to_be_visible()
 
 
+async def test_while_a_scan_runs_start_says_it_waits_and_reports_lists_it(
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """A scan started while another runs waits in line (2026-12-19).
+
+    Before Start, the sentence over it says so and is its description; after,
+    Reports opens and says, in a status message that takes focus, that the
+    scan was added and where it stands.
+    """
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    waiting = {
+        "id": 4,
+        "address": "https://example.com/",
+        "continues_report": None,
+        "place": 1,
+        "added_at": "2026-12-19T10:00:00+00:00",
+    }
+    queue: dict[str, Any] = {
+        "running_scan_id": 1,
+        "running_address": "https://running.example/",
+        "waiting": [],
+        "max_waiting": 10,
+    }
+
+    async def line(route: Any) -> None:
+        await route.fulfill(json=queue)
+
+    async def add(route: Any) -> None:
+        if route.request.method != "POST":
+            await route.fallback()
+            return
+        queue["waiting"] = [waiting]
+        await route.fulfill(status=202, json={"scan_id": None, "waiting": waiting})
+
+    await page.route("**/api/scan-queue", line)
+    await page.route("**/api/scans", add)
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+
+    note = page.get_by_text("A scan of running.example is running.", exact=False)
+    await playwright_async.expect(note).to_have_text(
+        "A scan of running.example is running. This scan will wait in line and start by itself "
+        "when that one ends. If you quit Axcess, it forgets the scans that are waiting."
+    )
+    start = page.get_by_role("button", name="Start scan", exact=True)
+    await playwright_async.expect(start).to_have_accessible_description(
+        re.compile(r"^A scan of running\.example is running\. This scan will wait in line")
+    )
+
+    await page.get_by_role("textbox", name="Website address", exact=True).fill(
+        "https://example.com/"
+    )
+    await start.click()
+
+    await page.wait_for_url(f"{base}/app/scans")
+    notice = page.get_by_role("status").filter(has_text="is waiting to start")
+    await playwright_async.expect(notice).to_have_text(
+        "The scan of example.com is waiting to start, because another scan is running. "
+        "It starts next."
+    )
+    await playwright_async.expect(notice).to_be_focused()
+
+
 @pytest.mark.parametrize(
     ("typed", "completed"),
     [

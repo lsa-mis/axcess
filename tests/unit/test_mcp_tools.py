@@ -91,6 +91,8 @@ async def test_the_agents_program_is_told_what_to_ask_about() -> None:
     assert {name for name, hint in hints.items() if hint.destructive_hint} == {
         "report_delete",
         "scan_stop",
+        # A waiting scan's settings are not kept, so it cannot come back.
+        "scan_cancel_waiting",
         # Axcess forgets the sign-in, and the person has to sign in again.
         "sign_in_cancel",
         "google_sign_in_cancel",

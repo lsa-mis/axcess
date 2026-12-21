@@ -12,7 +12,9 @@ import type {
 } from "../api/types";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { useScanQuery } from "../hooks/useScanQuery";
+import { useScanQueue, useShowWaitingScan } from "../hooks/useScanQueue";
 import { cn } from "../lib/cn";
+import { startWaitNote } from "../lib/scanQueue";
 import { BOT_CHECK_NAMES, notScannedPhrase } from "../lib/pageLabels";
 import { serverDate } from "../lib/serverTime";
 import { GoogleSignInCard } from "./GoogleSignInCard";
@@ -484,6 +486,15 @@ function limitError(label: string, value: number, max: number): string | undefin
  *   Rejected: a separate "Try again in a shown window" button, a second
  *   control for the same choice (W3C COGA, "Making Content Usable",
  *   https://www.w3.org/TR/coga-usable/: one way to do one thing).
+ * - While another scan runs or waits (2026-12-19), the run waits in line
+ *   instead of being refused (audit/web/scan_queue.py). A sentence over
+ *   the buttons, which is also Continue scan's description, says so
+ *   before it is pressed, in New scan's words (`startWaitNote`; SC 3.2.4
+ *   Consistent Identification, Level AA), and that a run with a Google
+ *   sign-in does not wait. The button keeps its name: the server decides
+ *   when it is pressed, and "Continue scan" is true either way, now or
+ *   by itself later. Once in line, the dialog closes and Reports opens,
+ *   where the waiting scans are listed (useShowWaitingScan).
  */
 function ContinueScanForm({
   scan,
@@ -524,6 +535,10 @@ function ContinueScanForm({
   const [serverError, setServerError] = useState<string | null>(null);
   // In the order the fields are on screen, for focus on the first problem.
   const ids = { max_pages: useId(), max_depth: useId(), max_documents: useId(), choice: useId() };
+  const queue = useScanQueue();
+  const waitNote = startWaitNote(queue.data, { signIn: checkDocuments && googleSignIn });
+  const waitNoteId = useId();
+  const showWaitingScan = useShowWaitingScan();
 
   const started = async () => {
     onClose();
@@ -539,6 +554,14 @@ function ContinueScanForm({
       if (result.google_sign_in) {
         setSignInEnded(null);
         setSignIn({ id: result.google_sign_in.sign_in_id, alreadyWaiting: result.google_sign_in.already_waiting });
+        return;
+      }
+      if (result.waiting) {
+        // Another scan runs: this run waits in line, and Reports lists it,
+        // as for New scan (useShowWaitingScan). The report stays as it is
+        // until its turn.
+        onClose();
+        showWaitingScan(result.waiting);
         return;
       }
       await started();
@@ -835,6 +858,15 @@ function ContinueScanForm({
         )}
       </div>
 
+      {/* While another scan runs or waits: what Continue scan does now,
+          next to it and as its description, before it is pressed (the
+          same words as New scan's, lib/scanQueue.ts). */}
+      {waitNote && (
+        <p id={waitNoteId} className="text-sm text-fg">
+          {waitNote}
+        </p>
+      )}
+
       {serverError && (
         <p className="text-sm font-semibold text-sev-critical" role="alert">
           {serverError}
@@ -845,7 +877,12 @@ function ContinueScanForm({
         <Button type="button" variant="secondary" onClick={onClose}>
           Cancel continuing
         </Button>
-        <Button type="submit" variant="primary" disabled={mutation.isPending}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={mutation.isPending}
+          aria-describedby={waitNote ? waitNoteId : undefined}
+        >
           <Play className="h-4 w-4 shrink-0" aria-hidden />
           {mutation.isPending ? "Continuing…" : "Continue scan"}
         </Button>

@@ -110,8 +110,41 @@ export interface NotScannedCount {
 /** `POST /api/scans/{id}/continue`: the run started, or, with
  *  `google_sign_in`, the Google sign-in to finish first. */
 export type ContinueScanResult =
-  | { scan_id: number; google_sign_in?: undefined }
-  | { scan_id?: undefined; google_sign_in: GoogleSignInState };
+  | { scan_id: number; google_sign_in?: undefined; waiting?: undefined }
+  | { scan_id?: undefined; google_sign_in: GoogleSignInState; waiting?: undefined }
+  | ScanWaitingResult;
+
+/** One scan waiting to start after the running one (`WaitingScanView` in
+ *  audit/web/scan_queue.py). It has no report yet: it gets one when it
+ *  starts. The line is kept in memory only, so quitting Axcess forgets it. */
+export interface WaitingScan {
+  /** The waiting scan's own number, for cancelling it. Not a report number. */
+  id: number;
+  /** The start page, without any user name or password. */
+  address: string;
+  /** The report a Continue scan adds to; null for a new report. */
+  continues_report: number | null;
+  /** 1 starts next, when the running scan ends. */
+  place: number;
+  added_at: string;
+}
+
+/** `GET /api/scan-queue` (`ScanQueueView`): the scan running now and the
+ *  scans waiting after it, in order. */
+export interface ScanQueue {
+  running_scan_id: number | null;
+  running_address: string | null;
+  waiting: WaitingScan[];
+  max_waiting: number;
+}
+
+/** `POST /api/scans` or `/api/scans/{id}/continue` while another scan
+ *  runs (202, `WaitingAdded`): nothing started, so no report number yet. */
+export interface ScanWaitingResult {
+  scan_id: null;
+  google_sign_in?: undefined;
+  waiting: WaitingScan;
+}
 
 /** Pages found this many clicks from the start page. */
 export interface DepthCount {
@@ -863,8 +896,9 @@ export interface GoogleSignInState {
 
 /** `POST /api/scans`: the new scan, or, with `google_sign_in`, the Google sign-in to finish first. */
 export type CreateScanResult =
-  | { scan_id: number; google_sign_in?: undefined }
-  | { scan_id?: undefined; google_sign_in: GoogleSignInState };
+  | { scan_id: number; google_sign_in?: undefined; waiting?: undefined }
+  | { scan_id?: undefined; google_sign_in: GoogleSignInState; waiting?: undefined }
+  | ScanWaitingResult;
 
 /** `GET /api/local-sign-ins/current`. */
 /** `GET /api/google-sign-ins/current`: the Google sign-in waiting on this

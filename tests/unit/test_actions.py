@@ -189,6 +189,26 @@ def test_a_second_scan_names_the_one_that_is_running() -> None:
     assert caught.value.problem == Problem.REFUSED
 
 
+def test_a_scan_started_while_another_runs_waits_in_line() -> None:
+    """Since 2026-12-19 a second scan waits (audit.web.scan_queue): no report
+    yet, its place in line, and how to see or cancel it."""
+    waiting = {
+        "id": 3,
+        "address": "https://a.test/",
+        "continues_report": None,
+        "place": 2,
+        "added_at": "2026-12-19T10:00:00+00:00",
+    }
+    result = _run(
+        "scan start", _answer(202, {"scan_id": None, "waiting": waiting}), address="https://a.test/"
+    )
+    assert result == {"scan_id": None, "waiting": waiting, "app_address": "/scans"}
+    lines = list(plain.scan_started(None, result))
+    assert "It is number 2 in line. It starts when the scans before it end." in lines
+    assert "To cancel it: axcess scan cancel-waiting 3" in lines
+    assert plain.WAITING_FORGOTTEN in lines
+
+
 def test_a_refusal_says_everything_that_is_missing() -> None:
     detail = {
         "code": "evaluation_not_ready",

@@ -3,6 +3,9 @@ import { Button } from "../ui";
 /** The note under Start in the summary rail, which is Start's description. */
 export const SUBMIT_NOTE_ID = "scan-submit-note";
 
+/** The sentence over Start while another scan runs or waits. */
+export const SUBMIT_WAIT_ID = "scan-submit-wait";
+
 /**
  * Start, pinned at the foot of the summary rail beside the form
  * (`ScanForm`'s `actions`), and after the form on a narrow screen, where the
@@ -44,6 +47,19 @@ export const SUBMIT_NOTE_ID = "scan-submit-note";
  * request is in flight it is `aria-disabled`, which keeps focus where it is
  * and still announces the state. The note in the rail (what happens after
  * Start) is its description.
+ *
+ * While another scan runs or waits (2026-12-19), a public scan waits in
+ * line instead of being refused (audit/web/scan_queue.py), and a sentence
+ * over Start says so before it is pressed: which scan runs, that this one
+ * will wait and start by itself, and that quitting Axcess forgets it; or,
+ * for a scan that uses a sign-in, that it does not wait
+ * (`startWaitNote`). It is Start's first description, so a screen reader
+ * hears it with the button (SC 3.3.2 Labels or Instructions, Level A).
+ * Start keeps its name: the server decides when it is pressed, and a scan
+ * that ends meanwhile makes a label such as "Add to the line" wrong,
+ * while "Start scan" is true either way, now or by itself later. No live
+ * region: the sentence follows another scan, not anything the reader did,
+ * and is heard when they reach Start.
  */
 export default function SubmitBar({
   form,
@@ -51,27 +67,38 @@ export default function SubmitBar({
   pendingLabel,
   pending,
   hasNote,
+  waitNote,
 }: {
   form: string;
   label: string;
   pendingLabel: string;
   pending: boolean;
   hasNote: boolean;
+  /** While another scan runs or waits: what Start does now. */
+  waitNote?: string | null;
 }) {
+  const describedBy = [waitNote ? SUBMIT_WAIT_ID : null, hasNote ? SUBMIT_NOTE_ID : null].filter(Boolean).join(" ");
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Button
-        type="submit"
-        form={form}
-        variant="primary"
-        aria-disabled={pending || undefined}
-        aria-describedby={hasNote ? SUBMIT_NOTE_ID : undefined}
-        onClick={(event) => {
-          if (pending) event.preventDefault();
-        }}
-      >
-        {pending ? pendingLabel : label}
-      </Button>
+    <div className="flex flex-col gap-2">
+      {waitNote && (
+        <p id={SUBMIT_WAIT_ID} className="text-sm text-fg">
+          {waitNote}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="submit"
+          form={form}
+          variant="primary"
+          aria-disabled={pending || undefined}
+          aria-describedby={describedBy || undefined}
+          onClick={(event) => {
+            if (pending) event.preventDefault();
+          }}
+        >
+          {pending ? pendingLabel : label}
+        </Button>
+      </div>
     </div>
   );
 }

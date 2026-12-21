@@ -37,6 +37,7 @@ import { withoutUserinfo } from "../components/ReportCrumb";
 import { scanStatusLabel, isReport } from "../lib/terms";
 import { useAddressFlag } from "../hooks/useAddressFlag";
 import { useScanQuery } from "../hooks/useScanQuery";
+import { useShowWaitingScan } from "../hooks/useScanQueue";
 
 export default function ScanDetailRoute() {
   const { scanId } = useParams<{ scanId: string }>();
@@ -90,6 +91,7 @@ export default function ScanDetailRoute() {
     staleTime: Infinity,
   });
   const loginScan = previousSettings.data?.mode === "login";
+  const showWaitingScan = useShowWaitingScan();
   // A retry may produce a new scan id. When it does, navigate to it,
   // replacing history so Back does not return to a report that is now
   // superseded.
@@ -99,12 +101,18 @@ export default function ScanDetailRoute() {
         // A report loaded without a version falls back to the new-scan default.
         quickRetrySettings(data?.seed_url ?? "", data?.wcag_version ?? PUBLIC_DEFAULTS.wcag_version),
       ),
-    onSuccess: async ({ scan_id }) => {
+    onSuccess: async (result) => {
+      // Another scan runs: the retry waits in line, with no report yet,
+      // and Reports lists it, as for New scan (useShowWaitingScan).
+      if (result.waiting) {
+        showWaitingScan(result.waiting);
+        return;
+      }
       setPaused(false);
       qc.removeQueries({ queryKey: ["issues", id] });
       await qc.invalidateQueries({ queryKey: ["scan", id] });
       await qc.invalidateQueries({ queryKey: ["scans"] });
-      if (scan_id !== id) navigate(`/scans/${scan_id}`, { replace: true });
+      if (result.scan_id !== id) navigate(`/scans/${result.scan_id}`, { replace: true });
     },
   });
 

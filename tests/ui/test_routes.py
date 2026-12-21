@@ -2923,8 +2923,8 @@ def test_start_is_refused_while_another_scan_runs_and_the_sign_in_is_kept(
     assert public.status_code == 201
     assert refused.status_code == 409
     assert refused.json()["error"] == (
-        "A scan is already running. Axcess has kept your sign-in, so you can start "
-        "this scan when that scan finishes."
+        "A scan is already running. A scan that uses a sign-in does not wait in line. "
+        "Axcess has kept your sign-in, so you can start this scan when that scan finishes."
     )
     assert refused.json()["running_scan_id"] == public.json()["scan_id"]
     assert kept["status"] == "awaiting_authentication"

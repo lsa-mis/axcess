@@ -427,6 +427,29 @@ the page limit and link depth: when each started, its limits, how many
 pages it added, and how it ended. The Reports list's "Scanned" column shows
 when the latest run ended.
 
+### Waiting to start
+
+A scan started while another scan runs (since 2026-12-19). Axcess runs one
+scan at a time, so the new scan waits in line and starts by itself when the
+scans before it end, whether they finish, are stopped or fail. Before this,
+Axcess refused the second scan.
+
+- New scan, Continue scan and "Scan again with faster settings" all wait
+  this way. A scan that uses a sign-in (a sign-in scan, or "Sign in to
+  Google for Google files") does not wait: its sign-in waits in a window
+  for you, so you start it when no scan is running or waiting.
+- A waiting scan has no report yet. It gets its report number when it
+  starts. A Continue scan's report stays as it is until then.
+- The Reports page lists waiting scans under the scan that is running, in
+  the order they will start, each with **Cancel scan**. A running scan's
+  page names the scan that starts next.
+- Up to 10 scans can wait at once.
+- Waiting scans are kept only while Axcess runs. If you quit Axcess, it
+  forgets them, and they do not start the next time it opens.
+- Stopping the running scan starts the next waiting scan.
+
+The commands are `axcess scan waiting` and `axcess scan cancel-waiting`.
+
 ### Waiting for connection
 
 A running scan's status while the site it is scanning does not answer,

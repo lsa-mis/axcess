@@ -26,6 +26,8 @@ import {
 } from "../components/newScan/scanPolicy";
 import { useScopePreview } from "../components/newScan/useScopePreview";
 import { CUSTOM_USER_AGENT_CHOICE } from "../components/newScan/userAgents";
+import { useScanQueue, useShowWaitingScan } from "../hooks/useScanQueue";
+import { startWaitNote } from "../lib/scanQueue";
 
 const FIELD_IDS = {
   url: "scan-url",
@@ -379,6 +381,9 @@ export default function NewScanRoute() {
   // cached list for its five fresh seconds, and a list with no running scan
   // does not refresh itself: before a site's first scan, "No reports yet".
   const queryClient = useQueryClient();
+  const showWaitingScan = useShowWaitingScan();
+  // Whether Start would wait in line, said beside it (SubmitBar).
+  const scanQueue = useScanQueue();
   const createPublic = useMutation({
     mutationFn: (payload: ScanSettings) => api.createScan(payload),
     onSuccess: (result) => {
@@ -396,6 +401,12 @@ export default function NewScanRoute() {
           },
           { replace: true },
         );
+        return;
+      }
+      if (result.waiting) {
+        // Another scan runs: this one waits in line, with no report yet.
+        // Reports lists it, and says it was added (useShowWaitingScan).
+        showWaitingScan(result.waiting);
         return;
       }
       void queryClient.invalidateQueries({ queryKey: ["scans"] });
@@ -655,6 +666,10 @@ export default function NewScanRoute() {
               pendingLabel={policy.submitPendingLabel}
               pending={pending}
               hasNote={Boolean(policy.submitNote)}
+              waitNote={startWaitNote(scanQueue.data, {
+                // As publicPayload sends it: no documents, no Google sign-in.
+                signIn: mode === "login" || (!settings.skip_documents && settings.google_sign_in),
+              })}
             />
           }
           beforeGroups={

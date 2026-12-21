@@ -499,8 +499,9 @@ export default function ScansRoute() {
           pager says how many sites there are, so both repeated what the
           table already shows (W3C COGA, "Making Content Usable": only what
           helps the task; no two controls for one job). A scan that is
-          running still gets its banner here, the one thing the table does
-          not show. No help paragraph above the table either: as the
+          running still gets its banner here, and the scans waiting to
+          start after it a bar each (RunningScanNotice): the things the
+          table does not show. No help paragraph above the table either: as the
           table's description a screen reader read all of it on every
           entry. */}
       <PageHeader title="Reports" />

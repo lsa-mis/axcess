@@ -6,6 +6,7 @@ import type {
   DocumentLinkStates,
   DocumentOnPage,
   ScanDocumentResponse,
+  ScanQueue,
   ScanSettingsSnapshot,
   A11yByRuleResponse,
   A11yDrillFinding,
@@ -628,6 +629,11 @@ export const api = {
     }),
   cancelScan: (id: number) =>
     request<{ ok: boolean; stopped: boolean }>(`/api/scans/${id}/cancel`, { method: "POST" }),
+  /** The scan running now and the scans waiting to start after it. */
+  getScanQueue: () => request<ScanQueue>("/api/scan-queue"),
+  /** Take a scan out of the line before it starts. 404 once it started. */
+  cancelWaitingScan: (waitingId: number) =>
+    request<{ ok: boolean; cancelled: number }>(`/api/scan-queue/${waitingId}/cancel`, { method: "POST" }),
   /**
    * Permanently delete a scan and its findings/pages/jobs. Backend refuses
    * (409) if the scan is currently running, caller must `cancelScan` first.

@@ -62,16 +62,34 @@ def _site(index: int, findings: int) -> dict[str, Any]:
 
 
 async def _open_reports(
-    new_page: Any, sites: list[dict[str, Any]], api_paths: list[str] | None = None
+    new_page: Any,
+    sites: list[dict[str, Any]],
+    api_paths: list[str] | None = None,
+    queue: dict[str, Any] | None = None,
 ) -> Any:
+    """Reports at 320px wide. ``queue``: what ``/api/scan-queue`` answers;
+    left out, it is not served, as on an older server."""
     page = await new_page(viewport={"width": 320, "height": 900})
 
     async def respond(route: Any) -> None:
         path = route.request.url.split("reports.test", 1)[-1].split("?", 1)[0]
         if api_paths is not None and path.startswith("/api/"):
             api_paths.append(path)
+        cancel = re.fullmatch(r"/api/scan-queue/(\d+)/cancel", path)
         if path == "/api/sites":
             await route.fulfill(json=sites)
+        elif queue is not None and path == "/api/scan-queue":
+            await route.fulfill(json=queue)
+        elif queue is not None and cancel:
+            # As the server does: out of the line, and the rest move up.
+            queue["waiting"] = [
+                {**scan, "place": place}
+                for place, scan in enumerate(
+                    (scan for scan in queue["waiting"] if scan["id"] != int(cancel.group(1))),
+                    start=1,
+                )
+            ]
+            await route.fulfill(json={"ok": True, "cancelled": int(cancel.group(1))})
         elif counts := re.fullmatch(r"/api/scans/(\d+)/issue-counts", path):
             # Only completed reports are counted, as the server does.
             completed = {
@@ -711,6 +729,91 @@ async def test_reports_page_has_no_last_scanned_card_but_shows_a_running_scan(
     ).to_have_attribute("href", "/app/scans/20")
     violations = await _run_axe(page)
     assert not violations, _render_violations(violations)
+
+
+def _waiting(
+    waiting_id: int, address: str, place: int, report: int | None = None
+) -> dict[str, Any]:
+    return {
+        "id": waiting_id,
+        "address": address,
+        "continues_report": report,
+        "place": place,
+        "added_at": "2026-12-19T10:00:00+00:00",
+    }
+
+
+async def test_scans_waiting_to_start_show_under_the_running_one(new_page: Any) -> None:
+    """A second scan waits in line instead of being refused (2026-12-19).
+
+    Each waiting scan is a bar under the running one, in order, saying in
+    words that it waits and where it stands, with Cancel scan; a line under
+    them says they start one at a time and that quitting forgets them.
+    """
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    running = _scan(20, "running", site="https://site3.example/")
+    sites = [
+        {
+            "site_url": "https://site3.example/",
+            "scan_count": 1,
+            "report_count": 0,
+            "most_recent": running,
+            "most_recent_report": None,
+            "most_recent_report_issue_count": None,
+            "most_recent_report_occurrence_count": None,
+            "scans": [running],
+        },
+    ]
+    queue = {
+        "running_scan_id": 20,
+        "running_address": "https://site3.example/",
+        "waiting": [
+            _waiting(1, "https://lsa.example/", 1),
+            _waiting(2, "https://site1.example/", 2, report=7),
+        ],
+        "max_waiting": 10,
+    }
+    page = await _open_reports(new_page, sites, queue=queue)
+
+    waiting = page.get_by_role("list").filter(has_text="Waiting to")
+    await playwright_async.expect(waiting.get_by_role("listitem")).to_have_text(
+        [
+            re.compile(r"^Waiting to scan lsa\.example · starts next"),
+            re.compile(r"^Waiting to continue site1\.example \(report #7\) · number 2 in line"),
+        ]
+    )
+    await playwright_async.expect(
+        page.get_by_role("heading", name="Scans waiting to start", exact=True)
+    ).to_have_count(1)
+    await playwright_async.expect(
+        page.get_by_text("Waiting scans start one at a time, in this order.", exact=False)
+    ).to_contain_text("If you quit Axcess, it forgets the scans that are waiting.")
+    # The running scan's banner is still first.
+    await playwright_async.expect(
+        page.get_by_text(re.compile(r"^Scanning site3\.example"))
+    ).to_be_visible()
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+    asked: list[str] = []
+
+    async def accept(dialog: Any) -> None:
+        asked.append(dialog.message)
+        await dialog.accept()
+
+    page.once("dialog", accept)
+    await page.get_by_role("button", name="Cancel scan of lsa.example", exact=True).click()
+
+    notice = page.get_by_role("status").filter(has_text="Cancelled the waiting scan")
+    await playwright_async.expect(notice).to_have_text(
+        "Cancelled the waiting scan of lsa.example. It will not start."
+    )
+    assert asked and asked[0].startswith("Cancel the waiting scan of lsa.example?"), asked
+    await playwright_async.expect(notice).to_be_focused()
+    await playwright_async.expect(waiting.get_by_role("listitem")).to_have_text(
+        [re.compile(r"^Waiting to continue site1\.example \(report #7\) · starts next")]
+    )
 
 
 async def test_a_scan_waiting_for_its_connection_says_so_on_reports(new_page: Any) -> None:

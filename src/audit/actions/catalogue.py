@@ -423,6 +423,15 @@ class ScanStatus(ActionInput):
     )
 
 
+class WaitingScan(ActionInput):
+    waiting: int = Field(
+        serialization_alias="waiting_id",
+        ge=1,
+        description="The waiting scan's number, from the list of scans waiting. It is not a "
+        "report number: a waiting scan gets its report when it starts.",
+    )
+
+
 class IssueList(ActionInput):
     report: int = ReportNumber
     search: str | None = Field(
@@ -2545,7 +2554,30 @@ def _started(_given: ActionInput, answer: Any) -> Any:
     waiting = answer.get("google_sign_in")
     if waiting:
         return {"scan_id": None, "google_sign_in": _sign_in(_given, waiting)}
+    in_line = answer.get("waiting")
+    if in_line:
+        # Another scan runs: this one waits, with no report yet
+        # (``audit.web.scan_queue``). Reports shows the line in the app.
+        return {"scan_id": None, "waiting": in_line, "app_address": REPORTS}
     return _with_address(answer, report_address(answer["scan_id"]))
+
+
+#: The Reports page, where the app shows the scan running now and the scans
+#: waiting to start.
+REPORTS = "/scans"
+
+
+def _cancelled_waiting(given: WaitingScan, _answer: Any) -> Any:
+    return {"waiting": given.waiting, "cancelled": True, "app_address": REPORTS}
+
+
+def _scan_line(_given: NoInput, answer: Any) -> Any:
+    running = answer["running_scan_id"]
+    return {
+        **answer,
+        "running_app_address": report_address(running) if running else None,
+        "app_address": REPORTS,
+    }
 
 
 NEW_SCAN = "/scans/new"
@@ -3644,7 +3676,8 @@ ACTIONS: tuple[Action[Any], ...] = (
     ),
     Action(
         name="scan start",
-        summary="Start a scan of a website that needs no sign-in. It makes a new report.",
+        summary="Start a scan of a website that needs no sign-in. It makes a new report. "
+        "While another scan runs, it waits in line and starts when the scans before it end.",
         input=ScanStart,
         method="POST",
         path="/api/scans",
@@ -3694,7 +3727,7 @@ ACTIONS: tuple[Action[Any], ...] = (
         name="scan continue",
         summary="Continue a scan: visit the pages a report found but did not visit, and check the "
         "documents it did not check (over its limits, or not reached before it ended), and add "
-        "them to the same report.",
+        "them to the same report. While another scan runs, it waits in line.",
         input=ContinueScan,
         method="POST",
         path="/api/scans/{scan_id:int}/continue",
@@ -3732,6 +3765,32 @@ ACTIONS: tuple[Action[Any], ...] = (
         lines=plain.report,
         page_text=_REPORT_PAGE_TEXT,
         fill=("/api/scans", _running_or_newest),
+    ),
+    Action(
+        name="scan waiting",
+        summary="Show the scan running now and the scans waiting to start after it, in order.",
+        input=NoInput,
+        method="GET",
+        path="/api/scan-queue",
+        result=_scan_line,
+        lines=plain.scan_line,
+        page_text=("running_address", "waiting"),
+    ),
+    Action(
+        name="scan cancel-waiting",
+        summary="Cancel a scan that is waiting to start, before it starts. Nothing was "
+        "saved for it, so no report changes.",
+        input=WaitingScan,
+        method="POST",
+        path="/api/scan-queue/{waiting_id:int}/cancel",
+        missing="This scan is not waiting any more. It may have started: axcess scan waiting",
+        result=_cancelled_waiting,
+        lines=plain.waiting_cancelled,
+        confirm=lambda given: (
+            f"Cancel waiting scan {given.waiting}? It will not start, and its settings are "
+            "not kept."
+        ),
+        for_good=True,
     ),
     Action(
         name="scan stop",

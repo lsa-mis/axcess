@@ -3,7 +3,8 @@
  *
  * It wears the report pages' header, so a scan in progress reads as the
  * report it will become. The progress card leads with one bar, the three
- * steps a scan goes through, the time left and Stop scan, and keeps the
+ * steps a scan goes through, the time left, the scan waiting to start
+ * next, if any, and Stop scan, and keeps the
  * rest (live updates, each check's totals) behind "Show details": the page
  * used to open on six panels of equal weight, and the one question most
  * readers bring, "how far along is it?", had no single answer on screen.
@@ -14,8 +15,10 @@
  * says only what the queue knows, and never claims a check ran.
  */
 import { useId, type ReactNode } from "react";
-import { Check, CircleDot, Clock3, Minus, Pause, Play, Square, WifiOff } from "lucide-react";
+import { Link } from "react-router";
+import { Check, CircleDot, Clock3, ListOrdered, Minus, Pause, Play, Square, WifiOff } from "lucide-react";
 import type {
+  WaitingScan,
   PageCheckState,
   ScanConnectionWait,
   ScanDetail,
@@ -33,6 +36,7 @@ import { cn } from "../lib/cn";
 import { CLICK_THROUGH } from "../lib/labels";
 import { checkedCountText, checkedShare, formatScanEta, type CheckedShare } from "../lib/scanProgress";
 import { CHECK_LABEL } from "../lib/terms";
+import { useScanQueue } from "../hooks/useScanQueue";
 
 /**
  * The document check's column, by the check's own name (the glossary's
@@ -111,6 +115,9 @@ export default function ScanProgressView({
   const documents = rows.some((row) => "documents" in row.checks);
   const columns = [...checks.map((method) => method.key), ...(documents ? ["documents"] : [])];
   const site = siteLabel(scan.seed_url);
+  // The scans waiting to start when this one ends (audit/web/scan_queue.py).
+  const queue = useScanQueue();
+  const waitingAfter = queue.data?.running_scan_id === scan.id ? queue.data.waiting : [];
 
   return (
     <>
@@ -157,6 +164,7 @@ export default function ScanProgressView({
         completed={completed}
         share={share}
         cancel={cancel}
+        waitingAfter={waitingAfter}
         details={
           <ProgressDetails
             checks={checks}
@@ -206,6 +214,7 @@ function ProgressCard({
   completed,
   share,
   cancel,
+  waitingAfter,
   details,
 }: {
   progress: ScanProgress | null;
@@ -218,6 +227,8 @@ function ProgressCard({
   completed: number;
   share: CheckedShare;
   cancel: { mutate: () => void; isPending: boolean };
+  /** The scans that start, in order, when this one ends. */
+  waitingAfter: WaitingScan[];
   details: ReactNode;
 }) {
   // Whether the details are shown is in the address (`?details=shown`), so a
@@ -296,7 +307,10 @@ function ProgressCard({
         <Button
           variant="danger"
           onClick={() => {
-            if (confirm("Stop this scan? Axcess will not check the pages that are still waiting."))
+            // Stopping starts the next waiting scan, so the question says so.
+            const next = waitingAfter[0];
+            const then = next ? ` The next waiting scan, of ${siteLabel(next.address)}, starts then.` : "";
+            if (confirm(`Stop this scan? Axcess will not check the pages that are still waiting.${then}`))
               cancel.mutate();
           }}
           disabled={cancel.isPending}
@@ -322,6 +336,25 @@ function ProgressCard({
           <span className="font-semibold text-fg">Time left:</span> {formatScanEta(progress?.eta)}
         </span>
       </p>
+      {/* What starts when this scan ends, in the same shape as Time left:
+          a scan waiting in line starts by itself, so the reader should not
+          be surprised by it, or by Stop scan starting it (Nielsen Norman
+          Group, "Visibility of System Status",
+          https://www.nngroup.com/articles/visibility-system-status/). The
+          link goes to Reports, which lists them all and cancels them. */}
+      {waitingAfter.length > 0 && (
+        <p className="mt-2 flex items-center gap-1.5 text-sm text-fg-muted">
+          <ListOrdered className="h-4 w-4 shrink-0" aria-hidden />
+          <span>
+            <span className="font-semibold text-fg">Next scan:</span>{" "}
+            <span className="break-all">{siteLabel(waitingAfter[0].address)}</span>
+            {waitingAfter.length > 1 && <>, then {waitingAfter.length - 1} more</>}. It starts when this scan ends.{" "}
+            <Link to="/scans" className="report-link font-semibold">
+              View waiting scans
+            </Link>
+          </span>
+        </p>
+      )}
 
       <ol className="mt-5 grid gap-3 sm:grid-cols-3" aria-label="Scan steps">
         {steps.map((step, index) => (
