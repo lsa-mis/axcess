@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from structlog.testing import capture_logs
 
 from audit.analyzer.axe import AxeAnalyzer
 from audit.analyzer.interaction import InteractionProbe
@@ -952,3 +953,103 @@ async def test_a_frame_reports_only_what_a_click_revealed(page, axe) -> None:  #
     assert "label" in rules, "the input revealed inside the frame was not checked"
     assert rules["label"].revealed_by == "Show form"
     assert "image-alt" not in rules
+
+
+# The pattern a sign-in scan met on 2026-12-21, cut down: a one-time question
+# whose "No" shows the class's buttons, an "Archive Class" dialog built anew
+# each time it opens that hides the rest of the page (aria-hidden, as modal
+# dialog libraries do), and a "Launch" button after it. This page is ours, so
+# it shows what the log says, not that the real page behaves this way.
+_LOST_BUTTON_PAGE = """
+    <div id="app">
+      <div id="question"><p>Do you have the textbook?</p><button id="no">No</button></div>
+      <div id="cards"></div>
+    </div>
+    <script>
+      window.launched = [];
+      const app = document.getElementById('app');
+      function openArchive() {
+        const dialog = document.createElement('div');
+        dialog.setAttribute('role', 'dialog');
+        dialog.setAttribute('aria-modal', 'true');
+        dialog.setAttribute('aria-label', 'Archive class');
+        dialog.innerHTML = '<button class="close">Close</button>' +
+          '<button class="help">Show help</button>';
+        dialog.querySelector('.close').onclick = () => {
+          dialog.remove(); app.removeAttribute('aria-hidden');
+        };
+        dialog.querySelector('.help').onclick = () => dialog.append('Archived classes move.');
+        document.body.append(dialog);
+        app.setAttribute('aria-hidden', 'true');
+      }
+      document.getElementById('no').onclick = () => {
+        document.getElementById('question').remove();
+        document.getElementById('cards').innerHTML =
+          '<button id="archive">Archive Class</button>' +
+          '<button id="launch">Launch Graphing Homework</button>';
+        document.getElementById('archive').onclick = openArchive;
+        document.getElementById('launch').onclick = () => window.launched.push('launch');
+      };
+    </script>
+"""
+
+
+async def test_a_lost_control_is_logged_with_why_it_was_lost(page) -> None:  # type: ignore[no-untyped-def]
+    """The log names the dialog left open and what hid the button, not only "unreachable"."""
+    await page.set_content(_LOST_BUTTON_PAGE)
+    with capture_logs() as logs:
+        await InteractionProbe(axe=_NoopAxe(), settle_ms=10).run(page)  # type: ignore[arg-type]
+
+    left_open = [e for e in logs if e["event"] == "interaction.dialog_left_open"]
+    assert [(e["control"], e["dialogs"], e["dialog"]) for e in left_open] == [
+        ("Archive Class", 1, "Archive class")
+    ]
+    lost = [
+        e
+        for e in logs
+        if e["event"] == "interaction.unreachable" and e["control"] == "Launch Graphing Homework"
+    ]
+    assert len(lost) == 1
+    assert lost[0]["at_locator"] == 1
+    assert lost[0]["at_locator_state"] == "aria_hidden"
+    assert lost[0]["same_name_state"] == "aria_hidden"
+    assert lost[0]["hidden_by"] == "div#app"
+    assert lost[0]["path"] == ["No: gone"]
+    assert lost[0]["open_dialogs"] == 1
+    assert lost[0]["on_start_page"] is True
+    assert lost[0]["clicks_left"] > 0
+
+
+async def test_a_click_line_names_what_the_guard_refused(browser) -> None:  # type: ignore[no-untyped-def]
+    """A click's log line says what it tried to send or open, never the query."""
+    context = await browser.new_context(service_workers="block")
+    html = """
+        <button onclick="fetch('/api/launch?token=secret', {method: 'POST'}).catch(() => {})">
+          Launch homework</button>
+        <button onclick="window.open('https://homework.example.edu/start?code=secret')">
+          Open homework</button>
+        <button onclick="if (confirm('Start now?')) location.href = '/attempt'">
+          Start attempt</button>
+    """
+
+    async def fixture(route):  # type: ignore[no-untyped-def]
+        await route.fulfill(status=200, content_type="text/html", body=html)
+
+    await context.route("**/*", fixture)
+    page = await context.new_page()
+    try:
+        await page.goto("https://class.example.edu/")
+        with capture_logs() as logs:
+            await InteractionProbe(  # type: ignore[arg-type]
+                axe=_NoopAxe(), settle_ms=10, log_addresses=False
+            ).run(page)
+    finally:
+        await context.close()
+
+    refused = {e["control"]: e.get("refused") for e in logs if e["event"] == "interaction.clicked"}
+    assert refused == {
+        "Launch homework": ["send POST this_host"],
+        "Open homework": ["new_tab GET same_site"],
+        "Start attempt": ["browser_dialog confirm"],
+    }
+    assert "secret" not in str(logs)

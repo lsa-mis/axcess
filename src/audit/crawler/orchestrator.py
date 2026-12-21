@@ -1504,6 +1504,8 @@ async def build_page_checks(
                 # list stays in front: the URL defaults are path fragments
                 # ("/logout") and would never match a rendered label alone.
                 blocked_labels=DEFAULT_BLOCKED_LABELS + tuple(config.blocked_url_patterns),
+                # A sign-in scan's log lines carry no page addresses (_page_fields).
+                log_addresses=not config.browser_only,
             )
     return PageChecks(
         axe_analyzer=axe_analyzer,

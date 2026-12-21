@@ -203,7 +203,9 @@ class HostScope:
     host it matches is in scope too, whatever ``allow_subdomains`` says."""
 
 
-def _registrable_domain(host: str) -> str:
+def registrable_domain(host: str) -> str:
+    """The host's organization part, from the public suffix list: ``umich.edu`` for
+    ``www.lsa.umich.edu``. A host with no public ending is its own."""
     parts = _extract(host)
     if not parts.domain or not parts.suffix:
         return host
@@ -274,7 +276,7 @@ def build_scope(
     parts = urlsplit(seed_url)
     host = (parts.hostname or "").lower()
     prefix = "/" if whole_host else _path_prefix_for(parts.path or "/")
-    registrable = _registrable_domain(host)
+    registrable = registrable_domain(host)
     return HostScope(
         registrable_domain=registrable,
         seed_host=host,
