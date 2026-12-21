@@ -199,6 +199,10 @@ the focus probe is the example instead. Replace `x` with your pipeline name.
      id for that criterion.
    - Copy the fields of the `"2.4.11"` card, from `title` through
      `confidence_default`.
+   - Add the same key to `src/audit/rules/lsa_report.yaml`: the card's fix and
+     check in a few words, for the LSA audit report's cells. Its header gives
+     the fields and limits. `tests/unit/test_lsa_report_texts.py` fails for a
+     card with no short text.
    - Leave `rules/remediation.yaml` alone; it holds image-of-text hints only.
 8. **Coverage.**
    - In `src/audit/rules/wcag_coverage.yaml`, update `method`, `pipelines`,
@@ -371,7 +375,8 @@ apply, so experimental and deprecated rules never run.
   `audit_report.yaml`, keyed by rule id, and so does every Alfa rule the
   runner selects, under `alfa_rules:`. After an axe or Alfa upgrade,
   `tests/unit/test_guidance_cards.py` names any new rule with no card; write
-  it from the rule's own documentation. Without a card, the row's title falls
+  it from the rule's own documentation, then its short text in
+  `rules/lsa_report.yaml` (an Alfa rule's also has a `name`). Without a card, the row's title falls
   back to axe's own help text with no what, why, or fix, and the audit report
   marks the card "Human review needed".
 - **Card values win.** A card's `wcag_sc` and `wcag_level` override what axe
@@ -428,7 +433,8 @@ also corrects the places where they have drifted.
    `extract_media`. Cap the elements sent per call, as the existing analyzers
    do (40 to 60). Anything past the cap is dropped with only a log line.
 5. **Report card.** Add an entry under `semantic_criteria:` in
-   `audit_report.yaml`, keyed by criterion. Without one, the rows are titled
+   `audit_report.yaml`, keyed by criterion, and its short text to
+   `lsa_report.yaml`. Without a card, the rows are titled
    "WCAG SC <sc> (LLM-detected)" with no what, why, or fix;
    `tests/unit/test_guidance_cards.py` fails for an analyzer with no card.
 6. **Model pick (optional).** Add a `criteria:` entry in

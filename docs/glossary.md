@@ -856,7 +856,9 @@ Web Accessibility Team's cover sheet, a summary, a sheet for a tester (Issues
 Overview, one row for each issue type) and a sheet for an AI agent (AI agent
 data, one row for each place). An issue type with more
 than three occurrences to report also gets a sheet of its own, which lists
-them all. Its About this file sheet says what the scan covered and what the
+them all. Its texts are short: Axcess has the full guidance. It shows the alt
+text the [local AI model](#local-ai-model) suggested for an image, when there
+is one. Its About this file sheet says what the scan covered and what the
 file left out. Before you give it to an AI agent, download it as a
 [redacted copy](#redacted-copy). Until December 2026 this download was
 **Issue types with fixes (Excel)**, a workbook with a tab for each issue
