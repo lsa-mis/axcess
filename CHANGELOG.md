@@ -95,6 +95,21 @@ merge.
 
 ### Changed
 
+- **Export report** now offers two files, the **LSA audit report (Excel)**
+  and the **ITS technical review (Excel)**. Both list only what a person
+  checked as a problem to report. Before you download, the menu says how
+  many occurrences that is, and how many are left out.
+- The **LSA audit report** replaces **Issue types with fixes (Excel)**. It
+  is the audit report form of the University of Michigan College of
+  Literature, Science, and the Arts (LSA), filled in: a cover sheet, a
+  summary, one row for each issue type with its category, WCAG criterion,
+  severity and fix, and a sheet for an AI agent. An issue type with more
+  than three occurrences to report gets a sheet of its own.
+- The written report, the fix brief for a coding agent, the **Occurrence
+  list (CSV)** and **All report data (JSON)** left the **Export report**
+  menu, because they also hold results nobody has checked. You can still
+  get them: see "Other files, for scripts and other tools" in the report
+  guide.
 - Every table has thin lines between its columns, as the Reports table
   does, so a value can be followed up to its column's header.
 - Page inspector: "N more occurrences appear only after clicking a
@@ -285,6 +300,14 @@ merge.
 
 ### Fixed
 
+- Excel exports with **Remove private details**: text from a page that
+  starts with "=" stays text. Before, a spreadsheet program could run it
+  as a formula.
+- ITS technical review: a page whose title or address has a character
+  Excel cannot hold no longer makes the download fail.
+- Written report: a result of the form error check now shows the right
+  place. An image is listed only on its own report's pages, even when
+  another report of the same site has the same image.
 - Form error check: it now judges forms built from web components, whose
   fields and messages sit inside the component (shadow DOM). Before, such
   forms were not found at all. It also hears the browser's own message for

@@ -39,7 +39,7 @@ has the file-by-file tree.
 | Storage | `audit.db`, `audit.blob_store` | `repo`, `queue`, `BlobStore` |
 | Issue grouping | `audit.web.issues` | `list_issues`, `get_issue_detail` |
 | Web server | `audit.web.server` | `create_app` |
-| Exports | `audit.exports` | `csv_export`, `json_export`, `jira_export`, `markdown_report`, `xlsx_export`, `its_review`, `audit_report` |
+| Exports | `audit.exports` | `csv_export`, `json_export`, `jira_export`, `markdown_report`, `lsa_report`, `its_review`, `audit_report`, `fix_brief` |
 | Login and protected scans | `audit.protected` | `session.ManualAuthenticationSession` |
 
 `src/audit/mcp_server.py` holds read-only, report-scoped tool functions for a
@@ -375,7 +375,7 @@ and [For information](../glossary.md#for-information). By default, rows sort by
 group first, then by priority within a group. [Detection pipelines](detection-pipelines.md)
 explains which checks land in which group and where to change it.
 
-The API, the workbook, and the audit report all read this one projection. The
+The API, the LSA audit report, and the audit report all read this one projection. The
 [rescan comparison](../glossary.md#rescan-comparison) in
 `src/audit/web/comparison.py` compares it between two reports, sorting results
 into new, still detected, changed, no longer detected, and cannot compare.
@@ -406,13 +406,20 @@ the [hosting guide](../hosting.md) covers shared use.
 Exports read the database when you ask for one, through
 `GET /api/scans/{id}/export/{fmt}` or `audit export`.
 
+The app's menu offers only the two Excel forms, which list only the
+occurrences a person marked "Checked: a problem to report"
+(`src/audit/occurrence_reviews.py`). The other formats also hold results
+nobody has checked, so they left the menu on 2026-12-21. The route still
+serves them to scripts and to the skill that reads the fix brief.
+
 | Format | Built from | In the app's Export menu | On the command line |
 | --- | --- | --- | --- |
-| `xlsx` (remediation workbook) | `issues.list_issues` on a live connection | Yes | Yes |
-| `its` (U-M ITS Technical Review template, filled in) | `issues.list_issues` on a live connection, into `exports/templates/its_technical_review.xlsx` | Yes | Yes |
-| `audit` (audit report, Markdown) | `issues.list_issues` on a live connection | Yes | No |
-| `csv` (one row per finding) | `collector.collect_scan` | Yes | Yes, the default |
-| `json` (full evidence payload) | `collector.collect_scan` | Yes | Yes |
+| `xlsx` (LSA audit report: the College of LSA's form, filled in) | `issues.list_issues` and the reviews, on a live connection; the Reference sheet from `exports/templates/its_technical_review.xlsx` | Yes | Yes |
+| `its` (U-M ITS Technical Review template, filled in) | `issues.list_issues` and the reviews, on a live connection, into `exports/templates/its_technical_review.xlsx` | Yes | Yes |
+| `audit` (audit report, Markdown) | `issues.list_issues` on a live connection | No | No |
+| `brief` (fix brief for a coding agent, Markdown) | `issues.list_issues` on a live connection; always redacted | No | No |
+| `csv` (one row per finding) | `collector.collect_scan` | No | Yes, the default |
+| `json` (full evidence payload) | `collector.collect_scan` | No | Yes |
 | `jira` (Jira CSV) | `collector.collect_scan` | No | Yes |
 | `markdown` (evidence inventory) | `collector.collect_scan` | No | Yes |
 

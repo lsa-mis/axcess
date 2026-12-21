@@ -170,9 +170,12 @@ The group feeds these places, so a change to the rule changes all of them:
   column and filter (`laneLabel` in `routes/Issues.tsx`), the issue evidence
   card (`components/IssueEvidence.tsx`), and the dashboard tiles
   (`routes/Dashboard.tsx`).
-- **Audit report and workbook.** `_bucket_rows_into_cards` in
+- **Audit report.** `_bucket_rows_into_cards` in
   `src/audit/exports/audit_report.py` sorts rows into issue cards and
-  appendices; the Excel workbook reaches it through `build_audit_cards`.
+  appendices. The LSA audit report (`exports/lsa_report.py`) uses neither
+  the cards nor the group: like the ITS technical review, it lists what a
+  person marked as a problem to report (`audit_report.reviewed_locations`),
+  whatever the group.
   - Findings already marked `remediated`, `accepted_risk`, or `false_positive`
     move to Appendix A.
   - In a Not sure group, only `in_progress` findings (an expert confirmed

@@ -47,7 +47,13 @@ readers; this page tells contributors which words to use.
     named terms in the table below ("Mostly sure", "Not sure", "Best practice",
     "Click-Through"). The ITS technical review export names the team it is
     for, and that name keeps its capitals too: "University of Michigan
-    Information and Technology Services (ITS) Accessibility Team". One
+    Information and Technology Services (ITS) Accessibility Team". So does
+    the college the LSA audit report is for: "University of Michigan College
+    of Literature, Science, and the Arts (LSA)". That file fills in the
+    college's own form, so it keeps the form's sheet and column names as the
+    form writes them ("Cover Sheet", "Issues Overview", "What to Fix", "How to
+    Reproduce", "Page Link / Locations"), and the team's name ("LSA Web
+    Accessibility Team"): a tester's copy must match the college's. One
     exception: the logo beside the brand mark,
     top left, spells it "axcess", in lowercase, as a logo; text everywhere
     else writes "Axcess".
@@ -231,4 +237,4 @@ Name the tool only when it matters to the reader, and in parentheses.
 "Axcess", "WCAG" after it is spelled out, "screen reader", "keyboard",
 "alt text" (explain once as "the text a screen reader reads for an image"),
 "screenshot", "export", "Excel", "Markdown", "CSV", "JSON", "Claude Code"
-(a product name, in the hints for the fix brief export).
+(a product name).
