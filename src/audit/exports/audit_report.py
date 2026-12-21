@@ -1516,16 +1516,15 @@ def _locations_for_ids(
     placeholders = ",".join("?" for _ in sample)
     locations: list[IssueLocation] = []
 
-    if row.pipeline in (
-        "axe",
-        "alfa",
-        "semantic",
-        "keyboard",
-        "responsive",
-        "focus",
-        "visual",
-        "markup",
-    ):
+    # Every check but the image text check saves its occurrences in
+    # ``page_a11y_findings`` (``issues._axe_issue_rows`` builds those rows;
+    # ``issues._image_issue_rows`` builds the ``image`` ones from
+    # ``findings``). This test used to name the page-code checks one by one,
+    # and the form error check (``forms``), added later, was not on the list.
+    # Its occurrence ids were then looked up in ``findings``, where the same
+    # numbers belong to other records, so its places came back wrong or
+    # missing. Asking "is it the image check?" cannot leave a new check out.
+    if row.pipeline != "image":
         db_rows = conn.execute(
             f"""
             SELECT p.url_normalized AS page_url, p.title AS page_title,
@@ -1568,6 +1567,13 @@ def _locations_for_ids(
                 )
             )
     else:  # image pipeline
+        # An image is stored once for every scan that saw it (``images`` is
+        # shared), so ``page_images`` links it to pages of other scans of the
+        # same site too. Only this scan's pages are this report's places:
+        # without ``p.scan_id = f.scan_id`` a report listed pages that
+        # another report saved, mixing two scans' evidence (AGENTS.md: never
+        # mix data from different scan_id values). The issue list's own
+        # page query (``issues``) has always kept to one scan.
         db_rows = conn.execute(
             f"""
             SELECT p.url_normalized AS page_url, p.title AS page_title,
@@ -1577,7 +1583,7 @@ def _locations_for_ids(
               FROM findings f
               JOIN images i ON i.id = f.image_id
               JOIN page_images pi ON pi.image_id = i.id
-              JOIN pages p ON p.id = pi.page_id
+              JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
              WHERE f.id IN ({placeholders})
              GROUP BY f.id, p.id
             """,  # noqa: S608, placeholders are int-only
