@@ -1698,11 +1698,11 @@ def test_export_xlsx_route(client: TestClient, seeded_db: tuple[object, object, 
         "Cover Sheet",
         "Summary",
         "Issues Overview",
+        "Criterion details",
+        "Criterion lists",
         "Reference",
         "AI agent data",
         "About this file",
-        "Criterion details",
-        "Criterion lists",
     ]
 
 

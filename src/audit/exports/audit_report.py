@@ -36,6 +36,7 @@ policy, rewrite it as something a teammate would Slack you.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -291,6 +292,10 @@ class IssueLocation:
     # a secret, such as the end of a quoted form value. None for an image
     # place.
     report: str | None = None
+    # The same report as the check's separate messages, without its tool's
+    # lead-in ("Fix any of the following:"), for a cell that shows each on a
+    # line of its own. Redacted before it is split, for the reason above.
+    messages: tuple[str, ...] = ()
     # Filled only by ``reviewed_locations``. The image as it is placed on this
     # page (``page_images.id``), the unit a person reviews: one image can be
     # on several pages, and twice on one.
@@ -1535,6 +1540,27 @@ def _locations_for_row(
     return locations, overflow
 
 
+# What a rule check's tool writes before its messages. It says nothing about
+# the place.
+_REPORT_LEAD_IN = re.compile(
+    r"^(?:Fix (?:any|all) of the following:"
+    r"|The test target fails the following requirements:)\s*"
+)
+# Alfa's words for "a person must decide", which an export of what a person
+# decided does not need.
+_ALFA_UNDECIDED = "The rule has outstanding questions that must be answered for the test target"
+
+
+def _report_messages(text: str) -> tuple[str, ...]:
+    """A check's report as its separate messages, one line each."""
+    messages: list[str] = []
+    for line in text.splitlines():
+        message = _REPORT_LEAD_IN.sub("", " ".join(line.split())).removeprefix("- ")
+        if message and message != _ALFA_UNDECIDED:
+            messages.append(message)
+    return tuple(messages)
+
+
 def _locations_for_ids(
     conn: sqlite3.Connection,
     row: Any,
@@ -1580,6 +1606,7 @@ def _locations_for_ids(
             report = " ".join(str(detail).split())
             if redact and report:
                 report = redact_field(report)
+            messages = _report_messages(redact_field(str(detail)) if redact else str(detail))
             target = str(r.get("target_display") or r["target_selector"] or "")
             locations.append(
                 IssueLocation(
@@ -1611,6 +1638,7 @@ def _locations_for_ids(
                     )
                     or None,
                     report=report or None,
+                    messages=messages,
                 )
             )
     else:  # image pipeline

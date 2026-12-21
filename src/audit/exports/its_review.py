@@ -737,20 +737,16 @@ def _severity(row: issues.IssueRow) -> str | None:
     return None
 
 
-def scan_tools_text(scan: ExportScan, pipelines: Iterable[str], *, in_browser: bool = True) -> str:
+def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
     """What scanned the site, in a sentence or two: the scan, then its checks.
 
     ``pipelines`` are the checks behind the issue types the caller lists. A
     rule check (axe or Alfa) is named whenever it checked a page, since the
     scan records that; any other check is named only when it is in
     ``pipelines``, because nothing else in a scan says it ran. Each check has
-    its interface name (``_CHECK_LABEL``), rule checks first. Shared with the
-    LSA audit report, so both forms describe the scan in the same words.
+    its interface name (``_CHECK_LABEL``), rule checks first.
 
-    ``in_browser`` is False for a scan run as New scan's "Fast scan without a
-    browser", which reads page code and opens no browser. The LSA audit
-    report passes what the scan's saved settings say. The ITS review does
-    not pass it, so its sentence is unchanged; for such a scan it still says
+    For a scan run as New scan's "Fast scan without a browser" it still says
     "in a Chromium browser" (reported to the developer, December 2026).
     """
     checks: list[str] = []
@@ -762,8 +758,10 @@ def scan_tools_text(scan: ExportScan, pipelines: Iterable[str], *, in_browser: b
         label = _CHECK_LABEL.get(pipeline)
         if label and label not in checks:
             checks.append(label)
-    how = "in a Chromium browser" if in_browser else "as a fast scan without a browser"
-    tools = f"Axcess automated scan, WCAG {scan.wcag_version} Level {scan.axe_level}, {how}."
+    tools = (
+        f"Axcess automated scan, WCAG {scan.wcag_version} Level {scan.axe_level}, "
+        "in a Chromium browser."
+    )
     if checks:
         tools += " Checks with results: " + ", ".join(checks) + "."
     return tools
@@ -786,7 +784,7 @@ def _fill_coversheet(
     # Login info (B18) is left for the team. A sign-in scan is an ordinary
     # report with no record that it signed in, so the scan cannot say.
 
-    tools = scan_tools_text(scan, (item.issue.pipeline for item in rows))
+    tools = _scan_tools_text(scan, (item.issue.pipeline for item in rows))
     tools += "\nAdd the screen readers, browsers and tools the team used for manual testing."
     _put_text(ws, "B19", tools)
 
