@@ -24,7 +24,7 @@ plaintext evidence that design keeps out.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
@@ -57,6 +57,16 @@ class OccurrenceReview:
     decision: Decision | None
     notes: str
     updated_at: str
+
+
+@dataclass(frozen=True)
+class ScanReviews:
+    """One report's reviews, by the occurrence each is about."""
+
+    #: A rule-check occurrence (``page_a11y_findings.id``) and its review.
+    findings: Mapping[int, OccurrenceReview]
+    #: An image placed on a page (``page_images.id``) and its review.
+    images: Mapping[int, OccurrenceReview]
 
 
 @contextmanager
@@ -219,3 +229,29 @@ def reviews_for_page(
         else:
             by_image[int(row[1])] = review
     return by_finding, by_image
+
+
+def reviews_for_scan(conn: sqlite3.Connection, scan_id: int) -> ScanReviews:
+    """Every review of one report, for the counts and exports that need them all.
+
+    Like :func:`reviews_for_page`, a database whose review table is missing
+    or out of date answers with none rather than failing.
+    """
+    by_finding: dict[int, OccurrenceReview] = {}
+    by_image: dict[int, OccurrenceReview] = {}
+    try:
+        rows = conn.execute(
+            "SELECT a11y_finding_id, page_image_id, decision, notes, updated_at "
+            "FROM occurrence_reviews WHERE scan_id = ? ORDER BY id",
+            (scan_id,),
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        log.warning("occurrence_reviews.unreadable", error=str(exc))
+        return ScanReviews(findings=by_finding, images=by_image)
+    for row in rows:
+        review = OccurrenceReview(decision=row[2], notes=str(row[3]), updated_at=str(row[4]))
+        if row[0] is not None:
+            by_finding[int(row[0])] = review
+        else:
+            by_image[int(row[1])] = review
+    return ScanReviews(findings=by_finding, images=by_image)

@@ -48,6 +48,7 @@ from audit.analyzer.forms import base as forms_base
 from audit.analyzer.markup import base as markup_base
 from audit.labels import DEFAULT_REVIEW_LANES, FINDING_TYPES, FindingType
 from audit.logging import get_logger
+from audit.occurrence_reviews import reviews_for_scan
 from audit.wcag_version import WcagVersion, stored_wcag_version
 from audit.web import a11y_queries, image_findings_queries
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
@@ -968,6 +969,34 @@ def default_view_counts(rows: list[IssueRow]) -> dict[str, int]:
         "hidden_issue_types": len(rows) - len(shown),
         "hidden_occurrences": sum(row.occurrence_count for row in rows)
         - sum(row.occurrence_count for row in shown),
+    }
+
+
+def review_counts(conn: sqlite3.Connection, scan_id: int, rows: list[IssueRow]) -> dict[str, int]:
+    """What a person has decided about the report's occurrences so far.
+
+    ``rows`` is the whole report. The decision is the page inspector's
+    "Checked by a person" choice (:mod:`audit.occurrence_reviews`).
+    ``to_report`` is what the Export panel's files list, so the panel can say
+    how many there are before anyone downloads one. ``to_report`` and
+    ``repeats`` count every review, those of an element's later pages
+    included (``repeat_finding_ids``), as the files do. ``not_checked`` is
+    counted over ``occurrence_count``, the occurrences the table shows.
+    """
+    reviews = reviews_for_scan(conn, scan_id)
+    decisions = [
+        review.decision for review in (*reviews.findings.values(), *reviews.images.values())
+    ]
+    decided = {
+        finding_id for finding_id, review in reviews.findings.items() if review.decision is not None
+    }
+    checked = sum(
+        len(decided.intersection(row.finding_ids)) for row in rows if row.pipeline != "image"
+    ) + sum(review.decision is not None for review in reviews.images.values())
+    return {
+        "to_report": decisions.count("report"),
+        "repeats": decisions.count("repeat"),
+        "not_checked": max(0, sum(row.occurrence_count for row in rows) - checked),
     }
 
 

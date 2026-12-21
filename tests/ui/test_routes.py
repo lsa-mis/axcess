@@ -1692,7 +1692,18 @@ def test_export_xlsx_route(client: TestClient, seeded_db: tuple[object, object, 
     assert "spreadsheetml.sheet" in resp.headers["content-type"]
     assert f'filename="scan_{scan_id}.xlsx"' in resp.headers["content-disposition"]
     assert resp.content[:2] == b"PK"  # a real .xlsx (zip) body
-    assert load_workbook(BytesIO(resp.content)).sheetnames[0] == "Summary"
+    # The LSA audit report: the team's cover first, a final has no notice.
+    # Nobody has reviewed the seeded report, so no issue type has a sheet.
+    assert load_workbook(BytesIO(resp.content)).sheetnames == [
+        "Cover Sheet",
+        "Summary",
+        "Issues Overview",
+        "Reference",
+        "AI agent data",
+        "About this file",
+        "Criterion details",
+        "Criterion lists",
+    ]
 
 
 def test_export_its_route(client: TestClient, seeded_db: tuple[object, object, int]) -> None:

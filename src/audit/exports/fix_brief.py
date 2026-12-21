@@ -25,7 +25,7 @@ Rules it keeps, as decided on the task board (Asana 1220313732698508):
   stays outside, so the agent can tell instructions from data. That
   includes headings: an Alfa issue type's title in the app quotes what the
   check reported about a page, so the brief's heading is made from the
-  rule's name and id alone (:func:`_heading`), and a description that
+  rule's name and id alone (:func:`issue_heading`), and a description that
   Axcess did not write is fenced (PR #58 review).
 * **Always redacted.** It reuses PR #58's :mod:`audit.exports.redaction`
   rather than a second redactor: every scanned value goes through
@@ -123,7 +123,8 @@ _IMPACT_LABELS = {
     "moderate": "Moderate",
     "minor": "Minor",
 }
-_CUT_MARK = " [cut short]"
+#: Ends a scanned value that was cut to size, so a reader can tell.
+CUT_MARK = " [cut short]"
 
 #: The name the brief tells the agent to save the check script under.
 CHECK_SCRIPT_NAME = "axcess_check.py"
@@ -286,7 +287,7 @@ def _issue_section(
     """The issue type's Markdown, and its places for the checks data block."""
 
     meta = issues_mod.rule_meta_for(row, rules)
-    lines = [f"### {index}. {_heading(row)}", ""]
+    lines = [f"### {index}. {issue_heading(row)}", ""]
 
     facts = [f"How sure: {REVIEW_LANE_LABELS.get(row.review_lane, row.review_lane)}"]
     if row.impact:
@@ -385,7 +386,7 @@ def _issue_section(
 _ALFA_RULE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$")
 
 
-def _heading(row: issues_mod.IssueRow) -> str:
+def issue_heading(row: issues_mod.IssueRow) -> str:
     """The issue type's heading, written from the rule's identity only.
 
     A heading sits outside every fence, where the agent reads text as
@@ -723,7 +724,7 @@ def _scanned(value: str | None, limit: int, *, url: bool = False) -> str:
     text = redact_url(text) if url else redact_text(text)
     text = " ".join(text.split())
     if len(text) > limit:
-        text = text[: limit - len(_CUT_MARK)].rstrip() + _CUT_MARK
+        text = text[: limit - len(CUT_MARK)].rstrip() + CUT_MARK
     return text
 
 
@@ -776,11 +777,13 @@ __all__ = [
     "BRIEF_FILE_NAME",
     "CHECK_SCRIPT",
     "CHECK_SCRIPT_NAME",
+    "CUT_MARK",
     "DATA_FENCE_LABEL",
     "MAX_BRIEF_CHARS",
     "MAX_ISSUE_TYPES",
     "MAX_SNIPPET_CHARS",
     "OPEN_STATUSES",
     "axe_version",
+    "issue_heading",
     "render_fix_brief",
 ]

@@ -286,7 +286,10 @@ def _conditional_formatting(ws: Any) -> list[dict[str, Any]]:
 
 def _tables(ws: Any) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
-    for name, table in sorted(ws.tables.items()):
+    # By name, not ``items()``: openpyxl's own ``items()`` gives each table's
+    # range as text ("A5:K20"), not the table.
+    for name in sorted(ws.tables):
+        table = ws.tables[name]
         out[name] = {
             "ref": table.ref,
             "display_name": table.displayName,

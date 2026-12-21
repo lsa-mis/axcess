@@ -50,8 +50,15 @@ from audit.analyzer.alfa_evidence import (
 from audit.exports import interaction_coverage
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import InteractionCoverage
-from audit.exports.redaction import redact_evidence
-from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES_LABEL, REVIEW_LANE_LABELS
+from audit.exports.redaction import redact_evidence, redact_field
+from audit.labels import (
+    CLICK_THROUGH,
+    CLICK_THROUGH_STATES_LABEL,
+    LSA_REPORT,
+    LSA_SHEET_ABOUT,
+    REVIEW_LANE_LABELS,
+)
+from audit.occurrence_reviews import ScanReviews
 from audit.web import issues as issues_mod
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
 from audit.web.screen_reader_checks import plain_text as sr_plain_text
@@ -269,6 +276,27 @@ class IssueLocation:
     # one row per occurrence (the ITS technical review).
     finding_id: int | None = None
     status: str | None = None
+    # The element's code (HTML) as the check saved it, for an export that
+    # shows it beside the locator (the LSA audit report). None for an image
+    # place, which has no element code. In a redacted export it is read from
+    # the redacted copy of the evidence, like ``description``.
+    html_snippet: str | None = None
+    # What the check reported about this place, whole and on one line.
+    # ``detail`` is the same text cut to fit a sentence of the written report
+    # (120 characters), which cuts a contrast result off before its colours.
+    # For an export with room for it (the LSA audit report), which cuts it
+    # itself. In a redacted export it is redacted here, before any reader
+    # cuts it: a cut made first could remove what the redactor needs to see
+    # a secret, such as the end of a quoted form value. None for an image
+    # place.
+    report: str | None = None
+    # Filled only by ``reviewed_locations``. The image as it is placed on this
+    # page (``page_images.id``), the unit a person reviews: one image can be
+    # on several pages, and twice on one.
+    page_image_id: int | None = None
+    # What the person who checked this place wrote about it: "Issue notes" in
+    # the page inspector. Their words, which can quote the page.
+    notes: str = ""
 
 
 @dataclass(frozen=True)
@@ -1027,9 +1055,11 @@ def _dom_state_coverage(interaction: InteractionCoverage) -> list[str]:
                 f"| {page.states} | {page.limit_text} |"
             )
         if len(limited) > _MAX_LIMITED_PAGES:
+            # The LSA audit report lists every one of these pages, with
+            # no cap (lsa_report._about_data).
             lines.append(
                 f"| _…and {len(limited) - _MAX_LIMITED_PAGES} more page(s)_ | | | "
-                f"_see the workbook's {CLICK_THROUGH} sheet_ |"
+                f'_see the "{LSA_SHEET_ABOUT}" sheet of the {LSA_REPORT}_ |'
             )
         lines.append("")
         lines.append(
@@ -1510,9 +1540,15 @@ def _locations_for_ids(
     sample: list[int],
     *,
     redact: bool = False,
+    placements: bool = False,
 ) -> list[IssueLocation]:
     """Load the locations of one batch of a row's finding ids (redacted when
-    asked; see ``_locations_for_row``)."""
+    asked; see ``_locations_for_row``).
+
+    With ``placements``, for an image issue type, ``sample`` holds
+    ``page_images`` ids instead, and each gives its own location: that is
+    the unit a person reviews (:func:`reviewed_locations`).
+    """
     placeholders = ",".join("?" for _ in sample)
     locations: list[IssueLocation] = []
 
@@ -1540,6 +1576,9 @@ def _locations_for_ids(
         for raw in db_rows:
             r = normalize_finding(redact_evidence(dict(raw)) if redact else dict(raw))
             detail = r["failure_summary"] or ""
+            report = " ".join(str(detail).split())
+            if redact and report:
+                report = redact_field(report)
             target = str(r.get("target_display") or r["target_selector"] or "")
             locations.append(
                 IssueLocation(
@@ -1564,6 +1603,8 @@ def _locations_for_ids(
                     revealed_by=str(r["revealed_by"] or "") or None,
                     finding_id=int(r["finding_id"]),
                     status=str(r["status"] or "new"),
+                    html_snippet=str(r["html_snippet"] or "") or None,
+                    report=report or None,
                 )
             )
     else:  # image pipeline
@@ -1574,19 +1615,21 @@ def _locations_for_ids(
         # another report saved, mixing two scans' evidence (AGENTS.md: never
         # mix data from different scan_id values). The issue list's own
         # page query (``issues``) has always kept to one scan.
+        wanted, one_per = ("pi.id", "pi.id") if placements else ("f.id", "f.id, p.id")
         db_rows = conn.execute(
             f"""
             SELECT p.url_normalized AS page_url, p.title AS page_title,
                    i.src_url_canonical AS image_url,
                    pi.above_fold AS above_fold, pi.position AS position,
+                   pi.id AS page_image_id,
                    f.id AS finding_id, f.status AS status
               FROM findings f
               JOIN images i ON i.id = f.image_id
               JOIN page_images pi ON pi.image_id = i.id
               JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
-             WHERE f.id IN ({placeholders})
-             GROUP BY f.id, p.id
-            """,  # noqa: S608, placeholders are int-only
+             WHERE {wanted} IN ({placeholders})
+             GROUP BY {one_per}
+            """,  # noqa: S608, fixed column names, and placeholders are int-only
             tuple(sample),
         ).fetchall()
         for r in db_rows:
@@ -1604,23 +1647,84 @@ def _locations_for_ids(
                     detail=None,
                     finding_id=int(r["finding_id"]),
                     status=str(r["status"] or "new"),
+                    page_image_id=int(r["page_image_id"]) if placements else None,
                 )
             )
     return locations
 
 
-def issue_locations(
-    conn: sqlite3.Connection,
-    row: Any,
-    *,
-    limit: int | None = MAX_LOCATIONS_PER_CARD,
-    redact: bool = False,
-) -> tuple[list[IssueLocation], int]:
-    """Expose retained locations for review-only rows that have no issue card.
+@dataclass(frozen=True)
+class ReviewedLocations:
+    """One issue type's occurrences, by what a person decided about each.
 
-    ``limit=None`` returns every occurrence (the ITS review lists each one).
+    The decision is the page inspector's "Checked by a person" choice
+    (:mod:`audit.occurrence_reviews`), not the occurrence's status.
     """
-    return _locations_for_row(conn, row, limit=limit, redact=redact)
+
+    #: "Checked: a problem to report", each with its issue notes. Occurrences
+    #: still open come first, each half in the order the scan recorded them.
+    to_report: list[IssueLocation]
+    #: How many are "Checked: a repeat of one already reported".
+    repeats: int
+    #: How many nobody has checked yet, of those the Issues table counts.
+    not_checked: int
+
+
+def reviewed_locations(
+    conn: sqlite3.Connection, row: Any, reviews: ScanReviews, *, redact: bool = False
+) -> ReviewedLocations:
+    """Split a row's occurrences by a person's review, and locate the ones to report.
+
+    For an export that lists only what a person chose to report (the LSA
+    audit report). It counts what the ITS technical review counts: an
+    element the Issues table lists once, on the first page it was found, can
+    still be reviewed on a later page (``repeat_finding_ids``), and an image
+    is reviewed where it is placed on a page, not once for the image.
+
+    There is no limit: each one to report was decided by hand, one at a time.
+    """
+    image = row.pipeline == "image"
+    counted: tuple[int, ...]
+    if image:
+        counted = tuple(
+            int(found[0])
+            for found in conn.execute(
+                """
+                SELECT pi.id
+                  FROM findings f
+                  JOIN page_images pi ON pi.image_id = f.image_id
+                  JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
+                 WHERE f.id IN (SELECT value FROM json_each(?))
+                 ORDER BY pi.id
+                """,
+                (json.dumps(list(row.finding_ids)),),
+            )
+        )
+        reviewed, ids = reviews.images, counted
+    else:
+        counted = tuple(row.finding_ids)
+        reviewed, ids = reviews.findings, (*counted, *row.repeat_finding_ids)
+    decisions = {
+        occurrence: reviewed[occurrence].decision for occurrence in ids if occurrence in reviewed
+    }
+    order = [occurrence for occurrence in ids if decisions.get(occurrence) == "report"]
+
+    located: dict[int, IssueLocation] = {}
+    for start in range(0, len(order), _LOCATION_BATCH):
+        for location in _locations_for_ids(
+            conn, row, order[start : start + _LOCATION_BATCH], redact=redact, placements=image
+        ):
+            occurrence = location.page_image_id if image else location.finding_id
+            if occurrence is not None:
+                located[occurrence] = replace(location, notes=reviewed[occurrence].notes)
+    to_report = [located[occurrence] for occurrence in order if occurrence in located]
+    # The sort is stable, so each half keeps the order above.
+    to_report.sort(key=lambda location: location.status not in _OPEN_STATUSES)
+    return ReviewedLocations(
+        to_report=to_report,
+        repeats=sum(decision == "repeat" for decision in decisions.values()),
+        not_checked=sum(decisions.get(occurrence) is None for occurrence in counted),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2036,11 +2140,13 @@ __all__ = [
     "DroppedFinding",
     "FixOption",
     "IssueLocation",
+    "ReviewedLocations",
     "card_markdown",
     "fix_options_for",
     "load_report_rules",
     "plain_text",
     "render_audit_report",
+    "reviewed_locations",
 ]
 
 # Keep the collector types imported, re-exported through the public
