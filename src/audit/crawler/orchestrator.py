@@ -1656,8 +1656,21 @@ class _LazyJs:
         self._headless = headless
         self._minimized = minimized
         self._minimized_windows = minimized_windows
+        # One browser per crawl. Without the lock, every worker that asked
+        # while the browser was still starting started a browser of its own:
+        # a continued scan's queue is full from its first moment, so all its
+        # workers ask at once. Only the last one was kept and closed, and in
+        # "Open but minimized" each opened a window per worker, so 10 workers
+        # left 100 windows open (2026-12-21).
+        self._starting = asyncio.Lock()
 
     async def get(self) -> JsFetcher:
+        if self._fetcher is not None:
+            return self._fetcher
+        async with self._starting:
+            return await self._start()
+
+    async def _start(self) -> JsFetcher:
         if self._fetcher is None:
             if self._checks is None:
                 raise RuntimeError("A crawl that builds its own page fetcher needs its checks")
