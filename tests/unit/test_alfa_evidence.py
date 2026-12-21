@@ -17,7 +17,7 @@ from audit.analyzer.alfa_evidence import (
 )
 from audit.db import repo
 from audit.evaluation import get_page_evidence
-from audit.exports.audit_report import issue_locations
+from audit.exports.audit_report import _locations_for_row
 from audit.exports.collector import collect_scan
 from audit.exports.jira_export import render_jira_csv
 from audit.exports.markdown_report import render_markdown
@@ -142,7 +142,7 @@ def test_legacy_normalization_is_consistent_without_mutating_storage(
             exported_link
             == f"https://audit.example/app/scans/{scan}/pages/{page}#finding-{finding_id}"
         )
-    locations, _ = issue_locations(tmp_db, row)
+    locations, _ = _locations_for_row(tmp_db, row)
     assert locations[0].description == "Text “Same”"
     assert locations[0].selector == "Text “Same”"
     assert "background sizing" in locations[0].detail

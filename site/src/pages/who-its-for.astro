@@ -61,8 +61,9 @@ const headings = [
        work only on an image's own page, routes/FindingDetail.tsx), no "who
        decided" (status history stores no person's identity), and no manual
        review matrix in the app for ordinary scans (the old
-       /scans/:id/manual-checks route now redirects, App.tsx); the written
-       report's checklist replaces it (exports/audit_report.py). -->
+       /scans/:id/manual-checks route now redirects, App.tsx); the Coverage
+       page's "What you still check" replaces it
+       (components/coverage/ChecksView.tsx). -->
   <ul>
     <li>A grouped issue table, sorted by priority, as soon as a scan finishes. It shows only that report's results.</li>
     <li>For each issue: how sure Axcess is (Mostly sure, Not sure or For information), the abilities it affects, such as vision, and the evidence, side by side.</li>
@@ -71,7 +72,7 @@ const headings = [
       need a short reason, kept with the report.
     </li>
     <li>
-      For Web Content Accessibility Guidelines (WCAG) criteria that no check covers, a list in the written report of what
+      For Web Content Accessibility Guidelines (WCAG) criteria that no check covers, a list on the Coverage page of what
       a person needs to test.
     </li>
     <li>A comparison with an earlier report, so you spend your time on what changed.</li>
@@ -90,13 +91,13 @@ const headings = [
   <!-- Changed from the old page: "grouped by cause" is not true; Axcess
        groups occurrences by the check that found them (docs/glossary.md
        "Root cause"). The Jira file is a command-line export only
-       (cli.py --format jira; the app's Export menu lists four formats,
-       ExportMenu.tsx). -->
+       (cli.py --format jira; the app's Export report menu lists two Excel
+       files, ExportMenu.tsx). -->
   <ul>
     <li>Plain-language steps to fix each issue, written for the person making the change.</li>
     <li>The exact page, the element locator (CSS selector) and the element code (HTML), so there is no hunting.</li>
     <li>A "Done when" note, so you know when the fix is complete.</li>
-    <li>An Excel issue list with links you can click, and a file you can import into Jira from the command line.</li>
+    <li>An Excel audit report of the problems a person checked, with links you can click, and a file you can import into Jira from the command line.</li>
     <li>Every page an issue appears on, in one place, so you can spot a problem that comes from one shared template.</li>
   </ul>
 
@@ -105,14 +106,14 @@ const headings = [
   <p class="job"><strong>The job:</strong> know how well the site was checked, what to fix first, and whether it is getting better.</p>
   <h3>What you get</h3>
   <!-- Changed from the old page: there is no "Who's Affected" view in the
-       app. Each issue lists who it affects ("Affects", IssueEvidence.tsx),
-       and the written report has a "Who is affected" section
-       (audit_report.py). Priority combines impact with spread
+       app. Each issue lists who it affects ("Affects", IssueEvidence.tsx).
+       What was checked is on the Excel report's "About this file" sheet
+       (exports/lsa_report.py). Priority combines impact with spread
        (docs/glossary.md "Priority"). -->
   <ul>
-    <li>A written report that starts with what was checked: the start page, the WCAG version and level, the pages and the checks used.</li>
+    <li>An Excel audit report that says what was checked: the start page, the WCAG version and level, the pages and the checks used.</li>
     <li>Issues ranked by priority, which combines how badly a problem affects people with how many pages it is on.</li>
-    <li>A "Who is affected" section that counts the issues affecting each ability: vision, hearing, movement (motor) and thinking (cognition).</li>
+    <li>For each issue, the abilities it affects: vision, hearing, movement (motor) or thinking (cognition).</li>
     <li>A plain list of which WCAG criteria Axcess's checks help with, and which a person still needs to test.</li>
     <li>A trend chart across reports, instead of a new number each time that can't be compared.</li>
   </ul>

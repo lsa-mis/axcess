@@ -1027,6 +1027,10 @@ export default function InspectorRoute() {
     });
     // The issue's counts (checked, reported) feed "Mark … as repeats".
     void queryClient.invalidateQueries({ queryKey: ["issue-detail", scan, issueKey] });
+    // The Export panel on Issues says how many occurrences its files list,
+    // and how large each file is. Both follow from the reviews.
+    void queryClient.invalidateQueries({ queryKey: ["issues", scan] });
+    void queryClient.invalidateQueries({ queryKey: ["export-options", scan] });
   };
   const reviewSaved = (review: OccurrenceReview) => {
     setSavedReviews((reviews) => ({ ...reviews, [reviewKey]: review }));

@@ -74,11 +74,12 @@ src/audit/
     json_export.py
     jira_export.py
     markdown_report.py        evidence inventory
-    xlsx_export.py            remediation workbook
+    lsa_report.py             LSA audit report (format xlsx): the College of LSA's form, filled in
+                              (its formulas: tests/support/sheet_calc.py)
     its_review.py             U-M ITS Technical Review template, filled in
     templates/                the ITS template, kept as the team supplied it
     audit_report.py           audit report (Markdown)
-    interaction_coverage.py   click-through coverage text (workbook, audit report, Jira)
+    interaction_coverage.py   click-through coverage text (LSA audit report, audit report, Jira)
     webhook.py                env-gated webhook; nothing calls it yet
 
   web/
@@ -230,8 +231,8 @@ The command line differs from the app's New scan form in a few ways:
 
 1. Write a renderer in `src/audit/exports/<fmt>_export.py`. The CSV, JSON,
    Jira, and Markdown renderers take the `ExportScan` from
-   `collector.collect_scan`; the workbook and audit report also need the live
-   connection.
+   `collector.collect_scan`; the LSA audit report, the ITS technical review,
+   the fix brief and the audit report also need the live connection.
 2. Register it in `audit.web.server`: `_EXPORT_RENDERERS`,
    `_EXPORT_MEDIA_TYPES`, and `_EXPORT_EXTENSIONS`.
 3. Teach `label_draft_export` in `audit.web.export_readiness` how to mark a
@@ -241,8 +242,12 @@ The command line differs from the app's New scan form in a few ways:
 5. Add it to `EXPORT_EXTENSIONS` in `tests/support/export_render.py`.
    `tests/unit/test_export_goldens.py` fails until the test harness renders
    every route format.
-6. If the app should offer it, add it to `FORMATS` in
-   `src/audit/web/frontend/src/components/ExportMenu.tsx`.
+6. If the app should offer it, add it to `PANEL_FORMATS` in
+   `audit.web.export_options`, `ExportFormat` in `api/types.ts`, its name and
+   hint in `lib/terms.ts`, and `FORMATS` in `components/ExportMenu.tsx`. The
+   panel offers only files that hold nothing but what a person checked as a
+   problem to report (the developer's decision, 2026-12-21): use
+   `audit_report.reviewed_locations`.
 7. Record the golden files with `AUDIT_UPDATE_GOLDEN=1` (see
    [Testing](#testing)), review the diff, then run the tests again without it.
 
@@ -398,7 +403,7 @@ The review app is the React app; there are no server-rendered pages.
   `tests/integration/test_semantic_pipeline.py`. Both are skipped by default.
 - **Golden files.** Exports and the API contract are pinned under
   `tests/unit/golden/` and `tests/ui/golden/`, including the draft export
-  diffs and a fingerprint of the workbook. `AUDIT_UPDATE_GOLDEN=1` rewrites
+  diffs and a fingerprint of each workbook. `AUDIT_UPDATE_GOLDEN=1` rewrites
   them after an intentional change. `tests/unit/test_export_goldens.py` and
   the API contract tests then fail on purpose, so review `git diff`, and run
   the tests again without the variable. Both refuse to rewrite anything when

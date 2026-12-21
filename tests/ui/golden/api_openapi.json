@@ -2665,7 +2665,7 @@
     "/api/scans/{scan_id}/exports": {
       "get": {
         "summary": "Export Options",
-        "description": "Name, size and draft state of each file the Export panel offers.\n\nEach file is rendered exactly as the download route renders it, with\nthe draft acknowledged as the panel's links acknowledge it, and then\nmeasured. That costs a full render per format (about 1.5 s in total\nfor a 1,718-page scan), which is why the panel asks only when opened.",
+        "description": "Name, size and draft state of each file the Export panel offers.\n\nEach file is rendered exactly as the download route renders it, with\nthe draft acknowledged as the panel's links acknowledge it, and then\nmeasured. That costs a full render per format, which is why the panel\nasks only when opened.",
         "operationId": "export_options_api_scans__scan_id__exports_get",
         "parameters": [
           {
@@ -3342,11 +3342,7 @@
       },
       "ExportFormatOption": {
         "properties": {
-          "format": {
-            "type": "string",
-            "enum": ["xlsx", "its", "audit", "brief", "csv", "json"],
-            "title": "Format"
-          },
+          "format": {"type": "string", "enum": ["xlsx", "its"], "title": "Format"},
           "filename": {"type": "string", "title": "Filename"},
           "size_bytes": {"type": "integer", "title": "Size Bytes"}
         },

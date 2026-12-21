@@ -12,7 +12,6 @@ from rich.console import Console
 from rich.table import Table
 
 from audit.ai.model_client import endpoint_from_settings
-from audit.blob_store import BlobStore
 from audit.config import get_settings
 from audit.crawler import url_policy
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, run_crawl
@@ -22,8 +21,8 @@ from audit.exports.csv_export import render_csv
 from audit.exports.its_review import render_its_review
 from audit.exports.jira_export import render_jira_csv
 from audit.exports.json_export import render_json
+from audit.exports.lsa_report import render_lsa_report
 from audit.exports.markdown_report import render_markdown
-from audit.exports.xlsx_export import render_xlsx
 from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATE
 from audit.protected.companion import (
     CompanionCrawlStats,
@@ -729,7 +728,13 @@ def export(
     ] = None,
     fmt: Annotated[
         str,
-        typer.Option("--format", "-f", help="csv | json | jira | markdown | xlsx | its"),
+        typer.Option(
+            "--format",
+            "-f",
+            help="csv | json | jira | markdown | xlsx (LSA audit report) | its (ITS "
+            "technical review). xlsx and its list only what a person checked as a "
+            "problem to report.",
+        ),
     ] = "csv",
     output: Annotated[
         Path | None,
@@ -744,7 +749,7 @@ def export(
         typer.Option("--ui-base", help="Base URL used in deep links inside exports."),
     ] = "http://127.0.0.1:8765",
 ) -> None:
-    """Write a scan's findings to CSV, JSON, Jira CSV, or a Markdown report."""
+    """Write one report to a file: CSV, JSON, Jira CSV, Markdown or an Excel form."""
     fmt_lower = fmt.lower()
     if fmt_lower not in _EXPORT_FORMATS:
         console.print(
@@ -780,9 +785,10 @@ def export(
         scan = collect_scan(conn, scan_id, ui_base_url=ui_base)
         rendered: str | bytes
         if fmt_lower == "xlsx":
-            # xlsx builds its issue table live from the open connection;
-            # the blob store lets it embed per-finding evidence screenshots.
-            rendered = render_xlsx(scan, conn=conn, blob_store=BlobStore(get_settings().blob_dir))
+            # The LSA audit report: what a person checked as a problem to
+            # report, with each issue type's link back to the Axcess at
+            # --ui-base.
+            rendered = render_lsa_report(scan, conn=conn, ui_base_url=ui_base)
         elif fmt_lower == "its":
             # The U-M ITS Accessibility Team's template, filled in.
             rendered = render_its_review(scan, conn=conn)

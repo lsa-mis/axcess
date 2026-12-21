@@ -271,8 +271,8 @@ export default function PagesVisitedRoute() {
         // The server refuses those too.
         //
         // Rejected: a row in Export report (ExportMenu). That panel's files
-        // all cover the whole report, and it lives on Issues, a screen away
-        // from this list.
+        // list what a person checked, not pages, and it lives on Issues, a
+        // screen away from this list.
         actions={
           scan.status !== "running" && !scan.protection && data.total > 0 ? (
             <FileDownload

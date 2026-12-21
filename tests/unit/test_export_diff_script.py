@@ -66,9 +66,10 @@ def test_render_twice_compares_identical_and_changes_are_caught(
         f"{stem}_DRAFT.xlsx.json",
         "manifest.json",
     } <= names
-    # The blob store reached the workbook: its evidence screenshots are in.
+    # The LSA audit report (format xlsx since 2026-12-21) embeds no
+    # screenshots, even with a blob store that holds the scan's evidence.
     fingerprint = json.loads((left / f"{stem}.xlsx.json").read_text())
-    assert sum(len(sheet["images"]) for sheet in fingerprint["sheets"]) == 2
+    assert sum(len(sheet["images"]) for sheet in fingerprint["sheets"]) == 0
     manifest = json.loads((left / "manifest.json").read_text())
     assert manifest["blob_dir"] == str(blobs.resolve())
     assert len(manifest["snapshot"]["sha256"]) == 64

@@ -7,6 +7,7 @@ refusals.
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from .test_routes import _complete_evaluation
@@ -30,25 +31,30 @@ def test_sizes_and_names_match_the_draft_downloads(
     body = response.json()
     assert body["scan_id"] == scan_id
     assert body["draft"] is True
-    assert [option["format"] for option in body["formats"]] == [
-        "xlsx",
-        "its",
-        "audit",
-        "brief",
-        "csv",
-        "json",
-    ]
+    assert [option["format"] for option in body["formats"]] == ["xlsx", "its"]
     for option in body["formats"]:
         filename, size = _downloaded(client, scan_id, option["format"])
         assert option["filename"] == filename
-        # The fix brief is always the redacted copy.
-        assert ("_DRAFT_REDACTED." if option["format"] == "brief" else "_DRAFT.") in filename
-        if option["format"] in {"xlsx", "its"}:
-            # A workbook is a zip whose entries carry their write time, so two
-            # renders can differ by a few bytes; the size is shown as "about".
-            assert abs(option["size_bytes"] - size) <= 64
-        else:
-            assert option["size_bytes"] == size
+        assert "_DRAFT." in filename
+        # A workbook is a zip whose entries carry their write time, so two
+        # renders can differ by a few bytes; the size is shown as "about".
+        assert abs(option["size_bytes"] - size) <= 64
+
+
+@pytest.mark.parametrize("fmt", ["audit", "brief", "csv", "json", "jira", "markdown"])
+def test_the_panel_leaves_out_files_the_route_still_serves(
+    client: TestClient, seeded_db: tuple[object, object, int], fmt: str
+) -> None:
+    """Scripts, and the skill that reads the fix brief, keep their addresses.
+
+    These files hold results nobody has checked, so the panel stopped offering
+    them (the developer's decision, 2026-12-21).
+    """
+    _, _, scan_id = seeded_db
+    offered = client.get(f"/api/scans/{scan_id}/exports").json()["formats"]
+    assert fmt not in {option["format"] for option in offered}
+    _filename, size = _downloaded(client, scan_id, fmt)
+    assert size > 0
 
 
 def test_a_completed_evaluation_offers_final_files(
@@ -64,10 +70,6 @@ def test_a_completed_evaluation_offers_final_files(
     assert {option["filename"] for option in body["formats"]} == {
         f"scan_{scan_id}.xlsx",
         f"scan_{scan_id}.its.xlsx",
-        f"scan_{scan_id}.audit.md",
-        f"scan_{scan_id}_REDACTED.fix-brief.md",
-        f"scan_{scan_id}.csv",
-        f"scan_{scan_id}.json",
     }
 
 

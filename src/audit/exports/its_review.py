@@ -109,17 +109,17 @@ import io
 import json
 import re
 import sqlite3
+from collections.abc import Iterable
 from copy import copy
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
 from importlib import resources
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import yaml
 from openpyxl import load_workbook
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -349,9 +349,26 @@ def _sc_of(text: Any) -> str | None:
     return match.group(1) if match else None
 
 
+#: The characters an .xlsx file cannot hold, because XML cannot
+#: (https://www.w3.org/TR/xml/#charsets): control characters, half of a
+#: surrogate pair, U+FFFE and U+FFFF. openpyxl's own list has the control
+#: characters only. A page can have any of them in its text or its address
+#: ("&#xFFFE;"), and one was enough to make saving the file, and so the whole
+#: download, fail.
+_NOT_IN_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
 def _clean(value: str) -> str:
-    """Drop the control characters a worksheet cell cannot hold."""
-    return str(ILLEGAL_CHARACTERS_RE.sub("", value))
+    """Drop the characters a worksheet cannot hold."""
+    return _NOT_IN_XML.sub("", value)
+
+
+def _link_address(url: str) -> str:
+    """``url`` with those characters percent-encoded, as a browser sends them.
+
+    Dropping one, as in text, would link to another page.
+    """
+    return _NOT_IN_XML.sub(lambda found: quote(found[0], errors="replace"), url)
 
 
 def _put_text(ws: Worksheet, coordinate: str, value: str | None) -> None:
@@ -370,7 +387,7 @@ def _put_text(ws: Worksheet, coordinate: str, value: str | None) -> None:
 def _put_link(ws: Worksheet, coordinate: str, text: str, url: str) -> None:
     """Write ``text`` linked to ``url``, in the cell's own template style."""
     _put_text(ws, coordinate, text)
-    ws[coordinate].hyperlink = url
+    ws[coordinate].hyperlink = _link_address(url)
 
 
 def _scan_date(scan: ExportScan) -> datetime | None:
@@ -420,6 +437,61 @@ def _read_reference(wb: Workbook) -> _Reference:
         if why:
             impact[sc] = str(why).strip()
     return _Reference(criterion=criterion, category=category, affects=affects, impact=impact)
+
+
+@dataclass(frozen=True)
+class ReferenceCell:
+    """One cell of the template's Reference sheet that holds text."""
+
+    coordinate: str
+    text: str
+    #: The page the cell links to (W3C's quick reference for a criterion), or None.
+    link: str | None
+
+
+@dataclass(frozen=True)
+class ReferenceSheet:
+    """The template's Reference sheet as data, for a form that uses the same lists."""
+
+    #: Every cell that holds text, row by row.
+    cells: tuple[ReferenceCell, ...]
+    #: The merged ranges, such as "A5:A16".
+    merged: tuple[str, ...]
+    #: The same sheet indexed by criterion number.
+    index: _Reference
+
+
+@cache
+def reference_sheet() -> ReferenceSheet:
+    """The template's Reference sheet: each cell with text, its link, and the merges.
+
+    The College of LSA's audit report form (``audit.exports.lsa_report``) has
+    a Reference sheet with the same lists: compared cell by cell in December
+    2026, the same text in the same cells and the same 50 links. That export
+    writes its sheet from here, so the categories, criteria and severity
+    levels are kept in one file and the two forms cannot drift apart. Read
+    once: the template does not change while Axcess runs. Nothing here writes
+    to the template or changes what :func:`render_its_review` returns.
+    """
+    source = resources.files(_TEMPLATE_PACKAGE).joinpath(*_TEMPLATE_PATH)
+    wb = load_workbook(io.BytesIO(source.read_bytes()))
+    ws = wb[_REFERENCE]
+    cells = tuple(
+        ReferenceCell(
+            coordinate=cell.coordinate,
+            text=str(cell.value),
+            link=(cell.hyperlink.target or None) if cell.hyperlink is not None else None,
+        )
+        for row in ws.iter_rows()
+        for cell in row
+        # A cell holding only a space (K19 in the template) says nothing.
+        if cell.value is not None and str(cell.value).strip()
+    )
+    return ReferenceSheet(
+        cells=cells,
+        merged=tuple(sorted(str(merged) for merged in ws.merged_cells.ranges)),
+        index=_read_reference(wb),
+    )
 
 
 def _short_name(name: str, limit: int = 40) -> str:
@@ -665,6 +737,38 @@ def _severity(row: issues.IssueRow) -> str | None:
     return None
 
 
+def scan_tools_text(scan: ExportScan, pipelines: Iterable[str], *, in_browser: bool = True) -> str:
+    """What scanned the site, in a sentence or two: the scan, then its checks.
+
+    ``pipelines`` are the checks behind the issue types the caller lists. A
+    rule check (axe or Alfa) is named whenever it checked a page, since the
+    scan records that; any other check is named only when it is in
+    ``pipelines``, because nothing else in a scan says it ran. Each check has
+    its interface name (``_CHECK_LABEL``), rule checks first. Shared with the
+    LSA audit report, so both forms describe the scan in the same words.
+
+    ``in_browser`` is False for a scan run as New scan's "Fast scan without a
+    browser", which reads page code and opens no browser. The LSA audit
+    report passes what the scan's saved settings say. The ITS review does
+    not pass it, so its sentence is unchanged; for such a scan it still says
+    "in a Chromium browser" (reported to the developer, December 2026).
+    """
+    checks: list[str] = []
+    if scan.axe_pages_scanned:
+        checks.append(_CHECK_LABEL["axe"])
+    if scan.alfa_pages_scanned:
+        checks.append(_CHECK_LABEL["alfa"])
+    for pipeline in pipelines:
+        label = _CHECK_LABEL.get(pipeline)
+        if label and label not in checks:
+            checks.append(label)
+    how = "in a Chromium browser" if in_browser else "as a fast scan without a browser"
+    tools = f"Axcess automated scan, WCAG {scan.wcag_version} Level {scan.axe_level}, {how}."
+    if checks:
+        tools += " Checks with results: " + ", ".join(checks) + "."
+    return tools
+
+
 def _fill_coversheet(
     ws: Worksheet,
     scan: ExportScan,
@@ -682,21 +786,7 @@ def _fill_coversheet(
     # Login info (B18) is left for the team. A sign-in scan is an ordinary
     # report with no record that it signed in, so the scan cannot say.
 
-    checks: list[str] = []
-    if scan.axe_pages_scanned:
-        checks.append(_CHECK_LABEL["axe"])
-    if scan.alfa_pages_scanned:
-        checks.append(_CHECK_LABEL["alfa"])
-    for item in rows:
-        label = _CHECK_LABEL.get(item.issue.pipeline)
-        if label and label not in checks:
-            checks.append(label)
-    tools = (
-        f"Axcess automated scan, WCAG {scan.wcag_version} Level {scan.axe_level}, "
-        "in a Chromium browser."
-    )
-    if checks:
-        tools += " Checks with results: " + ", ".join(checks) + "."
+    tools = scan_tools_text(scan, (item.issue.pipeline for item in rows))
     tools += "\nAdd the screen readers, browsers and tools the team used for manual testing."
     _put_text(ws, "B19", tools)
 
@@ -821,17 +911,19 @@ def _fill_info_links(wb: Workbook, links: dict[str, str]) -> int:
     return row
 
 
-def _criterion_list_formula(r: int, k: int) -> str:
+def _criterion_list_formula(r: int, k: int, *, sheet: str = _FINDINGS, column: str = "D") -> str:
     """The ``k``-th criterion under Findings Issues row ``r``'s Category, else "".
 
     ``MATCH`` finds the Category's column in Reference row 4 and ``INDEX``
     takes the ``k``-th cell below it. ``&""`` turns an empty cell into ""
     (Excel would show 0), and ``IFERROR`` gives "" when the row has no
-    Category or one Reference does not name.
+    Category or one Reference does not name. The LSA audit report's Criterion
+    dropdown uses the same formula, on its own ``sheet`` and Category
+    ``column``.
     """
     criteria = f"{_REFERENCE}!$B${_FIRST_CRITERION_ROW}:$K${_LAST_CRITERION_ROW}"
     categories = f"{_REFERENCE}!$B${_CATEGORY_ROW}:$K${_CATEGORY_ROW}"
-    pick = f"MATCH('{_FINDINGS}'!$D{r},{categories},0)"
+    pick = f"MATCH('{sheet}'!${column}{r},{categories},0)"
     return f'=IFERROR(INDEX({criteria},{k},{pick})&"","")'
 
 

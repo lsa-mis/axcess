@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from support.rich_scan import seed_rich_scan
+from support.rich_scan import seed_rich_reviews, seed_rich_scan
 from test_audit_report import _scan_with_real_findings  # tests/unit on sys.path
 
 from audit import evaluation
@@ -17,6 +17,7 @@ from audit.occurrence_reviews import (
     ReviewError,
     ReviewScopeError,
     reviews_for_page,
+    reviews_for_scan,
     save_review,
 )
 from audit.web import issues
@@ -235,6 +236,42 @@ def test_notes_and_requests_are_bounded_and_redacted(tmp_db: sqlite3.Connection)
     assert "abcdefghijklmnopqrstuvwxyz0123456789" not in saved.notes
     stored = tmp_db.execute("SELECT notes FROM occurrence_reviews").fetchone()[0]
     assert stored == saved.notes
+
+
+def test_reports_reviews_and_counts_stay_in_their_own_report(tmp_db: sqlite3.Connection) -> None:
+    """What the Export panel counts, and what its files list, for one report only."""
+    scan_id = seed_rich_scan(tmp_db)
+    other = seed_rich_scan(tmp_db)
+    seed_rich_reviews(tmp_db, scan_id)
+
+    reviews = reviews_for_scan(tmp_db, scan_id)
+    assert sorted(str(r.decision) for r in reviews.findings.values()) == [
+        "repeat",
+        "report",
+        "report",
+        "report",
+    ]
+    assert [r.decision for r in reviews.images.values()] == ["report"]
+    finding_id, _page = _finding(tmp_db, scan_id, "color-contrast")
+    assert reviews.findings[finding_id].notes == "Muted grey text on white fails contrast."
+
+    rows = issues.list_issues(tmp_db, scan_id)
+    total = sum(row.occurrence_count for row in rows)
+    assert issues.review_counts(tmp_db, scan_id, rows) == {
+        "to_report": 4,
+        "repeats": 1,
+        "not_checked": total - 5,
+    }
+    assert not reviews_for_scan(tmp_db, other).findings
+    other_rows = issues.list_issues(tmp_db, other)
+    assert issues.review_counts(tmp_db, other, other_rows)["not_checked"] == total
+
+    # A decision taken back is not checked again.
+    tmp_db.execute("UPDATE occurrence_reviews SET decision = NULL")
+    assert issues.review_counts(tmp_db, scan_id, rows)["not_checked"] == total
+    # A database from before reviews were kept has none, and still answers.
+    tmp_db.execute("DROP TABLE occurrence_reviews")
+    assert issues.review_counts(tmp_db, scan_id, rows)["to_report"] == 0
 
 
 def test_deleting_a_report_deletes_its_reviews(tmp_db: sqlite3.Connection) -> None:

@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 from audit.exports.redaction import REDACTION_NOTICE
+from audit.occurrence_reviews import save_review
 
 from ._seed_evidence import add_screenshot_finding
 
@@ -25,6 +26,29 @@ _PHONE = "555-123-4567"
 _FIELD_VALUE = "4111 1111 1111 1111"
 _SELECTOR = "form#pay input[name=card]"
 _FORMATS = ("xlsx", "audit", "csv", "json", "markdown", "jira")
+
+
+def _report_seeded(db_path: Path, scan_id: int) -> None:
+    """Check each seeded occurrence as a problem to report.
+
+    The LSA audit report lists nothing else, so without this its checks below
+    would pass on an empty form.
+    """
+    with sqlite3.connect(db_path) as conn:
+        for finding_id, page_id in conn.execute(
+            "SELECT id, page_id FROM page_a11y_findings "
+            "WHERE scan_id = ? AND target_hash LIKE 'seeded-%'",
+            (scan_id,),
+        ).fetchall():
+            save_review(
+                conn,
+                scan_id=scan_id,
+                page_id=page_id,
+                a11y_finding_ids=[finding_id],
+                page_image_ids=[],
+                decision="report",
+                notes="",
+            )
 
 
 def _seed_private_details(db_path: Path, scan_id: int) -> None:
@@ -55,6 +79,7 @@ def _seed_private_details(db_path: Path, scan_id: int) -> None:
                 f"Fix any of the following: Form element for {_EMAIL} has no label",
             ),
         )
+    _report_seeded(db_path, scan_id)
 
 
 def _text_of(fmt: str, content: bytes) -> str:
@@ -92,6 +117,8 @@ def test_redacted_download_removes_private_details_and_keeps_what_a_fix_needs(
     assert "X-Axcess-Export-Redaction" not in full.headers
     if _EMAIL in full_text:
         assert _EMAIL not in text
+    if fmt == "xlsx":
+        assert _EMAIL in full_text and _SELECTOR in full_text
     assert _FIELD_VALUE not in text
     assert _PHONE not in text
     assert "[redacted" in text or _EMAIL not in full_text
@@ -124,9 +151,16 @@ def test_redacted_json_is_still_valid_and_marked(
     )
 
 
-def test_redacted_workbook_leaves_out_screenshots(
+def test_lsa_audit_report_holds_no_screenshots(
     client: TestClient, seeded_db: tuple[Path, Path, int]
 ) -> None:
+    """Text in a screenshot cannot be redacted, and the LSA audit report has none.
+
+    The issue workbook it replaced (December 2026) embedded screenshots and
+    left them out of a redacted copy. The LSA audit report never embeds one,
+    even when the scan saved screenshot evidence; the redaction pass still
+    removes any picture a workbook holds.
+    """
     db_path, blob_dir, scan_id = seeded_db
     add_screenshot_finding(db_path, blob_dir, scan_id)
 
@@ -137,7 +171,7 @@ def test_redacted_workbook_leaves_out_screenshots(
         workbook = load_workbook(io.BytesIO(response.content))
         return sum(len(sheet._images) for sheet in workbook.worksheets)
 
-    assert picture_count(redact=False) > 0
+    assert picture_count(redact=False) == 0
     assert picture_count(redact=True) == 0
 
 
@@ -175,16 +209,7 @@ def test_export_options_describe_the_redacted_files(
     assert plain["redacted"] is False
     assert redacted["redacted"] is True
     for option in redacted["formats"]:
-        assert option["filename"].endswith(
-            {
-                "xlsx": ".xlsx",
-                "its": ".xlsx",
-                "audit": ".audit.md",
-                "brief": ".fix-brief.md",
-                "csv": ".csv",
-                "json": ".json",
-            }[option["format"]]
-        )
+        assert option["filename"].endswith(".xlsx")
         assert "_REDACTED." in option["filename"]
         response = client.get(
             f"/api/scans/{scan_id}/export/{option['format']}",
@@ -194,10 +219,7 @@ def test_export_options_describe_the_redacted_files(
         assert option["filename"] == filename
         # Both workbooks are re-saved by the redaction pass, which stamps the
         # time, so their sizes can differ by a few bytes between renders.
-        if option["format"] in {"xlsx", "its"}:
-            assert abs(option["size_bytes"] - len(response.content)) <= 64
-        else:
-            assert option["size_bytes"] == len(response.content)
+        assert abs(option["size_bytes"] - len(response.content)) <= 64
 
 
 def test_an_unknown_report_is_still_refused_when_redacting(client: TestClient) -> None:
@@ -233,15 +255,16 @@ def _seed_finding(
             """,
             (page_id, scan_id, rule_id, selector, f"seeded-{rule_id}", html_snippet),
         )
+    _report_seeded(db_path, scan_id)
 
 
 @pytest.mark.parametrize("fmt", _FORMATS)
 def test_text_typed_into_a_text_box_does_not_reach_a_written_description(
     client: TestClient, seeded_db: tuple[Path, Path, int], fmt: str
 ) -> None:
-    # The written report and the workbook describe an element in a sentence
-    # ("text area containing ..."). The sentence must be made from redacted
-    # evidence: once written, nothing marks its words as a form value.
+    # The written report and the LSA audit report describe an element in a
+    # sentence ("text area containing ..."). The sentence must be made from
+    # redacted evidence: once written, nothing marks its words as a form value.
     db_path, _, scan_id = seeded_db
     _seed_finding(
         db_path,

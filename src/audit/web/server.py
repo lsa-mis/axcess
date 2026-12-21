@@ -101,9 +101,9 @@ from audit.exports.fix_brief import render_fix_brief
 from audit.exports.its_review import render_its_review
 from audit.exports.jira_export import render_jira_csv
 from audit.exports.json_export import render_json
+from audit.exports.lsa_report import render_lsa_report
 from audit.exports.markdown_report import render_markdown
 from audit.exports.redaction import redact_export, scan_locators
-from audit.exports.xlsx_export import render_xlsx
 from audit.labels import (
     CLICK_THROUGH,
     CLICK_THROUGH_STATE,
@@ -739,7 +739,8 @@ _EXPORT_RENDERERS: dict[str, Any] = {
     # the format-validation check (`fmt in _EXPORT_RENDERERS`) accepts them;
     # the values are unused for those formats.
     "audit": render_audit_report,
-    "xlsx": render_xlsx,
+    # The LSA audit report: the College of LSA's audit workbook, filled in.
+    "xlsx": render_lsa_report,
     # The U-M ITS Accessibility Team's Technical Review template, filled in.
     "its": render_its_review,
     # The coding-agent fix brief also needs the live `conn` (it reads the
@@ -3800,6 +3801,7 @@ def create_app(
                 finding_type=[kind for kind in _split_csv(finding_type) if kind in FINDING_TYPES],
                 sort=sort,
             )
+            review_counts = issues_mod.review_counts(conn, scan_id, unfiltered)
         return JSONResponse(
             {
                 "rows": [asdict(r) for r in filtered],
@@ -3819,6 +3821,9 @@ def create_app(
                 # Measured) and what it leaves one click away. The totals
                 # above still describe every row.
                 "default_view_counts": issues_mod.default_view_counts(unfiltered),
+                # What a person has checked so far, over the whole report: the
+                # Export panel's files list only the ones to report.
+                "review_counts": review_counts,
             }
         )
 
@@ -4567,16 +4572,14 @@ def create_app(
             # form value once it is part of a sentence.
             rendered = render_audit_report(scan, conn=conn, redact=redact)
         elif fmt == "xlsx":
-            # Pass the blob store so the Issues Overview sheet can embed
-            # each finding's marked location screenshot as evidence. A
-            # redacted workbook gets none: text in a screenshot cannot be
-            # redacted, so the pictures are never put in.
-            rendered = render_xlsx(
-                scan, conn=conn, blob_store=None if redact else blob_store, redact=redact
-            )
+            # The LSA audit report. Like the written report it writes
+            # sentences from element code, so ``redact`` makes it read a
+            # redacted copy of the evidence. It has no screenshots; the
+            # workbook pass below still removes any picture.
+            rendered = render_lsa_report(scan, conn=conn, redact=redact, ui_base_url=ui_base_url)
         elif fmt == "its":
             # The ITS team's own template. A redacted copy goes through the
-            # same workbook pass as the issue workbook, below.
+            # same workbook pass as the LSA audit report, below.
             rendered = render_its_review(scan, conn=conn)
         elif fmt == "brief":
             # Redacted while it is built (scanned values only), so it skips
@@ -4615,8 +4618,8 @@ def create_app(
 
         Each file is rendered exactly as the download route renders it, with
         the draft acknowledged as the panel's links acknowledge it, and then
-        measured. That costs a full render per format (about 1.5 s in total
-        for a 1,718-page scan), which is why the panel asks only when opened.
+        measured. That costs a full render per format, which is why the panel
+        asks only when opened.
         """
         with get_conn() as conn:
             scan = collect_public_export_scan(conn, scan_id, request)
@@ -4635,7 +4638,6 @@ def create_app(
                 extensions=_EXPORT_EXTENSIONS,
                 render=render,
                 redacted=redact,
-                always_redacted=_ALWAYS_REDACTED_FORMATS,
             )
 
     # The SPA's Export panel downloads from this ``/api/*`` route with

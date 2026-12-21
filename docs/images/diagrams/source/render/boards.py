@@ -601,7 +601,7 @@ def board_code() -> str:
             padding="14px 18px", grid_column="span 2",
         ),
         area("exports/", "Workbook, audit report, CSV, JSON, and more",
-             files(["xlsx_export.py", "audit_report.py"])),
+             files(["lsa_report.py", "audit_report.py"])),
         area("protected/", "Login sessions and protected scans",
              files(["session.py", "egress.py", "companion.py"])),
         area("rules/", "YAML: fix text, coverage, AI models",

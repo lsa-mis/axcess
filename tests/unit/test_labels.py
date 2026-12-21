@@ -76,7 +76,11 @@ def test_every_export_names_the_feature_click_through(
         # The two formats that report Click-Through coverage must name it.
         assert labels.CLICK_THROUGH_STATES in text
     if export_format == "xlsx":
-        assert labels.CLICK_THROUGH in load_workbook(io.BytesIO(rendered)).sheetnames
+        # The LSA audit report gives Click-Through its own heading on its
+        # "About this file" sheet (it has no Click-Through sheet).
+        about = load_workbook(io.BytesIO(rendered))[labels.LSA_SHEET_ABOUT]
+        headings = {cell.value for row in about.iter_rows() for cell in row}
+        assert f"{labels.CLICK_THROUGH}: content behind a click" in headings
 
 
 def test_method_ledger_row_is_labelled_click_through() -> None:

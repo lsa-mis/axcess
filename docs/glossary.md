@@ -100,13 +100,11 @@ One place a problem appears: one element on one page, or in one
 name, that is three occurrences. A report counts these as "476 occurrences",
 and the Issues table counts them in its Issue occurrences column.
 
-- Exports use other words too: the Excel workbook calls each one an
-  Instance, and the CSV, the JSON, and the written report call each one a
-  finding. The workbook's Summary sheet, its Page References sheet, and the
-  heading above the table on the tab for each issue type say occurrence,
-  and so does the list of pages for an image in a Jira ticket and in the
-  Markdown evidence inventory. The data that scripts read uses it too, such
-  as `occurrence_count`.
+- Exports use other words too: the CSV, the JSON, and the written report
+  call each one a finding. The [LSA audit report](#lsa-audit-report) says
+  occurrence, and so does the list of pages for an image in a Jira ticket
+  and in the Markdown evidence inventory. The data that scripts read uses
+  it too, such as `occurrence_count`.
 - From 26 to 28 October 2026 the app called each occurrence an "issue". It
   went back to "occurrence" because people who use Siteimprove know that
   word for each place.
@@ -117,8 +115,10 @@ All the [occurrences](#occurrence) one check found for the same reason (for
 images, the same kind of image with the same [alt text](#alt-text) problem).
 Each issue type is one row in the Issues table, such as "6 issue types". Its name is in the table's Issue type column.
 
-- Exports use other words: the Excel workbook and the written report call a
-  issue type an Issue, and the written report also says issue type.
+- Exports use other words: the written report calls an issue type an
+  Issue, and also says issue type. The [LSA audit report](#lsa-audit-report)
+  keeps its form's column name, "Accessibility Issues identified", and
+  says issue type everywhere else.
 
 ### Issue
 
@@ -205,9 +205,9 @@ Excel exports keep it, for developers.
 
 How badly a problem affects people: Critical, Serious, Moderate, or Minor (for
 local AI checks, this rating shows how confident the model is). Image checks say
-major for Serious and info for Minor, and the workbook and [written
-report](#written-report) show Siteimprove Alfa results, which have no rating, as
-Moderate.
+major for Serious and info for Minor, and the [written
+report](#written-report) shows Siteimprove Alfa results, which have no rating,
+as Moderate.
 
 ### Priority
 
@@ -221,8 +221,7 @@ type is never High: a person must confirm it first.
 Where an [occurrence](#occurrence) stands in review: New, Reviewing, In progress, Fixed,
 Accepted risk (a known problem your team chose not to fix for now), or Not a
 problem (a [false positive](#false-positive)). The last four need a short
-reason. The Excel workbook uses Not Started for New, Resolved for Fixed, and
-Not an Issue for Not a problem.
+reason. The [LSA audit report](#lsa-audit-report) uses the same words.
 
 ### Checked by a person
 
@@ -235,6 +234,9 @@ of this element**:
 - **Checked: a repeat of one already reported**: a real problem, but the same
   as one already reported, such as the same menu on another page. Which
   elements are repeats is the person's call; Axcess does not decide it.
+
+The files in the **Export report** menu list only what is marked **Checked: a
+problem to report**.
 
 It is separate from the [status](#status): In progress means a fix is planned,
 which is a different decision. The **Pages with this issue** table counts it
@@ -837,10 +839,28 @@ up.
 
 ### Written report
 
-The report you download as **Written report (Markdown)** from the **Export
-report** menu. It is a plain text file with headings (Markdown format). The Excel
-workbook is a separate export, **Issue types with fixes (Excel)**, with one
-row for each issue type in its Issues Overview sheet.
+A narrative report of every result, as a plain text file with headings
+(Markdown format). It left the **Export report** menu in December 2026,
+because it also holds results nobody has checked.
+[Other files, for scripts and other tools](reading-your-report.md#other-files-for-scripts-and-other-tools)
+says how to get it.
+
+### LSA audit report
+
+The Excel file you download as **LSA audit report (Excel)** from the
+**Export report** menu. It is the audit report form of the University of
+Michigan College of Literature, Science, and the Arts (LSA), filled in from
+one report. It lists only what a person marked **Checked: a problem to
+report** (see [Checked by a person](#checked-by-a-person)). It has the LSA
+Web Accessibility Team's cover sheet, a summary, a sheet for a tester (Issues
+Overview, one row for each issue type) and a sheet for an AI agent (AI agent
+data, one row for each place). An issue type with more
+than three occurrences to report also gets a sheet of its own, which lists
+them all. Its About this file sheet says what the scan covered and what the
+file left out. Before you give it to an AI agent, download it as a
+[redacted copy](#redacted-copy). Until December 2026 this download was
+**Issue types with fixes (Excel)**, a workbook with a tab for each issue
+type.
 
 ### Local-first
 

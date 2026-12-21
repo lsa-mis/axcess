@@ -6,8 +6,11 @@
 downloads it through the real export route. It lives under ``tests/support``
 so those modules share one seed instead of importing it from each other.
 
-The scan reaches the paths the small image-pipeline fixture does not: more
-issues than the workbook has tabs for, non-card issues on several pages, an
+The scan reaches the paths the small image-pipeline fixture does not. Some
+were made for the issue workbook the LSA audit report replaced in December
+2026 (its tabs, its Page References sheet and its screenshots); they stay
+because the other exports still read the same data: more
+issues than the workbook had tabs for, non-card issues on several pages, an
 inline SVG compared against its text snippet, an axe rule with no
 documentation link, a CSV field holding a bare carriage return, an expert
 evaluation with manual evidence (with and without references), a

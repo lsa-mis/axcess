@@ -49,7 +49,7 @@ branch falls into that `else` and is treated exactly like axe: issue key
 So the moment your migration allows a new `pipeline` value, every row it
 writes is marked Mostly sure. It counts toward the dashboard's Mostly sure tile,
 sorts to the top of the Issues table, and can become an issue card in the audit
-report and the workbook. Meanwhile the issue page looks for its card and its
+report. Meanwhile the issue page looks for its card and its
 pages in the image tables, because `rule_meta_for` and `_pages_for_issue`
 do not know the new value either.
 
@@ -248,17 +248,21 @@ the focus probe is the example instead. Replace `x` with your pipeline name.
       the "What was checked" table links each row to `coverage/#check-<key>`.
 11. **Exports.**
     - In `src/audit/exports/audit_report.py`: `_PIPELINE_LABEL`,
-      `_PIPELINE_COVERAGE`, and the hard-coded pipeline tuples in the location
-      query and in `_methods_line`.
+      `_PIPELINE_COVERAGE`, and the hard-coded pipeline tuple in
+      `_methods_line`. The location query needs no change: every check but
+      the image text check is read from `page_a11y_findings`.
+    - `_CHECK_LABEL` in `src/audit/exports/its_review.py`, the check's
+      interface name as `CHECK_LABEL` in `lib/terms.ts` gives it. The ITS
+      technical review and the LSA audit report name checks from it; a
+      missing entry shows the raw pipeline name.
     - The exports find a row's card with `rule_meta_for` in `issues.py`, the
       same lookup the issue page uses (`_meta_for_row` in `audit_report.py`
       calls it), so a card added for step 7 reaches the audit report and the
-      workbook's fix options with no export change. Adding your pipeline to
+      LSA audit report's fix options with no export change. Adding your pipeline to
       `rule_meta_for` is the only step.
     - Alfa rows use the `alfa_rules:` cards, for guidance only: an Alfa issue
       keeps the title and criterion Alfa reported (`_ALFA_OWN_FIELDS`).
     - `_SOURCE_LABELS` in `jira_export.py` and in `markdown_report.py`.
-    - The workbook reuses `_PIPELINE_LABEL`, so it needs no change of its own.
 12. **Goldens.** `tests/ui/golden/api_openapi.json` pins the pipeline
     enums, and a new probe can also change the export goldens. Regenerate
     them with:

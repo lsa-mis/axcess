@@ -70,12 +70,12 @@ export const QUESTIONS: Question[] = [
     ],
   },
   // Default standard: src/audit/wcag_version.py:3-4. Manual list with steps:
-  // the written report's "Needs manual testing" table
-  // (src/audit/exports/audit_report.py, _wcag_coverage_matrix).
+  // "What you still check" on the app's Coverage page
+  // (src/audit/web/frontend/src/components/coverage/ChecksView.tsx).
   {
     id: "how-much",
     q: "How much does it check?",
-    a: `Axcess has at least one check that helps with ${covered} of the ${total} WCAG 2.2 Level A and AA criteria. That doesn't mean a scan decides those ${covered} on its own, or that a site that passes them meets WCAG. The other ${manualOnly} have no check yet. The written report lists them, with what a person needs to test for each. New scans check against WCAG 2.1 Level AA by default, the current U-M standard, and you can choose 2.2 instead.`,
+    a: `Axcess has at least one check that helps with ${covered} of the ${total} WCAG 2.2 Level A and AA criteria. That doesn't mean a scan decides those ${covered} on its own, or that a site that passes them meets WCAG. The other ${manualOnly} have no check yet. The app's Coverage page lists them, with what you still check for each. New scans check against WCAG 2.1 Level AA by default, the current U-M standard, and you can choose 2.2 instead.`,
     links: [{ href: "/coverage/", text: "See every criterion on What Axcess checks" }],
   },
   {

@@ -765,10 +765,19 @@ def _redact_workbook(rendered: bytes, redactor: _Redactor) -> bytes:
         sheet._images = []
         for row in sheet.iter_rows():
             for cell in row:
-                if isinstance(cell.value, str) and not cell.value.startswith("="):
-                    cell.value = redactor.field(cell.value)
-                elif isinstance(cell.value, str):
+                # What the renderer wrote decides, not how the text starts:
+                # "f" is a formula, anything else is text. A renderer stores
+                # scanned text that starts with "=" (a page titled
+                # "=HYPERLINK(...)") as text so a spreadsheet program does
+                # not run it. Setting a cell's value makes openpyxl decide
+                # the type again from the first character, which would turn
+                # that text into a live formula, so the type is put back.
+                kind = cell.data_type
+                if isinstance(cell.value, str) and kind == "f":
                     cell.value = _redact_formula(cell.value, redactor)
+                elif isinstance(cell.value, str):
+                    cell.value = redactor.field(cell.value)
+                    cell.data_type = kind
                 elif isinstance(cell.value, CellRichText):
                     cell.value = CellRichText(
                         [
@@ -830,10 +839,10 @@ def redact_export(
     """
 
     redactor = _Redactor(locators)
-    # Both workbooks: the issue workbook, and the U-M ITS technical review
-    # (its = the ITS team's template, filled in). The pass is the same for
-    # any workbook: every text cell and link, pictures removed, a notice
-    # sheet first.
+    # Both workbooks: the LSA audit report (format key ``xlsx``) and the U-M
+    # ITS technical review (its = the ITS team's template, filled in). The
+    # pass is the same for any workbook: every text cell and link, pictures
+    # removed, a notice sheet first.
     if export_format in ("xlsx", "its"):
         if not isinstance(rendered, bytes):
             raise TypeError("XLSX exports must be bytes")
