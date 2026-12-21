@@ -546,6 +546,28 @@ def test_scan_text_never_becomes_a_formula(tmp_db: sqlite3.Connection) -> None:
             }, cell.coordinate
 
 
+@pytest.mark.parametrize("character", ["\x01", "\ufffe", "\uffff"])
+def test_a_character_excel_cannot_hold_does_not_stop_the_file(
+    tmp_db: sqlite3.Connection, character: str
+) -> None:
+    """One, in a page's title or address, made the whole download fail.
+
+    openpyxl's own list has the control characters only, not U+FFFE and
+    U+FFFF, which XML cannot hold either (found 2026-12-21).
+    """
+    scan_id = _rich(tmp_db)
+    tmp_db.execute(
+        "UPDATE pages SET title = 'Ho' || ? || 'me', url_normalized = url_normalized || ? "
+        "WHERE scan_id = ? AND url_normalized = 'https://example.org/'",
+        (character, character, scan_id),
+    )
+    encoded = {"\x01": "%01", "\ufffe": "%EF%BF%BE", "\uffff": "%EF%BF%BF"}[character]
+    # Dropped from the text; kept in the link, or it would open another page.
+    assert ("Home", "https://example.org/", f"https://example.org/{encoded}") in _tests(
+        _render(tmp_db, scan_id)
+    )
+
+
 def _style(cell: Any) -> tuple[Any, ...]:
     return (
         repr(cell.font),

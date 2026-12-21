@@ -115,11 +115,10 @@ from datetime import datetime
 from functools import cache
 from importlib import resources
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import yaml
 from openpyxl import load_workbook
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -349,9 +348,26 @@ def _sc_of(text: Any) -> str | None:
     return match.group(1) if match else None
 
 
+#: The characters an .xlsx file cannot hold, because XML cannot
+#: (https://www.w3.org/TR/xml/#charsets): control characters, half of a
+#: surrogate pair, U+FFFE and U+FFFF. openpyxl's own list has the control
+#: characters only. A page can have any of them in its text or its address
+#: ("&#xFFFE;"), and one was enough to make saving the file, and so the whole
+#: download, fail.
+_NOT_IN_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
 def _clean(value: str) -> str:
-    """Drop the control characters a worksheet cell cannot hold."""
-    return str(ILLEGAL_CHARACTERS_RE.sub("", value))
+    """Drop the characters a worksheet cannot hold."""
+    return _NOT_IN_XML.sub("", value)
+
+
+def _link_address(url: str) -> str:
+    """``url`` with those characters percent-encoded, as a browser sends them.
+
+    Dropping one, as in text, would link to another page.
+    """
+    return _NOT_IN_XML.sub(lambda found: quote(found[0], errors="replace"), url)
 
 
 def _put_text(ws: Worksheet, coordinate: str, value: str | None) -> None:
@@ -370,7 +386,7 @@ def _put_text(ws: Worksheet, coordinate: str, value: str | None) -> None:
 def _put_link(ws: Worksheet, coordinate: str, text: str, url: str) -> None:
     """Write ``text`` linked to ``url``, in the cell's own template style."""
     _put_text(ws, coordinate, text)
-    ws[coordinate].hyperlink = url
+    ws[coordinate].hyperlink = _link_address(url)
 
 
 def _scan_date(scan: ExportScan) -> datetime | None:
