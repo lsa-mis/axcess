@@ -87,7 +87,7 @@ def test_kept_places_remember_what_was_read(tmp_db: sqlite3.Connection) -> None:
 
 def test_a_place_read_before_is_not_guessed_again() -> None:
     folders = FolderQueue(SEED)
-    folders.already_read("https://site.test/academics/")
+    folders.drop("https://site.test/academics/")
     folders.add_address("https://site.test/academics/page/")
     popped = []
     while (place := folders.pop()) is not None:

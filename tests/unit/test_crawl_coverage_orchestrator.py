@@ -21,9 +21,11 @@ import httpx
 import pytest
 
 from audit.crawler import orchestrator, url_policy
+from audit.crawler import sitemap as sitemap_module
 from audit.crawler.fetcher import FetchResult
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, _LazyJs, _WorkerContext
 from audit.crawler.sitemap import SitemapReader
+from audit.db import sitemap_places
 
 SEED = "https://x.test/docs/"
 
@@ -333,3 +335,118 @@ def test_continuing_a_report_looks_in_the_folders_it_found(tmp_db: sqlite3.Conne
     place = ctx.sitemap_folders.pop()
     assert place is not None
     assert place.url == SEED + "guides/"
+
+
+# Continue scan reads the sitemaps an earlier run did not get to
+# (sitemap_places, 2026-12-19). Two runs of one report: the second is the
+# continued run.
+
+_HOME = '<link rel="https://api.w.org/" href="https://site.test/academics/wp-json/">'
+
+
+def _sitemap_index(*children: str) -> str:
+    entries = "".join(
+        f"<sitemap><loc>https://site.test{child}</loc></sitemap>" for child in children
+    )
+    return (
+        '<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"{entries}</sitemapindex>"
+    )
+
+
+def _urlset(*paths: str) -> str:
+    entries = "".join(f"<url><loc>https://site.test{path}</loc></url>" for path in paths)
+    return (
+        '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"{entries}</urlset>"
+    )
+
+
+def _pointing_site(files: dict[str, str]) -> Any:
+    """``_site``, its /academics/ page naming its home, and ``files`` besides."""
+
+    def site(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/academics/":
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                text=f"<!doctype html><html lang=en><title>t</title>{_HOME}<main>A</main></html>",
+            )
+        if path in files:
+            return httpx.Response(200, content=files[path])
+        return _site(request)
+
+    return site
+
+
+def _known_from_sitemap(conn: sqlite3.Connection, scan_id: int, path: str) -> bool:
+    row = conn.execute(
+        "SELECT in_sitemap FROM crawl_known_urls WHERE scan_id = ? AND url_normalized = ?",
+        (scan_id, "https://site.test" + path),
+    ).fetchone()
+    return row is not None and row["in_sitemap"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_place_cut_short_by_the_sitemap_cap_is_read_again_by_continue_scan(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first run's file cap runs out inside the home's sitemap index:
+    # its children are not read, so the place is not kept as read, and the
+    # continued run, with caps of its own, reads it whole.
+    site = _pointing_site(
+        {
+            "/academics/sitemap.xml": _sitemap_index("/academics/one.xml", "/academics/two.xml"),
+            "/academics/one.xml": _urlset("/academics/hidden/"),
+            "/academics/two.xml": _urlset("/academics/two/"),
+        }
+    )
+    monkeypatch.setattr(sitemap_module, "MAX_SITEMAP_FILES", 1)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(site)) as client:
+        first = await asyncio.wait_for(
+            orchestrator.run_crawl(tmp_db, _crawl_config(), http_client=client), timeout=60
+        )
+    scan_id = first.scan_id
+    assert not _known_from_sitemap(tmp_db, scan_id, "/academics/two/")
+    assert sitemap_places.not_read(tmp_db, scan_id).homes == ("https://site.test/academics/",)
+
+    monkeypatch.setattr(sitemap_module, "MAX_SITEMAP_FILES", 200)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(site)) as client:
+        await asyncio.wait_for(
+            orchestrator.run_crawl(tmp_db, _crawl_config(scan_id=scan_id), http_client=client),
+            timeout=60,
+        )
+    assert _known_from_sitemap(tmp_db, scan_id, "/academics/two/")
+    assert sitemap_places.count_not_read(tmp_db, scan_id) == 0
+
+
+@pytest.mark.asyncio
+async def test_continue_scan_reads_unread_places_before_the_start_s_sitemaps(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The start's sitemaps use up the file cap, so the first run reads no
+    # place a page points to. Read again first, they would use it up in
+    # every continued run too, and the home's sitemap would never be read.
+    site = _pointing_site(
+        {
+            "/sitemap.xml": _sitemap_index("/s1.xml", "/s2.xml"),
+            "/s1.xml": _urlset("/"),
+            "/s2.xml": _urlset("/"),
+        }
+    )
+    monkeypatch.setattr(sitemap_module, "MAX_SITEMAP_FILES", 2)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(site)) as client:
+        first = await asyncio.wait_for(
+            orchestrator.run_crawl(tmp_db, _crawl_config(), http_client=client), timeout=60
+        )
+        scan_id = first.scan_id
+        assert not _known_from_sitemap(tmp_db, scan_id, "/academics/hidden/")
+        assert sitemap_places.count_not_read(tmp_db, scan_id) == 1
+
+        await asyncio.wait_for(
+            orchestrator.run_crawl(tmp_db, _crawl_config(scan_id=scan_id), http_client=client),
+            timeout=60,
+        )
+    assert _known_from_sitemap(tmp_db, scan_id, "/academics/hidden/")
+    assert sitemap_places.count_not_read(tmp_db, scan_id) == 0

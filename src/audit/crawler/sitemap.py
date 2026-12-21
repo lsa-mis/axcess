@@ -638,10 +638,12 @@ class FolderQueue:
             self._push(urlsplit(home).path.count("/"), SitemapPlace(home, "home"))
         return SitemapHints(sitemaps=hints.sitemaps, homes=homes)
 
-    def already_read(self, url: str) -> None:
-        """An earlier run of the scan read the place at ``url``: never queue it.
+    def drop(self, url: str) -> None:
+        """Take the place at ``url`` out for good: never queue it again.
 
-        Nor a guess of the same folder: a home's address is its folder's.
+        For a place an earlier run of the scan read, or one the crawl reads
+        outside the queue (``orchestrator._read_kept_places``). Nor a guess
+        of the same folder: a home's address is its folder's.
         """
         self._waiting.pop(url, None)
         self._popped.add(url)

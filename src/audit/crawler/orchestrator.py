@@ -1791,6 +1791,11 @@ class _WorkerContext:
     # pointed: the folder reader first finds it again in the page code the
     # report saved (``_recall_sitemap_places``).
     recall_saved_pages: bool = False
+    # Set once the folder reader has read the places an earlier run of the
+    # report left unread (_read_kept_places). The start's sitemaps wait for
+    # it in a continued run. Set from the start, so a crawl that has none,
+    # or a context built for a test, never waits.
+    kept_places_read: asyncio.Event = field(default_factory=lambda: _set_event())
     # Set while the folder reader is not reading (waiting, or not started).
     sitemap_idle: asyncio.Event = field(default_factory=lambda: _set_event())
     sitemap_task: asyncio.Task[None] | None = None
@@ -3100,13 +3105,13 @@ def _start_sitemap_reading(ctx: _WorkerContext, client: httpx.AsyncClient, seed_
     continue scans, if sitemap is not scanned you need to scan it") starts
     with what the report's pages pointed to and no run read yet: a run that
     was stopped, reached its sitemap caps or time limit, or closed with the
-    app, left them (``sitemap_places``, migration 0055). They come first,
-    as where a page points always does. The ones read are not read again,
-    nor guessed: their pages are already in the report, and Continue scan
-    visits them. Then the folders of every address the report found, as
-    guesses. A report made before 0055 kept no such list; the folder reader
-    finds it again in the page code the report saved
-    (``_recall_sitemap_places``).
+    app, left them (``sitemap_places``, migration 0055). They are read
+    first, even before the start's sitemaps (``_read_kept_places``). The
+    ones read are not read again, nor guessed: their pages are already in
+    the report, and Continue scan visits them. Then the folders of every
+    address the report found, as guesses. A report made before 0055 kept
+    no such list; the folder reader finds it again in the page code the
+    report saved (``_recall_sitemap_places``).
     """
     allowed = ctx.robots.allowed if not ctx.config.ignore_robots else _always_allowed
     ctx.sitemap_reader = SitemapReader(client, throttle=ctx.limiter.throttle, allowed=allowed)
@@ -3114,8 +3119,9 @@ def _start_sitemap_reading(ctx: _WorkerContext, client: httpx.AsyncClient, seed_
         return
     folders = FolderQueue(seed_url, ctx.scope.path_prefix)
     for url in sitemap_places.read_places(ctx.conn, ctx.scan_id):
-        folders.already_read(url)
-    folders.add_hints(sitemap_places.not_read(ctx.conn, ctx.scan_id))
+        folders.drop(url)
+    not_read = sitemap_places.not_read(ctx.conn, ctx.scan_id)
+    folders.add_hints(not_read)
     for url in crawl_coverage.known_addresses(ctx.conn, scan_id=ctx.scan_id):
         folders.add_address(url)
     if not sitemap_places.kept(ctx.conn, ctx.scan_id):
@@ -3124,6 +3130,9 @@ def _start_sitemap_reading(ctx: _WorkerContext, client: httpx.AsyncClient, seed_
         else:
             sitemap_places.mark_kept(ctx.conn, ctx.scan_id)
     ctx.sitemap_folders = folders
+    if not_read.sitemaps or not_read.homes or ctx.recall_saved_pages:
+        # The folder reader reads them before the start's sitemaps.
+        ctx.kept_places_read.clear()
 
 
 def _has_saved_pages(conn: sqlite3.Connection, scan_id: int) -> bool:
@@ -3212,6 +3221,13 @@ async def _read_sitemap_pages(ctx: _WorkerContext, seed_url: str) -> None:
     try:
         if ctx.sitemap_reader is None:
             return
+        # In a continued run, the places the report's pages pointed to and
+        # no run read come first: the report already has the start's
+        # sitemap pages, and reading those again first could use up the
+        # reader's caps every time (_read_kept_places).
+        await ctx.kept_places_read.wait()
+        if ctx.sitemap_task is not None and ctx.sitemap_task.cancelled():
+            return  # the sitemap search's time ran out while it read them
         live_progress.reading_sitemaps(ctx.scan_id, reading=True)
         info = await ctx.robots.get_info(seed_url)
         urls = list(
@@ -3239,7 +3255,9 @@ async def _read_folder_sitemaps(ctx: _WorkerContext) -> None:
     (``sitemap.FolderQueue``): a sitemap file a visited page names, each
     other host in scope (the start's set), each folder a visited page names
     as its site's home, and, last, the shallowest folders found addresses
-    are in, as guesses. A guess waits until no page is waiting to be
+    are in, as guesses. In a continued run, the places an earlier run left
+    unread come before all of these, and before the start's sitemaps
+    (``_read_kept_places``). A guess waits until no page is waiting to be
     visited (``_may_guess``), so the pages have said all they will first.
     The pages found are recorded like the start's sitemap pages and queued
     with them, when the links run out.
@@ -3259,10 +3277,14 @@ async def _read_folder_sitemaps(ctx: _WorkerContext) -> None:
     reader, places = ctx.sitemap_reader, ctx.sitemap_folders
     if reader is None or places is None:
         return
-    if ctx.recall_saved_pages:
-        await _recall_sitemap_places(ctx, places)
-    await ctx.sitemap_read.wait()
     try:
+        try:
+            if ctx.recall_saved_pages:
+                await _recall_sitemap_places(ctx, places)
+            await _read_kept_places(ctx, reader, places)
+        finally:
+            ctx.kept_places_read.set()
+        await ctx.sitemap_read.wait()
         # A closed browser ends the crawl (the app quitting, or a crash):
         # the search does not hold it open.
         while not reader.spent() and not ctx.browser_closed:
@@ -3282,31 +3304,68 @@ async def _read_folder_sitemaps(ctx: _WorkerContext) -> None:
                     await asyncio.wait_for(places.waiting.wait(), timeout=0.5)
                 continue
             _sitemap_reader_idle(ctx, idle=False)
-            await ctx.connection.wait_until_back()
-            try:
-                urls = await _read_place(ctx, reader, place)
-                # Kept as read, so a continued run does not read it again.
-                sitemap_places.mark_read(ctx.conn, ctx.scan_id, place.url)
-                if urls:
-                    new = await _record_sitemap_addresses(ctx, urls)
-                    log.info(
-                        "crawl.folder_sitemaps_read",
-                        place=place.url,
-                        kind=place.kind,
-                        listed=len(urls),
-                        new=new,
-                    )
-            except Exception as exc:
-                log.warning(
-                    "crawl.folder_sitemap_failed",
-                    place=place.url,
-                    kind=place.kind,
-                    error_type=type(exc).__name__,
-                )
+            await _read_one_place(ctx, reader, place)
         if reader.spent():
             log.info("crawl.folder_sitemaps_cap_reached")
     finally:
         _sitemap_reader_idle(ctx, idle=True)
+
+
+async def _read_kept_places(
+    ctx: _WorkerContext, reader: SitemapReader, places: FolderQueue
+) -> None:
+    """Read, before anything else, the places an earlier run left unread.
+
+    A continued run's places from ``sitemap_places``: what the report's
+    pages pointed to that no run read. Read before the start's sitemaps,
+    which the report has already read: read again first, they could use up
+    the reader's caps (``MAX_SITEMAP_FILES``, ``MAX_SITEMAP_URLS``) every
+    run on a large site, and Continue scan would never get to these. Sitemap
+    files first, then homes, while the caps allow; what is left waits in
+    ``places`` for the rest of the search. Nothing in a crawl's first run.
+    """
+    kept = sitemap_places.not_read(ctx.conn, ctx.scan_id)
+    todo = [SitemapPlace(url, "sitemap") for url in kept.sitemaps]
+    todo += [SitemapPlace(url, "home") for url in kept.homes]
+    for place in todo:
+        if reader.spent() or ctx.browser_closed:
+            return
+        if place.kind == "home" and not reader.folders_left():
+            return  # only homes are left, and no folder may be tried
+        places.drop(place.url)
+        _sitemap_reader_idle(ctx, idle=False)
+        await _read_one_place(ctx, reader, place)
+
+
+async def _read_one_place(ctx: _WorkerContext, reader: SitemapReader, place: SitemapPlace) -> None:
+    """Read the sitemaps at one place and record the pages they list.
+
+    Kept as read (``sitemap_places``), so a continued run does not read it
+    again, unless the reader's caps ran out during it: some of it may not
+    have been read, and a continued run, with caps of its own, reads it
+    again. A failure only loses the place, which stays unread.
+    """
+    await ctx.connection.wait_until_back()
+    try:
+        urls = await _read_place(ctx, reader, place)
+        if not reader.spent():
+            sitemap_places.mark_read(ctx.conn, ctx.scan_id, place.url)
+        if urls:
+            new = await _record_sitemap_addresses(ctx, urls)
+            log.info(
+                "crawl.folder_sitemaps_read",
+                place=place.url,
+                kind=place.kind,
+                listed=len(urls),
+                new=new,
+            )
+    except Exception as exc:
+        log.warning(
+            "crawl.folder_sitemap_failed",
+            place=place.url,
+            kind=place.kind,
+            error_type=type(exc).__name__,
+        )
 
 
 async def _read_place(ctx: _WorkerContext, reader: SitemapReader, place: SitemapPlace) -> list[str]:
