@@ -333,8 +333,8 @@ class ContinueScan(ActionInput):
     google_sign_in: bool = Field(
         default=False,
         description="Sign in to Google first, to check the Google files that need a sign-in. A "
-        "window opens on this computer for a person to sign in; the run starts with axcess "
-        "google-sign-in start-scan.",
+        "person signs in, in a window on this computer, and the run starts once they have said "
+        "that they are signed in.",
     )
     browser_window: Literal["hidden", "shown", "minimized"] | None = Field(
         default=None,
