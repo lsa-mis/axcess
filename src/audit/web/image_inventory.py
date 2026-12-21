@@ -38,6 +38,7 @@ check saved for one report is never shown in another.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -253,6 +254,45 @@ def _scan_checks(conn: sqlite3.Connection, scan_id: int) -> dict[int, sqlite3.Ro
         (scan_id,),
     ).fetchall()
     return {int(r["image_id"]): r for r in rows}
+
+
+@dataclass(frozen=True)
+class AltSuggestions:
+    """One report's suggested alt texts, by image and by where each image is."""
+
+    #: By ``images.id``.
+    by_image: Mapping[int, str]
+    #: By page (``pages.id``) and the image's address, for a result that points
+    #: at the page's code and not at an image.
+    by_address: Mapping[tuple[int, str], str]
+
+
+def alt_suggestions(conn: sqlite3.Connection, scan_id: int) -> AltSuggestions:
+    """Every alt text the local AI model suggested for one report's images.
+
+    For an export: the Images tab reads its rows with :func:`_scan_checks`. A
+    database whose table is missing (migrations not yet applied) has none.
+    """
+    by_image: dict[int, str] = {}
+    by_address: dict[tuple[int, str], str] = {}
+    try:
+        rows = conn.execute(
+            """
+            SELECT c.image_id, c.suggestion, pi.page_id, i.src_url_canonical
+              FROM alt_text_checks c
+              JOIN images i ON i.id = c.image_id
+              JOIN page_images pi ON pi.image_id = c.image_id
+              JOIN pages p ON p.id = pi.page_id AND p.scan_id = c.scan_id
+             WHERE c.scan_id = ? AND c.suggestion != ''
+            """,
+            (scan_id,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    for image_id, suggestion, page_id, address in rows:
+        by_image[int(image_id)] = str(suggestion)
+        by_address[(int(page_id), str(address))] = str(suggestion)
+    return AltSuggestions(by_image=by_image, by_address=by_address)
 
 
 def _scan_finding_ids(conn: sqlite3.Connection, scan_id: int) -> dict[int, int]:
