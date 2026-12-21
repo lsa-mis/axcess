@@ -1096,6 +1096,17 @@ export interface ScreenReaderCheck {
   platforms: ScreenReaderPlatform[];
 }
 
+/**
+ * What a person has decided about the whole report's occurrences in the page
+ * inspector ("Checked by a person"). The Export panel's files list only the
+ * ones in ``to_report`` (``review_counts`` in `src/audit/web/issues.py`).
+ */
+export interface ReviewCounts {
+  to_report: number;
+  repeats: number;
+  not_checked: number;
+}
+
 export interface IssuesResponse {
   rows: IssueRow[];
   conformance_counts: Record<ConformanceLabel, number>;
@@ -1121,6 +1132,8 @@ export interface IssuesResponse {
     hidden_issue_types: number;
     hidden_occurrences: number;
   };
+  /** Absent from a server started before the field existed. */
+  review_counts?: ReviewCounts;
 }
 
 // ---------------------------------------------------------------
@@ -2026,9 +2039,9 @@ export interface SiteHistory {
 }
 
 /** A file the report's Export panel offers (``export_options.PANEL_FORMATS``). */
-/** The Export panel's files. ``its`` is the U-M ITS technical review and
- *  ``brief`` the fix brief for a coding agent. */
-export type ExportFormat = "xlsx" | "its" | "audit" | "brief" | "csv" | "json";
+/** The Export panel's files: ``xlsx`` is the LSA audit report and ``its`` the
+ *  U-M ITS technical review. The route serves more formats than the panel. */
+export type ExportFormat = "xlsx" | "its";
 export interface ExportFormatOption {
   format: ExportFormat;
   /** The downloaded file's name, ``_DRAFT`` and ``_REDACTED`` markers included. */

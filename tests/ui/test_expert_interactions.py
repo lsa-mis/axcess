@@ -44,7 +44,7 @@ async def test_export_menu_offers_every_format_with_the_draft_label_in_urls(
     live_server: tuple[str, int],
     new_page: Any,
 ) -> None:
-    """One control carries all four downloads, each acknowledging draft state."""
+    """One control carries both downloads, each acknowledging draft state."""
     base, scan_id = live_server
     page = await new_page()
     await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
@@ -53,10 +53,8 @@ async def test_export_menu_offers_every_format_with_the_draft_label_in_urls(
     await trigger.click()
     await playwright_async.expect(trigger).to_have_attribute("aria-expanded", "true")
     for name, fmt in (
-        ("Issue types with fixes (Excel)", "xlsx"),
-        ("Written report (Markdown)", "audit"),
-        ("Occurrence list (CSV)", "csv"),
-        ("All report data (JSON)", "json"),
+        ("LSA audit report (Excel)", "xlsx"),
+        ("ITS technical review (Excel)", "its"),
     ):
         link = page.get_by_role("link", name=name)
         await playwright_async.expect(link).to_be_visible()
@@ -77,11 +75,11 @@ async def test_export_menu_closes_on_escape_and_returns_focus(
     trigger = page.get_by_role("button", name="Export report")
     await trigger.click()
     await playwright_async.expect(
-        page.get_by_role("link", name="Issue types with fixes (Excel)")
+        page.get_by_role("link", name="LSA audit report (Excel)")
     ).to_be_visible()
     await page.keyboard.press("Escape")
     await playwright_async.expect(
-        page.get_by_role("link", name="Issue types with fixes (Excel)")
+        page.get_by_role("link", name="LSA audit report (Excel)")
     ).to_be_hidden()
     await playwright_async.expect(trigger).to_be_focused()
 

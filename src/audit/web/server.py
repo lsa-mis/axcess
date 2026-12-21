@@ -3801,6 +3801,7 @@ def create_app(
                 finding_type=[kind for kind in _split_csv(finding_type) if kind in FINDING_TYPES],
                 sort=sort,
             )
+            review_counts = issues_mod.review_counts(conn, scan_id, unfiltered)
         return JSONResponse(
             {
                 "rows": [asdict(r) for r in filtered],
@@ -3820,6 +3821,9 @@ def create_app(
                 # Measured) and what it leaves one click away. The totals
                 # above still describe every row.
                 "default_view_counts": issues_mod.default_view_counts(unfiltered),
+                # What a person has checked so far, over the whole report: the
+                # Export panel's files list only the ones to report.
+                "review_counts": review_counts,
             }
         )
 
@@ -4614,8 +4618,8 @@ def create_app(
 
         Each file is rendered exactly as the download route renders it, with
         the draft acknowledged as the panel's links acknowledge it, and then
-        measured. That costs a full render per format (about 1.5 s in total
-        for a 1,718-page scan), which is why the panel asks only when opened.
+        measured. That costs a full render per format, which is why the panel
+        asks only when opened.
         """
         with get_conn() as conn:
             scan = collect_public_export_scan(conn, scan_id, request)
@@ -4634,7 +4638,6 @@ def create_app(
                 extensions=_EXPORT_EXTENSIONS,
                 render=render,
                 redacted=redact,
-                always_redacted=_ALWAYS_REDACTED_FORMATS,
             )
 
     # The SPA's Export panel downloads from this ``/api/*`` route with

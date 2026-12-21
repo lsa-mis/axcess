@@ -1404,6 +1404,7 @@ def test_a_shared_image_is_listed_on_its_own_reports_pages(tmp_db: sqlite3.Conne
 def test_label_mirrors_match_the_client() -> None:
     assert _ts_record("STATUS_LABEL", TERMS) == labels.STATUS_LABELS
     assert _ts_record("SCAN_END_LABEL", TERMS) == labels.SCAN_END_LABELS
+    assert _ts_record("EXPORT_FORMAT_LABEL", TERMS)["xlsx"] == labels.LSA_REPORT
     assert labels.scan_end_text("page_limit", 10) == "Stopped at its page limit of 10 pages"
     assert labels.scan_end_text("page_limit", 1) == "Stopped at its page limit of 1 page"
     assert labels.scan_end_text("stopped", 10) == "Stopped before the scan finished"

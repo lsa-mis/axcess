@@ -19,6 +19,7 @@ import type {
   LinkedFileRefKind,
   LinkedFileStatus,
   LinkedFileType,
+  ReviewCounts,
   ReviewDecision,
   ReviewLane,
   RuleCheck,
@@ -468,78 +469,86 @@ export function ruleChecksText(checks: readonly RuleCheck[]): string {
 }
 
 /**
- * The Export panel's files, by name. Each name says what the file holds and,
- * in parentheses, its format, so two Markdown files cannot be mistaken for
- * each other. The workbook's index has one row per issue type (one per Issues
- * table row); the CSV has one row per occurrence (one place). The workbook's
- * label changed on 2026-10-26 with the terms; the CSV was "Issue list (CSV)"
- * from then until 2026-10-28, when "occurrence" came back. See
- * docs/plain-language.md, "Why "occurrence" and "issue type"".
+ * The Export panel's files, by name. Each name says whose form it is, so the
+ * two Excel files are told apart by the team each is for, and, in
+ * parentheses, its format.
+ *
+ * The LSA audit report (format key `xlsx`) replaced the "Issue types with
+ * fixes" workbook on 2026-12-21, at the developer's request. The
+ * `exports/lsa_report.py` module and `audit.labels.LSA_REPORT` hold the
+ * same name.
  */
 export const EXPORT_FORMAT_LABEL: Record<ExportFormat, string> = {
-  xlsx: "Issue types with fixes (Excel)",
+  xlsx: "LSA audit report (Excel)",
   its: "ITS technical review (Excel)",
-  audit: "Written report (Markdown)",
-  brief: "Fix brief for a coding agent (Markdown)",
-  csv: "Occurrence list (CSV)",
-  json: "All report data (JSON)",
 };
 
 /** One line under each Export panel file: what it is for. */
 export const EXPORT_FORMAT_HINT: Record<ExportFormat, string> = {
-  xlsx: "One row for each issue type, with how to fix it",
+  // LSA is spelled out, as ITS is below (SC 3.1.4 Abbreviations, Level
+  // AAA). The file has a sheet for an AI agent and follows the Remove
+  // private details box, so the hint says to turn the box on before the
+  // file goes to one: an agent sends what it reads to the service that runs
+  // it (AGENTS.md, Interface language rule 4: never drop a privacy fact).
+  // "Turn on" is the verb the New scan form uses for its settings.
+  // "With only what a person checked as a problem to report": each file's
+  // own line says it, as the ITS one does, because a reader who expects
+  // every issue would take a short form for a broken export (rule 4 again).
+  xlsx: "The University of Michigan College of Literature, Science, and the Arts (LSA) audit report form, with only what a person checked as a problem to report. It has one row for each issue type, with how to fix it, and a sheet for an AI agent. Turn on Remove private details (redact) before you give it to an AI agent.",
   its: "The University of Michigan Information and Technology Services (ITS) Accessibility Team's form, with only the elements checked as a problem to report",
-  audit: "The whole report as readable text",
-  brief:
-    "Open issue types with where and how to fix them, for Claude Code or another coding agent. Always removes likely private details, as best effort.",
-  csv: "One row for each occurrence: one place on one page",
-  json: "Every detail the scan saved, for developers",
 };
 
 /**
- * The Export panel's one-click copy of the fix brief: the button, and what
- * it says once the brief is on the clipboard. A verb and an object, so the
- * button says what it copies (docs/plain-language.md rule 8).
+ * What the Export panel's files will hold, said under the report's name
+ * before anyone downloads one. They list only the occurrences a person
+ * checked as a problem to report (the developer's decision, 2026-12-21), so
+ * the sentence counts those, then what is left out: a review half done must
+ * not pass for a finished one (AGENTS.md, Interface language rule 4). "Repeat"
+ * and "not checked yet" are the "Checked by a person" choices' own words
+ * (REVIEW_DECISION_LABEL).
+ *
+ * With nothing to report, it says the files will be empty and how to check an
+ * occurrence, in the names the screens use (docs/plain-language.md rule 9:
+ * messages say what happened and what to do). Without the counts (a server
+ * started before they existed), it still says what the files hold.
  */
-export const COPY_FIX_BRIEF_LABEL = "Copy fix brief";
-export const COPY_FIX_BRIEF_HINT =
-  "Puts the same Markdown on your clipboard, to paste into Claude Code or another coding agent.";
-export const COPY_FIX_BRIEF_DONE = "Copied the fix brief. Paste it into your coding agent.";
+export function exportReviewText(review: ReviewCounts | undefined): string {
+  if (!review) return "Both files list only what a person checked as a problem to report.";
+  const { to_report, repeats, not_checked } = review;
+  if (to_report === 0) {
+    return "Nothing is checked as a problem to report yet, so both files will list no issues. To check an occurrence, open an issue type, open one of its pages, then choose Review this element under Manual review.";
+  }
+  const leftOut = [
+    repeats > 0 && `${repeats.toLocaleString()} ${repeats === 1 ? "repeat" : "repeats"}`,
+    not_checked > 0 && `${not_checked.toLocaleString()} not checked yet`,
+  ].filter(Boolean);
+  return (
+    (to_report === 1
+      ? "Both files list only the 1 occurrence a person checked as a problem to report."
+      : `Both files list only the ${to_report.toLocaleString()} occurrences a person checked as a problem to report.`) +
+    (leftOut.length > 0 ? ` Left out: ${leftOut.join(" and ")}.` : "")
+  );
+}
 
 /**
- * The fix brief's redaction limits, shown in the Export panel whether or not
- * "Remove private details" is ticked, because the brief is always redacted
- * and is made to leave Axcess. It says "best effort" and keeps every limit
- * that applies to the brief (AGENTS.md, Interface language rule 4): what
- * redaction can miss, and that its links open the full report. The brief has
- * no screenshots, so the image limit of the other files does not apply.
- * Never "always removed": the redactor matches patterns and cannot know a
- * name (PR #60 review).
+ * What the panel's own counts do not say: the table's filters change nothing,
+ * and the two files differ on closed occurrences. The LSA audit report leaves
+ * an issue type out once everything to report in it is Fixed, Accepted risk
+ * or Not a problem; its "About this file" sheet gives the exact counts. The
+ * ITS technical review lists every element to report, whatever its status.
  */
-export const FIX_BRIEF_REDACTION_LIMITS =
-  "The fix brief is always a redacted copy. Removing private details is best effort: it can miss names and other private text, and the brief's links back to Axcess open the full report. Check the brief before you share it or paste it into a coding agent.";
+export const EXPORT_SCOPE_NOTE =
+  "The table's filters do not change the files. The LSA audit report lists open issue types only. Its About this file sheet says what it left out.";
 
 /**
- * The limits when "Remove private details" is ticked, for every file. It
+ * The limits when "Remove private details" is ticked, for both files. It
  * keeps each fact of the notice written into the files (AGENTS.md, Interface
  * language rule 4), including one added in PR #58 review: the files keep
  * element locators whole, so a locator that quotes a value from the page
- * still shows it. The fix brief is the exception, and the sentence says so:
- * it redacts inside locators and tells the coding agent when one is no
- * longer exact.
+ * still shows it.
  */
 export const REDACTION_LIMITS =
-  "Removing private details is best effort. It can miss names and other private text, and it does not change text inside images, so screenshots are left out. Every file except the fix brief keeps element locators (CSS selectors) whole, so they still find the element, even when one quotes a value from the page. The links back to Axcess open the full report. Check each file before you share it.";
-
-/**
- * What the fix brief leaves out, shown beside the note that the files cover
- * the whole report. The brief does not: it lists open issue types only,
- * stops at a limit, and shows a few places for each. No numbers here, so
- * the text cannot drift from the limits in `exports/fix_brief.py`; the
- * brief itself gives the exact counts ("What this brief covers").
- */
-export const FIX_BRIEF_SCOPE_NOTE =
-  "The fix brief is not the whole report. It lists open issue types only, most important first, stops at a limit, and shows a few places for each. It says what it left out.";
+  "Removing private details is best effort. It can miss names and other private text, and it does not change text inside images, so screenshots are left out. The files keep element locators (CSS selectors) whole, so they still find the element, even when one quotes a value from the page. The links back to Axcess open the full report. Check each file before you share it.";
 
 /**
  * How a scan ended, said as what happened to its coverage, for the report's

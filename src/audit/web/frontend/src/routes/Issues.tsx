@@ -243,8 +243,7 @@ export default function IssuesRoute() {
       site={siteLabel(scan.seed_url)}
       pageCount={scan.page_count}
       issueGroups={data.total_unfiltered}
-      // Also when only the default view holds rows back: the export has them.
-      shownIssueGroups={rows.length < data.total_unfiltered ? rows.length : undefined}
+      review={data.review_counts}
     />
   );
   // The button that was pressed goes away with the column sort, so focus

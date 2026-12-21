@@ -1,19 +1,25 @@
 """The report's Export panel, driven the way a keyboard or screen-reader user would.
 
-The panel names the report and says, before any download, how large each
-file is, that every file covers the whole report whatever the table's
-filters, and when the files will be marked DRAFT. Each download then reports
-its progress and its outcome in words, in the row and in a live region.
+The panel offers two Excel files, which list only what a person checked as a
+problem to report (the developer's decision, 2026-12-21). It names the report
+and says, before any download, how many occurrences that is and how many are
+left out, how large each file is, and when the files will be marked DRAFT.
+Each download then reports its progress and its outcome in words, in the row
+and in a live region.
 """
 
 from __future__ import annotations
 
 import re
+import sqlite3
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from audit.occurrence_reviews import save_review
+
+from ._inspector_case import open_manual_review, seed
 from .test_accessibility_axe import _AXE_TAGS, _AXE_TEXT, _render_violations
 
 pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
@@ -21,14 +27,22 @@ pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 playwright_async = pytest.importorskip("playwright.async_api")
 expect = playwright_async.expect
 
-_FORMATS = (
-    "Issue types with fixes (Excel)",
-    "ITS technical review (Excel)",
-    "Written report (Markdown)",
-    "Fix brief for a coding agent (Markdown)",
-    "Occurrence list (CSV)",
-    "All report data (JSON)",
+_FORMATS = ("LSA audit report (Excel)", "ITS technical review (Excel)")
+_NOTHING_TO_REPORT = (
+    "Nothing is checked as a problem to report yet, so both files will list no issues. "
+    "To check an occurrence, open an issue type, open one of its pages, then choose "
+    "Review this element under Manual review."
 )
+
+
+# One rule with two flagged elements on the seeded report's first page.
+_RULE = "export-panel-case"
+_CAPTURE = (
+    "<!doctype html><html><body><main>"
+    '<button id="one"></button><p>Some text between.</p><button id="two"></button>'
+    "</main></body></html>"
+)
+_FINDINGS = [("#one", '<button id="one"></button>'), ("#two", '<button id="two"></button>')]
 
 
 async def _open_by_keyboard(page: Any) -> Any:
@@ -37,6 +51,19 @@ async def _open_by_keyboard(page: Any) -> Any:
     await page.keyboard.press("ArrowDown")
     await expect(trigger).to_have_attribute("aria-expanded", "true")
     return trigger
+
+
+async def _panel_axe(page: Any) -> None:
+    # Scoped to the panel: the rest of the page has its own axe coverage.
+    await page.add_script_tag(content=_AXE_TEXT)
+    violations = await page.evaluate(
+        """async (tags) => (await window.axe.run(
+            document.querySelector('[role=group][aria-labelledby]'),
+            { runOnly: { type: 'tag', values: tags } },
+        )).violations""",
+        _AXE_TAGS,
+    )
+    assert not violations, _render_violations(violations)
 
 
 async def test_panel_says_what_each_download_delivers(
@@ -49,42 +76,111 @@ async def test_panel_says_what_each_download_delivers(
 
     panel = page.get_by_role("group", name=f"Export Report #{scan_id}")
     await expect(panel.get_by_role("heading", name=f"Export Report #{scan_id}")).to_be_visible()
+    # Two files, and nothing else: the Markdown, CSV and JSON files hold
+    # results nobody has checked, so they left the panel.
+    await expect(panel.get_by_role("link")).to_have_count(len(_FORMATS))
+    await expect(panel.get_by_role("button")).to_have_count(0)
     # Each link's name is its label alone; the format and the size are its
-    # description, so a links list stays short.
+    # description, so a links list stays short. Nobody has reviewed the seeded
+    # report, so the description says too that the file will list no issues.
     for name in _FORMATS:
         link = panel.get_by_role("link", name=name, exact=True)
         await expect(link).to_have_accessible_description(
-            re.compile(r" about \d+(\.\d)? (B|KB|MB)$")
+            re.compile(re.escape(_NOTHING_TO_REPORT) + r".* about \d+(\.\d)? (B|KB|MB)$")
         )
+    await expect(panel).to_contain_text(_NOTHING_TO_REPORT)
     # The seeded scan's expert review is unfinished.
     await expect(panel).to_contain_text("each file is marked DRAFT")
     await expect(panel).to_contain_text(
-        "Every file except the fix brief and the ITS technical review includes every "
-        "issue type and every status in this report, even if the table has filters on."
-    )
-    # The ITS technical review does not hold every issue either, and says so.
-    await expect(panel).to_contain_text(
-        "The ITS technical review lists only the elements checked as a problem to report."
-    )
-    # The fix brief is a sample of the report, and the panel says so beside
-    # the note about the other files (PR #58 review).
-    await expect(panel).to_contain_text(
-        "The fix brief is not the whole report. It lists open issue types only, most "
-        "important first, stops at a limit, and shows a few places for each. It says "
-        "what it left out."
+        "The table's filters do not change the files. The LSA audit report lists open "
+        "issue types only. Its About this file sheet says what it left out."
     )
     await expect(panel).to_contain_text("never prove")
+    await _panel_axe(page)
 
-    # Scoped to the panel: the rest of the page has its own axe coverage.
-    await page.add_script_tag(content=_AXE_TEXT)
-    violations = await page.evaluate(
-        """async (tags) => (await window.axe.run(
-            document.querySelector('[role=group][aria-labelledby]'),
-            { runOnly: { type: 'tag', values: tags } },
-        )).violations""",
-        _AXE_TAGS,
+
+async def test_panel_counts_what_a_person_checked(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """How many the files list, and how many they leave out, before a download."""
+    base, scan_id = live_server
+    page_id = seed(seeded_db[0], scan_id, _CAPTURE, _RULE, _FINDINGS)
+    conn = sqlite3.connect(seeded_db[0])
+    try:
+        one, two = (
+            int(row[0])
+            for row in conn.execute(
+                "SELECT id FROM page_a11y_findings WHERE scan_id = ? AND rule_id = ? ORDER BY id",
+                (scan_id, _RULE),
+            )
+        )
+        for finding_id, decision in ((one, "report"), (two, "repeat")):
+            save_review(
+                conn,
+                scan_id=scan_id,
+                page_id=page_id,
+                a11y_finding_ids=[finding_id],
+                page_image_ids=[],
+                decision=decision,  # type: ignore[arg-type]
+                notes="",
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    page = await new_page()
+    counts = (await (await page.request.get(f"{base}/api/scans/{scan_id}/issues")).json())[
+        "review_counts"
+    ]
+    assert (counts["to_report"], counts["repeats"]) == (1, 1)
+    assert counts["not_checked"] > 0  # the seeded images
+
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    await _open_by_keyboard(page)
+    panel = page.get_by_role("group", name=f"Export Report #{scan_id}")
+    await expect(panel).to_contain_text(
+        "Both files list only the 1 occurrence a person checked as a problem to report. "
+        f"Left out: 1 repeat and {counts['not_checked']} not checked yet."
     )
-    assert not violations, _render_violations(violations)
+    await expect(panel).not_to_contain_text("Nothing is checked")
+    await _panel_axe(page)
+
+
+async def test_the_count_follows_a_review_without_a_reload(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The panel's own steps work, and going back shows the new count at once."""
+    base, scan_id = live_server
+    seed(seeded_db[0], scan_id, _CAPTURE, _RULE, _FINDINGS)
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    await page.evaluate("window.__sameDocument = true")
+    await _open_by_keyboard(page)
+    panel = page.get_by_role("group", name=f"Export Report #{scan_id}")
+    await expect(panel).to_contain_text(_NOTHING_TO_REPORT)
+    await page.keyboard.press("Escape")
+
+    # "Open an issue type, open one of its pages, then choose Review this
+    # element under Manual review."
+    await page.get_by_role("rowheader").get_by_role("link", name="Edge case").click()
+    await page.wait_for_url("**/issues/axe*")
+    await page.get_by_role("main").get_by_role("table").get_by_role("link").first.click()
+    await page.wait_for_url("**/inspect**")
+    await open_manual_review(page)
+    await page.get_by_role("button", name="Review this element").click()
+    dialog = page.get_by_role("dialog", name="Review this element")
+    await dialog.get_by_role("radio", name="Checked: a problem to report").check()
+    await dialog.get_by_role("button", name="Save review").click()
+    await expect(dialog).to_be_hidden()
+
+    await page.go_back()
+    await page.wait_for_url("**/issues/axe*")
+    await page.go_back()
+    await page.wait_for_url("**/issues")
+    await _open_by_keyboard(page)
+    await expect(panel).to_contain_text(
+        "Both files list only the 1 occurrence a person checked as a problem to report."
+    )
+    assert await page.evaluate("window.__sameDocument") is True
 
 
 async def test_arrow_keys_move_between_downloads(
@@ -100,21 +196,15 @@ async def test_arrow_keys_move_between_downloads(
     redact = page.get_by_role("checkbox", name="Remove private details (redact)")
     await expect(redact).to_be_focused()
     await page.keyboard.press("ArrowDown")
-    await expect(link("Issue types with fixes (Excel)")).to_be_focused()
+    await expect(link("LSA audit report (Excel)")).to_be_focused()
     await page.keyboard.press("ArrowDown")
     await expect(link("ITS technical review (Excel)")).to_be_focused()
-    await page.keyboard.press("ArrowDown")
-    await expect(link("Written report (Markdown)")).to_be_focused()
-    await page.keyboard.press("ArrowDown")
-    await expect(link("Fix brief for a coding agent (Markdown)")).to_be_focused()
-    await page.keyboard.press("End")
-    await expect(link("All report data (JSON)")).to_be_focused()
-    await page.keyboard.press("ArrowUp")
-    await expect(link("Occurrence list (CSV)")).to_be_focused()
     await page.keyboard.press("Home")
     await expect(redact).to_be_focused()
-    await page.keyboard.press("ArrowDown")
-    await expect(link("Issue types with fixes (Excel)")).to_be_focused()
+    await page.keyboard.press("End")
+    await expect(link("ITS technical review (Excel)")).to_be_focused()
+    await page.keyboard.press("ArrowUp")
+    await expect(link("LSA audit report (Excel)")).to_be_focused()
     await page.keyboard.press("Escape")
     await expect(trigger).to_be_focused()
     await expect(trigger).to_have_attribute("aria-expanded", "false")
@@ -127,7 +217,7 @@ async def test_download_reports_its_outcome_and_keeps_focus(
     page = await new_page(accept_downloads=True)
     await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
     await _open_by_keyboard(page)
-    workbook = page.get_by_role("link", name="Issue types with fixes (Excel)", exact=True)
+    workbook = page.get_by_role("link", name="LSA audit report (Excel)", exact=True)
     # The redaction choice is the first stop; the first file is the next.
     await page.keyboard.press("ArrowDown")
     await expect(workbook).to_be_focused()
@@ -155,11 +245,8 @@ async def test_redacted_copy_by_keyboard_says_its_limits_and_names_the_file(
     panel = page.get_by_role("group", name=f"Export Report #{scan_id}")
     redact = panel.get_by_role("checkbox", name="Remove private details (redact)")
     await expect(redact).to_have_accessible_description(re.compile(r"with \[redacted\]"))
-    # Unticked, only the always-redacted fix brief's limits show, not the
-    # note for every file (PR #60 review: the brief's limits always show).
-    await expect(panel).to_contain_text(
-        "The fix brief is always a redacted copy. Removing private details is best effort"
-    )
+    # Unticked, nothing is redacted, so the limits of redaction do not show.
+    await expect(panel).not_to_contain_text("Removing private details is best effort")
     await expect(panel).not_to_contain_text("Check each file before you share it.")
 
     await page.keyboard.press("Space")
@@ -170,14 +257,14 @@ async def test_redacted_copy_by_keyboard_says_its_limits_and_names_the_file(
     await expect(panel).to_contain_text("text inside images")
     # A kept locator can quote a value from the page (PR #58 review).
     await expect(panel).to_contain_text(
-        "Every file except the fix brief keeps element locators (CSS selectors) whole, "
-        "so they still find the element, even when one quotes a value from the page."
+        "The files keep element locators (CSS selectors) whole, so they still find the "
+        "element, even when one quotes a value from the page."
     )
     await expect(panel).to_contain_text("The links back to Axcess open the full report.")
     await expect(panel).to_contain_text("Check each file before you share it.")
 
     await page.keyboard.press("ArrowDown")
-    workbook = panel.get_by_role("link", name="Issue types with fixes (Excel)", exact=True)
+    workbook = panel.get_by_role("link", name="LSA audit report (Excel)", exact=True)
     await expect(workbook).to_be_focused()
     await expect(workbook).to_have_attribute("href", re.compile(r"redact=true"))
     async with page.expect_download() as download_info:
@@ -190,189 +277,8 @@ async def test_redacted_copy_by_keyboard_says_its_limits_and_names_the_file(
     )
     await expect(workbook).to_be_focused()
 
-    # Scoped to the panel, now showing the checked choice and its notice.
-    await page.add_script_tag(content=_AXE_TEXT)
-    violations = await page.evaluate(
-        """async (tags) => (await window.axe.run(
-            document.querySelector('[role=group][aria-labelledby]'),
-            { runOnly: { type: 'tag', values: tags } },
-        )).violations""",
-        _AXE_TAGS,
-    )
-    assert not violations, _render_violations(violations)
-
-
-async def test_fix_brief_downloads_redacted_for_a_coding_agent(
-    live_server: tuple[str, int], new_page: Any
-) -> None:
-    """The coding-agent fix brief (Asana 1220313732698508), chosen by keyboard."""
-    base, scan_id = live_server
-    page = await new_page(accept_downloads=True)
-    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
-    await _open_by_keyboard(page)
-    panel = page.get_by_role("group", name=f"Export Report #{scan_id}")
-    brief = panel.get_by_role("link", name="Fix brief for a coding agent (Markdown)", exact=True)
-    # Its hint says what it is for, and that it is always redacted as best
-    # effort, before anyone chooses it; the redaction checkbox stays off. The
-    # limits are on screen and in its description without ticking the box
-    # (PR #60 review: never "always removed").
-    await expect(brief).to_have_accessible_description(
-        re.compile(r"coding agent\. Always removes likely private details, as best effort\.")
-    )
-    await expect(brief).to_have_accessible_description(
-        re.compile(r"best effort: it can miss names and other private text")
-    )
-    await expect(panel).to_contain_text("Check the brief before you share it")
-    await expect(panel).not_to_contain_text("always removed")
-    await expect(brief).to_have_accessible_description(re.compile(r" about \d+(\.\d)? (B|KB|MB)$"))
-    await expect(brief).to_have_attribute("href", re.compile(r"/export/brief\?draft=acknowledged$"))
-
-    # Past the checkbox, the issue workbook and the ITS technical review,
-    # then the written report: the brief is the fourth stop.
-    for _ in range(4):
-        await page.keyboard.press("ArrowDown")
-    await expect(brief).to_be_focused()
-    async with page.expect_download() as download_info:
-        await page.keyboard.press("Enter")
-    download = await download_info.value
-
-    assert download.suggested_filename == f"scan_{scan_id}_DRAFT_REDACTED.fix-brief.md"
-    text = Path(await download.path()).read_text(encoding="utf-8")
-    assert f"# Fix brief for a coding agent: Report #{scan_id}" in text
-    assert "```untrusted-data" in text
-    await expect(brief).to_contain_text(f"Downloaded scan_{scan_id}_DRAFT_REDACTED.fix-brief.md")
-    await expect(page.get_by_role("status").filter(has_text="Downloading")).to_have_text(
-        re.compile(
-            rf"^Downloading scan_{scan_id}_DRAFT_REDACTED\.fix-brief\.md, a redacted copy, "
-            r"\d+(\.\d)? (B|KB)\.$"
-        )
-    )
-    await expect(brief).to_be_focused()
-
-
-_STAMP = re.compile(r"Made by Axcess on \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC")
-
-
-async def test_copy_fix_brief_puts_its_markdown_on_the_clipboard(
-    live_server: tuple[str, int], new_page: Any
-) -> None:
-    """One click copies the fix brief's Markdown (Asana 1220313732698508, rework 1).
-
-    Then the keyboard: the arrow keys reach the button right after the brief's
-    download, and Enter copies again, with the result said in words.
-    """
-    base, scan_id = live_server
-    page = await new_page(permissions=["clipboard-read", "clipboard-write"])
-    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
-    await page.get_by_role("button", name="Export").click()
-    panel = page.get_by_role("group", name=f"Export Report #{scan_id}")
-    copy = panel.get_by_role("button", name="Copy fix brief", exact=True)
-    await expect(copy).to_have_accessible_description(
-        re.compile(r"^Puts the same Markdown on your clipboard")
-    )
-    # The redaction limits reach the copy button too, before it is pressed.
-    await expect(copy).to_have_accessible_description(
-        re.compile(r"Removing private details is best effort: it can miss names")
-    )
-
-    await copy.click()
-    done = "Copied the fix brief. Paste it into your coding agent."
-    await expect(page.get_by_role("status").filter(has_text="Copied")).to_have_text(done)
-    await expect(panel).to_contain_text(done)
-    await expect(copy).to_have_accessible_description(re.compile(re.escape(done) + "$"))
-
-    copied = await page.evaluate("navigator.clipboard.readText()")
-    served = await (
-        await page.request.get(f"{base}/api/scans/{scan_id}/export/brief?draft=acknowledged")
-    ).text()
-    assert f"# Fix brief for a coding agent: Report #{scan_id}" in copied
-    assert "```untrusted-data" in copied
-    # The same file the download serves, minute stamp aside.
-    assert _STAMP.sub("", copied) == _STAMP.sub("", served)
-
-    # By keyboard: the button is the arrow-key stop after the brief's download.
-    await page.evaluate("navigator.clipboard.writeText('')")
-    brief = panel.get_by_role("link", name="Fix brief for a coding agent (Markdown)", exact=True)
-    await brief.focus()
-    await page.keyboard.press("ArrowDown")
-    await expect(copy).to_be_focused()
-    await page.keyboard.press("Enter")
-    await expect(page.get_by_role("status").filter(has_text="Copied")).to_have_text(done)
-    assert "# Fix brief for a coding agent" in await page.evaluate("navigator.clipboard.readText()")
-    await page.keyboard.press("ArrowDown")
-    csv = panel.get_by_role("link", name="Occurrence list (CSV)", exact=True)
-    await expect(csv).to_be_focused()
-
-
-# Plain http on a network address: no clipboard API, no ClipboardItem. The
-# older copy command is wrapped so the test can read what it copied.
-_PLAIN_HTTP = """
-Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
-delete window.ClipboardItem;
-window.__copied = null;
-const realExec = document.execCommand.bind(document);
-document.execCommand = (command, ...rest) => {
-  if (command === "copy") {
-    const box = document.activeElement;
-    window.__copied = box && "value" in box ? box.value : null;
-    return true;
-  }
-  return realExec(command, ...rest);
-};
-"""
-
-
-async def test_copy_fix_brief_without_a_clipboard_api_keeps_the_menu_open(
-    live_server: tuple[str, int], new_page: Any
-) -> None:
-    """On plain http the fallback copy keeps focus, and the menu, where they were.
-
-    The hidden text box it copies from used to sit at the end of the page, so
-    focusing it closed the Export menu mid-copy and left keyboard focus on a
-    button that was no longer shown.
-    """
-    base, scan_id = live_server
-    page = await new_page()
-    await page.add_init_script(_PLAIN_HTTP)
-    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
-    await page.get_by_role("button", name="Export").click()
-    panel = page.get_by_role("group", name=f"Export Report #{scan_id}")
-    copy = panel.get_by_role("button", name="Copy fix brief", exact=True)
-    await copy.focus()
-    await page.keyboard.press("Enter")
-
-    done = "Copied the fix brief. Paste it into your coding agent."
-    await expect(page.get_by_role("status").filter(has_text="Copied")).to_have_text(done)
-    await expect(panel).to_be_visible()
-    await expect(copy).to_be_focused()
-    copied = await page.evaluate("window.__copied")
-    assert copied and f"# Fix brief for a coding agent: Report #{scan_id}" in copied
-
-
-async def test_a_refused_copy_is_reported_in_words(
-    live_server: tuple[str, int], new_page: Any
-) -> None:
-    base, scan_id = live_server
-    page = await new_page(permissions=["clipboard-read", "clipboard-write"])
-    await page.route(
-        re.compile(r"/api/scans/\d+/export/brief"),
-        lambda route: route.fulfill(
-            status=409,
-            content_type="application/json",
-            body='{"detail": "This report is still scanning."}',
-        ),
-    )
-    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
-    await page.evaluate("navigator.clipboard.writeText('before')")
-    await page.get_by_role("button", name="Export").click()
-    await page.get_by_role("button", name="Copy fix brief", exact=True).click()
-
-    message = "Axcess could not copy the fix brief. This report is still scanning."
-    await expect(page.get_by_role("status").filter(has_text="could not copy")).to_have_text(message)
-    await expect(page.get_by_role("group", name=f"Export Report #{scan_id}")).to_contain_text(
-        message
-    )
-    assert await page.evaluate("navigator.clipboard.readText()") == "before"
+    # Now showing the checked choice and its notice.
+    await _panel_axe(page)
 
 
 async def test_a_failed_download_is_reported_in_words(
@@ -381,7 +287,7 @@ async def test_a_failed_download_is_reported_in_words(
     base, scan_id = live_server
     page = await new_page(accept_downloads=True)
     await page.route(
-        re.compile(r"/api/scans/\d+/export/csv"),
+        re.compile(r"/api/scans/\d+/export/its"),
         lambda route: route.fulfill(
             status=500,
             content_type="application/json",
@@ -393,15 +299,16 @@ async def test_a_failed_download_is_reported_in_words(
     await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
     await page.get_by_role("button", name="Export").click()
 
-    table = page.get_by_role("link", name="Occurrence list (CSV)", exact=True)
-    await table.click()
+    review = page.get_by_role("link", name="ITS technical review (Excel)", exact=True)
+    await review.click()
 
-    await expect(table).to_contain_text(
+    await expect(review).to_contain_text(
         "Axcess could not download this file. Export renderer crashed."
     )
     announcement = page.get_by_role("status").filter(has_text="could not download")
     await expect(announcement).to_have_text(
-        "Axcess could not download \u201cOccurrence list (CSV)\u201d. Export renderer crashed."
+        "Axcess could not download \u201cITS technical review (Excel)\u201d. "
+        "Export renderer crashed."
     )
     assert downloads == []
 

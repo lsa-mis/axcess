@@ -654,7 +654,8 @@ def _cut_short_note(open_total: int, shown: int, scan_id: int, *, app_base: str)
         "leave the next brief, so the next ones move up.",
         f"2. Or filter the Issues table in Axcess ({app_base}/scans/{scan_id}/issues) "
         "by impact, how sure, or WCAG criterion, and open each issue type there.",
-        '3. Or export "All report data (JSON)" for a tool that reads every detail.',
+        f"3. Or run `audit export {scan_id} --format json` where Axcess is installed, for a "
+        "file with every detail.",
         "",
     ]
 

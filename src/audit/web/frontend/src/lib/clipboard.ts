@@ -47,11 +47,12 @@ function copyWithSelection(text: string): boolean {
   box.style.left = "-9999px";
   box.style.opacity = "0";
   // Beside the control that has focus, not at the end of the page: focusing
-  // the box must stay inside whatever menu or dialog holds that control. The
-  // Export menu closes when focus moves outside it, so a box at the end of
-  // the page closed the menu mid-copy, dropped its status message, and left
-  // keyboard focus on a control that was no longer shown (SC 2.4.3 Focus
-  // Order, Level A; SC 2.4.7 Focus Visible, Level AA).
+  // the box must stay inside whatever menu or dialog holds that control. A
+  // menu that closes when focus moves outside it would close mid-copy, drop
+  // its status message, and leave keyboard focus on a control that is no
+  // longer shown, as the Export menu's copy button did until it was fixed
+  // (SC 2.4.3 Focus Order, Level A; SC 2.4.7 Focus Visible, Level AA). That
+  // button is gone (2026-12-21); the rule holds for the next one.
   (active?.parentElement ?? document.body).appendChild(box);
 
   let ok = false;

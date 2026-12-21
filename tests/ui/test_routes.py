@@ -1945,16 +1945,6 @@ def test_export_fix_brief_of_a_deleted_or_unknown_scan_returns_404(
     assert client.get("/api/scans/99999/export/brief").status_code == 404
 
 
-def test_export_options_list_the_fix_brief_as_redacted(
-    client: TestClient, seeded_db: tuple[object, object, int]
-) -> None:
-    _, _, scan_id = seeded_db
-    options = client.get(f"/api/scans/{scan_id}/exports").json()
-    brief = next(entry for entry in options["formats"] if entry["format"] == "brief")
-    assert brief["filename"] == f"scan_{scan_id}_DRAFT_REDACTED.fix-brief.md"
-    assert brief["size_bytes"] > 0
-
-
 def test_legacy_jinja_export_alias_is_gone(client: TestClient) -> None:
     """The old /scans/{id}/export/{fmt} Jinja alias was removed; only the
     /api/* route remains. The bare path now falls through to the SPA

@@ -8,20 +8,16 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, Check, ChevronDown, Copy, Download, Loader2 } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, Download, Loader2 } from "lucide-react";
 import { ApiError, api, exportUrl } from "../api/client";
-import { copyText } from "../lib/clipboard";
-import type { ExportFormat } from "../api/types";
+import type { ExportFormat, ReviewCounts } from "../api/types";
 import { cn } from "../lib/cn";
 import {
-  COPY_FIX_BRIEF_DONE,
-  COPY_FIX_BRIEF_HINT,
-  COPY_FIX_BRIEF_LABEL,
   EXPORT_FORMAT_HINT,
   EXPORT_FORMAT_LABEL,
-  FIX_BRIEF_REDACTION_LIMITS,
-  FIX_BRIEF_SCOPE_NOTE,
+  EXPORT_SCOPE_NOTE,
   REDACTION_LIMITS,
+  exportReviewText,
 } from "../lib/terms";
 import { Button, Checkbox, StatusMessage } from "./ui";
 
@@ -29,10 +25,20 @@ import { Button, Checkbox, StatusMessage } from "./ui";
  * The report's downloads, behind one control.
  *
  * The header used to carry two side-by-side download buttons ("Download
- * workbook", "Download report") competing with the page's own actions, while
- * the CSV and JSON renderers the server already exposes had no UI at all.
- * They are all the same job, take this report elsewhere, so they share one
- * button.
+ * workbook", "Download report") competing with the page's own actions. They
+ * are the same job, take this report elsewhere, so they share one button.
+ *
+ * **Two files, both with only what a person checked** (the developer's
+ * decision, 2026-12-21). The LSA audit report and the ITS technical review
+ * list only the occurrences a person marked "Checked: a problem to report"
+ * in the page inspector. Until then the panel also offered the written report
+ * and the fix brief (Markdown, with a "Copy fix brief" button), the
+ * occurrence list (CSV) and all report data (JSON). Those hold results nobody
+ * has checked, so they left the panel at the developer's request. The server
+ * still serves them to scripts, the command line and the skill that reads
+ * the fix brief. It also leaves one way to hand a report to an AI agent, the
+ * LSA report's agent sheet, where there were two (AGENTS.md, "One control,
+ * one job").
  *
  * This is the APG *disclosure* pattern, deliberately not the menu pattern:
  * the contents are ordinary links, so Tab, Enter, and a screen reader's link
@@ -42,67 +48,79 @@ import { Button, Checkbox, StatusMessage } from "./ui";
  * app's dropdowns and people will reach for them.
  *
  * The panel says what it is about to hand over before anyone chooses: which
- * report, how large each file is, that the files cover the whole report
- * rather than the table's filters, and whether they will be marked DRAFT.
- * The fix brief is the one file that does not cover the whole report: it
- * lists open issue types only, up to a limit, with a few places for each.
- * So the footer's note says "every file except the fix brief", and a second
- * sentence says what the brief is. Before, "includes every issue type and
- * every status" read as true of all five files, and someone could take the
- * brief for the complete report (PR #58 review; AGENTS.md, Interface
- * language rule 5: text accurate to the code). Rejected: a separate note
- * under the brief's own row, which would put two scope notes in one panel
- * for people to reconcile (W3C COGA "Making Content Usable",
- * https://www.w3.org/TR/coga-usable/, paraphrased: keep related information
- * together). The footer's three facts (what the files cover, what the brief
- * covers, what automated results cannot prove) are three short paragraphs,
- * one idea each, rather than one block (same COGA document, paraphrased: use
- * short blocks of text, one topic each).
- * Each download then says what happened. A plain `<a download>` could not:
+ * report, how many occurrences the files list and how many they leave out,
+ * how large each file is, and whether they will be marked DRAFT. Each
+ * download then says what happened. A plain `<a download>` could not:
  * a refused or failed export saved the error as the file, or nothing, with
  * no word on the page. The link's `href` stays the real export URL, so a
  * modified click (a new tab, copying the link) still does what it asks.
  *
+ * **How many occurrences the files list** comes first, under the report's
+ * name, because it decides whether a download is worth making yet.
+ * - The numbers come with the Issues table, so they are there when the panel
+ *   opens. Rejected: asking for them with the file sizes, which would push
+ *   the links down, under the pointer, when the answer came.
+ * - With nothing to report, both files are forms with no issues. The panel
+ *   says so, with an icon and in words (SC 1.4.1 Use of Color, Level A), and
+ *   says how to check an occurrence (W3C COGA, "Making Content Usable",
+ *   paraphrased: make it clear what to do next,
+ *   https://www.w3.org/TR/coga-usable/). Each link is described by the same
+ *   sentence then, so a screen reader user who goes straight to a link hears
+ *   it before choosing (SC 1.3.1 Info and Relationships, Level A).
+ * - The links stay even then. Rejected: turning them off, because a tester
+ *   can want the empty form, and a control that does nothing does not say
+ *   why.
+ * - Rejected: a box to add occurrences nobody has checked. The developer
+ *   asked for reviewed ones only, and it would bring back what was removed.
+ *
+ * The footer's facts (the scope, and what automated results cannot prove) are
+ * short paragraphs, one idea each, rather than one block (same COGA
+ * document, paraphrased: use short blocks of text, one topic each).
+ *
+ * **The LSA audit report** (format key `xlsx`) replaced the "Issue types
+ * with fixes" workbook on 2026-12-21, at the developer's request: it is the
+ * College of LSA's own audit report form, filled in, with a cover sheet, a
+ * summary, a sheet for a tester, a sheet for an AI agent, and a sheet of
+ * places for each issue type with more places than its row shows. It keeps
+ * the old file's row and place, so the panel's order does not change. Its
+ * hint ends with the privacy step for that agent sheet: the file follows the
+ * Remove private details box, and an AI agent sends what it reads to the
+ * service that runs it (AGENTS.md, Interface language rule 4).
+ *
  * The ITS technical review is its own file in the list, not a setting on
- * the issue list workbook. It is a different document: the University of
- * Michigan ITS Accessibility Team's own template, filled in with only the
- * elements a person checked and reported in the page inspector, one row
- * each. Its hint says so, since a reader expecting every issue would
- * otherwise take a short or empty sheet for a broken export (repo rule:
- * never drop a limitation to make text shorter). A setting would add a second step to one
- * of the two files and hide the other behind it; a row keeps one choice
- * per file, the same as every other download here. It sits directly
- * under the other Excel file so the two spreadsheets are grouped, and it
- * shares that file's XLSX badge because the badge names the file type
- * (W3C COGA "Making Content Usable", paraphrased: group related content
- * and use the same sign for the same thing,
- * https://www.w3.org/TR/coga-usable/; SC 3.2.4 Consistent
- * Identification, Level AA). The hint spells out "ITS" (SC 3.1.4
- * Abbreviations, Level AAA).
+ * the LSA audit report. It is a different document: the University of
+ * Michigan ITS Accessibility Team's own template, one row for each element
+ * to report. A setting would add a second step to one of the two files and
+ * hide the other behind it; a row keeps one choice per file. Both rows carry
+ * the same XLSX badge because the badge names the file type (W3C COGA
+ * "Making Content Usable", paraphrased: use the same sign for the same
+ * thing; SC 3.2.4 Consistent Identification, Level AA). The hints spell out
+ * "LSA" and "ITS" (SC 3.1.4 Abbreviations, Level AAA), and each says that
+ * its file holds only what a person checked, since a reader expecting every
+ * issue would otherwise take a short or empty form for a broken export (repo
+ * rule: never drop a limitation to make text shorter).
  *
  * Each row is top-aligned: the badge, the name and the size start on the
  * first line, whatever the height of the hint under the name. Centred, a
- * row whose hint wraps to several lines (the ITS one) floated its badge
- * beside the middle of the hint, away from the name it labels, and the
- * badges no longer lined up from row to row (W3C COGA "Making Content
- * Usable", paraphrased: keep related things together, and a consistent
- * layout, https://www.w3.org/TR/coga-usable/).
+ * row whose hint wraps to several lines floated its badge beside the middle
+ * of the hint, away from the name it labels, and the badges no longer lined
+ * up from row to row (W3C COGA "Making Content Usable", paraphrased: keep
+ * related things together, and a consistent layout,
+ * https://www.w3.org/TR/coga-usable/).
  *
  * **Remove private details (redact).** A report of a site behind a sign-in
  * can hold a person's own data (a filled-in field, an email address in a
  * greeting). One checkbox, above the files, asks for redacted copies:
  * the server replaces likely private details with "[redacted]" in the file
- * and names it `_REDACTED`. The fix brief for a coding agent is redacted
- * either way, because it is made to be handed over. It changes the
- * downloads only; the report in Axcess keeps everything, as decided for
- * this feature (export only).
+ * and names it `_REDACTED`. It changes the downloads only; the report in
+ * Axcess keeps everything, as decided for this feature (export only).
  * - A checkbox, the native `<input type="checkbox">` in the shared
  *   `Checkbox`, because this is an on/off setting for the files below it
  *   (W3C "Using ARIA" rule 1, https://www.w3.org/TR/using-aria/#rule1).
- *   Rejected: a second "redacted" link for each file. Ten links for five
- *   files is two ways to do one thing (W3C COGA "Making Content Usable",
+ *   Rejected: a second "redacted" link for each file, two ways to do one
+ *   thing (W3C COGA "Making Content Usable",
  *   https://www.w3.org/TR/coga-usable/, paraphrased: keep one way to do a
- *   task), and the list would no longer fit at 320 px.
+ *   task).
  * - Above the files, not below: the choice comes before the action, in
  *   reading and focus order (SC 2.4.3 Focus Order, Level A). It is also the
  *   first stop for the arrow keys, so opening the panel with Down arrow
@@ -119,67 +137,14 @@ import { Button, Checkbox, StatusMessage } from "./ui";
  *   element locators (CSS selectors) whole, because a changed locator no
  *   longer finds its element, so a locator that quotes a value from the
  *   page still shows it. The footer says that too (PR #58 review).
- * - The fix brief is redacted whether or not the box is ticked, so its
- *   limits are shown whether or not it is ticked too: with the box off, the
- *   footer says the brief is a redacted copy, that this is best effort, what
- *   it can miss, and to check the brief before sharing or pasting it. The
- *   brief's download link and "Copy fix brief" both point to that text with
- *   `aria-describedby`, so a screen reader user hears the limits before
- *   acting, as a sighted user sees them in the open panel. The brief's own
- *   hint says "best effort" too. Rejected: the earlier "Private details are
- *   always removed", which promised more than a pattern-matching redactor
- *   can do (it cannot recognize a name), and hiding the limits until the box
- *   was ticked, when the brief is redacted either way (PR #60 review).
- *
- * **Copy fix brief.** The fix brief is made to be pasted into Claude Code or
- * another coding agent, so it has a one-click copy beside its download
- * (asked for on Asana 1220313732698508): a native `<button>` under the
- * brief's row, because it acts rather than goes somewhere, with a verb and
- * an object as its words ("Copy fix brief"). It fetches the same URL as the
- * download, so a refused or failed export says why in words, and its result
- * ("Copied", or why not) is said in the row and in the live region. The
- * button's words never change to "Copied": a voice-control user says the
- * words they see, and they must still work a second time.
- * - It writes a `ClipboardItem` whose text is still being fetched, so the
- *   copy counts as part of the click; Safari refuses a clipboard write that
- *   starts after a network wait. Browsers without `ClipboardItem` fall back
- *   to `writeText` once the text has arrived.
- * - The download stays: the button is a second way to the same file for
- *   people who paste rather than attach.
  */
-const FORMAT_BADGES: {
-  format: ExportFormat;
-  badge: string;
-  /** The badge's tint. The badge is decorative (the label names the format),
-   *  but its text still clears 7:1 on its tint in every theme. */
-  tone: string;
-}[] = [
-  { format: "xlsx", badge: "XLSX", tone: "bg-umich-blue/10 text-umich-blue" },
-  // Directly under the other Excel file, sharing its badge: see the
-  // component's comment on the ITS technical review.
-  { format: "its", badge: "XLSX", tone: "bg-umich-blue/10 text-umich-blue" },
-  { format: "audit", badge: "MD", tone: "bg-sev-info-bg text-sev-info" },
-  // The fix brief sits beside the written report, the other Markdown file,
-  // so the two are compared where they are chosen. Its badge says what it is
-  // for ("FIX"), not "MD" again, so the two rows do not look alike. It is
-  // always redacted, whatever the checkbox says: the server builds it for
-  // hand-off to a coding agent, and its hint says so in words.
-  { format: "brief", badge: "FIX", tone: "bg-sev-critical-bg text-sev-critical" },
-  { format: "csv", badge: "CSV", tone: "bg-sev-minor-bg text-sev-minor" },
-  { format: "json", badge: "JSON", tone: "bg-sev-major-bg text-sev-major" },
-];
-// Names and hints live in lib/terms.ts, so every surface that names an
-// export uses the same words (AGENTS.md, Interface language rule 2).
-const FORMATS = FORMAT_BADGES.map((entry) => ({
-  ...entry,
-  label: EXPORT_FORMAT_LABEL[entry.format],
-  hint: EXPORT_FORMAT_HINT[entry.format],
+const FORMATS = (["xlsx", "its"] as const satisfies readonly ExportFormat[]).map((format) => ({
+  format,
+  // Names and hints live in lib/terms.ts, so every surface that names an
+  // export uses the same words (AGENTS.md, Interface language rule 2).
+  label: EXPORT_FORMAT_LABEL[format],
+  hint: EXPORT_FORMAT_HINT[format],
 }));
-
-type CopyState =
-  | { kind: "copying" }
-  | { kind: "done" }
-  | { kind: "failed"; message: string };
 
 type DownloadState =
   | { kind: "preparing" }
@@ -202,7 +167,7 @@ export default function ExportMenu({
   site,
   pageCount,
   issueGroups,
-  shownIssueGroups,
+  review,
 }: {
   scanId: number;
   /** The report's site, pages and issue types, under the panel's heading,
@@ -210,19 +175,17 @@ export default function ExportMenu({
   site?: string;
   pageCount?: number;
   issueGroups?: number;
-  /** Issue types (rows) the table shows now; pass it only while the table
-   *  shows fewer than all of them (a filter, a search, or the default view
-   *  that holds back Not sure and For information). */
-  shownIssueGroups?: number;
+  /** What a person has checked so far, over the whole report: the files list
+   *  only the ones to report. */
+  review?: ReviewCounts;
 }) {
   const [open, setOpen] = useState(false);
   const [downloads, setDownloads] = useState<Partial<Record<ExportFormat, DownloadState>>>({});
   const [announcement, setAnnouncement] = useState("");
   const [redact, setRedact] = useState(false);
-  const [copyState, setCopyState] = useState<CopyState | null>(null);
   const idBase = useId();
   const panelId = `${idBase}-panel`;
-  const limitsId = `${idBase}-redaction-limits`;
+  const reviewId = `${idBase}-review`;
   const headingId = `${idBase}-heading`;
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -301,10 +264,10 @@ export default function ExportMenu({
   }, [open]);
 
   /** The panel's arrow-key stops, in order: the redaction choice, then the
-   *  five downloads, with "Copy fix brief" right after the fix brief. */
+   *  downloads. */
   function panelStops(): HTMLElement[] {
     return Array.from(
-      panelRef.current?.querySelectorAll<HTMLElement>("input, a, button") ?? [],
+      panelRef.current?.querySelectorAll<HTMLElement>("input, a") ?? [],
     );
   }
 
@@ -360,44 +323,6 @@ export default function ExportMenu({
     }
   }
 
-  async function copyBrief() {
-    if (copyState?.kind === "copying") return;
-    setCopyState({ kind: "copying" });
-    setAnnouncement("Copying the fix brief…");
-    // Started at once, inside the click, so the clipboard write below still
-    // counts as the click's own action (see the component's comment).
-    const text = api.fetchExportText(scanId, "brief", redact);
-    const fetchFailure = text.then(
-      () => null,
-      (error: unknown) => error,
-    );
-    try {
-      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-        const blob = text.then((markdown) => new Blob([markdown], { type: "text/plain" }));
-        await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
-      } else {
-        // No ClipboardItem, or no clipboard API at all (plain http on a
-        // network address): the shared helper falls back to the older copy
-        // method (lib/clipboard.ts). It runs after the fetch, so a browser
-        // that has let the click's permission lapse can still refuse; the
-        // message below then says to download the file.
-        if (!(await copyText(await text))) throw new Error("copy refused");
-      }
-      setCopyState({ kind: "done" });
-      setAnnouncement(COPY_FIX_BRIEF_DONE);
-    } catch {
-      const failure = await fetchFailure;
-      const message =
-        failure instanceof ApiError
-          ? failure.message
-          : failure
-            ? "The Axcess server did not respond. Check that it is still running."
-            : "Your browser did not let Axcess use the clipboard. Download the file instead.";
-      setCopyState({ kind: "failed", message });
-      setAnnouncement(`Axcess could not copy the fix brief. ${message}`);
-    }
-  }
-
   function onChoose(event: ReactMouseEvent<HTMLAnchorElement>, entry: (typeof FORMATS)[number]) {
     // A modified click asks the browser for something else (a new tab, a
     // saved link); the href is the real export URL, so let it do that.
@@ -409,9 +334,7 @@ export default function ExportMenu({
     void download(entry);
   }
 
-  const preparing =
-    Object.values(downloads).some((state) => state?.kind === "preparing") ||
-    copyState?.kind === "copying";
+  const preparing = Object.values(downloads).some((state) => state?.kind === "preparing");
   const facts = [
     site,
     pageCount === undefined ? "" : plural(pageCount, "page", "pages"),
@@ -419,15 +342,7 @@ export default function ExportMenu({
   ]
     .filter(Boolean)
     .join(" · ");
-  // The ITS technical review is the one file that does not hold every issue
-  // (its hint says what it holds), so the scope says so rather than claim
-  // "every issue" for all five.
-  const scopeNote =
-    (shownIssueGroups !== undefined && issueGroups !== undefined && shownIssueGroups < issueGroups
-      ? `Every file except the fix brief and the ITS technical review includes all ${plural(issueGroups, "issue type", "issue types")} ` +
-        `and every status, not only the ${shownIssueGroups.toLocaleString()} your filters show.`
-      : "Every file except the fix brief and the ITS technical review includes every issue type and every status in this report, even if the table has filters on.") +
-    " The ITS technical review lists only the elements checked as a problem to report.";
+  const nothingToReport = review?.to_report === 0;
 
   return (
     <div ref={containerRef} className="relative">
@@ -477,6 +392,18 @@ export default function ExportMenu({
           {facts && (
             <p className="mt-0.5 text-xs text-fg-muted [overflow-wrap:anywhere]">{facts}</p>
           )}
+          <p
+            id={reviewId}
+            className={cn(
+              "mt-2 flex items-start gap-1 text-xs text-fg",
+              nothingToReport && "font-semibold",
+            )}
+          >
+            {nothingToReport && (
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+            )}
+            <span>{exportReviewText(review)}</span>
+          </p>
         </div>
 
         {/* The wrapper takes the arrow keys for the checkbox inside it; the
@@ -503,7 +430,7 @@ export default function ExportMenu({
             };
             const describedBy = [
               ids.hint,
-              entry.format === "brief" && limitsId,
+              nothingToReport && reviewId,
               option && ids.size,
               state && ids.state,
             ]
@@ -535,12 +462,9 @@ export default function ExportMenu({
                 >
                   <span
                     aria-hidden
-                    className={cn(
-                      "grid h-9 w-11 shrink-0 place-items-center rounded-2xs font-mono text-2xs font-bold tracking-wide",
-                      entry.tone,
-                    )}
+                    className="grid h-9 w-11 shrink-0 place-items-center rounded-2xs bg-umich-blue/10 font-mono text-2xs font-bold tracking-wide text-umich-blue"
                   >
-                    {entry.badge}
+                    XLSX
                   </span>
                   <span className="min-w-0 flex-1">
                     <span id={ids.label} className="block text-sm font-semibold text-fg">
@@ -566,15 +490,6 @@ export default function ExportMenu({
                     ) : null}
                   </span>
                 </a>
-                {entry.format === "brief" && (
-                  <CopyBriefRow
-                    idBase={idBase}
-                    limitsId={limitsId}
-                    state={copyState}
-                    onCopy={() => void copyBrief()}
-                    onKeyDown={onStopKeyDown}
-                  />
-                )}
               </li>
             );
           })}
@@ -592,87 +507,19 @@ export default function ExportMenu({
               </span>
             </p>
           )}
-          {/* One limits note, always shown: for every file when the box is
-              ticked, for the always-redacted fix brief when it is not. */}
-          <p id={limitsId} className="font-semibold text-fg">
-            {redact ? REDACTION_LIMITS : FIX_BRIEF_REDACTION_LIMITS}
-          </p>
+          {redact && <p className="font-semibold text-fg">{REDACTION_LIMITS}</p>}
           {options.data?.draft && (
             <p className="font-semibold text-fg">
               An expert has not finished reviewing this report, so each file is marked DRAFT.
             </p>
           )}
-          <p>{scopeNote}</p>
-          <p>{FIX_BRIEF_SCOPE_NOTE}</p>
+          <p>{EXPORT_SCOPE_NOTE}</p>
           <p>
             Automated results are for an expert to review. They never prove that a site meets
             accessibility rules.
           </p>
         </div>
       </div>
-    </div>
-  );
-}
-
-/**
- * "Copy fix brief", under the fix brief's row and lined up with its words,
- * so it reads as part of that file and not as a sixth one.
- */
-function CopyBriefRow({
-  idBase,
-  limitsId,
-  state,
-  onCopy,
-  onKeyDown,
-}: {
-  idBase: string;
-  /** The panel's redaction limits note, which also covers this copy. */
-  limitsId: string;
-  state: CopyState | null;
-  onCopy: () => void;
-  onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
-}) {
-  const hintId = `${idBase}-copy-brief-hint`;
-  const stateId = `${idBase}-copy-brief-state`;
-  return (
-    <div className="pb-2 pl-[4.125rem] pr-2.5">
-      <Button
-        type="button"
-        size="sm"
-        className="min-h-target"
-        aria-describedby={[hintId, limitsId, state && stateId].filter(Boolean).join(" ")}
-        aria-disabled={state?.kind === "copying" || undefined}
-        onClick={onCopy}
-        onKeyDown={onKeyDown}
-      >
-        {state?.kind === "copying" ? (
-          <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden />
-        ) : (
-          <Copy className="h-3.5 w-3.5" aria-hidden />
-        )}
-        {COPY_FIX_BRIEF_LABEL}
-      </Button>
-      <span id={hintId} className="mt-1 block text-xs text-fg-muted">
-        {COPY_FIX_BRIEF_HINT}
-      </span>
-      {state?.kind === "copying" && (
-        <span id={stateId} className="mt-0.5 flex items-center gap-1 text-xs text-fg-muted">
-          <Loader2 className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
-          Copying…
-        </span>
-      )}
-      {state?.kind === "done" && (
-        <span id={stateId} className="mt-0.5 flex items-start gap-1 text-xs text-fg-muted">
-          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span>{COPY_FIX_BRIEF_DONE}</span>
-        </span>
-      )}
-      {state?.kind === "failed" && (
-        <span id={stateId} className="mt-0.5 flex items-start gap-1 text-xs text-sev-critical">
-          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span>Axcess could not copy the fix brief. {state.message}</span>
-        </span>
-      )}
     </div>
   );
 }

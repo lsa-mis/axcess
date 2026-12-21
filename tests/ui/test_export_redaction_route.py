@@ -209,16 +209,7 @@ def test_export_options_describe_the_redacted_files(
     assert plain["redacted"] is False
     assert redacted["redacted"] is True
     for option in redacted["formats"]:
-        assert option["filename"].endswith(
-            {
-                "xlsx": ".xlsx",
-                "its": ".xlsx",
-                "audit": ".audit.md",
-                "brief": ".fix-brief.md",
-                "csv": ".csv",
-                "json": ".json",
-            }[option["format"]]
-        )
+        assert option["filename"].endswith(".xlsx")
         assert "_REDACTED." in option["filename"]
         response = client.get(
             f"/api/scans/{scan_id}/export/{option['format']}",
@@ -228,10 +219,7 @@ def test_export_options_describe_the_redacted_files(
         assert option["filename"] == filename
         # Both workbooks are re-saved by the redaction pass, which stamps the
         # time, so their sizes can differ by a few bytes between renders.
-        if option["format"] in {"xlsx", "its"}:
-            assert abs(option["size_bytes"] - len(response.content)) <= 64
-        else:
-            assert option["size_bytes"] == len(response.content)
+        assert abs(option["size_bytes"] - len(response.content)) <= 64
 
 
 def test_an_unknown_report_is_still_refused_when_redacting(client: TestClient) -> None:
