@@ -104,7 +104,8 @@ merge.
   Literature, Science, and the Arts (LSA), filled in: a cover sheet, a
   summary, one row for each issue type with its category, WCAG criterion,
   severity and fix, and a sheet for an AI agent. An issue type with more
-  than three occurrences to report gets a sheet of its own.
+  than three occurrences to report gets a sheet of its own. It shows the alt
+  text the local AI model suggested for an image, when there is one.
 - The written report, the fix brief for a coding agent, the **Occurrence
   list (CSV)** and **All report data (JSON)** left the **Export report**
   menu, because they also hold results nobody has checked. You can still

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from typing import Any
@@ -153,6 +154,60 @@ def humanize_target(raw: Any) -> str:
                 break
         return (_text(target.get("name"), 80) + "".join(selectors))[:240]
     return STRUCTURED_TARGET_LABEL
+
+
+# Elements HTML writes with no closing tag.
+_VOID_ELEMENTS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "source",
+        "track",
+        "wbr",
+    }
+)
+
+
+def element_html(raw: Any) -> str:
+    """The element of a stored Alfa target as HTML, the way the page wrote it.
+
+    Alfa saves an element as JSON ({"type": "element", "name": "a",
+    "attributes": [...], "text": "..."}), which a person cannot read. A set of
+    elements (links that share a name) gives the first three. What is not such
+    JSON is returned as it is.
+    """
+    value = raw
+    if isinstance(raw, str):
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            return raw
+    if isinstance(value, list):
+        return " ".join(code for code in map(element_html, value[:3]) if code)
+    if not isinstance(value, dict):
+        return str(raw or "")
+    kind = value.get("type")
+    if kind == "text":
+        return str(value.get("data") or "")
+    if kind != "element":
+        return ""
+    name = str(value.get("name") or "")
+    attributes = "".join(
+        f' {item["name"]}="{html.escape(str(item.get("value") or ""))}"'
+        for item in value.get("attributes") or []
+        if isinstance(item, dict) and item.get("name")
+    )
+    if name in _VOID_ELEMENTS:
+        return f"<{name}{attributes}>"
+    return f"<{name}{attributes}>{html.escape(str(value.get('text') or ''), quote=False)}</{name}>"
 
 
 def evidence_notice(status: str | None) -> str:

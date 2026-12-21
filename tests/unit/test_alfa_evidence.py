@@ -11,6 +11,7 @@ import pytest
 from audit.analyzer.alfa import _parse_finding
 from audit.analyzer.alfa_evidence import (
     bounded_evidence_json,
+    element_html,
     humanize_target,
     normalize_finding,
     parse_evidence,
@@ -230,6 +231,30 @@ def test_long_diagnostics_keep_incomplete_notice_in_every_text_export(state: str
         assert "Incomplete evidence" in rendered
         assert "**Diagnostic:**" in rendered
         assert "Why it failed" not in rendered
+
+
+def test_element_html_is_what_the_page_wrote() -> None:
+    """Alfa saves an element as JSON; an export that shows its code shows HTML."""
+    link = (
+        '{"type":"element","name":"a","attributes":[{"type":"attribute","name":"href",'
+        '"value":"/a?b=1&c=2"},{"type":"attribute","name":"class","value":"cta"}],"text":"A < B"}'
+    )
+    assert element_html(link) == '<a href="/a?b=1&amp;c=2" class="cta">A &lt; B</a>'
+    # An image has no closing tag, and its text is nothing.
+    image = (
+        '{"type":"element","name":"img","attributes":'
+        '[{"type":"attribute","name":"src","value":"a.png"}],"text":""}'
+    )
+    assert element_html(image) == '<img src="a.png">'
+    assert element_html(f"[{link},{image}]").endswith('</a> <img src="a.png">')
+    assert element_html('{"type":"text","data":"Some text"}') == "Some text"
+    assert element_html('{"type":"document"}') == ""
+    # Not such JSON: another check's HTML, or a record cut short.
+    assert element_html("<p>Hello</p>") == "<p>Hello</p>"
+    assert element_html(link[:-5]) == link[:-5]
+    assert element_html('{"type":"element","name":"button","attributes":{"invalid":true}}') == (
+        "<button></button>"
+    )
 
 
 def test_unknown_structured_target_is_compact_and_known_text_stays_readable() -> None:
