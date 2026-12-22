@@ -1,9 +1,13 @@
-"""A public scan with a window: one window, a tab per worker.
+"""A public scan with a window: one window, and a pause at a bot check.
 
 The scan runs as Shown or Open but minimized, but its browser is started
 without a window (``_no_window``), so nothing opens on the computer running
-the tests. The tabs and the session they share are the real ones; what the
-window manager does with a window is not covered.
+the tests. The tabs, the session they share, and the wait for a person are
+the real ones; what the window manager does with a window is not covered.
+
+The site's bot check stands in for Cloudflare's: HTTP 403 and its "Just a
+moment..." title until the browser has a cookie, which the check's own button
+sets. The "person" is a task that presses it.
 """
 
 from __future__ import annotations
@@ -11,24 +15,33 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import threading
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
 
-from audit.crawler import js_fetcher
+from audit.crawler import bot_check_pause, js_fetcher, live_progress
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, run_crawl
 
 PAGES = 6
 WORKERS = 3
 
+_CHECK = (
+    "<!doctype html><title>Just a moment...</title><h1>Are you human?</h1>"
+    "<button onclick=\"document.cookie='human=1;path=/';location.reload()\">I am human</button>"
+)
+
 
 @dataclass
 class _Site:
     address: str = ""
+    #: Paths that show the bot check until the browser has its cookie.
+    checked: Callable[[str], bool] = lambda path: False
     script: str = ""
+    #: Each page asked for by the browser, and whether it had the cookie.
+    asked: list[tuple[str, bool]] = field(default_factory=list)
 
 
 @pytest.fixture
@@ -41,14 +54,19 @@ def site() -> Iterator[_Site]:
 
         def do_GET(self) -> None:
             page = self.path == "/" or self.path.startswith("/p")
+            human = "human=1" in (self.headers.get("Cookie") or "")
             status, body = 404, "<!doctype html><title>None</title>"
             if page:
-                links = "".join(f'<a href="/p{n}">Page {n}</a> ' for n in range(PAGES))
-                status = 200
-                body = (
-                    f"<!doctype html><html lang=en><title>Page {self.path}</title>"
-                    f"<main><h1>Page</h1>{links}</main>{state.script}</html>"
-                )
+                state.asked.append((self.path, human))
+                if state.checked(self.path) and not human:
+                    status, body = 403, _CHECK
+                else:
+                    links = "".join(f'<a href="/p{n}">Page {n}</a> ' for n in range(PAGES))
+                    status = 200
+                    body = (
+                        f"<!doctype html><html lang=en><title>Page {self.path}</title>"
+                        f"<main><h1>Page</h1>{links}</main>{state.script}</html>"
+                    )
             data = body.encode()
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -78,10 +96,17 @@ def browsers(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         return browser
 
     monkeypatch.setattr(js_fetcher, "launch_scan_browser", _no_window)
+    monkeypatch.setattr(js_fetcher, "BOT_CHECK_WAIT_SECONDS", 1.0)
     return started
 
 
-def _scan(db: sqlite3.Connection, site: _Site, *, minimized: bool) -> CrawlSummary:
+def _scan(
+    db: sqlite3.Connection,
+    site: _Site,
+    *,
+    minimized: bool,
+    person: Callable[[int], Awaitable[None]] | None = None,
+) -> CrawlSummary:
     config = CrawlConfig(
         seed_url=site.address,
         js_eager=True,
@@ -100,7 +125,28 @@ def _scan(db: sqlite3.Connection, site: _Site, *, minimized: bool) -> CrawlSumma
         responsive_checks_enabled=False,
     )
 
-    return asyncio.run(asyncio.wait_for(run_crawl(db, config), timeout=60))
+    async def run() -> CrawlSummary:
+        crawl = asyncio.create_task(run_crawl(db, config))
+        helper = asyncio.create_task(_at_the_check(crawl, person)) if person else None
+        summary = await asyncio.wait_for(crawl, timeout=60)
+        if helper is not None:
+            await helper
+        return summary
+
+    return asyncio.run(run())
+
+
+async def _at_the_check(
+    crawl: asyncio.Task[CrawlSummary], person: Callable[[int], Awaitable[None]]
+) -> None:
+    """Run ``person`` each time the scan waits at a bot check."""
+    while not crawl.done():
+        for scan_id in list(bot_check_pause._pauses):
+            if live_progress.waiting_for_bot_check(scan_id):
+                await person(scan_id)
+                while live_progress.waiting_for_bot_check(scan_id) and not crawl.done():
+                    await asyncio.sleep(0.05)
+        await asyncio.sleep(0.05)
 
 
 def _saved(db: sqlite3.Connection) -> dict[str, tuple[int | None, str | None]]:
@@ -138,3 +184,89 @@ def test_every_page_loads_in_one_window_with_a_tab_per_worker(
     # worker's page may have its popup open while this one ends.
     assert min(seen) == WORKERS
     assert max(seen) < WORKERS * 2
+
+
+@pytest.mark.parametrize("minimized", [False, True])
+def test_a_scan_waits_for_a_person_to_pass_a_bot_check(
+    tmp_db: sqlite3.Connection, site: _Site, browsers: list[Any], minimized: bool
+) -> None:
+    site.checked = lambda path: path != "/"  # Several tabs meet it together.
+    asked: list[dict[str, Any]] = []
+
+    async def person(scan_id: int) -> None:
+        wait = live_progress.bot_check(scan_id)
+        assert wait is not None
+        asked.append(wait)
+        before = len(site.asked)
+        await asyncio.sleep(1.5)
+        # Held: no worker takes another page meanwhile.
+        assert len(site.asked) == before
+        (context,) = browsers[0].contexts
+        page = next(tab for tab in context.pages if tab.url == wait["url"])
+        await page.get_by_role("button", name="I am human").click()
+
+    summary = _scan(tmp_db, site, minimized=minimized, person=person)
+
+    assert summary.status == "completed"
+    assert set(_saved(tmp_db).values()) == {(200, None)}
+    assert len(_saved(tmp_db)) == PAGES + 1
+    # Passed once, in one tab: the session they share lets the others in.
+    assert len(asked) == 1
+    assert asked[0]["service"] == "cloudflare"
+
+
+def test_skipping_bot_checks_saves_their_pages_and_does_not_ask_again(
+    tmp_db: sqlite3.Connection, site: _Site, browsers: list[Any]
+) -> None:
+    site.checked = lambda path: path != "/"
+    asked: list[int] = []
+
+    async def person(scan_id: int) -> None:
+        asked.append(scan_id)
+        assert bot_check_pause.skip(scan_id)
+
+    summary = _scan(tmp_db, site, minimized=False, person=person)
+
+    assert summary.status == "completed"
+    saved = _saved(tmp_db)
+    assert saved.pop(site.address) == (200, None)
+    assert set(saved.values()) == {(403, "bot_check")}
+    assert len(asked) == 1
+    # The scan has ended: there is nothing left to skip.
+    assert not bot_check_pause.skip(asked[0])
+
+
+def test_closing_the_window_at_a_bot_check_ends_the_scan(
+    tmp_db: sqlite3.Connection, site: _Site, browsers: list[Any]
+) -> None:
+    """Interrupted, with the page still waiting, so Continue scan takes it on."""
+    site.checked = lambda path: path != "/"
+
+    async def person(_scan_id: int) -> None:
+        for page in list(browsers[0].contexts[0].pages):
+            await page.close()
+
+    summary = _scan(tmp_db, site, minimized=False, person=person)
+
+    assert summary.status == "interrupted"
+    waiting = tmp_db.execute("SELECT COUNT(*) AS n FROM jobs WHERE state = 'pending'").fetchone()
+    assert waiting["n"] == PAGES
+
+
+def test_a_scan_with_no_window_does_not_wait_for_a_person(
+    tmp_db: sqlite3.Connection, site: _Site, browsers: list[Any]
+) -> None:
+    site.checked = lambda path: True
+    config = CrawlConfig(
+        seed_url=site.address,
+        js_eager=True,
+        max_pages=1,
+        image_extraction_enabled=False,
+        vlm_enabled=False,
+        semantic_enabled=False,
+    )
+
+    summary = asyncio.run(asyncio.wait_for(run_crawl(tmp_db, config), timeout=60))
+
+    assert summary.status == "completed"
+    assert set(_saved(tmp_db).values()) == {(403, "bot_check")}

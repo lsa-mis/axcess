@@ -58,6 +58,7 @@ from audit.analyzer.vlm.vision import OllamaVisionProvider
 from audit.blob_store import BlobStore
 from audit.config import get_settings
 from audit.crawler import live_progress, load_problems, url_policy
+from audit.crawler.bot_check_pause import BotCheckPause
 from audit.crawler.connection import ConnectionLostError, ConnectionWatch
 from audit.crawler.fetcher import FetchError, FetchResult, PageFetcher, StaticFetcher
 from audit.crawler.js_fetcher import JsFetcher
@@ -742,6 +743,10 @@ async def run_crawl(
         private=signed_in_fetcher is not None,
         alfa_in_tab=config.js_enabled and js_fetcher is None,
     )
+    # A bot check is put to the person only where there is a window to answer
+    # it in (audit.crawler.bot_check_pause).
+    bot_check_pause = None if config.browser_headless else BotCheckPause(scan_id)
+    checks = replace(checks, bot_check_pause=bot_check_pause)
     axe_analyzer = checks.axe_analyzer
     alfa_worker = checks.alfa_worker
     interaction_probe = checks.interaction_probe
@@ -810,6 +815,7 @@ async def run_crawl(
             else None
         ),
         connection=connection,
+        bot_check_pause=bot_check_pause,
     )
     _log_check_plan(
         config,
@@ -931,6 +937,8 @@ async def run_crawl(
             browser_closed=ctx.browser_closed,
         )
         live_progress.forget(scan_id)
+        if bot_check_pause is not None:
+            bot_check_pause.forget()
         if ocr_pool is not None:
             ocr_pool.shutdown()
         if js_holder is not None:
@@ -1457,6 +1465,9 @@ class PageChecks:
     alfa_worker: AlfaWorker | None
     capture_screenshots: bool
     idle_timeout_ms: int
+    # Not a check: how one waits for a person at a bot check. Here so both
+    # kinds of scan pass it to their fetcher the same way.
+    bot_check_pause: BotCheckPause | None = None
 
     def fetcher_kwargs(self) -> dict[str, Any]:
         """The page fetcher's arguments for these checks: ``JsFetcher``'s,
@@ -1476,6 +1487,7 @@ class PageChecks:
             "alfa_worker": self.alfa_worker,
             "capture_screenshots": self.capture_screenshots,
             "idle_timeout_ms": self.idle_timeout_ms,
+            "bot_check_pause": self.bot_check_pause,
         }
 
 
@@ -1822,6 +1834,9 @@ class _WorkerContext:
     # holds a worker: a context built without it (as in the worker tests)
     # records failed pages at once, as before.
     connection: ConnectionWatch = field(default_factory=ConnectionWatch)
+    # Holds the workers while a person passes a bot check; None in a scan
+    # with no window (``audit.crawler.bot_check_pause``).
+    bot_check_pause: BotCheckPause | None = None
 
 
 async def _build_vlm(
@@ -1963,6 +1978,10 @@ async def _worker(ctx: _WorkerContext) -> None:
         # it every few seconds, the rest wait here, and all go on when it
         # answers (audit.crawler.connection).
         await ctx.connection.wait_until_back()
+        # Nor while a person passes a bot check: the next page would meet it
+        # too (audit.crawler.bot_check_pause).
+        if ctx.bot_check_pause is not None:
+            await ctx.bot_check_pause.wait_until_over()
         # Pages being loaded count as taken. Counting only loaded pages let
         # each idle worker start another page while the first ones were
         # still loading or in their checks: a 2-page scan saved 7, and a

@@ -47,6 +47,7 @@ from audit.analyzer.markup import MarkupProbe
 from audit.analyzer.responsive import ResponsiveProbe
 from audit.analyzer.visual import VisualProbe
 from audit.blob_store import BlobStore
+from audit.crawler.bot_check_pause import BotCheckPause
 from audit.crawler.fetcher import AuthenticatedStaticFetcher
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.minimized_browser import (
@@ -959,6 +960,9 @@ class ManualAuthenticationSession:
         # (``CrawlConfig.js_idle_timeout_ms``). Not passed until 2026-12-04,
         # so a sign-in scan waited the fetcher's own 10 s, not the scan's.
         idle_timeout_ms: int | None = None,
+        # Asks the person to pass a bot check in the scan's window; None when
+        # it has none (``audit.crawler.bot_check_pause``).
+        bot_check_pause: BotCheckPause | None = None,
     ) -> JsFetcher:
         """Return a fetcher that reuses this in-memory authenticated context.
 
@@ -993,6 +997,9 @@ class ManualAuthenticationSession:
             # Alfa snapshots this signed-in tab like axe, so no cookie or
             # browser state is handed to another process for Alfa.
             alfa_worker=alfa_worker,
+            bot_check_pause=bot_check_pause,
+            # Brings the minimized window up for that, and down again.
+            minimizer=self._minimizer,
         )
 
     def create_authenticated_static_fetcher(self) -> AuthenticatedStaticFetcher:

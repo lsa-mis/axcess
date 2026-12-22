@@ -21,7 +21,7 @@ import gzip
 import io
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self, cast
 from urllib.parse import urlsplit
@@ -45,6 +45,7 @@ from audit.analyzer.markup import MarkupFinding, MarkupProbe
 from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
 from audit.analyzer.visual import VisualFinding, VisualProbe
 from audit.crawler import live_progress
+from audit.crawler.bot_check_pause import BotCheckPause
 from audit.crawler.fetcher import FetchError, FetchResult, parse_retry_after
 from audit.crawler.frame_snapshot import SavedFrame, capture_frames
 from audit.crawler.minimized_browser import (
@@ -55,6 +56,7 @@ from audit.crawler.minimized_browser import (
 )
 from audit.crawler.render_detect import (
     bot_check_from_headers,
+    bot_check_service,
     is_challenge_response,
     looks_like_authentication_page,
 )
@@ -258,44 +260,46 @@ def _draw_issue_outline(
     return output.getvalue()
 
 
-#: How long a page waits for a bot check to clear by itself, and how long in
-#: a window on screen (``JsFetcher._bot_check_wait_seconds``).
+#: How long a page waits for a bot check to clear by itself. In a scan with a
+#: window, a person is asked after that (``JsFetcher._past_bot_check``).
 BOT_CHECK_WAIT_SECONDS = 15.0
-BOT_CHECK_WAIT_SHOWN_SECONDS = 60.0
 
 
-async def _wait_out_bot_check(
-    page: Page, resp: Response, answers: list[Response], *, seconds: float
-) -> Response:
-    """The page's answer once a bot check on it has cleared, or as it was.
+async def _bot_check_cleared(
+    page: Page, answers: list[Response], *, waiting: Callable[[], bool]
+) -> Response | None:
+    """The real page's answer once the bot check on ``page`` has gone.
 
-    A bot check such as Cloudflare's "Just a moment..." answers 403 or 503
-    with a page of its own (``render_detect.bot_check_service``). In a
-    browser it may clear by itself after a few seconds, or, in a window on
-    screen, once the person answers it; the site then loads the real page,
-    with an answer of its own. Until 2026-12-19 the page was read at once:
-    a check that cleared was saved with the check's 403 and the real page's
-    code, so no browser check ran on it, and one that did not clear had no
-    chance to. Now the page waits up to ``seconds`` for the check to go,
-    reading it once a second, and the answer kept is the latest one for the
-    page itself (``answers``, main-frame navigations). A page that is no
-    bot check returns at once, so the wait costs nothing elsewhere. A check is
-    known by its page's words or by its answer's header: AWS WAF's sends an
-    empty page with HTTP 202 (``render_detect.bot_check_from_headers``).
+    None when ``waiting`` turned false first. A bot check such as
+    Cloudflare's "Just a moment..." answers 403 or 503 with a page of its own
+    (``render_detect.bot_check_service``). In a browser it may clear by itself
+    after a few seconds, or once a person answers it; the site then loads the
+    real page, with an answer of its own. Until 2026-12-19 the page was read
+    at once: a check that cleared was saved with the check's 403 and the real
+    page's code, so no browser check ran on it, and one that did not clear
+    had no chance to. Now the page is read once a second until the check has
+    gone, and the answer kept is the latest one for the page itself
+    (``answers``, main-frame navigations). A check is known by its page's
+    words or by its answer's header: AWS WAF's sends an empty page with HTTP
+    202 (``render_detect.bot_check_from_headers``).
     """
-    if not _is_bot_check(resp, await _page_bytes(page)):
-        return resp
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + seconds
-    while loop.time() < deadline:
+    while waiting():
         await asyncio.sleep(1.0)
-        latest = answers[-1] if answers else resp
+        if page.is_closed():
+            raise FetchError("The browser tab closed at a bot check.")
         body = await _page_bytes(page)
-        if body and not _is_bot_check(latest, body):
+        if body and not _is_bot_check(answers[-1], body):
             with contextlib.suppress(Exception):
                 await page.wait_for_load_state("load", timeout=10_000)
-            return answers[-1] if answers else latest
-    return resp
+            return answers[-1]
+    return None
+
+
+def _for_seconds(seconds: float) -> Callable[[], bool]:
+    """True until ``seconds`` from now."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    return lambda: loop.time() < deadline
 
 
 def _is_bot_check(answer: Response, body: bytes) -> bool:
@@ -383,6 +387,8 @@ class JsFetcher:
         headless: bool = True,
         minimized: bool = False,
         tabs: int = 1,
+        minimizer: MinimizedWindows | None = None,
+        bot_check_pause: BotCheckPause | None = None,
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
         http_credentials: Mapping[str, Any] | None = None,
@@ -475,9 +481,9 @@ class JsFetcher:
         # "Open but minimized" (New scan): a visible browser whose window is
         # kept minimized (``crawler.minimized_browser``). Only with a visible
         # browser of this fetcher's own; a sign-in scan's session minimizes
-        # its own browser.
+        # its own browser, and passes what does it as ``minimizer``.
         self._minimized = minimized and not headless and shared_context is None
-        self._minimizer: MinimizedWindows | None = None
+        self._minimizer = minimizer
         # A visible browser of this fetcher's own has one window with this
         # many tabs, one per worker ("Pages at once"), as a sign-in scan has
         # (the developer's decision, 2026-12-22; see ``_open_window``).
@@ -486,6 +492,8 @@ class JsFetcher:
         self._guards: dict[Page, PageGuard] = {}
         self._popups: dict[Page, list[Page]] = {}
         self._crashed: set[Page] = set()
+        # Asks the person to pass a bot check; None in a scan with no window.
+        self._bot_check_pause = bot_check_pause
         self._search_explorer = search_explorer
         # Save the page's CSS beside its saved copy (and each captured
         # state's), so the inspector need not fetch it from the live site.
@@ -618,15 +626,98 @@ class JsFetcher:
             browser = self._browser
         return browser is not None and not browser.is_connected()
 
-    def _bot_check_wait_seconds(self) -> float:
-        """How long a page waits for a bot check to clear (``_wait_out_bot_check``).
+    async def _past_bot_check(
+        self, page: Page, resp: Response, answers: list[Response]
+    ) -> Response:
+        """The page's answer once a bot check on it has gone, or the check's.
 
-        Longer in a window on screen, where the person can answer a check
-        that asks them to confirm they are human.
+        A page that is no bot check returns at once, so this costs nothing
+        elsewhere. A check that does not clear by itself is put to the person
+        when the scan has a window (``audit.crawler.bot_check_pause``).
         """
-        if not self._headless and not self._minimized:
-            return BOT_CHECK_WAIT_SHOWN_SECONDS
-        return BOT_CHECK_WAIT_SECONDS
+        if not answers:
+            answers.append(resp)
+        if not _is_bot_check(resp, await _page_bytes(page)):
+            return resp
+        pause = self._bot_check_pause
+        passes = pause.passes if pause is not None else 0
+        cleared = await _bot_check_cleared(
+            page, answers, waiting=_for_seconds(BOT_CHECK_WAIT_SECONDS)
+        )
+        if cleared is not None or pause is None:
+            return cleared or resp
+        async with pause.turn:
+            if pause.passes != passes:
+                # Passed in another tab while this one waited its turn: the
+                # window's session is let in now, so ask the site again.
+                again = await page.reload(timeout=self._nav_timeout_ms, wait_until="load")
+                resp = again or resp
+                if not _is_bot_check(resp, await _page_bytes(page)):
+                    return resp
+                cleared = await _bot_check_cleared(
+                    page, answers, waiting=_for_seconds(BOT_CHECK_WAIT_SECONDS)
+                )
+                if cleared is not None:
+                    return cleared
+            if not pause.asks:
+                return resp
+            if page.is_closed():
+                raise FetchError("The browser tab closed at a bot check.")
+            service = bot_check_service(
+                resp.status, await _page_bytes(page), header=bot_check_from_headers(resp.headers)
+            )
+            with pause.ask(page.url, service):
+                async with self._on_screen(page):
+                    cleared = await _bot_check_cleared(page, answers, waiting=lambda: pause.asks)
+            if cleared is None:
+                return resp
+            pause.passed()
+            return cleared
+
+    @contextlib.asynccontextmanager
+    async def _on_screen(self, page: Page) -> AsyncIterator[None]:
+        """``page`` in front of its window, on screen, for the block.
+
+        A tab another worker's checks open meanwhile takes the front, and
+        when it closes Chromium fronts the tab that opened it, so ``page`` is
+        put back in front then: the person may be in the middle of the check.
+        """
+        minimizer = self._minimizer
+        tasks: set[asyncio.Task[None]] = set()
+        showing = True
+
+        async def front() -> None:
+            # Not once the check is over: it would raise a minimized window.
+            if showing:
+                with contextlib.suppress(Exception):
+                    await page.bring_to_front()
+
+        def front_again(_closed: Page) -> None:
+            task = asyncio.create_task(front())
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+        def opened(other: Page) -> None:
+            other.on("close", front_again)
+
+        page.context.on("page", opened)
+        try:
+            if minimizer is not None:
+                await minimizer.show(page)
+            else:
+                await front()
+            yield
+        except asyncio.CancelledError:
+            # The scan is being stopped: its browser is about to close.
+            minimizer = None
+            raise
+        finally:
+            showing = False
+            page.context.remove_listener("page", opened)
+            # Before any check reads the page: a minimized window does not
+            # draw its front tab.
+            if minimizer is not None:
+                await minimizer.hide_again()
 
     async def fetch(self, url: str) -> FetchResult:
         """Render ``url`` with chromium and return the settled HTML.
@@ -708,9 +799,7 @@ class JsFetcher:
                     raise FetchError("Browser navigation returned no document response.")
                 # While the answers are still noted: a bot check that clears
                 # loads the real page with an answer of its own.
-                resp = await _wait_out_bot_check(
-                    page, resp, answers, seconds=self._bot_check_wait_seconds()
-                )
+                resp = await self._past_bot_check(page, resp, answers)
             except Exception as exc:
                 empty = _empty_error_answer(exc, answers, url)
                 if empty is not None:
