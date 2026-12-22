@@ -479,10 +479,10 @@ function limitError(label: string, value: number, max: number): string | undefin
  *   is a change the person should choose, and the
  *   other settings start at the report's too. When a bot check stopped
  *   pages, the group's hint says so, names the service, and suggests
- *   "Shown", saying plainly that it may get past some checks and not all,
- *   and that a shown window waits up to a minute for a person to answer a
- *   check (`BOT_CHECK_WAIT_SHOWN_SECONDS`), so the suggestion promises no
- *   more than the code does (AGENTS.md Interface language rule 5).
+ *   either choice that opens a window, saying that the scan then waits for
+ *   the person to pass the check (audit/crawler/bot_check_pause.py) and that
+ *   not every check can be passed, so the suggestion promises no more than
+ *   the code does (AGENTS.md Interface language rule 5).
  *   Rejected: a separate "Try again in a shown window" button, a second
  *   control for the same choice (W3C COGA, "Making Content Usable",
  *   https://www.w3.org/TR/coga-usable/: one way to do one thing).
@@ -619,7 +619,7 @@ function ContinueScanForm({
   ];
   const windowHint =
     botChecked > 0
-      ? `A bot check${botNames.length > 0 ? ` (${botNames.join(", ")})` : ""} stopped ${plural(botChecked, "page", "pages")}. A shown window may get past some bot checks, but not all. Choose “${BROWSER_WINDOW.shown.label}” to try. In a shown window Axcess waits up to a minute on each bot check, so you can answer it if it asks you to confirm you are human.`
+      ? `A bot check${botNames.length > 0 ? ` (${botNames.join(", ")})` : ""} stopped ${plural(botChecked, "page", "pages")}. To try them again, choose “${BROWSER_WINDOW.shown.label}” or “${BROWSER_WINDOW.minimized.label}”. The scan then waits for you to pass the bot check in its window. Some checks cannot be passed this way.`
       : undefined;
   const blocked = scan.coverage.unvisited?.blocked ?? 0;
   const madeOn = scanWhen(scan.started_at);

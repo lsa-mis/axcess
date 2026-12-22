@@ -29,6 +29,11 @@ merge.
   does. Shown opened a window for every page before. The pages share cookies
   and stored data, so what is chosen on one page can change the next; in a
   Hidden scan each page still starts fresh.
+- A scan with a browser window waits for you at a **bot check**, such as
+  Cloudflare's, instead of saving the page as blocked and going on. The
+  window comes up with that page, and the scan goes on by itself once you
+  pass the check. **Skip bot checks** on the scan's page, or
+  `axcess scan skip-bot-checks`, goes on without passing it.
 - New scan: **Check that forms describe their errors** (WCAG 3.3.1 Error
   Identification), on by default for public websites and never in sign-in
   scans. It presses

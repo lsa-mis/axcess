@@ -12,7 +12,9 @@ and the page title.
 
 - **403 with the title "Just a moment..."**: a Cloudflare bot check. Axcess
   opens pages in a real browser by default, but a heavier bot check can still
-  block it. If you turned on **Fast crawl without a browser** (or used
+  block it. Under **Speed and browser window**, set **Scanning browser
+  window** to **Shown** and scan again: the scan then waits for you to pass
+  the check in that window. Some checks cannot be passed this way. If you turned on **Fast crawl without a browser** (or used
   `--static-only`), Axcess opens only some pages in the browser: those that
   look like a bot check, or like an app that shows its content only through
   scripts. Turn fast crawl off and scan again.

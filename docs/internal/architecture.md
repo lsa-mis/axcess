@@ -555,7 +555,9 @@ How it works:
    commit 21bc0e59). A public scan with a window works the same way since
    2026-12-22: one window, one tab per worker, one session shared by its
    pages (`JsFetcher._open_window`, `audit.crawler.tab_pool`). A public scan
-   with no window still gives each page a session of its own.
+   with no window still gives each page a session of its own. Either kind of
+   scan, with a window, waits there for a person to pass a bot check
+   (`src/audit/crawler/bot_check_pause.py`).
    The scan gets one signed-in tab per worker ("Pages at once (workers)",
    the same field and name as on the public form: 4 by default, at most 8
    here; the interface never says "tabs"). Cookies, local storage and IndexedDB are shared by

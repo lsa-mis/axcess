@@ -695,10 +695,11 @@ export function BlockedScanNotice({
             (HTTP {blocked.status_code}
             {blocked.title && <>, &ldquo;{blocked.title}&rdquo;</>}). A bot
             check is a page some sites show to tell people from programs.
-            Axcess could not get past it, so {holds}. A shown browser window
-            may get past some bot checks, but not all. To try, use Continue
-            scan below and choose &ldquo;Shown&rdquo; under &ldquo;Scanning
-            browser window&rdquo;.
+            The scan did not get past it, so {holds}. To try again, use
+            Continue scan below and choose &ldquo;Shown&rdquo; under
+            &ldquo;Scanning browser window&rdquo;. The scan then waits for
+            you to pass the check in that window. Some checks cannot be
+            passed this way.
           </div>
         ) : (
           <div className="text-sm">

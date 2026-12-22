@@ -409,7 +409,8 @@ a sign-in, for the `axcess` command and AI agents (Settings, "Reports made
 with a sign-in"). The dialog lists the pages the report saved but could not
 scan, by [reason](#pages-not-reached), and whether this run tries them again
 (since 2026-12-19). You can also choose the "Scanning browser window" for
-this run: a shown window may get past some bot checks, but not all. Every
+this run: with a window, the scan waits for you to pass a
+[bot check](#bot-check). Every
 other setting stays the report's own (its checks,
 WCAG version, scope and browser name), because the report's evidence so
 far was gathered with them. A report made with a sign-in to the site
@@ -509,11 +510,20 @@ an error code (HTTP 403 or 503), and sometimes with an empty page and a code
 that looks like success (HTTP 202, Amazon's firewall). Axcess names the
 service when the page or its answer does (Cloudflare, Amazon's firewall (AWS
 WAF), DataDome). It waits up to 15
-seconds for the check to clear by itself, or up to a minute in a shown
-browser window, where you can answer a check that asks you to confirm you
-are human. A page a bot check stopped is listed as "Blocked by a bot
-check", and Continue scan tries it again. A shown browser window may get
-past some bot checks, but not all.
+seconds for the check to clear by itself.
+
+If it does not, and the scan has a browser window ("Scanning browser
+window" set to Shown or Open but minimized), the scan waits for you (since
+2026-12-22). Its status is "Waiting for you". The window comes up with the
+page in front: pass the check there, and the scan goes on by itself. No other
+page is started meanwhile. Axcess does not answer the check. Some checks do
+not accept a browser that a program controls, even when a person answers. If
+you cannot pass one, press "Skip bot checks" on the scan's page (or run
+`axcess scan skip-bot-checks`): the scan goes on and does not wait at another.
+
+A page a bot check stopped, because you skipped it or because the scan was
+Hidden, is listed as "Blocked by a bot check", and Continue scan tries it
+again.
 
 ### Scope
 

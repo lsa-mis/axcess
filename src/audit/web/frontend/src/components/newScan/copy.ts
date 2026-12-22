@@ -230,8 +230,9 @@ const SHARED_SESSION =
  * "Scanning browser window" (SpeedGroup): where the browser that loads each
  * page is. Each choice's hint keeps its limit, never to be dropped for
  * length: closing a window stops the browser checks, a sign-in is copied to
- * the hidden browser, and a public scan's pages share cookies and stored
- * data in its one window (a Hidden scan's do not).
+ * the hidden browser, a public scan's pages share cookies and stored data
+ * in its one window (a Hidden scan's do not), and a bot check makes the scan
+ * wait for the person, in a minimized window too, which then comes up.
  */
 export const BROWSER_WINDOW = {
   label: "Scanning browser window",
@@ -242,13 +243,13 @@ export const BROWSER_WINDOW = {
   },
   shown: {
     label: "Shown",
-    hint: "Opens one window, with a tab for each page being checked, so you can watch. If you close the window, the scan stops.",
+    hint: "Opens one window, with a tab for each page being checked, so you can watch. If a site’s bot check stops a page, the scan waits for you to pass it there. If you close the window, the scan stops.",
     publicNote: SHARED_SESSION,
   },
   minimized: {
     label: "Open but minimized",
     hint:
-      "Opens a real window and keeps it minimized while Axcess scans. Choose this if a site acts differently when no window is open. If you close the window, the scan stops.",
+      "Opens a real window and keeps it minimized while Axcess scans. Choose this if a site acts differently when no window is open. If a site’s bot check stops a page, the window comes up and the scan waits for you to pass it. If you close the window, the scan stops.",
     publicNote: SHARED_SESSION,
     loginNote: "The scan stays in the window you signed in to, so your sign-in is not copied.",
   },

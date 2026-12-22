@@ -56,7 +56,8 @@ const USER_AGENT_OPTIONS = [
  * (the developer's decision, after windows per page and per worker), so its
  * pages share cookies, which a Hidden scan's do not. Both windowed choices'
  * hints say so on the public form: the results can differ, and the person
- * choosing should know.
+ * choosing should know. They also say the scan waits at a bot check, since
+ * that needs them to be there.
  *
  * The browser the site sees (user agent) is last, after the choice about
  * the browser window: it is a browser setting too, and it is the one most
