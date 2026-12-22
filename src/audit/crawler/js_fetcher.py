@@ -47,7 +47,12 @@ from audit.analyzer.visual import VisualFinding, VisualProbe
 from audit.crawler import live_progress
 from audit.crawler.fetcher import FetchError, FetchResult, parse_retry_after
 from audit.crawler.frame_snapshot import SavedFrame, capture_frames
-from audit.crawler.minimized_browser import MinimizedWindows, ReusedWindows
+from audit.crawler.minimized_browser import (
+    MinimizedWindows,
+    open_cover_tab,
+    prepare_minimized_context,
+    prepare_scan_tab,
+)
 from audit.crawler.render_detect import (
     bot_check_from_headers,
     is_challenge_response,
@@ -377,7 +382,7 @@ class JsFetcher:
         max_rendered_html_chars: int | None = None,
         headless: bool = True,
         minimized: bool = False,
-        minimized_windows: int = 1,
+        tabs: int = 1,
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
         http_credentials: Mapping[str, Any] | None = None,
@@ -467,18 +472,20 @@ class JsFetcher:
         # watch page navigation. Protected scans inject their already-headed
         # shared context and ignore this launch preference.
         self._headless = headless
-        # "Open but minimized" (New scan): a visible browser whose windows
-        # are kept minimized (``crawler.minimized_browser``). Only with a
-        # visible browser of this fetcher's own; a sign-in scan's session
-        # minimizes its own browser.
+        # "Open but minimized" (New scan): a visible browser whose window is
+        # kept minimized (``crawler.minimized_browser``). Only with a visible
+        # browser of this fetcher's own; a sign-in scan's session minimizes
+        # its own browser.
         self._minimized = minimized and not headless and shared_context is None
-        # How many to open at the start: one per worker ("Pages at once").
-        self._minimized_windows = minimized_windows
         self._minimizer: MinimizedWindows | None = None
-        # The minimized browser's windows, one per worker, reused for every
-        # page (``ReusedWindows``): a new context per page would open, and
-        # show, a new window per page.
-        self._windows: ReusedWindows | None = None
+        # A visible browser of this fetcher's own has one window with this
+        # many tabs, one per worker ("Pages at once"), as a sign-in scan has
+        # (the developer's decision, 2026-12-22; see ``_open_window``).
+        self._tabs = tabs
+        # What each of those tabs refused, and the popups it left open.
+        self._guards: dict[Page, PageGuard] = {}
+        self._popups: dict[Page, list[Page]] = {}
+        self._crashed: set[Page] = set()
         self._search_explorer = search_explorer
         # Save the page's CSS beside its saved copy (and each captured
         # state's), so the inspector need not fetch it from the live site.
@@ -500,26 +507,80 @@ class JsFetcher:
 
         self._pw = await async_playwright().start()
         self._browser = await launch_scan_browser(self._pw, headless=self._headless)
-        if self._minimized:
-            browser = self._browser
-            self._minimizer = MinimizedWindows(
-                lambda: [page for context in browser.contexts for page in context.pages]
-            )
-            self._windows = ReusedWindows(
-                browser,
-                self._minimizer,
-                viewport=self._viewport,
-                # What a page's own context gets below, except the viewport.
-                context_options={
-                    "user_agent": self._user_agent,
-                    "service_workers": "block",
-                    "accept_downloads": False,
-                    "http_credentials": self._http_credentials,
-                },
-            )
-            await self._windows.open(self._minimized_windows)
-            await self._minimizer.start()
+        if not self._headless:
+            try:
+                await self._open_window(self._browser)
+            except BaseException:
+                # The crawl never gets this fetcher, so nothing else closes it.
+                await self.__aexit__(None, None, None)
+                raise
         return self
+
+    async def _open_window(self, browser: Browser) -> None:
+        """Open the scan's one window, with a tab for each worker.
+
+        Its tabs share one session, so pages share cookies and stored data
+        for the whole scan. The developer chose that over a window per page
+        (Shown) and a window per worker (Open but minimized), 2026-12-22: the
+        reasons and the cost are in ``crawler.minimized_browser``. A scan
+        with no window still gives each page a session of its own (``_fetch``).
+        """
+        context = await browser.new_context(
+            user_agent=self._user_agent,
+            service_workers="block",
+            accept_downloads=False,
+            http_credentials=self._http_credentials,
+            # A minimized window has no viewport of its own: Playwright would
+            # resize it, which shows it. Its tabs are sized one by one.
+            **({"no_viewport": True} if self._minimized else {"viewport": self._viewport}),
+        )
+        if self._minimized:
+            await prepare_minimized_context(context)
+
+        async def open_tab() -> Page:
+            page = await context.new_page()
+            if self._minimized:
+                await prepare_scan_tab(page, self._viewport)
+                if self._minimizer is not None:
+                    self._minimizer.add_scan_tab(page)
+            if self._address_rule is not None:
+                self._guards[page] = await guard_page(
+                    page, self._address_rule, credentials=self._http_credentials
+                )
+            popups: list[Page] = []
+            self._popups[page] = popups
+            # Functions of our own: Playwright takes no built-in method.
+            page.on("popup", lambda popup: popups.append(popup))
+            page.on("crash", lambda crashed: self._crashed.add(crashed))
+            return page
+
+        tabs = [await open_tab() for _ in range(max(self._tabs, 1))]
+        self.tab_pool = TabPool(tuple(tabs), open_tab=open_tab)
+        if self._minimized:
+            cover = await open_cover_tab(context)
+            self._minimizer = MinimizedWindows(lambda: context.pages)
+            self._minimizer.watch(context, scan_pages=tabs, cover=cover)
+            await self._minimizer.start()
+        else:
+            # The first tab gets the first page, so show that one.
+            await tabs[0].bring_to_front()
+
+    async def _tidy_tab(self, page: Page) -> None:
+        """Ready one of this fetcher's own tabs for its next page."""
+        popups = self._popups.get(page)
+        if popups is None:
+            return  # A sign-in scan's tab: its session closes popups itself.
+        while popups:
+            with contextlib.suppress(Exception):
+                await popups.pop().close(run_before_unload=False)
+        if page in self._crashed:
+            # Closed, so the pool opens another in its place.
+            self._crashed.discard(page)
+            with contextlib.suppress(Exception):
+                await page.close(run_before_unload=False)
+        if page.is_closed():
+            self._popups.pop(page, None)
+            self._guards.pop(page, None)
 
     async def __aexit__(
         self,
@@ -527,10 +588,11 @@ class JsFetcher:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        if self._minimizer is not None:
-            await self._minimizer.stop()
-            self._minimizer = None
         if self._browser is not None:
+            # Only this fetcher's own window; a sign-in session stops its own.
+            if self._minimizer is not None:
+                await self._minimizer.stop()
+                self._minimizer = None
             await self._browser.close()
             self._browser = None
         if self._pw is not None:
@@ -539,13 +601,17 @@ class JsFetcher:
 
     @property
     def browser_closed(self) -> bool:
-        """True once the browser this fetcher renders with has gone away.
+        """True once the browser this fetcher renders with has gone away,
+        or the person closed its window: the scan has one window, and the
+        browser can go on running without it.
 
         Every page after that fails at once, through no fault of the page,
         so the crawl stops rather than spend each waiting page's tries
         (``orchestrator._worker``). False before the browser starts and
         after this fetcher closes it itself.
         """
+        if self.tab_pool is not None and self.tab_pool.all_closed:
+            return True
         if self._shared_context is not None:
             browser = self._shared_context.browser
         else:
@@ -584,7 +650,7 @@ class JsFetcher:
         owns_context = False
         if self._shared_context is not None:
             ctx = self._shared_context
-        elif self._windows is None:
+        elif self.tab_pool is None:
             browser = self._browser
             if browser is None:  # Defensive narrowing for static type checking.
                 raise RuntimeError("JsFetcher browser is unavailable")
@@ -605,12 +671,11 @@ class JsFetcher:
             if self.tab_pool is not None:
                 page = await self.tab_pool.acquire(primary=primary)
                 pooled_page = True
+                guard = self._guards.get(page)
+                if guard is not None:
+                    guard.refused = None  # The last page's.
             else:
-                if self._windows is not None:
-                    # A new tab in a reused, minimized window, its own
-                    # isolation kept (``ReusedWindows``).
-                    page = await self._windows.acquire()
-                elif ctx is not None:
+                if ctx is not None:
                     page = await ctx.new_page()
                 else:  # Defensive narrowing for static type checking.
                     raise RuntimeError("JsFetcher has no browser context")
@@ -1059,13 +1124,11 @@ class JsFetcher:
                 alfa_checks.cancel()
             # A shared authenticated context belongs to the companion, which
             # wipes it only when the scan reaches a terminal state.  Close the
-            # per-page tab, never the session itself.  Public scans retain the
-            # old "new context per fetch" isolation guarantee.
+            # per-page tab, never the session itself.  A public scan with no
+            # window keeps the "new context per fetch" isolation guarantee.
             if pooled_page and page is not None and self.tab_pool is not None:
+                await self._tidy_tab(page)
                 await self.tab_pool.release(page)
-            elif self._windows is not None:
-                if page is not None:
-                    await self._windows.release(page)
             elif owns_context and ctx is not None:
                 await ctx.close()
             elif page is not None:

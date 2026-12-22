@@ -222,12 +222,16 @@ export const SWITCHES = {
   },
 } as const;
 
+/** What a public scan's one window costs, beside both choices that open it. */
+const SHARED_SESSION =
+  "Pages share cookies, so a choice made on one page, such as closing a cookie banner, can change the next. In a hidden scan each page starts fresh.";
+
 /**
  * "Scanning browser window" (SpeedGroup): where the browser that loads each
  * page is. Each choice's hint keeps its limit, never to be dropped for
  * length: closing a window stops the browser checks, a sign-in is copied to
- * the hidden browser, and a public scan's windows show for a moment as the
- * scan starts.
+ * the hidden browser, and a public scan's pages share cookies and stored
+ * data in its one window (a Hidden scan's do not).
  */
 export const BROWSER_WINDOW = {
   label: "Scanning browser window",
@@ -238,14 +242,14 @@ export const BROWSER_WINDOW = {
   },
   shown: {
     label: "Shown",
-    hint: "Opens a window so you can watch each page load. If you close the window, the browser checks stop.",
+    hint: "Opens one window, with a tab for each page being checked, so you can watch. If you close the window, the scan stops.",
+    publicNote: SHARED_SESSION,
   },
   minimized: {
     label: "Open but minimized",
     hint:
-      "Opens a real window and keeps it minimized while Axcess scans. Choose this if a site acts differently when no window is open. If you close the window, the browser checks stop.",
-    publicNote:
-      "A public scan opens one window for each of its Pages at once. The windows show for a moment as the scan starts, then stay minimized.",
+      "Opens a real window and keeps it minimized while Axcess scans. Choose this if a site acts differently when no window is open. If you close the window, the scan stops.",
+    publicNote: SHARED_SESSION,
     loginNote: "The scan stays in the window you signed in to, so your sign-in is not copied.",
   },
 } as const;

@@ -23,11 +23,12 @@ merge.
   before), **Shown**, and **Open but minimized**, a real browser window kept
   minimized for the whole scan. In a sign-in scan it keeps scanning in the
   window you signed in to, without copying your sign-in to a hidden
-  browser. In a public scan it opens one window for each of the
-  Pages at once as the scan starts. They show for about a second then, and
-  stay minimized after; each page still starts with no cookies or stored
-  data from the page before. On the command line and for AI agents it
-  is `minimize_browser`.
+  browser. On the command line and for AI agents it is `minimize_browser`.
+- A public scan with a browser window (Shown, or Open but minimized) opens
+  one window, with a tab for each of its Pages at once, as a sign-in scan
+  does. Shown opened a window for every page before. The pages share cookies
+  and stored data, so what is chosen on one page can change the next; in a
+  Hidden scan each page still starts fresh.
 - New scan: **Check that forms describe their errors** (WCAG 3.3.1 Error
   Identification), on by default for public websites and never in sign-in
   scans. It presses

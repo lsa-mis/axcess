@@ -1,7 +1,14 @@
-"""The signed-in tabs a sign-in scan's workers share.
+"""The tabs a scan's workers share, in the one window its browser has.
 
-A sign-in scan reuses tabs that already hold the session, one per worker. A
-site that keeps its sign-in in ``sessionStorage`` keeps it per tab, so
+Every scan with a window works this way: a sign-in scan, and since
+2026-12-22 a public scan that is Shown or Open but minimized. One tab per
+worker, all in one browser session. A public scan can open a tab again
+(``open_tab``) when a page crashed one or the person closed it; a sign-in
+scan cannot, because a new tab may start signed out.
+
+The rest is about the sign-in. A sign-in scan reuses tabs that already hold
+the session. A site that keeps its sign-in in ``sessionStorage`` keeps it
+per tab, so
 every tab after the first starts from a copy of the first tab's storage
 (``audit.protected.handoff``). A copy can stop working: a site that issues
 a new token on every refresh can sign out the tabs whose copy is now stale,
@@ -24,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from audit.logging import get_logger
@@ -37,11 +45,19 @@ log = get_logger(__name__)
 class TabPool:
     """Lend tabs to workers; on request, shrink to the first tab for good."""
 
-    def __init__(self, pages: tuple[Page, ...], *, copied_session: bool = False) -> None:
+    def __init__(
+        self,
+        pages: tuple[Page, ...],
+        *,
+        copied_session: bool = False,
+        open_tab: Callable[[], Awaitable[Page]] | None = None,
+    ) -> None:
         if not pages:
             raise ValueError("A tab pool needs at least one tab.")
         self._primary = pages[0]
         self._idle: list[Page] = list(pages)
+        self._tabs: set[Page] = set(pages)
+        self._open_tab = open_tab
         self._size = len(pages)
         #: True when the tabs after the first hold a copy of its
         #: sessionStorage, which is what can go stale.
@@ -58,6 +74,15 @@ class TabPool:
     def size(self) -> int:
         """How many tabs the scan started with."""
         return self._size
+
+    @property
+    def all_closed(self) -> bool:
+        """Whether no tab is left: the person closed the scan's window.
+
+        The browser itself can go on running without one, so its own
+        connection does not tell.
+        """
+        return all(page.is_closed() for page in self._tabs)
 
     @property
     def checks_copies(self) -> bool:
@@ -77,8 +102,21 @@ class TabPool:
                 await self._changed.wait()
 
     async def release(self, page: Page) -> None:
-        """Give a tab back. After a fall-back, any tab but the first closes."""
+        """Give a tab back. After a fall-back, any tab but the first closes.
+
+        A tab that closed meanwhile is opened again where that is possible,
+        so one bad page does not cost the scan a worker. Not once every tab
+        is closed: the person closed the window, and the scan ends.
+        """
         async with self._changed:
+            if self._open_tab is not None and page.is_closed() and not self.all_closed:
+                with contextlib.suppress(Exception):
+                    opened = await self._open_tab()
+                    self._tabs.discard(page)
+                    self._tabs.add(opened)
+                    if page is self._primary:
+                        self._primary = opened
+                    page = opened
             if self.fell_back and page is not self._primary:
                 await _close(page)
             else:

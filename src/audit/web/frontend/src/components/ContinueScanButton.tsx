@@ -476,7 +476,7 @@ function limitError(label: string, value: number, max: number): string | undefin
  *   hints; SC 3.2.4), in the Pages group under the limits, only while
  *   pages are visited, because the window loads pages and nothing else. It
  *   starts at the report's own window, not at "Shown": a window on screen
- *   for each page at once is a change the person should choose, and the
+ *   is a change the person should choose, and the
  *   other settings start at the report's too. When a bot check stopped
  *   pages, the group's hint says so, names the service, and suggests
  *   "Shown", saying plainly that it may get past some checks and not all,
@@ -762,7 +762,11 @@ function ContinueScanForm({
                 onChange={setBrowserWindow}
                 options={[
                   { value: "hidden", label: BROWSER_WINDOW.hidden.label, hint: BROWSER_WINDOW.hidden.hint },
-                  { value: "shown", label: BROWSER_WINDOW.shown.label, hint: BROWSER_WINDOW.shown.hint },
+                  {
+                    value: "shown",
+                    label: BROWSER_WINDOW.shown.label,
+                    hint: `${BROWSER_WINDOW.shown.hint} ${BROWSER_WINDOW.shown.publicNote}`,
+                  },
                   {
                     value: "minimized",
                     label: BROWSER_WINDOW.minimized.label,

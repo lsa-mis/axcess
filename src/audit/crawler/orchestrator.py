@@ -289,7 +289,7 @@ class CrawlConfig:
     # Local operators can opt into a headed window to watch page navigation.
     browser_headless: bool = True
     # "Open but minimized" (New scan, 2026-12-14): with the headed window,
-    # keep every window of the scan's browser minimized
+    # keep the scan browser's window minimized
     # (``crawler.minimized_browser``). Ignored without the headed window.
     browser_minimized: bool = False
     # Authenticated scans must not make an anonymous HTTP request before the
@@ -755,7 +755,7 @@ async def run_crawl(
             checks=checks,
             headless=config.browser_headless,
             minimized=config.browser_minimized,
-            minimized_windows=config.workers,
+            tabs=config.workers,
             sign_in=config.start_sign_in,
             address_rule=address_rule,
         )
@@ -1642,7 +1642,7 @@ class _LazyJs:
         make: Callable[[PageChecks], JsFetcher] | None = None,
         headless: bool = True,
         minimized: bool = False,
-        minimized_windows: int = 1,
+        tabs: int = 1,
         sign_in: StartSignIn | None = None,
         address_rule: ScanAddressRule | None = None,
     ) -> None:
@@ -1655,13 +1655,13 @@ class _LazyJs:
         self._make = make
         self._headless = headless
         self._minimized = minimized
-        self._minimized_windows = minimized_windows
+        self._tabs = tabs
         # One browser per crawl. Without the lock, every worker that asked
         # while the browser was still starting started a browser of its own:
         # a continued scan's queue is full from its first moment, so all its
         # workers ask at once. Only the last one was kept and closed, and in
-        # "Open but minimized" each opened a window per worker, so 10 workers
-        # left 100 windows open (2026-12-21).
+        # "Open but minimized" each opened a window per worker then, so 10
+        # workers left 100 windows open (2026-12-21).
         self._starting = asyncio.Lock()
 
     async def get(self) -> JsFetcher:
@@ -1681,7 +1681,7 @@ class _LazyJs:
                     user_agent=self._user_agent,
                     headless=self._headless,
                     minimized=self._minimized,
-                    minimized_windows=self._minimized_windows,
+                    tabs=self._tabs,
                     http_credentials=(
                         self._sign_in.playwright_credentials() if self._sign_in else None
                     ),
