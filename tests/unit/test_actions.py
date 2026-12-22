@@ -198,6 +198,7 @@ def test_a_scan_started_while_another_runs_waits_in_line() -> None:
         "continues_report": None,
         "place": 2,
         "added_at": "2026-12-19T10:00:00+00:00",
+        "kept_if_axcess_quits": True,
     }
     result = _run(
         "scan start", _answer(202, {"scan_id": None, "waiting": waiting}), address="https://a.test/"
@@ -206,7 +207,37 @@ def test_a_scan_started_while_another_runs_waits_in_line() -> None:
     lines = list(plain.scan_started(None, result))
     assert "It is number 2 in line. It starts when the scans before it end." in lines
     assert "To cancel it: axcess scan cancel-waiting 3" in lines
-    assert plain.WAITING_FORGOTTEN in lines
+    assert plain.WAITING_KEPT in lines
+
+
+def test_a_waiting_scan_with_a_password_in_its_address_says_a_quit_forgets_it() -> None:
+    """Axcess never saves a start address's password (review M5), so that
+    waiting scan is the one a quit forgets (2026-12-22)."""
+    waiting = {
+        "id": 3,
+        "address": "https://a.test/",
+        "continues_report": None,
+        "place": 1,
+        "added_at": "2026-12-19T10:00:00+00:00",
+        "kept_if_axcess_quits": False,
+    }
+    started = {"scan_id": None, "waiting": waiting, "app_address": "/scans"}
+    lines = list(plain.scan_started(None, started))
+    assert plain.WAITING_SIGN_IN_FORGOTTEN in lines
+    assert plain.WAITING_KEPT not in lines
+
+    line = {
+        "running_scan_id": 4,
+        "running_address": "https://r.test/",
+        "running_app_address": "/scans/4",
+        "waiting": [waiting],
+        "max_waiting": 10,
+        "app_address": "/scans",
+    }
+    said = list(plain.scan_line(None, line))
+    assert any("https://a.test/" in text and "forgotten if Axcess quits" in text for text in said)
+    assert plain.WAITING_KEPT in said
+    assert plain.RUNNING_AT_QUIT in said
 
 
 def test_a_refusal_says_everything_that_is_missing() -> None:

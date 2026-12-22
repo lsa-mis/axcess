@@ -27,7 +27,7 @@ import {
 import { useScopePreview } from "../components/newScan/useScopePreview";
 import { CUSTOM_USER_AGENT_CHOICE } from "../components/newScan/userAgents";
 import { useScanQueue, useShowWaitingScan } from "../hooks/useScanQueue";
-import { startWaitNote } from "../lib/scanQueue";
+import { hasAddressPassword, startWaitNote } from "../lib/scanQueue";
 
 const FIELD_IDS = {
   url: "scan-url",
@@ -669,6 +669,9 @@ export default function NewScanRoute() {
               waitNote={startWaitNote(scanQueue.data, {
                 // As publicPayload sends it: no documents, no Google sign-in.
                 signIn: mode === "login" || (!settings.skip_documents && settings.google_sign_in),
+                // A user name and password in the address: never saved, so
+                // forgotten if Axcess quits before the scan starts.
+                addressPassword: hasAddressPassword(settings.url),
               })}
             />
           }

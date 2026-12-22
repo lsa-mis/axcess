@@ -2,8 +2,11 @@
 
 Until 2026-12-19 a second New scan or Continue scan was refused with "A scan
 is already running." Now it waits, with no report yet, and starts by itself
-when the scan before it ends. These tests hold each fake crawl open until
-the test lets it end, so "when it ends" happens where the test says.
+when the scan before it ends. Since 2026-12-22 the line outlives a quit: the
+first waiting scan starts when Axcess opens again. These tests hold each
+fake crawl open until the test lets it end, so "when it ends" happens where
+the test says. A second ``create_app`` on the same database is Axcess opened
+again.
 """
 
 from __future__ import annotations
@@ -203,16 +206,72 @@ def test_a_mistake_in_the_form_is_said_now_not_when_its_turn_comes(
     assert app_client.get("/api/scan-queue").json()["waiting"] == []
 
 
-def test_quitting_axcess_forgets_the_waiting_scans(
+def _waiting_rows_text(db_path: Path) -> str:
+    with connect(db_path) as conn:
+        return repr([tuple(row) for row in conn.execute("SELECT * FROM waiting_scans")])
+
+
+def test_waiting_scans_outlive_a_quit_and_the_first_starts_when_axcess_opens(
+    seeded_db: tuple[Path, Path, int], crawls: Crawls
+) -> None:
+    db_path, blob_dir, _ = seeded_db
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        first_id = client.post("/api/scans", json=_body(FIRST)).json()["scan_id"]
+        second = client.post("/api/scans", json=_body(SECOND))
+        assert second.status_code == 202
+        assert second.json()["waiting"]["kept_if_axcess_quits"] is True
+        assert client.post("/api/scans", json=_body(THIRD)).status_code == 202
+    # Quitting stopped the running scan; its end started nothing.
+    assert crawls.seeds() == [FIRST]
+    assert SECOND not in _scan_seeds(db_path)
+
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        _until(lambda: crawls.seeds() == [FIRST, SECOND])
+        line = client.get("/api/scan-queue").json()
+        assert line["running_address"] == SECOND
+        assert [(scan["address"], scan["place"]) for scan in line["waiting"]] == [(THIRD, 1)]
+        # The scan running at the quit is not put back in line: it is "Not
+        # finished", for Continue scan (the developer's choice, 2026-12-22).
+        assert _status(db_path, first_id) == "interrupted"
+        crawls.end(SECOND)
+        _until(lambda: crawls.seeds() == [FIRST, SECOND, THIRD])
+    assert crawls.seeds().count(FIRST) == 1
+
+
+def test_a_waiting_scan_keeps_its_start_address_sign_in_in_memory_until_it_starts(
+    app_client: TestClient, seeded_db: tuple[Path, Path, int], crawls: Crawls
+) -> None:
+    app_client.post("/api/scans", json=_body(FIRST))
+
+    waiting = app_client.post(
+        "/api/scans", json=_body("https://me:secret@second.example.test/")
+    ).json()["waiting"]
+
+    assert waiting["address"] == SECOND
+    assert waiting["kept_if_axcess_quits"] is False
+    assert "secret" not in _waiting_rows_text(seeded_db[0])
+    crawls.end(FIRST)
+    _until(lambda: crawls.seeds() == [FIRST, SECOND])
+    sign_in = crawls.started[-1].start_sign_in
+    assert sign_in is not None
+    assert (sign_in.username, sign_in.password) == ("me", "secret")
+
+
+def test_a_waiting_scan_with_a_password_in_its_address_is_forgotten_at_a_quit(
     seeded_db: tuple[Path, Path, int], crawls: Crawls
 ) -> None:
     db_path, blob_dir, _ = seeded_db
     with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
         client.post("/api/scans", json=_body(FIRST))
-        assert client.post("/api/scans", json=_body(SECOND)).status_code == 202
-    # Quitting stopped the running scan; its end started nothing.
-    assert crawls.seeds() == [FIRST]
-    assert SECOND not in _scan_seeds(db_path)
+        signed = client.post("/api/scans", json=_body("https://me:secret@second.example.test/"))
+        assert signed.status_code == 202, signed.text
+        assert client.post("/api/scans", json=_body(THIRD)).status_code == 202
+    # The password was in memory only: that scan cannot start any more.
+    assert SECOND not in _waiting_rows_text(db_path)
+
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)):
+        _until(lambda: crawls.seeds() == [FIRST, THIRD])
+    assert "secret" not in _waiting_rows_text(db_path)
 
 
 def _interrupted_with_pages_waiting(db_path: Path) -> int:
@@ -262,6 +321,24 @@ def test_continue_scan_waits_and_the_report_is_untouched_until_its_turn(
     assert _status(db_path, report) == "running"
 
 
+def test_a_waiting_continue_outlives_a_quit(
+    seeded_db: tuple[Path, Path, int], crawls: Crawls
+) -> None:
+    db_path, blob_dir, _ = seeded_db
+    report = _interrupted_with_pages_waiting(db_path)
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)) as client:
+        client.post("/api/scans", json=_body(FIRST))
+        assert client.post(f"/api/scans/{report}/continue").status_code == 202
+    assert _status(db_path, report) == "interrupted"
+
+    with TestClient(create_app(db_path=db_path, blob_dir=blob_dir)):
+        _until(lambda: crawls.seeds() == [FIRST, THIRD])
+        # Built again from the report when its turn came, as Continue scan's
+        # route builds it.
+        assert crawls.started[-1].scan_id == report
+        assert _status(db_path, report) == "running"
+
+
 def test_deleting_a_report_cancels_its_waiting_continue(
     app_client: TestClient, seeded_db: tuple[Path, Path, int], crawls: Crawls
 ) -> None:
@@ -300,7 +377,7 @@ def test_the_command_lists_the_line_and_cancels_from_it(
     started = catalogue._started(catalogue.NoInput(), waiting)
     lines = list(plain.scan_started(catalogue.NoInput(), started))
     assert lines[0].startswith("Another scan is running, so this scan waits in line.")
-    assert plain.WAITING_FORGOTTEN in lines
+    assert plain.WAITING_KEPT in lines
     line = catalogue._scan_line(catalogue.NoInput(), app_client.get("/api/scan-queue").json())
     said = list(plain.scan_line(catalogue.NoInput(), line))
     assert any(SECOND in text and "new report" in text for text in said)

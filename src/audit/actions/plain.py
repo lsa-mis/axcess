@@ -523,8 +523,23 @@ def _changed(what: str, result: Any) -> Iterator[str]:
 # -------------------------------------------------------------------- scans
 
 
-#: Said wherever a scan waits in line (``audit.web.scan_queue``).
-WAITING_FORGOTTEN = "Scans that are waiting are forgotten if Axcess quits."
+#: Said wherever a scan waits in line (``audit.web.scan_queue``): the line
+#: is kept when Axcess quits (2026-12-22), as the app says
+#: (``WAITING_KEPT`` in the frontend's lib/scanQueue.ts).
+WAITING_KEPT = (
+    "If Axcess quits, it keeps the scans that are waiting and starts them when it opens again."
+)
+#: Said of a waiting scan whose start address has a user name and password,
+#: which Axcess never saves (review M5).
+WAITING_SIGN_IN_FORGOTTEN = (
+    "If Axcess quits before this scan starts, it forgets this scan, because it never saves "
+    "the password in a start address."
+)
+#: The scan running when Axcess quits is not put back in line (2026-12-22).
+RUNNING_AT_QUIT = (
+    "A scan that is running when Axcess quits stops, and does not start again by itself. "
+    "To check the pages it did not get to: axcess scan continue <report number>"
+)
 
 
 def _waiting_lines(waiting: Any, *, first: str) -> Iterator[str]:
@@ -539,7 +554,7 @@ def _waiting_lines(waiting: Any, *, first: str) -> Iterator[str]:
     yield f"Waiting scan number: {waiting['id']} (not a report number)"
     yield "To see the line: axcess scan waiting"
     yield f"To cancel it: axcess scan cancel-waiting {waiting['id']}"
-    yield WAITING_FORGOTTEN
+    yield WAITING_KEPT if waiting["kept_if_axcess_quits"] else WAITING_SIGN_IN_FORGOTTEN
 
 
 def scan_started(_given: Any, result: Any) -> Iterator[str]:
@@ -602,12 +617,20 @@ def scan_line(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
             if entry["continues_report"]
             else "new report"
         )
+        forgotten = "" if entry["kept_if_axcess_quits"] else "; forgotten if Axcess quits"
         yield (
             f"{entry['place']}. {text(entry['address'])} ({what}; waiting scan number "
-            f"{entry['id']}, added {_when(entry['added_at'])})"
+            f"{entry['id']}, added {_when(entry['added_at'])}{forgotten})"
         )
     yield "To cancel one: axcess scan cancel-waiting <waiting scan number>"
-    yield WAITING_FORGOTTEN
+    yield WAITING_KEPT
+    if any(not entry["kept_if_axcess_quits"] for entry in waiting):
+        yield (
+            "A scan marked “forgotten if Axcess quits” has a password in its start address, "
+            "which Axcess never saves."
+        )
+    if running is not None:
+        yield RUNNING_AT_QUIT
     yield f"In the app: {result['app_address']}"
     yield PAGE_TEXT_NOTICE
 

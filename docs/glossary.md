@@ -444,8 +444,15 @@ Axcess refused the second scan.
   the order they will start, each with **Cancel scan**. A running scan's
   page names the scan that starts next.
 - Up to 10 scans can wait at once.
-- Waiting scans are kept only while Axcess runs. If you quit Axcess, it
-  forgets them, and they do not start the next time it opens.
+- If you quit Axcess, it keeps the waiting scans, and the first one starts
+  when you open Axcess again (since 2026-12-22). The one exception is a
+  scan with a user name and password in its start address: Axcess never
+  saves the password, so it forgets that scan if you quit before it starts.
+  Its bar says so.
+- A scan that is running when you quit stops, and its report is
+  [Not finished](#when-a-scan-does-not-complete). It does not start again
+  by itself, and the waiting scans start before it. **Continue scan**
+  carries it on.
 - Stopping the running scan starts the next waiting scan.
 
 The commands are `axcess scan waiting` and `axcess scan cancel-waiting`.

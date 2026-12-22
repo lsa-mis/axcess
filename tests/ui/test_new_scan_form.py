@@ -383,6 +383,7 @@ async def test_while_a_scan_runs_start_says_it_waits_and_reports_lists_it(
         "continues_report": None,
         "place": 1,
         "added_at": "2026-12-19T10:00:00+00:00",
+        "kept_if_axcess_quits": True,
     }
     queue: dict[str, Any] = {
         "running_scan_id": 1,
@@ -408,7 +409,8 @@ async def test_while_a_scan_runs_start_says_it_waits_and_reports_lists_it(
     note = page.get_by_text("A scan of running.example is running.", exact=False)
     await playwright_async.expect(note).to_have_text(
         "A scan of running.example is running. This scan will wait in line and start by itself "
-        "when that one ends. If you quit Axcess, it forgets the scans that are waiting."
+        "when that one ends. If you quit Axcess, it keeps the scans that are waiting and starts "
+        "them when you open it again."
     )
     start = page.get_by_role("button", name="Start scan", exact=True)
     await playwright_async.expect(start).to_have_accessible_description(

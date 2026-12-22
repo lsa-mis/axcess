@@ -1164,7 +1164,7 @@
     "/api/scan-queue/{waiting_id}/cancel": {
       "post": {
         "summary": "Api Cancel Waiting Scan",
-        "description": "Take a scan out of the line before it starts. Nothing was saved\nfor it, so nothing else changes. 404 once it has started, or was\ncancelled already.",
+        "description": "Take a scan out of the line before it starts. It has no report\nyet, so nothing else changes. 404 once it has started, or was\ncancelled already.",
         "operationId": "api_cancel_waiting_scan_api_scan_queue__waiting_id__cancel_post",
         "parameters": [
           {
@@ -4894,11 +4894,16 @@
             "type": "string",
             "title": "Added At",
             "description": "When it was added, in UTC (ISO 8601)."
+          },
+          "kept_if_axcess_quits": {
+            "type": "boolean",
+            "title": "Kept If Axcess Quits",
+            "description": "Whether it still waits after Axcess quits and opens again. False when its start address has a user name and password, which Axcess never saves."
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["id", "address", "continues_report", "place", "added_at"],
+        "required": ["id", "address", "continues_report", "place", "added_at", "kept_if_axcess_quits"],
         "title": "WaitingScanView",
         "description": "One waiting scan, as the app, the command and agents see it."
       }

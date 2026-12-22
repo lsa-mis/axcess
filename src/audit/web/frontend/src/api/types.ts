@@ -116,7 +116,8 @@ export type ContinueScanResult =
 
 /** One scan waiting to start after the running one (`WaitingScanView` in
  *  audit/web/scan_queue.py). It has no report yet: it gets one when it
- *  starts. The line is kept in memory only, so quitting Axcess forgets it. */
+ *  starts. The line is kept when Axcess quits, and its first scan starts
+ *  when Axcess opens again. */
 export interface WaitingScan {
   /** The waiting scan's own number, for cancelling it. Not a report number. */
   id: number;
@@ -127,6 +128,9 @@ export interface WaitingScan {
   /** 1 starts next, when the running scan ends. */
   place: number;
   added_at: string;
+  /** False when its start address has a user name and password: Axcess
+   *  never saves those (review M5), so it forgets this scan if it quits. */
+  kept_if_axcess_quits: boolean;
 }
 
 /** `GET /api/scan-queue` (`ScanQueueView`): the scan running now and the

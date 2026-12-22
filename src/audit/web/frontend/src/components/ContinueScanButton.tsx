@@ -491,7 +491,10 @@ function limitError(label: string, value: number, max: number): string | undefin
  *   the buttons, which is also Continue scan's description, says so
  *   before it is pressed, in New scan's words (`startWaitNote`; SC 3.2.4
  *   Consistent Identification, Level AA), and that a run with a Google
- *   sign-in does not wait. The button keeps its name: the server decides
+ *   sign-in does not wait. A run given the start address's user name and
+ *   password again is forgotten if Axcess quits before it starts, since
+ *   Axcess never saves them; the note says so instead of "keeps" (2026-12-22).
+ *   The button keeps its name: the server decides
  *   when it is pressed, and "Continue scan" is true either way, now or
  *   by itself later. Once in line, the dialog closes and Reports opens,
  *   where the waiting scans are listed (useShowWaitingScan).
@@ -536,7 +539,10 @@ function ContinueScanForm({
   // In the order the fields are on screen, for focus on the first problem.
   const ids = { max_pages: useId(), max_depth: useId(), max_documents: useId(), choice: useId() };
   const queue = useScanQueue();
-  const waitNote = startWaitNote(queue.data, { signIn: checkDocuments && googleSignIn });
+  const waitNote = startWaitNote(queue.data, {
+    signIn: checkDocuments && googleSignIn,
+    addressPassword: Boolean(options.sign_in_needed),
+  });
   const waitNoteId = useId();
   const showWaitingScan = useShowWaitingScan();
 

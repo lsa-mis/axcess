@@ -7,18 +7,29 @@ before it ends, however that scan ends: finished, stopped or failed (the
 developer's request, 2026-12-19). See ``docs/internal/scan-queue.md`` for
 the research behind the design.
 
-The line is kept in this process's memory and not in ``scans``, on purpose:
+Since 2026-12-22 (the developer's request) the line is kept when Axcess
+quits, in the database (``audit.db.waiting_scans``, migration 0056), and
+the first waiting scan starts when Axcess opens again. The scan running
+when Axcess quits is not put back in line: it stays "Not finished", and
+Continue scan carries it on when the person asks (the developer's choice,
+the same day; ``audit.web.continuing``).
 
-- A waiting scan has no report yet. It gets its report number when it
-  starts, as every scan does, so ``scans.status`` keeps its four values and
-  every screen, export and command that reads it means what it meant
-  (AGENTS.md, implementation rule 5). A "queued" status would also need the
-  scans table rebuilt, since its CHECK constraint cannot be altered.
-- A start address's ``user:password@`` lives only in ``CrawlConfig`` and
-  never reaches SQLite (review M5). Waiting in memory keeps it that way.
-- Quitting Axcess forgets the line. A scan nobody is watching never starts
-  by itself the next time Axcess opens. The interface says so beside the
-  waiting scans, so no one is surprised.
+A waiting scan is the person's choices, not a crawl's settings. The
+settings are built from the choices when its turn comes, with the server's
+settings of that moment, as for a scan started at once (``config_for``;
+Continue scan's in the server, from the same code as its route). So a
+scan that waited across a restart gets this launch's AI service, not the
+last one's.
+
+What is never stored:
+
+- A start address's ``user:password@`` lives only in ``CrawlConfig`` and in
+  this process's memory (review M5). A waiting scan that needs one cannot
+  start once Axcess has quit, so it is deleted when Axcess quits or opens
+  (``forget_unstartable``), and the app says so on its bar.
+- A waiting scan has no report: it gets its report number when it starts,
+  as every scan does, so ``scans.status`` keeps its four values (AGENTS.md,
+  implementation rule 5).
 
 Scans that use a sign-in do not wait (a sign-in scan, a scan that signs in
 to Google): their sign-in waits in a window for a person, and they start
@@ -30,15 +41,22 @@ implementation rule 6).
 
 from __future__ import annotations
 
-import itertools
-from dataclasses import dataclass, field
+import sqlite3
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from audit.config import Settings
 from audit.crawler.orchestrator import CrawlConfig
-from audit.crawler.start_sign_in import strip_userinfo
+from audit.crawler.search import SearchConfig
+from audit.crawler.start_sign_in import StartSignIn, strip_userinfo
+from audit.db import waiting_scans
 from audit.web.continuing import ContinueScanRequest
+from audit.web.scan_settings import build_crawl_config
+from audit.web.start_address import StartChoice, with_start
 
 #: The most scans that can wait at once.
 MAX_WAITING = 10
@@ -48,32 +66,38 @@ class WaitingFullError(Exception):
     """The line holds ``MAX_WAITING`` scans already."""
 
 
+class WaitingUnavailableError(Exception):
+    """No scan can wait: Axcess is quitting, or its database does not have
+    the line yet (migration 0056). The scan is refused, as before the line."""
+
+
 @dataclass(frozen=True)
 class WaitingScan:
-    """One scan in the line: everything its start needs, in memory only."""
+    """One scan in the line, as stored: what it scans and the choices to
+    build it from (``audit.db.waiting_scans``)."""
 
     id: int
-    #: The crawl's settings, as they were when the scan was added. A Continue
-    #: scan's carry the report's number (``scan_id``).
-    config: CrawlConfig = field(repr=False)
-    added_at: datetime
+    added_at: str
+    #: The start page, never with a user name or password.
+    address: str
     #: The report a Continue scan adds to; None for a new report.
-    continues_report: int | None = None
-    #: Continue scan's choices, without a user name or password (``config``
-    #: holds those), for ``continuing.prepare_run`` when its turn comes.
-    request: ContinueScanRequest | None = field(default=None, repr=False)
-
-    @property
-    def address(self) -> str:
-        """The start page, never with a user name or password."""
-        return strip_userinfo(self.config.seed_url)
+    continues_report: int | None
+    #: The start address had a user name and password, kept in memory only.
+    start_address_sign_in: bool
+    choices: dict[str, Any] = field(repr=False)
 
     @property
     def made_with_sign_in(self) -> bool:
         """A start address with ``user:password@`` makes a report made with a
         sign-in (``program_access``), hidden from the ``axcess`` command and
         agents until the person allows them."""
-        return self.config.start_sign_in is not None
+        return self.start_address_sign_in
+
+    @property
+    def request(self) -> ContinueScanRequest | None:
+        """A Continue scan's choices, without a user name or password."""
+        stored = self.choices.get("request")
+        return ContinueScanRequest.model_validate(stored) if stored is not None else None
 
 
 class WaitingScanView(BaseModel):
@@ -88,6 +112,10 @@ class WaitingScanView(BaseModel):
     )
     place: int = Field(description="1 starts next, when the running scan ends.")
     added_at: str = Field(description="When it was added, in UTC (ISO 8601).")
+    kept_if_axcess_quits: bool = Field(
+        description="Whether it still waits after Axcess quits and opens again. False when "
+        "its start address has a user name and password, which Axcess never saves."
+    )
 
 
 class ScanQueueView(BaseModel):
@@ -111,84 +139,194 @@ class WaitingAdded(BaseModel):
     waiting: WaitingScanView
 
 
-class ScanQueue:
-    """The scans waiting to start, first in, first out."""
+def _form_choices(form: Mapping[str, Any]) -> dict[str, Any]:
+    """New scan's choices as stored: no user name or password in an address."""
+    kept = dict(form)
+    kept["url"] = strip_userinfo(str(form["url"]))
+    search = form.get("search")
+    if isinstance(search, SearchConfig):
+        dumped = search.model_dump(mode="json")
+        dumped["page_url"] = strip_userinfo(dumped["page_url"]) if dumped["page_url"] else ""
+        kept["search"] = dumped
+    return kept
 
-    def __init__(self, *, max_waiting: int = MAX_WAITING) -> None:
+
+def _start_choice(start: StartChoice | None) -> dict[str, Any] | None:
+    if start is None:
+        return None
+    stored = asdict(start)
+    stored["seed_url"] = strip_userinfo(start.seed_url)
+    if start.fallback_seed_url:
+        stored["fallback_seed_url"] = strip_userinfo(start.fallback_seed_url)
+    return stored
+
+
+class ScanQueue:
+    """The scans waiting to start, first in, first out, kept in the database.
+
+    ``connect`` opens the database. What may not be stored, a start
+    address's sign-in or a Continue scan's password, is kept here in memory
+    by waiting scan, until the scan starts or Axcess quits.
+    """
+
+    def __init__(
+        self, connect: Callable[[], sqlite3.Connection], *, max_waiting: int = MAX_WAITING
+    ) -> None:
+        self._connect = connect
         self._max = max_waiting
-        self._line: list[WaitingScan] = []
-        self._numbers = itertools.count(1)
         self._closed = False
+        self._sign_ins: dict[int, StartSignIn] = {}
+        self._requests: dict[int, ContinueScanRequest] = {}
+
+    def _with(self, use: Callable[[sqlite3.Connection], Any]) -> Any:
+        conn = self._connect()
+        try:
+            with conn:
+                return use(conn)
+        finally:
+            conn.close()
 
     def __len__(self) -> int:
-        return len(self._line)
+        return int(self._with(waiting_scans.count))
 
     def __bool__(self) -> bool:
-        return bool(self._line)
+        return len(self) > 0
 
-    def add(
+    def _add(
         self,
         config: CrawlConfig,
         *,
-        continues_report: int | None = None,
-        request: ContinueScanRequest | None = None,
-        now: datetime | None = None,
+        continues_report: int | None,
+        choices: dict[str, Any],
     ) -> WaitingScan:
-        """Put a scan at the end of the line.
+        def write(conn: sqlite3.Connection) -> waiting_scans.WaitingRow:
+            if self._closed or not waiting_scans.has_table(conn):
+                raise WaitingUnavailableError
+            if waiting_scans.count(conn) >= self._max:
+                raise WaitingFullError
+            return waiting_scans.add(
+                conn,
+                added_at=datetime.now(UTC).isoformat(),
+                address=strip_userinfo(config.seed_url),
+                continues_report=continues_report,
+                start_address_sign_in=config.start_sign_in is not None,
+                choices=choices,
+            )
 
-        Raises :class:`WaitingFullError` when ``MAX_WAITING`` scans wait, or
-        once Axcess is quitting (``close``).
+        return _entry(self._with(write))
+
+    def add_new(
+        self, config: CrawlConfig, *, form: Mapping[str, Any], start: StartChoice | None
+    ) -> WaitingScan:
+        """Put a new scan at the end of the line. ``form`` is New scan's
+        choices (``scan_settings.new_scan_form``) and ``start`` a wildcard
+        address's start; ``config`` is the scan built from them now, for
+        its address and its sign-in, which stays in memory.
+
+        Raises :class:`WaitingFullError` or :class:`WaitingUnavailableError`
+        when it cannot wait.
         """
-        if self._closed or len(self._line) >= self._max:
-            raise WaitingFullError
-        kept = request and request.model_copy(update={"user_name": None, "password": None})
-        entry = WaitingScan(
-            id=next(self._numbers),
-            config=config,
-            added_at=now or datetime.now(UTC),
-            continues_report=continues_report,
-            request=kept,
+        entry = self._add(
+            config,
+            continues_report=None,
+            choices={"form": _form_choices(form), "start": _start_choice(start)},
         )
-        self._line.append(entry)
+        if config.start_sign_in is not None:
+            self._sign_ins[entry.id] = config.start_sign_in
+        return entry
+
+    def add_continue(
+        self, config: CrawlConfig, *, scan_id: int, request: ContinueScanRequest | None
+    ) -> WaitingScan:
+        """Put a Continue scan of report ``scan_id`` at the end of the line.
+        ``request`` is its choices; a user name and password in it stay in
+        memory only."""
+        stored = request and request.model_copy(update={"user_name": None, "password": None})
+        entry = self._add(
+            config,
+            continues_report=scan_id,
+            choices={"request": stored.model_dump(mode="json") if stored else None},
+        )
+        if request is not None and request.password is not None:
+            self._requests[entry.id] = request
         return entry
 
     def waiting(self) -> tuple[WaitingScan, ...]:
-        return tuple(self._line)
+        return tuple(_entry(row) for row in self._with(waiting_scans.rows))
 
     def get(self, waiting_id: int) -> WaitingScan | None:
-        return next((entry for entry in self._line if entry.id == waiting_id), None)
+        row = self._with(lambda conn: waiting_scans.get(conn, waiting_id))
+        return _entry(row) if row is not None else None
 
     def continuing(self, scan_id: int) -> WaitingScan | None:
         """The waiting Continue scan of report ``scan_id``, if there is one."""
-        return next((entry for entry in self._line if entry.continues_report == scan_id), None)
+        row = self._with(lambda conn: waiting_scans.for_report(conn, scan_id))
+        return _entry(row) if row is not None else None
 
-    def cancel(self, waiting_id: int) -> WaitingScan | None:
-        """Take a scan out of the line. None when it is not waiting (any more)."""
-        entry = self.get(waiting_id)
-        if entry is not None:
-            self._line.remove(entry)
-        return entry
+    def _forget_secrets(self, waiting_id: int) -> None:
+        self._sign_ins.pop(waiting_id, None)
+        self._requests.pop(waiting_id, None)
+
+    def cancel(self, waiting_id: int) -> bool:
+        """Take a scan out of the line. False when it is not waiting (any more)."""
+        taken = bool(self._with(lambda conn: waiting_scans.take(conn, waiting_id)))
+        self._forget_secrets(waiting_id)
+        return taken
 
     def next(self) -> WaitingScan | None:
-        """Take the first scan out of the line, to start it."""
-        return self._line.pop(0) if self._line and not self._closed else None
+        """Take the first scan out of the line, to start it. Nothing once
+        Axcess is quitting."""
+        while not self._closed:
+            line = self.waiting()
+            if not line:
+                return None
+            if self.take(line[0]):
+                return line[0]
+            # Another request took it first: try the new first one.
+        return None
 
-    def close(self) -> int:
-        """Axcess is quitting: forget every waiting scan, take no more, and
-        say how many were forgotten. A scan that ends while Axcess quits
-        must not start the next one."""
-        self._closed = True
-        forgotten = len(self._line)
-        self._line.clear()
+    def take(self, entry: WaitingScan) -> bool:
+        """Take ``entry`` out of the line, to start it. False when another
+        request took it first."""
+        waiting_id = entry.id
+        return bool(self._with(lambda conn: waiting_scans.take(conn, waiting_id)))
+
+    def start_sign_in(self, entry: WaitingScan) -> StartSignIn | None:
+        """A new scan's start-address sign-in, kept in memory; taken once."""
+        return self._sign_ins.pop(entry.id, None)
+
+    def continue_request(self, entry: WaitingScan) -> ContinueScanRequest | None:
+        """A Continue scan's choices, with the password kept in memory when
+        it had one; taken once."""
+        return self._requests.pop(entry.id, None) or entry.request
+
+    def forget_unstartable(self) -> int:
+        """Delete the waiting scans that need a password this process does
+        not hold: at start-up, every one that had one. Returns how many."""
+        forgotten = int(self._with(waiting_scans.forget_needing_sign_in))
+        self._sign_ins.clear()
+        self._requests.clear()
         return forgotten
 
-    def view(self, entry: WaitingScan) -> WaitingScanView:
+    def close(self) -> tuple[int, int]:
+        """Axcess is quitting: start no more scans and take no more. The
+        scans that can start later are kept; those that need a password,
+        held in memory only, are deleted. Returns (kept, forgotten)."""
+        self._closed = True
+        forgotten = self.forget_unstartable()
+        return len(self), forgotten
+
+    def view(self, entry: WaitingScan, *, place: int | None = None) -> WaitingScanView:
+        if place is None:
+            ids = [waiting.id for waiting in self.waiting()]
+            place = ids.index(entry.id) + 1 if entry.id in ids else 1
         return WaitingScanView(
             id=entry.id,
             address=entry.address,
             continues_report=entry.continues_report,
-            place=self._line.index(entry) + 1,
-            added_at=entry.added_at.isoformat(),
+            place=place,
+            added_at=entry.added_at,
+            kept_if_axcess_quits=not entry.start_address_sign_in,
         )
 
     def views(self, *, hide_sign_in: bool) -> list[WaitingScanView]:
@@ -196,7 +334,35 @@ class ScanQueue:
         will count as made with a sign-in, for a program not yet allowed to
         see those. Each keeps its true place."""
         return [
-            self.view(entry)
-            for entry in self._line
+            self.view(entry, place=place)
+            for place, entry in enumerate(self.waiting(), start=1)
             if not (hide_sign_in and entry.made_with_sign_in)
         ]
+
+
+def _entry(row: waiting_scans.WaitingRow) -> WaitingScan:
+    return WaitingScan(
+        id=row.id,
+        added_at=row.added_at,
+        address=row.address,
+        continues_report=row.continues_report,
+        start_address_sign_in=row.start_address_sign_in,
+        choices=row.choices,
+    )
+
+
+def config_for(
+    entry: WaitingScan, settings: Settings, *, start_sign_in: StartSignIn | None
+) -> CrawlConfig:
+    """A waiting new scan's settings, built from its choices now, as
+    ``api_create_scan`` builds a scan started at once. ``start_sign_in``:
+    the start address's sign-in, which only memory held."""
+    form = dict(entry.choices["form"])
+    search = form.get("search")
+    form["search"] = SearchConfig.model_validate(search) if search else None
+    stored_start = entry.choices.get("start")
+    start = StartChoice(**stored_start) if stored_start else None
+    config = with_start(build_crawl_config(form, settings), start)
+    if start_sign_in is not None:
+        config = replace(config, start_sign_in=start_sign_in)
+    return config

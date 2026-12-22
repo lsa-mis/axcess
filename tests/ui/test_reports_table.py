@@ -732,7 +732,7 @@ async def test_reports_page_has_no_last_scanned_card_but_shows_a_running_scan(
 
 
 def _waiting(
-    waiting_id: int, address: str, place: int, report: int | None = None
+    waiting_id: int, address: str, place: int, report: int | None = None, *, kept: bool = True
 ) -> dict[str, Any]:
     return {
         "id": waiting_id,
@@ -740,6 +740,7 @@ def _waiting(
         "continues_report": report,
         "place": place,
         "added_at": "2026-12-19T10:00:00+00:00",
+        "kept_if_axcess_quits": kept,
     }
 
 
@@ -748,7 +749,9 @@ async def test_scans_waiting_to_start_show_under_the_running_one(new_page: Any) 
 
     Each waiting scan is a bar under the running one, in order, saying in
     words that it waits and where it stands, with Cancel scan; a line under
-    them says they start one at a time and that quitting forgets them.
+    them says they start one at a time, that quitting keeps them (since
+    2026-12-22), and that the running scan stops instead. A scan with a
+    password in its start address says on its own bar that a quit forgets it.
     """
     if not (DIST / "index.html").exists():
         pytest.skip("Build the frontend first")
@@ -770,7 +773,7 @@ async def test_scans_waiting_to_start_show_under_the_running_one(new_page: Any) 
         "running_address": "https://site3.example/",
         "waiting": [
             _waiting(1, "https://lsa.example/", 1),
-            _waiting(2, "https://site1.example/", 2, report=7),
+            _waiting(2, "https://site1.example/", 2, report=7, kept=False),
         ],
         "max_waiting": 10,
     }
@@ -786,9 +789,22 @@ async def test_scans_waiting_to_start_show_under_the_running_one(new_page: Any) 
     await playwright_async.expect(
         page.get_by_role("heading", name="Scans waiting to start", exact=True)
     ).to_have_count(1)
-    await playwright_async.expect(
-        page.get_by_text("Waiting scans start one at a time, in this order.", exact=False)
-    ).to_contain_text("If you quit Axcess, it forgets the scans that are waiting.")
+    footer = page.get_by_text("Waiting scans start one at a time, in this order.", exact=False)
+    await playwright_async.expect(footer).to_contain_text(
+        "If you quit Axcess, it keeps the scans that are waiting and starts them when you open "
+        "it again."
+    )
+    await playwright_async.expect(footer).to_contain_text(
+        "A scan that is running when you quit stops, and does not start again by itself."
+    )
+    forgotten = (
+        "If you quit Axcess before this scan starts, Axcess forgets it, because it never saves "
+        "the password in a start address."
+    )
+    await playwright_async.expect(waiting.get_by_role("listitem").nth(1)).to_contain_text(forgotten)
+    await playwright_async.expect(waiting.get_by_role("listitem").nth(0)).not_to_contain_text(
+        forgotten
+    )
     # The running scan's banner is still first.
     await playwright_async.expect(
         page.get_by_text(re.compile(r"^Scanning site3\.example"))

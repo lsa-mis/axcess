@@ -10,7 +10,14 @@ import { cn } from "../lib/cn";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { useScanQueue, type ReportsArrival } from "../hooks/useScanQueue";
 import { confirmDestructive } from "../hooks/usePreferences";
-import { WAITING_FORGOTTEN, waitingAddedText, waitingPlace, waitingVerb } from "../lib/scanQueue";
+import {
+  RUNNING_AT_QUIT,
+  WAITING_KEPT,
+  WAITING_SIGN_IN_FORGOTTEN,
+  waitingAddedText,
+  waitingPlace,
+  waitingVerb,
+} from "../lib/scanQueue";
 
 /**
  * The Reports page's notice of the scan that is running now, with how far it
@@ -56,8 +63,17 @@ import { WAITING_FORGOTTEN, waitingAddedText, waitingPlace, waitingVerb } from "
  *   reordered; cancel and start again does it (COGA: one way to do one
  *   thing).
  * - One line under the bars says they start one at a time, in this order,
- *   and that quitting Axcess forgets them: the line is in memory only, a
- *   limit that is never left out (docs/plain-language.md rule 12).
+ *   and what quitting Axcess does (2026-12-22): it keeps them and starts
+ *   them when it opens again, and, while a scan runs, that the running
+ *   one stops and waits for Continue scan instead (the developer's
+ *   choice). Said where the line is, so nobody keeps Axcess open for it
+ *   or expects the running scan back by itself (docs/plain-language.md
+ *   rule 12: say what happens, and its limits).
+ * - A bar whose start address has a user name and password says, under
+ *   its title, that quitting forgets that scan: Axcess never saves the
+ *   password (review M5). In words on the bar it is about, not only in
+ *   the line under them all (SC 1.3.1 Info and Relationships, Level A:
+ *   the note belongs to that scan).
  * - Arriving from a scan form that put a scan in line, a status message
  *   above the bars says so and takes focus, as New scan's notices do: the
  *   button pressed is on another page now, and the message is what just
@@ -114,7 +130,8 @@ export default function RunningScanNotice({ sites }: { sites: SiteGroup[] }) {
             ))}
           </ol>
           <p className="mt-2 text-xs text-fg-muted">
-            Waiting scans start one at a time, in this order. {WAITING_FORGOTTEN}
+            Waiting scans start one at a time, in this order. {WAITING_KEPT}
+            {running && <> {RUNNING_AT_QUIT}</>}
           </p>
         </section>
       )}
@@ -140,13 +157,14 @@ function WaitingScanBar({ scan, onCancelled }: { scan: WaitingScan; onCancelled:
       <div className="min-w-0 flex-1 basis-72">
         <p className="flex items-center gap-2 text-sm text-fg">
           <span className="inline-block h-2 w-2 shrink-0 rounded-full border border-fg-muted" aria-hidden />
-          <span className="break-all">
+          <span className="min-w-0 break-words">
             {waitingVerb(scan)} <strong>{site}</strong>
             {scan.continues_report !== null && <> (report #{scan.continues_report})</>}
             {" · "}
             {waitingPlace(scan.place)}
           </span>
         </p>
+        {!scan.kept_if_axcess_quits && <p className="mt-1 text-xs text-fg-muted">{WAITING_SIGN_IN_FORGOTTEN}</p>}
         {cancel.error && (
           <p className="mt-2 text-xs text-sev-critical" role="alert">
             {cancel.error instanceof Error ? cancel.error.message : String(cancel.error)}
