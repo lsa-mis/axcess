@@ -30,6 +30,7 @@ import type {
   SuggestionErrorCode,
   SuggestionStatus,
 } from "../api/types";
+import type { ScanHold } from "./scanProgress";
 import { isDesktopApp } from "../hooks/useSwipeNavigation";
 
 /**
@@ -630,11 +631,11 @@ export const SCAN_BOT_CHECK_LABEL = "Waiting for you";
 
 /**
  * A scan's status in words, telling "Not finished" from "Stopped", and
- * "Waiting for connection" from "Scanning".
+ * the two waits from "Scanning".
  */
-export function scanStatusLabel(status: ScanStatus, canContinue?: boolean, waiting?: boolean): string {
+export function scanStatusLabel(status: ScanStatus, canContinue?: boolean, hold?: ScanHold): string {
   if (status === "interrupted" && canContinue) return SCAN_NOT_FINISHED_LABEL;
-  if (status === "running" && waiting) return SCAN_WAITING_LABEL;
+  if (status === "running" && hold) return hold === "bot_check" ? SCAN_BOT_CHECK_LABEL : SCAN_WAITING_LABEL;
   return SCAN_STATUS_LABEL[status] ?? status;
 }
 

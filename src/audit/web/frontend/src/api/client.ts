@@ -629,6 +629,9 @@ export const api = {
     }),
   cancelScan: (id: number) =>
     request<{ ok: boolean; stopped: boolean }>(`/api/scans/${id}/cancel`, { method: "POST" }),
+  /** Let a scan that waits at a bot check go on, and not wait at another. */
+  skipBotChecks: (id: number) =>
+    request<{ ok: boolean; skipped: boolean }>(`/api/scans/${id}/bot-check/skip`, { method: "POST" }),
   /** The scan running now and the scans waiting to start after it. */
   getScanQueue: () => request<ScanQueue>("/api/scan-queue"),
   /** Take a scan out of the line before it starts. 404 once it started. */

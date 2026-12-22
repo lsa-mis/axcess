@@ -1,8 +1,29 @@
-import type { ScanProgress } from "../api/types";
+import type { ScanProgress, ScanSummary } from "../api/types";
+
+/**
+ * What a running scan is held by, or null: its site does not answer, or a
+ * bot check needs a person. One rule for the scan's page, its badge and the
+ * Reports banner, from the progress when it is there and from the report
+ * list's own flags until it is.
+ */
+export type ScanHold = "connection" | "bot_check" | null;
+
+export function scanHold(
+  scan: Pick<ScanSummary, "waiting_for_connection" | "waiting_for_bot_check">,
+  progress?: ScanProgress | null,
+): ScanHold {
+  if (progress) {
+    if (progress.stage === "waiting_for_connection") return "connection";
+    return progress.stage === "waiting_for_bot_check" ? "bot_check" : null;
+  }
+  if (scan.waiting_for_connection) return "connection";
+  return scan.waiting_for_bot_check ? "bot_check" : null;
+}
 
 /** Human-readable, deliberately approximate crawl completion range. */
 export function formatScanEta(
   eta: ScanProgress["eta"] | null | undefined,
+  hold: ScanHold = null,
 ): string {
   if (!eta || eta.state === "estimating") {
     return "Estimate appears after two pages are checked";
@@ -10,11 +31,13 @@ export function formatScanEta(
   if (eta.state === "finalizing") {
     return "Usually less than 30 seconds";
   }
-  // Nothing moves while the scan waits for its site, so no time can be
+  // Nothing moves while the scan waits for its site or for a person, so no time can be
   // given; the estimate comes back, without the time spent waiting, once
   // the scan goes on.
   if (eta.state === "waiting") {
-    return "Not known while the scan waits for the connection";
+    return hold === "bot_check"
+      ? "Not known while the scan waits for you"
+      : "Not known while the scan waits for the connection";
   }
   // A site's sitemaps have no length known in advance.
   if (eta.state === "sitemaps") {

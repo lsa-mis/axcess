@@ -44,6 +44,8 @@ export interface ScanSummary {
    *  was lost (audit/crawler/connection.py). Absent from an older server:
    *  read as false. */
   waiting_for_connection?: boolean;
+  /** Running, and waiting for a person to pass a bot check in the scan's window. */
+  waiting_for_bot_check?: boolean;
   /** The start address had a user:password@, which Axcess does not keep
    *  after a scan, so Continue scan asks for it again (review M5).
    *  Absent from an older server: read as false. */
@@ -265,7 +267,13 @@ export interface ScanProgress {
    * site's sitemaps for more pages; it goes on past the page limit
    * (_read_folder_sitemaps in audit/crawler/orchestrator.py).
    */
-  stage: "starting" | "scanning" | "waiting_for_connection" | "reading_sitemaps" | "preparing_report";
+  stage:
+    | "starting"
+    | "scanning"
+    | "waiting_for_connection"
+    | "waiting_for_bot_check"
+    | "reading_sitemaps"
+    | "preparing_report";
   /** All crawl jobs discovered so far. This may grow as new links are found. */
   discovered: number;
   completed: number;
@@ -287,6 +295,11 @@ export interface ScanProgress {
    * Absent from an older server.
    */
   connection?: ScanConnectionWait | null;
+  /**
+   * Set only while the scan waits for a person to pass a bot check in its
+   * browser window (src/audit/crawler/bot_check_pause.py).
+   */
+  bot_check?: ScanBotCheckWait | null;
   recent_pages: {
     url_normalized: string;
     status_code: number | null;
@@ -317,6 +330,16 @@ export interface ScanConnectionWait {
   /** When the connection was lost, as an ISO 8601 time. */
   since: string;
   check_every_seconds: number;
+}
+
+/** A running scan waiting for a person at a bot check (`ScanProgress.bot_check`). */
+export interface ScanBotCheckWait {
+  /** The page that met the check, in front in the scan's window. */
+  url: string;
+  /** Whose check it is, when its page or answer names it. */
+  service: BotCheckService | null;
+  /** Since when, as an ISO 8601 time. */
+  since: string;
 }
 
 /** Where one check stands on one page of a running scan. */

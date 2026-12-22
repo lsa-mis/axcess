@@ -14,12 +14,14 @@
  * process (see ``audit.crawler.live_progress``). A page it has no record of
  * says only what the queue knows, and never claims a check ran.
  */
-import { useId, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { Check, CircleDot, Clock3, ListOrdered, Minus, Pause, Play, Square, WifiOff } from "lucide-react";
+import { Check, CircleDot, Clock3, ListOrdered, Minus, Pause, Play, Square, UserRound, WifiOff } from "lucide-react";
 import type {
   WaitingScan,
   PageCheckState,
+  ScanBotCheckWait,
   ScanConnectionWait,
   ScanDetail,
   ScanMethodCoverage,
@@ -27,6 +29,7 @@ import type {
   ScanPageChecks,
   ScanProgress,
 } from "../api/types";
+import { api } from "../api/client";
 import ReportHeader from "./ReportHeader";
 import { siteLabel, withoutUserinfo } from "./ReportCrumb";
 import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion } from "./table/Table";
@@ -34,7 +37,8 @@ import { Button, Card, relativeTime, StatusMessage } from "./ui";
 import { useAddressFlag } from "../hooks/useAddressFlag";
 import { cn } from "../lib/cn";
 import { CLICK_THROUGH } from "../lib/labels";
-import { checkedCountText, checkedShare, formatScanEta, type CheckedShare } from "../lib/scanProgress";
+import { BOT_CHECK_NAMES } from "../lib/pageLabels";
+import { checkedCountText, checkedShare, formatScanEta, scanHold, type CheckedShare } from "../lib/scanProgress";
 import { CHECK_LABEL } from "../lib/terms";
 import { useScanQueue } from "../hooks/useScanQueue";
 
@@ -96,6 +100,9 @@ export default function ScanProgressView({
   // connection was lost: the scan is held and goes on by itself when the
   // site answers again (audit/crawler/connection.py).
   const held = stage === "waiting_for_connection" ? (progress?.connection ?? null) : null;
+  // Set while a bot check needs a person: the scan waits for them, as long as
+  // it takes (audit/crawler/bot_check_pause.py).
+  const botCheck = scanHold(scan, progress) === "bot_check" ? (progress?.bot_check ?? null) : null;
   const discovered = progress?.discovered ?? 0;
   const completed = progress?.completed ?? 0;
   // Set while no page is being checked and the crawl reads the site's
@@ -150,6 +157,8 @@ export default function ScanProgressView({
             ? sitemapSentence(limitReached)
             : held
             ? `Scan paused: Axcess cannot reach ${held.host}. It goes on by itself when the connection is back. ${percent}% checked: ${checkedCountText(share)}.`
+            : botCheck
+            ? `Scan paused: a bot check needs you. Pass it in the scan’s browser window. ${percent}% checked: ${checkedCountText(share)}.`
             : `${percent}% checked: ${checkedCountText(share)}. ${progress?.leased ?? 0} being checked now.`}
       </StatusMessage>
 
@@ -157,6 +166,8 @@ export default function ScanProgressView({
         progress={progress}
         preparing={preparing}
         held={held}
+        botCheck={botCheck}
+        scanId={scan.id}
         sitemaps={sitemaps}
         limitReached={limitReached}
         stage={stage}
@@ -207,6 +218,8 @@ function ProgressCard({
   progress,
   preparing,
   held,
+  botCheck,
+  scanId,
   sitemaps,
   limitReached,
   stage,
@@ -220,6 +233,8 @@ function ProgressCard({
   progress: ScanProgress | null;
   preparing: boolean;
   held: ScanConnectionWait | null;
+  botCheck: ScanBotCheckWait | null;
+  scanId: number;
   sitemaps: boolean;
   limitReached: boolean;
   stage: ScanProgress["stage"];
@@ -236,13 +251,18 @@ function ProgressCard({
   // plan step 11).
   const [open, setOpen] = useAddressFlag("details", "shown");
   const detailsId = useId();
-  // While the scan waits for its site, finding and checking both stop, so
+  // "Skip bot checks" goes away once pressed, so focus moves to the card's
+  // heading, which then says what the scan does (SC 2.4.3 Focus Order, Level
+  // A): left alone it would fall back to the top of the page.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const paused = Boolean(held || botCheck);
+  // While the scan waits for its site or for a person, finding and checking both stop, so
   // both steps say "Paused" rather than "In progress", and the second keeps
   // the current-step mark: it is where the scan will go on.
   const steps: { title: string; status: StepStatus; detail: string }[] = [
     {
       title: "Find pages",
-      status: preparing ? "done" : held ? "paused" : "active",
+      status: preparing ? "done" : paused ? "paused" : "active",
       detail: sitemaps
         ? `${discovered.toLocaleString()} found · reading the site’s sitemaps`
         : `${discovered.toLocaleString()} found · ${(progress?.pending ?? 0).toLocaleString()} waiting`,
@@ -253,7 +273,7 @@ function ProgressCard({
       // page limit is reached, otherwise waiting for the pages they list.
       status: preparing
         ? "done"
-        : held
+        : paused
           ? "paused"
           : sitemaps
             ? limitReached
@@ -264,6 +284,8 @@ function ProgressCard({
               : "active",
       detail: held
         ? `${completed.toLocaleString()} checked · paused until the connection is back`
+        : botCheck
+        ? `${completed.toLocaleString()} checked · paused until the bot check is passed`
         : sitemaps
           ? `${completed.toLocaleString()} checked${limitReached ? " · page limit reached" : ""}`
           : `${completed.toLocaleString()} checked · ${(progress?.leased ?? 0).toLocaleString()} now`,
@@ -276,20 +298,22 @@ function ProgressCard({
   ];
   // Finding and checking run together, so two steps can be in progress at
   // once; the later one is the step the scan is on.
-  const currentStep = held ? 1 : steps.map((step) => step.status).lastIndexOf("active");
+  const currentStep = paused ? 1 : steps.map((step) => step.status).lastIndexOf("active");
 
   return (
     <Card className="p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <h2 className="section-title">
+          <h2 ref={headingRef} tabIndex={-1} className="section-title focus:outline-none focus-visible:shadow-focus">
             {preparing
               ? "Preparing your report"
               : held
                 ? "Waiting for the connection"
-                : sitemaps
-                  ? "Reading the site’s sitemaps"
-                  : "Finding and checking pages"}
+                : botCheck
+                  ? "Waiting for you at a bot check"
+                  : sitemaps
+                    ? "Reading the site’s sitemaps"
+                    : "Finding and checking pages"}
           </h2>
           {/* The percent leads; the counts it comes from follow, since the
               total grows as the scan finds links. The total is the page
@@ -321,6 +345,9 @@ function ProgressCard({
       </div>
 
       {held && <ConnectionWait held={held} />}
+      {botCheck && (
+        <BotCheckWait scanId={scanId} wait={botCheck} onSkipped={() => headingRef.current?.focus()} />
+      )}
       {sitemaps && <p className="mt-3 text-sm text-fg">{sitemapSentence(limitReached)}</p>}
 
       {/* The count above is the accessible version of this bar. */}
@@ -333,7 +360,7 @@ function ProgressCard({
       <p className="mt-2 flex items-center gap-1.5 text-sm text-fg-muted">
         <Clock3 className="h-4 w-4 shrink-0" aria-hidden />
         <span>
-          <span className="font-semibold text-fg">Time left:</span> {formatScanEta(progress?.eta)}
+          <span className="font-semibold text-fg">Time left:</span> {formatScanEta(progress?.eta, botCheck ? "bot_check" : null)}
         </span>
       </p>
       {/* What starts when this scan ends, in the same shape as Time left:
@@ -428,6 +455,82 @@ function ConnectionWait({ held }: { held: ScanConnectionWait }) {
           site answers. Pages, images and documents that did not load will be tried again.{" "}
           <span title={held.since}>The connection was lost {relativeTime(held.since)}.</span>
         </p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * What the person has to do while the scan waits for them at a bot check
+ * (audit/crawler/bot_check_pause.py), in ConnectionWait's place and look:
+ * both say why the scan is held (SC 3.2.4 Consistent Identification, Level
+ * AA). It leads with the one thing to do and where, the scan's browser
+ * window, and says the scan goes on by itself, so nobody looks for a button
+ * that says "I passed it" (the page itself tells; W3C COGA, "Making Content
+ * Usable", https://www.w3.org/TR/coga-usable/, paraphrased: say what is
+ * happening and what comes next).
+ *
+ * "Skip bot checks" is the way out when the check cannot be passed: some
+ * refuse a browser a program controls, whoever answers, and without it Stop
+ * scan would be the only choice. One job: this scan stops asking. It does
+ * not stop the scan, and the sentence before it says what it costs. A
+ * secondary button, not a danger one: nothing is lost, Continue scan tries
+ * the pages again. Rejected: "Skip this page", since a site that checks one
+ * page usually checks the next, and the person would press it page after
+ * page.
+ *
+ * Not a live region, for ConnectionWait's reason: the hidden status above
+ * says it once. No sound and no `alert` role: the window itself comes up.
+ */
+function BotCheckWait({
+  scanId,
+  wait,
+  onSkipped,
+}: {
+  scanId: number;
+  wait: ScanBotCheckWait;
+  onSkipped: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const skip = useMutation({
+    mutationFn: () => api.skipBotChecks(scanId),
+    onSuccess: () => {
+      onSkipped();
+      return queryClient.invalidateQueries({ queryKey: ["scan", scanId] });
+    },
+  });
+  const name = wait.service ? BOT_CHECK_NAMES[wait.service] : null;
+  return (
+    <div className="mt-4 flex items-start gap-3 rounded-xs border border-edge bg-sev-major-bg p-3 text-sm text-fg">
+      <UserRound className="mt-0.5 h-4 w-4 shrink-0 text-sev-major" aria-hidden />
+      <div className="min-w-0 space-y-2">
+        <p>
+          <strong>Go to the scan’s browser window and pass the bot check{name ? ` (${name})` : ""}.</strong> The
+          scan is paused, and goes on by itself when the page opens.
+        </p>
+        <p>
+          The check stopped <span className="break-all">{wait.url}</span>{" "}
+          <span title={wait.since}>{relativeTime(wait.since)}</span>. Axcess does not answer it for you.
+        </p>
+        <p>
+          Some checks do not accept a browser that a program controls, even when a person answers. If you cannot
+          pass this one, skip bot checks. The scan then goes on and does not wait at another. The report lists the
+          pages they stopped, and Continue scan can try them again.
+        </p>
+        {skip.error && (
+          <p className="text-sev-critical" role="alert">
+            {skip.error instanceof Error ? skip.error.message : String(skip.error)}
+          </p>
+        )}
+        <Button
+          variant="secondary"
+          aria-disabled={skip.isPending || undefined}
+          onClick={() => {
+            if (!skip.isPending) skip.mutate();
+          }}
+        >
+          {skip.isPending ? "Skipping bot checks…" : "Skip bot checks"}
+        </Button>
       </div>
     </div>
   );

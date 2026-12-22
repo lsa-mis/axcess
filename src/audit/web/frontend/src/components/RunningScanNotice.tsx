@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { checkedCountText, checkedShare } from "../lib/scanProgress";
+import { checkedCountText, checkedShare, scanHold } from "../lib/scanProgress";
 import type { ScanSummary, SiteGroup, WaitingScan } from "../api/types";
 import { siteLabel } from "./ReportCrumb";
 import { Button, Card, StatusMessage } from "./ui";
@@ -183,7 +183,9 @@ function WaitingScanBar({ scan, onCancelled }: { scan: WaitingScan; onCancelled:
  * scan's progress, which this banner refreshes every few seconds, and from
  * the list's own flag until the first refresh arrives. The reason and what
  * happens next are on the scan's page, one link away ("View progress"), so
- * the banner stays one line.
+ * the banner stays one line. A scan that waits for a person at a bot check
+ * (audit/crawler/bot_check_pause.py) starts "Waiting for you at a bot check
+ * on": it does not go on by itself, so the banner says who it waits for.
  */
 function RunningScanBanner({ scan }: { scan: ScanSummary }) {
   const { data } = useScanQuery(scan.id, { refetchInterval: PROGRESS_REFRESH_MS });
@@ -192,7 +194,7 @@ function RunningScanBanner({ scan }: { scan: ScanSummary }) {
   // the scan's own page (checkedShare).
   const share = checkedShare(progress, data?.coverage.page_limit);
   const { found, percent } = share;
-  const held = progress ? progress.stage === "waiting_for_connection" : Boolean(scan.waiting_for_connection);
+  const held = scanHold(scan, progress);
   return (
     <Card className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 bg-umich-blue/10 p-4">
       <div className="min-w-0 flex-1 basis-72">
@@ -205,7 +207,12 @@ function RunningScanBanner({ scan }: { scan: ScanSummary }) {
             aria-hidden
           />
           <span className="break-all">
-            {held ? "Waiting for the connection to" : "Scanning"} <strong>{siteLabel(scan.seed_url)}</strong>
+            {held === "bot_check"
+              ? "Waiting for you at a bot check on"
+              : held
+                ? "Waiting for the connection to"
+                : "Scanning"}{" "}
+            <strong>{siteLabel(scan.seed_url)}</strong>
             {found > 0 && (
               <>
                 {" · "}

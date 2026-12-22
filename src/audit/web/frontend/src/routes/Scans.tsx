@@ -20,6 +20,7 @@ import {
 import { withoutUserinfo } from "../components/ReportCrumb";
 import { cn } from "../lib/cn";
 import { RULE_CHECK_HELP } from "../lib/labels";
+import { scanHold } from "../lib/scanProgress";
 import { isReport, ruleChecksText } from "../lib/terms";
 import { liveSearchParams } from "../lib/liveSearchParams";
 import { useRememberedParams } from "../hooks/useRememberedParams";
@@ -1011,7 +1012,7 @@ function ScanRow({
             in the comment on this route. A word, not a colour (SC 1.4.1). */}
         {scan.status !== "completed" && (
           <span className="ml-2 font-sans">
-            <ScanStatusBadge value={scan.status} canContinue={scan.can_continue} waiting={scan.waiting_for_connection} />
+            <ScanStatusBadge value={scan.status} canContinue={scan.can_continue} hold={scanHold(scan)} />
           </span>
         )}
       </RowHeader>
@@ -1231,7 +1232,7 @@ function SizerRows({ sites }: { sites: readonly SiteGroup[] }) {
                     <span className="inline-flex items-center px-1 font-semibold">Report #{scan.id}</span>
                     {scan.status !== "completed" && (
                       <span className="ml-2 font-sans">
-                        <ScanStatusBadge value={scan.status} canContinue={scan.can_continue} waiting={scan.waiting_for_connection} />
+                        <ScanStatusBadge value={scan.status} canContinue={scan.can_continue} hold={scanHold(scan)} />
                       </span>
                     )}
                   </>,

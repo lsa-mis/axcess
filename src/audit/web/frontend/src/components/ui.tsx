@@ -5,6 +5,7 @@ import { Check, ChevronDown, ChevronRight, ScanEye } from "lucide-react";
 import { Link } from "react-router";
 import { cn } from "../lib/cn";
 import type { Severity, FindingStatus, ReviewDecision, ScanStatus } from "../api/types";
+import type { ScanHold } from "../lib/scanProgress";
 import {
   OPENS_NEW_WINDOW,
   REVIEW_DECISION_HELP,
@@ -986,22 +987,22 @@ const SCAN_STATUS_CLASS: Record<ScanStatus, string> = {
 export function ScanStatusBadge({
   value,
   canContinue,
-  waiting,
+  hold,
 }: {
   value: ScanStatus;
   canContinue?: boolean;
-  /** Running, but waiting for its site to answer (`waiting_for_connection`). */
-  waiting?: boolean;
+  /** Running, but held: its site does not answer, or a bot check needs a person (`scanHold`). */
+  hold?: ScanHold;
 }) {
   // "Not finished" keeps the interrupted amber: it is the same state seen
   // from the reader's side, one that Continue scan can carry on.
-  // "Waiting for connection" takes the amber too, without the running
+  // "Waiting for connection" and "Waiting for you" take the amber too, without the running
   // pulse: the pulse says pages are moving, and none are until the site
-  // answers. Rejected: keeping the blue pulse, which reads as progress
+  // answers or the person passes the bot check. Rejected: keeping the blue pulse, which reads as progress
   // while the scan is held. The words, not the colour, tell it from
   // "Stopped" (SC 1.4.1 Use of Color, Level A).
-  const held = value === "running" && waiting;
-  const label = scanStatusLabel(value, canContinue, waiting);
+  const held = value === "running" && hold;
+  const label = scanStatusLabel(value, canContinue, hold);
   return (
     <span
       className={cn(
