@@ -93,7 +93,7 @@ from audit.crawler.orchestrator import (
 )
 from audit.crawler.render_detect import BotCheckService
 from audit.crawler.start_sign_in import StartSignIn, sign_in_for
-from audit.db import crawl_coverage, scan_runs, sitemap_places
+from audit.db import crawl_coverage, queue, scan_runs, sitemap_places
 from audit.db.linked_files import MISSED_REASONS, count_needing_google, reopen_for_continuing
 from audit.db.reports import scan_coverage
 from audit.web.scan_settings import PUBLIC_MAX_PAGES, limit_refusal, snapshot_from_config
@@ -600,6 +600,8 @@ class RunPrepared(BaseModel):
     """What was put back in the queue for a continued run (for the log)."""
 
     run: int
+    #: Pages the crawl was loading when Axcess closed (``queue.release_scan``).
+    pages_released: int
     pages_queued: int
     failed_pages_retried: int
     documents_reopened: int
@@ -632,6 +634,10 @@ def prepare_run(
         )
     ended = coverage.runs[-1].ended if coverage.runs else coverage.ended
     scan_runs.close_latest(conn, scan_id, ended="stopped" if ended == "running" else ended)
+    # Before anything is queued, and also when the run visits no page: the
+    # report has ended, so no worker holds these pages any more, and a page
+    # left leased cannot be queued again (its dedupe key is taken).
+    released = queue.release_scan(conn, scan_id)
     pages = failed = documents = 0
     if config.visit_pages:
         failed = retry_failed_pages(conn, scan_id)
@@ -645,5 +651,9 @@ def prepare_run(
     )
     run = len(scan_runs.rows(conn, scan_id)) + 1
     return RunPrepared(
-        run=run, pages_queued=pages, failed_pages_retried=failed, documents_reopened=documents
+        run=run,
+        pages_released=released,
+        pages_queued=pages,
+        failed_pages_retried=failed,
+        documents_reopened=documents,
     )

@@ -456,3 +456,32 @@ def test_a_report_with_no_run_recorded_gets_its_first_before_continuing(
     continuing.prepare_run(tmp_db, _row(tmp_db, scan_id), None, CrawlConfig(seed_url=SEED))
     runs = scan_runs.rows(tmp_db, scan_id)
     assert [(r["run"], r["ended"]) for r in runs] == [(1, "page_limit")]
+
+
+@pytest.mark.parametrize("visit_pages", [True, False])
+def test_the_pages_being_loaded_when_axcess_closed_are_free_at_once(
+    tmp_db: sqlite3.Connection, visit_pages: bool
+) -> None:
+    """Their workers are gone, but their leases had up to two minutes left: a
+    scan continued sooner found no page to take and ended at once (scans 109
+    and 111, 2026-12-22)."""
+    scan_id, other = _scan(tmp_db, "interrupted"), _scan(tmp_db, "interrupted")
+    for scan in (scan_id, other):
+        queue.enqueue(tmp_db, "fetch", {"scan_id": scan, "url": SEED + "next", "depth": 1})
+    held = [queue.lease(tmp_db, "fetch", 120, scan_id=scan) for scan in (scan_id, other)]
+    assert all(held)
+    assert queue.lease(tmp_db, "fetch", 120, scan_id=scan_id) is None
+
+    prepared = continuing.prepare_run(
+        tmp_db,
+        _row(tmp_db, scan_id),
+        None,
+        CrawlConfig(seed_url=SEED, visit_pages=visit_pages),
+    )
+
+    assert prepared.pages_released == 1
+    job = queue.lease(tmp_db, "fetch", 120, scan_id=scan_id)
+    # The try the closed run used does not count against the page.
+    assert job is not None and job.attempts == 1
+    # Another scan's pages stay with their workers.
+    assert queue.lease(tmp_db, "fetch", 120, scan_id=other) is None
