@@ -34,7 +34,7 @@ import { Button, Card, relativeTime, StatusMessage } from "./ui";
 import { useAddressFlag } from "../hooks/useAddressFlag";
 import { cn } from "../lib/cn";
 import { CLICK_THROUGH } from "../lib/labels";
-import { checkedCountText, checkedShare, formatScanEta, type CheckedShare } from "../lib/scanProgress";
+import { checkedCountText, checkedShare, formatScanEta, type CheckedShare, pageLimitOf } from "../lib/scanProgress";
 import { CHECK_LABEL } from "../lib/terms";
 import { useScanQueue } from "../hooks/useScanQueue";
 
@@ -102,9 +102,9 @@ export default function ScanProgressView({
   // sitemaps for more pages, which it goes on doing past the page limit
   // (_read_folder_sitemaps in audit/crawler/orchestrator.py).
   const sitemaps = stage === "reading_sitemaps";
-  const pageLimit = scan.coverage.page_limit;
+  const pageLimit = pageLimitOf(scan.coverage);
   const limitReached = pageLimit != null && completed >= pageLimit;
-  const share = checkedShare(progress, scan.coverage.page_limit);
+  const share = checkedShare(progress, pageLimit);
   const percent = share.percent;
   const checks = scan.methods_used.filter((method) => method.enabled && method.key in CHECK_NAME);
   // The pages table's columns: those checks, then the document check. It is

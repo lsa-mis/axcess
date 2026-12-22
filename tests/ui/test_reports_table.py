@@ -870,6 +870,36 @@ async def test_a_scan_that_carried_on_by_itself_says_so(new_page: Any) -> None:
     assert not violations, _render_violations(violations)
 
 
+async def test_a_continued_scans_page_limit_counts_on_top_of_earlier_pages(
+    new_page: Any,
+) -> None:
+    """A run's page limit is for the pages it adds, and the bar counts the
+    whole report's: 3 pages from before and a limit of 7 stop at 10. The bar
+    used to say "3 of 7 pages (the page limit)" (2026-12-22)."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://site3.example/"
+    page = await _open_reports(new_page, [_site_with(_scan(20, "running", site=url))])
+    detail = {
+        "id": 20,
+        "seed_url": url,
+        "status": "running",
+        "coverage": {
+            "page_limit": 7,
+            "runs": [
+                {"run": 1, "page_limit": 10, "pages_at_start": 0},
+                {"run": 2, "page_limit": 7, "pages_at_start": 3},
+            ],
+        },
+        "progress": {"stage": "scanning", "discovered": 14, "completed": 3},
+    }
+    await page.route("**/api/scans/20", lambda route: route.fulfill(json=detail))
+    await page.reload(wait_until="networkidle")
+    await playwright_async.expect(
+        page.get_by_text("(3 of 10 pages (the page limit), 14 found so far)")
+    ).to_be_visible()
+
+
 async def test_scans_cut_off_that_need_a_sign_in_get_a_bar_with_continue_scan(
     new_page: Any,
 ) -> None:

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { checkedCountText, checkedShare } from "../lib/scanProgress";
+import { checkedCountText, checkedShare, pageLimitOf } from "../lib/scanProgress";
 import type { ScanSummary, SiteGroup, WaitingScan } from "../api/types";
 import ContinueScanButton from "./ContinueScanButton";
 import { siteLabel } from "./ReportCrumb";
@@ -255,7 +255,7 @@ function RunningScanBanner({ scan, carriedOn }: { scan: ScanSummary; carriedOn: 
   const progress = data?.progress;
   // Out of the page limit when that is smaller than the pages found, as on
   // the scan's own page (checkedShare).
-  const share = checkedShare(progress, data?.coverage.page_limit);
+  const share = checkedShare(progress, pageLimitOf(data?.coverage));
   const { found, percent } = share;
   const held = progress ? progress.stage === "waiting_for_connection" : Boolean(scan.waiting_for_connection);
   return (
