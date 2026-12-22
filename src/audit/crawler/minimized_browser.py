@@ -53,6 +53,11 @@ they were told: pages share cookies and stored data for the whole scan, so
 what one page sets (a cookie banner answered, a language chosen) can change
 what a later page shows, and a Hidden scan, where each page is still a first
 visit, can differ.
+
+The window comes back on screen for one reason: a bot check only a person
+can pass (``audit.crawler.bot_check_pause``). :meth:`MinimizedWindows.show`
+brings it up with that page in front, and :meth:`MinimizedWindows.hide_again`
+puts the cover tab back in front and minimizes it.
 """
 
 from __future__ import annotations
@@ -314,6 +319,8 @@ _HIDE_SETTLE_PASSES = 4
 _PARK_AFTER_IGNORED_MINIMIZES = 6
 # How far off any display the fallback moves a window that will not minimize.
 _OFFSCREEN_EDGE = -10_000
+# A window shown for a bot check: the scan's viewport and the browser's bars.
+_SHOWN_SIZE = {"width": 1460, "height": 1000}
 
 _REFUSED_POPUP_BINDING = "__axcessPopupRefused"
 
@@ -383,6 +390,8 @@ class MinimizedWindows:
         self._fronted: set[Page] = set()
         self._scan_pages: set[Page] = set()
         self._minimized = False
+        # On screen for a person to pass a bot check (:meth:`show`).
+        self._shown = False
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
         self._recheck = asyncio.Event()
@@ -421,6 +430,49 @@ class MinimizedWindows:
         self._scan_pages.add(page)
         self._fronted.clear()
         self._changed()
+
+    async def show(self, page: Page) -> None:
+        """Put ``page``'s window on screen, with ``page`` in front.
+
+        It stays there until :meth:`hide_again`. Large enough for the scan's
+        viewport where the screen allows, because the page is drawn at that
+        size whatever the window's, and back on screen if it was parked.
+        Best effort, like all window management here.
+        """
+
+        async with self._lock:
+            self._shown = True
+            self._minimized = False
+            # A scan tab in front of a window that is minimized again would
+            # stop being drawn: every cover is fronted again then.
+            self._fronted.clear()
+            try:
+                cdp = await self._cdp_session()
+                for window_id, pages in (await self._windows(refresh=True)).items():
+                    if page not in pages:
+                        continue
+                    # The state alone first: Chromium refuses a size and a
+                    # state other than normal in one request.
+                    await self._set_bounds(cdp, window_id, {"windowState": "normal"})
+                    bounds: dict[str, Any] = dict(_SHOWN_SIZE)
+                    if self._parked.pop(window_id, None) is not None:
+                        bounds |= {"left": 0, "top": 0}
+                    await self._set_bounds(cdp, window_id, bounds)
+            except Exception:
+                await self._drop_cdp()
+                log.info("browser.show_window_failed")
+            with contextlib.suppress(Exception):
+                await page.bring_to_front()
+
+    async def hide_again(self) -> None:
+        """Minimize the windows again after :meth:`show`."""
+
+        self._shown = False
+        await self.start()
+
+    @staticmethod
+    async def _set_bounds(cdp: Any, window_id: int, bounds: dict[str, Any]) -> None:
+        await cdp.send("Browser.setWindowBounds", {"windowId": window_id, "bounds": bounds})
 
     async def start(self) -> bool:
         """Minimize every window now, and keep them minimized from then on.
@@ -499,6 +551,9 @@ class MinimizedWindows:
                 await asyncio.wait_for(self._recheck.wait(), _HIDE_RECHECK_SECONDS)
             self._recheck.clear()
             async with self._lock:
+                if self._shown:
+                    # The person needs it: leave it alone.
+                    continue
                 if not self._live_pages():
                     # No window: nothing to minimize, and nothing failed.
                     self._failures = 0

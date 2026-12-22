@@ -3,11 +3,13 @@
 ``crawler.minimized_browser`` against a stand-in for Chromium's window
 commands (the DevTools ``Browser`` domain). A real browser was checked by hand
 on Linux on 2026-12-14 (see the module docstring); these pin the decisions:
-every window minimized, the cover tab in front, and the off-screen fallback.
+every window minimized, the cover tab in front, the off-screen fallback, and
+the window brought up for a bot check and put away again.
 """
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -228,5 +230,61 @@ async def test_a_browser_with_no_window_yet_is_not_a_failure() -> None:
     try:
         assert not await keeper.start()
         assert keeper._failures == 0
+    finally:
+        await keeper.stop()
+
+
+async def test_a_window_shown_for_a_bot_check_stays_up_until_it_is_hidden_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(minimized_browser, "_HIDE_RECHECK_SECONDS", 0)
+    windows = _Windows()
+    context = _Context(windows, 1)
+    first, second, cover = context.open_tab(), context.open_tab(), context.open_tab()
+    keeper = _keeper(context)
+    keeper.watch(context, scan_pages=(first, second), cover=cover)  # type: ignore[arg-type]
+    try:
+        assert await keeper.start()
+
+        await keeper.show(second)  # type: ignore[arg-type]
+        assert windows.states[1] == "normal"
+        assert not keeper.minimized
+        # The page that met the check is the one in front.
+        assert (first.fronted, second.fronted) == (0, 1)
+        # The watch loop, which runs all the time here, leaves it alone.
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert windows.states[1] == "normal"
+
+        await keeper.hide_again()
+        assert windows.states[1] == "minimized"
+        # A minimized window does not draw its front tab: the cover is it.
+        assert cover.fronted == 2
+    finally:
+        await keeper.stop()
+
+
+async def test_a_window_moved_off_screen_comes_back_for_a_bot_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(minimized_browser, "_HIDE_RECHECK_SECONDS", 0)
+    monkeypatch.setattr(minimized_browser, "_PARK_AFTER_IGNORED_MINIMIZES", 1)
+    windows = _Windows(stubborn={1})
+    context = _Context(windows, 1)
+    scan, cover = context.open_tab(), context.open_tab()
+    keeper = _keeper(context)
+    keeper.watch(context, scan_pages=(scan,), cover=cover)  # type: ignore[arg-type]
+    try:
+        await keeper.start()
+        windows.calls.clear()
+
+        await keeper.show(scan)  # type: ignore[arg-type]
+
+        placed = [
+            params["bounds"]
+            for method, params in windows.calls
+            if method == "Browser.setWindowBounds" and "left" in params["bounds"]
+        ]
+        assert [(bounds["left"], bounds["top"]) for bounds in placed] == [(0, 0)]
     finally:
         await keeper.stop()
