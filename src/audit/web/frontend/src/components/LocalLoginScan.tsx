@@ -6,7 +6,7 @@ import type {
   NewScanPayload,
 } from "../api/types";
 import { Button, Card, StatusMessage } from "./ui";
-import { SIGN_IN } from "./newScan/copy";
+import { SIGN_IN, SIGN_IN_CONTINUE } from "./newScan/copy";
 
 /** Why a sign-in ended: the server's word for it, or "gone" when the server no longer knows it. */
 export type SignInEnd = "cancelled" | "expired" | "failed" | "gone";
@@ -81,12 +81,20 @@ function errorText(error: unknown): string {
  * closing, is still announced (SC 4.1.3 Status Messages, Level AA).
  * Rejected: an assertive alert. A closed window is news, not an error, and
  * an alert would interrupt whatever the reader was doing.
+ *
+ * `purpose="continue"` (2026-12-22) is the same card in Continue scan's
+ * dialog, for a report a sign-in scan made: the same faces and buttons, with
+ * "continue" for "start" (SIGN_IN_CONTINUE), as GoogleSignInCard does there.
+ * It drops its own frame and its headings start one level lower, under the
+ * dialog's title (SC 1.3.1 Info and Relationships, Level A). The start
+ * route knows from the sign-in itself which report it continues.
  */
 export function LocalSignInCard({
   signInId,
   alreadyWaiting,
   onEnded,
   onStarted,
+  purpose = "scan",
 }: {
   signInId: string;
   alreadyWaiting: boolean;
@@ -97,7 +105,15 @@ export function LocalSignInCard({
     hadGoogle: boolean,
   ) => void;
   onStarted: (scanId: number) => void;
+  /** "continue": in Continue scan's dialog, for a run of a report. */
+  purpose?: "scan" | "continue";
 }) {
+  const inDialog = purpose === "continue";
+  const words = inDialog ? SIGN_IN_CONTINUE : SIGN_IN;
+  const Heading = inDialog ? "h3" : "h2";
+  const SubHeading = inDialog ? "h4" : "h3";
+  const InnerHeading = inDialog ? "h5" : "h4";
+  const whatHappens = inDialog ? "What happens when you continue" : "What happens when you start";
   const status = useQuery({
     queryKey: ["local-sign-in", signInId],
     queryFn: () => api.getLocalSignIn(signInId),
@@ -184,7 +200,7 @@ export function LocalSignInCard({
       : google.window_open
         ? "open"
         : "closed";
-  const copy = step === "google" ? SIGN_IN.google[googleFace] : SIGN_IN[face];
+  const copy = step === "google" ? words.google[googleFace] : words[face];
   const faceKey = step === "google" ? `google-${googleFace}` : face;
   const keepMinutes = data?.keep_minutes ?? 30;
 
@@ -207,20 +223,20 @@ export function LocalSignInCard({
     resetReopenGoogle();
   }, [faceKey, resetStart, resetReopen, resetOpenGoogle, resetReopenGoogle]);
 
-  return (
-    <Card className="max-w-3xl p-6 [overflow-anchor:none]">
+  const content = (
+    <>
       <p className="text-xs font-semibold text-umich-blue">
-        {withGoogle ? SIGN_IN.steps[step] : SIGN_IN.eyebrow}
+        {withGoogle ? words.steps[step] : words.eyebrow}
       </p>
-      <h2
+      <Heading
         ref={heading}
         tabIndex={-1}
-        className="mt-1 text-xl font-bold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue"
+        className={`mt-1 ${inDialog ? "text-lg" : "text-xl"} font-bold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue`}
       >
         {copy.title}
-      </h2>
+      </Heading>
       {data?.site && (
-        <p className="mt-2 text-sm font-semibold text-fg">{SIGN_IN.site(data.site)}</p>
+        <p className="mt-2 text-sm font-semibold text-fg">{words.site(data.site)}</p>
       )}
       {/* The site line says which sign-in this is, so a person who comes
           back through the New scan link, or who submitted the form again
@@ -228,7 +244,7 @@ export function LocalSignInCard({
           was submitted while this one waited, say why no second window
           opened: Axcess keeps one sign-in at a time (W3C COGA, "Making
           Content Usable": tell people what happened and why). */}
-      {alreadyWaiting && <p className="mt-2 text-sm text-fg-muted">{SIGN_IN.alreadyWaiting}</p>}
+      {alreadyWaiting && <p className="mt-2 text-sm text-fg-muted">{words.alreadyWaiting}</p>}
       <StatusMessage className="mt-2 text-sm text-fg-muted">
         {copy.detail}
       </StatusMessage>
@@ -251,29 +267,29 @@ export function LocalSignInCard({
           {/* The limit and the expiry are stated where the choice is made,
               not left for the person to discover after reopening (rule 12
               in docs/plain-language.md: never drop a limit to save space). */}
-          <p>{SIGN_IN.limit}</p>
-          <p className="mt-2">{SIGN_IN.keep(keepMinutes)}</p>
+          <p>{words.limit}</p>
+          <p className="mt-2">{words.keep(keepMinutes)}</p>
         </div>
       )}
 
       {step === "site" && face === "open" && (
         <div className="mt-6 rounded-xs border-2 border-umich-blue bg-umich-blue/5 p-5">
-          <h3 className="font-semibold text-fg">Finished signing in?</h3>
+          <SubHeading className="font-semibold text-fg">Finished signing in?</SubHeading>
           <p className="mt-1 text-sm text-fg-muted">
             Check that the browser window shows the site you signed in to, not
             the U-M or Duo sign-in screen.
           </p>
           <div className="ax-panel mt-4 p-3">
-            <h4 className="text-sm font-semibold text-fg">
-              {withGoogle ? SIGN_IN.whatHappensNext : "What happens when you start"}
-            </h4>
+            <InnerHeading className="text-sm font-semibold text-fg">
+              {withGoogle ? words.whatHappensNext : whatHappens}
+            </InnerHeading>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fg-muted">
               {withGoogle ? (
                 <>
-                  {SIGN_IN.nextSteps.map((line) => (
+                  {words.nextSteps.map((line) => (
                     <li key={line}>{line}</li>
                   ))}
-                  <li>{SIGN_IN.keepOpen(keepMinutes)}</li>
+                  <li>{words.keepOpen(keepMinutes)}</li>
                 </>
               ) : (
                 <>
@@ -286,8 +302,8 @@ export function LocalSignInCard({
                     If it is on, the scan runs in this signed-in window. Leave it
                     open. Closing it ends the scan.
                   </li>
-                  <li>Keep Axcess running. Progress appears on this page.</li>
-                  <li>{SIGN_IN.keepOpen(keepMinutes)}</li>
+                  <li>{words.progress}</li>
+                  <li>{words.keepOpen(keepMinutes)}</li>
                 </>
               )}
             </ul>
@@ -297,15 +313,15 @@ export function LocalSignInCard({
 
       {step === "google" && googleFace === "closed" && data?.forget_in_seconds != null && (
         <p className="mt-4 rounded-xs border border-edge bg-surface-subtle p-4 text-sm text-fg-muted">
-          {SIGN_IN.google.forget(keepMinutes)}
+          {words.google.forget(keepMinutes)}
         </p>
       )}
 
       {step === "google" && googleFace === "open" && (
         <div className="ax-panel mt-4 p-3">
-          <h3 className="text-sm font-semibold text-fg">What happens when you start</h3>
+          <SubHeading className="text-sm font-semibold text-fg">{whatHappens}</SubHeading>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fg-muted">
-            {SIGN_IN.google.steps.map((line) => (
+            {words.google.steps.map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
@@ -354,34 +370,39 @@ export function LocalSignInCard({
       <div className="mt-5 flex flex-wrap gap-3">
         {step === "site" && face !== "opening" && withGoogle && (
           <Button variant="primary" onClick={() => openGoogle.mutate()} disabled={busy}>
-            {openGoogle.isPending ? SIGN_IN.openingGoogle : SIGN_IN.nextGoogle}
+            {openGoogle.isPending ? words.openingGoogle : words.nextGoogle}
           </Button>
         )}
         {((step === "site" && face !== "opening" && !withGoogle) ||
           (step === "google" && googleFace !== "opening")) && (
           <Button variant="primary" onClick={() => start.mutate()} disabled={busy}>
             {start.isPending
-              ? SIGN_IN.starting
+              ? words.starting
               : step === "google"
-                ? SIGN_IN.google.start
-                : SIGN_IN.start}
+                ? words.google.start
+                : words.start}
           </Button>
         )}
         {step === "site" && face === "closed" && (
           <Button onClick={() => reopen.mutate()} disabled={busy}>
-            {reopen.isPending ? SIGN_IN.reopening : SIGN_IN.reopen}
+            {reopen.isPending ? words.reopening : words.reopen}
           </Button>
         )}
         {step === "google" && googleFace === "closed" && (
           <Button onClick={() => reopenGoogle.mutate()} disabled={busy}>
-            {reopenGoogle.isPending ? SIGN_IN.google.reopening : SIGN_IN.google.reopen}
+            {reopenGoogle.isPending ? words.google.reopening : words.google.reopen}
           </Button>
         )}
         <Button onClick={() => cancel.mutate()} disabled={busy}>
-          {cancel.isPending ? SIGN_IN.cancelling : SIGN_IN.cancel}
+          {cancel.isPending ? words.cancelling : words.cancel}
         </Button>
       </div>
-    </Card>
+    </>
+  );
+  return inDialog ? (
+    <div className="[overflow-anchor:none]">{content}</div>
+  ) : (
+    <Card className="max-w-3xl p-6 [overflow-anchor:none]">{content}</Card>
   );
 }
 

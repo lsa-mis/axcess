@@ -274,6 +274,9 @@ export default function NewScanRoute() {
     setCheckSignIn(false);
     const found = waitingSignIn.data?.sign_in;
     if (!found || (found.status !== "opening_browser" && found.status !== "awaiting_authentication")) return;
+    // A sign-in that continues a report waits in that report's Continue scan
+    // dialog, as for Google below.
+    if (found.continues_report != null) return;
     setSearchParams(
       (previous) => {
         const params = new URLSearchParams(previous);

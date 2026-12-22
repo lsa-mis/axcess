@@ -585,6 +585,13 @@ def scan_continued(given: catalogue.ContinueScan, result: Any) -> Iterator[str]:
         )
         yield f"In the app: {result['app_address']}"
         return
+    if number is None and result.get("local_sign_in"):
+        yield (
+            f"Report #{given.report} is not continued yet: it waits for a person to sign in to "
+            "the site."
+        )
+        yield from sign_in(given, result["local_sign_in"])
+        return
     if number is None:
         yield (
             f"Report #{given.report} is not continued yet: it waits for a person to sign in to "
@@ -1397,7 +1404,12 @@ _SIGN_IN_STATUS = {
 
 
 def signed_in_scan_started(given: Any, result: Any) -> Iterator[str]:
-    yield from scan_started(given, result)
+    if result.get("continued"):
+        yield f"The scan goes on. It adds to report #{result['scan_id']}."
+        yield f"To see how far it is: axcess scan status {result['scan_id']}"
+        yield f"In the app: {result['app_address']}"
+    else:
+        yield from scan_started(given, result)
     yield (
         "It is a report made with a sign-in. This command and AI agents can use it only if you "
         "allow it in the app: Settings, Command and AI agents."

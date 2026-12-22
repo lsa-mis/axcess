@@ -162,7 +162,7 @@ def test_a_report_stopped_at_its_page_limit_can_be_continued(tmp_db: sqlite3.Con
 
     options = continuing.continue_options(tmp_db, _row(tmp_db, scan_id))
 
-    assert options is not None and options.can_continue
+    assert options is not None and not options.site_sign_in
     # b, c and the sitemap's page are within the link depth of 2.
     assert options.pages_waiting == 3
     assert [(d.depth, d.pages) for d in options.pages_beyond_depth] == [(3, 1), (4, 1)]
@@ -193,13 +193,14 @@ def test_a_running_report_has_no_options(tmp_db: sqlite3.Connection) -> None:
     assert continuing.continue_options(tmp_db, _row(tmp_db, scan_id)) is None
 
 
-def test_a_sign_in_report_is_not_continued(tmp_db: sqlite3.Connection) -> None:
+def test_a_sign_in_report_is_continued_after_a_new_sign_in(tmp_db: sqlite3.Connection) -> None:
+    """Until 2026-12-22 it could not be: its signed-in browser had closed."""
     scan_id = _scan(tmp_db, "interrupted", config={"resumable": False, "browser_only": True})
     _known(tmp_db, scan_id, "b", 1)
     options = continuing.continue_options(tmp_db, _row(tmp_db, scan_id))
     assert options is not None and options.pages_waiting == 1
-    assert not options.can_continue
-    assert not continuing.can_continue_report(tmp_db, _row(tmp_db, scan_id))
+    assert options.site_sign_in
+    assert continuing.can_continue_report(tmp_db, _row(tmp_db, scan_id))
 
 
 def test_another_reports_pages_and_documents_do_not_count(tmp_db: sqlite3.Connection) -> None:
@@ -379,7 +380,7 @@ def test_a_run_waiting_for_google_keeps_no_start_address_password() -> None:
     request = continuing.ContinueScanRequest(
         user_name="ada", password="s3cret", google_sign_in=True
     )
-    waiting = continuing.ContinueWithGoogle.waiting(7, request, CrawlConfig(seed_url=SEED))
+    waiting = continuing.ContinueAfterSignIn.waiting(7, request, CrawlConfig(seed_url=SEED))
     assert waiting.request is not None
     assert (waiting.request.user_name, waiting.request.password) == (None, None)
     assert waiting.request.google_sign_in is True

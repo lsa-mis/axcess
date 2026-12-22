@@ -14,7 +14,7 @@ recorded (``audit.db.scan_runs``), because each has its own limits.
 Since 2026-12-19 (the developer's choice) a run can sign in to Google for
 Google files, as New scan's "Sign in to Google for Google files" does: the
 continue route opens the Google window and keeps the run waiting
-(:class:`ContinueWithGoogle`), and "I'm signed in to Google, continue
+(:class:`ContinueAfterSignIn`), and "I'm signed in to Google, continue
 scan" starts it with that sign-in. The run then also checks the Google
 files that needed a sign-in (``linked_files.count_needing_google``). The
 report is from then on one made with a sign-in, for programs
@@ -58,9 +58,13 @@ report #70 gave back report #71, three days old and made by an older
 build. A new scan now always makes a new report (the developer's decision,
 2026-11-20).
 
-A report cut off by Axcess closing during a sign-in scan cannot be
-continued: its signed-in browser died with the process (``resumable:
-false`` in its settings, and the protected workflow's own reports).
+A sign-in scan's signed-in browser closes with it (``resumable: false`` in
+its settings), so until 2026-12-22 its report could not be continued. Now
+Continue scan opens the sign-in window again, and the run starts once the
+person has signed in (the developer's request). The scan stays
+``resumable: false``: that says no crawl may take the report over without a
+sign-in, and marks it as made with one (``program_access``). A report of the
+protected workflow still cannot be continued.
 
 A report whose start address had a ``user:password@`` can be continued, but
 Axcess does not keep that password after a scan (review M5, 2026-12-04;
@@ -85,7 +89,6 @@ from audit.crawler.load_problems import (
     page_reason,
 )
 from audit.crawler.orchestrator import (
-    RESUMABLE_SCAN_SQL,
     WORK_WAITING_SQL,
     CrawlConfig,
     queue_missed_pages,
@@ -94,7 +97,11 @@ from audit.crawler.orchestrator import (
 from audit.crawler.render_detect import BotCheckService
 from audit.crawler.start_sign_in import StartSignIn, sign_in_for
 from audit.db import crawl_coverage, queue, scan_runs, sitemap_places
-from audit.db.linked_files import MISSED_REASONS, count_needing_google, reopen_for_continuing
+from audit.db.linked_files import (
+    MISSED_REASONS,
+    count_needing_google,
+    reopen_for_continuing,
+)
 from audit.db.reports import scan_coverage
 from audit.web.scan_settings import PUBLIC_MAX_PAGES, limit_refusal, snapshot_from_config
 
@@ -102,7 +109,7 @@ from audit.web.scan_settings import PUBLIC_MAX_PAGES, limit_refusal, snapshot_fr
 #: scanPolicy.ts).
 BrowserWindow = Literal["hidden", "shown", "minimized"]
 
-_CONTINUABLE_SQL = f"status = 'interrupted' AND {RESUMABLE_SCAN_SQL} AND {WORK_WAITING_SQL}"
+_CONTINUABLE_SQL = f"status = 'interrupted' AND {WORK_WAITING_SQL}"
 
 
 def _has_protected_scans(conn: sqlite3.Connection) -> bool:
@@ -313,6 +320,11 @@ def had_start_sign_in(config_json: str | bytes | None) -> bool:
     return isinstance(stored, dict) and stored.get("start_address_sign_in") is True
 
 
+def made_with_site_sign_in(config_json: str | bytes | None) -> bool:
+    """Whether a sign-in scan made the report (its browser closed with it)."""
+    return _stored(config_json).get("resumable", True) is False
+
+
 def sign_in_to_continue(
     seed_url: str, config_json: str | bytes | None, request: ContinueScanRequest | None
 ) -> StartSignIn | None | str:
@@ -371,9 +383,9 @@ class NotScannedCount(BaseModel):
 class ContinueOptions(BaseModel):
     """What Continue scan can add to one report, and its starting limits."""
 
-    #: False for a report made with a sign-in: its signed-in browser closed
-    #: with the scan, so it cannot be carried on (``resumable: false``).
-    can_continue: bool
+    #: Made by a sign-in scan: its signed-in browser closed with it, so the
+    #: run opens the sign-in window again before it starts.
+    site_sign_in: bool
     #: Found within the link depth and not visited: over the page limit, or
     #: not reached before the scan ended.
     pages_waiting: int
@@ -398,6 +410,8 @@ class ContinueOptions(BaseModel):
     documents: MissedDocuments
     #: Whether the report checked documents at all.
     documents_checked: bool
+    #: Whether the report was signed in to Google for its Google files.
+    google_sign_in_used: bool
     #: Where the dialog's limits start. None: no limit. The page limit is
     #: the report's latest, raised to the pages waiting
     #: (:func:`starting_page_limit`); the others are the report's latest.
@@ -548,7 +562,7 @@ def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> Conti
     waiting, beyond = _missed_pages(conn, scan_id, settings.max_depth)
     failed = _pages_tried_again(conn, scan_id)
     return ContinueOptions(
-        can_continue=_stored(config_json).get("resumable", True) is not False,
+        site_sign_in=made_with_site_sign_in(config_json),
         pages_waiting=waiting,
         pages_failed=failed,
         pages_not_scanned=_not_scanned(conn, scan_id),
@@ -557,6 +571,7 @@ def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> Conti
         pages_beyond_depth=beyond,
         documents=_missed_documents(conn, scan_id),
         documents_checked=not settings.skip_documents,
+        google_sign_in_used=settings.google_sign_in,
         max_pages=starting_page_limit(
             None if settings.all_pages else settings.max_pages, waiting + failed
         ),
@@ -568,18 +583,18 @@ def continue_options(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> Conti
 
 def can_continue_report(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> bool:
     """Whether Continue scan may carry ``scan`` on: it is not finished, or it
-    missed pages or documents and was not made with a sign-in."""
+    missed pages or documents."""
     if can_continue(conn, int(scan["id"])):
         return True
     options = continue_options(conn, scan)
-    return options is not None and options.can_continue and options.missed() > 0
+    return options is not None and options.missed() > 0
 
 
 @dataclass(frozen=True)
-class ContinueWithGoogle:
-    """A continued run waiting for its Google sign-in: what the Google
-    sign-in keeps (``PendingSignIn.payload``) in place of a new scan's
-    ``CrawlConfig``, until "I'm signed in to Google, continue scan".
+class ContinueAfterSignIn:
+    """A continued run waiting for its sign-in, to the site or to Google:
+    what the sign-in keeps (``PendingSignIn.payload``) in place of a new
+    scan's ``CrawlConfig``, until "I'm signed in, continue scan".
     """
 
     scan_id: int
@@ -589,7 +604,7 @@ class ContinueWithGoogle:
     @classmethod
     def waiting(
         cls, scan_id: int, request: ContinueScanRequest | None, config: CrawlConfig
-    ) -> ContinueWithGoogle:
+    ) -> ContinueAfterSignIn:
         """Kept without the start address's user name and password, which
         only ``config`` needs, for the crawl."""
         kept = request and request.model_copy(update={"user_name": None, "password": None})

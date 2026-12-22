@@ -97,7 +97,6 @@
       "can_continue": "boolean",
       "continuing": {
         "browser_window": "string",
-        "can_continue": "boolean",
         "documents": {
           "google_sign_in": "integer",
           "limit": "integer",
@@ -106,6 +105,7 @@
           "waiting": "integer"
         },
         "documents_checked": "boolean",
+        "google_sign_in_used": "boolean",
         "max_depth": "integer",
         "max_documents": "integer",
         "max_pages": "integer",
@@ -114,6 +114,7 @@
         "pages_not_scanned": [{"bot_check": "string", "pages": "integer", "reason": "string", "tried_again": "boolean"}],
         "pages_waiting": "integer",
         "sign_in_needed": "boolean",
+        "site_sign_in": "boolean",
         "sitemaps_not_read": "integer"
       },
       "coverage": {
@@ -294,7 +295,6 @@
       "can_continue": "boolean",
       "continuing": {
         "browser_window": "string",
-        "can_continue": "boolean",
         "documents": {
           "google_sign_in": "integer",
           "limit": "integer",
@@ -303,6 +303,7 @@
           "waiting": "integer"
         },
         "documents_checked": "boolean",
+        "google_sign_in_used": "boolean",
         "max_depth": "integer",
         "max_documents": "integer",
         "max_pages": "integer",
@@ -311,6 +312,7 @@
         "pages_not_scanned": [{"bot_check": "string", "pages": "integer", "reason": "string", "tried_again": "boolean"}],
         "pages_waiting": "integer",
         "sign_in_needed": "boolean",
+        "site_sign_in": "boolean",
         "sitemaps_not_read": "integer"
       },
       "coverage": {
@@ -374,7 +376,6 @@
       "can_continue": "boolean",
       "continuing": {
         "browser_window": "string",
-        "can_continue": "boolean",
         "documents": {
           "google_sign_in": "integer",
           "limit": "integer",
@@ -383,6 +384,7 @@
           "waiting": "integer"
         },
         "documents_checked": "boolean",
+        "google_sign_in_used": "boolean",
         "max_depth": "integer",
         "max_documents": "integer",
         "max_pages": "integer",
@@ -391,6 +393,7 @@
         "pages_not_scanned": [],
         "pages_waiting": "integer",
         "sign_in_needed": "boolean",
+        "site_sign_in": "boolean",
         "sitemaps_not_read": "integer"
       },
       "coverage": {

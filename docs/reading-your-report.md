@@ -236,9 +236,10 @@ scan. Sign in, then press **I'm signed in to Google, continue scan**. If you
 close the dialog, the Google window stays open; open the dialog again to
 return to it.
 
-A report made with a sign-in to the site cannot be continued: its signed-in
-browser closed when the scan ended. The line says so, and **Scan again**
-makes a new report. A report whose start address held a password asks for it again.
+For a report made with a sign-in to the site, **Continue scan** opens the
+sign-in window again, because Axcess never keeps your sign-in. Sign in, then
+press **I'm signed in, continue scan**. A report whose start address held a
+password asks for it again.
 The command is `axcess scan continue`.
 
 Each time Continue scan runs, the report gets a new run. When it has more

@@ -372,9 +372,7 @@ How a scan that did not complete ended, as the Reports list shows it:
 | Not finished | Axcess closed during the scan. The pages it had not reached yet are kept. | **Continue scan** carries on the same report. The Reports list shows it in the report's row. |
 
 Both are still reports when they saved a page. **Scan again** always makes
-a new report: it never continues an older one (since 2026-11-20). A
-sign-in scan cannot be continued, because its signed-in browser closed
-when the scan ended. When a report is continued, Axcess also checks the
+a new report: it never continues an older one (since 2026-11-20). When a report is continued, Axcess also checks the
 files it had not finished checking, and files the version that started the
 report could not open yet (such as Google Docs before 2026-11-18).
 
@@ -412,8 +410,9 @@ scan, by [reason](#pages-not-reached), and whether this run tries them again
 this run: a shown window may get past some bot checks, but not all. Every
 other setting stays the report's own (its checks,
 WCAG version, scope and browser name), because the report's evidence so
-far was gathered with them. A report made with a sign-in to the site
-cannot be continued. The command is `axcess scan continue`, with
+far was gathered with them. For a report made with a sign-in to the site,
+Continue scan opens the sign-in window again first (since 2026-12-22).
+Before that, such a report could not be continued. The command is `axcess scan continue`, with
 `--google-sign-in` for the Google sign-in and `--browser-window` for the
 window.
 

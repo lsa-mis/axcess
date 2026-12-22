@@ -517,6 +517,34 @@ def test_continuing_with_google_waits_for_the_person_to_sign_in() -> None:
     assert lines[-1] == "In the app: /scans/2"
 
 
+def test_continuing_a_sign_in_report_waits_for_the_person_to_sign_in() -> None:
+    """The server opens the site's sign-in window again (2026-12-22)."""
+    waiting = {
+        "sign_in_id": "abc123",
+        "status": "awaiting_authentication",
+        "window_open": True,
+        "error": None,
+        "keep_minutes": 30,
+        "already_waiting": False,
+        "settings": None,
+        "continues_report": 2,
+    }
+    action = _action("scan continue")
+    result = _run("scan continue", _answer(202, {"local_sign_in": waiting}), report=2)
+    assert result["scan_id"] is None
+    lines = list(action.lines(action.input(report=2), result))
+    assert (
+        lines[0] == "Report #2 is not continued yet: it waits for a person to sign in to the site."
+    )
+    assert any("axcess sign-in start-scan" in line for line in lines)
+
+
+def test_a_sign_in_that_continued_a_report_says_which() -> None:
+    result = {"scan_id": 2, "status": "running", "continued": True, "app_address": "/scans/2"}
+    lines = list(plain.signed_in_scan_started(None, result))
+    assert lines[0] == "The scan goes on. It adds to report #2."
+
+
 def test_continuing_with_google_needs_the_documents() -> None:
     with pytest.raises(ValidationError, match="Google sign-in is for documents"):
         _action("scan continue").input(report=2, documents=False, google_sign_in=True)

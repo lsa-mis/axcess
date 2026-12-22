@@ -61,12 +61,14 @@ def test_only_an_interrupted_scan_can_be_continued(tmp_db: sqlite3.Connection, s
     assert not continuing.can_continue(tmp_db, scan_id)
 
 
-def test_a_sign_in_scan_cannot_be_continued(tmp_db: sqlite3.Connection) -> None:
-    """Its signed-in browser died with the process."""
-    config = config_json_for_scan(CrawlConfig(seed_url=SEED, resumable=False))
-    scan_id = _scan(tmp_db, "interrupted", config_json=config)
+def test_a_scan_made_with_a_sign_in_can_be_continued(tmp_db: sqlite3.Connection) -> None:
+    """Its sign-in closed with Axcess. Since 2026-12-22 its report can be
+    continued, once the person has signed in again."""
+    stored = config_json_for_scan(CrawlConfig(seed_url=SEED, resumable=False))
+    scan_id = _scan(tmp_db, "interrupted", config_json=stored)
     _waiting(tmp_db, scan_id)
-    assert not continuing.can_continue(tmp_db, scan_id)
+    assert continuing.can_continue(tmp_db, scan_id)
+    assert continuing.made_with_site_sign_in(stored)
 
 
 def test_another_scans_waiting_work_does_not_count(tmp_db: sqlite3.Connection) -> None:

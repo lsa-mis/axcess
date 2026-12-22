@@ -993,7 +993,8 @@ async def test_sites_stay_open_when_coming_back_by_the_navigation(new_page: Any)
 def _continue_options(**changes: Any) -> dict[str, Any]:
     """What a report missed, as the scan detail's ``continuing`` says it."""
     return {
-        "can_continue": True,
+        "site_sign_in": False,
+        "google_sign_in_used": False,
         "pages_waiting": 5,
         "pages_failed": 0,
         "pages_beyond_depth": [],

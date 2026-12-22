@@ -110,8 +110,9 @@ export interface NotScannedCount {
 /** `POST /api/scans/{id}/continue`: the run started, or, with
  *  `google_sign_in`, the Google sign-in to finish first. */
 export type ContinueScanResult =
-  | { scan_id: number; google_sign_in?: undefined; waiting?: undefined }
-  | { scan_id?: undefined; google_sign_in: GoogleSignInState; waiting?: undefined }
+  | { scan_id: number; google_sign_in?: undefined; local_sign_in?: undefined; waiting?: undefined }
+  | { scan_id?: undefined; google_sign_in: GoogleSignInState; local_sign_in?: undefined; waiting?: undefined }
+  | { scan_id?: undefined; google_sign_in?: undefined; local_sign_in: LocalSignInState; waiting?: undefined }
   | ScanWaitingResult;
 
 /** One scan waiting to start after the running one (`WaitingScanView` in
@@ -147,6 +148,7 @@ export interface ScanQueue {
 export interface ScanWaitingResult {
   scan_id: null;
   google_sign_in?: undefined;
+  local_sign_in?: undefined;
   waiting: WaitingScan;
 }
 
@@ -159,8 +161,8 @@ export interface DepthCount {
 /** What Continue scan can add to one report, and the limits it starts from
  *  (`ContinueOptions` in audit/web/continuing.py). */
 export interface ContinueOptions {
-  /** False for a report made with a sign-in: its signed-in browser closed. */
-  can_continue: boolean;
+  /** Made by a sign-in scan: Continue scan opens the sign-in window again. */
+  site_sign_in: boolean;
   /** Found within the link depth and not visited: over the page limit, or
    *  not reached before the scan ended. */
   pages_waiting: number;
@@ -194,6 +196,8 @@ export interface ContinueOptions {
   };
   /** Whether the report checked documents at all. */
   documents_checked: boolean;
+  /** The report was signed in to Google for its Google files. */
+  google_sign_in_used: boolean;
   /** The report's latest limits; null means no limit. */
   max_pages: number | null;
   max_depth: number;
@@ -862,6 +866,8 @@ export interface LocalSignInState {
   already_waiting: boolean;
   /** The settings this sign-in will scan with, to refill New scan. */
   settings: NewScanPayload | null;
+  /** The report this sign-in continues; null for a new scan. */
+  continues_report?: number | null;
   /** The Google step of a sign-in with "Sign in to Google for Google files",
    *  once "next: sign in to Google" was pressed; null before that. */
   google: SignInGoogleStep | null;

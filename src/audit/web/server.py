@@ -171,7 +171,11 @@ from audit.web.comparison import (
     site_history,
     site_scope,
 )
-from audit.web.continuing import ContinueScanRequest, ContinueWithGoogle, had_start_sign_in
+from audit.web.continuing import (
+    ContinueAfterSignIn,
+    ContinueScanRequest,
+    had_start_sign_in,
+)
 from audit.web.coverage_checks import CoverageChecksResponse, coverage_checks
 from audit.web.coverage_status import ROADMAP, SHIPPED, roadmap_counts
 from audit.web.export_options import ExportOptions, PanelFormat, build_export_options
@@ -475,6 +479,8 @@ class _LocalLoginRun:
     # minimized. Closing that window still stops the scan, so the progress
     # page keeps its note, in other words.
     browser_minimized: bool = False
+    # A Continue scan's run: the report held pages before it.
+    continued: bool = False
     task: asyncio.Task[Any] | None = None
     # "Sign in to Google for Google files" (2026-11-26): the Google
     # sign-in, a browser of its own, handed to the document check only
@@ -530,6 +536,9 @@ class LocalSignInResponse(BaseModel):
     forget_in_seconds: int | None = None
     already_waiting: bool = False
     settings: ScanFormSettings | None = None
+    # The report this sign-in continues (Continue scan, 2026-12-22); None for
+    # a new scan. New scan leaves such a sign-in to that report's dialog.
+    continues_report: int | None = None
     # The Google step, once "next: sign in to Google" was pressed; None
     # before that and in a scan without the Google sign-in.
     google: SignInGoogleStep | None = None
@@ -1421,8 +1430,24 @@ def create_app(
         # starts it, then the person's own choices.
         continuing.apply_starting_page_limit(form, body, continuing.continue_options(conn, scan))
         continuing.apply_choices(form, body)
+        site_sign_in = continuing.made_with_site_sign_in(scan.get("config_json"))
+        if site_sign_in:
+            # The report's own sign-in scan settings, with the AI service on
+            # this computer only, as when it started.
+            local_model = _local_login_model_endpoint(settings)
+            refused_ai = _sign_in_ai_refusal(settings, local_model, skip_vlm=form["skip_vlm"])
+            if refused_ai is not None:
+                return JSONResponse({"error": refused_ai}, status_code=409)
+            built = _as_sign_in_scan(
+                build_crawl_config(form, settings, model_endpoint=local_model or _LOOPBACK_OLLAMA),
+                static_only=form["static_only"],
+                skip_ocr=form["skip_ocr"],
+                skip_rendered_storage=form["skip_rendered_storage"],
+            )
+        else:
+            built = build_crawl_config(form, settings)
         config = continuing.with_stored_user_agent(
-            build_crawl_config(form, settings),
+            built,
             scan.get("config_json"),
             server_user_agent=settings.user_agent,
         )
@@ -2309,9 +2334,20 @@ def create_app(
             window_open=pending.window_open,
             forget_in_seconds=None if left is None else math.ceil(left),
             already_waiting=already_waiting,
-            settings=_sign_in_form_settings(pending.payload),
+            settings=_sign_in_form_settings(_sign_in_config(pending)),
+            continues_report=_continued_report(pending.payload),
             google=_sign_in_google_step(pending),
         )
+
+    def _sign_in_config(pending: PendingSignIn[ManualAuthenticationSession]) -> CrawlConfig:
+        """The settings the scan behind a site sign-in will run with."""
+        payload = pending.payload
+        config = payload.config if isinstance(payload, ContinueAfterSignIn) else payload
+        return cast(CrawlConfig, config)
+
+    def _continued_report(payload: Any) -> int | None:
+        """The report a sign-in continues; None for a new scan."""
+        return payload.scan_id if isinstance(payload, ContinueAfterSignIn) else None
 
     def _sign_in_google_step(
         pending: PendingSignIn[ManualAuthenticationSession],
@@ -2410,24 +2446,14 @@ def create_app(
         # AI features off (desktop setting): no image analysis by a model.
         if not ai_enabled(settings) and not body.skip_vlm:
             raise HTTPException(409, "AI features are off. Turn them on in Settings > AI features.")
-        await _refresh_sign_in()
-        existing = sign_ins.current()
-        if existing is not None:
-            _sync_sign_in_window(existing)
-            return _sign_in_json(_sign_in_state(existing, already_waiting=True))
+        waiting = await _site_sign_in_waiting(None)
+        if waiting is not None:
+            return waiting
 
         local_model = _local_login_model_endpoint(settings)
-        if not body.skip_vlm and local_model is None:
-            return JSONResponse(
-                {
-                    "error": (
-                        "AI image checks on a signed-in site need the AI service on this "
-                        "computer: a private connection (UNIX socket) or a literal loopback "
-                        "address such as http://127.0.0.1:11434."
-                    )
-                },
-                status_code=400,
-            )
+        refused_ai = _sign_in_ai_refusal(settings, local_model, skip_vlm=body.skip_vlm)
+        if refused_ai is not None:
+            return JSONResponse({"error": refused_ai}, status_code=400)
 
         if body.scan_engine in {"alfa", "both"}:
             alfa_state = alfa_availability()
@@ -2455,11 +2481,59 @@ def create_app(
                 return JSONResponse({"error": str(exc), "fields": [exc.field]}, status_code=422)
             body.seed_url = start.seed_url
         config = start_address.with_start(_sign_in_crawl_config(body, settings, local_model), start)
-        session = ManualAuthenticationSession(
+        return _open_site_sign_in(
+            config,
+            payload=config,
             seed_url=body.seed_url,
-            approved_target_origins=(body.target_origin,),
-            approved_auth_origins=body.approved_auth_origins,
+            target_origin=body.target_origin,
+            auth_origins=body.approved_auth_origins,
             user_agent=login_user_agent or settings.user_agent,
+        )
+
+    async def _site_sign_in_waiting(report: int | None) -> JSONResponse | None:
+        """The answer when a site sign-in waits already, since Axcess keeps
+        one at a time: that one, when it is for the same purpose (a new scan,
+        or continuing ``report``), else a refusal that says where it is, so
+        "start" never begins a scan the person did not ask for here."""
+        await _refresh_sign_in()
+        existing = sign_ins.current()
+        if existing is None:
+            return None
+        other = _continued_report(existing.payload)
+        if other == report:
+            _sync_sign_in_window(existing)
+            return _sign_in_json(_sign_in_state(existing, already_waiting=True))
+        return JSONResponse(
+            {
+                "error": (
+                    f"A sign-in to continue report #{other} is in progress. "
+                    "Continue or cancel it from that report first."
+                )
+                if other is not None
+                else (
+                    "A sign-in for a new scan is in progress. Start or cancel it on New scan first."
+                )
+            },
+            status_code=409,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    def _open_site_sign_in(
+        config: CrawlConfig,
+        *,
+        payload: CrawlConfig | ContinueAfterSignIn,
+        seed_url: str,
+        target_origin: str,
+        auth_origins: tuple[str, ...],
+        user_agent: str,
+    ) -> JSONResponse:
+        """Open the sign-in window for a new sign-in scan or a Continue scan
+        of one's report (``payload``), and keep it waiting (201)."""
+        session = ManualAuthenticationSession(
+            seed_url=seed_url,
+            approved_target_origins=(target_origin,),
+            approved_auth_origins=auth_origins,
+            user_agent=user_agent,
             # A local human-controlled login may cross dynamically assigned
             # public SSO/MFA origins. Scan mode still tightens to the exact
             # target origin before any page evidence is collected.
@@ -2468,9 +2542,9 @@ def create_app(
         )
         try:
             pending = sign_ins.add(
-                site=urlsplit(body.seed_url).hostname or body.target_origin,
+                site=urlsplit(seed_url).hostname or target_origin,
                 session=session,
-                payload=config,
+                payload=payload,
             )
         except SignInInProgressError as exc:
             return _sign_in_json(_sign_in_state(exc.existing, already_waiting=True))
@@ -2543,8 +2617,7 @@ def create_app(
         _require_local_login_request(request, mutation=True)
         await _refresh_sign_in()
         pending = _waiting_sign_in_or_error(sign_in_id)
-        config: CrawlConfig = pending.payload
-        if not config.google_sign_in:
+        if not _sign_in_config(pending).google_sign_in:
             raise HTTPException(status_code=409, detail=_SIGN_IN_GOOGLE_NOT_ASKED)
         if pending.status != "awaiting_authentication":
             raise HTTPException(
@@ -2627,7 +2700,7 @@ def create_app(
 
         if (running := busy()) is not None:
             return running
-        with_google = bool(getattr(pending.payload, "google_sign_in", False))
+        with_google = _sign_in_config(pending).google_sign_in
         google: GoogleBrowserSession | None = None
         if with_google:
             if (refused := await _google_ready_for_scan(pending)) is not None:
@@ -2669,19 +2742,34 @@ def create_app(
                 with contextlib.suppress(Exception):
                     await google.close()
             raise HTTPException(status_code=404, detail="This sign-in has ended.")
-        config: CrawlConfig = taken.payload
+        config = _sign_in_config(taken)
+        continued = taken.payload if isinstance(taken.payload, ContinueAfterSignIn) else None
         try:
-            # A manual-login session is deliberately memory-only and cannot be
-            # resumed after interruption. Always allocate a fresh report and job
-            # frontier even when the auditor scans the same URL again.
-            scan_id = _prepare_scan_row(resolved_db, config)
+            if continued is None:
+                # A new sign-in scan always gets a fresh report and job
+                # frontier, even when the auditor scans the same URL again.
+                scan_id = _prepare_scan_row(resolved_db, config)
+            else:
+                # The report is checked again: it may have been deleted, or
+                # continued another way, while the person signed in.
+                scan_id = continued.scan_id
+                prepared = _prepare_continue(scan_id, continued.request, config)
+                if prepared is None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Report #{scan_id} has nothing left to scan now, or was "
+                        "deleted. Axcess closed the sign-in window and forgot your sign-in.",
+                    )
+                log.info("web.scan_continued", scan_id=scan_id, **prepared.model_dump())
         except BaseException:
             # With the Google sign-in, a start that fails after the hand-over
             # ends both sign-ins: nothing will run to close them (Google is
-            # signed out and its data deleted). Without it, as before.
+            # signed out and its data deleted). So does a report that can no
+            # longer be continued. Otherwise as before.
             if google is not None:
                 with contextlib.suppress(Exception):
                     await google.close()
+            if google is not None or continued is not None:
                 with contextlib.suppress(Exception):
                     await taken.session.close()
             raise
@@ -2689,7 +2777,12 @@ def create_app(
         # unresumable row is invisible to seed-based discovery, including its
         # own run's.
         config = replace(config, scan_id=scan_id)
-        run = _LocalLoginRun(scan_id=scan_id, session=taken.session, google=google)
+        run = _LocalLoginRun(
+            scan_id=scan_id,
+            session=taken.session,
+            google=google,
+            continued=continued is not None,
+        )
         local_login_runs[scan_id] = run
         run.task = _launch(
             scan_id, _run_local_login_background(resolved_db, resolved_blob, config, run)
@@ -2701,6 +2794,7 @@ def create_app(
                 "error": None,
                 "browser_backgrounded": False,
                 "browser_minimized": False,
+                "continued": continued is not None,
             },
             status_code=201,
             headers={"Cache-Control": "no-store"},
@@ -2854,7 +2948,7 @@ def create_app(
         pending: PendingSignIn[GoogleBrowserSession], *, already_waiting: bool = False
     ) -> GoogleSignInResponse:
         payload = pending.payload
-        continuing_run = payload if isinstance(payload, ContinueWithGoogle) else None
+        continuing_run = payload if isinstance(payload, ContinueAfterSignIn) else None
         return GoogleSignInResponse(
             sign_in_id=pending.id,
             status=pending.status,
@@ -2863,10 +2957,6 @@ def create_app(
             settings=None if continuing_run else _sign_in_form_settings(payload),
             continues_report=continuing_run.scan_id if continuing_run else None,
         )
-
-    def _google_purpose(payload: Any) -> int | None:
-        """The report a Google sign-in continues; None for a new scan."""
-        return payload.scan_id if isinstance(payload, ContinueWithGoogle) else None
 
     def _google_json(state: GoogleSignInResponse, status_code: int = 200) -> JSONResponse:
         return JSONResponse(
@@ -2930,10 +3020,10 @@ def create_app(
         google_sign_ins.window_opened(pending.id)
 
     async def _open_google_sign_in(
-        request: Request, config: CrawlConfig | ContinueWithGoogle
+        request: Request, config: CrawlConfig | ContinueAfterSignIn
     ) -> JSONResponse:
         """Open the Google window for a public scan, or for a continued run
-        of a report (``ContinueWithGoogle``); the scan starts later.
+        of a report (``ContinueAfterSignIn``); the scan starts later.
 
         Axcess keeps one Google sign-in at a time. One already waiting for
         the same purpose (a new scan, or the same report) is given back; one
@@ -2947,8 +3037,8 @@ def create_app(
         existing = google_sign_ins.current()
         if existing is not None:
             _sync_google_window(existing)
-            other = _google_purpose(existing.payload)
-            if other != _google_purpose(config):
+            other = _continued_report(existing.payload)
+            if other != _continued_report(config):
                 return _google_error(
                     (
                         f"A Google sign-in to continue report #{other} is in progress. "
@@ -3072,7 +3162,7 @@ def create_app(
                 "Google and deleted that browser's data. Start the scan again.",
                 503,
             )
-        if isinstance(taken.payload, ContinueWithGoogle):
+        if isinstance(taken.payload, ContinueAfterSignIn):
             return await _start_continued_with_google(taken.payload, session)
         config: CrawlConfig = taken.payload
         scan_id = _prepare_scan_row(resolved_db, config)
@@ -3083,7 +3173,7 @@ def create_app(
         )
 
     async def _start_continued_with_google(
-        waiting: ContinueWithGoogle, session: GoogleBrowserSession
+        waiting: ContinueAfterSignIn, session: GoogleBrowserSession
     ) -> JSONResponse:
         """Continue the report the Google sign-in was opened for (2026-12-19).
 
@@ -3305,8 +3395,11 @@ def create_app(
         limits ``body`` gives for this run. It visits the pages it found and
         did not visit, the pages that failed to load, and checks the
         documents it did not get to, unless ``body`` leaves pages or
-        documents out. Refused for a report that missed nothing, and for a
-        sign-in report: "Scan again" makes a new report. A report whose start
+        documents out. Refused for a report that missed nothing. A sign-in
+        scan's report opens the sign-in window again (2026-12-22): the answer
+        is that sign-in (``{"local_sign_in": ...}``, 202), and "I'm signed
+        in, continue scan" (``/api/local-sign-ins/{id}/start``) starts the
+        run. A report whose start
         address had a ``user:password@`` needs it again in ``body`` (review
         M5).
 
@@ -3350,16 +3443,40 @@ def create_app(
                 return built
             config = built
             busy = _scan_busy()
-            if config.google_sign_in and busy:
+            site_sign_in = continuing.made_with_site_sign_in(scan.get("config_json"))
+            needs_window = site_sign_in or config.google_sign_in
+            if needs_window and busy:
                 return JSONResponse(
                     {"error": _SIGN_IN_NO_WAITING, "running_scan_id": _running_scan_id()},
                     status_code=409,
                 )
-            if not config.google_sign_in and not busy:
+            if not needs_window and not busy:
                 prepared = continuing.prepare_run(conn, scan, body, config)
+        if site_sign_in:
+            # As for a new sign-in scan: only from this computer. Any Google
+            # window follows from the same sign-in card.
+            _require_local_login_request(request, mutation=True)
+            waiting = await _site_sign_in_waiting(scan_id)
+            opened = waiting or _open_site_sign_in(
+                config,
+                payload=ContinueAfterSignIn.waiting(scan_id, body, config),
+                seed_url=config.seed_url,
+                target_origin=normalize_exact_https_origin(
+                    "{0.scheme}://{0.netloc}".format(urlsplit(config.seed_url))
+                ),
+                auth_origins=(),
+                user_agent=config.user_agent,
+            )
+            if opened.status_code >= 400:
+                return opened
+            return JSONResponse(
+                {"local_sign_in": json.loads(bytes(opened.body))},
+                status_code=202,
+                headers={"Cache-Control": "no-store"},
+            )
         if config.google_sign_in:
             return await _open_google_sign_in(
-                request, continuing.ContinueWithGoogle.waiting(scan_id, body, config)
+                request, continuing.ContinueAfterSignIn.waiting(scan_id, body, config)
             )
         if busy:
             # Built again and prepared when its turn comes (``_start_waiting``):
@@ -5655,6 +5772,23 @@ def _validate_seed_url(url: str) -> str | None:
 _LOOPBACK_OLLAMA = ModelEndpoint(backend="ollama", base_url="http://127.0.0.1:11434")
 
 
+def _sign_in_ai_refusal(
+    settings: Settings, local_model: ModelEndpoint | None, *, skip_vlm: bool
+) -> str | None:
+    """Why a sign-in scan's AI image check cannot run, or None when it can."""
+    if skip_vlm:
+        return None
+    if not ai_enabled(settings):
+        return "AI features are off. Turn them on in Settings > AI features."
+    if local_model is None:
+        return (
+            "AI image checks on a signed-in site need the AI service on this "
+            "computer: a private connection (UNIX socket) or a literal loopback "
+            "address such as http://127.0.0.1:11434."
+        )
+    return None
+
+
 def _sign_in_crawl_config(
     body: LocalLoginScanRequest, settings: Settings, local_model: ModelEndpoint | None
 ) -> CrawlConfig:
@@ -5676,14 +5810,26 @@ def _sign_in_crawl_config(
     }
     # The AI service on this computer only: signed-in content never goes to
     # another one (``_local_login_model_endpoint``).
-    config = build_crawl_config(form, settings, model_endpoint=local_model or _LOOPBACK_OLLAMA)
+    return _as_sign_in_scan(
+        build_crawl_config(form, settings, model_endpoint=local_model or _LOOPBACK_OLLAMA),
+        static_only=body.static_only,
+        skip_ocr=body.skip_ocr,
+        skip_rendered_storage=body.skip_rendered_storage,
+    )
+
+
+def _as_sign_in_scan(
+    config: CrawlConfig, *, static_only: bool, skip_ocr: bool, skip_rendered_storage: bool
+) -> CrawlConfig:
+    """``config`` run in a signed-in browser: a new sign-in scan, or a
+    Continue scan of one's report."""
     return replace(
         config,
         # Every page renders in the signed-in browser, unless "Load pages
         # without running scripts" is on: then each page's code comes from the
         # signed-in browser's request client (_run_local_login_background),
         # never an anonymous request.
-        browser_only=not body.static_only,
+        browser_only=not static_only,
         # The document check downloads through the signed-in browser only
         # (file_fetcher in _run_local_login_background), also when pages load
         # without scripts. Files on other sites are downloaded too, through
@@ -5692,14 +5838,15 @@ def _sign_in_crawl_config(
         documents_signed_in=True,
         # Images download through the signed-in browser, never anonymously,
         # and only when the image text check runs.
-        image_extraction_enabled=not body.skip_ocr,
+        image_extraction_enabled=not skip_ocr,
         # A marked element screenshot is post-sign-in content, like the
         # rendered page it is cropped from, so the one "do not store rendered
         # pages" choice governs both, as the Click-Through states' capture
         # does. A public scan keeps its screenshots either way.
-        capture_screenshots=not body.skip_rendered_storage,
+        capture_screenshots=not skip_rendered_storage,
         # The signed-in context lives in this process's memory and dies with
-        # it, so nothing can continue this scan later. Say so on the row: an
+        # it, so no crawl can take this scan over without a new sign-in
+        # (Continue scan opens one). Say so on the row: an
         # ordinary crawl of the same seed used to adopt it while it was still
         # running, mixing signed-out pages into a signed-in report and
         # rewriting the config that identified it as one.
@@ -5936,7 +6083,7 @@ async def _run_local_login_background(
             # files only. None without the switch. The crawl closes it.
             google_files=run.google,
         )
-        run.status, run.error = _local_login_completion(summary)
+        run.status, run.error = _local_login_completion(summary, continued=run.continued)
         # run_crawl historically records an exhausted queue as completed even
         # when every page job failed.  That is useful for general best-effort
         # crawls, but a login handoff with zero captured pages is not a report.
@@ -6005,10 +6152,17 @@ def _record_scan_note(db_path: Path, scan_id: int, note: str) -> None:
         log.warning("web.scan_note_not_saved", scan_id=scan_id)
 
 
-def _local_login_completion(summary: CrawlSummary) -> tuple[str, str | None]:
-    """Translate a crawl result into an honest manual-login UI outcome."""
+def _local_login_completion(
+    summary: CrawlSummary, *, continued: bool = False
+) -> tuple[str, str | None]:
+    """Translate a crawl result into an honest manual-login UI outcome.
 
-    if summary.pages_fetched == 0:
+    ``continued``: a Continue scan's run, whose report held pages before it.
+    It may add none (it only checks documents), and one that met only sign-in
+    pages says so without calling the whole report a login form.
+    """
+
+    if summary.pages_fetched == 0 and not continued:
         return (
             "failed",
             "Sign-in succeeded, but Axcess could not scan an application page. "
@@ -6019,12 +6173,19 @@ def _local_login_completion(summary: CrawlSummary) -> tuple[str, str | None]:
     # an audit of the application, which is worse than an error because the
     # report looks legitimate. It means the session did not reach the crawl,
     # so the pages tell us nothing about the signed-in product.
-    if summary.pages_auth_wall >= summary.pages_fetched:
+    if summary.pages_fetched and summary.pages_auth_wall >= summary.pages_fetched:
         redirected = (
             " The request was redirected away from the page it asked for."
             if summary.pages_redirected
             else ""
         )
+        if continued:
+            return (
+                "failed",
+                f"Signed in, but every page this run scanned ({summary.pages_fetched}) was a "
+                f"sign-in page, so the session did not carry into the scan.{redirected} "
+                "The pages saved before this run are still in the report.",
+            )
         return (
             "failed",
             f"Signed in, but every page Axcess scanned ({summary.pages_fetched}) was a "
