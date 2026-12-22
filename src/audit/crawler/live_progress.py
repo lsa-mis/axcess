@@ -17,9 +17,11 @@ the URL. Outside a crawl the variable is unset and every call is a no-op.
 
 It also keeps whether the scan is waiting for its site to answer again
 after the connection was lost (``connection_lost``, see
-``audit.crawler.connection``), for the progress page and the status badges,
-and whether it is reading the site's sitemaps (``reading_sitemaps``), which
-it may do after its last page, for the progress page's stage.
+``audit.crawler.connection``) or for a person at a bot check
+(``bot_check_waiting``, see ``audit.crawler.bot_check_pause``), for the
+progress page and the status badges, and whether it is reading the site's
+sitemaps (``reading_sitemaps``), which it may do after its last page, for
+the progress page's stage.
 """
 
 from __future__ import annotations
@@ -46,6 +48,8 @@ _scans: dict[int, OrderedDict[str, dict[str, Any]]] = {}
 # Per scan: whether it waits for its site to answer, and the seconds it has
 # waited so far, which the progress page leaves out of its time estimate.
 _connections: dict[int, dict[str, Any]] = {}
+# The same, for a scan that waits for a person to pass a bot check.
+_bot_checks: dict[int, dict[str, Any]] = {}
 # Scans reading the site's sitemaps now (audit.crawler.orchestrator,
 # _read_folder_sitemaps).
 _sitemaps: set[int] = set()
@@ -143,6 +147,7 @@ def forget(scan_id: int) -> None:
     with _lock:
         _scans.pop(scan_id, None)
         _connections.pop(scan_id, None)
+        _bot_checks.pop(scan_id, None)
         _sitemaps.discard(scan_id)
 
 
@@ -160,23 +165,12 @@ def forget_page(scan_id: int, url: str) -> None:
 
 def connection_lost(scan_id: int, *, host: str, check_every_seconds: float) -> None:
     """Mark ``scan_id`` as waiting for ``host`` to answer again."""
-    with _lock:
-        entry = _connections.setdefault(scan_id, {"waited_seconds": 0.0})
-        entry["host"] = host
-        entry["check_every_seconds"] = check_every_seconds
-        entry["since"] = datetime.now(UTC).isoformat()
-        entry["since_monotonic"] = time.monotonic()
+    _start_wait(_connections, scan_id, host=host, check_every_seconds=check_every_seconds)
 
 
 def connection_back(scan_id: int) -> None:
     """``scan_id``'s site answers again: the scan goes on."""
-    with _lock:
-        entry = _connections.get(scan_id)
-        if entry is None or "since_monotonic" not in entry:
-            return
-        entry["waited_seconds"] += time.monotonic() - entry.pop("since_monotonic")
-        for key in ("host", "since", "check_every_seconds"):
-            entry.pop(key, None)
+    _end_wait(_connections, scan_id)
 
 
 def connection(scan_id: int) -> dict[str, Any] | None:
@@ -186,8 +180,57 @@ def connection(scan_id: int) -> dict[str, Any] | None:
     ``check_every_seconds`` while it waits; ``waited_seconds`` is every wait
     so far, the current one included.
     """
+    return _wait(_connections, scan_id)
+
+
+def waiting_for_connection(scan_id: int) -> bool:
+    """True while ``scan_id`` waits for its site to answer again."""
+    return _is_waiting(_connections, scan_id)
+
+
+def bot_check_waiting(scan_id: int, *, url: str, service: str | None) -> None:
+    """Mark ``scan_id`` as waiting for a person to pass the bot check at ``url``."""
+    _start_wait(_bot_checks, scan_id, url=url, service=service)
+
+
+def bot_check_over(scan_id: int) -> None:
+    """The person passed the check, or chose to go on: the scan goes on."""
+    _end_wait(_bot_checks, scan_id)
+
+
+def bot_check(scan_id: int) -> dict[str, Any] | None:
+    """Whether ``scan_id`` waits at a bot check, or None if it never has.
+
+    As :func:`connection`, with the page's ``url`` and the check's
+    ``service`` while it waits.
+    """
+    return _wait(_bot_checks, scan_id)
+
+
+def waiting_for_bot_check(scan_id: int) -> bool:
+    """True while ``scan_id`` waits for a person to pass a bot check."""
+    return _is_waiting(_bot_checks, scan_id)
+
+
+def _start_wait(waits: dict[int, dict[str, Any]], scan_id: int, **facts: Any) -> None:
     with _lock:
-        entry = _connections.get(scan_id)
+        entry = waits.setdefault(scan_id, {"waited_seconds": 0.0})
+        entry["facts"] = {**facts, "since": datetime.now(UTC).isoformat()}
+        entry["since_monotonic"] = time.monotonic()
+
+
+def _end_wait(waits: dict[int, dict[str, Any]], scan_id: int) -> None:
+    with _lock:
+        entry = waits.get(scan_id)
+        if entry is None or "since_monotonic" not in entry:
+            return
+        entry["waited_seconds"] += time.monotonic() - entry.pop("since_monotonic")
+        entry.pop("facts")
+
+
+def _wait(waits: dict[int, dict[str, Any]], scan_id: int) -> dict[str, Any] | None:
+    with _lock:
+        entry = waits.get(scan_id)
         if entry is None:
             return None
         waited = float(entry["waited_seconds"])
@@ -195,17 +238,14 @@ def connection(scan_id: int) -> dict[str, Any] | None:
             return {"waiting": False, "waited_seconds": waited}
         return {
             "waiting": True,
-            "host": entry["host"],
-            "since": entry["since"],
-            "check_every_seconds": entry["check_every_seconds"],
+            **entry["facts"],
             "waited_seconds": waited + time.monotonic() - entry["since_monotonic"],
         }
 
 
-def waiting_for_connection(scan_id: int) -> bool:
-    """True while ``scan_id`` waits for its site to answer again."""
+def _is_waiting(waits: dict[int, dict[str, Any]], scan_id: int) -> bool:
     with _lock:
-        entry = _connections.get(scan_id)
+        entry = waits.get(scan_id)
         return entry is not None and "since_monotonic" in entry
 
 
