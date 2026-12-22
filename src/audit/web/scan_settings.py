@@ -100,6 +100,9 @@ class ScanFormSettings(BaseModel):
     minimize_browser: bool = False
     scan_engine: Literal["axe", "alfa", "both"]
     skip_interaction: bool
+    # Let the buttons Click-Through presses send (POST) to the site. Off
+    # unless chosen, and only counts when Click-Through runs.
+    let_buttons_send: bool = False
     skip_keyboard: bool
     skip_responsive: bool
     skip_semantic: bool
@@ -254,6 +257,7 @@ def snapshot_from_config(
         skip_visual=not _flag(config, "visual_checks_enabled", default=False),
         skip_forms=not _flag(config, "form_error_checks_enabled", default=False),
         send_empty_forms=_flag(config, "form_send_empty_forms", default=False),
+        let_buttons_send=_flag(config, "interaction_sends", default=False),
         skip_rendered_storage=not _flag(config, "store_rendered_html", default=True),
         axe_level=axe_level,
         wcag_version=stored_wcag_version(config),
@@ -462,5 +466,8 @@ def build_crawl_config(
         form_error_checks_enabled=not bool(form.get("skip_forms", True)),
         form_send_empty_forms=not bool(form.get("skip_forms", True))
         and bool(form.get("send_empty_forms", False)),
+        interaction_sends=bool(form.get("let_buttons_send", False))
+        and not bool(form.get("skip_interaction"))
+        and not bool(form.get("static_only")),
         store_rendered_html=not bool(form.get("skip_rendered_storage")),
     )

@@ -981,6 +981,40 @@ async def test_failed_scan_explains_both_retries(
     assert posted[-1]["max_pages"] == 2500
 
 
+async def test_letting_buttons_send_is_off_and_only_offered_with_click_through(
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    posted: list[dict[str, Any]] = []
+
+    async def capture(route: Any) -> None:
+        posted.append(route.request.post_data_json)
+        await route.fulfill(status=409, json={"error": "A crawl is already running."})
+
+    await page.route("**/api/scans", capture)
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await _open_groups(page)
+    send = page.get_by_role("switch", name="Let the buttons it presses send to this site")
+    await playwright_async.expect(send).not_to_be_checked()
+    await playwright_async.expect(send).to_have_accessible_description(
+        re.compile("The site may act on every button Axcess presses")
+    )
+    await send.click()
+    summary = page.get_by_role("complementary", name="What this scan will do")
+    await playwright_async.expect(summary).to_contain_text("lets buttons send to the site")
+    await page.get_by_role("textbox", name="Website address", exact=True).fill(
+        "https://example.com/"
+    )
+    await page.get_by_role("button", name="Start scan").click()
+    await playwright_async.expect(page.get_by_role("alert").first).to_be_visible()
+    assert posted[-1]["let_buttons_send"] is True
+
+    await page.get_by_role("switch", name=re.compile("Open menus, tabs, and pop-up")).click()
+    await playwright_async.expect(send).to_have_count(0)
+
+
 async def test_the_form_error_check_is_on_for_public_websites_and_absent_when_signed_in(
     live_server: tuple[str, int],
     new_page: Any,

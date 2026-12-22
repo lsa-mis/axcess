@@ -455,6 +455,20 @@ page again in each new [page state](#page-state) it reaches. It is on by
 default. On the New scan form it is **Open menus, tabs, and pop-up windows
 (Click-Through)**.
 
+Click-Through presses buttons but stops what they send to the site. Some pages
+open only after a button sends something, such as an online homework after
+"Launch" and "Continue". To reach them, turn on **Let the buttons it presses
+send to this site**, under Click-Through. It is off by default, because the site
+may then act on every button Axcess presses, for example by starting a test. Use
+it only on a site you own, a test site, or a test account.
+
+With it on, Axcess still never presses buttons with words such as Submit, Save,
+Delete, or Pay in their names, and sends nothing to sites outside the scan. It
+adds each page a button opens to the scan. A page that shows nothing when it is
+opened on its own, such as one question of that homework, is not reached. Some
+sites keep only one such page open at a time: then the scan reaches the last one
+it opened, and the others can be missing.
+
 ### Browser the site sees
 
 The browser name a scan sends to the site with every page request. Developers

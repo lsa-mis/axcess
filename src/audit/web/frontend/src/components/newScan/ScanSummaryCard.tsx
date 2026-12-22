@@ -42,7 +42,13 @@ function lines(settings: ScanSettings, policy: ScanPolicy): { scope: Line[]; che
     scope.push({ label: RAIL_LABELS.include_subdomain, on: switchOn(settings, "include_subdomain") });
   }
   const checks: Line[] = [
-    { label: RAIL_LABELS.click_through, on: switchOn(settings, "click_through") && !settings.static_only },
+    {
+      label:
+        settings.let_buttons_send && !settings.skip_interaction
+          ? RAIL_LABELS.click_through_sends
+          : RAIL_LABELS.click_through,
+      on: switchOn(settings, "click_through") && !settings.static_only,
+    },
     ...checkInventory(settings, policy).map((item) => ({
       label: RAIL_LABELS[item.key as keyof typeof RAIL_LABELS],
       on: item.on,

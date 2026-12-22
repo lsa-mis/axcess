@@ -432,6 +432,94 @@ async def test_network_writes_and_popups_are_blocked_without_affecting_other_tab
         await context.close()
 
 
+# Cut down from a real course site (2026-12-22). Each homework has a panel with
+# its own "Continue"; that sends one request, then loads the homework in the tab
+# with a second one. The homework changes its address once it has read it. "Next"
+# there sends a PUT, and the app goes to its error page when that is refused.
+_COURSE = """<!doctype html><title>Class</title><main></main><script>
+  const main = document.querySelector('main');
+  setTimeout(() => {
+    main.innerHTML = '<button>Launch Graphs</button><button>Launch Costs</button>';
+    for (const b of main.querySelectorAll('button')) b.onclick = () => {
+      const work = b.textContent.split(' ')[1];
+      document.querySelector('[role=dialog]')?.remove();
+      const panel = document.createElement('div');
+      panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true');
+      panel.innerHTML = '<button>Continue</button>';
+      panel.onkeydown = e => { if (e.key === 'Escape') panel.remove(); };
+      document.body.append(panel);
+      panel.firstChild.focus();
+      panel.firstChild.onclick = async () => {
+        await fetch('/start', {method: 'POST'});
+        const form = document.createElement('form');
+        form.method = 'post'; form.action = 'https://work.fixture.test/open?work=' + work;
+        document.body.append(form); form.submit();
+      };
+    };
+  }, 200);
+</script>"""
+_HOMEWORK = """<!doctype html><title>Homework</title>
+<script>
+  setTimeout(() => location.replace('#/activity'), 150);
+</script><h1>Homework</h1><button onclick="fetch('/next', {method: 'PUT'})
+  .catch(() => { location.hash = '#/error'; })">Next</button>"""
+
+
+async def _course(browser, *, may_send, start="https://class.fixture.test/"):  # type: ignore[no-untyped-def]
+    context = await browser.new_context(service_workers="block")
+    sent: list[tuple[str, str]] = []
+
+    async def site(route):  # type: ignore[no-untyped-def]
+        request = route.request
+        if request.method != "GET":
+            sent.append((request.method, request.url))
+        body = _HOMEWORK if "work." in request.url else _COURSE
+        await route.fulfill(status=200, content_type="text/html", body=body)
+
+    await context.route("**/*", site)
+    page = await context.new_page()
+    try:
+        await page.goto(start)
+        await page.locator("button").first.wait_for()
+        await page.wait_for_timeout(400)
+        probe = InteractionProbe(axe=_NoopAxe(), settle_ms=50, may_send=may_send)  # type: ignore[arg-type]
+        return sent, (await probe.run(page)).urls, page.url
+    finally:
+        await context.close()
+
+
+async def test_a_button_that_may_send_reaches_the_page_it_loads(browser) -> None:  # type: ignore[no-untyped-def]
+    """Both homeworks are found, at the address each opened with, and the
+    probe ends on the page it started on."""
+    sent, urls, at = await _course(browser, may_send=lambda url: "fixture.test" in url)
+    works = {url for url in urls if "work." in url}
+    assert works == {f"https://work.fixture.test/open?work={work}" for work in ("Graphs", "Costs")}
+    assert at == "https://class.fixture.test/"
+    # Each homework is started once.
+    assert [url for _, url in sent if "/open" in url] == [
+        "https://work.fixture.test/open?work=Graphs",
+        "https://work.fixture.test/open?work=Costs",
+    ]
+
+
+async def test_nothing_is_sent_unless_it_was_chosen_or_to_another_site(browser) -> None:  # type: ignore[no-untyped-def]
+    sent, urls, _ = await _course(browser, may_send=None)
+    assert sent == [] and not any("work." in url for url in urls)
+    sent, urls, _ = await _course(browser, may_send=lambda url: "class.fixture.test" in url)
+    assert {url for _, url in sent} == {"https://class.fixture.test/start"}
+    assert not any("work." in url for url in urls)
+
+
+async def test_only_post_is_let_through_and_the_error_page_it_causes_is_not_kept(browser) -> None:  # type: ignore[no-untyped-def]
+    sent, urls, _ = await _course(
+        browser,
+        may_send=lambda url: "fixture.test" in url,
+        start="https://work.fixture.test/open?work=Graphs",
+    )
+    assert sent == []
+    assert not any(url.endswith("#/error") for url in urls)
+
+
 async def test_a_button_that_opens_a_tab_reports_where_it_pointed(browser) -> None:  # type: ignore[no-untyped-def]
     """A new-tab control is the one link the DOM cannot tell the crawler about.
 

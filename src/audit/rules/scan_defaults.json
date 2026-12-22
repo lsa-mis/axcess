@@ -15,6 +15,7 @@
     "minimize_browser": false,
     "scan_engine": "axe",
     "skip_interaction": false,
+    "let_buttons_send": false,
     "skip_keyboard": false,
     "skip_responsive": false,
     "skip_semantic": true,

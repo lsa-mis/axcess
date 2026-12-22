@@ -3853,6 +3853,7 @@
           "skip_visual": {"type": "boolean", "title": "Skip Visual", "default": true},
           "skip_forms": {"type": "boolean", "title": "Skip Forms", "default": true},
           "send_empty_forms": {"type": "boolean", "title": "Send Empty Forms", "default": false},
+          "let_buttons_send": {"type": "boolean", "title": "Let Buttons Send", "default": false},
           "user_agent_choice": {
             "anyOf": [{"type": "string"}, {"type": "null"}],
             "title": "User Agent Choice",
@@ -4315,6 +4316,7 @@
           "minimize_browser": {"type": "boolean", "title": "Minimize Browser", "default": false},
           "scan_engine": {"type": "string", "enum": ["axe", "alfa", "both"], "title": "Scan Engine"},
           "skip_interaction": {"type": "boolean", "title": "Skip Interaction"},
+          "let_buttons_send": {"type": "boolean", "title": "Let Buttons Send", "default": false},
           "skip_keyboard": {"type": "boolean", "title": "Skip Keyboard"},
           "skip_responsive": {"type": "boolean", "title": "Skip Responsive"},
           "skip_semantic": {"type": "boolean", "title": "Skip Semantic"},

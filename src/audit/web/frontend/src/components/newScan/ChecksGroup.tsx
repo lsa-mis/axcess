@@ -77,6 +77,7 @@ export default function ChecksGroup({ settings, update, policy, capabilities, er
   const alfaReason = alfaOff
     ? `${CHECK_LABEL.alfa} is not available: ${capabilities.alfa?.reason ?? "not installed"}.`
     : undefined;
+  const clickThroughOn = !settings.static_only && switchOn(settings, "click_through");
   const clickThroughBlocked = settings.static_only ? CLICK_THROUGH_COPY.unavailableStatic : null;
 
   return (
@@ -145,8 +146,37 @@ export default function ChecksGroup({ settings, update, policy, capabilities, er
               onChange={(on) => update(switchPatch(settings, "click_through", on))}
               disabled={clickThroughBlocked !== null}
               label={SWITCHES.click_through.label}
-              hint={clickThroughBlocked ?? SWITCHES.click_through.hint}
+              hint={
+                clickThroughBlocked ??
+                (settings.let_buttons_send ? SWITCHES.click_through.hintSends : SWITCHES.click_through.hint)
+              }
             />
+            {/* Let the pressed buttons send (2026-12-22, the developer's
+                request): right under Click-Through, and only while it is on,
+                as the Google switch is under the document check, because it
+                changes only what those presses may do (W3C COGA "Making
+                Content Usable", https://www.w3.org/TR/coga-usable/,
+                paraphrased: group related content; SC 3.2.4 Consistent
+                Identification, Level AA). Off by default and warning-toned:
+                the site really acts on each press, so its hint says that, with
+                examples, before the reader turns it on (SC 3.3.2 Labels or
+                Instructions, Level A). Rejected: on for every scan, which would
+                press real buttons on sites nobody meant to change; and a box
+                to name the buttons (branch follow-buttons), which reached more
+                pages but asked the reader to know every button's name first. */}
+            {clickThroughOn && (
+              <SwitchRow
+                tone="warning"
+                checked={switchOn(settings, "let_buttons_send")}
+                onChange={(on) => update(switchPatch(settings, "let_buttons_send", on))}
+                label={SWITCHES.let_buttons_send.label}
+                hint={
+                  login
+                    ? `${SWITCHES.let_buttons_send.hint} ${SIGN_IN_NOTES.letButtonsSend}`
+                    : SWITCHES.let_buttons_send.hint
+                }
+              />
+            )}
             <SwitchRow
               checked={switchOn(settings, "keyboard")}
               onChange={(on) => update(switchPatch(settings, "keyboard", on))}

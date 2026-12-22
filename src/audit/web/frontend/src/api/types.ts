@@ -541,6 +541,9 @@ export interface NewScanPayload {
   skip_visual: boolean;
   /** Skip the form error check (WCAG 3.3.1). Off unless chosen. */
   skip_forms: boolean;
+  /** Let the buttons Click-Through presses send to the site. Off unless
+   *  chosen; counts only when Click-Through is on. */
+  let_buttons_send: boolean;
   /** Let that check send a form to the site when every field is empty, and
    *  judge the page the site sends back. Off unless chosen; counts only
    *  when the check is on. */
@@ -661,6 +664,7 @@ export interface LocalLoginScanPayload {
   skip_visual: boolean;
   skip_forms: boolean;
   send_empty_forms: boolean;
+  let_buttons_send: boolean;
   user_agent_choice: string;
   /** The exact browser name to send; empty for Axcess's own. */
   user_agent: string;

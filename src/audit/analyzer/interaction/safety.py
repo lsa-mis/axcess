@@ -27,14 +27,14 @@ import re
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
 
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
-    from playwright.async_api import Dialog, Page, Request, Route
+    from playwright.async_api import Dialog, Frame, Page, Request, Route
 
 log = get_logger(__name__)
 
@@ -89,6 +89,85 @@ class RefusedRequest:
 # tried, bounded so a page that polls another site cannot grow it for good.
 _MAX_REFUSED = 500
 
+# What a scan that lets presses send (``Sends``) lets through. Deleting never.
+_SEND_METHODS = frozenset({"POST"})
+_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# How long a press's requests, and then the page they load, may take.
+_SEND_TIMEOUT_S = 10.0
+
+
+@dataclass
+class Sends:
+    """What pressed controls may send, when the person starting the scan lets them.
+
+    A course site opens a homework only after its "Continue" button has sent
+    two POST requests, the second one loading the homework in the tab; with
+    both refused, the scan never learned the homework's address (seen on a
+    real class, 2026-12-22). The crawl opens that address later, by itself, so
+    it misses what the site shows only in the tab that was pressed: the
+    homework's questions, and on that site every homework but the last one
+    started.
+    Branch ``follow-buttons`` checks those in the same tab.
+
+    New tabs and every other write stay blocked.
+    """
+
+    #: Whether an address is on a site the scan covers.
+    to: Callable[[str], bool]
+    #: Whether the last press loaded a new page in the tab.
+    loaded_page: bool = False
+    #: Whether the last press tried to send the site something still refused.
+    refused_write: bool = False
+    #: Addresses the tab has shown since the last press, in order.
+    _shown: list[str] = field(default_factory=list, repr=False)
+    #: Sent since the last press and not answered yet.
+    _waiting: set[Request] = field(default_factory=set, repr=False)
+
+    def new_press(self) -> None:
+        self.loaded_page = False
+        self.refused_write = False
+        self._shown.clear()
+        self._waiting.clear()
+
+    def let_through(self, request: Request) -> None:
+        if request.is_navigation_request():
+            self.loaded_page = True
+        self._waiting.add(request)
+
+    def answered(self, request: Request) -> None:
+        self._waiting.discard(request)
+
+    def shown(self, address: str) -> None:
+        self._shown.append(address)
+
+    async def finished(self, page: Frame) -> None:
+        """Wait for what the last press sent, and for a page it loaded.
+
+        An app often sends one request, and loads the page once that is
+        answered. A press that sent nothing costs no time here.
+        """
+        ends = time.monotonic() + _SEND_TIMEOUT_S
+        while self._waiting and time.monotonic() < ends:
+            await page.wait_for_timeout(200)
+            if not self._waiting:
+                # Time for the app to act on the answer.
+                await page.wait_for_timeout(500)
+        if self.loaded_page:
+            with suppress(Exception):
+                await page.wait_for_load_state("networkidle", timeout=_SEND_TIMEOUT_S * 1000)
+
+    def opened_at(self, address: str) -> str:
+        """The address the page now at ``address`` was opened with.
+
+        An app can shorten its address once it has read it. That homework
+        opened at ``#/lang/en-US/eaid/...`` and changed it to ``#/activity``,
+        which opens nothing on its own.
+        """
+        if not self.loaded_page:
+            return address
+        document = address.split("#")[0]
+        return next((one for one in self._shown if one.split("#")[0] == document), address)
+
 
 def _refusal_kind(
     request: Request, *, popup: bool, is_navigation: bool, permitted: bool, same_origin: bool
@@ -98,7 +177,7 @@ def _refusal_kind(
         return "new_tab"
     if is_navigation:
         return "page_load"
-    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+    if request.method not in _READ_METHODS:
         return "send"
     if not permitted:
         return "blocked_word"
@@ -159,6 +238,7 @@ async def exploration_guard(
     strict: bool = False,
     submission: Submission | None = None,
     refused: list[RefusedRequest] | None = None,
+    sends: Sends | None = None,
 ) -> AsyncIterator[None]:
     """Block writes, new windows and document navigation before dispatch.
 
@@ -170,6 +250,8 @@ async def exploration_guard(
     (see the module docstring). ``submission`` lets one form submission
     through, then the reads of the page the site sends back. ``refused``,
     when given, receives what was stopped, in order (:class:`RefusedRequest`).
+    ``sends``, when given, lets the page itself send to the sites the scan
+    covers (:class:`Sends`).
     """
     blocked = 0
     popups: set[Page] = set()
@@ -239,14 +321,37 @@ async def exploration_guard(
             return
         sent = submission is not None and submission.sent_at is not None
         if (
+            sends is not None
+            and not popup
+            and request.method in _SEND_METHODS
+            and permitted
+            and sends.to(request.url)
+            and (not is_navigation or request.frame == page.main_frame)
+        ):
+            sends.let_through(request)
+            await route.fallback()
+            return
+        if (
+            sends is not None
+            and is_navigation
+            and request.method == "GET"
+            and request.frame == page.main_frame
+            and request.url.split("#")[0] == pinned.geturl().split("#")[0]
+        ):
+            # Click-Through on its way back from a page a press loaded.
+            await route.fallback()
+            return
+        if (
             (strict and not sent)
             or popup
             or is_navigation
-            or request.method not in {"GET", "HEAD", "OPTIONS"}
+            or request.method not in _READ_METHODS
             or not permitted
             or not same_origin
         ):
             remember(request)
+            if sends is not None and request.method not in _READ_METHODS and sends.to(request.url):
+                sends.refused_write = True
             note(
                 _refusal_kind(
                     request,
@@ -285,6 +390,10 @@ async def exploration_guard(
         # Their requests bypass routing; do not pretend the write guard holds.
         raise RuntimeError("Interaction exploration requires blocked service workers")
 
+    def note_address(frame: Frame) -> None:
+        if sends is not None and frame == page.main_frame:
+            sends.shown(frame.url)
+
     async def lift() -> None:
         _REFUSED_POPUP_SINKS.pop(page, None)
         for popup in popups:
@@ -294,9 +403,17 @@ async def exploration_guard(
             await page.context.unroute("**/*", guard)
         page.remove_listener("dialog", dismiss)
         page.remove_listener("popup", remember_popup)
+        if sends is not None:
+            page.remove_listener("framenavigated", note_address)
+            page.remove_listener("requestfinished", sends.answered)
+            page.remove_listener("requestfailed", sends.answered)
 
     page.on("dialog", dismiss)
     page.on("popup", remember_popup)
+    if sends is not None:
+        page.on("framenavigated", note_address)
+        page.on("requestfinished", sends.answered)
+        page.on("requestfailed", sends.answered)
     try:
         # Inside the try: Playwright records the route before the browser
         # confirms it, so a caller's time limit landing here left the route

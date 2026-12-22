@@ -45,7 +45,12 @@ from audit.analyzer.interaction.base import (
     RevealedViolation,
     StateCapture,
 )
-from audit.analyzer.interaction.safety import RefusedRequest, exploration_guard, safe_url
+from audit.analyzer.interaction.safety import (
+    RefusedRequest,
+    Sends,
+    exploration_guard,
+    safe_url,
+)
 from audit.crawler.url_policy import registrable_domain
 from audit.logging import get_logger
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion
@@ -546,6 +551,8 @@ class _Budget:
     #: What the safety guard stopped, in order, for the log only: each
     #: click's ``interaction.clicked`` line names what it tried to do.
     refused: list[RefusedRequest] = field(default_factory=list)
+    # What presses may send, and what they sent; None when they may not.
+    sends: Sends | None = None
     #: url -> the first link seen there after a click, with that click's
     #: control. Bounded like ``urls``.
     revealed_links: dict[str, RevealedLink] = field(default_factory=dict)
@@ -684,6 +691,9 @@ class InteractionProbe:
     #: (``orchestrator._page_fields``): they say "this_host", "same_site" or
     #: "other_site" instead. A query string is never logged either way.
     log_addresses: bool = True
+    #: Whether an address is one a pressed control may send to; None (the
+    #: default) refuses everything a press would send (``safety.Sends``).
+    may_send: Callable[[str], bool] | None = None
 
     async def run(
         self,
@@ -716,6 +726,7 @@ class InteractionProbe:
             capture_styles=capture_styles,
             alfa_checks=alfa_checks if self.alfa is not None else None,
             use_axe=use_axe and self.axe is not None,
+            sends=Sends(self.may_send) if self.may_send is not None else None,
         )
         found: list[RevealedViolation] = []
         evaluated = False
@@ -723,7 +734,11 @@ class InteractionProbe:
         started = time.perf_counter()
         try:
             async with exploration_guard(
-                page, budget.urls, self.blocked_labels, refused=budget.refused
+                page,
+                budget.urls,
+                self.blocked_labels,
+                refused=budget.refused,
+                sends=budget.sends,
             ):
                 async with asyncio.timeout(self.timeout_s):
                     await page.evaluate(_RESET_MARKS_JS, _CANDIDATE_SELECTOR)
@@ -1009,15 +1024,17 @@ class InteractionProbe:
             if opener is None:
                 return None
             budget.remaining -= 1
+            if budget.sends is not None:
+                budget.sends.new_press()
             with _timed(budget, "reopen"):
-                await opener.click(timeout=3000)
+                await opener.click(timeout=self._press_timeout_ms())
                 budget.clicks_succeeded += 1
                 await page.wait_for_timeout(self.settle_ms)
+                if budget.sends is not None:
+                    await budget.sends.finished(page)
             if page.url != pinned:
-                if safe_url(page.url, self.blocked_labels) and len(budget.urls) < 1000:
-                    budget.urls.add(page.url)
-                with _timed(budget, "go_back"):
-                    await self._restore(page, pinned)
+                self._keep_address(page, budget)
+                await self._restore(page, budget, pinned)
                 return None
             log.info("interaction.reopened", control=ancestor["label"][:60], depth=index)
         with _timed(budget, "find_controls"):
@@ -1168,9 +1185,11 @@ class InteractionProbe:
             with _timed(budget, "dialogs"):
                 before_dialogs = {item["id"] for item in await self._open_dialogs(page)}
             refused_before = len(budget.refused)
+            if budget.sends is not None:
+                budget.sends.new_press()
             budget.remaining -= 1
             with _timed(budget, "click"):
-                await locator.click(timeout=3000)
+                await locator.click(timeout=self._press_timeout_ms())
             budget.clicks_succeeded += 1
             budget.operated_keys.add(self._interaction_key(control, pinned))
             with _timed(budget, "wait"):
@@ -1181,6 +1200,8 @@ class InteractionProbe:
                         timeout=max(1000, self.settle_ms),
                     )
                 await page.wait_for_timeout(self.settle_ms)
+                if budget.sends is not None:
+                    await budget.sends.finished(page)
             # What the guard stopped this click doing, for its log line. A
             # request the page sends after the wait is named on the next
             # click's line instead.
@@ -1190,8 +1211,7 @@ class InteractionProbe:
             # it landed on belongs to the crawl frontier, which owns scope,
             # robots, and rate limiting. Undo it and carry on where we were.
             if page.url != pinned:
-                if safe_url(page.url, self.blocked_labels) and len(budget.urls) < 1000:
-                    budget.urls.add(page.url)
+                self._keep_address(page, budget)
                 log.info(
                     "interaction.clicked",
                     control=label[:60],
@@ -1200,8 +1220,12 @@ class InteractionProbe:
                     outcome="navigated",
                     **tried,
                 )
-                with _timed(budget, "go_back"):
-                    await self._restore(page, pinned)
+                if path and budget.sends is not None and budget.sends.loaded_page:
+                    # The next panel's button can look the same and load
+                    # another page: each homework's panel has its own
+                    # "Continue". Bounded by the panels, each opened once.
+                    budget.seen_keys.discard(self._interaction_key(control, pinned))
+                await self._restore(page, budget, pinned)
                 return True
 
             with _timed(budget, "page_hash"):
@@ -1355,8 +1379,7 @@ class InteractionProbe:
             )
             # If the failure left the browser somewhere else, get back.
             if page.url != pinned:
-                with _timed(budget, "go_back"):
-                    await self._restore(page, pinned)
+                await self._restore(page, budget, pinned)
             return True
 
     async def _open_dialogs(self, page: Frame) -> list[dict[str, Any]]:
@@ -1638,7 +1661,30 @@ class InteractionProbe:
             budget.capture_bytes += len(blob)
             budget.captures[state_key] = capture
 
-    async def _restore(self, page: Frame, pinned: str) -> None:
+    def _press_timeout_ms(self) -> int:
+        """How long a press may wait for its button to stop moving.
+
+        Longer when presses may send: a button that starts something is worth
+        waiting for. A scan tab can draw about once a second, and a panel
+        still sliding in then ran one homework's "Continue" out of 3 seconds
+        (seen on a real class, 2026-12-22).
+        """
+        return 3000 if self.may_send is None else 10_000
+
+    def _keep_address(self, page: Frame, budget: _Budget) -> None:
+        """Give the page a press opened to the crawl, which checks its scope."""
+        sends = budget.sends
+        address = sends.opened_at(page.url) if sends is not None else page.url
+        if sends is not None and sends.refused_write and not sends.loaded_page:
+            # The app moved on by itself after something it sent was refused:
+            # that homework went to its own "#/error" page, which a person
+            # would not meet, and the report then held an error page.
+            log.info("interaction.address_not_kept", reason="refused_write")
+            return
+        if safe_url(address, self.blocked_labels) and len(budget.urls) < 1000:
+            budget.urls.add(address)
+
+    async def _restore(self, page: Frame, budget: _Budget, pinned: str) -> None:
         """Return the browser to the page we are probing.
 
         Best-effort by design: if we cannot get back, the next sweep's
@@ -1647,11 +1693,22 @@ class InteractionProbe:
         which has already produced its load-state evidence. A frame that
         went elsewhere is left there, by the same rule: going back in the
         page's history could undo more than the frame's step.
+
+        A page that a press loaded by sending something is not gone back
+        from: the step before it can be the page that did the sending. The
+        page being probed is opened again, with time for its app to draw it.
         """
         if page.parent_frame is not None:
             return
-        with contextlib.suppress(Exception):
-            await page.page.go_back(timeout=5000, wait_until="domcontentloaded")
-        if page.url != pinned:
-            with contextlib.suppress(Exception):
-                await page.goto(pinned, timeout=10000, wait_until="domcontentloaded")
+        loaded = budget.sends is not None and budget.sends.loaded_page
+        with _timed(budget, "go_back"):
+            if not loaded:
+                with contextlib.suppress(Exception):
+                    await page.page.go_back(timeout=5000, wait_until="domcontentloaded")
+            if page.url != pinned:
+                with contextlib.suppress(Exception):
+                    await page.goto(pinned, timeout=10000, wait_until="domcontentloaded")
+            if loaded:
+                with contextlib.suppress(Exception):
+                    await page.wait_for_load_state("networkidle", timeout=10000)
+                await page.wait_for_timeout(self.settle_ms)

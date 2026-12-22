@@ -10,6 +10,13 @@ merge.
 
 ### Added
 
+- New scan: **Let the buttons it presses send to this site**, under **Open
+  menus, tabs, and pop-up windows (Click-Through)**, reaches pages that open
+  only after a button sends something, such as an online homework after
+  "Launch" and "Continue". Off by default: the site may act on every button
+  Axcess presses. Buttons named Submit, Save, Delete, or Pay are still never
+  pressed. In the sign-in form too, and in `axcess scan start` as
+  `--let-buttons-send`.
 - New scan: under **Check the documents the pages link to**, choose how many
   documents the scan downloads with **Maximum documents to download** (200
   unless changed, up to 20,000), or turn on **Download every document it
