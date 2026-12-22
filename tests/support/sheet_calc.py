@@ -80,7 +80,7 @@ def _divide(left: Any, right: Any) -> float:
 
 # Loosest first, as a spreadsheet binds them.
 _OPERATORS: list[dict[str, Callable[[Any, Any], Any]]] = [
-    {"=": _same},
+    {"=": _same, "<=": lambda left, right: _number(left) <= _number(right)},
     {"&": lambda left, right: _text(left) + _text(right)},
     {
         "-": lambda left, right: operator.sub(_number(left), _number(right)),
@@ -186,6 +186,13 @@ class _Formula:
             if isinstance(test, SheetError):
                 return test
             return then if _scalar(test) else otherwise
+        if name == "COUNTA" and isinstance(arguments[0], SheetError):
+            # An error is one value to COUNTA, in Excel and in Google Sheets.
+            # So IFERROR around COUNTA never sees it.
+            return 1
+        if name == "ISNUMBER":
+            [value] = arguments
+            return type(_scalar(value)) in (int, float)
         function = getattr(self, f"_{name.lower()}", None)
         if function is None:
             raise NotImplementedError(name)
@@ -212,7 +219,11 @@ class _Formula:
 
     @staticmethod
     def _index(table: Grid, row: Any, column: Any) -> Any:
-        return table[int(_number(row)) - 1][int(_number(column)) - 1]
+        """One cell of ``table``, or its whole column for row 0."""
+        r, c = int(_number(row)), int(_number(column))
+        if not (0 <= r <= len(table) and 1 <= c <= len(table[0])):
+            raise SheetError("#REF!")
+        return [[cells[c - 1]] for cells in table] if r == 0 else table[r - 1][c - 1]
 
     @staticmethod
     def _counta(cells: Grid) -> int:

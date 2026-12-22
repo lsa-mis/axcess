@@ -1,0 +1,160 @@
+# Best practices: the page to cite for a problem no WCAG criterion covers.
+#
+# Read by audit/exports/lsa_report.py for the LSA audit report: the "ARIA and
+# best practices" list on its Reference sheet, the Criterion drop-down lists,
+# and the Category, Criterion and Info of an issue type with no WCAG criterion.
+# The developer asked for it (2026-12-22): an ARIA link where there is no WCAG
+# guideline, links for best practices too, and all of them ready in the form.
+#
+# Grouped by the form's categories, in its order (Reference, row 4). The LSA
+# team put its own landmark row under Navigation and Consistency, so every
+# landmark is there. The others are where the nearest WCAG criterion is.
+#
+# Each key is an issue key as the Issues table builds it (axe:<rule>,
+# markup:<rule>), or "image" for every image result with no criterion.
+#
+#   words   The link's words: who wrote the page, then what it is about.
+#   page    W3C's page that says it. One of ARIA's own if there is one: the
+#           Authoring Practices Guide, or a W3C standard (WAI-ARIA 1.2; 1.3 is a
+#           draft). If not, a W3C tutorial or a WCAG technique.
+#           No words and no page: W3C has none, so the file links Deque's.
+#   name    Only for one that is not an axe rule, as are the next two.
+#   impact, affects
+#           Only for "image", which has no one guidance card to take them from.
+#
+# An axe rule's name is axe's own (rules/axe_rules.json). It is also the
+# heading of the rule's page at Deque University, which the file links beside
+# W3C's, and it is how the team wrote its landmark row. Like a WCAG
+# criterion's name, it cites what another group wrote, so it is not reworded.
+#
+# Each page was read on 2026-12-22 and says what its rule checks. The comment
+# under a key gives that in other words. A page that is only about the same
+# subject does not count: ARIA's guide to keyboard shortcuts warns about keys the
+# browser uses, and not about two elements that share a key.
+#
+# Left out: axe:frame-tested. It says that Axcess could not check a frame, which
+# is not a practice a site can break.
+# tests/unit/test_best_practices.py checks that no other rule is missing.
+
+Instructions:
+  axe:label-title-only:
+    # A name taken from a title or a placeholder is a last resort, and a poor one.
+    words: 'ARIA: Names from titles and placeholders'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/names-and-descriptions/#naming_with_fallback
+
+Keyboard and other Input:
+  axe:tabindex:
+    # Do not use a tabindex above 0.
+    words: 'ARIA: Tab sequence'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/#kbd_general_between
+  axe:accesskeys: {}
+
+Navigation and Consistency:
+  axe:region:
+    # Put everything people can perceive in a landmark.
+    words: 'ARIA: Landmark regions'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/#generalprinciplesoflandmarkdesign
+  axe:landmark-one-main:
+    # Every page has one main landmark.
+    words: 'ARIA: Main landmark'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/#aria_lh_main
+  axe:landmark-no-duplicate-main:
+    # The same: one, not two.
+    words: 'ARIA: Main landmark'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/#aria_lh_main
+  axe:landmark-main-is-top-level:
+    # It is not inside another landmark.
+    words: 'ARIA: Main landmark'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/#aria_lh_main
+  axe:landmark-no-duplicate-banner:
+    # A page can have one banner.
+    words: 'ARIA: Banner landmark'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/#aria_lh_banner
+  axe:landmark-banner-is-top-level:
+    # It is not inside another landmark.
+    words: 'ARIA: Banner landmark'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/#aria_lh_banner
+  axe:landmark-complementary-is-top-level:
+    # It is not inside another landmark.
+    words: 'ARIA: Complementary landmark'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/#aria_lh_complementary
+  axe:landmark-no-duplicate-contentinfo:
+    # A page can have one contentinfo.
+    words: 'ARIA: Contentinfo landmark'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/#aria_lh_contentinfo
+  axe:landmark-contentinfo-is-top-level:
+    # It is not inside another landmark.
+    words: 'ARIA: Contentinfo landmark'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/#aria_lh_contentinfo
+  axe:landmark-unique:
+    # Two landmarks of one kind each need a name of their own.
+    words: 'ARIA: Landmark names'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/#aria_lh_step3
+
+Semantics and Structure:
+  axe:page-has-heading-one:
+    # The most important heading is the h1.
+    words: 'W3C: Heading levels'
+    page: https://www.w3.org/WAI/tutorials/page-structure/headings/#heading-ranks
+  axe:heading-order:
+    # Avoid skipping a heading level.
+    words: 'W3C: Heading levels'
+    page: https://www.w3.org/WAI/tutorials/page-structure/headings/#heading-ranks
+  axe:empty-heading:
+    # A heading must have a name, which is its text.
+    words: 'ARIA: Heading role'
+    page: https://www.w3.org/TR/wai-aria-1.2/#heading
+  axe:skip-link:
+    # Following the link moves focus to the main content.
+    words: 'W3C: Skip link (technique G1)'
+    page: https://www.w3.org/WAI/WCAG22/Techniques/general/G1
+  axe:empty-table-header:
+    # A column header must have a name, which is its text.
+    words: 'ARIA: Column header role'
+    page: https://www.w3.org/TR/wai-aria-1.2/#columnheader
+  axe:scope-attr-valid:
+    # scope goes on a th, with one of four values.
+    words: 'W3C: Table scope (technique H63)'
+    page: https://www.w3.org/WAI/WCAG22/Techniques/html/H63
+  axe:table-duplicate-name:
+    # A summary does not repeat the caption.
+    words: 'W3C: Table caption and summary'
+    page: https://www.w3.org/WAI/tutorials/tables/caption-summary/
+  axe:aria-allowed-role:
+    # A table of the roles each HTML element can have.
+    words: 'ARIA: Roles each element allows'
+    page: https://www.w3.org/TR/html-aria/#docconformance
+  axe:presentation-role-conflict:
+    # What makes a browser ignore role="none", such as being focusable.
+    words: 'ARIA: Presentational role conflicts'
+    page: https://www.w3.org/TR/wai-aria-1.2/#conflict_resolution_presentation_none
+  axe:aria-text: {}
+  axe:aria-dialog-name:
+    # A dialog must have a name.
+    words: 'ARIA: Dialog role'
+    page: https://www.w3.org/TR/wai-aria-1.2/#dialog
+  axe:aria-treeitem-name:
+    # A tree item must have a name.
+    words: 'ARIA: Tree item role'
+    page: https://www.w3.org/TR/wai-aria-1.2/#treeitem
+  markup:markup-title-repeats-text:
+    # A title becomes the description, which is read as well as the name.
+    name: 'Title should not repeat the visible text'
+    words: 'ARIA: Descriptions from titles'
+    page: https://www.w3.org/WAI/ARIA/apg/practices/names-and-descriptions/#describing_with_title
+
+Text Alternatives:
+  axe:image-redundant-alt:
+    # Text beside the image already says it: use an empty alt.
+    words: 'W3C: Image with text beside it'
+    page: https://www.w3.org/WAI/tutorials/images/decorative/#example-3-image-with-adjacent-text-alternative
+  image:
+    # What the image is for decides its alt text, starting with any words in it.
+    name: "Alt text should fit the image's purpose"
+    words: 'W3C: Alt text decision tree'
+    page: https://www.w3.org/WAI/tutorials/images/decision-tree/
+    impact: 'Screen reader users miss what the image says, or hear words they do not need.'
+    affects: [vision]
+
+User Controls:
+  axe:meta-viewport-large: {}
