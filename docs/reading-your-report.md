@@ -506,7 +506,7 @@ occurrences not checked yet, and closed issue types are left out and counted.
 | Issues Overview | The tester | The form's columns, one row for each issue type to report, most important first, then 10 empty rows for problems found by hand. Category, Criterion and Severity have drop-down lists. |
 | A sheet for one issue type, such as "I01 Text does not stand out" | The tester | Only for an issue type with more than three occurrences to report. One row for each, open ones first: the page, where it shows, the element, the issue notes, what the check reported, and the status. |
 | Criterion details, Criterion lists | Nobody needs to open them | What the Criterion list and the last three columns of Issues Overview read. Do not edit them. |
-| Reference | The tester | The form's lists of categories, WCAG criteria and severity levels. The drop-down lists read it, so do not edit it. |
+| Reference | The tester | The form's lists of categories, WCAG criteria and severity levels. The drop-down lists read them, so do not edit them. Below them, ARIA and best practices: a list with links, for a problem with no WCAG criterion. |
 | AI agent data | An AI agent or a script | One row for each place, up to 10 for each issue type, open ones first. One fact in each cell, with the column names in row 1. |
 | About this file | Both | How the scan ran, which checks found something, Click-Through's limits, what the file left out, and what each column of AI agent data means. |
 
@@ -522,11 +522,12 @@ On Issues Overview:
   (Alfa) has "(Alfa)" after its name, because the rule check (axe) can have
   found the same problem.
 - **Category** comes from the Reference sheet's category for the issue
-  type's WCAG criterion. It is empty when the form's lists have none.
-- **Criterion** is the WCAG criterion the issue type fails. Its list shows
-  only the criteria of the row's Category, as in the
-  [ITS technical review](#its-technical-review), so choose the Category
-  first. You can type a criterion the list does not have.
+  type's WCAG criterion or best practice. It is empty when the form's lists
+  have none.
+- **Criterion** is the WCAG criterion the issue type fails. When there is
+  none, it is the best practice the issue type breaks. Its list shows the
+  WCAG criteria of the row's Category, then its best practices, so choose
+  the Category first. You can type one the list does not have.
 - **Severity** comes from the same list as the ITS technical review, and
   is empty when Axcess cannot tell. The severity table under
   [ITS technical review](#its-technical-review) explains each level.
@@ -546,11 +547,34 @@ On Issues Overview:
 - **Info**, **Impact** and **Most affects people who are/have**, the last
   three columns, fill themselves in from the Criterion: a link to a page
   about it, what it means for people, and who it affects. They work on the
-  empty rows too: choose a Category, then a Criterion. A best practice with
-  no criterion has Axcess's own words there, which do not change.
+  empty rows too: choose a Category, then a Criterion.
 - The yellow box at the top says what the scan did. The form's list of
   checks a tester does by hand (keyboard, screen reader, zoom) sits beside
   it, under "Test by hand", because a scan does none of them.
+
+**ARIA and best practices.** Some problems break no WCAG criterion, such as a
+page with no main content region. The report still gives you a page to cite.
+**Info** has one link, because a cell can hold only one. It is the first of
+these there is:
+
+1. The page about the WCAG criterion, from the World Wide Web Consortium
+   (W3C), who write WCAG.
+2. W3C's page about [ARIA](glossary.md#aria), its rules for names and roles in
+   page code. For the main content region: "ARIA: Main landmark".
+3. Another W3C page, such as a tutorial: "W3C: Heading levels".
+4. The page from Deque, who make the rule check (axe): "Deque: accesskeys".
+
+The **Reference** sheet lists every best practice Axcess can find, under its
+Category, with W3C's link and Deque's link side by side. You can sort and
+filter that list. Most of the names are Deque's, so you can search for them.
+Use it for a problem you find by hand, too.
+
+A best practice is not a WCAG failure. **Notes** says "Best practice" for it,
+and AI agent data says that there is no WCAG criterion.
+
+If Axcess could not tell what an image with words is for, the row links W3C's
+alt text decision tree. Follow it, and choose a WCAG criterion if one fits,
+such as 1.1.1 for an image with no alt text.
 
 **Suggested alt text.** If you had the local AI model suggest alt text on
 the Images tab, for one image or for all of them (see

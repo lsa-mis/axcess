@@ -111,6 +111,7 @@ src/audit/
     wcag_coverage.yaml        per-criterion coverage matrix (WCAG 2.2 A and AA)
     audit_report.yaml         issue cards: titles, why it matters, fix steps
     lsa_report.yaml           the same cards in a few words, for the LSA audit report
+    best_practices.yaml       the page to cite where there is no WCAG criterion (ARIA, W3C)
     remediation.yaml          image hints keyed on (classification, adequacy)
     analyzer_models.yaml      model picks for the AI checks
 

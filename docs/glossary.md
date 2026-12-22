@@ -261,6 +261,15 @@ accessible web content. Axcess checks against WCAG 2.2.
 One testable requirement in WCAG, numbered like 1.4.3 (Contrast Minimum).
 WCAG 2.2 has 55 success criteria at Levels A and AA.
 
+### ARIA
+
+Accessible Rich Internet Applications: page code that tells a
+[screen reader](#screen-reader) what an element is, what it is called and what
+state it is in, such as `role="dialog"` or `aria-label`. The W3C, who also
+write WCAG, publish its rules and a guide to using it well. The
+[LSA audit report](#lsa-audit-report) links them for a
+[best practice](#best-practice).
+
 ### Alt text
 
 The written description of an image that [screen readers](#screen-reader) read
@@ -311,7 +320,8 @@ can choose A or AAA when you start a scan.
 A result that is good practice but not tied to a WCAG success criterion,
 labeled Best practice. When a rule engine finds one, Axcess lists it with
 [Mostly sure](#mostly-sure) issues, so fix the WCAG ones first and treat Best
-practice items as recommended.
+practice items as recommended. The [LSA audit report](#lsa-audit-report) gives
+a page to cite for each: [ARIA](#aria)'s if there is one.
 
 ## Coverage
 
@@ -856,7 +866,9 @@ Web Accessibility Team's cover sheet, a summary, a sheet for a tester (Issues
 Overview, one row for each issue type) and a sheet for an AI agent (AI agent
 data, one row for each place). An issue type with more
 than three occurrences to report also gets a sheet of its own, which lists
-them all. Its texts are short: Axcess has the full guidance. It shows the alt
+them all. Its texts are short: Axcess has the full guidance. Each row links a
+page about its WCAG criterion, or about its [best practice](#best-practice)
+when it has none. It shows the alt
 text the [local AI model](#local-ai-model) suggested for an image, when there
 is one. Its About this file sheet says what the scan covered and what the
 file left out. Before you give it to an AI agent, download it as a
