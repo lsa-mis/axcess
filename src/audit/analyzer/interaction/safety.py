@@ -107,7 +107,7 @@ class Sends:
     it misses what the site shows only in the tab that was pressed: the
     homework's questions, and on that site every homework but the last one
     started.
-    Branch ``follow-buttons`` checks those in the same tab.
+    Reaching those would mean checking them in the tab where they opened.
 
     New tabs and every other write stay blocked.
     """

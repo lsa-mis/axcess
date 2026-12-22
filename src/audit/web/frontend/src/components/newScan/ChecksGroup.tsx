@@ -162,7 +162,7 @@ export default function ChecksGroup({ settings, update, policy, capabilities, er
                 examples, before the reader turns it on (SC 3.3.2 Labels or
                 Instructions, Level A). Rejected: on for every scan, which would
                 press real buttons on sites nobody meant to change; and a box
-                to name the buttons (branch follow-buttons), which reached more
+                to name the buttons (built and dropped, 2026-12-22), which reached more
                 pages but asked the reader to know every button's name first. */}
             {clickThroughOn && (
               <SwitchRow
