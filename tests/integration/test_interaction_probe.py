@@ -955,11 +955,11 @@ async def test_a_frame_reports_only_what_a_click_revealed(page, axe) -> None:  #
     assert "image-alt" not in rules
 
 
-# The pattern a sign-in scan met on 2026-12-21, cut down: a one-time question
-# whose "No" shows the class's buttons, an "Archive Class" dialog built anew
-# each time it opens that hides the rest of the page (aria-hidden, as modal
-# dialog libraries do), and a "Launch" button after it. This page is ours, so
-# it shows what the log says, not that the real page behaves this way.
+# Real page, cut down: a class page in a sign-in scan (2026-12-22). A one-time
+# question whose "No" shows the class's buttons, an "Archive Class" dialog
+# (ng-bootstrap) built anew each time it opens that hides the rest of the page
+# with aria-hidden, and a "Launch" button after it. The scan's log showed the
+# reopened dialog still open and "Launch" hidden behind it, never pressed.
 _LOST_BUTTON_PAGE = """
     <div id="app">
       <div id="question"><p>Do you have the textbook?</p><button id="no">No</button></div>
@@ -982,6 +982,9 @@ _LOST_BUTTON_PAGE = """
         document.body.append(dialog);
         app.setAttribute('aria-hidden', 'true');
       }
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') document.querySelector('.close')?.click();
+      });
       document.getElementById('no').onclick = () => {
         document.getElementById('question').remove();
         document.getElementById('cards').innerHTML =
@@ -994,28 +997,58 @@ _LOST_BUTTON_PAGE = """
 """
 
 
-async def test_a_lost_control_is_logged_with_why_it_was_lost(page) -> None:  # type: ignore[no-untyped-def]
-    """The log names the dialog left open and what hid the button, not only "unreachable"."""
+async def test_a_dialog_opened_again_is_closed_before_the_next_control(page) -> None:  # type: ignore[no-untyped-def]
+    """The copy a nested click reopened must not hide the buttons after it."""
     await page.set_content(_LOST_BUTTON_PAGE)
+    with capture_logs() as logs:
+        result = await InteractionProbe(axe=_NoopAxe(), settle_ms=10).run(page)  # type: ignore[arg-type]
+
+    assert await page.evaluate("window.launched") == ["launch"]
+    assert await page.evaluate("document.querySelectorAll('[role=dialog]').length") == 0
+    assert result.dialogs_stuck == 0
+    assert not [e for e in logs if e["event"] == "interaction.unreachable"]
+
+
+async def test_a_dialog_that_fades_out_slowly_is_not_called_stuck(page) -> None:  # type: ignore[no-untyped-def]
+    """The same class page: the dialog outlived one settle, then closed."""
+    await page.set_content(
+        _LOST_BUTTON_PAGE.replace(
+            "dialog.remove(); app.removeAttribute('aria-hidden');",
+            "setTimeout(() => { dialog.remove(); app.removeAttribute('aria-hidden'); }, 1200);",
+        )
+    )
+    result = await InteractionProbe(axe=_NoopAxe(), settle_ms=100).run(page)  # type: ignore[arg-type]
+    assert result.dialogs_stuck == 0
+    assert await page.evaluate("window.launched") == ["launch"]
+
+
+async def test_a_lost_control_is_logged_with_why_it_was_lost(page) -> None:  # type: ignore[no-untyped-def]
+    """The log says what hid the control and what became of the way to it."""
+    await page.set_content("""
+        <div id="app">
+          <button id="no">No</button><div id="cards"></div>
+        </div>
+        <script>
+          document.getElementById('no').onclick = () => {
+            document.getElementById('no').remove();
+            document.getElementById('cards').innerHTML =
+              '<button id="hide">Show details</button><button id="launch">Launch</button>';
+            document.getElementById('hide').onclick = () =>
+              document.getElementById('app').setAttribute('aria-hidden', 'true');
+          };
+        </script>
+    """)
     with capture_logs() as logs:
         await InteractionProbe(axe=_NoopAxe(), settle_ms=10).run(page)  # type: ignore[arg-type]
 
-    left_open = [e for e in logs if e["event"] == "interaction.dialog_left_open"]
-    assert [(e["control"], e["dialogs"], e["dialog"]) for e in left_open] == [
-        ("Archive Class", 1, "Archive class")
-    ]
-    lost = [
-        e
-        for e in logs
-        if e["event"] == "interaction.unreachable" and e["control"] == "Launch Graphing Homework"
-    ]
-    assert len(lost) == 1
+    lost = [e for e in logs if e["event"] == "interaction.unreachable"]
+    assert [e["control"] for e in lost] == ["Launch"]
     assert lost[0]["at_locator"] == 1
     assert lost[0]["at_locator_state"] == "aria_hidden"
     assert lost[0]["same_name_state"] == "aria_hidden"
     assert lost[0]["hidden_by"] == "div#app"
     assert lost[0]["path"] == ["No: gone"]
-    assert lost[0]["open_dialogs"] == 1
+    assert lost[0]["open_dialogs"] == 0
     assert lost[0]["on_start_page"] is True
     assert lost[0]["clicks_left"] > 0
 

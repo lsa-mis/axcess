@@ -342,6 +342,9 @@ _OPEN_DIALOGS_JS = (
 """
 )
 
+# How long a dialog may take to go after Escape or its close control.
+_DIALOG_CLOSE_MS = 3000
+
 # Only unambiguously dismissive names. "OK", "Done" and "Continue" are left
 # out on purpose: on a confirmation dialog those are the button that performs
 # the action, and pressing one to tidy up the DOM is exactly the consequential
@@ -543,9 +546,6 @@ class _Budget:
     #: What the safety guard stopped, in order, for the log only: each
     #: click's ``interaction.clicked`` line names what it tried to do.
     refused: list[RefusedRequest] = field(default_factory=list)
-    #: Dialogs already named in an ``interaction.dialog_left_open`` line, so
-    #: the controls above the one that left it open do not name it again.
-    left_open_logged: set[str] = field(default_factory=set)
     #: url -> the first link seen there after a click, with that click's
     #: control. Bounded like ``urls``.
     revealed_links: dict[str, RevealedLink] = field(default_factory=dict)
@@ -1313,32 +1313,23 @@ class InteractionProbe:
             # unverified Escape is how a sweep ends up reporting clicks that
             # only ever hit an overlay. Dialogs the nested sweep already
             # closed need nothing further.
+            #
+            # Every modal dialog that was not open before this click, not only
+            # the ones the click itself opened (``opened``). To reach a
+            # dialog's next button after its "Close", the nested sweep opens
+            # it again (``_reopen_path``), and a library that builds a new
+            # element each time gives that copy an identity ``opened`` never
+            # held. Left open, it hid the rest of the page (aria-hidden) and
+            # every later control was lost: a sign-in scan on 2026-12-22
+            # never pressed a class page's two "Launch" buttons for this.
             with _timed(budget, "dialogs"):
-                still_open = {item["id"] for item in await self._open_dialogs(page)}
-                for dialog in [item for item in opened if item["id"] in still_open]:
+                for dialog in await self._open_dialogs(page):
+                    if dialog["id"] in before_dialogs:
+                        continue
                     if not await self._dismiss_dialog(
                         page, budget, dialog, opener=label, depth=depth
                     ):
                         return True
-                # Diagnostic: a modal dialog still open now that was not open
-                # before this click. Only the dialogs the click itself opened
-                # are closed above, so one that a nested click opened again
-                # (``_reopen_path``) stays, and everything behind it is hidden
-                # from the controls still to come.
-                left_open = [
-                    item
-                    for item in await self._open_dialogs(page)
-                    if item["id"] not in before_dialogs | budget.left_open_logged
-                ]
-            if left_open:
-                budget.left_open_logged.update(item["id"] for item in left_open)
-                log.info(
-                    "interaction.dialog_left_open",
-                    control=label[:60],
-                    depth=depth,
-                    dialogs=len(left_open),
-                    dialog=(left_open[0]["label"] or left_open[0]["selector"])[:80],
-                )
 
             # Close the state we opened so the next sibling is reachable.
             # Escaping every nested click can close the ancestor menu and
@@ -1395,8 +1386,24 @@ class InteractionProbe:
         attempts: list[str] = []
 
         async def still_open() -> bool:
-            await page.wait_for_timeout(self.settle_ms)
-            return any(item["id"] == dialog["id"] for item in await self._open_dialogs(page))
+            # Up to _DIALOG_CLOSE_MS, looking each settle: a dialog fades out
+            # before it goes, and a scan tab that draws one frame a second
+            # (measured 2026-12-22) took longer than one settle to finish. It
+            # was called stuck, and the page's sweep stopped, for a dialog
+            # that Escape had closed. A dialog that is really stuck costs
+            # this wait once per way of closing it, then the page stops.
+            waited = 0
+            while True:
+                await page.wait_for_timeout(self.settle_ms)
+                waited += max(self.settle_ms, 50)
+                if not any(item["id"] == dialog["id"] for item in await self._open_dialogs(page)):
+                    break
+                if waited >= _DIALOG_CLOSE_MS:
+                    return True
+            log.info(
+                "interaction.dialog_closed", opener=opener[:60], depth=depth, attempted=attempts
+            )
+            return False
 
         with contextlib.suppress(Exception):
             await page.page.keyboard.press("Escape")
