@@ -619,6 +619,16 @@ export const SCAN_NOT_FINISHED_LABEL = "Not finished";
 export const SCAN_WAITING_LABEL = "Waiting for connection";
 
 /**
+ * The status of a running scan held at a bot check until a person passes it
+ * in the scan's browser window (audit/crawler/bot_check_pause.py). "For you",
+ * because this one wait does not end by itself: the badge says someone has to
+ * act, and the scan's page says what to do. Rejected: "Bot check", which
+ * names the cause and not that anything is asked. Mirrors
+ * `SCAN_BOT_CHECK_LABEL` in src/audit/labels.py.
+ */
+export const SCAN_BOT_CHECK_LABEL = "Waiting for you";
+
+/**
  * A scan's status in words, telling "Not finished" from "Stopped", and
  * "Waiting for connection" from "Scanning".
  */

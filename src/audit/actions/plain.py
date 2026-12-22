@@ -39,6 +39,7 @@ from audit.labels import (
     MANUAL_RESULT_LABEL,
     REVIEW_DECISION_LABEL,
     REVIEW_LANE_LABELS,
+    SCAN_BOT_CHECK_LABEL,
     SCAN_END_LABEL,
     SCAN_NOT_FINISHED_LABEL,
     SCAN_STATUS_LABEL,
@@ -128,6 +129,8 @@ def _scan_status(report: dict[str, Any]) -> str:
         return SCAN_NOT_FINISHED_LABEL
     if report["status"] == "running" and report.get("waiting_for_connection"):
         return SCAN_WAITING_LABEL
+    if report["status"] == "running" and report.get("waiting_for_bot_check"):
+        return SCAN_BOT_CHECK_LABEL
     return SCAN_STATUS_LABEL.get(report["status"], text(report["status"]))
 
 
@@ -182,6 +185,12 @@ def report(_given: Any, result: Any) -> Iterator[str]:
     limit = coverage["page_limit"]
     yield f"Report #{result['id']}: {text(result['seed_url'])}"
     yield f"Status: {_scan_status(result)}"
+    if result.get("waiting_for_bot_check"):
+        yield (
+            "A bot check stopped a page. A person passes it in the scan's browser window on this "
+            "computer, and the scan goes on by itself. If it cannot be passed: "
+            f"axcess scan skip-bot-checks {result['id']}"
+        )
     if result["status"] != "running":
         yield f"How it ended: {SCAN_END_LABEL.get(coverage['ended'], text(coverage['ended']))}"
     yield f"Pages visited: {coverage['pages_visited']:,}"
@@ -614,6 +623,14 @@ def scan_line(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
 
 def waiting_cancelled(given: catalogue.WaitingScan, result: Any) -> Iterator[str]:
     yield f"Waiting scan {given.waiting} is cancelled. It will not start."
+    yield f"In the app: {result['app_address']}"
+
+
+def bot_checks_skipped(given: catalogue.OneReport, result: Any) -> Iterator[str]:
+    yield (
+        f"The scan of report #{given.report} goes on. It will not wait at another bot check. "
+        "Pages a bot check stops are listed, and Continue scan tries them again."
+    )
     yield f"In the app: {result['app_address']}"
 
 

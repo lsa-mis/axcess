@@ -215,6 +215,11 @@ SCAN_NOT_FINISHED_LABEL = "Not finished"
 #: in ``terms.ts``.
 SCAN_WAITING_LABEL = "Waiting for connection"
 
+#: A running scan held until a person passes a bot check in its window
+#: (``audit.crawler.bot_check_pause``). Mirrors ``SCAN_BOT_CHECK_LABEL`` in
+#: ``terms.ts``.
+SCAN_BOT_CHECK_LABEL = "Waiting for you"
+
 SCAN_END_LABEL: dict[str, str] = {
     "running": "Still scanning",
     "all_found": "Visited every page it was allowed to",

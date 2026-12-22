@@ -69,7 +69,7 @@ from audit.analyzer.model_registry import get_pick
 from audit.analyzer.semantic.registry import supported_criteria
 from audit.blob_store import BlobStore
 from audit.config import Settings, get_settings
-from audit.crawler import live_progress, url_policy
+from audit.crawler import bot_check_pause, live_progress, url_policy
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.orchestrator import (
     CrawlConfig,
@@ -3341,6 +3341,15 @@ def create_app(
         # ``stopped``: false when there was nothing to stop, so a caller that
         # cannot see the report (``axcess scan stop``) does not claim it did.
         return JSONResponse({"ok": True, "stopped": running})
+
+    @app.post("/api/scans/{scan_id:int}/bot-check/skip")
+    async def api_skip_bot_checks(scan_id: int) -> JSONResponse:
+        """End a running scan's wait at a bot check, unpassed. The scan goes
+        on and does not wait at another (``audit.crawler.bot_check_pause``)."""
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+        # ``skipped``: false when it was not waiting, as Stop's ``stopped``.
+        return JSONResponse({"ok": True, "skipped": bot_check_pause.skip(scan_id)})
 
     @app.get("/api/scan-queue", response_model=ScanQueueView)
     async def api_scan_queue() -> JSONResponse:

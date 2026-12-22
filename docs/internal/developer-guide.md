@@ -180,7 +180,10 @@ not visit and the documents it did not check (`--max-pages`, `--max-depth`,
 one out). While a scan runs, `scan start` and `scan continue` put the new
 one in line instead of refusing it: it starts by itself when the scans before
 it end (`audit.web.scan_queue`). `axcess scan waiting` lists the line and
-`axcess scan cancel-waiting 3` takes one out. To try a scan
+`axcess scan cancel-waiting 3` takes one out. A scan with a browser window
+(`--show-browser` or `--minimize-browser`) waits at a bot check for a person
+to pass it there; `axcess scan skip-bot-checks 12` makes it go on without
+passing it. To try a scan
 without touching a real site, run `make fixture-site` and scan
 `http://127.0.0.1:8000/`.
 
@@ -271,6 +274,7 @@ this folder's settings (`make run` has the same), which stops by itself after
 | `axcess scan start example.edu --google-sign-in`, `google-sign-in status`, `google-sign-in start-scan`, `google-sign-in reopen-window`, `google-sign-in cancel`, `google-sign-in show ID` | A scan that checks Google files with your Google sign-in |
 | `axcess scan check-address example.edu/docs/`, `scan alfa-ready`, `scan ai-ready`, `scan sign-in-ready` | What a scan would cover, and which checks can be used here |
 | `axcess scan start https://www.example.edu/ --max-pages 25`, `scan status`, `scan stop 12`, `scan continue 12` | Start a scan, see how far it is, stop it, continue a report that was cut off, stopped or reached a limit, with new limits for that run |
+| `axcess scan skip-bot-checks 12` | Make a scan that waits for a person at a bot check go on without passing it, and not wait at another (since 2026-12-22) |
 | `axcess scan waiting`, `scan cancel-waiting 3` | The scans waiting to start after the running one, in order, and cancelling one before it starts. A scan started while another runs waits in line (since 2026-12-19) |
 | `axcess mcp` | The same actions as tools for an AI agent. The agent's program starts it. For Claude Code: `claude mcp add axcess -- uv --directory /path/to/axcess run axcess mcp` |
 

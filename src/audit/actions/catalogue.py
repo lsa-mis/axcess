@@ -339,8 +339,8 @@ class ContinueScan(ActionInput):
     browser_window: Literal["hidden", "shown", "minimized"] | None = Field(
         default=None,
         description="Where the browser that loads the pages is for this run: hidden, shown, or "
-        "minimized. A shown window may get past a bot check that stopped a hidden one; not every "
-        "check. Default: the report's own.",
+        "minimized. With a shown or minimized window, the scan waits at a bot check for a person "
+        "to pass it in that window. Default: the report's own.",
     )
 
     @model_validator(mode="after")
@@ -1187,10 +1187,15 @@ class ScanChoices(ActionInput):
         "Keep a saved copy of each page. Without one, the page inspector cannot show an "
         "occurrence found after a click.",
     )
-    show_browser: bool | None = _choice("show_browser", "Show the scanning browser window.")
+    show_browser: bool | None = _choice(
+        "show_browser",
+        "Show the scanning browser window. The scan then waits at a bot check for a person to "
+        "pass it in that window. In a public scan, pages share cookies and stored data.",
+    )
     minimize_browser: bool | None = _choice(
         "minimize_browser",
-        "Open the scanning browser but keep its window minimized; turns on show_browser. A "
+        "Open the scanning browser but keep its window minimized; turns on show_browser. The "
+        "window comes up when a person has to pass a bot check. A "
         "sign-in scan then stays in the browser you signed in to.",
     )
     requests_per_second: float | None = _choice(
@@ -1979,6 +1984,7 @@ _SCAN_STATUS_FIELDS = (
     "status",
     "can_continue",
     "waiting_for_connection",
+    "waiting_for_bot_check",
     "started_at",
     "finished_at",
     "coverage",
@@ -2614,6 +2620,18 @@ def _stopped(given: OneReport, answer: Any) -> Any:
     return {
         "report": given.report,
         "stopped": True,
+        "app_address": report_address(given.report),
+    }
+
+
+def _skipped_bot_checks(given: OneReport, answer: Any) -> Any:
+    if not answer["skipped"]:
+        raise RefusedError(
+            f"Report #{given.report} is not waiting at a bot check, so nothing changed."
+        )
+    return {
+        "report": given.report,
+        "skipped": True,
         "app_address": report_address(given.report),
     }
 
@@ -3791,6 +3809,18 @@ ACTIONS: tuple[Action[Any], ...] = (
             "not kept."
         ),
         for_good=True,
+    ),
+    Action(
+        name="scan skip-bot-checks",
+        summary="Skip bot checks: a scan that waits at one goes on without passing it, "
+        "and does not wait at another. A person passes a bot check in the scan's browser window, "
+        "and the scan goes on by itself, so use this only when it cannot be passed.",
+        input=OneReport,
+        method="POST",
+        path="/api/scans/{scan_id:int}/bot-check/skip",
+        missing=_NO_REPORT,
+        result=_skipped_bot_checks,
+        lines=plain.bot_checks_skipped,
     ),
     Action(
         name="scan stop",

@@ -69,6 +69,7 @@ _EVENTS: tuple[tuple[str, re.Pattern[str], str], ...] = tuple(
         ("POST", r"/api/scans", "scan.start"),
         ("POST", _SCAN + r"/continue", "scan.continue"),
         ("POST", _SCAN + r"/cancel", "scan.stop"),
+        ("POST", _SCAN + r"/bot-check/skip", "scan.skip_bot_checks"),
         ("POST", r"/api/scan-queue/(?P<waiting>\d+)/cancel", "scan.cancel_waiting"),
         ("POST", r"/api/local-login-scans", "sign_in.open"),
         ("POST", r"/api/(?:local|google)-sign-ins/[^/]+/start", "scan.start_signed_in"),

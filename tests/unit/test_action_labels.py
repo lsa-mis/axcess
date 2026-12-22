@@ -139,6 +139,16 @@ def test_the_command_says_a_held_scan_is_waiting_for_its_connection() -> None:
     assert plain._scan_status({"status": "running"}) == labels.SCAN_STATUS_LABEL["running"]
 
 
+def test_the_waiting_for_you_label_matches_the_apps() -> None:
+    from audit.actions import plain
+
+    assert f'SCAN_BOT_CHECK_LABEL = "{labels.SCAN_BOT_CHECK_LABEL}"' in TERMS.read_text(
+        encoding="utf-8"
+    )
+    held = {"status": "running", "waiting_for_bot_check": True}
+    assert plain._scan_status(held) == labels.SCAN_BOT_CHECK_LABEL
+
+
 def test_every_label_can_be_typed() -> None:
     assert tuple(STATUS_BY_WORD) == get_args(StatusWord)
     assert tuple(HOW_SURE_BY_WORD) == get_args(HowSureWord)
