@@ -45,6 +45,9 @@ class ScanSummaryModel(BaseModel):
     #: Running, and waiting for its site to answer again after the
     #: connection was lost (``audit.crawler.connection``).
     waiting_for_connection: bool = False
+    #: Running, and waiting for a person to pass a bot check in the scan's
+    #: window (``audit.crawler.bot_check_pause``).
+    waiting_for_bot_check: bool = False
     #: The start address had a ``user:password@``, which Axcess does not
     #: keep, so Continue scan asks for it again (``audit.web.continuing``).
     start_address_sign_in: bool = False

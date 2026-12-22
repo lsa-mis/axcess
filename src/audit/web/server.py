@@ -5527,6 +5527,10 @@ def _scan_row_to_summary(scan: Any, *, can_continue: bool = False) -> dict[str, 
         # crawl; false everywhere else.
         "waiting_for_connection": str(row["status"]) == "running"
         and live_progress.waiting_for_connection(int(row["id"])),
+        # The same, waiting for a person to pass a bot check in the scan's
+        # window (audit.crawler.bot_check_pause).
+        "waiting_for_bot_check": str(row["status"]) == "running"
+        and live_progress.waiting_for_bot_check(int(row["id"])),
         # The start address had a user:password@, which Axcess does not keep:
         # Continue scan asks for it again (``audit.web.continuing``).
         "start_address_sign_in": had_start_sign_in(row.get("config_json")),
@@ -6163,13 +6167,20 @@ def _scan_progress(
     # Wi-Fi would otherwise read as taking an hour more per few pages.
     connection = live_progress.connection(scan_id)
     held = connection is not None and bool(connection["waiting"])
-    if connection is not None and observed_seconds is not None:
-        observed_seconds = max(0, observed_seconds - int(connection["waited_seconds"]))
+    # The same for a scan that waits for a person to pass a bot check in its
+    # window (audit.crawler.bot_check_pause).
+    bot_check = live_progress.bot_check(scan_id)
+    asking = bot_check is not None and bool(bot_check["waiting"])
+    for wait in (connection, bot_check):
+        if wait is not None and observed_seconds is not None:
+            observed_seconds = max(0, observed_seconds - int(wait["waited_seconds"]))
 
     if discovered == 0:
         stage = "starting"
     elif held:
         stage = "waiting_for_connection"
+    elif asking:
+        stage = "waiting_for_bot_check"
     elif leased == 0 and (pending == 0 or (page_limit is not None and pages_saved >= page_limit)):
         # The crawl queue is settled, or the page limit is reached, but the
         # scan row is still running. Either the crawl is still reading the
@@ -6210,6 +6221,17 @@ def _scan_progress(
                 "check_every_seconds": round(float(connection["check_every_seconds"])),
             }
             if connection is not None and held
+            else None
+        ),
+        # Set only while the scan waits for a person at a bot check: the page
+        # that met it, whose check it is, and since when.
+        "bot_check": (
+            {
+                "url": str(bot_check["url"]),
+                "service": bot_check["service"],
+                "since": str(bot_check["since"]),
+            }
+            if bot_check is not None and asking
             else None
         ),
         "recent_pages": [
@@ -6300,9 +6322,10 @@ def _estimate_scan_eta(
     starts at the first stored page.
     """
 
-    if stage == "waiting_for_connection":
+    if stage in ("waiting_for_connection", "waiting_for_bot_check"):
         # No estimate while nothing moves: the wait lasts as long as the
-        # connection is lost, which nothing here can know.
+        # connection is lost, or until a person passes the check, which
+        # nothing here can know.
         return {
             "state": "waiting",
             "min_seconds": None,
