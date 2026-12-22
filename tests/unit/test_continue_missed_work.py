@@ -459,6 +459,119 @@ def test_a_report_with_no_run_recorded_gets_its_first_before_continuing(
     assert [(r["run"], r["ended"]) for r in runs] == [(1, "page_limit")]
 
 
+# --- a run cut off when Axcess closed (2026-12-22) -----------------------------
+
+
+def _cut_off(
+    conn: sqlite3.Connection,
+    *,
+    max_pages: int | None = 5,
+    max_documents: int | None = 3,
+    pages: int = 2,
+    waiting: bool = True,
+    documents: bool = True,
+) -> int:
+    """A run Axcess closed on, after it saved ``pages`` pages."""
+    scan_id = _scan(conn, "interrupted", config={"linked_files_enabled": documents})
+    scan_runs.begin(conn, scan_id, max_pages=max_pages, max_depth=2, max_documents=max_documents)
+    for number in range(pages):
+        _page(conn, scan_id, f"{SEED}{number}")
+    if waiting:
+        queue.enqueue(conn, "fetch", {"scan_id": scan_id, "url": SEED + "next", "depth": 1})
+    return scan_id
+
+
+def test_a_cut_off_run_carries_on_with_what_its_limits_had_left(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    scan_id = _cut_off(tmp_db)
+    checked = _file(tmp_db, scan_id, "done.pdf", None)
+    tmp_db.execute(
+        "UPDATE linked_files SET checked_at = datetime('now', '+1 minute') WHERE id = ?",
+        (checked,),
+    )
+    request = continuing.carry_on(tmp_db, _row(tmp_db, scan_id))
+    assert request is not None
+    assert (request.visit_pages, request.max_pages, request.max_depth) == (True, 3, 2)
+    assert (request.check_documents, request.max_documents) == (True, 2)
+    assert continuing.choice_refusal(request) is None
+
+
+def test_a_cut_off_run_without_limits_carries_on_without_them(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    scan_id = _cut_off(tmp_db, max_pages=None, max_documents=None)
+    request = continuing.carry_on(tmp_db, _row(tmp_db, scan_id))
+    assert request is not None
+    assert (request.all_pages, request.max_pages) == (True, None)
+    assert (request.all_documents, request.max_documents) == (True, None)
+
+
+def test_only_the_run_that_was_cut_off_counts_toward_its_limit(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """A continued run's limit counts the pages that run adds."""
+    scan_id = _cut_off(tmp_db, max_pages=2)
+    tmp_db.execute("UPDATE pages SET fetched_at = datetime('now', '-1 hour')")
+    scan_runs.close_latest(tmp_db, scan_id, ended="page_limit")
+    scan_runs.begin(tmp_db, scan_id, max_pages=10, max_depth=3, max_documents=3)
+    _page(tmp_db, scan_id, SEED + "added")
+    request = continuing.carry_on(tmp_db, _row(tmp_db, scan_id))
+    assert request is not None and (request.max_pages, request.max_depth) == (9, 3)
+
+
+def test_documents_the_person_left_out_stay_out(tmp_db: sqlite3.Connection) -> None:
+    scan_id = _cut_off(tmp_db)
+    request = continuing.carry_on(tmp_db, _row(tmp_db, scan_id), check_documents=False)
+    assert request is not None and not request.check_documents
+
+
+def test_a_run_cut_off_with_only_documents_left_checks_those(tmp_db: sqlite3.Connection) -> None:
+    scan_id = _cut_off(tmp_db, waiting=False)
+    assert continuing.carry_on(tmp_db, _row(tmp_db, scan_id)) is None
+    _file(tmp_db, scan_id, "cut.pdf", "not_checked")
+    request = continuing.carry_on(tmp_db, _row(tmp_db, scan_id))
+    assert request is not None
+    assert (request.visit_pages, request.check_documents) == (False, True)
+
+
+def test_a_run_at_its_page_limit_does_not_carry_on(tmp_db: sqlite3.Connection) -> None:
+    scan_id = _cut_off(tmp_db, max_pages=2)
+    assert continuing.carry_on(tmp_db, _row(tmp_db, scan_id)) is None
+
+
+def test_a_page_cut_off_during_its_checks_is_not_counted_as_done(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """It is saved before its last checks. The next run visits it again, so
+    it must not take two places in the page limit, nor stay unfinished when
+    it was the limit's last page."""
+    scan_id = _cut_off(tmp_db, max_pages=2, pages=1, waiting=False)
+    _page(tmp_db, scan_id, SEED + "half")
+    queue.enqueue(tmp_db, "fetch", {"scan_id": scan_id, "url": SEED + "half", "depth": 1})
+    assert queue.lease(tmp_db, "fetch", 120, scan_id=scan_id) is not None
+    request = continuing.carry_on(tmp_db, _row(tmp_db, scan_id))
+    assert request is not None and (request.visit_pages, request.max_pages) == (True, 1)
+
+
+def test_a_crash_before_any_page_does_not_carry_on(tmp_db: sqlite3.Connection) -> None:
+    """A page that makes Axcess crash must not do it again at every start. A
+    quit is the person's own, so there the scan carries on."""
+    stuck = _cut_off(tmp_db, pages=0)
+    assert continuing.carry_on(tmp_db, _row(tmp_db, stuck), crashed=True) is None
+    assert continuing.carry_on(tmp_db, _row(tmp_db, stuck)) is not None
+    moved = _cut_off(tmp_db, pages=1)
+    assert continuing.carry_on(tmp_db, _row(tmp_db, moved), crashed=True) is not None
+
+
+def test_a_scan_a_person_stopped_does_not_carry_on(tmp_db: sqlite3.Connection) -> None:
+    """Stop empties the queue."""
+    scan_id = _cut_off(tmp_db, waiting=False, documents=False)
+    _known(tmp_db, scan_id, "missed", 1)
+    assert continuing.can_continue_report(tmp_db, _row(tmp_db, scan_id))
+    assert continuing.carry_on(tmp_db, _row(tmp_db, scan_id)) is None
+
+
 @pytest.mark.parametrize("visit_pages", [True, False])
 def test_the_pages_being_loaded_when_axcess_closed_are_free_at_once(
     tmp_db: sqlite3.Connection, visit_pages: bool

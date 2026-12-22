@@ -29,13 +29,19 @@ export const WAITING_SIGN_IN_FORGOTTEN =
   "If you quit Axcess before this scan starts, Axcess forgets it, because it never saves the password in a start address.";
 
 /**
- * The scan that is running when Axcess quits is not put back in line (the
- * developer's choice, 2026-12-22): it stops, and its report waits for
- * Continue scan. Said beside the line so nobody expects it to start again
- * with the waiting scans.
+ * The scan that is running when Axcess quits goes first in line and carries
+ * on when Axcess opens (the developer's choice, 2026-12-22), except one that
+ * used a sign-in: a person must sign in again, with Continue scan.
  */
 export const RUNNING_AT_QUIT =
-  "A scan that is running when you quit stops, and does not start again by itself. Continue scan, on its report, can check the pages it did not get to.";
+  "A scan that is running when you quit carries on first. If it uses a sign-in, it waits for you: select Continue scan to sign in again.";
+
+/** Why an unfinished scan waits for a person, on its bar on Reports. */
+export const NEEDS_SIGN_IN = {
+  site: "Axcess closed before this scan finished. Sign in to the site again to continue it.",
+  google: "Axcess closed before this scan finished. Sign in to Google again to continue it.",
+  address: "Axcess closed before this scan finished. Enter the user name and password again to continue it.",
+} as const;
 
 /** Whether a start address has a user name and password in it. */
 export function hasAddressPassword(url: string): boolean {

@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { checkedCountText, checkedShare } from "../lib/scanProgress";
 import type { ScanSummary, SiteGroup, WaitingScan } from "../api/types";
+import ContinueScanButton from "./ContinueScanButton";
 import { siteLabel } from "./ReportCrumb";
 import { Button, Card, StatusMessage } from "./ui";
 import { cn } from "../lib/cn";
@@ -11,6 +12,7 @@ import { useScanQuery } from "../hooks/useScanQuery";
 import { useScanQueue, type ReportsArrival } from "../hooks/useScanQueue";
 import { confirmDestructive } from "../hooks/usePreferences";
 import {
+  NEEDS_SIGN_IN,
   RUNNING_AT_QUIT,
   WAITING_KEPT,
   WAITING_SIGN_IN_FORGOTTEN,
@@ -65,10 +67,21 @@ import {
  * - One line under the bars says they start one at a time, in this order,
  *   and what quitting Axcess does (2026-12-22): it keeps them and starts
  *   them when it opens again, and, while a scan runs, that the running
- *   one stops and waits for Continue scan instead (the developer's
+ *   one carries on first, or waits for a sign-in (the developer's
  *   choice). Said where the line is, so nobody keeps Axcess open for it
- *   or expects the running scan back by itself (docs/plain-language.md
- *   rule 12: say what happens, and its limits).
+ *   (docs/plain-language.md rule 12: say what happens, and its limits).
+ * - A scan that carried on by itself after Axcess closed says so on the
+ *   running bar: it started without anyone pressing anything, so the bar
+ *   says why (SC 3.2.5 Change on Request is the principle, Level AAA; Stop
+ *   scan is one link away, under "View progress").
+ * - A scan cut off when Axcess closed that needs a person to sign in again
+ *   (a sign-in scan, one signed in to Google, or one with a password in its
+ *   start address) gets a bar with why, and Continue scan (the developer's
+ *   request, 2026-12-22). It is the site's latest scan only; an older one
+ *   has a newer scan in its place. The table's row has Continue scan too:
+ *   the same button in two places, kept because everything else cut off by
+ *   the quit starts again by itself, and a row far down the table would
+ *   not say that this one is waiting for the person.
  * - A bar whose start address has a user name and password says, under
  *   its title, that quitting forgets that scan: Axcess never saves the
  *   password (review M5). In words on the bar it is about, not only in
@@ -102,7 +115,9 @@ export default function RunningScanNotice({ sites }: { sites: SiteGroup[] }) {
     noticeRef.current?.focus();
   }, [notice]);
 
-  if (!running && waiting.length === 0 && !notice) return null;
+  const needsPerson = sites.map((site) => site.most_recent).filter((scan) => scan.can_continue && scan.continue_sign_in);
+
+  if (!running && waiting.length === 0 && needsPerson.length === 0 && !notice) return null;
   return (
     <div className="mb-6">
       {/* Always mounted while this shows, so a change is announced. */}
@@ -116,7 +131,12 @@ export default function RunningScanNotice({ sites }: { sites: SiteGroup[] }) {
       >
         {notice}
       </StatusMessage>
-      {running && <RunningScanBanner scan={running} />}
+      {running && (
+        <RunningScanBanner
+          scan={running}
+          carriedOn={Boolean(queue.data?.running_carried_on) && queue.data?.running_scan_id === running.id}
+        />
+      )}
       {waiting.length > 0 && (
         <section aria-labelledby="waiting-scans-heading" className={cn(running && "mt-3")}>
           <h2 id="waiting-scans-heading" className="sr-only">
@@ -133,6 +153,33 @@ export default function RunningScanNotice({ sites }: { sites: SiteGroup[] }) {
             Waiting scans start one at a time, in this order. {WAITING_KEPT}
             {running && <> {RUNNING_AT_QUIT}</>}
           </p>
+        </section>
+      )}
+      {needsPerson.length > 0 && (
+        <section
+          aria-labelledby="needs-sign-in-heading"
+          className={cn((running || waiting.length > 0) && "mt-3")}
+        >
+          <h2 id="needs-sign-in-heading" className="sr-only">
+            Scans that need you to sign in again
+          </h2>
+          <ul className="flex flex-col gap-3">
+            {needsPerson.map((scan) => (
+              <li key={scan.id}>
+                <Card className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">
+                  <div className="min-w-0 flex-1 basis-72">
+                    <p className="break-words text-sm text-fg">
+                      Not finished: <strong>{siteLabel(scan.seed_url)}</strong> (report #{scan.id})
+                    </p>
+                    <p className="mt-1 text-xs text-fg-muted">
+                      {scan.continue_sign_in && NEEDS_SIGN_IN[scan.continue_sign_in]}
+                    </p>
+                  </div>
+                  <ContinueScanButton scanId={scan.id} site={siteLabel(scan.seed_url)} />
+                </Card>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
     </div>
@@ -203,7 +250,7 @@ function WaitingScanBar({ scan, onCancelled }: { scan: WaitingScan; onCancelled:
  * happens next are on the scan's page, one link away ("View progress"), so
  * the banner stays one line.
  */
-function RunningScanBanner({ scan }: { scan: ScanSummary }) {
+function RunningScanBanner({ scan, carriedOn }: { scan: ScanSummary; carriedOn: boolean }) {
   const { data } = useScanQuery(scan.id, { refetchInterval: PROGRESS_REFRESH_MS });
   const progress = data?.progress;
   // Out of the page limit when that is smaller than the pages found, as on
@@ -233,6 +280,11 @@ function RunningScanBanner({ scan }: { scan: ScanSummary }) {
             )}
           </span>
         </p>
+        {carriedOn && (
+          <p className="mt-1 text-xs text-fg-muted">
+            Axcess closed during this scan, so it carried on when Axcess opened again.
+          </p>
+        )}
         {found > 0 && (
           <div className="mt-2 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-border" aria-hidden>
             <div className="h-full rounded-full bg-umich-blue" style={{ width: `${percent}%` }} />

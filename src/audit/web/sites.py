@@ -48,6 +48,9 @@ class ScanSummaryModel(BaseModel):
     #: The start address had a ``user:password@``, which Axcess does not
     #: keep, so Continue scan asks for it again (``audit.web.continuing``).
     start_address_sign_in: bool = False
+    #: What a person signs in to before Continue scan can carry an unfinished
+    #: report on: the site, Google, or the start address. None when nothing.
+    continue_sign_in: Literal["site", "google", "address"] | None = None
 
 
 class SiteGroup(BaseModel):

@@ -369,7 +369,12 @@ How a scan that did not complete ended, as the Reports list shows it:
 | Status | What happened | What you can do |
 | --- | --- | --- |
 | Stopped | A person pressed Stop. The scan stops visiting pages, and the report keeps what it found. | **Continue scan**, under "Pages visited", visits the pages it found but did not visit. **Scan again** makes a new report. |
-| Not finished | Axcess closed during the scan. The pages it had not reached yet are kept. | **Continue scan** carries on the same report. The Reports list shows it in the report's row. |
+| Not finished | Axcess closed during the scan. The pages it had not reached yet are kept. | Usually nothing: the scan carries on by itself when you open Axcess (since 2026-12-22). If it does not, **Continue scan** carries on the same report. |
+
+A scan that used a sign-in does not carry on by itself, because Axcess
+never keeps your sign-in. The Reports page shows it above the table, with
+**Continue scan**: sign in again, and the scan goes on. A scan also stays
+"Not finished" when Axcess crashed before that run had finished a page.
 
 Both are still reports when they saved a page. **Scan again** always makes
 a new report: it never continues an older one (since 2026-11-20). When a report is continued, Axcess also checks the
@@ -448,11 +453,12 @@ Axcess refused the second scan.
   scan with a user name and password in its start address: Axcess never
   saves the password, so it forgets that scan if you quit before it starts.
   Its bar says so.
-- A scan that is running when you quit stops, and its report is
-  [Not finished](#when-a-scan-does-not-complete). It does not start again
-  by itself, and the waiting scans start before it. **Continue scan**
-  carries it on.
-- Stopping the running scan starts the next waiting scan.
+- A scan that is running when you quit carries on first when you open
+  Axcess again, in the same report. If it uses a sign-in, it waits for you
+  instead (see [When a scan does not
+  complete](#when-a-scan-does-not-complete)).
+- Stopping the running scan starts the next waiting scan. The stopped scan
+  does not carry on by itself.
 
 The commands are `axcess scan waiting` and `axcess scan cancel-waiting`.
 

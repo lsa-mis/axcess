@@ -10,6 +10,7 @@
     "body": [
       {
         "can_continue": "boolean",
+        "continue_sign_in": "null",
         "dom_state_count": "integer",
         "finding_count": "integer",
         "finished_at": "null|string",
@@ -31,6 +32,7 @@
       {
         "most_recent": {
           "can_continue": "boolean",
+          "continue_sign_in": "null",
           "dom_state_count": "integer",
           "finding_count": "integer",
           "finished_at": "null|string",
@@ -45,6 +47,7 @@
         },
         "most_recent_report": {
           "can_continue": "boolean",
+          "continue_sign_in": "null",
           "dom_state_count": "integer",
           "finding_count": "integer",
           "finished_at": "null|string",
@@ -66,6 +69,7 @@
         "scans": [
           {
             "can_continue": "boolean",
+            "continue_sign_in": "null",
             "dom_state_count": "integer",
             "finding_count": "integer",
             "finished_at": "null|string",
@@ -95,6 +99,7 @@
       "blocked": "null",
       "by_severity": {"critical": "integer", "info": "integer", "major": "integer", "minor": "integer"},
       "can_continue": "boolean",
+      "continue_sign_in": "null",
       "continuing": {
         "browser_window": "string",
         "documents": {
@@ -193,6 +198,7 @@
       "blocked": "null",
       "by_severity": {"critical": "integer", "info": "integer", "major": "integer", "minor": "integer"},
       "can_continue": "boolean",
+      "continue_sign_in": "null",
       "continuing": "null",
       "coverage": {
         "counts_known_pages": "boolean",
@@ -293,6 +299,7 @@
       },
       "by_severity": {"critical": "integer", "info": "integer", "major": "integer", "minor": "integer"},
       "can_continue": "boolean",
+      "continue_sign_in": "null",
       "continuing": {
         "browser_window": "string",
         "documents": {
@@ -374,6 +381,7 @@
       "blocked": "null",
       "by_severity": {"critical": "integer", "info": "integer", "major": "integer", "minor": "integer"},
       "can_continue": "boolean",
+      "continue_sign_in": "null",
       "continuing": {
         "browser_window": "string",
         "documents": {

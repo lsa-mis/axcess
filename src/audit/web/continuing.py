@@ -49,9 +49,17 @@ A scan ends ``interrupted`` in two ways, and they mean different things:
 - **Not finished.** Axcess closed (or crashed) mid-scan. The addresses it
   had still to visit stay in the queue, so the same report can carry on.
 
-The queue is what tells them apart (``WORK_WAITING_SQL``). A report that
-is not finished is continued only when someone asks for it with **Continue
-scan** (``POST /api/scans/{id}/continue``). Until
+The queue is what tells them apart (``WORK_WAITING_SQL``).
+
+Since 2026-12-22 (the developer's choice) a scan cut off when Axcess closed
+carries on by itself when Axcess opens, before the scans waiting in line
+(:func:`carry_on`, ``audit.web.scan_queue``). Quitting is not how a scan is
+stopped, and the scans behind it start by themselves. Three kinds need a
+person and wait for **Continue scan** (:func:`sign_in_needed`): a sign-in
+scan and one signed in to Google, whose window opens again, and one whose
+start address had a password, which is asked for again.
+
+No other scan continues a report without being asked. Until
 2026-11-20, starting any new scan of the same address quietly continued
 the last unfinished report instead of making a new one: "Scan again" from
 report #70 gave back report #71, three days old and made by an older
@@ -100,6 +108,7 @@ from audit.db import crawl_coverage, queue, scan_runs, sitemap_places
 from audit.db.linked_files import (
     MISSED_REASONS,
     count_needing_google,
+    downloads_since,
     reopen_for_continuing,
 )
 from audit.db.reports import scan_coverage
@@ -320,9 +329,24 @@ def had_start_sign_in(config_json: str | bytes | None) -> bool:
     return isinstance(stored, dict) and stored.get("start_address_sign_in") is True
 
 
+#: What a person must sign in to before a report can be continued.
+SignInNeeded = Literal["site", "google", "address"]
+
+
 def made_with_site_sign_in(config_json: str | bytes | None) -> bool:
     """Whether a sign-in scan made the report (its browser closed with it)."""
     return _stored(config_json).get("resumable", True) is False
+
+
+def sign_in_needed(config_json: str | bytes | None) -> SignInNeeded | None:
+    """Why a cut-off scan cannot carry on by itself: a sign-in to the site,
+    or to Google, in a window, or the start address's user name and
+    password. None when it can."""
+    if made_with_site_sign_in(config_json):
+        return "site"
+    if _stored(config_json).get("google_sign_in") is True:
+        return "google"
+    return "address" if had_start_sign_in(config_json) else None
 
 
 def sign_in_to_continue(
@@ -588,6 +612,81 @@ def can_continue_report(conn: sqlite3.Connection, scan: Mapping[str, Any]) -> bo
         return True
     options = continue_options(conn, scan)
     return options is not None and options.missed() > 0
+
+
+def _pages_finished_since(conn: sqlite3.Connection, scan_id: int, started_at: object) -> int:
+    """How many pages a run that began at ``started_at`` finished.
+
+    A page is saved before its last checks, so one still in the queue was
+    cut off: the next run visits it again and counts it then. Counted here
+    as well, it took two places in the page limit, and was never finished
+    when it was the limit's last page.
+    """
+    row = conn.execute(
+        "SELECT COUNT(*) FROM pages WHERE scan_id = ? "
+        "AND datetime(fetched_at) >= datetime(?) AND url_normalized NOT IN ("
+        "SELECT json_extract(payload_json, '$.url') FROM jobs "
+        "WHERE state IN ('pending', 'leased') AND json_extract(payload_json, '$.scan_id') = ?)",
+        (scan_id, str(started_at), scan_id),
+    ).fetchone()
+    return int(row[0])
+
+
+def carry_on(
+    conn: sqlite3.Connection,
+    scan: Mapping[str, Any],
+    *,
+    check_documents: bool = True,
+    crashed: bool = False,
+) -> ContinueScanRequest | None:
+    """What the scan cut off when Axcess closed does when it carries on by
+    itself: the rest of the run that was cut off, within what that run's
+    limits had left. None when it must not: it needs a person
+    (:func:`sign_in_needed`), or has nothing left within its limits.
+
+    ``check_documents``: whether the run was checking documents; a person
+    can leave them out of a Continue scan. ``crashed``: Axcess did not quit
+    but died. A run that finished no page before that does not carry on, so a
+    page that makes Axcess crash cannot do it again at every start.
+    """
+    scan_id = int(scan["id"])
+    config_json = scan.get("config_json")
+    if (
+        str(scan["status"]) != "interrupted"
+        or _is_protected(conn, scan_id)
+        or sign_in_needed(config_json) is not None
+    ):
+        return None
+    runs = scan_runs.rows(conn, scan_id)
+    if not runs:
+        return None
+    run = runs[-1]
+    finished = _pages_finished_since(conn, scan_id, run["started_at"])
+    if crashed and finished == 0:
+        return None
+    # A run's limit is null for no limit, and 0 when it visits no page.
+    pages_left = None if run["max_pages"] is None else int(run["max_pages"]) - finished
+    visit = can_continue(conn, scan_id) and (pages_left is None or pages_left > 0)
+    documents = check_documents and _stored(config_json).get("linked_files_enabled") is True
+    documents_left = None
+    if documents and run["max_documents"] is not None:
+        documents_left = int(run["max_documents"]) - downloads_since(
+            conn, scan_id, run["started_at"]
+        )
+        documents = documents_left > 0
+    if not visit:
+        missed = _missed_documents(conn, scan_id)
+        if not documents or missed.waiting + missed.not_checked == 0:
+            return None
+    return ContinueScanRequest(
+        visit_pages=visit,
+        check_documents=documents,
+        all_pages=visit and pages_left is None,
+        max_pages=pages_left if visit else None,
+        max_depth=run["max_depth"] if visit else None,
+        all_documents=documents and documents_left is None,
+        max_documents=documents_left if documents else None,
+    )
 
 
 @dataclass(frozen=True)

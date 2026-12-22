@@ -750,7 +750,7 @@ async def test_scans_waiting_to_start_show_under_the_running_one(new_page: Any) 
     Each waiting scan is a bar under the running one, in order, saying in
     words that it waits and where it stands, with Cancel scan; a line under
     them says they start one at a time, that quitting keeps them (since
-    2026-12-22), and that the running scan stops instead. A scan with a
+    2026-12-22), and that the running scan carries on first. A scan with a
     password in its start address says on its own bar that a quit forgets it.
     """
     if not (DIST / "index.html").exists():
@@ -795,7 +795,8 @@ async def test_scans_waiting_to_start_show_under_the_running_one(new_page: Any) 
         "it again."
     )
     await playwright_async.expect(footer).to_contain_text(
-        "A scan that is running when you quit stops, and does not start again by itself."
+        "A scan that is running when you quit carries on first. If it uses a sign-in, it waits "
+        "for you: select Continue scan to sign in again."
     )
     forgotten = (
         "If you quit Axcess before this scan starts, Axcess forgets it, because it never saves "
@@ -830,6 +831,146 @@ async def test_scans_waiting_to_start_show_under_the_running_one(new_page: Any) 
     await playwright_async.expect(waiting.get_by_role("listitem")).to_have_text(
         [re.compile(r"^Waiting to continue site1\.example \(report #7\) · starts next")]
     )
+
+
+def _site_with(scan: dict[str, Any]) -> dict[str, Any]:
+    """A site whose one report is ``scan``."""
+    return {
+        "site_url": scan["seed_url"],
+        "scan_count": 1,
+        "report_count": 1,
+        "most_recent": scan,
+        "most_recent_report": scan,
+        "most_recent_report_issue_count": 0,
+        "most_recent_report_occurrence_count": 0,
+        "scans": [scan],
+    }
+
+
+async def test_a_scan_that_carried_on_by_itself_says_so(new_page: Any) -> None:
+    """It started without anyone pressing anything, so its bar says why
+    (2026-12-22)."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://site3.example/"
+    queue = {
+        "running_scan_id": 20,
+        "running_address": url,
+        "running_carried_on": True,
+        "waiting": [],
+        "max_waiting": 10,
+    }
+    page = await _open_reports(new_page, [_site_with(_scan(20, "running", site=url))], queue=queue)
+    await playwright_async.expect(
+        page.get_by_text(
+            "Axcess closed during this scan, so it carried on when Axcess opened again."
+        )
+    ).to_be_visible()
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+
+async def test_scans_cut_off_that_need_a_sign_in_get_a_bar_with_continue_scan(
+    new_page: Any,
+) -> None:
+    """They cannot carry on by themselves (the developer's request,
+    2026-12-22): the bar says why, and Continue scan opens the sign-in window
+    again, for a sign-in scan and for one signed in to Google."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    site, google = "https://members.example/", "https://files.example/"
+    cut_off = {"can_continue": True}
+    sites = [
+        _site_with({**_scan(91, "interrupted", site=site), **cut_off, "continue_sign_in": "site"}),
+        _site_with(
+            {**_scan(92, "interrupted", site=google), **cut_off, "continue_sign_in": "google"}
+        ),
+        # Cut off, with no sign-in: it carries on by itself, so it has no bar.
+        _site_with(
+            {
+                **_scan(93, "interrupted", site="https://open.example/"),
+                **cut_off,
+                "continue_sign_in": None,
+            }
+        ),
+    ]
+    page = await _open_reports(new_page, sites)
+    await _route_scan_detail(page, 91, site, _continue_options(site_sign_in=True))
+    await _route_scan_detail(
+        page,
+        92,
+        google,
+        _continue_options(
+            google_sign_in_used=True,
+            documents={
+                "limit": 0,
+                "not_checked": 0,
+                "timed_out": 0,
+                "waiting": 0,
+                "google_sign_in": 2,
+            },
+        ),
+    )
+    sent: list[Any] = []
+
+    sign_in = {
+        "sign_in_id": "abc123",
+        "status": "awaiting_authentication",
+        "window_open": True,
+        "error": None,
+        "keep_minutes": 30,
+        "forget_in_seconds": None,
+        "already_waiting": False,
+        "settings": None,
+        "continues_report": 91,
+        "google": None,
+    }
+
+    async def continue_scan(route: Any) -> None:
+        sent.append(route.request.post_data_json)
+        await route.fulfill(status=202, json={"local_sign_in": sign_in})
+
+    await page.route("**/api/scans/91/continue", continue_scan)
+    await page.route("**/api/local-sign-ins/abc123", lambda route: route.fulfill(json=sign_in))
+    region = page.get_by_role("region", name="Scans that need you to sign in again")
+    await playwright_async.expect(region.get_by_role("listitem")).to_have_text(
+        [
+            re.compile(
+                r"^Not finished: members\.example \(report #91\)Axcess closed before this scan "
+                r"finished\. Sign in to the site again to continue it\."
+            ),
+            re.compile(
+                r"^Not finished: files\.example \(report #92\)Axcess closed before this scan "
+                r"finished\. Sign in to Google again to continue it\."
+            ),
+        ]
+    )
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+    # A scan that was signed in to Google starts with that sign-in on.
+    button = region.get_by_role("button", name=re.compile(r"report #92, files\.example$"))
+    await button.focus()
+    await page.keyboard.press("Enter")
+    dialog = page.get_by_role("dialog", name="Continue report #92 (files.example)?")
+    await playwright_async.expect(
+        dialog.get_by_role("switch", name="Sign in to Google for Google files")
+    ).to_be_checked()
+    await page.keyboard.press("Escape")
+    await playwright_async.expect(button).to_be_focused()
+
+    # A sign-in scan: the window opens, and the dialog waits for the person.
+    button = region.get_by_role("button", name=re.compile(r"report #91, members\.example$"))
+    await button.focus()
+    await page.keyboard.press("Enter")
+    dialog = page.get_by_role("dialog", name="Continue report #91 (members.example)?")
+    await dialog.get_by_role("button", name="Continue scan").click()
+    await playwright_async.expect(
+        dialog.get_by_role("button", name="I\u2019m signed in, continue scan")
+    ).to_be_visible()
+    assert len(sent) == 1
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
 
 
 async def test_a_scan_waiting_for_its_connection_says_so_on_reports(new_page: Any) -> None:

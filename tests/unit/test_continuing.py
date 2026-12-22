@@ -16,8 +16,9 @@ import sqlite3
 import pytest
 
 from audit.crawler.orchestrator import CrawlConfig, config_json_for_scan
+from audit.crawler.start_sign_in import sign_in_for
 from audit.db import linked_files as store
-from audit.db import queue
+from audit.db import queue, scan_runs
 from audit.web import continuing
 
 SEED = "https://continue.example.test/"
@@ -61,14 +62,37 @@ def test_only_an_interrupted_scan_can_be_continued(tmp_db: sqlite3.Connection, s
     assert not continuing.can_continue(tmp_db, scan_id)
 
 
-def test_a_scan_made_with_a_sign_in_can_be_continued(tmp_db: sqlite3.Connection) -> None:
+@pytest.mark.parametrize(
+    ("config", "needed"),
+    [
+        (CrawlConfig(seed_url=SEED), None),
+        (CrawlConfig(seed_url=SEED, resumable=False), "site"),
+        (CrawlConfig(seed_url=SEED, google_sign_in=True), "google"),
+        # Both: the site first. Its sign-in card leads on to Google's.
+        (CrawlConfig(seed_url=SEED, resumable=False, google_sign_in=True), "site"),
+        (
+            CrawlConfig(
+                seed_url=SEED,
+                start_sign_in=sign_in_for(SEED, username="me", password="secret"),
+            ),
+            "address",
+        ),
+    ],
+)
+def test_a_scan_made_with_a_sign_in_is_continued_by_a_person_only(
+    tmp_db: sqlite3.Connection, config: CrawlConfig, needed: str | None
+) -> None:
     """Its sign-in closed with Axcess. Since 2026-12-22 its report can be
-    continued, once the person has signed in again."""
-    stored = config_json_for_scan(CrawlConfig(seed_url=SEED, resumable=False))
+    continued, but only once the person has signed in again: it never carries
+    on by itself."""
+    stored = config_json_for_scan(config)
     scan_id = _scan(tmp_db, "interrupted", config_json=stored)
+    scan_runs.begin(tmp_db, scan_id, max_pages=10, max_depth=2, max_documents=None)
     _waiting(tmp_db, scan_id)
     assert continuing.can_continue(tmp_db, scan_id)
-    assert continuing.made_with_site_sign_in(stored)
+    assert continuing.sign_in_needed(stored) == needed
+    row = dict(tmp_db.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone())
+    assert (continuing.carry_on(tmp_db, row) is None) is (needed is not None)
 
 
 def test_another_scans_waiting_work_does_not_count(tmp_db: sqlite3.Connection) -> None:

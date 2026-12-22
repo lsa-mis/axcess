@@ -2,7 +2,8 @@
 
 The line itself, what it means and when a scan leaves it are in
 ``audit.web.scan_queue``. This module only stores it: one row per waiting
-scan, first added first. A row holds the person's choices, never a
+scan, first added first, after the scan that was running when Axcess quit
+(``carries_on``). A row holds the person's choices, never a
 password (the migration says why).
 """
 
@@ -24,6 +25,7 @@ class WaitingRow(BaseModel):
     address: str
     continues_report: int | None
     start_address_sign_in: bool
+    carries_on: bool = False
     choices: dict[str, Any]
 
 
@@ -44,6 +46,7 @@ def _row(row: sqlite3.Row) -> WaitingRow:
             int(row["continues_report"]) if row["continues_report"] is not None else None
         ),
         start_address_sign_in=bool(row["start_address_sign_in"]),
+        carries_on=bool(row["carries_on"]),
         choices=json.loads(row["choices_json"]),
     )
 
@@ -58,7 +61,10 @@ def rows(conn: sqlite3.Connection) -> list[WaitingRow]:
     """Every waiting scan, in the order they start."""
     if not has_table(conn):
         return []
-    return [_row(row) for row in conn.execute("SELECT * FROM waiting_scans ORDER BY id")]
+    return [
+        _row(row)
+        for row in conn.execute("SELECT * FROM waiting_scans ORDER BY carries_on DESC, id")
+    ]
 
 
 def get(conn: sqlite3.Connection, waiting_id: int) -> WaitingRow | None:
@@ -86,17 +92,20 @@ def add(
     continues_report: int | None,
     start_address_sign_in: bool,
     choices: Mapping[str, Any],
+    carries_on: bool = False,
 ) -> WaitingRow:
-    """Put a scan at the end of the line. ``choices`` must hold no password."""
+    """Put a scan at the end of the line, or first with ``carries_on``.
+    ``choices`` must hold no password."""
     cursor = conn.execute(
         "INSERT INTO waiting_scans "
-        "(added_at, address, continues_report, start_address_sign_in, choices_json) "
-        "VALUES (?, ?, ?, ?, ?)",
+        "(added_at, address, continues_report, start_address_sign_in, carries_on, choices_json) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
         (
             added_at,
             address,
             continues_report,
             int(start_address_sign_in),
+            int(carries_on),
             json.dumps(choices, sort_keys=True),
         ),
     )

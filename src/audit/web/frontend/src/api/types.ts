@@ -48,6 +48,10 @@ export interface ScanSummary {
    *  after a scan, so Continue scan asks for it again (review M5).
    *  Absent from an older server: read as false. */
   start_address_sign_in?: boolean;
+  /** What a person signs in to before Continue scan can carry this
+   *  unfinished report on: the site or Google, in a window, or the start
+   *  address. Null when nothing; absent from an older server. */
+  continue_sign_in?: "site" | "google" | "address" | null;
 }
 
 /** `POST /api/scans/{id}/continue`: the start address's sign-in, given again
@@ -139,6 +143,9 @@ export interface WaitingScan {
 export interface ScanQueue {
   running_scan_id: number | null;
   running_address: string | null;
+  /** The running scan was cut off when Axcess closed, and carried on by
+   *  itself when Axcess opened again. */
+  running_carried_on?: boolean;
   waiting: WaitingScan[];
   max_waiting: number;
 }

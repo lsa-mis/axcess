@@ -545,6 +545,21 @@ def test_a_sign_in_that_continued_a_report_says_which() -> None:
     assert lines[0] == "The scan goes on. It adds to report #2."
 
 
+def test_the_line_says_that_a_scan_carried_on_by_itself() -> None:
+    line = {
+        "running_scan_id": 4,
+        "running_address": "https://r.test/",
+        "running_app_address": "/scans/4",
+        "running_carried_on": True,
+        "waiting": [],
+        "max_waiting": 10,
+        "app_address": "/scans",
+    }
+    said = "It carried on by itself after Axcess closed during the scan."
+    assert said in list(plain.scan_line(None, line))
+    assert said not in list(plain.scan_line(None, {**line, "running_carried_on": False}))
+
+
 def test_continuing_with_google_needs_the_documents() -> None:
     with pytest.raises(ValidationError, match="Google sign-in is for documents"):
         _action("scan continue").input(report=2, documents=False, google_sign_in=True)

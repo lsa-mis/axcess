@@ -175,6 +175,7 @@ from audit.web.continuing import (
     ContinueAfterSignIn,
     ContinueScanRequest,
     had_start_sign_in,
+    sign_in_needed,
 )
 from audit.web.coverage_checks import CoverageChecksResponse, coverage_checks
 from audit.web.coverage_status import ROADMAP, SHIPPED, roadmap_counts
@@ -1093,10 +1094,15 @@ def create_app(
         "task": None,
         "scan_id": None,
     }
+    # About the running scan: whether it checks documents (a Continue scan can
+    # leave them out), for carrying it on if Axcess quits; and whether it was
+    # itself carried on when Axcess opened, for the Reports bar.
+    crawl_facts = {"check_documents": True, "carried_on": False}
     # The scans waiting for this one to end (audit.web.scan_queue): New scan
     # and Continue scan wait here instead of being refused, and the next
     # starts when the running scan ends. In the database, so the line is
-    # kept when Axcess quits; its first scan starts when Axcess opens
+    # kept when Axcess quits, with the scan that was running first; its first
+    # scan starts when Axcess opens
     # (``_start_kept_waiting_scans``).
     scan_queue = ScanQueue(lambda: connect(resolved_db))
     app.state.scan_queue = scan_queue
@@ -1129,7 +1135,10 @@ def create_app(
     # stale by definition, its live asyncio task is gone. Flip those to
     # 'interrupted' so they don't pollute the UI or block "single crawl
     # at a time" gating for new submissions.
-    _sweep_stale_running_scans(resolved_db)
+    for cut_off in _sweep_stale_running_scans(resolved_db):
+        # Axcess died during this scan instead of quitting: it carries on too.
+        with contextlib.suppress(sqlite3.Error):
+            _carry_on_first(resolved_db, scan_queue, cut_off, crashed=True)
     # A waiting scan whose start address had a user name and password cannot
     # start: the password was in the last process's memory only. Axcess
     # deletes those when it quits; this catches a quit that did not get to.
@@ -1221,8 +1230,9 @@ def create_app(
         Playwright driver and Chromium windows were left running for hours
         after the desktop app closed (2026-11-20). Stopped here, the crawl's
         own cleanup closes the browser, and the report is left "Not
-        finished", so Continue scan can carry it on. It is not put back in
-        line (the developer's choice, 2026-12-22).
+        finished". It then goes to the front of the line and carries on when
+        Axcess opens again, unless it needs a person to sign in: then it
+        waits for Continue scan (the developer's choice, 2026-12-22).
 
         The line is closed first, so the stopped scan's end starts none of
         the waiting scans. They stay in the database and the first starts
@@ -1241,11 +1251,28 @@ def create_app(
         task = crawl_state.get("task")
         if not isinstance(task, asyncio.Task) or task.done():
             return
-        log.info("web.shutdown_stopping_crawl", scan_id=crawl_state.get("scan_id"))
+        scan_id = _running_scan_id()
+        with contextlib.closing(connect(resolved_db)) as conn:
+            row = conn.execute("SELECT status FROM scans WHERE id = ?", (scan_id,)).fetchone()
+        # Not one a person just stopped, whose crawl is still winding down.
+        cut_off = row is not None and row["status"] == "running"
+        log.info("web.shutdown_stopping_crawl", scan_id=scan_id)
         task.cancel()
         done, _ = await asyncio.wait({task}, timeout=CRAWL_STOP_TIMEOUT_S)
         if not done:
+            # Still "running" in the database: the next start marks it, and
+            # carries it on from there.
             log.warning("web.shutdown_crawl_did_not_stop", timeout_s=CRAWL_STOP_TIMEOUT_S)
+        elif cut_off and scan_id is not None:
+            try:
+                _carry_on_first(
+                    resolved_db,
+                    scan_queue,
+                    scan_id,
+                    check_documents=crawl_facts["check_documents"],
+                )
+            except sqlite3.Error as exc:
+                log.warning("web.carry_on_not_saved", scan_id=scan_id, error=str(exc))
 
     @app.on_event("shutdown")
     async def _end_waiting_sign_ins() -> None:
@@ -1369,6 +1396,7 @@ def create_app(
         scan: that request's security event and program access are over.
         """
         crawl_state["scan_id"] = scan_id
+        crawl_facts.update(check_documents=True, carried_on=False)
         task = asyncio.create_task(work)
         crawl_state["task"] = task
         task.add_done_callback(_start_next_waiting, context=contextvars.Context())
@@ -1522,6 +1550,10 @@ def create_app(
             return False
         log.info("web.waiting_scan_started", waiting_id=entry.id, scan_id=scan_id)
         _run_continued(built, prepared)
+        crawl_facts.update(
+            check_documents=request is None or request.check_documents,
+            carried_on=entry.carries_on,
+        )
         return True
 
     def _start_next_waiting(ended: asyncio.Task[Any] | None) -> None:
@@ -1541,11 +1573,9 @@ def create_app(
 
     @app.on_event("startup")
     async def _start_kept_waiting_scans() -> None:
-        """Axcess opened: the first scan still waiting from before it quit
-        starts, as it would have when the scan before it ended. The scan
-        that was running when it quit stays "Not finished" and is not in
-        line: Continue scan carries it on when the person asks (the
-        developer's choice, 2026-12-22). In an empty context, as at a
+        """Axcess opened: the first scan in line starts. That is the scan
+        that was running when it quit, carried on, then the ones waiting
+        behind it (the developer's choice, 2026-12-22). In an empty context, as at a
         scan's end (``_launch``). A database that cannot be read now does
         not stop Axcess opening: the line waits for the next scan's end."""
         try:
@@ -3484,7 +3514,9 @@ def create_app(
             return _add_waiting(
                 lambda: scan_queue.add_continue(config, scan_id=scan_id, request=body)
             )
-        return _start_continued_run(config, prepared)
+        started = _start_continued_run(config, prepared)
+        crawl_facts["check_documents"] = body is None or body.check_documents
+        return started
 
     @app.post("/api/scans/{scan_id:int}/cancel")
     async def api_cancel_scan(scan_id: int) -> JSONResponse:
@@ -3552,6 +3584,7 @@ def create_app(
         view = ScanQueueView(
             running_scan_id=running_id,
             running_address=running_address,
+            running_carried_on=running_id is not None and crawl_facts["carried_on"],
             waiting=scan_queue.views(hide_sign_in=program_access.sign_in_reports_hidden.get()),
         )
         return JSONResponse(view.model_dump(), headers={"Cache-Control": "no-store"})
@@ -5307,12 +5340,36 @@ def create_app(
     return app
 
 
-def _sweep_stale_running_scans(db_path: Path) -> int:
+def _carry_on_first(
+    db_path: Path,
+    line: ScanQueue,
+    scan_id: int,
+    *,
+    check_documents: bool = True,
+    crashed: bool = False,
+) -> None:
+    """Put a scan cut off when Axcess closed at the front of the line, unless
+    it needs a person or has nothing left to do (``continuing.carry_on``)."""
+    from audit.web import continuing
+
+    conn = connect(db_path)
+    try:
+        row = conn.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone()
+        request = row and continuing.carry_on(
+            conn, dict(row), check_documents=check_documents, crashed=crashed
+        )
+    finally:
+        conn.close()
+    if request and line.put_first(scan_id=scan_id, address=str(row["seed_url"]), request=request):
+        log.info("web.scan_will_carry_on", scan_id=scan_id, crashed=crashed)
+
+
+def _sweep_stale_running_scans(db_path: Path) -> list[int]:
     """Mark scans left in 'running' as 'interrupted' on server boot.
 
     A 'running' scan in the DB but no live asyncio task is always stale
-    (the task died with the previous process). Returns the number of
-    rows updated.
+    (the task died with the previous process). Returns the scans it
+    marked.
     """
     conn = connect(db_path)
     try:
@@ -5341,7 +5398,7 @@ def _sweep_stale_running_scans(db_path: Path) -> int:
         swept = len(stale)
         if swept:
             log.info("web.sweep_stale_scans", count=swept)
-        return swept
+        return stale
     finally:
         conn.close()
 
@@ -5726,6 +5783,9 @@ def _scan_row_to_summary(scan: Any, *, can_continue: bool = False) -> dict[str, 
         # The start address had a user:password@, which Axcess does not keep:
         # Continue scan asks for it again (``audit.web.continuing``).
         "start_address_sign_in": had_start_sign_in(row.get("config_json")),
+        # What a person signs in to before Continue scan can carry an
+        # unfinished report on, so Reports can say it waits for them.
+        "continue_sign_in": sign_in_needed(row.get("config_json")) if can_continue else None,
     }
 
 

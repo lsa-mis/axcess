@@ -10,9 +10,11 @@ the research behind the design.
 Since 2026-12-22 (the developer's request) the line is kept when Axcess
 quits, in the database (``audit.db.waiting_scans``, migration 0056), and
 the first waiting scan starts when Axcess opens again. The scan running
-when Axcess quits is not put back in line: it stays "Not finished", and
-Continue scan carries it on when the person asks (the developer's choice,
-the same day; ``audit.web.continuing``).
+when Axcess quits goes to the front of the line (``put_first``), so it
+carries on before the waiting scans, with what its limits had left (the
+developer's choice, the same day; ``audit.web.continuing.carry_on``). One
+that used a sign-in cannot: it stays "Not finished", and Continue scan
+opens its sign-in window again.
 
 A waiting scan is the person's choices, not a crawl's settings. The
 settings are built from the choices when its turn comes, with the server's
@@ -85,6 +87,8 @@ class WaitingScan:
     #: The start address had a user name and password, kept in memory only.
     start_address_sign_in: bool
     choices: dict[str, Any] = field(repr=False)
+    #: It was running when Axcess quit, and goes first.
+    carries_on: bool = False
 
     @property
     def made_with_sign_in(self) -> bool:
@@ -125,6 +129,11 @@ class ScanQueueView(BaseModel):
 
     running_scan_id: int | None
     running_address: str | None
+    running_carried_on: bool = Field(
+        default=False,
+        description="The running scan was cut off when Axcess closed, and carried on by itself "
+        "when Axcess opened again.",
+    )
     waiting: list[WaitingScanView]
     max_waiting: int = MAX_WAITING
 
@@ -251,6 +260,32 @@ class ScanQueue:
             self._requests[entry.id] = request
         return entry
 
+    def put_first(self, *, scan_id: int, address: str, request: ContinueScanRequest) -> bool:
+        """Put the scan Axcess was running when it closed at the front of the
+        line, to carry its report on when Axcess opens. Also once the line is
+        closed, since quitting is when it is called, and past the limit,
+        which is for scans a person adds. False when the database has no
+        line, or the report waits already."""
+
+        def write(conn: sqlite3.Connection) -> bool:
+            if (
+                not waiting_scans.has_table(conn)
+                or waiting_scans.for_report(conn, scan_id) is not None
+            ):
+                return False
+            waiting_scans.add(
+                conn,
+                added_at=datetime.now(UTC).isoformat(),
+                address=strip_userinfo(address),
+                continues_report=scan_id,
+                start_address_sign_in=False,
+                choices={"request": request.model_dump(mode="json")},
+                carries_on=True,
+            )
+            return True
+
+        return bool(self._with(write))
+
     def waiting(self) -> tuple[WaitingScan, ...]:
         return tuple(_entry(row) for row in self._with(waiting_scans.rows))
 
@@ -348,6 +383,7 @@ def _entry(row: waiting_scans.WaitingRow) -> WaitingScan:
         continues_report=row.continues_report,
         start_address_sign_in=row.start_address_sign_in,
         choices=row.choices,
+        carries_on=row.carries_on,
     )
 
 

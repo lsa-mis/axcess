@@ -4522,6 +4522,12 @@
         "properties": {
           "running_scan_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Running Scan Id"},
           "running_address": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Running Address"},
+          "running_carried_on": {
+            "type": "boolean",
+            "title": "Running Carried On",
+            "description": "The running scan was cut off when Axcess closed, and carried on by itself when Axcess opened again.",
+            "default": false
+          },
           "waiting": {
             "items": {"$ref": "#/components/schemas/WaitingScanView"},
             "type": "array",

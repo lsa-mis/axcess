@@ -188,6 +188,19 @@ _UNPINNED_PATHS: dict[tuple[str, str], str] = {
         "time estimate, which this variant pins. tests/unit/test_scan_progress_stage.py "
         "pins the field's values and the UI test the page that reads them."
     ),
+    **{
+        (route, f"{path}.continue_sign_in"): (
+            "Set only for a report cut off with a sign-in, and no seeded report is; "
+            "tests/ui/test_scan_queue_routes.py pins its values."
+        )
+        for route, path in (
+            ("GET /api/scans", "body[]"),
+            ("GET /api/sites", "body[].most_recent"),
+            ("GET /api/sites", "body[].most_recent_report"),
+            ("GET /api/sites", "body[].scans[]"),
+            ("GET /api/scans/{scan_id}", "body"),
+        )
+    },
     ("GET /api/capabilities/local-analysis", "body.semantic.ready_models"): _OFFLINE_OLLAMA,
     ("GET /api/capabilities/local-analysis", "body.vision.installed_size_bytes"): _OFFLINE_OLLAMA,
     ("GET /api/sites", "body[].most_recent.rule_checks"): _OTHER_SITE_SCAN,

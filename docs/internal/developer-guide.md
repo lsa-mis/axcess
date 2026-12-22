@@ -181,7 +181,10 @@ one out). While a scan runs, `scan start` and `scan continue` put the new
 one in line instead of refusing it: it starts by itself when the scans before
 it end (`audit.web.scan_queue`). The line is kept in the database
 (`waiting_scans`, migration 0056), so it outlives a quit and its first scan
-starts when the server starts again. `axcess scan waiting` lists the line and
+starts when the server starts again. So restarting a server in the middle
+of a scan carries that scan on: stop the scan first if you do not want that.
+A scan that used a sign-in waits for `axcess scan continue`, which opens the
+sign-in window again. `axcess scan waiting` lists the line and
 `axcess scan cancel-waiting 3` takes one out. To try a scan
 without touching a real site, run `make fixture-site` and scan
 `http://127.0.0.1:8000/`.

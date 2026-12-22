@@ -3,8 +3,9 @@
 Status: built on `continue-missed-work`, 2026-12-19. Tested 2026-12-21:
 `tests/unit/test_scan_queue.py` and `tests/ui/test_scan_queue_routes.py`
 pass, with the unit suite and `tests/ui/test_routes.py`. The line is kept
-when Axcess quits since 2026-12-22 ("Keeping the line when Axcess quits",
-below): built, its tests written and not run yet.
+when Axcess quits since 2026-12-22, and the scan that was running carries on
+first ("Keeping the line when Axcess quits", below): built, its tests written
+and not run yet.
 
 ## The request
 
@@ -72,14 +73,34 @@ and start them when it opens again. This reverses an earlier rejection
   says so: "If you quit Axcess before this scan starts, Axcess forgets it,
   because it never saves the password in a start address." The API marks
   it `kept_if_axcess_quits: false`.
-- **When Axcess opens.** The first waiting scan starts at once, as it would
-  have when the scan before it ended. The rest follow one at a time.
-- **The scan running at the quit.** It stops, as before, and its report is
-  left "Not finished". It is not put back in line, and does not start by
-  itself: Continue scan carries it on when the person asks (the developer's
-  choice, 2026-12-22, keeping the 2026-11-20 rule in
-  `audit.web.continuing`). So the waiting scans go ahead of it. Reports
-  says so under the line while a scan runs.
+- **When Axcess opens.** The first scan in line starts at once, as it would
+  have when the scan before it ended. The rest follow one at a time. The
+  server without a window that the `axcess` command starts does the same.
+- **The scan running at the quit.** It goes to the front of the line
+  (`put_first`, `carries_on` in the table) and carries on in the same report
+  when Axcess opens, before the scans that waited behind it (the developer's
+  choice, 2026-12-22). It does the rest of the run that was cut off: the
+  pages and documents that run's limits had left (`continuing.carry_on`).
+  Its bar on Reports says that it carried on, because nobody pressed
+  anything. A scan a person stopped does not carry on.
+- **Pages that were being loaded.** The workers of the closed run still hold
+  their pages for up to two minutes (`queue.lease`). `prepare_run` frees
+  them (`queue.release_scan`), for a scan that carries on by itself and for
+  Continue scan alike. Without it, a scan continued sooner than that skipped
+  those pages, and one with no other page ended at once (found by the
+  developer on a sign-in scan, 2026-12-22).
+- **After a crash.** The scan carries on in the same way when Axcess opens,
+  if that run had finished a page. One that had finished none stays "Not
+  finished", so a page that makes Axcess crash cannot do it at every start.
+- **A scan that used a sign-in needs the person.** Axcess never keeps a
+  sign-in after it closes, so the scan cannot carry on by itself: a sign-in
+  scan, a scan signed in to Google, or one with a password in its start
+  address. It stays "Not finished" and gets a bar on Reports that says why,
+  with Continue scan. That opens the site's sign-in window or the Google
+  window again, or asks for the user name and password, and the scan goes on
+  in the same report after that (the developer's request, 2026-12-22). The
+  scans that waited behind it do not wait for it. Until then a sign-in
+  scan's report could not be continued at all.
 - **Two Axcess windows on one data folder** (not supported, but possible):
   a scan is taken out of the line in one statement, so only one of them can
   start it.
@@ -93,7 +114,8 @@ and start them when it opens again. This reverses an earlier rejection
 New scan, Continue scan and "Scan again with faster settings" wait. A scan
 that uses a sign-in does not: a sign-in scan, or "Sign in to Google for
 Google files". Its sign-in waits in a window for the person, so it is
-refused as before, and the refusal now says it does not wait in line.
+refused as before, and the refusal now says it does not wait in line. The
+same holds when Continue scan has to open a sign-in window.
 
 Rules of the line:
 
@@ -114,7 +136,7 @@ Rules of the line:
 | Page | While a scan runs or waits |
 | --- | --- |
 | New scan | Over Start scan, and as its description: "A scan of X is running. This scan will wait in line and start by itself when that one ends. If you quit Axcess, it keeps the scans that are waiting and starts them when you open it again." With a password in the start address, that quitting forgets this scan instead. With others waiting, "and 2 more are waiting … after them". With 10 waiting, that it is the most, and to cancel one on Reports. For a sign-in scan, or Google sign-in on, that it does not wait. Start scan keeps its name (see below). After Start: Reports. |
-| Reports | The running scan's bar, then one bar per waiting scan, in order: "Waiting to scan **site** · starts next" or "· number 2 in line"; "Waiting to continue **site** (report #12)" for Continue scan. Each has Cancel scan, which asks first. A bar whose start address has a password says that quitting forgets it. Under them: they start one at a time, in this order, and quitting keeps them and starts them when Axcess opens again; while a scan runs, that the running scan stops at a quit and does not start again by itself, and Continue scan can check the pages it did not get to. Arriving from a form that added one, a status message says so and takes focus; it is worked out from the line, so it never claims a scan is waiting after it started. |
+| Reports | The running scan's bar, then one bar per waiting scan, in order: "Waiting to scan **site** · starts next" or "· number 2 in line"; "Waiting to continue **site** (report #12)" for Continue scan. Each has Cancel scan, which asks first. A bar whose start address has a password says that quitting forgets it. Under them: they start one at a time, in this order, and quitting keeps them and starts them when Axcess opens again; while a scan runs, that the running scan carries on first, or waits for the person if it uses a sign-in. A running scan that carried on by itself says so on its bar. Last, one bar for each site whose latest scan was cut off and needs a sign-in: "Not finished: **site** (report #12)", why, and Continue scan. The table's row has Continue scan too (the overlap is recorded in `RunningScanNotice.tsx`). Arriving from a form that added one, a status message says so and takes focus; it is worked out from the line, so it never claims a scan is waiting after it started. |
 | A running scan's page | Under Time left: "Next scan: site, then 2 more. It starts when this scan ends." with a link to the waiting scans on Reports. Stop scan's question adds that the next waiting scan starts then. |
 | Continue scan dialog | The same sentence as New scan, over its buttons and as Continue scan's description. For a report whose start address had a password (given again in the dialog), that quitting forgets this scan. After Continue scan: the dialog closes and Reports opens. |
 | A failed scan's page ("Scan again with faster settings") | Like New scan: when it waits, Reports opens. |
@@ -138,8 +160,13 @@ Rules of the line:
   nobody is watching, and would have to store what the line kept in memory
   only. The developer wants the scans to start, and the line now stores
   choices and never a password (see "Keeping the line when Axcess quits").
-- **Putting the scan that was running back in line at a quit** (2026-12-22).
-  The developer chose to leave it "Not finished", for Continue scan.
+- **Leaving the scan that was running "Not finished"** for Continue scan
+  (chosen first on 2026-12-22, and reversed by the developer the same day).
+  The scans behind it started by themselves while the one that was furthest
+  along waited for a click, and quitting is not how a scan is stopped.
+- **Opening the sign-in window by itself when Axcess opens.** A window
+  nobody asked for, for a sign-in the person may not be there to give. The
+  bar waits until they are.
 
 ## Code
 
@@ -147,9 +174,14 @@ Rules of the line:
   passwords it holds in memory, and `config_for` (a waiting New scan's
   settings from its choices).
 - `src/audit/db/waiting_scans.py` and migration 0056: the stored line.
+- `src/audit/web/continuing.py`: `carry_on` (what a cut-off scan does when
+  it carries on by itself, or that it must not) and `sign_in_needed`.
 - `src/audit/web/server.py`: `_launch` starts every scan and starts the next
   waiting one when it ends (`_start_next_waiting`);
   `_start_kept_waiting_scans` starts the first one when Axcess opens;
+  `_carry_on_first` puts the scan that was running at the front;
+  `_open_site_sign_in` opens the sign-in window for a new sign-in scan and
+  for Continue scan;
   `_add_waiting`; `_continue_config`; `GET /api/scan-queue`;
   `POST /api/scan-queue/{id}/cancel`; quitting closes the line before it
   stops the running scan.
@@ -157,8 +189,11 @@ Rules of the line:
   waiting answer of `scan start` and `scan continue`.
 - Frontend: `hooks/useScanQueue.ts`, `lib/scanQueue.ts`,
   `components/RunningScanNotice.tsx` (the Reports bars),
-  `components/newScan/SubmitBar.tsx`, `components/ContinueScanButton.tsx`,
+  `components/newScan/SubmitBar.tsx`, `components/ContinueScanButton.tsx`
+  (with `LocalSignInCard` from `components/LocalLoginScan.tsx`),
   `components/ScanProgress.tsx`, `routes/ScanDetail.tsx`.
 - Tests: `tests/unit/test_scan_queue.py`, `tests/ui/test_scan_queue_routes.py`,
-  and new cases in `tests/ui/test_reports_table.py`,
-  `tests/ui/test_new_scan_form.py`, `tests/unit/test_actions.py`.
+  and cases in `tests/ui/test_reports_table.py`,
+  `tests/ui/test_continue_scan_api.py`, `tests/ui/test_new_scan_form.py`,
+  `tests/unit/test_continuing.py`, `tests/unit/test_continue_missed_work.py`,
+  `tests/unit/test_actions.py`.

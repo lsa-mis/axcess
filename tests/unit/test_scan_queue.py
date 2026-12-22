@@ -278,3 +278,36 @@ def test_storage_reads_nothing_from_a_database_without_the_table(tmp_path: Path)
     assert waiting_scans.take(conn, 1) is False
     assert waiting_scans.forget_needing_sign_in(conn) == 0
     conn.close()
+
+
+def test_a_cut_off_scan_goes_to_the_front_of_the_line(db_path: Path) -> None:
+    """Put there while Axcess quits, so on a closed line, and past the limit:
+    it was running, and waited for nobody (2026-12-22)."""
+    line = _line(db_path, max_waiting=1)
+    _add(line, "https://b.example/")
+    line.close()
+    report = _report(db_path)
+    request = ContinueScanRequest(max_pages=3)
+    assert line.put_first(scan_id=report, address="https://a.example/", request=request)
+    # Once is enough: it waits already.
+    assert not line.put_first(scan_id=report, address="https://a.example/", request=request)
+
+    opened = _line(db_path, max_waiting=1)
+    assert [(v.address, v.place) for v in opened.views(hide_sign_in=False)] == [
+        ("https://a.example/", 1),
+        ("https://b.example/", 2),
+    ]
+    first = opened.next()
+    assert first is not None
+    assert (first.continues_report, first.carries_on) == (report, True)
+    assert opened.continue_request(first) == request
+    assert opened.take(first)
+    second = opened.next()
+    assert second is not None and not second.carries_on
+
+
+def test_without_the_table_a_cut_off_scan_is_left_not_finished(tmp_path: Path) -> None:
+    line = _line(tmp_path / "old.db")
+    assert not line.put_first(
+        scan_id=1, address="https://a.example/", request=ContinueScanRequest()
+    )

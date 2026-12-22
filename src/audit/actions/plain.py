@@ -535,10 +535,11 @@ WAITING_SIGN_IN_FORGOTTEN = (
     "If Axcess quits before this scan starts, it forgets this scan, because it never saves "
     "the password in a start address."
 )
-#: The scan running when Axcess quits is not put back in line (2026-12-22).
+#: The scan running when Axcess quits goes first in line (2026-12-22), unless
+#: it needs a person to sign in.
 RUNNING_AT_QUIT = (
-    "A scan that is running when Axcess quits stops, and does not start again by itself. "
-    "To check the pages it did not get to: axcess scan continue <report number>"
+    "A scan that is running when Axcess quits carries on first. One that uses a sign-in waits "
+    "until you sign in again: axcess scan continue <report number>"
 )
 
 
@@ -613,6 +614,8 @@ def scan_line(_given: catalogue.NoInput, result: Any) -> Iterator[str]:
             f"Running now: report #{running}, {text(result['running_address'])} "
             f"{result['running_app_address']}"
         )
+        if result.get("running_carried_on"):
+            yield "It carried on by itself after Axcess closed during the scan."
     waiting = result["waiting"]
     if not waiting:
         yield "No scan is waiting."
