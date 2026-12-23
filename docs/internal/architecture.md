@@ -277,6 +277,12 @@ Later migrations also add columns. For example, `scans` gained
 counters (`0020`), and `failure_reason` (`0021`), and `pages` gained
 `final_url` (`0023`) and `rendered_html` (`0027`).
 
+`images` keeps a file once for every report, by its content. Its
+`src_url_canonical` is the address the first scan that saw the file found it
+at, which can be on another site. The address to show is the page's own,
+`page_images.src_url` (`0054`). Read it through `audit/image_addresses.py`,
+which also says what is shown when it is not known.
+
 `scans.config_json` snapshots the crawl settings, including which checks were
 on. It does not record model names, the vision prompt, OCR thresholds, or the
 AI language criteria.

@@ -914,6 +914,8 @@ export interface GroupedFindingOccurrence {
   above_fold: boolean;
   position: number;
   context_snippet: string | null;
+  /** The address this page has for the image. */
+  image_url: string;
 }
 
 export interface GroupedFinding {
@@ -927,6 +929,7 @@ export interface GroupedFinding {
   ocr_text: string | null;
   ocr_confidence: number | null;
   vlm_rationale: string | null;
+  /** The address at the first occurrence. Others can have their own. */
   image_url: string;
   content_hash: string;
   mime: string | null;
@@ -1038,8 +1041,8 @@ export interface IssueLocation {
   /** Captured outerHTML of the flagged element, shown as escaped source in
    *  the inline inspector, never executed. Null when none was recorded. */
   html_snippet: string | null;
-  /** For an image issue type, the image file's address as the crawler saved
-   *  it; `target` is then a description, not a locator. Null for DOM rules. */
+  /** For an image issue type, the address this page has for the image file;
+   *  `target` is then a description, not a locator. Null for DOM rules. */
   image_url: string | null;
 }
 

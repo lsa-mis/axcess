@@ -5,6 +5,7 @@ import { useLocation, useParams } from "react-router";
 import { ApiError, api, blobUrl } from "../api/client";
 import AlfaEvidenceNote from "../components/AlfaEvidenceNote";
 import FixSuggestion, { SuggestionsBlockedNote } from "../components/FixSuggestion";
+import { imageAddress } from "../components/ImageParts";
 import ReportHeader, { ReportMeta } from "../components/ReportHeader";
 import { Card, ElementCode, StatusChip } from "../components/ui";
 import { httpStatusLabel, renderModeLabel } from "../lib/pageLabels";
@@ -209,28 +210,35 @@ export default function PageEvidenceRoute() {
             {data.image_occurrences.map((image, imageIndex) => (
               <Card key={image.occurrence_id} className="p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <a
-                    href={image.src_url_canonical}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex min-h-target items-center gap-1.5 text-sm font-semibold text-umich-blue underline underline-offset-2"
-                  >
-                    Open the image
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                    {/* Which image, in screen-reader-only text: the visible
-                        words are the same on every card, so a link list read
-                        out of context gave several "Open the image" with no
-                        way to tell them apart (SC 2.4.9 Link Purpose (Link
-                        Only), Level AAA; WCAG technique C7). Its place in
-                        the list and its file name, not the alt text, which
-                        can be missing or repeated. The place is what makes
-                        it unique: two images in different folders can share
-                        a file name (found by review). */}
-                    <span className="sr-only">
-                      , image {imageIndex + 1} of {data.image_occurrences.length},{" "}
-                      {imageFileName(image.src_url_canonical)}, {OPENS_NEW_WINDOW}
-                    </span>
-                  </a>
+                  {/* Only when there is an address to open, as on the image's
+                      own page (SC 3.2.4 Consistent Identification, Level AA).
+                      A link on every card was rejected: a drawing in the page
+                      code has no address a browser can open, and an empty one
+                      opens this page again. */}
+                  {imageAddress(image.src_url_canonical) && (
+                    <a
+                      href={image.src_url_canonical}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-target items-center gap-1.5 text-sm font-semibold text-umich-blue underline underline-offset-2"
+                    >
+                      Open the image
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                      {/* Which image, in screen-reader-only text: the visible
+                          words are the same on every card, so a link list read
+                          out of context gave several "Open the image" with no
+                          way to tell them apart (SC 2.4.9 Link Purpose (Link
+                          Only), Level AAA; WCAG technique C7). Its place in
+                          the list and its file name, not the alt text, which
+                          can be missing or repeated. The place is what makes
+                          it unique: two images in different folders can share
+                          a file name (found by review). */}
+                      <span className="sr-only">
+                        , image {imageIndex + 1} of {data.image_occurrences.length},{" "}
+                        {imageFileName(image.src_url_canonical)}, {OPENS_NEW_WINDOW}
+                      </span>
+                    </a>
+                  )}
                   <AltChip alt={image.alt_text} />
                 </div>
                 {image.alt_text ? (

@@ -16,6 +16,7 @@ from audit.analyzer.interaction.base import StateCapture
 from audit.crawler.frame_snapshot import SavedFrame
 from audit.crawler.search import SearchOutcome
 from audit.crawler.style_snapshot import SheetRef, StoredStyles
+from audit.db.schema import has_column
 from audit.protected.redaction import redact_text
 
 
@@ -1418,30 +1419,32 @@ def upsert_page_image(
     position: int,
     bbox: dict[str, float] | None = None,
     above_fold: bool = False,
+    src_url: str | None = None,
 ) -> None:
-    """Idempotent upsert on (page_id, image_id, position)."""
+    """Idempotent upsert on (page_id, image_id, position).
+
+    ``src_url`` is the address this page has for the image, as
+    :mod:`audit.image_addresses` writes it. None when it is not known.
+    """
+    place = {"page_id": page_id, "image_id": image_id, "position": position}
+    details: dict[str, str | int | None] = {
+        "alt_text": alt_text,
+        "role": role,
+        "context_snippet": context_snippet,
+        "bbox_json": json.dumps(bbox, sort_keys=True) if bbox else None,
+        "above_fold": 1 if above_fold else 0,
+    }
+    # A scan can run before migration 0054 has. It then saves what it did before
+    # the migration, and the address comes later, from the page's saved code.
+    if has_column(conn, "page_images", "src_url"):
+        details["src_url"] = src_url
+    row = {**place, **details}
     conn.execute(
-        """
-        INSERT INTO page_images (
-            page_id, image_id, alt_text, role, context_snippet,
-            position, bbox_json, above_fold
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        f"""
+        INSERT INTO page_images ({", ".join(row)})
+        VALUES ({", ".join("?" * len(row))})
         ON CONFLICT(page_id, image_id, position) DO UPDATE SET
-            alt_text = excluded.alt_text,
-            role = excluded.role,
-            context_snippet = excluded.context_snippet,
-            bbox_json = excluded.bbox_json,
-            above_fold = excluded.above_fold
-        """,
-        (
-            page_id,
-            image_id,
-            alt_text,
-            role,
-            context_snippet,
-            position,
-            json.dumps(bbox, sort_keys=True) if bbox else None,
-            1 if above_fold else 0,
-        ),
+            {", ".join(f"{name} = excluded.{name}" for name in details)}
+        """,  # noqa: S608, the names above
+        tuple(row.values()),
     )

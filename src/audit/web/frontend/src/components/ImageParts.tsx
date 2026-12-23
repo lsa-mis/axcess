@@ -191,9 +191,13 @@ export function ImageThumb({ image, className }: { image: ReportImage; className
   );
 }
 
-/** The image's address, for "Open the image" on its page; null for an inline SVG. */
-export function imageAddress(image: ReportImage): string | null {
-  return /^https?:\/\//i.test(image.image_url) ? image.image_url : null;
+/**
+ * An image's address, for "Open the image"; null when it has none to open. An
+ * inline SVG has none, and so has an image the page's saved code does not have
+ * where the scan found it (audit/image_addresses.py).
+ */
+export function imageAddress(url: string): string | null {
+  return /^https?:\/\//i.test(url) ? url : null;
 }
 
 /** The alt text a cell or fact shows, with how many there are when it differs between pages. */

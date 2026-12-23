@@ -61,7 +61,7 @@ On the **Issues** tab, select the name of a
 | --- | --- |
 | The page URL | **Pages with this issue type** lists each page's title and URL. In the inspector, the address after **Page URL**, under the page title, is a link that opens the page on the real site. |
 | The element code | In the inspector, **Scan evidence**, a closed section above the page, lists the first three occurrences with their element code (HTML). **Element information**, another closed section there, gives the element locator (CSS selector) of the element you are on, with **Copy element locator**. A page's **Page details**, linked from its screenshots view, lists every occurrence on that page with its **Element code (HTML)**. Apart from the inspector's **Element information**, the app does not show element locators (CSS selectors); the CSV and JSON exports have them, in `target_selector`, and the LSA audit report (Excel) in its `scanned_element_locator` column and under **Page Link / Locations**. |
-| An image with text in it | For an [image of text](glossary.md#image-of-text), the page's **Page details** lists the image under **Images on this page**, with **Open the image** (the image's address), any alt text, and the text read from it. Search your code or content system for that image address. |
+| An image with text in it | For an [image of text](glossary.md#image-of-text), the page's **Page details** lists the image under **Images on this page**, with **Open the image** (the image's address, unless the image is a drawing in the page code), any alt text, and the text read from it. Search your code or content system for that image address. |
 | A screenshot | The **Screenshots** column in **Pages with this issue type** links to a screenshot of each occurrence, when the scan took one. An outline marks where the occurrence was found. For the [form error check](glossary.md#form-error-check), it shows the form twice, **Before** and **After** its button was pressed. If the scan let it send empty forms, **After** shows the page the site sent back. For **Focus Visible**, the screenshot is taken with keyboard focus on the element, so you can see whether it shows where focus is; its caption says so. An occurrence found after a click is shown in the page state that click opened. Rule check (Alfa) results in reports made before 23 November 2026 have no screenshots, because Alfa then ran in a separate browser. |
 | The page inspector | Select a page title in **Pages with this issue type**. The inspector opens the page in **Page view**: the copy the scan saved (or the live page, if the scan saved no copy), with scripts off, and red outlines mark the flagged elements. The arrow buttons beside the count, such as "Flagged element 2 of 5", step to the previous or next flagged element; the one you are on has a thicker blue outline on yellow. **HTML view** shows the page code (DOM), with the same buttons. Above the page, closed sections hold **Issue guidance**, **Scan evidence**, **AI analysis assistant**, **Manual review** and **Element information**. |
 
@@ -144,7 +144,7 @@ Reports stay where Axcess ran the scan, so you may get only an export.
   report.
   A ticket for an image of text instead lists **Image URL**, **OCR text**, any
   **Suggested fix**, and each page under **Occurrences** (each place the image
-  appears).
+  appears). A page that has the image at another address lists that one too.
 - **The "Review locally" link** in a ticket opens only where the Axcess app
   that made the export is running, usually the analyst's computer.
 - **LSA audit report row** (one row for each issue type with a problem to
@@ -591,9 +591,9 @@ link too, except in Google Sheets, which drops links on pictures.
 - "No preview" means that there is no picture to show. The image is a drawing
   (SVG) or very large (over 24 million pixels), its file was not saved, or
   Axcess could not match it to its file.
-- A link opens the address the page has for the image. If the scan did not save
-  a copy of the page, it opens the address where Axcess first found the same
-  image, which can be on another page or site.
+- A link opens the address the page has for the image. In an older report whose
+  scan did not save a copy of the page, it opens the address where Axcess first
+  found the same image, which can be on another page or site.
 - A white image with a see-through background is shown on dark gray, so that
   you can see it.
 - In Google Sheets, pictures do not follow their rows when you sort or filter.

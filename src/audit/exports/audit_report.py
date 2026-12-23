@@ -56,6 +56,7 @@ from audit.exports import interaction_coverage
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import InteractionCoverage
 from audit.exports.redaction import redact_evidence, redact_field
+from audit.image_addresses import address_sql, file_address
 from audit.labels import (
     CLICK_THROUGH,
     CLICK_THROUGH_STATES_LABEL,
@@ -65,7 +66,7 @@ from audit.labels import (
 )
 from audit.occurrence_reviews import ScanReviews
 from audit.web import issues as issues_mod
-from audit.web.image_inventory import ImagesOnPage, images_on_page
+from audit.web.image_inventory import SavedImage, images_on_page
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
 from audit.web.screen_reader_checks import plain_text as sr_plain_text
 
@@ -1606,7 +1607,7 @@ def _image_address(html_snippet: str, page_url: str) -> str | None:
     if not src.strip():
         return None
     try:
-        return urljoin(page_url, src.strip())
+        return file_address(urljoin(page_url, src.strip()))
     except ValueError:
         return None
 
@@ -1625,9 +1626,9 @@ def _locations_for_ids(
 
     With ``placements``, for an image issue type, ``sample`` holds
     ``page_images`` ids instead, and each gives its own location: that is
-    the unit a person reviews (:func:`reviewed_locations`). Its image's address
-    is then the one on that page, or none when the page's saved code does not
-    have the image there: the stored one can be another site's.
+    the unit a person reviews (:func:`reviewed_locations`). Either way an
+    image's address is the one at the place located
+    (:mod:`audit.image_addresses`).
 
     ``suggestions`` adds the alt text suggested for each image, by
     ``images.id``. A rule check's place then also gets its image's address and
@@ -1635,10 +1636,10 @@ def _locations_for_ids(
     """
     placeholders = ",".join("?" for _ in sample)
     locations: list[IssueLocation] = []
-    read: dict[int, ImagesOnPage] = {}
+    read: dict[int, dict[str, SavedImage]] = {}
 
-    def images_on(page_id: int) -> ImagesOnPage:
-        """A page's saved images. Its code is read once, however many places are on it."""
+    def images_on(page_id: int) -> dict[str, SavedImage]:
+        """A page's saved images, by address. Read once, however many places are on it."""
         if page_id not in read:
             read[page_id] = images_on_page(conn, page_id)
         return read[page_id]
@@ -1675,7 +1676,7 @@ def _locations_for_ids(
                 # part taken out would match no image.
                 address = _image_address(str(raw["html_snippet"] or ""), str(raw["read_at"]))
                 if address is not None:
-                    image = images_on(int(raw["page_id"])).by_address.get(address)
+                    image = images_on(int(raw["page_id"])).get(address)
                 if image is not None and rule in _ALT_TEXT_RULES:
                     suggested = suggestions.get(image.id, "")
             detail = r["failure_summary"] or ""
@@ -1732,7 +1733,7 @@ def _locations_for_ids(
             f"""
             SELECT p.url_normalized AS page_url, p.title AS page_title,
                    p.id AS page_id,
-                   i.id AS image_id, i.src_url_canonical AS image_url,
+                   i.id AS image_id, {address_sql(conn)} AS image_url,
                    i.blob_path AS image_file,
                    pi.above_fold AS above_fold, pi.position AS position,
                    pi.id AS page_image_id,
@@ -1748,9 +1749,6 @@ def _locations_for_ids(
         ).fetchall()
         for r in db_rows:
             pos = r["position"]
-            address = str(r["image_url"] or "")
-            if placements:
-                address = images_on(int(r["page_id"])).addresses.get(int(pos), "")
             locations.append(
                 IssueLocation(
                     page_url=str(r["page_url"] or ""),
@@ -1760,7 +1758,7 @@ def _locations_for_ids(
                         position=int(pos) if pos is not None else None,
                     ),
                     selector=None,
-                    image_url=address or None,
+                    image_url=str(r["image_url"] or "") or None,
                     detail=None,
                     finding_id=int(r["finding_id"]),
                     status=str(r["status"] or "new"),
