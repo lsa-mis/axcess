@@ -1757,7 +1757,9 @@ class ReviewedLocations:
     to_report: list[IssueLocation]
     #: How many are repeats: the same as one already confirmed.
     repeats: int
-    #: How many nobody has checked yet, of those the Issues table counts.
+    #: How many nobody has checked yet: each element once, as the Issues table
+    #: counts them (``issues.elements_not_checked``), and an image at each
+    #: place it is in.
     not_checked: int
 
 
@@ -1826,7 +1828,11 @@ def reviewed_locations(
     return ReviewedLocations(
         to_report=to_report,
         repeats=sum(decision == "repeat" for decision in decisions.values()),
-        not_checked=sum(decisions.get(occurrence) is None for occurrence in counted),
+        not_checked=(
+            sum(decisions.get(placement) is None for placement in counted)
+            if image
+            else issues_mod.elements_not_checked(conn, row, reviews.findings)
+        ),
     )
 
 

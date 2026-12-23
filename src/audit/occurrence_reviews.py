@@ -54,11 +54,16 @@ log = get_logger(__name__)
 Decision = Literal["report", "repeat", "not_a_problem"]
 DECISIONS: tuple[str, ...] = get_args(Decision)
 
+#: Save the notes, and leave each occurrence's decision as it is.
+Keep = Literal["keep"]
+KEEP: Keep = "keep"
+
 #: The status that says the same as the answer ``"not_a_problem"``.
 NOT_A_PROBLEM_STATUS = "false_positive"
 #: The reason kept with a status that an answer set (the status needs one).
 _ANSWERED_NO = "Answered “No, not a problem” in the page inspector."
 _ANSWER_CHANGED = "The answer in the page inspector changed."
+_NEW_PLACE = "The scan found this image in another place."
 
 #: Where an occurrence and its status are kept: a rule-check occurrence, or
 #: an image, which has one status for every page of the report it is on.
@@ -144,7 +149,7 @@ def save_review(
     page_id: int,
     a11y_finding_ids: list[int],
     page_image_ids: list[int],
-    decision: Decision | None,
+    decision: Decision | Keep | None,
     notes: str | None,
 ) -> OccurrenceReview:
     """Give every named occurrence this review, all or nothing.
@@ -152,6 +157,11 @@ def save_review(
     ``notes=None`` sets the decision only: each occurrence keeps the notes
     it has (a new review starts with none). The inspector's "Mark … as
     repeats" uses it, so marking many elements never wipes their notes.
+
+    ``decision=KEEP`` saves the notes only: each occurrence keeps its
+    decision (a new review starts with none). The inspector saves notes as
+    they are typed, so an answer given in the meantime, here or in a list,
+    must not be taken back by them.
     """
     a11y_ids = sorted(set(a11y_finding_ids))
     image_ids = sorted(set(page_image_ids))
@@ -159,8 +169,10 @@ def save_review(
         raise ReviewError("Name at least one occurrence to review.")
     if len(a11y_ids) + len(image_ids) > MAX_OCCURRENCES_PER_SAVE:
         raise ReviewError(f"One save can cover at most {MAX_OCCURRENCES_PER_SAVE} occurrences.")
-    if decision is not None and decision not in DECISIONS:
+    if decision is not None and decision != KEEP and decision not in DECISIONS:
         raise ReviewError("Unknown decision.")
+    if decision == KEEP and notes is None:
+        raise ReviewError("Give an answer or issue notes to save.")
     safe_notes = normalize_notes(notes) if notes is not None else None
 
     with write_batch(conn, immediate=True):
@@ -171,47 +183,45 @@ def save_review(
             a11y_finding_ids=a11y_ids,
             page_image_ids=image_ids,
         )
-        for finding_id in a11y_ids:
-            conn.execute(
-                """
-                INSERT INTO occurrence_reviews
-                    (scan_id, page_id, a11y_finding_id, decision, notes)
+        kept = decision == KEEP
+        for column, ids in (("a11y_finding_id", a11y_ids), ("page_image_id", image_ids)):
+            conn.executemany(
+                f"""
+                INSERT INTO occurrence_reviews (scan_id, page_id, {column}, decision, notes)
                 VALUES (?, ?, ?, ?, COALESCE(?, ''))
-                ON CONFLICT (a11y_finding_id) WHERE a11y_finding_id IS NOT NULL
-                DO UPDATE SET decision = excluded.decision,
-                              notes = COALESCE(?, occurrence_reviews.notes),
+                ON CONFLICT ({column}) WHERE {column} IS NOT NULL
+                DO UPDATE SET decision = CASE WHEN ? THEN decision ELSE excluded.decision END,
+                              notes = COALESCE(?, notes),
                               updated_at = CURRENT_TIMESTAMP
-                """,
-                (scan_id, page_id, finding_id, decision, safe_notes, safe_notes),
+                """,  # noqa: S608, one of two fixed names
+                [
+                    (
+                        scan_id,
+                        page_id,
+                        occurrence,
+                        None if kept else decision,
+                        safe_notes,
+                        kept,
+                        safe_notes,
+                    )
+                    for occurrence in ids
+                ],
             )
-        for image_id in image_ids:
-            conn.execute(
-                """
-                INSERT INTO occurrence_reviews
-                    (scan_id, page_id, page_image_id, decision, notes)
-                VALUES (?, ?, ?, ?, COALESCE(?, ''))
-                ON CONFLICT (page_image_id) WHERE page_image_id IS NOT NULL
-                DO UPDATE SET decision = excluded.decision,
-                              notes = COALESCE(?, occurrence_reviews.notes),
-                              updated_at = CURRENT_TIMESTAMP
-                """,
-                (scan_id, page_id, image_id, decision, safe_notes, safe_notes),
+        if not kept:
+            _statuses_follow_answers(
+                conn, scan_id=scan_id, a11y_finding_ids=a11y_ids, page_image_ids=image_ids
             )
-        _statuses_follow_answers(
-            conn, scan_id=scan_id, a11y_finding_ids=a11y_ids, page_image_ids=image_ids
-        )
-        # Every named occurrence now holds the same review; read one back for
-        # the time it was saved.
+        # Read one back. What was left as it was can differ from one named
+        # occurrence to the next, and the first one's stands for the save.
         column, first = (
             ("a11y_finding_id", a11y_ids[0]) if a11y_ids else ("page_image_id", image_ids[0])
         )
         row = conn.execute(
-            f"SELECT updated_at, notes FROM occurrence_reviews WHERE {column} = ?",  # noqa: S608
+            f"SELECT decision, notes, updated_at FROM occurrence_reviews "  # noqa: S608, fixed name
+            f"WHERE {column} = ?",
             (first,),
         ).fetchone()
-    # With notes left as they were, the first occurrence's stand for the save.
-    stored = safe_notes if safe_notes is not None else str(row[1])
-    return OccurrenceReview(decision=decision, notes=stored, updated_at=str(row[0]))
+    return OccurrenceReview(decision=row[0], notes=str(row[1]), updated_at=str(row[2]))
 
 
 def _statuses_follow_answers(
@@ -257,9 +267,16 @@ def _statuses_follow_answers(
 
 
 def _set_statuses(
-    conn: sqlite3.Connection, table: StatusTable, answered: list[tuple[int, str, int]]
+    conn: sqlite3.Connection,
+    table: StatusTable,
+    answered: list[tuple[int, str, int]],
+    *,
+    back: str = _ANSWER_CHANGED,
 ) -> None:
-    """Give each ``(id, status, answered no)`` the status its answer means."""
+    """Give each ``(id, status, answered no)`` the status its answer means.
+
+    ``back`` is the reason kept when "Not a problem" is taken back.
+    """
     change = repo.bulk_set_findings_status
     if table == "page_a11y_findings":
         change = repo.bulk_set_a11y_findings_status
@@ -268,7 +285,7 @@ def _set_statuses(
     for finding_id, status, no in answered:
         if status == NOT_A_PROBLEM_STATUS and not no:
             before = _status_before(conn, table, int(finding_id))
-            change(conn, finding_ids=[int(finding_id)], status=before, rationale=_ANSWER_CHANGED)
+            change(conn, finding_ids=[int(finding_id)], status=before, rationale=back)
 
 
 def _status_before(conn: sqlite3.Connection, table: StatusTable, finding_id: int) -> str:
@@ -293,14 +310,17 @@ def set_status(
     """Set the status a person chose in a list, and keep the answers in step.
 
     "Not a problem" answers "No, not a problem" for each occurrence, and for
-    an image, each place it is in. Another status takes that answer back, and
-    leaves the other answers alone. Protected reports keep no reviews, so
-    theirs get none.
+    an image, each place it is in. Another status takes that answer back from
+    one that was "Not a problem", and leaves the other answers alone: an
+    image answered "no" on one of its two pages was not. Protected reports
+    keep no reviews, so theirs get none.
 
     Reviews are extra to a status: on a database whose review table is missing
     or out of date (migrations not yet applied), the status is still saved.
     """
+    no = status == NOT_A_PROBLEM_STATUS
     with write_batch(conn, immediate=True):
+        followed = finding_ids if no else _not_a_problem(conn, table, finding_ids)
         if table == "findings":
             changed = repo.bulk_set_findings_status(
                 conn, finding_ids=finding_ids, status=status, rationale=rationale
@@ -310,10 +330,62 @@ def set_status(
                 conn, finding_ids=finding_ids, status=status, rationale=rationale
             )
         try:
-            _answers_follow_status(conn, table, finding_ids, no=status == NOT_A_PROBLEM_STATUS)
+            _answers_follow_status(conn, table, followed, no=no)
         except sqlite3.DatabaseError as exc:
             log.warning("occurrence_reviews.status_not_followed", error=str(exc))
     return changed
+
+
+def _not_a_problem(
+    conn: sqlite3.Connection, table: StatusTable, finding_ids: list[int]
+) -> list[int]:
+    """Which of these have the status "Not a problem" now."""
+    rows = conn.execute(
+        f"SELECT id FROM {table} "  # noqa: S608, one of two fixed names
+        "WHERE status = ? AND id IN (SELECT value FROM json_each(?))",
+        (NOT_A_PROBLEM_STATUS, json.dumps(finding_ids)),
+    )
+    return [int(row[0]) for row in rows]
+
+
+def follow_new_places(conn: sqlite3.Connection, scan_id: int) -> None:
+    """Keep the images' statuses true when a scan goes on after a review.
+
+    A stopped scan can be continued, and find an image in more places than
+    the ones a person looked at. "Not a problem" is one status for all of
+    them. If it came from an answer for each place, it is taken back, because
+    nobody has looked at the new one. If a person set it for the image, it
+    holds for the new place too, so that place gets the answer.
+
+    A scan must end well without this too, so it only logs what goes wrong.
+    """
+    try:
+        with write_batch(conn, immediate=True):
+            rows = conn.execute(
+                """
+                SELECT f.id, f.status, (
+                           SELECT h.note FROM finding_history h
+                            WHERE h.finding_id = f.id AND h.to_status = f.status
+                            ORDER BY h.id DESC LIMIT 1
+                       ) IS ? AS from_answers
+                  FROM findings f
+                 WHERE f.scan_id = ? AND f.status = ? AND EXISTS (
+                           SELECT 1
+                             FROM page_images pi
+                             JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
+                             LEFT JOIN occurrence_reviews r ON r.page_image_id = pi.id
+                            WHERE pi.image_id = f.image_id
+                              AND r.decision IS NOT 'not_a_problem'
+                       )
+                """,
+                (_ANSWERED_NO, scan_id, NOT_A_PROBLEM_STATUS),
+            ).fetchall()
+            back = [(int(row[0]), str(row[1]), 0) for row in rows if row[2]]
+            _set_statuses(conn, "findings", back, back=_NEW_PLACE)
+            set_by_a_person = [int(row[0]) for row in rows if not row[2]]
+            _answers_follow_status(conn, "findings", set_by_a_person, no=True)
+    except sqlite3.DatabaseError as exc:
+        log.warning("occurrence_reviews.new_places_not_followed", error=str(exc))
 
 
 #: Each table's occurrences as a person reviews them, for the ids given.

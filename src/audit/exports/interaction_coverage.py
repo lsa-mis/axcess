@@ -205,8 +205,15 @@ def reproduction_step(revealed_by: str | None) -> str:
     return f'Load the page, then activate "{revealed_by}".'
 
 
-def load(conn: sqlite3.Connection, scan_id: int) -> InteractionCoverage:
-    """Project one scan's click-through coverage from the stored evidence."""
+def load(
+    conn: sqlite3.Connection, scan_id: int, *, without_not_a_problem: bool = False
+) -> InteractionCoverage:
+    """Project one scan's click-through coverage from the stored evidence.
+
+    ``without_not_a_problem`` leaves what a person marked "Not a problem" out
+    of ``findings_revealed``, for a file that does not mention it (the LSA
+    audit report). The written report does, in its Appendix A, so it counts it.
+    """
     scan = conn.execute(
         "SELECT config_json, interaction_pages_probed, interaction_states_total "
         "FROM scans WHERE id = ?",
@@ -229,8 +236,8 @@ def load(conn: sqlite3.Connection, scan_id: int) -> InteractionCoverage:
         conn.execute(
             "SELECT COUNT(*) FROM page_a11y_findings "
             "WHERE scan_id = ? AND revealed_by IS NOT NULL AND revealed_by != '' "
-            "AND status != 'false_positive'",
-            (scan_id,),
+            "AND NOT (? AND status = 'false_positive')",
+            (scan_id, without_not_a_problem),
         ).fetchone()[0]
         or 0
     )

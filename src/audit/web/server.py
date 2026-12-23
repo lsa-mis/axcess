@@ -257,8 +257,9 @@ class OccurrenceReviewRequest(BaseModel):
     )
     #: None: not checked yet. "report": a confirmed problem. "repeat": the
     #: same as one already confirmed. "not_a_problem": also sets the status
-    #: "Not a problem".
-    decision: occurrence_reviews.Decision | None
+    #: "Not a problem". Leave it out to save the notes only and keep each
+    #: occurrence's answer, as the inspector does while a person types.
+    decision: occurrence_reviews.Decision | None = None
     #: Leave out (or null) to set the decision only and keep each
     #: occurrence's notes, as "Mark … as repeats" does.
     notes: str | None = Field(default=None, max_length=occurrence_reviews.MAX_NOTES_LENGTH)
@@ -3518,9 +3519,12 @@ def create_app(
                 raise HTTPException(
                     status_code=403, detail="Reviews are not kept for protected reports."
                 )
+            decision: occurrence_reviews.Decision | occurrence_reviews.Keep | None = (
+                body.decision if "decision" in body.model_fields_set else occurrence_reviews.KEEP
+            )
             # An answer can change a status too, so what was answered is recorded.
             security_log.note(
-                decision=body.decision,
+                decision=decision,
                 occurrences=body.a11y_finding_ids,
                 images_on_page=body.page_image_ids,
             )
@@ -3531,7 +3535,7 @@ def create_app(
                     page_id=page_id,
                     a11y_finding_ids=body.a11y_finding_ids,
                     page_image_ids=body.page_image_ids,
-                    decision=body.decision,
+                    decision=decision,
                     notes=body.notes,
                 )
             except occurrence_reviews.ReviewScopeError as exc:

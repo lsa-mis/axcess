@@ -11,7 +11,9 @@ from support.rich_scan import seed_rich_reviews, seed_rich_scan
 from test_audit_report import _scan_with_real_findings  # tests/unit on sys.path
 
 from audit import evaluation
+from audit.db import repo
 from audit.occurrence_reviews import (
+    KEEP,
     MAX_NOTES_LENGTH,
     MAX_OCCURRENCES_PER_SAVE,
     Decision,
@@ -23,6 +25,7 @@ from audit.occurrence_reviews import (
     save_review,
     set_status,
 )
+from audit.synthesizer.findings import synthesize_findings
 from audit.web import issues
 
 MIGRATIONS = Path(__file__).parents[2] / "src/audit/db/migrations"
@@ -552,6 +555,50 @@ def test_the_other_answers_leave_the_status_alone(tmp_db: sqlite3.Connection, st
     assert tmp_db.execute("SELECT COUNT(*) FROM a11y_finding_history").fetchone()[0] == 0
 
 
+def test_notes_alone_keep_each_occurrences_answer(tmp_db: sqlite3.Connection) -> None:
+    """The inspector saves notes as a person types, so they must not touch an answer.
+
+    One given a moment before, or in a list in another window, would be taken
+    back, and its status with it.
+    """
+    scan_id = seed_rich_scan(tmp_db)
+    page_id, [rejected, confirmed, new] = _links(tmp_db, scan_id, 3)
+    _answer(tmp_db, scan_id, page_id, findings=[rejected], decision="not_a_problem")
+    _answer(tmp_db, scan_id, page_id, findings=[confirmed], decision="report", notes="Old.")
+
+    saved = save_review(
+        tmp_db,
+        scan_id=scan_id,
+        page_id=page_id,
+        a11y_finding_ids=[new, confirmed, rejected],
+        page_image_ids=[],
+        decision=KEEP,
+        notes=" The link has no name. ",
+    )
+    assert (saved.decision, saved.notes) == ("not_a_problem", "The link has no name.")
+    reviews = reviews_for_scan(tmp_db, scan_id).findings
+    assert {key: (review.decision, review.notes) for key, review in reviews.items()} == {
+        rejected: ("not_a_problem", "The link has no name."),
+        confirmed: ("report", "The link has no name."),
+        new: (None, "The link has no name."),
+    }
+    assert [_status(tmp_db, _FINDINGS, key) for key in (rejected, confirmed, new)] == [
+        "false_positive",
+        "new",
+        "new",
+    ]
+    with pytest.raises(ReviewError, match="Give an answer or issue notes"):
+        save_review(
+            tmp_db,
+            scan_id=scan_id,
+            page_id=page_id,
+            a11y_finding_ids=[new],
+            page_image_ids=[],
+            decision=KEEP,
+            notes=None,
+        )
+
+
 def test_a_status_with_no_history_goes_back_to_new(tmp_db: sqlite3.Connection) -> None:
     """The rich scan's "Not a problem" was never set by anyone, so nothing says what it was."""
     scan_id = seed_rich_scan(tmp_db)
@@ -644,6 +691,77 @@ def test_an_images_status_answers_for_each_place_it_is_in(tmp_db: sqlite3.Connec
     set_status(tmp_db, table=_IMAGES, finding_ids=[finding_id], status="new", rationale=None)
     assert _answers(tmp_db, scan_id) == {("image", place): None for _, place in places}
     assert _answers(tmp_db, other) == {("image", places_there[0][1]): "report"}
+
+
+@pytest.mark.parametrize("status", ["new", "reviewing", "in_progress"])
+def test_a_status_leaves_a_no_that_is_only_about_one_of_its_places(
+    tmp_db: sqlite3.Connection, status: str
+) -> None:
+    """The image was not "Not a problem", so no other status takes that back."""
+    scan_id = seed_rich_scan(tmp_db)
+    finding_id, [(home, first), _elsewhere] = _banner(tmp_db, scan_id)
+    _answer(tmp_db, scan_id, home, images=[first], decision="not_a_problem")
+
+    set_status(
+        tmp_db, table=_IMAGES, finding_ids=[finding_id], status=status, rationale="Ticket opened."
+    )
+    assert _status(tmp_db, _IMAGES, finding_id) == status
+    assert _answers(tmp_db, scan_id) == {("image", first): "not_a_problem"}
+
+
+@pytest.mark.parametrize("said", ["for each place", "for the image"])
+def test_a_continued_scan_can_find_a_reviewed_image_in_another_place(
+    tmp_db: sqlite3.Connection, said: str
+) -> None:
+    """A stopped scan is reviewed, then continued.
+
+    Answers for each place say nothing about the new one, so the image is
+    open again, with the status it had. A person who said it of the image
+    itself said it of the new place too.
+    """
+    scan_id = seed_rich_scan(tmp_db)
+    finding_id, places = _banner(tmp_db, scan_id)
+    set_status(tmp_db, table=_IMAGES, finding_ids=[finding_id], status="reviewing", rationale=None)
+    if said == "for the image":
+        set_status(
+            tmp_db,
+            table=_IMAGES,
+            finding_ids=[finding_id],
+            status="false_positive",
+            rationale="Decorative.",
+        )
+    for page_id, place in places:
+        _answer(tmp_db, scan_id, page_id, images=[place], decision="not_a_problem")
+    synthesize_findings(tmp_db, scan_id=scan_id)  # Nothing new: nothing changes.
+    assert _status(tmp_db, _IMAGES, finding_id) == "false_positive"
+
+    [image_id] = tmp_db.execute(
+        "SELECT image_id FROM findings WHERE id = ?", (finding_id,)
+    ).fetchone()
+    repo.upsert_page_image(
+        tmp_db,
+        page_id=places[0][0],
+        image_id=int(image_id),
+        alt_text=None,
+        role=None,
+        context_snippet=None,
+        position=99,
+    )
+    [new] = tmp_db.execute("SELECT MAX(id) FROM page_images").fetchone()
+    synthesize_findings(tmp_db, scan_id=scan_id)
+
+    old = {("image", place): "not_a_problem" for _, place in places}
+    if said == "for the image":
+        assert _status(tmp_db, _IMAGES, finding_id) == "false_positive"
+        assert _answers(tmp_db, scan_id) == {**old, ("image", new): "not_a_problem"}
+        return
+    assert _status(tmp_db, _IMAGES, finding_id) == "reviewing"
+    assert _answers(tmp_db, scan_id) == old
+    [note] = tmp_db.execute(
+        "SELECT note FROM finding_history WHERE finding_id = ? ORDER BY id DESC LIMIT 1",
+        (finding_id,),
+    ).fetchone()
+    assert note == "The scan found this image in another place."
 
 
 def test_a_status_no_one_may_set_changes_no_answer(tmp_db: sqlite3.Connection) -> None:

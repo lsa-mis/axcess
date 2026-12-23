@@ -236,6 +236,13 @@ def test_rejects_requests_it_cannot_bound(
     # Notes may be left out: the decision alone is saved, notes kept.
     decision_only = {"page_image_ids": [image_id], "decision": "repeat"}
     assert client.put(url, json=decision_only).status_code == 200
+    # And the decision: null takes one back, and left out it is kept.
+    notes_only = {"page_image_ids": [image_id], "notes": "Same logo."}
+    saved = client.put(url, json=notes_only)
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()["decision"], saved.json()["notes"]) == ("repeat", "Same logo.")
+    assert client.put(url, json={**notes_only, "decision": None}).json()["decision"] is None
+    assert client.put(url, json={"page_image_ids": [image_id]}).status_code == 400
 
 
 def test_refuses_protected_reports(

@@ -1024,13 +1024,8 @@ def test_a_report_whose_problems_are_all_closed_says_so(tmp_db: sqlite3.Connecti
     assert dict(_about(book))["Closed issue types left out"].startswith("1. ")
 
 
-def test_an_element_reported_on_a_later_page_is_listed(tmp_db: sqlite3.Connection) -> None:
-    """The Issues table counts a shared menu's link once, on the first page.
-
-    The inspector reviews it on every page, and the ITS technical review lists
-    the page a person reported it on, so this file does too.
-    """
-    scan_id = seed_rich_scan(tmp_db)
+def _shared_menu(tmp_db: sqlite3.Connection, scan_id: int) -> tuple[list[int], issues.IssueRow]:
+    """A menu's link with no name, on two pages: the pages, and its issue type."""
     pages = [
         int(row[0])
         for row in tmp_db.execute(
@@ -1058,6 +1053,17 @@ def test_an_element_reported_on_a_later_page_is_listed(tmp_db: sqlite3.Connectio
         row for row in issues.list_issues(tmp_db, scan_id) if row.issue_key == "axe:shared-menu"
     )
     assert len(row.finding_ids) == 1 and len(row.repeat_finding_ids) == 1
+    return pages, row
+
+
+def test_an_element_reported_on_a_later_page_is_listed(tmp_db: sqlite3.Connection) -> None:
+    """The Issues table counts a shared menu's link once, on the first page.
+
+    The inspector reviews it on every page, and the ITS technical review lists
+    the page a person reported it on, so this file does too.
+    """
+    scan_id = seed_rich_scan(tmp_db)
+    pages, row = _shared_menu(tmp_db, scan_id)
     _review(tmp_db, scan_id, f"id = {row.repeat_finding_ids[0]}")
     [place] = [
         place
@@ -1070,6 +1076,25 @@ def test_an_element_reported_on_a_later_page_is_listed(tmp_db: sqlite3.Connectio
     assert place["scanned_page_url"] == later
     # The first page's occurrence, the one the Issues table counts, is still unchecked.
     assert (place["occurrences_to_report"], place["occurrences_not_checked"]) == (1, 1)
+
+
+def test_not_a_problem_on_one_page_leaves_the_next_one_to_check(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """The answer is about one page, so the element is still to check on the other.
+
+    The file and the Export panel count it the same way, and once it has that
+    answer on both pages, neither counts it any more.
+    """
+    scan_id = seed_rich_scan(tmp_db)
+    _pages, row = _shared_menu(tmp_db, scan_id)
+    total = sum(r.occurrence_count for r in issues.list_issues(tmp_db, scan_id))
+    for finding_id, left in ((row.finding_ids[0], total), (row.repeat_finding_ids[0], total - 1)):
+        _review(tmp_db, scan_id, f"id = {finding_id}", decision="not_a_problem")
+        rows = issues.list_issues(tmp_db, scan_id)
+        assert issues.review_counts(tmp_db, scan_id, rows)["not_checked"] == left
+        facts = dict(_about(_book(_render(tmp_db, scan_id))))
+        assert facts["Occurrences not checked yet"].startswith(f"{left:,}. ")
 
 
 # --- AI agent data -----------------------------------------------------------

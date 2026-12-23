@@ -35,7 +35,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib import resources
@@ -48,7 +48,7 @@ from audit.analyzer.forms import base as forms_base
 from audit.analyzer.markup import base as markup_base
 from audit.labels import DEFAULT_REVIEW_LANES, FINDING_TYPES, PAGE_CHECK_TYPES, FindingType
 from audit.logging import get_logger
-from audit.occurrence_reviews import reviews_for_scan
+from audit.occurrence_reviews import OccurrenceReview, reviews_for_scan
 from audit.wcag_version import WcagVersion, stored_wcag_version
 from audit.web import a11y_queries, image_findings_queries
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
@@ -981,26 +981,63 @@ def review_counts(conn: sqlite3.Connection, scan_id: int, rows: list[IssueRow]) 
     ``to_report`` is what the Export panel's files list, so the panel can say
     how many there are before anyone downloads one. ``to_report`` and
     ``repeats`` count every review, those of an element's later pages
-    included (``repeat_finding_ids``), as the files do. ``not_checked`` is
-    counted over ``occurrence_count``, the occurrences the table shows. Those
-    marked "not a problem" are checked, and have no count of their own: the
-    files do not mention them, so neither does the panel.
+    included (``repeat_finding_ids``), as the files do. ``not_checked``
+    counts an element once (:func:`elements_not_checked`), and an image at
+    each place it is in. Those marked "not a problem" are checked, and have
+    no count of their own: the files do not mention them, so neither does
+    the panel.
     """
     reviews = reviews_for_scan(conn, scan_id)
     decisions = [
         review.decision for review in (*reviews.findings.values(), *reviews.images.values())
     ]
-    decided = {
-        finding_id for finding_id, review in reviews.findings.items() if review.decision is not None
-    }
-    checked = sum(
-        len(decided.intersection(row.finding_ids)) for row in rows if row.pipeline != "image"
-    ) + sum(review.decision is not None for review in reviews.images.values())
+    elements = sum(
+        elements_not_checked(conn, row, reviews.findings) for row in rows if row.pipeline != "image"
+    )
+    images = sum(row.occurrence_count for row in rows if row.pipeline == "image") - sum(
+        review.decision is not None for review in reviews.images.values()
+    )
     return {
         "to_report": decisions.count("report"),
         "repeats": decisions.count("repeat"),
-        "not_checked": max(0, sum(row.occurrence_count for row in rows) - checked),
+        "not_checked": elements + max(0, images),
     }
+
+
+def elements_not_checked(
+    conn: sqlite3.Connection, row: IssueRow, reviews: Mapping[int, OccurrenceReview]
+) -> int:
+    """How many of an issue type's elements nobody has checked yet.
+
+    An element counts once, on the first page it was found, as in the table.
+    Marked "not a problem" there, it is still to check on the next page it is
+    on: the answer is about one page, and the element can look different on
+    another.
+    """
+    decided = {finding_id: review.decision for finding_id, review in reviews.items()}
+    not_checked = sum(decided.get(finding_id) is None for finding_id in row.finding_ids)
+    rejected = {
+        finding_id for finding_id in row.finding_ids if decided.get(finding_id) == "not_a_problem"
+    }
+    if not rejected or not row.repeat_finding_ids:
+        return not_checked
+    same_element: dict[tuple[str, str, str] | None, list[int]] = {}
+    for found in conn.execute(
+        "SELECT id, target_hash, target_selector, html_snippet FROM page_a11y_findings "
+        "WHERE id IN (SELECT value FROM json_each(?)) ORDER BY page_id, id",
+        (json.dumps([*rejected, *row.repeat_finding_ids]),),
+    ):
+        finding = {
+            "target_hash": found[1],
+            "target_selector": found[2],
+            "html_snippet": found[3],
+        }
+        same_element.setdefault(_element_identity(finding), []).append(int(found[0]))
+    for first, *later in same_element.values():
+        if first in rejected:
+            left = [decided.get(other) for other in later if decided.get(other) != "not_a_problem"]
+            not_checked += bool(left) and left[0] is None
+    return not_checked
 
 
 def finding_type_breakdown(rows: list[IssueRow]) -> dict[str, int]:

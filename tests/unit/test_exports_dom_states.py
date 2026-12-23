@@ -16,6 +16,7 @@ import pytest
 
 from audit.db import repo
 from audit.exports import interaction_coverage
+from audit.exports.audit_report import render_audit_report
 from audit.exports.collector import collect_scan
 from audit.exports.csv_export import CSV_COLUMNS, render_csv
 from audit.exports.jira_export import render_jira_csv
@@ -134,16 +135,25 @@ def test_coverage_projection_reports_operated_against_found(
     assert "not yet compared across scans" in " ".join(cov.caveats)
 
 
-def test_what_is_not_a_problem_is_not_counted_as_found_by_clicking(
+def test_what_is_not_a_problem_counts_only_where_it_is_listed(
     tmp_db: sqlite3.Connection, scan_with_click_revealed_finding: int
 ) -> None:
-    """A closed problem is still one Click-Through found; a false alarm is not."""
+    """The LSA audit report does not mention it. The written report lists it.
+
+    The written report puts it in Appendix A, as set aside, so "ran, clean"
+    beside it would be wrong. A closed problem counts in both.
+    """
     scan_id = scan_with_click_revealed_finding
     for status, counted in (("remediated", 1), ("accepted_risk", 1), ("false_positive", 0)):
         tmp_db.execute(
             "UPDATE page_a11y_findings SET status = ? WHERE scan_id = ?", (status, scan_id)
         )
-        assert interaction_coverage.load(tmp_db, scan_id).findings_revealed == counted, status
+        without = interaction_coverage.load(tmp_db, scan_id, without_not_a_problem=True)
+        assert without.findings_revealed == counted, status
+        assert interaction_coverage.load(tmp_db, scan_id).findings_revealed == 1, status
+    written = render_audit_report(collect_scan(tmp_db, scan_id), conn=tmp_db)
+    assert "false_positive (1)" in written
+    assert "| Findings visible only after a click | 1 |" in written
 
 
 def test_a_disabled_probe_is_not_reported_as_a_clean_sweep(

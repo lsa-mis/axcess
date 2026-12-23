@@ -2986,7 +2986,7 @@ def _fill_about(
         ("REDACTION NOTICE", "First when private details were removed."),
     ):
         about.fact(name, text)
-    interaction = interaction_coverage.load(conn, scan.id)
+    interaction = interaction_coverage.load(conn, scan.id, without_not_a_problem=True)
     _about_scan(about, conn, scan, scan_row, coverage)
     _about_checks(about, scan, tools)
     _about_click_through(about, interaction)
