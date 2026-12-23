@@ -507,26 +507,33 @@ export const EXPORT_FORMAT_HINT: Record<ExportFormat, string> = {
  * and "not checked yet" are the "Checked by a person" choices' own words
  * (REVIEW_DECISION_LABEL).
  *
- * With nothing to report, it says the files will be empty and how to check an
- * occurrence, in the names the screens use (docs/plain-language.md rule 9:
- * messages say what happened and what to do). Without the counts (a server
- * started before they existed), it still says what the files hold.
+ * The number is what a person checked, not what each file lists (AGENTS.md,
+ * Interface language rule 5: accurate to the code). Rejected: "Both files
+ * list only the 1 occurrence…". Once that one is Fixed, the LSA audit report
+ * lists none (EXPORT_SCOPE_NOTE). "Nothing else" is true of both files.
+ *
+ * With nothing to report, it says the files will be empty, what is left out
+ * all the same, and how to check an occurrence, in the names the screens use
+ * (docs/plain-language.md rule 9: messages say what happened and what to do).
+ * Without the counts (a server started before they existed), it still says
+ * what the files hold.
  */
 export function exportReviewText(review: ReviewCounts | undefined): string {
   if (!review) return "Both files list only what a person checked as a problem to report.";
   const { to_report, repeats, not_checked } = review;
-  if (to_report === 0) {
-    return "Nothing is checked as a problem to report yet, so both files will list no issues. To check an occurrence, open an issue type, open one of its pages, then choose Review this element under Manual review.";
-  }
-  const leftOut = [
+  const counts = [
     repeats > 0 && `${repeats.toLocaleString()} ${repeats === 1 ? "repeat" : "repeats"}`,
     not_checked > 0 && `${not_checked.toLocaleString()} not checked yet`,
   ].filter(Boolean);
+  const leftOut = counts.length > 0 ? ` Left out: ${counts.join(" and ")}.` : "";
+  if (to_report === 0) {
+    return `Nothing is checked as a problem to report yet, so both files will list no issues.${leftOut} To check an occurrence, open an issue type, open one of its pages, then choose Review this element under Manual review.`;
+  }
   return (
     (to_report === 1
-      ? "Both files list only the 1 occurrence a person checked as a problem to report."
-      : `Both files list only the ${to_report.toLocaleString()} occurrences a person checked as a problem to report.`) +
-    (leftOut.length > 0 ? ` Left out: ${leftOut.join(" and ")}.` : "")
+      ? "A person checked 1 occurrence as a problem to report."
+      : `A person checked ${to_report.toLocaleString()} occurrences as problems to report.`) +
+    ` Both files list nothing else.${leftOut}`
   );
 }
 

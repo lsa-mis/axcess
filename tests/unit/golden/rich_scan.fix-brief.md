@@ -1947,7 +1947,6 @@ To work on the rest:
 
 1. Fix the issue types above, then scan the site again. Fixed issue types leave the next brief, so the next ones move up.
 2. Or filter the Issues table in Axcess (http://127.0.0.1:8765/app/scans/1/issues) by impact, how sure, or WCAG criterion, and open each issue type there.
-3. Or run `audit export 1 --format json` where Axcess is installed, for a file with every detail.
 
 ## Checks data for axcess_check.py
 

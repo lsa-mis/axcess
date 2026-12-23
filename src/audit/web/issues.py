@@ -1058,6 +1058,11 @@ def _is_wcag21_best_practice(row: IssueRow) -> bool:
     return row.wcag_sc == _WCAG22_ONLY_FOCUS_SC and row.conformance == "BP"
 
 
+def wcag21_note(row: IssueRow) -> str:
+    """Why this row is best practice although it names a WCAG criterion, or ""."""
+    return _WCAG21_FOCUS_NOTE if _is_wcag21_best_practice(row) else ""
+
+
 def _with_wcag21_note(text: str | None) -> str:
     return f"{text} {_WCAG21_FOCUS_NOTE}" if text else _WCAG21_FOCUS_NOTE
 

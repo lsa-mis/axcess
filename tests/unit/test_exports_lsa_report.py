@@ -719,6 +719,45 @@ def test_a_note_that_a_frame_was_not_checked_is_no_best_practice(
     assert (place["best_practice"], place["best_practice_url"]) == (None, None)
 
 
+@pytest.mark.parametrize(
+    ("version", "level", "agent_level"),
+    [
+        ("2.2", "WCAG AA", "AA"),
+        ("2.1", "Best practice: WCAG 2.1 does not require 2.4.11", None),
+    ],
+)
+def test_a_criterion_new_in_wcag_22_is_no_failure_of_wcag_21(
+    tmp_db: sqlite3.Connection, version: str, level: str, agent_level: str | None
+) -> None:
+    """The row names 2.4.11 for both, with a severity, so for 2.1 both sheets say why."""
+    scan_id = seed_rich_scan(tmp_db)
+    tmp_db.execute(
+        "UPDATE scans SET config_json = json_set(config_json, '$.wcag_version', ?) WHERE id = ?",
+        (version, scan_id),
+    )
+    dom_finding(
+        tmp_db,
+        scan_id=scan_id,
+        page_id=tmp_db.execute("SELECT MIN(id) FROM pages").fetchone()[0],
+        rule_id="focus-not-obscured",
+        help_text="Focused control is hidden",
+        target="#under-the-bar",
+        impact="serious",
+        wcag_sc="2.4.11",
+        wcag_level="AA",
+        pipeline="focus",
+    )
+    _review(tmp_db, scan_id, "rule_id = 'focus-not-obscured'")
+    book = _book(_render(tmp_db, scan_id))
+    [row] = _overview(book)
+    [place] = _agent(book)
+    assert row["Criterion"] == "2.4.11 \u2013 Focus Not Obscured (Minimum)"
+    assert row["Severity"] == place["severity"] == "4  Critical"
+    assert row["Notes"] == f"I01 · Focus check · {level}"
+    assert place["wcag_level"] == agent_level
+    assert ("WCAG 2.1, which does not require it" in place["what_is_wrong"]) == (version == "2.1")
+
+
 # --- Cover Sheet and Summary ----------------------------------------------------
 
 
@@ -797,6 +836,31 @@ def test_summary_counts_follow_issues_overview(tmp_db: sqlite3.Connection, rich:
     narrative = summary["A4"].value
     places = sum({p["issue_id"]: p["occurrences_to_report"] for p in _agent(book)}.values())
     assert f"chose {places:,} occurrences to report, in {len(rows)} issue types." in narrative
+
+
+def test_a_row_is_counted_once_it_names_an_issue(tmp_db: sqlite3.Connection) -> None:
+    """A tester fills in an empty row in any order, so a choice can come before the name.
+
+    It was counted at once: 0 issues, 1 Blocker and -1 not chosen yet.
+    """
+    book = _book(_render(tmp_db, seed_rich_scan(tmp_db)))
+    calc = Calculator(book)
+    summary = book[labels.LSA_SHEET_SUMMARY]
+    counts = ("All issues", "Blocker", "Not chosen yet", "Issues with a category", "Contrast")
+    at = {summary[f"A{r}"].value: r for r in range(5, 25)}
+
+    def shown() -> list[object]:
+        return [calc.value(labels.LSA_SHEET_SUMMARY, f"B{at[name]}") for name in counts]
+
+    row = book[labels.LSA_SHEET_ISSUES][_HEADER_ROW + 1]
+    name, category, _criterion, severity = row[:4]
+    category.value, severity.value = "Contrast", "5  Blocker"
+    assert shown() == [0, 0, 0, 0, 0]
+    name.value = "Found by hand"
+    assert shown() == [1, 1, 0, 1, 1]
+    # A name with nothing chosen beside it is an issue still to sort.
+    category.value = severity.value = None
+    assert shown() == [1, 0, 1, 0, 0]
 
 
 def test_summary_of_a_report_nobody_has_reviewed(tmp_db: sqlite3.Connection) -> None:
