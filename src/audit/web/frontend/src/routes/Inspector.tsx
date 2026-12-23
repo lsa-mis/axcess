@@ -46,6 +46,7 @@ import {
   LinkButton,
   pageEvidencePath,
   Select, StatusMessage } from "../components/ui";
+import { issueDetailQuery } from "../hooks/issueDetailQuery";
 import { useAiRemoved } from "../hooks/useAiSetup";
 import { usePreferences } from "../hooks/usePreferences";
 import { useScanQuery } from "../hooks/useScanQuery";
@@ -1168,8 +1169,7 @@ export default function InspectorRoute() {
   // The issue's plain-language title, for the suggested notes. The same
   // query, and so the same cache, as the issue page the reader came from.
   const { data: issueDetail } = useQuery({
-    queryKey: ["issue-detail", scan, issueKey, "occurrences_desc"],
-    queryFn: () => api.getIssueDetail(scan, issueKey ?? "", "occurrences_desc"),
+    ...issueDetailQuery(scan, issueKey ?? ""),
     // Not only while reviewing: the header's "Issue type:" line and the
     // Issue guidance caret use it too.
     enabled: Boolean(issueKey),

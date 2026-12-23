@@ -1,11 +1,11 @@
 import { useLocation, useParams } from "react-router";
 import { BookOpenText } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../api/client";
 import ReportHeader from "../components/ReportHeader";
 import IssueEvidence, { IssueGuidanceDialog, issuePageLaneLabel } from "../components/IssueEvidence";
 import { Button, Card, EmptyState, LinkButton } from "../components/ui";
 import ConformanceBadge from "../components/ConformanceBadge";
+import { issueDetailQuery } from "../hooks/issueDetailQuery";
 import { useAddressFlag } from "../hooks/useAddressFlag";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { REVIEW_LANE_HELP, alsoWcagText } from "../lib/labels";
@@ -34,8 +34,7 @@ export default function IssueDetailRoute() {
   // Fetched once for the header title/meta; the same query key is reused by
   // <IssueEvidence>, so React Query serves both from one request.
   const { data: detail, error: detailError } = useQuery({
-    queryKey: ["issue-detail", id, key, "occurrences_desc"],
-    queryFn: () => api.getIssueDetail(id, key, "occurrences_desc"),
+    ...issueDetailQuery(id, key),
     enabled: Number.isFinite(id) && !!key,
   });
 

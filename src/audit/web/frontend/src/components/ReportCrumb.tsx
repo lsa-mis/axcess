@@ -4,7 +4,9 @@ import { useQueries } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "../api/client";
 import { cn } from "../lib/cn";
+import { inAppPath } from "../lib/webAddress";
 import { ScanTag } from "./ui";
+import { issueDetailQuery } from "../hooks/issueDetailQuery";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { imageName } from "./ImageParts";
 
@@ -86,14 +88,6 @@ export type CrumbSubject =
 
 /** One link in the trail. `subject` is set when the label should name that thing. */
 export type Crumb = { label: string; to: string; subject?: CrumbSubject };
-
-/** An in-app absolute path, or null. `<Link to>` follows a full URL off-site,
- *  which would let a crafted link put an attacker's destination inside the
- *  app's own breadcrumb, so only absolute in-app paths are honoured. */
-function inAppPath(to: string | null): string | null {
-  if (!to || !to.startsWith("/") || to.startsWith("//")) return null;
-  return to;
-}
 
 /** Split an in-app path into its pathname and query, dropping any hash. */
 function splitPath(to: string): { pathname: string; params: URLSearchParams } {
@@ -341,8 +335,7 @@ export function useReportTrail(): {
   ];
   const issueQueries = useQueries({
     queries: issueKeys.map((subject) => ({
-      queryKey: ["issue-detail", subject.scanId, subject.key, "occurrences_desc"],
-      queryFn: () => api.getIssueDetail(subject.scanId, subject.key, "occurrences_desc"),
+      ...issueDetailQuery(subject.scanId, subject.key),
       enabled: match != null,
     })),
   });
