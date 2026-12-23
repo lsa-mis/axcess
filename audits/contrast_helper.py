@@ -82,9 +82,6 @@ TEXT: dict[str, tuple[str, ...]] = {
     "surface-inverse-fg": ("surface-inverse",),
     "surface-inverse-fg-subtle": ("surface-inverse",),
     "action-fg": ("action", "action-hover"),
-    # "3 checked" (ReviewPill, components/ui.tsx). Its line is fg-subtle, and
-    # "All 19 checked" is surface-inverse with its own ink.
-    "review-ink": ("review",),
     "ok": (*SURFACES, "ok-bg"),
     **{f"sev-{s}": (*SURFACES, f"sev-{s}-bg") for s in ("critical", "major", "minor", "info")},
 }
@@ -93,7 +90,6 @@ OUTLINES: dict[str, tuple[str, ...]] = {
     "border-strong": SURFACES,
     "umich-blue": SURFACES,
     "scrollbar": ("surface",),
-    "surface-inverse": ("surface",),  # the filled pill, "All 19 checked"
 }
 
 # See-through fills: (what is laid on, how strongly, the text colours on it).

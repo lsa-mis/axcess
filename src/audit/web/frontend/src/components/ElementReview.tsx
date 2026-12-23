@@ -11,10 +11,10 @@ import { ApiError, api } from "../api/client";
 import type { OccurrenceReview, OccurrenceReviewRequest, ReviewDecision } from "../api/types";
 import { useHeldInPlace } from "../hooks/useHeldInPlace";
 import { MAX_NOTES } from "../lib/suggestedNotes";
-import { REVIEW_ANSWER_HELP, REVIEW_ANSWER_LABEL, REVIEW_SAVED_AS, reviewCountWords } from "../lib/terms";
+import { REVIEW_ANSWER_HELP, REVIEW_ANSWER_LABEL, REVIEW_SAVED_AS, reviewCountText } from "../lib/terms";
 import { cn } from "../lib/cn";
 import { Check, Flag, FlagOff, Repeat2, type LucideIcon } from "lucide-react";
-import { Button, ReviewCountPills, StatusMessage } from "./ui";
+import { Button, StatusMessage } from "./ui";
 
 /** A flagged element, as the occurrences that a review of it is saved for. */
 export type ReviewElement = { key: string; a11yIds: number[]; imageIds: number[] };
@@ -133,11 +133,33 @@ const TYPING_PAUSE_MS = 1000;
  * stay under the pointer, though some elements have more above them than
  * others (``useHeldInPlace``).
  *
- * How many are checked and how many are left stand beside the question
- * (ReviewCountPills), for the whole page, as Next counts it. Not on the
- * drawer's button, where they would be in view while it is closed: the five
- * buttons just fit on one line in a 1366px window (Tabs), and counts on one
- * would send the last to a second line.
+ * How many are checked and how many are left stand beside the question, for
+ * the whole page, as Next counts it: "3 checked, 16 to check" (the developer's
+ * request, 2026-12-22). They show people where they are in a task, which W3C
+ * COGA asks for (paraphrased). Not on the drawer's button, where they would be
+ * in view while it is closed: the five buttons just fit on one line in a
+ * 1366px window (Tabs), and counts on one would send the last to a second
+ * line.
+ *
+ * They are bold words with nothing around them, so that nobody takes them for
+ * something to press (the developer's request, 2026-12-23). COGA's pattern
+ * 4.2.5, "Clearly Identify Controls and Their Use", asks for this: "Ensuring
+ * items that are not clickable do not look like links or controls". In this
+ * app an outline or a fill says field or button (VARIANT_CLASSES, ui.tsx), and
+ * the count just above, "Flagged element 3 of 19", is plain words too
+ * (FlaggedStepper). Until then they were two pills: "3 checked" on a blue
+ * tint, and "16 to check" in a dashed line with an empty circle. Those had the
+ * outline, the ink and the leading icon of the answers right under them, so
+ * they looked like two filters, and the circle like a radio button. The
+ * developer had chosen the pills because a grey chip was easy to miss, so the
+ * words are bold and in the question's own ink (17.7:1 in the light theme,
+ * 13.9:1 in the dark), not the stepper's grey. Rejected: the tint without the
+ * outline (NN/g, "Beyond Blue Links: Making Clickable Elements Recognizable",
+ * https://www.nngroup.com/articles/clickable-elements/, paraphrased: a
+ * background colour is enough to make a heading look like a button), and blue
+ * words, which are links here. Once every element is checked, a check mark
+ * comes before "All 19 checked", so a finished page shows by shape as well as
+ * by words, as in the list of pages (CheckedChip).
  *
  * The chosen answer is ``aria-current``, not a changed name: a screen reader
  * reads a focused button's new name out, which would talk over the status
@@ -508,8 +530,7 @@ export default function ElementReview({
 
   const status: { text: string; error?: boolean; counted?: boolean } = outcome ??
     (bulk?.message ? { ...bulk.message, counted: true } : { text: "" });
-  const countWords = reviewCountWords(counts.checked, counts.total);
-  const countsText = [countWords.checked, countWords.toCheck].filter(Boolean).join(", ");
+  const countsText = reviewCountText(counts.checked, counts.total);
   const how = opening
     ? "Opening the next element…"
     : elements[index + 1]
@@ -536,7 +557,13 @@ export default function ElementReview({
               <p id={questionId} className={HEADING}>
                 Is this a real problem?
               </p>
-              <ReviewCountPills {...counts} />
+              {/* Not a control, and it must not look like one (see above). */}
+              <span className="inline-flex items-center gap-1.5 font-semibold">
+                {counts.checked === counts.total && (
+                  <Check className="h-4 w-4 shrink-0" strokeWidth={2.5} aria-hidden />
+                )}
+                {countsText}
+              </span>
             </div>
             <p id={howId}>{how}</p>
             <div className="mt-2 flex flex-wrap gap-2">

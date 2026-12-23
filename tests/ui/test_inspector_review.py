@@ -125,6 +125,15 @@ def _counts(page: Any) -> Any:
     return _question(page).locator("p + span")
 
 
+# What tells a reader that something can be pressed, on it or on a part of it:
+# an outline, a fill, a shadow or an underline.
+LOOKS_PRESSABLE = """part => [part, ...part.querySelectorAll("*")].some(one => {
+    const look = getComputedStyle(one);
+    return look.borderTopWidth !== "0px" || look.backgroundColor !== "rgba(0, 0, 0, 0)"
+        || look.boxShadow !== "none" || look.textDecorationLine !== "none";
+})"""
+
+
 def _said(page: Any) -> Any:
     """What the last press did. The section's other status is the notes' own."""
     return _panel(page).get_by_role("status").first
@@ -1220,18 +1229,27 @@ async def test_the_question_counts_what_is_checked_and_what_is_left(
     page = await open_inspector(new_page, base, scan_id, page_id, RULE)
     await open_manual_review(page)
     counts = _counts(page)
+    # They are words, not something to press (the developer's request,
+    # 2026-12-23): in the question's own ink, not a link's blue, and with
+    # nothing of what an answer under them has.
+    ink = await _question(page).locator("p").first.evaluate("p => getComputedStyle(p).color")
+    await expect(counts).to_have_css("color", ink)
+    assert await _answer(page, YES).evaluate(LOOKS_PRESSABLE)
     # Nothing checked: only what is left, not "0 checked".
     await expect(counts).to_have_text("3 to check")
+    assert not await counts.evaluate(LOOKS_PRESSABLE)
 
     # Every answer counts as checked, and the last one leaves nothing.
     await _answer(page, YES).click()
     await expect(counts).to_have_text("1 checked, 2 to check")
+    assert not await counts.evaluate(LOOKS_PRESSABLE)
     await expect(_place(page)).to_contain_text("Flagged element 2 of 3")
     await _press(page, _answer(page, REPEAT))
     await expect(counts).to_have_text("2 checked, 1 to check")
     await expect(_place(page)).to_contain_text("Flagged element 3 of 3")
     await _press(page, _answer(page, NO))
     await expect(counts).to_have_text("All 3 checked")
+    assert not await counts.evaluate(LOOKS_PRESSABLE)
     await expect(_drawer_button(page, "Manual review")).to_have_accessible_name("Manual review")
 
     # At 320 px the counts go under the question; nothing is cut or scrolls.

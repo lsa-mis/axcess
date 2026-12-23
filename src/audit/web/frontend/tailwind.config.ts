@@ -70,10 +70,6 @@ const config: Config = {
           DEFAULT: v("ok"),
           bg: v("ok-bg"),
         },
-        review: {
-          DEFAULT: v("review"),
-          ink: v("review-ink"),
-        },
         surface: {
           DEFAULT: v("surface"),
           subtle: v("surface-subtle"),

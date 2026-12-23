@@ -493,26 +493,22 @@ export const REVIEW_ANSWER_HELP: Record<ReviewDecision, string> = {
 };
 
 /**
- * How many elements a person has answered for, and how many are left, in
- * the words of the pills in the inspector's "Manual review" drawer and of
- * the message after a save. "Checked" is the word an issue's pages table uses
- * for the same count ("Checked by a person"). A count of nothing is null, not
- * "0 to check": "All 19 checked" says the same and that the page is done.
+ * How many elements a person has answered for, and how many are left: "3
+ * checked, 16 to check". It stands beside the question in the inspector's
+ * "Manual review" drawer, and ends the message after a save. "Checked" is the
+ * word an issue's pages table uses for the same count ("Checked by a person").
+ * A count of nothing is left out, so it never says "0 to check": "All 19
+ * checked" says the same and that the page is done.
  */
-export function reviewCountWords(
-  checked: number,
-  total: number,
-): { checked: string | null; toCheck: string | null } {
+export function reviewCountText(checked: number, total: number): string {
   const left = total - checked;
-  return {
-    checked:
-      checked === 0
-        ? null
-        : left === 0 && total > 1
-          ? `All ${total.toLocaleString()} checked`
-          : `${checked.toLocaleString()} checked`,
-    toCheck: left > 0 ? `${left.toLocaleString()} to check` : null,
-  };
+  const all = left === 0 && total > 1 ? "All " : "";
+  return [
+    checked > 0 && `${all}${checked.toLocaleString()} checked`,
+    left > 0 && `${left.toLocaleString()} to check`,
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /**

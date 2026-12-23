@@ -108,13 +108,6 @@
   --c-method-manual-ink: 17 24 39;
   --c-method-not-needed: 240 244 249;
   --c-method-not-needed-ink: 17 24 39;
-  /* The tinted pill of a person's review (ReviewPill, components/ui.tsx):
-     "3 checked". The blue of Coverage's "a person checks" step, with its
-     ink (11.9:1 here, 8.4:1 in the dark theme; SC 1.4.6 Contrast
-     (Enhanced), Level AAA). A token of its own, so a change to Coverage's
-     ramp does not change a review. */
-  --c-review: 196 214 235;
-  --c-review-ink: 17 24 39;
   --c-umich-maize: 255 203 5;
   --c-umich-maize-600: 230 183 4;
   /* The main action on a screen (the primary button), one loud colour used
@@ -323,8 +316,6 @@
   --c-method-manual-ink: 255 255 255;
   --c-method-not-needed: 9 29 52;
   --c-method-not-needed-ink: 255 255 255;
-  --c-review: 37 79 126;
-  --c-review-ink: 255 255 255;
   /* A chip's tint is a little lighter than a card, like everything else that
      sits on one; darker, it read as a hole. */
   --c-sev-critical: 255 186 186;
