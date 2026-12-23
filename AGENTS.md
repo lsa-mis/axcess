@@ -125,6 +125,11 @@ other Asana project on behalf of this repo.
   beside the crawl: a page queues its PDFs (`queue_page`) and its worker
   moves on. Never make a page worker await a document download. See
   `docs/internal/document-check.md`.
+- `src/audit/image_addresses.py` gives an image the address its own page has
+  for it (`page_images.src_url`, migration 0054). `images` keeps a file once
+  for every report, so `images.src_url_canonical` is where some scan first
+  found the file, which can be another site. Never show or export that one
+  directly: read an image's address with `address_sql`.
 - `src/audit/synthesizer/` turns raw evidence into image findings, severity,
   priority, remediation, and scan diffs.
 - `src/audit/db/` owns SQLite migrations, transactions, repositories, and the
