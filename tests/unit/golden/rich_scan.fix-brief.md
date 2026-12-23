@@ -34,7 +34,7 @@ For an issue type that the rule check (axe) found, a script can check your fix i
 
 - `0`, passed: the rule no longer fails at that element. The script compares the element itself, not its locator text, so a changed locator cannot hide a failure.
 - `1`, failed: the rule still fails there. The script lists the element locators that still fail.
-- `2`, not checked: for example the element is gone, its element locator now matches more than one element, the place appears only after a click, the page did not load or answered with an error (such as 404 Not Found), axe-core could not decide (an incomplete result), or the axe-core version is not 4.10.2. Check it by hand, or scan again in Axcess.
+- `2`, not checked: for example the element is gone, its element locator now matches more than one element, the place appears only after a click, the page did not load or answered with an error (such as 404 Not Found), the page sent the browser to another address (such as a sign-in page), axe-core could not decide (an incomplete result), or the axe-core version is not 4.10.2. Check it by hand, or scan again in Axcess.
 
 About the version: axe-core 4.10.2 is what this copy of Axcess runs now. Axcess does not save which axe-core version a scan ran. If Axcess was updated after this scan, the scan may have run an older version, and a check here can give a different result than the scan did. Scan again in Axcess to be sure.
 
@@ -67,7 +67,8 @@ page code:
 * 2: could not check. For example the element is gone, its locator now
   matches more than one element, the place appears only after a click, the
   axe-core version is not the one the brief names, the page did not load or answered with
-  an error (such as 404 Not Found), or axe-core could not decide (an
+  an error (such as 404 Not Found), the page sent the browser to another
+  address (such as a sign-in page), or axe-core could not decide (an
   "incomplete" result). A person or a new scan in Axcess has to decide.
 
 A pass is never the default. The script finds the saved element in the page
@@ -94,7 +95,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 FORMAT = "axcess-fix-brief-checks/1"
 PASSED, FAILED, NOT_CHECKED = 0, 1, 2
@@ -158,13 +159,43 @@ def pick(checks: dict[str, Any], wanted: str) -> list[dict[str, Any]]:
     return chosen
 
 
+def route(fragment: str) -> str:
+    """The part after ``#`` when it names a page (``#/checkout``), else nothing."""
+
+    return fragment if fragment.startswith(("/", "!/")) else ""
+
+
 def with_origin(url: str, origin: str | None) -> str:
     """``url`` on ``origin`` (for example your local copy of the site)."""
 
     if not origin:
         return url
     new, old = urlsplit(origin), urlsplit(url)
-    return urlunsplit((new.scheme, new.netloc, old.path, old.query, ""))
+    return urlunsplit((new.scheme, new.netloc, old.path, old.query, route(old.fragment)))
+
+
+def same_page(one: str, other: str) -> bool:
+    """Whether two addresses are one page: http or https, with or without a final slash."""
+
+    def parts(address: str) -> tuple[Any, ...]:
+        at = urlsplit(address)
+        return (
+            at.hostname,
+            None if at.port in (80, 443) else at.port,
+            unquote(at.path).rstrip("/"),
+            sorted(parse_qsl(at.query, keep_blank_values=True)),
+            unquote(route(at.fragment)).rstrip("/"),
+        )
+
+    return parts(one) == parts(other)
+
+
+def without_values(url: str) -> str:
+    """``url`` to print, without its query: a sign-in address can hold a code there."""
+
+    at = urlsplit(url)
+    query = "..." if at.query else ""
+    return urlunsplit((at.scheme, at.netloc, at.path, query, route(at.fragment).split("?")[0]))
 
 
 def target_text(target: list[Any]) -> str:
@@ -249,8 +280,16 @@ def run(args: argparse.Namespace) -> int:
                 worst = max(worst, NOT_CHECKED)
                 continue
             url = with_origin(place["page"], args.origin)
+            # The scan's browser may have been sent on too. It is the same page
+            # only where the scan was sent.
+            expected = [url]
+            if place.get("landed"):
+                expected.append(with_origin(place["landed"], args.origin))
             whole_page = bool(args.whole_page or not place["locator_exact"])
             try:
+                # A blank page first: between two "#/" routes on one address the
+                # browser loads nothing, so there is no response to check.
+                page.goto("about:blank")
                 response = page.goto(url, wait_until="load", timeout=args.timeout * 1000)
                 problem = response_problem(response)
                 if problem is not None:
@@ -262,6 +301,14 @@ def run(args: argparse.Namespace) -> int:
                 outcome = page.evaluate(
                     _RUN_RULE, [place["rule"], None if whole_page else place["locator"]]
                 )
+                opened = page.url
+                if not any(same_page(opened, address) for address in expected):
+                    print(
+                        f"NOT CHECKED {label}: {url} sent the browser to another "
+                        f"address: {without_values(opened)}"
+                    )
+                    worst = max(worst, NOT_CHECKED)
+                    continue
             except Exception as error:  # any failure means "not checked"
                 print(f"NOT CHECKED {label}: {url} could not be checked: {error}")
                 worst = max(worst, NOT_CHECKED)

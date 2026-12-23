@@ -61,6 +61,10 @@ Rules it keeps, as decided on the task board (Asana 1220313732698508):
   other scanned value, and the script reads them from there. Scanned text
   therefore never reaches a shell command. Added at Regan's request on the
   task board (rework round 1, Asana 1220313732698508).
+  A page that sent the scan's browser on carries the address it ended at
+  (``landed``). The script accepts the page's own address and that one, and
+  answers "not checked" for any other, so a sign-in page is never judged in
+  the page's place (PR #58 review).
 """
 
 from __future__ import annotations
@@ -68,7 +72,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -170,13 +174,16 @@ def render_fix_brief(
         else:
             open_rows.append(row)
 
+    landed = _landed_addresses(conn, open_rows[:MAX_ISSUE_TYPES])
     head = _header(scan, when)
     how_to_check = _how_to_check_section()
     sections: list[list[str]] = []
     places: dict[str, dict[str, Any]] = {}
     used = sum(len(line) + 1 for line in [*head, *how_to_check])
     for index, row in enumerate(open_rows[:MAX_ISSUE_TYPES], start=1):
-        section, section_places = _issue_section(index, row, rules, app_base=app_base)
+        section, section_places = _issue_section(
+            index, row, rules, app_base=app_base, landed=landed
+        )
         # The place's entry in the checks data block counts toward the cap too.
         size = sum(len(line) + 1 for line in section) + len(
             json.dumps(section_places, indent=2, ensure_ascii=True)
@@ -277,6 +284,7 @@ def _issue_section(
     rules: dict[str, Any],
     *,
     app_base: str,
+    landed: Mapping[int, str],
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """The issue type's Markdown, and its places for the checks data block."""
 
@@ -370,7 +378,7 @@ def _issue_section(
     lines.extend(checks)
     lines.append("")
 
-    script_lines, places = _script_check(index, row)
+    script_lines, places = _script_check(index, row, landed)
     lines.extend(script_lines)
     return lines, places
 
@@ -414,8 +422,22 @@ def _axe_rule(row: issues_mod.IssueRow) -> str | None:
     return rule if _AXE_RULE_ID.match(rule) else None
 
 
+def _landed_addresses(
+    conn: sqlite3.Connection, rows: Iterable[issues_mod.IssueRow]
+) -> dict[int, str]:
+    """Where the scan's browser ended up, for each listed page that sent it on."""
+
+    pages = sorted({location.page_id for row in rows for location in row.locations})
+    marks = ",".join("?" for _ in pages)
+    found = conn.execute(
+        f"SELECT id, final_url FROM pages WHERE final_url IS NOT NULL AND id IN ({marks})",  # noqa: S608, placeholders only
+        pages,
+    )
+    return {int(page_id): str(address) for page_id, address in found}
+
+
 def _script_check(
-    index: int, row: issues_mod.IssueRow
+    index: int, row: issues_mod.IssueRow, landed: Mapping[int, str]
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """The "Check it with the script" part of one issue type."""
 
@@ -457,6 +479,10 @@ def _script_check(
             "locator_exact": _locator_is_exact(locator, location.target),
             "after_click": bool(location.revealed_by),
         }
+        # Only when it is whole: the script compares it with where it lands.
+        ended_at = _scanned(landed.get(location.page_id), MAX_VALUE_CHARS, url=True)
+        if ended_at and ended_at == landed[location.page_id]:
+            place["landed"] = ended_at
         places[check_id] = place
         line = f"- Place {number}: `{command} {check_id}`"
         if place["after_click"]:
@@ -516,7 +542,8 @@ def _how_to_check_section() -> list[str]:
         "locators that still fail.",
         "- `2`, not checked: for example the element is gone, its element locator now "
         "matches more than one element, the place appears only after a click, the page "
-        "did not load or answered with an error (such as 404 Not Found), axe-core could "
+        "did not load or answered with an error (such as 404 Not Found), the page sent "
+        "the browser to another address (such as a sign-in page), axe-core could "
         f"not decide (an incomplete result), or the axe-core version is not {version}. "
         "Check it by hand, or scan again in Axcess.",
         "",

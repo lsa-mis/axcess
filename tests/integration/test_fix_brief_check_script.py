@@ -20,11 +20,12 @@ import sqlite3
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from support.rich_scan import dom_finding
@@ -43,8 +44,21 @@ SCANNED = "http://127.0.0.1:8799"
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
+    #: Addresses that send the browser on, for a test to fill in.
+    moved: ClassVar[dict[str, str]] = {}
+
     def log_message(self, format: str, *args: object) -> None:
         return
+
+    def do_GET(self) -> None:
+        to = self.moved.get(self.path)
+        if to is None:
+            super().do_GET()
+            return
+        self.send_response(302)
+        self.send_header("Location", to)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
 
 @pytest.fixture
@@ -63,7 +77,26 @@ def site(tmp_path: Path) -> Iterator[tuple[Path, str]]:
         server.server_close()
 
 
-def _brief(conn: sqlite3.Connection) -> str:
+#: Page, rule, element locator, impact, and the control that shows it.
+_Found = tuple[str, str, str, str, str | None]
+_FOUND: tuple[_Found, ...] = (
+    ("about.html", "color-contrast", ".fine-print", "serious", None),
+    ("index.html", "color-contrast", "p", "serious", None),
+    ("index.html", "image-alt", "img", "critical", None),
+    ("index.html", "button-name", "button", "critical", "Open the cart"),
+)
+
+
+def _brief(
+    conn: sqlite3.Connection,
+    found: Sequence[_Found] = _FOUND,
+    *,
+    landed: Mapping[str, str] | None = None,
+) -> str:
+    """The brief of a scan with these results.
+
+    ``landed`` names the pages that sent the scan's browser on, and where to.
+    """
     cur = conn.execute(
         "INSERT INTO scans (seed_url, status, page_count, finding_count, config_json) "
         "VALUES (?, 'completed', 2, 0, '{}')",
@@ -75,19 +108,14 @@ def _brief(conn: sqlite3.Connection) -> str:
             conn,
             scan_id=scan_id,
             url_normalized=f"{SCANNED}/{name}",
+            final_url=f"{SCANNED}/{landed[name]}" if landed and name in landed else None,
             status_code=200,
             title="Harbor Books",
             render_mode="js",
             html_hash="a" * 64,
         )
-        for name in ("index.html", "about.html")
+        for name in dict.fromkeys(page for page, *_ in found)
     }
-    found = [
-        ("about.html", "color-contrast", ".fine-print", "serious", None),
-        ("index.html", "color-contrast", "p", "serious", None),
-        ("index.html", "image-alt", "img", "critical", None),
-        ("index.html", "button-name", "button", "critical", "Open the cart"),
-    ]
     for page, rule, target, impact, revealed_by in found:
         dom_finding(
             conn,
@@ -318,3 +346,84 @@ def test_an_error_page_is_not_checked(
 
     assert code == axcess_check.NOT_CHECKED, out
     assert "HTTP status 404" in out
+
+
+_SIGN_IN = (
+    '<!doctype html><html lang="en"><title>Sign in</title>'
+    '<h1>Sign in</h1><p class="fine-print">Use your store account.</p></html>'
+)
+
+
+def test_a_sign_in_page_is_not_checked_in_place_of_the_page(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    site: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #58 review: the rule passes on the sign-in page, which proves nothing."""
+    root, origin = site
+    (root / "sign-in.html").write_text(_SIGN_IN, encoding="utf-8")
+    monkeypatch.setattr(_QuietHandler, "moved", {"/about.html": "/sign-in.html?next=about"})
+    brief = _brief(tmp_db)
+    work = _agent(tmp_path, brief)
+    fine_print = _place(axcess_check.load_checks(brief), "color-contrast", "about.html")
+
+    code, out = _run(work, origin, fine_print)
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert f"another address: {origin}/sign-in.html?..." in out
+
+
+def test_a_page_is_checked_where_the_scan_was_sent(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    site: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A site that moves its pages is still checked, at the address the scan saw."""
+    root, origin = site
+    shutil.copyfile(root / "about.html", root / "our-story.html")
+    monkeypatch.setattr(_QuietHandler, "moved", {"/about.html": "/our-story.html"})
+    brief = _brief(tmp_db, landed={"about.html": "our-story.html"})
+    work = _agent(tmp_path, brief)
+    fine_print = _place(axcess_check.load_checks(brief), "color-contrast", "about.html")
+
+    code, out = _run(work, origin, fine_print)
+
+    assert code == axcess_check.FAILED, out
+    assert "still failing: .fine-print" in out
+
+
+# One file, whose script shows the page that the route after the "#" names.
+_ROUTES = """<!doctype html><html lang="en"><title>Shop</title><main></main><script>
+const pages = {
+    "#/cart": '<h1>Cart</h1><img src="assets/cover.png">',
+    "#/help": '<h1>Help</h1><img src="assets/cover.png" alt="A shop by the sea">',
+};
+document.querySelector("main").innerHTML = pages[location.hash] ?? "<h1>Home</h1>";
+</script></html>"""
+
+
+def test_a_route_after_the_hash_is_the_page_that_is_checked(
+    tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str]
+) -> None:
+    """PR #58 review: the copy's start page was opened in place of the route."""
+    root, origin = site
+    (root / "app.html").write_text(_ROUTES, encoding="utf-8")
+    found: list[_Found] = [
+        ("app.html#/cart", "image-alt", "img", "critical", None),
+        ("app.html#/help", "image-alt", "img", "critical", None),
+    ]
+    brief = _brief(tmp_db, found)
+    work = _agent(tmp_path, brief)
+    checks = axcess_check.load_checks(brief)
+    cart = _place(checks, "image-alt", "app.html#/cart")
+    help_page = _place(checks, "image-alt", "app.html#/help")
+
+    # Both in one run: the browser loads nothing when only the route changes,
+    # so the second page would have had no response to check.
+    code, out = _run(work, origin, "1")
+
+    assert code == axcess_check.FAILED, out
+    assert f"FAILED check {cart} (image-alt)" in out
+    assert f"PASSED check {help_page} (image-alt)" in out

@@ -38,11 +38,12 @@ def _scan(conn: sqlite3.Connection, seed: str = "https://shop.example/") -> int:
     return int(cur.lastrowid or 0)
 
 
-def _page(conn: sqlite3.Connection, scan_id: int, url: str) -> int:
+def _page(conn: sqlite3.Connection, scan_id: int, url: str, *, final_url: str | None = None) -> int:
     return repo.upsert_page(
         conn,
         scan_id=scan_id,
         url_normalized=url,
+        final_url=final_url,
         status_code=200,
         title="Page",
         render_mode="js",
@@ -711,11 +712,44 @@ def test_checks_data_is_redacted_and_cut_like_other_scanned_values(
     assert "Its element locator was cut short or redacted" in brief
 
 
+def test_a_page_that_sent_the_scan_on_carries_where_it_ended(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """PR #58 review: the script must know a page's own redirect from a new one."""
+    scan_id = _scan(tmp_db)
+    moved = _page(
+        tmp_db,
+        scan_id,
+        "https://shop.example/",
+        final_url="https://www.shop.example/en/",
+    )
+    private = _page(
+        tmp_db,
+        scan_id,
+        "https://shop.example/cart",
+        final_url="https://shop.example/sign-in?token=abc123secretvalue",
+    )
+    stayed = _page(tmp_db, scan_id, "https://shop.example/about")
+    _finding(tmp_db, scan_id, moved, "label", impact="critical")
+    _finding(tmp_db, scan_id, private, "image-alt", impact="serious")
+    _finding(tmp_db, scan_id, stayed, "region", impact="minor")
+
+    brief = _brief(tmp_db, scan_id)
+
+    places = axcess_check.load_checks(brief)["places"]
+    assert places["1.1"]["page"] == "https://shop.example/"
+    assert places["1.1"]["landed"] == "https://www.shop.example/en/"
+    # Redacted, so it could match nothing: the script gets no second address.
+    assert "landed" not in places["2.1"]
+    assert "abc123secretvalue" not in brief
+    assert "landed" not in places["3.1"]
+
+
 def test_the_checks_data_counts_toward_the_size_cap(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Room for the fixed part (about 15,000 characters) and a few issue types.
-    cap = 19_000
+    # Room for the fixed part (about 17,000 characters) and a few issue types.
+    cap = 21_000
     monkeypatch.setattr(fix_brief, "MAX_BRIEF_CHARS", cap)
     scan_id = _scan(tmp_db)
     for number in range(30):
@@ -779,6 +813,71 @@ def test_the_script_helpers_match_how_axcess_saved_locators() -> None:
     assert axcess_check.with_origin("https://shop.example/a", None) == "https://shop.example/a"
     with pytest.raises(KeyError):
         axcess_check.pick({"places": {"1.1": {}}}, "2")
+
+
+@pytest.mark.parametrize(
+    ("scanned", "on_the_copy"),
+    [
+        ("https://shop.example/#/checkout", "http://127.0.0.1:8000/#/checkout"),
+        ("https://shop.example/app#!/cart?step=2", "http://127.0.0.1:8000/app#!/cart?step=2"),
+        # Only a place within the page, so it is dropped, as the scan does.
+        ("https://shop.example/app#main", "http://127.0.0.1:8000/app"),
+    ],
+)
+def test_a_route_after_the_hash_is_kept_on_another_origin(scanned: str, on_the_copy: str) -> None:
+    """PR #58 review: on such a site the route is the page."""
+    assert axcess_check.with_origin(scanned, "http://127.0.0.1:8000") == on_the_copy
+
+
+@pytest.mark.parametrize(
+    ("opened", "wanted"),
+    [
+        ("https://shop.example/a", "http://shop.example/a"),
+        ("https://shop.example/a/", "https://shop.example/a"),
+        ("https://shop.example/", "https://shop.example"),
+        ("https://shop.example/caf%C3%A9", "https://shop.example/café"),
+        ("https://shop.example/a?y=2&x=1", "https://shop.example/a?x=1&y=2"),
+        ("https://shop.example/a#main", "https://shop.example/a"),
+        ("http://127.0.0.1:8000/#/cart/", "http://127.0.0.1:8000/#/cart"),
+    ],
+)
+def test_one_page_written_two_ways_is_the_same_page(opened: str, wanted: str) -> None:
+    assert axcess_check.same_page(opened, wanted)
+    assert axcess_check.same_page(wanted, opened)
+
+
+@pytest.mark.parametrize(
+    ("opened", "wanted"),
+    [
+        ("https://shop.example/sign-in", "https://shop.example/account"),
+        ("https://sign-in.example/account", "https://shop.example/account"),
+        ("https://shop.example/account", "http://127.0.0.1:8000/account"),
+        ("http://127.0.0.1:8001/account", "http://127.0.0.1:8000/account"),
+        ("https://shop.example/index.php?page=sign-in", "https://shop.example/index.php"),
+        ("https://shop.example/index.php?page=sign-in", "https://shop.example/index.php?page=me"),
+        ("https://shop.example/#/sign-in", "https://shop.example/#/account"),
+        ("https://shop.example/#/sign-in", "https://shop.example/"),
+    ],
+)
+def test_a_page_the_browser_was_sent_to_is_another_page(opened: str, wanted: str) -> None:
+    """PR #58 review: a sign-in page must never be judged in the page's place."""
+    assert not axcess_check.same_page(opened, wanted)
+    assert not axcess_check.same_page(wanted, opened)
+
+
+def test_an_address_is_printed_without_the_values_in_it() -> None:
+    assert (
+        axcess_check.without_values("https://shop.example/sign-in?code=4711&next=%2Fme")
+        == "https://shop.example/sign-in?..."
+    )
+    assert (
+        axcess_check.without_values("https://shop.example/#/sign-in?code=4711")
+        == "https://shop.example/#/sign-in"
+    )
+    assert (
+        axcess_check.without_values("https://shop.example/#access_token=4711")
+        == "https://shop.example/"
+    )
 
 
 # --- The check script's verdicts (PR #60 review) ------------------------------
