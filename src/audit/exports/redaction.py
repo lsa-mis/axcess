@@ -280,6 +280,28 @@ def _redact_query(query: str) -> str:
     return "&".join(parts)
 
 
+def _redact_fragment(fragment: str) -> str:
+    """Redact what follows the "#" of an address.
+
+    On some sites it is an address of its own, with values after a "?":
+    "#/me?token=...". A "?" can also be a part of a secret: a secret goes on to
+    the next "&".
+    """
+
+    fragment = _redact_query(fragment) if "=" in fragment else _redact_patterns(fragment)
+    parts = []
+    for part in fragment.split("&"):
+        pieces = part.split("?")
+        for n, piece in enumerate(pieces):
+            name, sep, _ = piece.partition("=")
+            if sep and is_sensitive_key(name):
+                pieces[n:] = [_redact_query("?".join(pieces[n:]))]
+                break
+            pieces[n] = _redact_query(piece)
+        parts.append("?".join(pieces))
+    return "&".join(parts)
+
+
 def redact_url(url: str) -> str:
     """Keep a link usable for finding the page, without its secrets.
 
@@ -304,11 +326,7 @@ def redact_url(url: str) -> str:
     if query_sep:
         query = _redact_query(query)
     if hash_sep:
-        fragment = _redact_query(fragment) if "=" in fragment else _redact_patterns(fragment)
-        # "#/me?token=..." is an address too, on a site that keeps its pages
-        # there, so each side of the "?" is read again by itself. Second,
-        # because a "?" can also be a part of a secret, which is gone by now.
-        fragment = "?".join(_redact_query(part) for part in fragment.split("?"))
+        fragment = _redact_fragment(fragment)
     return f"{scheme}{authority}{path}{query_sep}{query}{hash_sep}{fragment}"
 
 

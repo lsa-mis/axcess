@@ -179,6 +179,10 @@ def test_url_keeps_host_and_path_and_drops_secrets() -> None:
         ("#token=first?second", "#token=[redacted]"),
         ("#token=?second", "#token=[redacted]"),
         ("#state=1?token=XYZ", "#state=1?token=[redacted]"),
+        ("#/me?token=first?second", "#/me?token=[redacted]"),
+        ("#/me?token=?second", "#/me?token=[redacted]"),
+        ("#/me?tab=1?token=first?second&x=2", "#/me?tab=1?token=[redacted]&x=2"),
+        ("#/help?", "#/help?"),
         ("#!/cart?step=2", "#!/cart?step=2"),
     ],
 )
