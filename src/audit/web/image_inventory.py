@@ -32,20 +32,20 @@ evidence there is:
 
 Everything here reads one ``scan_id``. Queries join through ``pages`` for
 the scan, so an image another report also saw is never counted twice and a
-check saved for one report is never shown in another.
+check saved for one report is never shown in another. An image's address is
+the one on its sample page (:mod:`audit.image_addresses`), so it is never
+another report's either.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from audit.evaluation import saved_copy
-from audit.extractor.html_images import extract_image_refs
+from audit.image_addresses import address_sql
 from audit.synthesizer.alt_compare import AltAdequacy, compare, worst
 
 ImageGroup = Literal["with_text", "missing_alt", "with_alt"]
@@ -217,7 +217,7 @@ def _scan_images(conn: sqlite3.Connection, scan_id: int) -> list[sqlite3.Row]:
               FROM analyses a
              WHERE a.image_id IN (SELECT image_id FROM scan_images)
         )
-        SELECT i.id, i.content_hash, i.mime, i.src_url_canonical, i.has_svg_text,
+        SELECT i.id, i.content_hash, i.mime, i.has_svg_text,
                i.blob_path, b.ocr_text, b.has_text
           FROM images i
           JOIN scan_images s ON s.image_id = i.id
@@ -235,12 +235,13 @@ def _scan_occurrences(
     rows = conn.execute(
         f"""
         SELECT pi.image_id, pi.page_id, pi.alt_text, pi.context_snippet,
-               p.url_normalized AS page_url
+               p.url_normalized AS page_url, {address_sql(conn)} AS image_url
           FROM page_images pi
           JOIN pages p ON p.id = pi.page_id
+          JOIN images i ON i.id = pi.image_id
          WHERE p.scan_id = ?{clause}
          ORDER BY pi.image_id, p.id, pi.position
-        """,  # noqa: S608, the clause is a fixed string with a placeholder
+        """,  # noqa: S608, fixed strings, one with a placeholder
         params,
     ).fetchall()
     by_image: dict[int, list[dict[str, Any]]] = {}
@@ -275,10 +276,6 @@ def alt_suggestions(conn: sqlite3.Connection, scan_id: int) -> dict[int, str]:
     return {int(image_id): str(suggestion) for image_id, suggestion in rows}
 
 
-#: What ``images`` has for a drawing in the page's code, which has no address.
-_DRAWING = "inline-svg://"
-
-
 @dataclass(frozen=True)
 class SavedImage:
     """An image a scan saved from a page."""
@@ -290,57 +287,28 @@ class SavedImage:
     file: str | None
 
 
-@dataclass(frozen=True)
-class ImagesOnPage:
-    """One page's saved images, by the address the page itself has for each."""
-
-    by_address: Mapping[str, SavedImage]
-    #: The address at each place, by ``page_images.position``. A place it does
-    #: not have is one whose address is not known.
-    addresses: Mapping[int, str]
-
-
-def images_on_page(conn: sqlite3.Connection, page_id: int) -> ImagesOnPage:
+def images_on_page(conn: sqlite3.Connection, page_id: int) -> dict[str, SavedImage]:
     """Which image a scan saved from each address on one page.
 
-    ``images`` keeps a file once, with the first address any scan found it at.
-    That can be another page's, or another site's: 5,150 of 11,655 places with
-    text in an image had an address on another site (counted 2026-12-23, on the
-    pages whose code was kept). So the address comes from the page's own saved
-    code. Its place there is the place saved with the image, because the scan
-    found both with the same walk
-    (:func:`audit.extractor.html_images.extract_image_refs`).
-
-    Nothing is matched on a guess. A place whose alt text is not the saved one is
-    left out, and so is an address that gave two different files. A drawing keeps
-    its marker. A scan that kept no copy of the page has only the addresses in
-    ``images`` to go by.
+    The addresses are the page's own (:mod:`audit.image_addresses`), so an
+    element's address in the page's code finds its image. Nothing is matched on
+    a guess: an address that gave two different files is left out, because which
+    of them an element shows is not known.
     """
     rows = conn.execute(
-        """
-        SELECT pi.position, pi.alt_text, i.src_url_canonical, i.id, i.blob_path
+        f"""
+        SELECT {address_sql(conn)}, i.id, i.blob_path
           FROM page_images pi
           JOIN images i ON i.id = pi.image_id
          WHERE pi.page_id = ?
-        """,
+        """,  # noqa: S608, a fixed string
         (page_id,),
     ).fetchall()
-    copy = saved_copy(conn, page_id) if rows else None
-    in_code = {ref.position: ref for ref in extract_image_refs(*copy)} if copy else {}
     found: dict[str, set[SavedImage]] = {}
-    addresses: dict[int, str] = {}
-    for position, alt, first_address, image_id, file in rows:
-        address = str(first_address)
-        if copy is not None and not address.startswith(_DRAWING):
-            ref = in_code.get(position)
-            if ref is None or ref.alt != alt:
-                continue
-            address = ref.url
-        addresses[int(position)] = address
-        found.setdefault(address, set()).add(SavedImage(id=int(image_id), file=file or None))
-    # Two files at one address: which of them an element shows is not known.
-    certain = {address: images.pop() for address, images in found.items() if len(images) == 1}
-    return ImagesOnPage(by_address=certain, addresses=addresses)
+    for address, image_id, file in rows:
+        if address:
+            found.setdefault(address, set()).add(SavedImage(id=int(image_id), file=file or None))
+    return {address: images.pop() for address, images in found.items() if len(images) == 1}
 
 
 def _scan_finding_ids(conn: sqlite3.Connection, scan_id: int) -> dict[int, int]:
@@ -431,7 +399,7 @@ def _build_rows(conn: sqlite3.Connection, scan_id: int) -> list[ReportImage]:
                 image_id=image_id,
                 content_hash=str(r["content_hash"]),
                 mime=r["mime"],
-                image_url=str(r["src_url_canonical"]),
+                image_url=str(occs[0]["image_url"]) if occs else "",
                 has_svg_text=has_svg_text,
                 groups=groups,
                 page_count=len(page_ids),

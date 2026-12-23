@@ -196,7 +196,8 @@ def _summary(finding: ExportFinding) -> str:
         return f"WCAG 1.4.5: image of text, {hint}"
     if finding.has_svg_text:
         return f"WCAG 1.4.5: inline SVG with visible text ({finding.severity})"
-    return f"WCAG 1.4.5: text in image, {finding.severity} ({finding.image_url})"
+    where = f" ({finding.image_url})" if finding.image_url else ""
+    return f"WCAG 1.4.5: text in image, {finding.severity}{where}"
 
 
 def _description(finding: ExportFinding) -> str:
@@ -211,7 +212,7 @@ def _description(finding: ExportFinding) -> str:
     if finding.vlm_classification:
         lines.append(f"**Classification:** {finding.vlm_classification}")
     lines.append(f"**Alt adequacy:** {finding.alt_adequacy}")
-    lines.append(f"**Image URL:** {finding.image_url}")
+    lines.append(f"**Image URL:** {finding.image_url or 'not saved'}")
     if finding.ocr_text:
         lines.append(f"**OCR text:** {finding.ocr_text}")
     if finding.vlm_rationale:

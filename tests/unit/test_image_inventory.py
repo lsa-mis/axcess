@@ -21,6 +21,7 @@ import pytest
 from audit.analyzer.ollama_base import OllamaError
 from audit.analyzer.vlm.alt_check import AltCheckInput, OllamaAltChecker, parse_answer
 from audit.db import repo
+from audit.image_addresses import fill_report
 from audit.web import image_inventory as inv
 
 
@@ -76,7 +77,12 @@ def _image(
 
 
 def _place(
-    conn: sqlite3.Connection, page_id: int, image_id: int, alt: str | None, position: int = 0
+    conn: sqlite3.Connection,
+    page_id: int,
+    image_id: int,
+    alt: str | None,
+    position: int = 0,
+    address: str | None = None,
 ) -> None:
     repo.upsert_page_image(
         conn,
@@ -86,6 +92,7 @@ def _place(
         role=None,
         context_snippet="Near the image",
         position=position,
+        src_url=address,
     )
 
 
@@ -247,7 +254,26 @@ def test_one_scan_never_shows_another(tmp_db: sqlite3.Connection, report: dict[s
     assert target is not None and target.alt_text == "Campus in the fall"
 
 
-# --- An image by the address its page has for it ---------------------------------
+# --- An image and the address its page has for it --------------------------------
+
+
+def test_a_row_shows_the_address_on_its_sample_page(
+    tmp_db: sqlite3.Connection, report: dict[str, int]
+) -> None:
+    """An image can have another address on each page, and a row names one page."""
+    scan_id = report["scan"]
+    photo = _image(tmp_db, scan_id, "kk")
+    pages = [_page(tmp_db, scan_id, path) for path in ("/first", "/second")]
+    own = ["http://example.test/first.png", "http://example.test/second.png"]
+    for page, address in zip(pages, own, strict=True):
+        _place(tmp_db, page, photo, "Campus", 9, address)
+    row = _rows(tmp_db, scan_id, "with_alt")[photo]
+    assert (row.page_count, row.sample_page_id, row.image_url) == (2, pages[0], own[0])
+    # None when the page's saved code does not have the image there, and the one
+    # stored with the file when the page's own is not known.
+    for saved, shown in (("", ""), (None, "http://example.test/kk.png")):
+        tmp_db.execute("UPDATE page_images SET src_url = ? WHERE image_id = ?", (saved, photo))
+        assert _rows(tmp_db, scan_id, "with_alt")[photo].image_url == shown
 
 
 def _shared_image(conn: sqlite3.Connection, code: str | None, *alts: str | None) -> tuple[int, int]:
@@ -267,59 +293,63 @@ def _shared_image(conn: sqlite3.Connection, code: str | None, *alts: str | None)
     return page, image
 
 
-def test_an_image_has_the_address_its_own_page_gives_it(tmp_db: sqlite3.Connection) -> None:
+def _found(conn: sqlite3.Connection, page: int) -> dict[str, inv.SavedImage]:
+    """The page's images by address, once its report's addresses are worked out."""
+    [scan_id] = conn.execute("SELECT scan_id FROM pages WHERE id = ?", (page,)).fetchone()
+    fill_report(conn, scan_id)
+    return inv.images_on_page(conn, page)
+
+
+def test_an_image_is_found_by_the_address_its_own_page_gives_it(
+    tmp_db: sqlite3.Connection,
+) -> None:
     """A file is stored once, with the first address any scan found it at."""
     code = '<img src="logo.png" alt="Logo"><img src="/big/logo.png" alt="">'
     page, image = _shared_image(tmp_db, code, "Logo", "")
-    found = inv.images_on_page(tmp_db, page)
-    small, big = "http://example.test/later/logo.png", "http://example.test/big/logo.png"
-    assert found.addresses == {0: small, 1: big}
     saved = inv.SavedImage(id=image, file="aa/aa.png")
-    assert found.by_address == {small: saved, big: saved}
-    # Where the page was read, when its address sent the scan somewhere else.
-    tmp_db.execute(
-        "UPDATE pages SET final_url = 'http://example.test/moved/' WHERE id = ?", (page,)
-    )
-    assert inv.images_on_page(tmp_db, page).addresses[0] == "http://example.test/moved/logo.png"
+    assert _found(tmp_db, page) == {
+        "http://example.test/later/logo.png": saved,
+        "http://example.test/big/logo.png": saved,
+    }
 
 
-def test_an_image_is_never_matched_on_a_guess(tmp_db: sqlite3.Connection) -> None:
+def test_an_image_is_never_found_on_a_guess(tmp_db: sqlite3.Connection) -> None:
     # The code kept is not what the image was saved from: another alt text, and
     # one image fewer.
     page, image = _shared_image(tmp_db, '<img src="a.png" alt="New">', "Old", "Old")
-    found = inv.images_on_page(tmp_db, page)
-    assert found.addresses == {} and found.by_address == {}
+    assert _found(tmp_db, page) == {}
     # One address that gave two files: which one an element shows is not known.
     tmp_db.execute("DELETE FROM page_images WHERE page_id = ?", (page,))
     for position, shown in enumerate((image, _image(tmp_db, _scan(tmp_db), "bb"))):
         _place(tmp_db, page, shown, "New", position)
     code = gzip.compress(b'<img src="a.png" alt="New"><img src="a.png" alt="New">')
     tmp_db.execute("UPDATE pages SET rendered_html = ? WHERE id = ?", (code, page))
-    found = inv.images_on_page(tmp_db, page)
-    assert found.by_address == {}
-    assert set(found.addresses.values()) == {"http://example.test/later/a.png"}
+    assert _found(tmp_db, page) == {}
+    # Each place's address is known, all the same.
+    saved = tmp_db.execute("SELECT src_url FROM page_images WHERE page_id = ?", (page,))
+    assert [row[0] for row in saved] == ["http://example.test/later/a.png"] * 2
 
 
-def test_a_drawing_in_the_code_keeps_its_marker(tmp_db: sqlite3.Connection) -> None:
+def test_a_drawing_in_the_code_is_found_by_its_marker(tmp_db: sqlite3.Connection) -> None:
     """It has no address. Its place comes after the page's images."""
-    page, _image_id = _shared_image(tmp_db, '<img src="logo.png" alt="Logo">', "Logo")
+    page, image = _shared_image(tmp_db, '<img src="logo.png" alt="Logo">', "Logo")
     drawing = _image(tmp_db, _scan(tmp_db), "dd", svg=True)
-    marker = "inline-svg://http://example.test/later/#0"
-    tmp_db.execute("UPDATE images SET src_url_canonical = ? WHERE id = ?", (marker, drawing))
     _place(tmp_db, page, drawing, None, 1)
-    found = inv.images_on_page(tmp_db, page)
-    assert found.addresses == {0: "http://example.test/later/logo.png", 1: marker}
+    assert _found(tmp_db, page) == {
+        "http://example.test/later/logo.png": inv.SavedImage(id=image, file="aa/aa.png"),
+        "inline-svg://http://example.test/later/#0": inv.SavedImage(id=drawing, file=None),
+    }
 
 
 def test_a_page_whose_code_was_not_kept_has_the_stored_addresses(
     tmp_db: sqlite3.Connection,
 ) -> None:
     page, image = _shared_image(tmp_db, None, "Logo")
-    found = inv.images_on_page(tmp_db, page)
-    assert found.addresses == {0: "http://example.test/aa.png"}
-    assert found.by_address["http://example.test/aa.png"].id == image
+    assert _found(tmp_db, page) == {
+        "http://example.test/aa.png": inv.SavedImage(id=image, file="aa/aa.png")
+    }
     empty = _page(tmp_db, _scan(tmp_db), "/no-images")
-    assert inv.images_on_page(tmp_db, empty) == inv.ImagesOnPage(by_address={}, addresses={})
+    assert inv.images_on_page(tmp_db, empty) == {}
 
 
 @pytest.mark.parametrize(

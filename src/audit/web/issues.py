@@ -1775,7 +1775,7 @@ def _image_location_samples(
                     target=f"Image occurrence {position + 1} ({placement})",
                     context=" · ".join(context_parts)[:300] or None,
                     evidence_url=f"/scans/{scan_id}/pages/{page_id}",
-                    image_url=str(finding["image_url"]) if finding.get("image_url") else None,
+                    image_url=str(occurrence.get("image_url") or "") or None,
                 )
             )
             if len(samples) >= limit:

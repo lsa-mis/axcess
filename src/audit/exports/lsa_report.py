@@ -152,7 +152,7 @@ original (:mod:`audit.exports.pictures` makes the copy and the link):
   the link before. It is text now, to read or copy, because two links side by
   side would do the same thing. The address is the one that page has for the
   image, not where a scan first found the file, which can be another site
-  (:func:`audit.web.image_inventory.images_on_page`).
+  (:mod:`audit.image_addresses`).
 * **A rule check's place** gets its image by the exact address, as it gets a
   suggested alt text. Its sheet has the column only when it has a picture.
 * **None in a redacted copy.** Private details in a picture cannot be found and

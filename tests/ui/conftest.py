@@ -85,6 +85,7 @@ def _seed(conn: sqlite3.Connection, blob_dir: Path) -> int:
         context_snippet="Buy our widgets",
         position=0,
         above_fold=True,
+        src_url="http://example.com/banner.png",
     )
     repo.upsert_page_image(
         conn,
@@ -95,6 +96,7 @@ def _seed(conn: sqlite3.Connection, blob_dir: Path) -> int:
         context_snippet="Buy our widgets",
         position=1,
         above_fold=False,
+        src_url="http://example.com/banner.png",
     )
     repo.upsert_analysis(
         conn,
@@ -130,6 +132,7 @@ def _seed(conn: sqlite3.Connection, blob_dir: Path) -> int:
         role=None,
         context_snippet=None,
         position=2,
+        src_url="http://example.com/logo.png",
     )
     repo.upsert_analysis(
         conn,

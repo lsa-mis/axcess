@@ -116,7 +116,7 @@ def render_markdown(scan: ExportScan, *, generated_at: datetime | None = None) -
                     score=f.priority_score,
                     cls=f.vlm_classification or "n/a",
                     adeq=f.alt_adequacy,
-                    img=_short(f.image_url, 48),
+                    img=_short(f.image_url, 48) or "address not saved",
                 )
             )
 
@@ -284,7 +284,7 @@ def _format_finding_block(finding: ExportFinding) -> list[str]:
     if finding.vlm_classification:
         lines.append(f"- **Classification:** {finding.vlm_classification}")
     lines.append(f"- **Alt adequacy:** {finding.alt_adequacy}")
-    lines.append(f"- **Image:** {finding.image_url}")
+    lines.append(f"- **Image:** {finding.image_url or 'address not saved'}")
     if finding.ocr_text:
         lines.append(f"- **OCR text:** {finding.ocr_text!r}")
     if finding.vlm_rationale:

@@ -26,6 +26,8 @@ from PIL import Image
 from audit.analyzer.ollama_base import OllamaError
 from audit.analyzer.vlm import alt_check
 from audit.analyzer.vlm.alt_check import AltCheckInput, AltCheckResult
+from audit.db import repo
+from audit.db.schema import connect
 from audit.web import alt_check_all
 
 from .test_accessibility_axe import _render_violations, _run_axe
@@ -487,6 +489,59 @@ async def test_an_image_opens_in_the_inspector_outlined(
         await playwright_async.expect(frame.locator(".axcess-inspect-highlight")).to_have_count(1)
         # From the inspector, the trail leads back to the Images tab.
         await playwright_async.expect(trail.get_by_role("link", name="Images")).to_be_visible()
+    finally:
+        await page.context.close()
+
+
+async def test_a_pages_details_link_to_open_only_an_image_that_has_an_address(
+    images_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """A drawing in the page code (SVG) is not a file, so its card has no
+    "Open the image" link, the same as on the image's own page (PageEvidence.tsx)."""
+    base, scan_id = images_server
+    conn = connect(seeded_db[0])
+    try:
+        [page_id] = conn.execute(
+            "SELECT MIN(id) FROM pages WHERE scan_id = ?", (scan_id,)
+        ).fetchone()
+        marker = "inline-svg://http://example.com/#0"
+        drawing = repo.upsert_image(
+            conn,
+            content_hash="d" * 64,
+            src_url=marker,
+            mime="image/svg+xml",
+            bytes_len=None,
+            width=None,
+            height=None,
+            blob_path=None,
+            has_svg_text=True,
+            scan_id=scan_id,
+        )
+        repo.upsert_page_image(
+            conn,
+            page_id=page_id,
+            image_id=drawing,
+            alt_text="Open today",
+            role=None,
+            context_snippet="Open today",
+            position=20,
+            src_url=marker,
+        )
+    finally:
+        conn.close()
+
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    try:
+        await page.goto(f"{base}/app/scans/{scan_id}/pages/{page_id}", wait_until="networkidle")
+        await playwright_async.expect(page.get_by_text("“Open today”")).to_be_visible()
+        links = page.get_by_role("link", name=re.compile("^Open the image"))
+        await playwright_async.expect(links).to_have_count(3)
+        # The drawing is the fourth of the page's images.
+        assert [words.split(", ")[1:3] for words in await links.all_text_contents()] == [
+            ["image 1 of 4", "banner.png"],
+            ["image 2 of 4", "logo.png"],
+            ["image 3 of 4", "students.png"],
+        ]
     finally:
         await page.context.close()
 

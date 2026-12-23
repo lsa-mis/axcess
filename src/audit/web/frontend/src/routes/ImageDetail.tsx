@@ -155,7 +155,7 @@ export default function ImageDetailRoute() {
   const scan = scanQuery.data;
   const { image: row, pages, check_available: checkAvailable } = imageQuery.data;
   const name = imageName(row);
-  const address = imageAddress(row);
+  const address = imageAddress(row.image_url);
   const action = row.verdict === "not_checked" && row.alt_text ? "Check alt text" : "Suggest alt text";
   const busy = check.isPending;
 

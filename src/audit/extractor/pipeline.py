@@ -5,7 +5,9 @@ For a single page we:
 1. Parse the HTML for ``<img>`` / ``<picture><source>`` refs.
 2. Download each referenced image (dedupe hits the blob store).
 3. Persist an ``images`` row (keyed on content hash) and a ``page_images``
-   row (keyed on ``(page_id, image_id, position)``).
+   row (keyed on ``(page_id, image_id, position)``). The first is shared by
+   every report, so the address this page has for the image goes in the second
+   (:mod:`audit.image_addresses`).
 4. Optionally OCR each raster image via the :class:`OcrPool` and persist the
    result to ``analyses``. The text-candidate flag is applied against the
    configured confidence and word-count thresholds.
@@ -23,7 +25,7 @@ import hashlib
 import sqlite3
 from dataclasses import dataclass
 
-from audit import check_log
+from audit import check_log, image_addresses
 from audit.analyzer.ocr.pool import OcrPool
 from audit.analyzer.vlm.base import Classification, ClassifyContext, VlmProvider
 from audit.analyzer.vlm.ollama import VlmError
@@ -124,6 +126,7 @@ async def process_page(
             role=ref.role,
             context_snippet=ref.context_snippet or ref.figcaption,
             position=ref.position,
+            src_url=image_addresses.file_address(ref.url),
         )
         result.images_persisted += 1
 
@@ -136,10 +139,11 @@ async def process_page(
     position_offset = max((ref.position for ref in refs), default=-1) + 1
     for hit in find_inline_svg_text(body):
         content_hash = _svg_text_hash(hit.visible_text)
+        address = image_addresses.drawing_address(page_url, hit.position)
         image_id = repo.upsert_image(
             conn,
             content_hash=content_hash,
-            src_url=f"inline-svg://{page_url}#{hit.position}",
+            src_url=address,
             mime="image/svg+xml",
             bytes_len=None,
             width=None,
@@ -156,6 +160,7 @@ async def process_page(
             role=None,
             context_snippet=hit.visible_text,
             position=position_offset + hit.position,
+            src_url=address,
         )
         result.svg_text_hits += 1
 
