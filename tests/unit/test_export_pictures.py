@@ -1,20 +1,21 @@
 """Pictures in an Excel export (``audit.exports.pictures``).
 
 The small copy (its size, what is behind a see-through image, what does not
-come along, and files that cannot be drawn), and a picture's link: in the file
-as saved, on more than one sheet, and after the workbook is read and saved
-again. What the LSA audit report does with them is in
+come along, its number, and files that cannot be drawn or are too large), and a
+picture's link: in the file as saved, on more than one sheet, and after the
+workbook is read and saved again. What the LSA audit report does with them is in
 ``test_exports_lsa_report.py``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import zipfile
 from pathlib import Path
 
 import pytest
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from PIL import Image, features
 from support.xlsx_pictures import pictures_in
 
@@ -24,6 +25,7 @@ from audit.exports.pictures import (
     Picture,
     SavedPictures,
     add_picture,
+    open_workbook,
     save_workbook,
     small_copy,
 )
@@ -146,6 +148,22 @@ def test_a_file_that_cannot_be_drawn_has_no_picture(data: bytes) -> None:
     assert small_copy(data) is None
 
 
+def test_an_image_over_24_million_pixels_has_no_picture() -> None:
+    """Its file can be small, and drawing it would take hundreds of megabytes."""
+    largest = _file(Image.new("1", (6000, 4000)))
+    assert small_copy(largest) is not None
+    larger = _file(Image.new("1", (6001, 4000)))
+    assert len(larger) < 10_000
+    assert small_copy(larger) is None
+
+
+def test_an_image_as_detailed_as_noise_has_a_picture() -> None:
+    """Saved as the smallest JPEG it can be, it was too large for the library."""
+    noise = hashlib.shake_256(b"noise").digest(480 * 320 * 3)
+    picture, _image = _copy(_file(Image.frombytes("RGB", (480, 320), noise)))
+    assert (picture.width, picture.height) == SHOWN_BOX
+
+
 def test_each_saved_file_is_opened_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = BlobStore(tmp_path)
     _hash, file = store.store(_file(Image.new("RGB", (30, 20), _NAVY)), "image/png")
@@ -209,22 +227,42 @@ def test_every_picture_has_its_own_link_on_every_sheet() -> None:
 
 def test_links_and_alt_text_last_when_the_workbook_is_saved_again() -> None:
     """The draft notice reads the finished file and saves it again."""
-    again = load_workbook(io.BytesIO(save_workbook(_with_pictures())))
+    again = open_workbook(save_workbook(_with_pictures()))
     again.create_sheet("DRAFT NOTICE", 0)
     assert _seen(save_workbook(again)) == _EXPECTED
 
 
-def test_an_address_too_long_for_a_screen_tip_is_no_link() -> None:
-    """Excel takes 255 characters there, which is where the address is kept."""
+def test_a_long_address_is_a_link_too() -> None:
+    """Addresses over 255 characters lost their link, 404 of 9,321 in real scans."""
     picture = small_copy(_file(Image.new("RGB", (120, 80), _NAVY)))
     assert picture is not None
     book = Workbook()
-    for row, extra in ((1, 0), (2, 1)):
-        address = "https://example.org/".ljust(255 + extra, "a")
-        add_picture(book.worksheets[0], f"A{row}", picture, alt="", below=0, link=address)
-    fits, too_long = pictures_in(save_workbook(book))
-    assert fits.link is not None and len(fits.link) == 255
-    assert too_long.link is None
+    address = "https://example.org/".ljust(2000, "a")
+    add_picture(book.worksheets[0], "A1", picture, alt="", below=0, link=address)
+    data = save_workbook(book)
+    for saved in (data, save_workbook(open_workbook(data))):
+        assert [found.link for found in pictures_in(saved)] == [address]
+
+
+def test_an_image_shown_many_times_is_in_the_file_once() -> None:
+    """A logo in 3,000 places made a workbook of 55 MB."""
+
+    def image_files(data: bytes) -> int:
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            return sum(name.startswith("xl/media/") for name in package.namelist())
+
+    data = save_workbook(_with_pictures())  # the same image four times, on two sheets
+    assert len(pictures_in(data)) == 4 and image_files(data) == 1
+    # A second image is a second file, and each picture still shows its own.
+    book = open_workbook(data)
+    other = small_copy(_file(Image.new("RGB", (120, 80), _WHITE)))
+    assert other is not None
+    add_picture(book["Second"], "A3", other, alt="White", below=0)
+    data = save_workbook(book)
+    assert image_files(data) == 2
+    for found in pictures_in(data):
+        expected = _WHITE if found.alt == "White" else _NAVY
+        assert _near(found.image.getpixel((60, 40)), expected), found.alt
 
 
 def test_a_picture_is_the_right_size_inside_its_cell() -> None:
@@ -241,6 +279,28 @@ def test_a_copy_can_be_shown_smaller_and_never_larger() -> None:
     assert (small.width, small.height) == (135, 90)
     assert small.jpeg == picture.jpeg
     assert picture.within((900, 900)) == picture
+
+
+@pytest.mark.parametrize("size", [(900, 300), (300, 900), (12, 8)])
+def test_a_number_stands_at_the_left_of_a_picture(size: tuple[int, int]) -> None:
+    """As a list has it ("1."), so a cell with two pictures says which is which."""
+    picture, _image = _copy(_file(Image.new("RGB", size, _NAVY)))
+    numbers = set()
+    for number in (1, 2, 3):
+        numbered = picture.numbered(number, (210, 140))
+        assert numbered.width <= 210 and numbered.height <= 140
+        image = Image.open(io.BytesIO(numbered.jpeg))
+        assert image.size == (numbered.width * 2, numbered.height * 2)
+        # The image starts right of its number, and goes on to the right edge.
+        start = next(x for x in range(image.width) if _near(image.getpixel((x, 4)), _NAVY))
+        assert _near(image.getpixel((image.width - 4, 4)), _NAVY)
+        beside = image.crop((0, 0, start - 4, 30)).convert("L")
+        darkest, lightest = beside.getextrema()
+        assert darkest < 30 and lightest > 245  # black on white
+        # No part of the number is cut off at the edge.
+        assert beside.crop((0, 0, 1, 30)).getextrema()[0] > 230
+        numbers.add(beside.tobytes())
+    assert len(numbers) == 3
 
 
 def test_a_macs_preview_is_told_where_the_cell_is() -> None:

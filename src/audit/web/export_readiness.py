@@ -15,11 +15,10 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
-from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from audit import evaluation
-from audit.exports.pictures import save_workbook
+from audit.exports.pictures import open_workbook, save_workbook
 from audit.web import issues
 
 _DRAFT_TITLE = "DRAFT, INCOMPLETE ACCESSIBILITY EVALUATION"
@@ -222,7 +221,7 @@ def _label_draft_csv(rendered: str) -> str:
 def _label_draft_workbook(rendered: bytes, *, status_label: str) -> bytes:
     """Prepend a visible notice sheet without disturbing operational tables."""
 
-    workbook = load_workbook(io.BytesIO(rendered))
+    workbook = open_workbook(rendered)
     notice = workbook.create_sheet("DRAFT NOTICE", 0)
     notice.sheet_view.showGridLines = False
     notice.sheet_properties.tabColor = "C00000"
