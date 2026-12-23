@@ -31,6 +31,7 @@ const {
   displayVersion,
   isNewerRelease,
   isReleaseAssetUrl,
+  offerMacDownload,
 } = require("./updates.cjs");
 const packageJson = require("../package.json");
 
@@ -187,9 +188,6 @@ function backendLaunch(port) {
 
 function startBackend(port) {
   const launch = backendLaunch(port);
-  if (app.isPackaged && !fs.existsSync(launch.command)) {
-    throw new Error(`The packaged Axcess backend is missing: ${launch.command}`);
-  }
   const env = {
     ...process.env,
     ...serverEnvironment({
@@ -218,6 +216,10 @@ function startBackend(port) {
     `starting backend: ${launch.command} ${launch.args.join(" ")} (cwd ${launch.cwd}, ` +
       `version ${buildLabel()}, packaged ${app.isPackaged})`,
   );
+  // After the line above, so the log says what was missing and in which version.
+  if (app.isPackaged && !fs.existsSync(launch.command)) {
+    throw new Error(`The packaged Axcess backend is missing: ${launch.command}`);
+  }
   backendProcess = spawn(launch.command, launch.args, {
     cwd: launch.cwd,
     env,
@@ -510,29 +512,6 @@ async function offerWindowsUpdate(release) {
   updater.checkForUpdates().catch(() => {});
 }
 
-// Squirrel.Mac refuses to update an app that is not Developer ID signed, and
-// the preview build is ad-hoc signed, so macOS gets the disk image instead.
-async function offerMacDownload(release) {
-  const { response } = await dialog.showMessageBox(ownerWindow(), {
-    type: "info",
-    title: "Update available",
-    message: `Axcess ${release.version} is available.`,
-    detail:
-      `You are running ${buildLabel()}. To install it: click Download and wait ` +
-      "for the download to finish, quit Axcess, double-click the downloaded " +
-      "file, drag Axcess to Applications, choose Replace, and re-run Axcess.\n\n" +
-      "Until Axcess is officially launched, macOS may prevent you from running " +
-      "it. To get past this, follow the steps at " +
-      "https://lsa-mis.github.io/axcess/get-started/#first-launch",
-    buttons: ["Download", "Later"],
-    defaultId: 0,
-    cancelId: 1,
-  });
-  if (response === 0 && isReleaseAssetUrl(release.dmgUrl)) {
-    void shell.openExternal(release.dmgUrl);
-  }
-}
-
 // A copy from the zip cannot update itself: electron-updater's installer
 // would put a second Axcess somewhere else. The dialog opens the new zip
 // and says how to move to it; in portable mode that means carrying the
@@ -606,7 +585,12 @@ async function checkForUpdates() {
     if (method === "installer" && release.feedUrl) await offerWindowsUpdate(release);
     else if (method === "download" && release.zipUrl) await offerZipDownload(release);
   } else if (process.platform === "darwin" && release.dmgUrl) {
-    await offerMacDownload(release);
+    await offerMacDownload({
+      release,
+      running: buildLabel(),
+      show: async (message) => (await dialog.showMessageBox(ownerWindow(), message)).response,
+      open: (address) => void shell.openExternal(address),
+    });
   } else if (process.platform === "linux" && release.appImageUrl) {
     await offerAppImageDownload(release);
   }

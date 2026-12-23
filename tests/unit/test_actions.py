@@ -554,6 +554,21 @@ def test_page_code_is_given_in_parts() -> None:
     assert "<button>Go</button>" in found["code"]
 
 
+def test_page_code_takes_a_page_state_key_of_any_length() -> None:
+    """The server takes it whole, so a limit here hid page states from the
+    command and the agent tools that the app window opens (PR #99 review)."""
+    key = "https://a.test/ menu > item" * 100
+    asked: list[httpx.Request] = []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return _inspected("<p>Open</p>")(request)
+
+    _run("page code", server, report=2, page=5, state=key)
+
+    assert asked[0].url.params["state"] == key
+
+
 def test_page_code_that_is_not_there_is_said() -> None:
     with pytest.raises(ActionError, match="not in the page code") as caught:
         _run("page code", _inspected("<p>"), report=2, page=5, find="<b>")

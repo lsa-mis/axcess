@@ -1438,3 +1438,41 @@ async def test_an_address_with_wildcards_says_what_it_scans_and_where_it_starts(
     )
     await url.fill("*.edu")
     await playwright_async.expect(scope).to_contain_text("Write out the organization's name")
+
+
+async def test_a_corrected_start_site_is_not_stopped_by_the_answer_before(
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """The site to start at is checked after a pause. Enter pressed in that
+    pause, right after correcting the site, starts the scan: the answer on
+    screen ("does not match") is about the text before (PR #92 review)."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    posted: list[dict[str, Any]] = []
+
+    async def capture(route: Any) -> None:
+        posted.append(route.request.post_data_json)
+        # Refuse politely so the form stays put and no crawl starts.
+        await route.fulfill(status=409, json={"error": "A crawl is already running."})
+
+    async def never(_route: Any) -> None:
+        return None
+
+    await page.route("**/api/scans", capture)
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await page.get_by_role("textbox", name="Website address", exact=True).fill("bus*.umich.edu")
+    start_at = page.get_by_role("textbox", name="Site to start at")
+    await start_at.fill("lsa.umich.edu")
+    await playwright_async.expect(start_at).to_have_attribute("aria-invalid", "true")
+
+    # From here on no answer comes, however slow this computer is.
+    await page.route("**/api/scope-preview?*", never)
+    await start_at.fill("busweb.umich.edu")
+    await start_at.press("Enter")
+    await playwright_async.expect(page.get_by_role("alert").first).to_contain_text(
+        "A crawl is already running."
+    )
+    assert [(sent["url"], sent["start_at"]) for sent in posted] == [
+        ("https://bus*.umich.edu", "busweb.umich.edu")
+    ]

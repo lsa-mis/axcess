@@ -1,11 +1,12 @@
 import { Link, useLocation, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
-import { api, blobUrl } from "../api/client";
+import { blobUrl } from "../api/client";
 import ConformanceBadge from "../components/ConformanceBadge";
 import ReportHeader from "../components/ReportHeader";
 import { Card, EmptyState, LinkButton, pageEvidencePath, StatusMessage } from "../components/ui";
 import { issueInspectorPath } from "./IssuePages";
+import { issueDetailQuery } from "../hooks/issueDetailQuery";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { OPENS_NEW_WINDOW } from "../lib/terms";
 
@@ -35,8 +36,7 @@ export default function IssuePageScreenshotsRoute() {
 
   const scanQuery = useScanQuery(id);
   const detailQuery = useQuery({
-    queryKey: ["issue-detail", id, key, "occurrences_desc"],
-    queryFn: () => api.getIssueDetail(id, key, "occurrences_desc"),
+    ...issueDetailQuery(id, key),
     enabled: Number.isFinite(id) && !!key,
   });
 

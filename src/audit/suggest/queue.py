@@ -18,6 +18,8 @@ import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
+from PIL import Image
+
 from audit.db.schema import connect
 from audit.suggest import context, repo
 from audit.suggest.models import (
@@ -171,12 +173,16 @@ class SuggestionWorker:
         uses_vision = choice.uses_vision
         try:
             raw = await self._generate(bundle, choice.model, with_image=uses_vision)
-        except SuggestionError as exc:
-            if not (uses_vision and exc.code in ("model_missing", "model_not_local")):
+        except (SuggestionError, Image.DecompressionBombError) as exc:
+            if not uses_vision or (
+                isinstance(exc, SuggestionError)
+                and exc.code not in ("model_missing", "model_not_local")
+            ):
                 raise
             # The picture model is not installed, or may run off this
-            # computer: answer from the text and the image's stored facts
-            # rather than not at all. The text model is checked the same way.
+            # computer, or the picture is too large to send it: answer from
+            # the text and the image's stored facts rather than not at all.
+            # The text model is checked the same way.
             uses_vision = False
             raw = await self._generate(bundle, self._text_model, with_image=False)
         model = choice.model if uses_vision else self._text_model

@@ -124,12 +124,14 @@ def set_outcome(
     scan_id: int,
     url: str,
     outcome: Outcome,
-    depth: int = 0,
+    depth: int,
 ) -> None:
     """Set what happened to ``url``. ``visited`` is final and is never replaced.
 
     Inserts the row when the address was not known yet (a redirect landing
-    page, or a job queued before this table existed), at ``depth``.
+    page, or a job queued before this table existed), at ``depth``. It has no
+    default: at 0, a page several steps in would count as the start, and its
+    links would be followed past the depth limit.
     """
     conn.execute(
         """

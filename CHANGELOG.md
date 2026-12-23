@@ -445,6 +445,25 @@ merge.
 - Searching a report's images with text now looks only at that report's own
   pages. It also matched the alt text and the address the same file has in
   other reports.
+- Page inspector: a page state whose name is very long opens. Axcess said that
+  the report had no saved copy of it.
+- Rule check (axe): a page that loads axe itself is checked with Axcess's own
+  copy. Before, Axcess used the page's, which can have fewer rules.
+- New scan: when the site to start at was wrong, **Start scan** works right
+  after you correct it. The old message could stop it once more.
+- AI features: an image that is too large for Axcess to read, more than 89
+  million pixels, is no longer sent to the local AI model. **Suggest alt text**
+  says that it is too large.
+- Scans: when a page is both in the sitemap and linked from deep in the site, the
+  scan now follows its links. It could take them for too deep.
+- Fix brief: its check no longer says that a page passed when the page sent the
+  browser somewhere else, such as a sign-in page. It says that the page was not
+  checked. It also checks pages whose address has a part like `#/menu`.
+- **What was checked** says so when what each check found could not load, and a
+  search of the issues no longer makes those lines disappear.
+- Desktop app on a Mac: the message about a new version can open the steps for
+  the first launch.
+- Public site: when search does not load, a link to all pages takes its place.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it
   as a formula.

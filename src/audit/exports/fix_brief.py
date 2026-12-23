@@ -61,6 +61,10 @@ Rules it keeps, as decided on the task board (Asana 1220313732698508):
   other scanned value, and the script reads them from there. Scanned text
   therefore never reaches a shell command. Added at Regan's request on the
   task board (rework round 1, Asana 1220313732698508).
+  For a page that sent the scan's browser on, the block gives the address it
+  ended at, where the problem was found. The script opens the address it is
+  given and answers "not checked" when the browser ends at another one, so a
+  sign-in page is never judged in the page's place (PR #58 review).
 """
 
 from __future__ import annotations
@@ -68,7 +72,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -170,13 +174,16 @@ def render_fix_brief(
         else:
             open_rows.append(row)
 
+    landed = _landed_addresses(conn, open_rows[:MAX_ISSUE_TYPES])
     head = _header(scan, when)
     how_to_check = _how_to_check_section()
     sections: list[list[str]] = []
     places: dict[str, dict[str, Any]] = {}
     used = sum(len(line) + 1 for line in [*head, *how_to_check])
     for index, row in enumerate(open_rows[:MAX_ISSUE_TYPES], start=1):
-        section, section_places = _issue_section(index, row, rules, app_base=app_base)
+        section, section_places = _issue_section(
+            index, row, rules, app_base=app_base, landed=landed
+        )
         # The place's entry in the checks data block counts toward the cap too.
         size = sum(len(line) + 1 for line in section) + len(
             json.dumps(section_places, indent=2, ensure_ascii=True)
@@ -277,6 +284,7 @@ def _issue_section(
     rules: dict[str, Any],
     *,
     app_base: str,
+    landed: Mapping[int, str],
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """The issue type's Markdown, and its places for the checks data block."""
 
@@ -370,7 +378,7 @@ def _issue_section(
     lines.extend(checks)
     lines.append("")
 
-    script_lines, places = _script_check(index, row)
+    script_lines, places = _script_check(index, row, landed)
     lines.extend(script_lines)
     return lines, places
 
@@ -414,8 +422,22 @@ def _axe_rule(row: issues_mod.IssueRow) -> str | None:
     return rule if _AXE_RULE_ID.match(rule) else None
 
 
+def _landed_addresses(
+    conn: sqlite3.Connection, rows: Iterable[issues_mod.IssueRow]
+) -> dict[int, str]:
+    """Where the scan's browser ended up, for each listed page that sent it on."""
+
+    pages = sorted({location.page_id for row in rows for location in row.locations})
+    marks = ",".join("?" for _ in pages)
+    found = conn.execute(
+        f"SELECT id, final_url FROM pages WHERE final_url IS NOT NULL AND id IN ({marks})",  # noqa: S608, placeholders only
+        pages,
+    )
+    return {int(page_id): str(ended_at) for page_id, ended_at in found}
+
+
 def _script_check(
-    index: int, row: issues_mod.IssueRow
+    index: int, row: issues_mod.IssueRow, landed: Mapping[int, str]
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """The "Check it with the script" part of one issue type."""
 
@@ -446,19 +468,24 @@ def _script_check(
     lines.append(f"- Every place shown: `{command} {index}`")
     for number, location in enumerate(row.locations, start=1):
         check_id = f"{index}.{number}"
-        page = _scanned(location.page_url, MAX_VALUE_CHARS, url=True)
+        # Where the problem was found: the page the scan's browser ended at.
+        asked_for = str(location.page_url or "")
+        address = landed.get(location.page_id, asked_for)
+        page = _scanned(address, MAX_VALUE_CHARS, url=True)
         locator = _scanned(location.target, MAX_LOCATOR_CHARS)
         place = {
             "id": check_id,
             "rule": rule,
             "page": page,
-            "page_exact": page == str(location.page_url or ""),
+            "page_exact": page == address,
             "locator": locator,
             "locator_exact": _locator_is_exact(locator, location.target),
             "after_click": bool(location.revealed_by),
         }
         places[check_id] = place
         line = f"- Place {number}: `{command} {check_id}`"
+        if place["page_exact"] and not axcess_check.same_page(address, asked_for):
+            line += " (the page sent the scan to another address, and the script opens that one)"
         if place["after_click"]:
             line += (
                 ". This place appears only after a click, and the script checks the "
@@ -516,7 +543,8 @@ def _how_to_check_section() -> list[str]:
         "locators that still fail.",
         "- `2`, not checked: for example the element is gone, its element locator now "
         "matches more than one element, the place appears only after a click, the page "
-        "did not load or answered with an error (such as 404 Not Found), axe-core could "
+        "did not load or answered with an error (such as 404 Not Found), the page sent "
+        "the browser to another address (such as a sign-in page), axe-core could "
         f"not decide (an incomplete result), or the axe-core version is not {version}. "
         "Check it by hand, or scan again in Axcess.",
         "",

@@ -1006,6 +1006,65 @@ async def test_pager_under_the_table_turns_the_page_and_returns_focus_to_the_top
     assert not violations, _render_violations(violations)
 
 
+async def _fail_the_whole_list(page: Any, scan_id: int) -> None:
+    """Answer the unfiltered issue list with an error, and let a search through."""
+
+    async def answer(route: Any) -> None:
+        if "q=" in route.request.url:
+            await route.continue_()
+        else:
+            await route.fulfill(status=500, json={"detail": "The database is busy"})
+
+    await page.route(f"**/api/scans/{scan_id}/issues?*", answer)
+
+
+async def test_what_was_checked_says_when_what_was_found_could_not_load(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The "Found" lines never go missing without a word (PR #29 review).
+
+    They count the whole report. A filtered table does not hold that, so a
+    second request asks for it, and that one can fail on its own.
+    """
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _fail_the_whole_list(page, scan_id)
+
+    await page.goto(f"{base}/app/scans/{scan_id}/issues?q=a", wait_until="networkidle")
+    await page.get_by_role("button", name="What was checked", exact=True).click()
+
+    checked = page.get_by_role("region", name="What was checked", exact=True)
+    await playwright_async.expect(
+        checked.get_by_text("What each check found could not load.")
+    ).to_be_visible()
+    await playwright_async.expect(checked).not_to_contain_text("Found:")
+    # The table loaded, so the page is not replaced by its own error.
+    await playwright_async.expect(
+        page.get_by_role("heading", name="Issues", exact=True, level=1)
+    ).to_be_visible()
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+
+async def test_a_search_keeps_what_each_check_found(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The whole table's rows are still in hand after a search narrows it."""
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    await page.get_by_role("button", name="What was checked", exact=True).click()
+    checked = page.get_by_role("region", name="What was checked", exact=True)
+    await playwright_async.expect(checked).to_contain_text("Found:")
+
+    await _fail_the_whole_list(page, scan_id)
+    async with page.expect_response(lambda response: "q=a" in response.url):
+        await page.get_by_role("searchbox").first.fill("a")
+
+    await playwright_async.expect(checked).to_contain_text("Found:")
+    await playwright_async.expect(checked).not_to_contain_text("could not load")
+
+
 async def _breadcrumb(page: Any) -> list[dict[str, Any]]:
     """The one visible breadcrumb trail, item by item, as the DOM has it.
 
@@ -1241,6 +1300,73 @@ async def test_report_crumb_returns_to_the_searched_list(
     assert returned["q"] == [query]
     # The "How sure" choice survives the round trip too.
     assert returned["type"] == [ALL_HOW_SURE.removeprefix("type=")]
+
+
+async def test_a_way_back_to_another_site_is_left_out_of_the_trail(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """A crafted link puts no other site in the trail, and breaks nothing.
+
+    A browser reads all of these as another site: it drops tabs and line
+    breaks from an address (PR #99 review). The router throws an error for the
+    second, which used to replace the whole page (PR #14 review).
+    """
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    response = await page.request.get(f"{base}/api/scans/{scan_id}/issues")
+    row = (await response.json())["rows"][0]
+    issue = f"{base}/app/scans/{scan_id}/issues/{quote(row['issue_key'], safe='')}"
+    for elsewhere in (
+        "//evil.example/x",
+        "/\\evil.example/x",
+        "/\t/evil.example/x",
+        "/\r\n/evil.example/x",
+    ):
+        await page.goto(
+            f"{issue}?origin=Issues&back={quote(elsewhere, safe='')}", wait_until="networkidle"
+        )
+        await playwright_async.expect(
+            page.get_by_role("heading", name=row["title"], level=1)
+        ).to_be_visible()
+        items = await _breadcrumb(page)
+        assert [item["text"] for item in items] == [
+            "Reports",
+            "example.com",
+            f"Report #{scan_id}",
+            row["title"],
+        ], items
+        assert not [item for item in items if "evil.example" in (item["link"] or "")], items
+
+
+async def test_an_issue_types_details_are_asked_for_once(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The trail, the heading and the pages under it share one request.
+
+    Two of them asked with a key of their own, so an issue type's page and
+    its list of pages each made the same request twice (PR #22 review).
+    """
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    response = await page.request.get(f"{base}/api/scans/{scan_id}/issues")
+    row = (await response.json())["rows"][0]
+    asked: list[str] = []
+    page.on(
+        "request",
+        lambda request: (
+            asked.append(request.url) if f"/api/scans/{scan_id}/issues/" in request.url else None
+        ),
+    )
+    for view in ("", "/pages"):
+        asked.clear()
+        await page.goto(
+            f"{base}/app/scans/{scan_id}/issues/{quote(row['issue_key'], safe='')}{view}",
+            wait_until="networkidle",
+        )
+        await playwright_async.expect(
+            page.get_by_role("navigation", name="Breadcrumb").filter(visible=True)
+        ).to_contain_text(row["title"])
+        assert len(asked) == 1, asked
 
 
 async def test_first_report_has_no_compare_tab(live_server: tuple[str, int], new_page: Any) -> None:

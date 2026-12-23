@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { useQuery } from "@tanstack/react-query";
 import { AlertOctagon, AlertTriangle, ExternalLink, Info, Ruler, X, type LucideIcon } from "lucide-react";
-import { api } from "../api/client";
+import { issueDetailQuery } from "../hooks/issueDetailQuery";
 import { Button, Card, StatusMessage } from "./ui";
 import IssuePagesTable from "./IssuePagesTable";
 import ScreenReaderSteps from "./ScreenReaderSteps";
@@ -37,8 +37,7 @@ export default function IssueEvidence({
 }) {
   const parentTo = backTo ?? `/scans/${scanId}/issues`;
   const { data, isLoading, error } = useQuery({
-    queryKey: ["issue-detail", scanId, issueKey],
-    queryFn: () => api.getIssueDetail(scanId, issueKey),
+    ...issueDetailQuery(scanId, issueKey),
     enabled: Number.isFinite(scanId) && !!issueKey,
   });
 

@@ -766,9 +766,10 @@ class PageStates(ActionInput):
 class PageCode(ActionInput):
     report: int = ReportNumber
     page: int = PageNumber
+    # No longest length: the key holds the page's address and the control's
+    # locator, and the server takes it whole.
     state: str | None = Field(
         default=None,
-        max_length=700,
         description="The key of a page state (state_key): the page after something was clicked. "
         "Left out: the page as it loaded.",
     )

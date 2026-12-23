@@ -7,6 +7,15 @@ import type { ScopePreview } from "../../api/types";
 export type ScopePreviewState = "idle" | "checking" | "ok" | "error";
 
 /**
+ * The server's answer, with the two texts it is about. They can be the texts
+ * before the last change: the check waits for a pause, and the answer before
+ * stays on screen meanwhile.
+ */
+export interface ScopeAnswer extends ScopePreview {
+  about: { url: string; startAt: string };
+}
+
+/**
  * The scope the crawler will actually use for a URL, as the user types it.
  *
  * Debounced at 400 ms: the old 250 ms fired mid-word on any real address,
@@ -20,7 +29,7 @@ export function useScopePreview(
   wholeHost: boolean,
   scope: string = "public",
   startAt: string = "",
-): { state: ScopePreviewState; data: ScopePreview | null } {
+): { state: ScopePreviewState; data: ScopeAnswer | null } {
   const [debounced, setDebounced] = useState(url);
   // Start at (for an address with wildcards) is checked by the same
   // request, after the same pause, so its message does not flicker either.
@@ -37,8 +46,12 @@ export function useScopePreview(
   const start = debouncedStart.trim();
   const query = useQuery({
     queryKey: ["scope-preview", trimmed, wholeHost, scope, start],
-    // The completed address (lib/webAddress.ts), as the scan will use it.
-    queryFn: () => api.scopePreview(withScheme(trimmed), wholeHost, start),
+    queryFn: async (): Promise<ScopeAnswer> => {
+      // The completed address (lib/webAddress.ts), as the scan will use it.
+      const address = withScheme(trimmed);
+      const answer = await api.scopePreview(address, wholeHost, start);
+      return { ...answer, about: { url: address, startAt: start } };
+    },
     enabled: Boolean(trimmed),
     placeholderData: keepPreviousData,
     retry: false,
