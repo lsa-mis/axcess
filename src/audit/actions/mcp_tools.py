@@ -190,11 +190,16 @@ def _text(words: str) -> types.TextContent:
 
 
 def _shown(picture: Picture) -> types.ImageContent:
-    # Here, not at the top: it is slow to load, and few calls need it.
+    # Here, not at the top: they are slow to load, and few calls need them.
+    from PIL import Image
+
     from audit.ai.model_image import fit_for_model
 
     for side in PICTURE_SIDES:
-        data, kind = fit_for_model(picture.data, side)
+        try:
+            data, kind = fit_for_model(picture.data, side)
+        except Image.DecompressionBombError:
+            break
         if kind is None:
             raise ActionError(
                 Problem.OTHER,

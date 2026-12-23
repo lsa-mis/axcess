@@ -290,6 +290,8 @@ async def check_one(
     meanwhile; ``saved`` is called as soon as it has, before the cancel goes
     on, so a run that is stopped still counts it.
     """
+    from PIL import Image
+
     from audit.analyzer.vlm.alt_check import AltCheckInput, OllamaError
 
     if not target.can_check:
@@ -324,6 +326,13 @@ async def check_one(
     except TimeoutError as exc:
         raise AltCheckError(
             "timeout", 504, "The local model took too long to answer. Try again later."
+        ) from exc
+    except Image.DecompressionBombError as exc:
+        # Never sent (``audit.ai.model_image``), so not a failure of the model.
+        raise AltCheckError(
+            "cannot_look",
+            422,
+            "The model cannot look at this image: it is too large. Check its alt text by hand.",
         ) from exc
     except (OllamaError, httpx.HTTPError) as exc:
         log.warning("alt_check.failed", scan_id=scan_id, image_id=target.image_id, error=str(exc))

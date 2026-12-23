@@ -449,6 +449,9 @@ merge.
   the report had no saved copy of it.
 - Rule check (axe): a page that loads axe itself is checked with Axcess's own
   copy. Before, Axcess used the page's, which can have fewer rules.
+- AI features: an image that is too large for Axcess to read, more than 89
+  million pixels, is no longer sent to the local AI model. **Suggest alt text**
+  says that it is too large.
 - Scans: when a page is both in the sitemap and linked from deep in the site, the
   scan now follows its links. It could take them for too deep.
 - Fix brief: its check no longer says that a page passed when the page sent the

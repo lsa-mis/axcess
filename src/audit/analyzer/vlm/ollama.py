@@ -21,6 +21,7 @@ import json
 from importlib import resources
 
 import httpx
+from PIL import Image
 
 from audit.ai.model_client import DEFAULT_BACKEND, GenerateRequest
 from audit.ai.model_image import as_jpeg_or_png
@@ -104,7 +105,10 @@ class OllamaProvider(OllamaBase):
         # its own size, because the app's own model service (llama.cpp)
         # cannot open WebP or AVIF files (audit.ai.model_image). In a thread,
         # so re-encoding a large image does not hold up the rest of the scan.
-        image, image_mime = await asyncio.to_thread(as_jpeg_or_png, image_bytes)
+        try:
+            image, image_mime = await asyncio.to_thread(as_jpeg_or_png, image_bytes)
+        except Image.DecompressionBombError as exc:
+            raise VlmError(str(exc)) from exc
         raw = await self._generate(
             GenerateRequest(
                 model=self._model,
