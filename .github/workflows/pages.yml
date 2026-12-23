@@ -79,7 +79,7 @@ jobs:
             echo "::notice::Branch $STAGING_BRANCH does not exist, so there is no staging copy this time."
             echo "ref=" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.ref.outputs.ref != ''
         with:
           ref: ${{ steps.ref.outputs.ref }}
