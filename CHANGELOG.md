@@ -105,7 +105,10 @@ merge.
   summary, one row for each issue type with its category, WCAG criterion,
   severity and fix, and a sheet for an AI agent. An issue type with more
   than three occurrences to report gets a sheet of its own. It shows the alt
-  text the local AI model suggested for an image, when there is one.
+  text the local AI model suggested for an image, when there is one. For a
+  problem with no WCAG criterion, it names the best practice and links W3C's
+  page about ARIA (its rules for names and roles in page code) or another page
+  about it. Its **Reference** sheet lists every best practice with its links.
 - The written report, the fix brief for a coding agent, the **Occurrence
   list (CSV)** and **All report data (JSON)** left the **Export report**
   menu, because they also hold results nobody has checked. You can still

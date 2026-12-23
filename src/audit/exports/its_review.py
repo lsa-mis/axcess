@@ -909,19 +909,17 @@ def _fill_info_links(wb: Workbook, links: dict[str, str]) -> int:
     return row
 
 
-def _criterion_list_formula(r: int, k: int, *, sheet: str = _FINDINGS, column: str = "D") -> str:
+def _criterion_list_formula(r: int, k: int) -> str:
     """The ``k``-th criterion under Findings Issues row ``r``'s Category, else "".
 
     ``MATCH`` finds the Category's column in Reference row 4 and ``INDEX``
     takes the ``k``-th cell below it. ``&""`` turns an empty cell into ""
     (Excel would show 0), and ``IFERROR`` gives "" when the row has no
-    Category or one Reference does not name. The LSA audit report's Criterion
-    dropdown uses the same formula, on its own ``sheet`` and Category
-    ``column``.
+    Category or one Reference does not name.
     """
     criteria = f"{_REFERENCE}!$B${_FIRST_CRITERION_ROW}:$K${_LAST_CRITERION_ROW}"
     categories = f"{_REFERENCE}!$B${_CATEGORY_ROW}:$K${_CATEGORY_ROW}"
-    pick = f"MATCH('{sheet}'!${column}{r},{categories},0)"
+    pick = f"MATCH('{_FINDINGS}'!$D{r},{categories},0)"
     return f'=IFERROR(INDEX({criteria},{k},{pick})&"","")'
 
 

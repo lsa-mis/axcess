@@ -49,7 +49,8 @@ Issues Overview     Tester   The LSA form: one row per issue type.
                              one on each row.
 Criterion details,  Neither  What the Criterion dropdowns and the columns
 Criterion lists              that fill themselves in look up.
-Reference           Tester   The form's own lists. Feeds the dropdowns.
+Reference           Tester   The form's own lists, then ARIA and best
+                             practices with their links. Feeds the dropdowns.
 AI agent data       Agent    One row per place, one fact per cell, header in
                              row 1.
 About this file     Both     What the scan covered, what is left out, what
@@ -92,6 +93,32 @@ the site's on the Cover Sheet. "Page Link / Locations" was one link over
 fifteen lines, and the developer asked for text (2026-12-21). A link to a
 sheet also needs its text repeated (:func:`_sheet_link`), or Google Sheets
 shows the link's address in its place.
+
+**ARIA and best practices.** An issue type with no WCAG criterion had no
+Category, said "No WCAG criterion (best practice)" and linked its rule's page,
+or nothing. The developer asked (2026-12-22) for ARIA links where there is no
+WCAG guideline, for best practices too, and for every link to be ready in the
+form. So each best practice is a choice like a WCAG criterion, with a
+Category, a name and its pages (``rules/best_practices.yaml``):
+
+* **It is what the team did by hand.** Its own copy of the form had one best
+  practice on Reference, axe's "region", by axe's name and with a link. That
+  row is now one of the list.
+* **Info has one link, the best there is:** W3C's page on the WCAG criterion;
+  with none, ARIA's page; with none, another W3C page or Deque's. A cell holds
+  one link. Rejected: a column for a second one. Neither form has it, and it
+  would be empty on every row with a WCAG criterion. Reference and "AI agent
+  data" have both.
+* **The list is a table on Reference, under the severity levels**, with a link
+  to it at the top (:func:`_fill_practices`). Rejected: more cells under each
+  Category, where the team's own row was, because a cell there has room for
+  one link, and their heading says "Common WCAG Criteria"; and a sheet of its
+  own, which would add to the tabs whose order the developer chose. The
+  Criterion dropdowns read the same list from "Criterion details", so a person
+  can sort and filter this one and change no choice.
+* **"AI agent data" still says that there is no WCAG criterion**, so a best
+  practice is not taken for a WCAG failure. On Issues Overview, Notes says
+  "Best practice".
 
 **Suggested alt text.** Where a person had the local AI model suggest alt
 text on the Images tab, it is shown with its image: under the place on Issues
@@ -158,18 +185,15 @@ Three parts come from the ITS technical review, at the developer's request
 
 * **Dropdowns that follow each other, and columns that fill themselves in.**
   Issues Overview gained the ITS form's Criterion column beside Category: its
-  list shows the criteria of the row's Category. Info, Impact and "Most
-  affects people who are/have" look up the Criterion. They are last, so the
-  form's own columns keep their order and What to Fix stays in view; beside
-  Criterion, as in the ITS form, they would push it off a laptop's screen.
-  Axcess fills in all three choices for each issue type it lists. The method
-  is the ITS review's, which records what does not work in Google Sheets.
+  list shows the WCAG criteria of the row's Category, then its best
+  practices. Info, Impact and "Most affects people who are/have" look up the
+  Criterion. They are last, so the form's own columns keep their order and
+  What to Fix stays in view; beside Criterion, as in the ITS form, they would
+  push it off a laptop's screen. Axcess fills in all three choices for each
+  issue type it lists. The method is the ITS review's, which records what
+  does not work in Google Sheets.
 * **Cover Sheet.** See :func:`_fill_cover` for what differs from the ITS one.
 * **Summary.** See :func:`_fill_summary`.
-
-The team's own copy of the form has one more criterion on Reference, a best
-practice about landmarks. It is added here (:data:`_TEAM_CRITERION`), and the
-axe rule it names takes it as its Criterion.
 
 The look follows the form: the same sheet names, column names, column widths,
 the yellow note block, the green header and the striped rows. It is built in
@@ -227,6 +251,7 @@ import json
 import math
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
@@ -269,12 +294,11 @@ from audit.exports.its_review import (
     _CRITERIA_PER_CATEGORY,
     _EN_DASH,
     _EXTRA_CATEGORY,
-    ReferenceCell,
     ReferenceSheet,
     _click_chain,
-    _criterion_list_formula,
     _criterion_text,
     _human_date,
+    _issue_type,
     _link_address,
     _plural,
     _put_text,
@@ -304,6 +328,7 @@ from audit.labels import (
 )
 from audit.occurrence_reviews import reviews_for_scan
 from audit.web import issues as issues_mod
+from audit.web.coverage_checks import axe_catalog
 from audit.web.image_inventory import alt_suggestions
 from audit.web.screen_reader_checks import as_text_lines, check_for
 
@@ -387,6 +412,8 @@ AGENT_COLUMNS = (
     "wcag_criterion",
     "wcag_level",
     "wcag_url",
+    "best_practice",
+    "best_practice_url",
     "rule_help_url",
     "what_is_wrong",
     "why_it_matters",
@@ -426,9 +453,11 @@ _AGENT_COLUMN_HELP: dict[str, str] = {
     "category": "The form's category. Empty: the form has none for it.",
     "severity": "The form's level. Empty: a person chooses. Never an automated rating.",
     "check": "The check that found it.",
-    "wcag_criterion": "Its number and name, or that there is none.",
+    "wcag_criterion": "Its number and name, or that there is none. Then cite best_practice.",
     "wcag_level": "A, AA or AAA. Empty for a best practice.",
     "wcag_url": "W3C's page about the criterion.",
+    "best_practice": "Its name, when there is no WCAG criterion.",
+    "best_practice_url": "The page to cite for it: ARIA's, if ARIA has one.",
     "rule_help_url": "The rule's own guide.",
     "what_is_wrong": "What the check looks for.",
     "why_it_matters": "Who it affects, and how.",
@@ -507,23 +536,21 @@ _PLACE_WIDTHS: dict[str, float] = {
 _SHEET_NAME_LIMIT = 31
 _SHEET_NAME_CLEAN = str.maketrans({**dict.fromkeys("[]:*?/\\", " "), "'": None})
 
-# The one criterion the team added to its own copy of the form, under
-# Navigation and Consistency (the workbook the developer attached,
-# 2026-12-21): a best practice, the rule check's "region". Its text and link
-# are the team's. An issue type listed here takes it as its Criterion.
-_TEAM_CRITERION = ReferenceCell(
-    coordinate="G9",
-    text="All page content should be contained by landmarks",
-    link="https://dequeuniversity.com/rules/axe/4.10/region?application=axeAPI",
-)
-_TEAM_CRITERION_CATEGORY = "Navigation and Consistency"
-_TEAM_CRITERION_RULE = "region"
-_TEAM_CRITERION_KEY = f"axe:{_TEAM_CRITERION_RULE}"
-
-# The Reference sheet names the severity levels in A19:A23, worst first.
+# The Reference sheet names the categories in B4:K4, with each one's WCAG
+# criteria below it, and the severity levels in A19:A23, worst first. Under
+# them is the ARIA and best practices list: a title and a note, then a header
+# and one best practice a row.
+_CATEGORIES = f"{LSA_SHEET_REFERENCE}!$B$4:$K$4"
+_CRITERIA = f"{LSA_SHEET_REFERENCE}!$B$5:$K${4 + _CRITERIA_PER_CATEGORY}"
 _SEVERITY_ROWS = range(19, 24)
+_PRACTICE_TITLE_ROW = 25
+_PRACTICE_HEADER_ROW = _PRACTICE_TITLE_ROW + 2
+PRACTICE_HEADERS = ("Category", "Best practice", "ARIA or other W3C page", "Deque page")
 # "Criterion details": a title, a note and a header, then one criterion a row.
 _FIRST_DETAIL_ROW = 4
+# "Criterion lists": the row's number, how many WCAG criteria and how many
+# best practices its Category has, then the choices.
+_FIRST_CHOICE_COLUMN = 4
 # The Summary counts this far down Issues Overview, so rows a tester adds
 # below the last one count too. Nothing else is under the table.
 _LAST_COUNTED_ROW = 1000
@@ -635,6 +662,87 @@ _OSWALD_TITLE = _font("Oswald", size=18)
 _NUNITO_LINK = _font("Nunito", link=True)
 
 
+# --- ARIA and best practices ---------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Page:
+    """A page to cite: the words its link shows, and its address."""
+
+    words: str
+    url: str
+
+
+@dataclass(frozen=True)
+class _Practice:
+    """A best practice: what a problem breaks when no WCAG criterion covers it."""
+
+    #: The form's category for it.
+    category: str
+    #: What the Criterion cell holds. For an axe rule, axe's own name.
+    name: str
+    #: W3C's page that says it, one of ARIA's own if there is one, or None.
+    w3c: _Page | None
+    #: Deque's page for the axe rule. None for one that is not an axe rule.
+    deque: _Page | None
+    #: The one a cell links to, since it can hold one: W3C's, else Deque's.
+    page: _Page
+    affects: str
+    impact: str
+
+
+#: Where each check's guidance is, in the cards and in the short texts.
+_CARD_GROUPS = {"axe": "axe_rules", "markup": "markup_rules"}
+
+
+@cache
+def _practices() -> dict[str, _Practice]:
+    """``rules/best_practices.yaml``: each best practice, by issue key, in the file's order.
+
+    What the file does not repeat comes from where it already is: an axe
+    rule's name and its page at Deque from axe's own list of rules, and who a
+    problem affects and how from the rule's guidance card and its short text.
+    """
+    source = resources.files("audit.rules").joinpath("best_practices.yaml")
+    groups = yaml.safe_load(source.read_text(encoding="utf-8"))
+    axe, cards, texts = axe_catalog().by_id(), load_report_rules(), _short_texts()
+    practices: dict[str, _Practice] = {}
+    for category, entries in groups.items():
+        for key, entry in entries.items():
+            check, _, rule_id = key.partition(":")
+            rule = axe[rule_id] if check == "axe" else None
+            w3c = _Page(entry["words"], entry["page"]) if "page" in entry else None
+            deque = _Page(f"Deque: {rule.id}", rule.help_url) if rule else None
+            page = w3c or deque
+            if page is None:
+                raise ValueError(f"best_practices.yaml: {key} has no page")
+            group = _CARD_GROUPS.get(check)
+            abilities = cards[group][rule_id]["abilities_affected"] if group else entry["affects"]
+            practices[key] = _Practice(
+                category=category,
+                name=rule.help if rule else entry["name"],
+                w3c=w3c,
+                deque=deque,
+                page=page,
+                affects=", ".join(_ABILITY_GROUPS[name] for name in abilities),
+                impact=str(texts[group][rule_id]["impact"] if group else entry["impact"]),
+            )
+    return practices
+
+
+def _practice_for(row: issues_mod.IssueRow) -> _Practice | None:
+    """The best practice an issue type breaks, or None when it has a WCAG criterion.
+
+    None too for the few with neither: the rule check's note that it could not
+    check a frame, and results only older reports have. Those say that there is
+    no WCAG criterion, as every best practice did before.
+    """
+    if row.wcag_sc:
+        return None
+    key = "image" if row.pipeline == "image" else _issue_type(row.issue_key)
+    return _practices().get(key)
+
+
 # --- What the file lists -----------------------------------------------------
 
 
@@ -656,11 +764,11 @@ class _Issue:
     category: str
     #: The form's severity level, or "" for a person to choose.
     severity: str
-    #: The criterion as the Reference sheet writes it (number, en dash, name),
-    #: or "No WCAG criterion (best practice)".
+    #: The WCAG criterion as the Reference sheet writes it (number, en dash,
+    #: name), or "No WCAG criterion (best practice)".
     criterion: str
-    #: What the Criterion cell holds: ``criterion``, or the team's own one.
-    form_criterion: str
+    #: The best practice it breaks, when it has no WCAG criterion.
+    practice: _Practice | None
     #: "A", "AA", "AAA", or "" for a best practice.
     level: str
     #: The authored card (``rules/audit_report.yaml``), the issue page's own.
@@ -678,6 +786,11 @@ class _Issue:
     #: The name of the issue type's own sheet, or None when its places all
     #: fit in its Issues Overview row.
     sheet: str | None
+
+    @property
+    def form_criterion(self) -> str:
+        """What the Criterion cell holds: the WCAG criterion, or the best practice."""
+        return self.practice.name if self.practice else self.criterion
 
     @property
     def page_count(self) -> int:
@@ -764,20 +877,18 @@ def _contents(
         issue_id = f"I{len(listed) + 1:02d}"
         short = issues_mod.rule_meta_for(row, _short_texts())
         name = _issue_name(row, short)
-        number = row.wcag_sc or ""
-        category = reference.index.category.get(number) or _EXTRA_CATEGORY.get(number) or ""
-        criterion = form_criterion = _criterion_text(row, reference.index)
-        if row.issue_key == _TEAM_CRITERION_KEY:
-            category, form_criterion = _TEAM_CRITERION_CATEGORY, _TEAM_CRITERION.text
+        practice = _practice_for(row)
         listed.append(
             _Issue(
                 issue_id=issue_id,
                 row=row,
                 name=name,
-                category=category,
+                category=(
+                    practice.category if practice else _category(row.wcag_sc or "", reference)
+                ),
                 severity=_severity(row) or "",
-                criterion=criterion,
-                form_criterion=form_criterion,
+                criterion=_criterion_text(row, reference.index),
+                practice=practice,
                 level=row.conformance if row.conformance in {"A", "AA", "AAA"} else "",
                 meta=issues_mod.rule_meta_for(row, rules),
                 # The same lookup, so a rule's short words and its card
@@ -864,8 +975,8 @@ def _link(ws: Worksheet, coordinate: str, url: str | None) -> bool:
     return True
 
 
-def _sheet_link(ws: Worksheet, coordinate: str, sheet: str) -> None:
-    """Link the cell, which already holds its text, to the top of another sheet.
+def _sheet_link(ws: Worksheet, coordinate: str, sheet: str, *, cell_there: str = "A1") -> None:
+    """Link the cell, which already holds its text, to a sheet: its top, or a cell of it.
 
     ``display`` repeats the cell's text, as Excel writes it. Without it Google
     Sheets shows the link's own address in place of the text, such as
@@ -876,7 +987,9 @@ def _sheet_link(ws: Worksheet, coordinate: str, sheet: str) -> None:
     the redaction pass, which rewrites link addresses, leaves it as it is.
     """
     cell = ws[coordinate]
-    cell.hyperlink = Hyperlink(ref=coordinate, location=f"'{sheet}'!A1", display=str(cell.value))
+    cell.hyperlink = Hyperlink(
+        ref=coordinate, location=f"'{sheet}'!{cell_there}", display=str(cell.value)
+    )
 
 
 def _spaced(parts: Iterable[str]) -> str:
@@ -1240,17 +1353,22 @@ class _Criterion:
     url: str
     affects: str
     impact: str
+    #: The form's category. The dropdowns find a Category's best practices by it.
+    category: str
 
 
-def _criterion_details(
-    listed: list[_Issue], reference: ReferenceSheet, rules: dict[str, Any]
-) -> list[_Criterion]:
+def _category(number: str, reference: ReferenceSheet) -> str:
+    """The form's category for a WCAG criterion, or "" when its lists have none."""
+    return reference.index.category.get(number) or _EXTRA_CATEGORY.get(number) or ""
+
+
+def _criterion_details(listed: list[_Issue], reference: ReferenceSheet) -> list[_Criterion]:
     """Every criterion a row can hold, with its page, who it affects and how.
 
     The words are the ITS template's (Reference Impact) for the criteria that
     form lists. For the others, WCAG 2.2's and Level AAA ones, they are the
-    issue type's own, when one listed here has the criterion. The team's own
-    criterion, a best practice, takes its rule's words.
+    issue type's own, when one listed here has the criterion. The best
+    practices come last, a Category's together, with their rules' words.
     """
     index = reference.index
     pages = _understanding_links()
@@ -1275,18 +1393,20 @@ def _criterion_details(
                 url=url,
                 affects=index.affects.get(number) or (_affects(issue) if issue else ""),
                 impact=index.impact.get(number) or (_why(issue) if issue else ""),
+                category=_category(number, reference),
             )
         )
-    card = rules["axe_rules"][_TEAM_CRITERION_RULE]
-    details.append(
+    details += [
         _Criterion(
-            text=_TEAM_CRITERION.text,
-            link_text="About landmarks",
-            url=_TEAM_CRITERION.link or "",
-            affects=", ".join(_ABILITY_GROUPS[name] for name in card["abilities_affected"]),
-            impact=str(_short_texts()["axe_rules"][_TEAM_CRITERION_RULE]["impact"]),
+            text=practice.name,
+            link_text=practice.page.words,
+            url=practice.page.url,
+            affects=practice.affects,
+            impact=practice.impact,
+            category=practice.category,
         )
-    )
+        for practice in _practices().values()
+    ]
     return details
 
 
@@ -1372,6 +1492,8 @@ def _fill_overview(
 
     last = _HEADER_ROW + len(listed) + EMPTY_ROWS
     last_detail_row = _FIRST_DETAIL_ROW + len(details) - 1
+    lists = _choice_columns()
+    first_choice, last_choice = get_column_letter(lists[0]), get_column_letter(lists[-1])
     for r in range(_FIRST_ROW, last + 1):
         # No fill on the rows: the stripes come from the table style, so
         # they stay regular when a tester sorts or adds a row. No height
@@ -1391,11 +1513,10 @@ def _fill_overview(
         # Each row's Criterion choices are its own row of the lists sheet,
         # which follows the row's Category (its_review.py records why the
         # list has to be a range).
-        end = get_column_letter(1 + _CRITERIA_PER_CATEGORY)
         ws.add_data_validation(
             DataValidation(
                 type="list",
-                formula1=f"'{LSA_SHEET_CRITERION_LISTS}'!$B${r}:${end}${r}",
+                formula1=f"'{LSA_SHEET_CRITERION_LISTS}'!${first_choice}${r}:${last_choice}${r}",
                 allow_blank=True,
                 sqref=f"{_COL['Criterion']}{r}",
             )
@@ -1414,8 +1535,8 @@ def _fill_overview(
             "Notes": _notes(issue),
         }
         if issue.form_criterion not in can_look_up:
-            # Another best practice: no criterion to look up, so the issue
-            # type's own words are written, as in the ITS form.
+            # Neither a WCAG criterion nor a best practice to look up
+            # (_practice_for), so the issue type's own words are written.
             cells |= {
                 "Info": "About this rule" if _is_web_address(_help_url(issue)) else "",
                 "Impact": _why(issue),
@@ -1476,6 +1597,7 @@ def _fill_criterion_details(ws: Worksheet, details: list[_Criterion]) -> None:
             ("Page about it", 60.0),
             ("Most affects people who are/have", 48.0),
             ("Impact", 90.0),
+            ("Category", 28.0),
         ),
         start=1,
     ):
@@ -1488,15 +1610,68 @@ def _fill_criterion_details(ws: Worksheet, details: list[_Criterion]) -> None:
         heading.border = _THIN_BOX
     for r, detail in enumerate(details, start=_FIRST_DETAIL_ROW):
         for column, text in enumerate(
-            (detail.text, detail.link_text, detail.url, detail.affects, detail.impact), start=1
+            (
+                detail.text,
+                detail.link_text,
+                detail.url,
+                detail.affects,
+                detail.impact,
+                detail.category,
+            ),
+            start=1,
         ):
             coordinate = f"{get_column_letter(column)}{r}"
             _put(ws, coordinate, text)
             ws[coordinate].font = _NUNITO
 
 
-def _fill_criterion_lists(ws: Worksheet, last: int) -> None:
-    """The criteria of each Issues Overview row's Category, on the same row number.
+@cache
+def _choice_columns() -> range:
+    """The "Criterion lists" columns of a row's choices.
+
+    Enough for the category with the most best practices, even with every one
+    of its rows for WCAG criteria in use.
+    """
+    practices = Counter(practice.category for practice in _practices().values())
+    width = _CRITERIA_PER_CATEGORY + max(practices.values())
+    return range(_FIRST_CHOICE_COLUMN, _FIRST_CHOICE_COLUMN + width)
+
+
+def _list_formulas(r: int, last_detail_row: int) -> list[str]:
+    """Row ``r`` of "Criterion lists", from column B: two counts, then the choices.
+
+    The choices are the Category's WCAG criteria, from Reference, then its
+    best practices, from the end of "Criterion details", where a Category's
+    are together. The counts keep the two next to each other: Excel shows an
+    empty cell of a dropdown's range as an empty line, which would come
+    between them. An empty or unknown Category counts none of either, and has
+    no choices.
+    """
+    first_detail_row = last_detail_row - len(_practices()) + 1
+
+    def practices(column: str) -> str:
+        return f"'{LSA_SHEET_CRITERIA}'!${column}${first_detail_row}:${column}${last_detail_row}"
+
+    category = f"'{LSA_SHEET_ISSUES}'!${_COL['Category']}{r}"
+    column = f"MATCH({category},{_CATEGORIES},0)"
+    first = f"MATCH({category},{practices('F')},0)"
+    formulas = [
+        # Row 0 of INDEX is the whole column. IF, not IFERROR around COUNTA:
+        # COUNTA counts an error as one value, so a row with no Category would
+        # have one choice, "#N/A".
+        f"=IF(ISNUMBER({column}),COUNTA(INDEX({_CRITERIA},0,{column})),0)",
+        f"=COUNTIF({practices('F')},{category})",
+    ]
+    for k in range(1, len(_choice_columns()) + 1):
+        choice = f'IF({k}<=$B{r}+$C{r},INDEX({practices("A")},{first}+{k}-$B{r}-1,1),"")'
+        if k <= _CRITERIA_PER_CATEGORY:
+            choice = f'IF({k}<=$B{r},INDEX({_CRITERIA},{k},{column})&"",{choice})'
+        formulas.append(f"={choice}")
+    return formulas
+
+
+def _fill_criterion_lists(ws: Worksheet, last: int, last_detail_row: int) -> None:
+    """The choices for each Issues Overview row's Criterion, on the same row number.
 
     The ITS form's method: a dropdown whose list is itself a formula works in
     Excel but is empty in Google Sheets, and a range of formulas works in both
@@ -1504,18 +1679,19 @@ def _fill_criterion_lists(ws: Worksheet, last: int) -> None:
     """
     for coordinate, text in (
         ("A1", "Row"),
-        ("B1", f"The Criterion choices for each row of {LSA_SHEET_ISSUES}. Do not edit."),
+        ("B1", "WCAG criteria"),
+        ("C1", "Best practices"),
+        ("D1", f"The Criterion choices for each row of {LSA_SHEET_ISSUES}. Do not edit."),
     ):
         _put(ws, coordinate, text)
         ws[coordinate].font = _NUNITO_BOLD
         ws[coordinate].fill = _solid(_LIGHT_BLUE)
-    ws.column_dimensions["A"].width = 22
+    for letter, width in (("A", 8.0), ("B", 16.0), ("C", 16.0)):
+        ws.column_dimensions[letter].width = width
     for r in range(_FIRST_ROW, last + 1):
         ws[f"A{r}"].value = r
-        for k in range(1, _CRITERIA_PER_CATEGORY + 1):
-            ws[f"{get_column_letter(1 + k)}{r}"].value = _criterion_list_formula(
-                r, k, sheet=LSA_SHEET_ISSUES, column=_COL["Category"]
-            )
+        for column, formula in enumerate(_list_formulas(r, last_detail_row), start=2):
+            ws[f"{get_column_letter(column)}{r}"].value = formula
 
 
 # --- Cover Sheet and Summary ---------------------------------------------------
@@ -1771,18 +1947,18 @@ def _table_style(wb: Workbook) -> str:
 
 
 def _fill_reference(ws: Worksheet, reference: ReferenceSheet) -> None:
-    """The form's Reference sheet: categories, criteria and severity levels.
+    """The form's Reference sheet, then the ARIA and best practices list.
 
-    The text and links are the ITS review template's, which holds the same
-    lists (see :func:`audit.exports.its_review.reference_sheet`), with the one
-    criterion the team added to its own copy (:data:`_TEAM_CRITERION`); the
-    look is the LSA form's. The Category and Severity dropdowns on Issues
-    Overview read B4:K4 and A19:A23 of this sheet, and the Criterion ones the
-    column under a row's Category.
+    The text and links of its categories, criteria and severity levels are the
+    ITS review template's, which holds the same lists (see
+    :func:`audit.exports.its_review.reference_sheet`); the look is the LSA
+    form's. The Category and Severity dropdowns on Issues Overview read B4:K4
+    and A19:A23 of this sheet, and the Criterion ones the column under a row's
+    Category.
     """
     for column, width in enumerate(_REFERENCE_WIDTHS, start=1):
         ws.column_dimensions[get_column_letter(column)].width = width
-    for cell in (*reference.cells, _TEAM_CRITERION):
+    for cell in reference.cells:
         _put(ws, cell.coordinate, cell.text)
         if cell.link:
             ws[cell.coordinate].hyperlink = cell.link
@@ -1822,6 +1998,50 @@ def _fill_reference(ws: Worksheet, reference: ReferenceSheet) -> None:
             cell.alignment = _TOP_WRAP
             if column > 1:
                 cell.fill = _solid(_WHITE)
+    _fill_practices(ws)
+
+
+def _fill_practices(ws: Worksheet) -> None:
+    """ARIA and best practices: one a row, with both of its links ready.
+
+    A real table with one header row, so a screen reader reads each link with
+    its column's name (WCAG 2.2 SC 1.3.1 Info and Relationships, Level A) and a
+    person can filter it by Category. "None" says that there is no page, so an
+    empty cell cannot be taken for one that was forgotten.
+
+    It starts below the severity levels, out of view on most screens, so a
+    link in row 3, which the form leaves empty, goes to it.
+    """
+    title = f"A{_PRACTICE_TITLE_ROW}"
+    _put(ws, "A3", "Go to ARIA and best practices")
+    _sheet_link(ws, "A3", LSA_SHEET_REFERENCE, cell_there=title)
+    ws["A3"].font = _NUNITO_LINK
+    _put(ws, title, "ARIA and best practices")
+    ws[title].font = _NUNITO_TITLE
+    note = f"A{_PRACTICE_TITLE_ROW + 1}"
+    _put(ws, note, "For a problem with no WCAG criterion. Deque makes the rule check (axe).")
+    ws[note].font = _NUNITO
+    for column, name in enumerate(PRACTICE_HEADERS, start=1):
+        heading = ws.cell(row=_PRACTICE_HEADER_ROW, column=column, value=name)
+        heading.font = _NUNITO_BOLD
+        heading.fill = _solid(_LIGHT_BLUE)
+        heading.border = _MEDIUM_BOX
+        heading.alignment = _TOP_WRAP
+    r = _PRACTICE_HEADER_ROW
+    for practice in _practices().values():
+        r += 1
+        _put(ws, f"A{r}", practice.category)
+        _put(ws, f"B{r}", practice.name)
+        for letter in "AB":
+            ws[f"{letter}{r}"].font = _NUNITO
+        for letter, page in (("C", practice.w3c), ("D", practice.deque)):
+            _put(ws, f"{letter}{r}", page.words if page else "None")
+            linked = page is not None and _link(ws, f"{letter}{r}", page.url)
+            ws[f"{letter}{r}"].font = _NUNITO_LINK if linked else _NUNITO
+        for letter in "ABCD":
+            ws[f"{letter}{r}"].border = _THIN_BOX
+            ws[f"{letter}{r}"].alignment = _TOP_WRAP
+    ws.add_table(Table(displayName="BestPractices", ref=f"A{_PRACTICE_HEADER_ROW}:D{r}"))
 
 
 # --- AI agent data -----------------------------------------------------------
@@ -1837,6 +2057,7 @@ _AGENT_WIDE = frozenset(
         "how_to_check",
         "should_be",
         "fix_options",
+        "best_practice",
         REVIEWER_NOTES,
         SUGGESTED_ALT,
         "scanned_page_url",
@@ -1887,6 +2108,8 @@ def _agent_issue_values(
         "wcag_criterion": issue.criterion,
         "wcag_level": issue.level,
         "wcag_url": links.get(row.wcag_sc or "", ""),
+        "best_practice": issue.practice.name if issue.practice else "",
+        "best_practice_url": issue.practice.page.url if issue.practice else "",
         "rule_help_url": _help_url(issue),
         "what_is_wrong": _what_is_wrong(issue),
         "why_it_matters": _own(issue.meta.get("why_matters") or row.why_matters),
@@ -2366,9 +2589,18 @@ def _about_overview(about: _About, listed: list[_Issue]) -> None:
     """Only what a tester cannot see from the sheet itself."""
     about.heading(LSA_SHEET_ISSUES)
     for label, text in (
-        ("Criterion", "Choose the Category first. You can type one the list does not have."),
+        (
+            "Criterion",
+            "Choose the Category first. Its WCAG criteria come first, then its best practices. You "
+            "can type your own.",
+        ),
         ("Severity", f"{_SEVERITY_MEANING}\nCheck each one."),
         ("Notes", f"Keep the ID, such as I01. It joins the row to {LSA_SHEET_AGENT}."),
+        (
+            "Info",
+            "One link: W3C's page on the WCAG criterion. With none, ARIA's page or a best practice "
+            f"page. For best practices, {LSA_SHEET_REFERENCE} has every link.",
+        ),
         (
             "Info, Impact, Most affects",
             "Filled in from the Criterion. A preview can show them empty: open the file.",
@@ -2510,8 +2742,13 @@ def _fill_about(
             f"{TESTER_PLACES} to report.",
         ),
         (
-            f"{LSA_SHEET_CRITERIA}, {LSA_SHEET_CRITERION_LISTS}, {LSA_SHEET_REFERENCE}",
-            "They fill the drop-down lists. Do not edit.",
+            f"{LSA_SHEET_CRITERIA}, {LSA_SHEET_CRITERION_LISTS}",
+            "They fill in cells and drop-down lists. Do not edit.",
+        ),
+        (
+            LSA_SHEET_REFERENCE,
+            "The form's lists, which the drop-down lists read, so do not edit them. Then ARIA and "
+            "best practices, with their links.",
         ),
         (LSA_SHEET_AGENT, "For an AI agent or a script. One row for each place."),
         ("DRAFT NOTICE", "First when the expert review is not finished."),
@@ -2580,7 +2817,7 @@ def render_lsa_report(
     tools = _tools(scan, rows, in_browser=_opened_in_browser(scan_row))
 
     evaluated = evaluation.get_evaluation(conn, scan.id)
-    details = _criterion_details(contents.listed, reference, rules)
+    details = _criterion_details(contents.listed, reference)
 
     wb = Workbook()
     table_style = _table_style(wb)
@@ -2613,7 +2850,9 @@ def render_lsa_report(
         if issue.sheet is not None:
             _fill_places(wb.create_sheet(issue.sheet), issue, table_style=table_style)
     _fill_criterion_details(wb.create_sheet(LSA_SHEET_CRITERIA), details)
-    _fill_criterion_lists(wb.create_sheet(LSA_SHEET_CRITERION_LISTS), last_row)
+    _fill_criterion_lists(
+        wb.create_sheet(LSA_SHEET_CRITERION_LISTS), last_row, _FIRST_DETAIL_ROW + len(details) - 1
+    )
     _fill_reference(wb.create_sheet(LSA_SHEET_REFERENCE), reference)
     _fill_agent(
         wb.create_sheet(LSA_SHEET_AGENT),
@@ -2652,6 +2891,7 @@ __all__ = [
     "MAX_REPORT_CHARS",
     "OVERVIEW_HEADERS",
     "PLACE_HEADERS",
+    "PRACTICE_HEADERS",
     "REVIEWER_NOTES",
     "SCANNED_PREFIX",
     "TEAM_NAME",

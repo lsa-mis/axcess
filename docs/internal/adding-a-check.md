@@ -203,6 +203,10 @@ the focus probe is the example instead. Replace `x` with your pipeline name.
      check in a few words, for the LSA audit report's cells. Its header gives
      the fields and limits. `tests/unit/test_lsa_report_texts.py` fails for a
      card with no short text.
+   - A rule with no WCAG criterion also needs an entry in
+     `src/audit/rules/best_practices.yaml`: its Category on the LSA form, and
+     the W3C page that says it. Read the page first. Without one, the report has
+     nothing to cite for it, and `tests/unit/test_best_practices.py` fails.
    - Leave `rules/remediation.yaml` alone; it holds image-of-text hints only.
 8. **Coverage.**
    - In `src/audit/rules/wcag_coverage.yaml`, update `method`, `pipelines`,
@@ -376,12 +380,14 @@ apply, so experimental and deprecated rules never run.
   runner selects, under `alfa_rules:`. After an axe or Alfa upgrade,
   `tests/unit/test_guidance_cards.py` names any new rule with no card; write
   it from the rule's own documentation, then its short text in
-  `rules/lsa_report.yaml` (an Alfa rule's also has a `name`). Without a card, the row's title falls
+  `rules/lsa_report.yaml` (an Alfa rule's also has a `name`). For a new axe
+  best practice, `tests/unit/test_best_practices.py` also asks for an entry in
+  `rules/best_practices.yaml`. Without a card, the row's title falls
   back to axe's own help text with no what, why, or fix, and the audit report
   marks the card "Human review needed".
 - **Card values win.** A card's `wcag_sc` and `wcag_level` override what axe
-  stored. The `tabindex` card, for example, shows axe's best-practice rule as
-  2.4.3, Level A.
+  stored. No axe card does this now: `tabindex` and `heading-order` once did,
+  and show as Best practice, as axe tags them.
 - **Coverage.** If a rule changes what Axcess can say about a criterion,
   update `wcag_coverage.yaml` too.
 

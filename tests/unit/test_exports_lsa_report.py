@@ -5,7 +5,9 @@ rendered by ``audit.exports.lsa_report``. It lists only the occurrences a
 person checked as a problem to report. These tests pin that rule and what the
 file says it left out; the form's layout; the Category, Criterion and Severity
 dropdowns and the columns that fill themselves in, calculated as a spreadsheet
-app would (``support.sheet_calc``); the Cover Sheet and the Summary; the AI
+app would (``support.sheet_calc``); the ARIA or best practice page an issue
+type with no WCAG criterion cites (``test_best_practices.py`` covers the list
+itself); the Cover Sheet and the Summary; the AI
 agent sheet's contract and its rules (page text only in ``scanned_`` columns,
 the reviewer's notes and a suggested alt text, scanned text never a formula);
 the sheet an issue type gets when it has more places than its row shows; what
@@ -53,11 +55,13 @@ from audit.exports.lsa_report import (
     MAX_PLACES,
     OVERVIEW_HEADERS,
     PLACE_HEADERS,
+    PRACTICE_HEADERS,
     REVIEWER_NOTES,
     SCANNED_PREFIX,
     SUGGESTED_ALT,
     TEAM_NAME,
     TESTER_PLACES,
+    _practices,
     _sheet_name,
     render_lsa_report,
 )
@@ -81,6 +85,9 @@ _LAST_SHEETS = [
 _SUGGESTED_COLUMN = "Suggested alt text (AI, check it)"
 _COLUMN = {name: letter for letter, name in zip("ABCDEFGHIJK", OVERVIEW_HEADERS, strict=True)}
 _HEADER_ROW = 5
+# Where Reference's list of ARIA and best practices starts: a title, a note,
+# its header, then one a row.
+_PRACTICE_TITLE_ROW, _PRACTICE_HEADER_ROW = 25, 27
 _OPEN = {"New", "Reviewing", "In progress"}
 _MODELS = {"ocr": "tesseract-test", "vlm": "stub:1", "prompt": "v1-stub"}
 _HOSTILE_TITLE = '=HYPERLINK("https://attacker.example","Open")'
@@ -309,7 +316,7 @@ def test_the_file_is_the_lsa_form_with_its_header_in_row_5(
     assert {(str(dv.sqref), dv.formula1) for dv in ws.data_validations.dataValidation} == {
         (f"B{first}:B{last}", "Reference!$B$4:$K$4"),
         (f"D{first}:D{last}", "Reference!$A$19:$A$23"),
-        *((f"C{r}", f"'Criterion lists'!$B${r}:$M${r}") for r in range(first, last + 1)),
+        *((f"C{r}", f"'Criterion lists'!$D${r}:$AB${r}") for r in range(first, last + 1)),
     }
     # The ten rows for problems found by hand are empty.
     for r in range(last - EMPTY_ROWS + 1, last + 1):
@@ -366,12 +373,14 @@ def test_reference_sheet_is_the_forms_lists(tmp_db: sqlite3.Connection, rich: in
         link = ws[cell.coordinate].hyperlink
         assert (link.target if link is not None else None) == cell.link
     assert sorted(str(merged) for merged in ws.merged_cells.ranges) == list(reference.merged)
-    # And the one criterion the team added to its own copy (attached
-    # 2026-12-21), a best practice under Navigation and Consistency.
-    assert "G9" not in {cell.coordinate for cell in reference.cells}
-    assert ws["G4"].value == "Navigation and Consistency"
-    assert ws["G9"].value == "All page content should be contained by landmarks"
-    assert ws["G9"].hyperlink.target.startswith("https://dequeuniversity.com/rules/axe/")
+    # Nothing else in the form's part, but a link in a row the form leaves empty.
+    ours = {
+        cell.coordinate
+        for row in ws.iter_rows(max_row=_PRACTICE_TITLE_ROW - 1)
+        for cell in row
+        if cell.value is not None
+    } - {cell.coordinate for cell in reference.cells}
+    assert ours == {"A3"}
     assert ws["B4"].value == "Contrast"
     assert [ws[f"A{r}"].value for r in range(19, 24)] == [
         "5  Blocker",
@@ -380,6 +389,51 @@ def test_reference_sheet_is_the_forms_lists(tmp_db: sqlite3.Connection, rich: in
         "2  Minor",
         "1  Best practice",
     ]
+
+
+def test_reference_lists_aria_and_best_practices_with_their_links(
+    tmp_db: sqlite3.Connection, rich: int
+) -> None:
+    """Every link is ready, for a problem a tester finds by hand too (2026-12-22)."""
+    ws = _book(_render(tmp_db, rich))[labels.LSA_SHEET_REFERENCE]
+    # It starts below the severity levels, so a link at the top goes to it.
+    title = ws[f"A{_PRACTICE_TITLE_ROW}"]
+    assert (title.value, ws["A3"].value) == (
+        "ARIA and best practices",
+        "Go to ARIA and best practices",
+    )
+    assert ws["A3"].hyperlink.location == f"'Reference'!{title.coordinate}"
+    # A real table with one header row, so each link is read with its column's name.
+    [table] = ws.tables.values()
+    last = _PRACTICE_HEADER_ROW + len(_practices())
+    assert table.ref == f"A{_PRACTICE_HEADER_ROW}:D{last}"
+    assert [cell.value for cell in ws[_PRACTICE_HEADER_ROW][:4]] == list(PRACTICE_HEADERS)
+    assert ws.max_row == last
+
+    listed = {}
+    for category, name, w3c, deque in ws.iter_rows(min_row=_PRACTICE_HEADER_ROW + 1, max_col=4):
+        links = [(c.value, c.hyperlink.target if c.hyperlink else None) for c in (w3c, deque)]
+        listed[name.value] = (category.value, *links)
+        # A cell is a link or says that there is none, and looks like what it is.
+        for cell in (w3c, deque):
+            assert (cell.value == "None") == (cell.hyperlink is None), cell.coordinate
+            assert (cell.font.u == "single") == (cell.hyperlink is not None), cell.coordinate
+        assert any(url for _words, url in links), name.value
+    assert list(listed) == [practice.name for practice in _practices().values()]
+    # The best practice the team added to its own copy (attached 2026-12-21).
+    assert listed["All page content should be contained by landmarks"] == (
+        "Navigation and Consistency",
+        (
+            "ARIA: Landmark regions",
+            "https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/"
+            "#generalprinciplesoflandmarkdesign",
+        ),
+        ("Deque: region", "https://dequeuniversity.com/rules/axe/4.10/region"),
+    )
+    assert listed["accesskey attribute value should be unique"][1:] == (
+        ("None", None),
+        ("Deque: accesskeys", "https://dequeuniversity.com/rules/axe/4.10/accesskeys"),
+    )
 
 
 def test_one_row_for_each_issue_type_to_report_in_priority_order(
@@ -462,62 +516,189 @@ def test_a_testers_choices_follow_each_other(tmp_db: sqlite3.Connection, rich: i
     r = _HEADER_ROW + len(_overview(book)) + 1  # the first row left for the tester
 
     def choices() -> list[str]:
-        [row] = calc.grid(labels.LSA_SHEET_CRITERION_LISTS, f"B{r}:M{r}")
-        return [choice for choice in row if choice]
+        [row] = calc.grid(labels.LSA_SHEET_CRITERION_LISTS, f"D{r}:AB{r}")
+        shown = [choice for choice in row if choice]
+        # No gap: Excel shows an empty cell in the middle as an empty line.
+        assert row[: len(shown)] == shown
+        return shown
 
     def filled_in() -> list[str]:
         return [calc.value(labels.LSA_SHEET_ISSUES, f"{letter}{r}") for letter in "IJK"]
 
-    assert choices() == [] and filled_in() == ["", "", ""]
+    # No choices, and no "#N/A", until there is a Category the form has.
+    for category in (None, "Not one of the form's"):
+        ws[f"B{r}"].value = category
+        assert choices() == [] and filled_in() == ["", "", ""]
     ws[f"B{r}"].value = "Navigation and Consistency"
     assert choices() == [
         "2.4.5 \u2013 Multiple Ways",
         "2.4.6 \u2013 Headings and Labels",
         "3.2.3 \u2013 Consistent Navigation",
         "3.2.4 \u2013 Consistent Identification",
+        # Then its best practices.
         "All page content should be contained by landmarks",
+        "Document should have one main landmark",
+        "Document should not have more than one main landmark",
+        "Main landmark should not be contained in another landmark",
+        "Document should not have more than one banner landmark",
+        "Banner landmark should not be contained in another landmark",
+        "Aside should not be contained in another landmark",
+        "Document should not have more than one contentinfo landmark",
+        "Contentinfo landmark should not be contained in another landmark",
+        "Landmarks should have a unique role or role/label/title (i.e. accessible name) "
+        "combination",
     ]
-    # Every criterion a list offers fills in all three.
+    # Every criterion and best practice is in one list, and fills in all three.
     reference = book[labels.LSA_SHEET_REFERENCE]
+    offered: list[str] = []
     for column in range(2, 12):
         ws[f"B{r}"].value = reference.cell(row=4, column=column).value
         assert choices()
+        offered += choices()
         for criterion in choices():
             ws[f"C{r}"].value = criterion
-            assert all(filled_in()), criterion
+            info, impact, affects = filled_in()
+            assert info.url.startswith("https://") and impact and affects, criterion
+    assert sorted(offered) == sorted(
+        [*reference_sheet().index.criterion.values(), *(p.name for p in _practices().values())]
+    )
+    # A person can sort or filter Reference's list of best practices: the
+    # choices come from another sheet.
+    for row in reference.iter_rows(min_row=_PRACTICE_HEADER_ROW + 1, max_col=2):
+        for cell in row:
+            cell.value = "Sorted away"
+    ws[f"B{r}"].value = "User Controls"
+    assert choices()[-1] == "Users should be able to zoom and scale the text up to 500%"
     # One the lists do not have can be typed, and leaves them empty.
     ws[f"C{r}"].value = "Our own rule"
     assert filled_in() == ["", "", ""]
 
 
-def test_the_teams_own_criterion_is_used_for_its_rule(tmp_db: sqlite3.Connection) -> None:
-    scan_id = seed_rich_scan(tmp_db)
-    _review(tmp_db, scan_id, "rule_id IN ('region', 'page-has-heading-one')")
-    book = _book(_render(tmp_db, scan_id))
+def _with_reported_rule(
+    conn: sqlite3.Connection, rule_id: str, *, outcome: str = "failed"
+) -> tuple[Workbook, dict[str, Any], dict[str, Any]]:
+    """A report with one more rule check result, alone in being reported.
+
+    Returns the file, and that issue type's row of each sheet.
+    """
+    scan_id = seed_rich_scan(conn)
+    page_id = conn.execute("SELECT MIN(id) FROM pages WHERE scan_id = ?", (scan_id,)).fetchone()[0]
+    dom_finding(
+        conn,
+        scan_id=scan_id,
+        page_id=page_id,
+        rule_id=rule_id,
+        help_text="The rule's own help",
+        target="main > div.reported",
+        impact="moderate",
+        engine_outcome=outcome,
+    )
+    _review(conn, scan_id, "target_selector = 'main > div.reported'")
+    book = _book(_render(conn, scan_id))
+    [row] = _overview(book)
+    [place] = _agent(book)
+    return book, row, place
+
+
+@pytest.mark.parametrize(
+    ("rule_id", "category", "criterion", "words", "url"),
+    [
+        # The row the team had added by hand, and a rule the ITS severity list
+        # places: ARIA's guide says both.
+        (
+            "region",
+            "Navigation and Consistency",
+            "All page content should be contained by landmarks",
+            "ARIA: Landmark regions",
+            "https://www.w3.org/WAI/ARIA/apg/practices/landmark-regions/"
+            "#generalprinciplesoflandmarkdesign",
+        ),
+        (
+            "aria-dialog-name",
+            "Semantics and Structure",
+            "ARIA dialog and alertdialog nodes should have an accessible name",
+            "ARIA: Dialog role",
+            "https://www.w3.org/TR/wai-aria-1.2/#dialog",
+        ),
+        # Nothing about it in ARIA: W3C's tutorial.
+        (
+            "heading-order",
+            "Semantics and Structure",
+            "Heading levels should only increase by one",
+            "W3C: Heading levels",
+            "https://www.w3.org/WAI/tutorials/page-structure/headings/#heading-ranks",
+        ),
+        # Nothing at W3C: Deque's page.
+        (
+            "accesskeys",
+            "Keyboard and other Input",
+            "accesskey attribute value should be unique",
+            "Deque: accesskeys",
+            "https://dequeuniversity.com/rules/axe/4.10/accesskeys",
+        ),
+    ],
+)
+@pytest.mark.parametrize("outcome", ["failed", "cant_tell"])
+def test_with_no_wcag_criterion_a_row_cites_aria_or_a_best_practice(
+    tmp_db: sqlite3.Connection,
+    rule_id: str,
+    category: str,
+    criterion: str,
+    words: str,
+    url: str,
+    outcome: str,
+) -> None:
+    """The developer, 2026-12-22: "ARIA links if there are no WCAG guidelines"."""
+    book, row, place = _with_reported_rule(tmp_db, rule_id, outcome=outcome)
+    assert (row["Category"], row["Criterion"]) == (category, criterion)
+    r = _row_of(book, place["issue_id"])
     calc = Calculator(book)
-    rows = {row["Accessibility Issues identified"]: row for row in _overview(book)}
-    region = next(place for place in _agent(book) if place["issue_key"] == "axe:region")
-    row = rows[region["issue"]]
-    assert (row["Category"], row["Criterion"]) == (
-        "Navigation and Consistency",
-        "All page content should be contained by landmarks",
-    )
-    r = _row_of(book, region["issue_id"])
-    assert calc.value(labels.LSA_SHEET_ISSUES, f"I{r}") == "About landmarks"
-    # It is a best practice, not a WCAG criterion, and the agent sheet says so.
-    assert region["wcag_criterion"] == "No WCAG criterion (best practice)"
+    info, impact, affects = (calc.value(labels.LSA_SHEET_ISSUES, f"{c}{r}") for c in "IJK")
+    assert (info, info.url) == (words, url)
+    assert impact and affects
+    # Still not a WCAG failure: the agent sheet and Notes say so.
+    assert place["wcag_criterion"] == "No WCAG criterion (best practice)"
+    assert (place["wcag_level"], place["wcag_url"]) == (None, None)
     assert "Best practice" in row["Notes"]
-    # Another best practice has no criterion to look up, so its own words are
-    # written, with a link to its rule: the short ones, where the agent sheet
-    # has the card's.
-    heading = next(p for p in _agent(book) if p["issue_key"] == "axe:page-has-heading-one")
-    other = rows[heading["issue"]]
-    assert other["Criterion"] == "No WCAG criterion (best practice)"
-    assert other["Info"] == "About this rule"
-    assert other["Impact"] == (
-        "Screen reader users cannot jump to the title, or hear what the page is."
+    assert (place["category"], place["best_practice"]) == (category, criterion)
+    assert place["best_practice_url"] == url
+    assert place["rule_help_url"].startswith(
+        f"https://dequeuniversity.com/rules/axe/4.10/{rule_id}"
     )
-    assert len(heading["why_it_matters"]) > len(other["Impact"])
+
+
+def test_an_image_axcess_could_not_sort_cites_the_alt_text_guide(
+    tmp_db: sqlite3.Connection, rich: int
+) -> None:
+    """The vision model gave it no kind, so it has no WCAG criterion of its own."""
+    book = _book(_render(tmp_db, rich))
+    place = next(p for p in _agent(book) if p["issue_key"] == "image:unclassified_inadequate")
+    r = _row_of(book, place["issue_id"])
+    ws = book[labels.LSA_SHEET_ISSUES]
+    assert [ws[f"{letter}{r}"].value for letter in "BC"] == [
+        "Text Alternatives",
+        "Alt text should fit the image's purpose",
+    ]
+    info = Calculator(book).value(labels.LSA_SHEET_ISSUES, f"I{r}")
+    assert (info, info.url) == (
+        "W3C: Alt text decision tree",
+        "https://www.w3.org/WAI/tutorials/images/decision-tree/",
+    )
+
+
+def test_a_note_that_a_frame_was_not_checked_is_no_best_practice(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """Nothing on the site to cite, so the row says so and links the rule's page."""
+    book, row, place = _with_reported_rule(tmp_db, "frame-tested", outcome="cant_tell")
+    assert (row["Category"], row["Criterion"]) == (None, "No WCAG criterion (best practice)")
+    assert (row["Info"], row["Impact"]) == (
+        "About this rule",
+        "Problems inside the frame can be missed.",
+    )
+    r = _row_of(book, place["issue_id"])
+    assert "frame-tested" in book[labels.LSA_SHEET_ISSUES][f"I{r}"].hyperlink.target
+    assert (place["best_practice"], place["best_practice_url"]) == (None, None)
 
 
 # --- Cover Sheet and Summary ----------------------------------------------------
@@ -789,6 +970,8 @@ def test_agent_columns_are_a_contract() -> None:
         "wcag_criterion",
         "wcag_level",
         "wcag_url",
+        "best_practice",
+        "best_practice_url",
         "rule_help_url",
         "what_is_wrong",
         "why_it_matters",
@@ -1268,7 +1451,11 @@ def test_a_link_to_a_sheet_repeats_its_text(tmp_db: sqlite3.Connection, rich: in
             for sheet, cell in _cells(book)
             if cell.hyperlink is not None and cell.hyperlink.location
         ]
-        assert {sheet for sheet, _cell in inside} == {labels.LSA_SHEET_ISSUES, *_issue_sheets(book)}
+        assert {sheet for sheet, _cell in inside} == {
+            labels.LSA_SHEET_ISSUES,
+            labels.LSA_SHEET_REFERENCE,
+            *_issue_sheets(book),
+        }
         for sheet, cell in inside:
             assert cell.hyperlink.display == cell.value, (sheet, cell.coordinate)
 
@@ -1436,13 +1623,22 @@ def test_redacted_copy_removes_private_details_and_keeps_the_form(
     assert {dv.formula1 for dv in ws.data_validations.dataValidation} >= {
         "Reference!$B$4:$K$4",
         "Reference!$A$19:$A$23",
-        "'Criterion lists'!$B$6:$M$6",
+        "'Criterion lists'!$D$6:$AB$6",
     }
     assert {str(merged) for merged in ws.merged_cells.ranges} == {"A1:D1", "F1:H1"}
     before, after = Calculator(plain), Calculator(book)
     for r in range(_HEADER_ROW + 1, _HEADER_ROW + 1 + len(_overview(plain))):
         for letter in "IJK":
             assert after.value(ws.title, f"{letter}{r}") == before.value(ws.title, f"{letter}{r}")
+    # And every link of Reference, some with a long part after "#", which the
+    # redaction pass could take for a secret.
+    for row in plain[labels.LSA_SHEET_REFERENCE].iter_rows():
+        for cell in row:
+            copied = book[labels.LSA_SHEET_REFERENCE][cell.coordinate]
+            assert copied.value == cell.value
+            if cell.hyperlink is not None:
+                assert copied.hyperlink.target == cell.hyperlink.target
+                assert copied.hyperlink.location == cell.hyperlink.location
     # So do the sheets for one issue type, their tables and the links both
     # ways: the redaction pass rewrites link addresses, and these links name
     # a place in the file instead.
