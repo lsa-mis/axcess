@@ -19,7 +19,7 @@ import shutil
 import sqlite3
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
@@ -81,6 +81,7 @@ from audit.crawler.user_agent import chosen_user_agent
 from audit.db.linked_files import reopen_for_continuing
 from audit.db.reports import end_scan, scan_coverage
 from audit.db.schema import connect
+from audit.element_words import MAX_TITLE_LENGTH
 from audit.exports.audit_report import render_audit_report
 from audit.exports.collector import DEFAULT_UI_BASE, ExportScan, collect_scan
 from audit.exports.csv_export import render_csv
@@ -261,17 +262,34 @@ class OccurrenceReviewRequest(BaseModel):
     #: "Not a problem". Leave it out to save the notes only and keep each
     #: occurrence's answer, as the inspector does while a person types.
     decision: occurrence_reviews.Decision | None = None
-    #: Leave out (or null) to set the decision only and keep each
-    #: occurrence's notes, as "Mark … as repeats" does.
+    #: Leave out (or null) to keep each occurrence's notes, as putting an
+    #: answer back does.
     notes: str | None = Field(default=None, max_length=occurrence_reviews.MAX_NOTES_LENGTH)
+    #: What to call a confirmed problem. "" goes back to the element's own words.
+    title: str | None = Field(default=None, max_length=MAX_TITLE_LENGTH)
+    #: For "repeat": which confirmed problem it is the same as (its ``id``).
+    repeat_of: int | None = None
+    #: Others on this page that a "yes" includes, as repeats of the problem.
+    repeat_a11y_finding_ids: list[int] = Field(
+        default_factory=list, max_length=occurrence_reviews.MAX_REPEATS_PER_SAVE
+    )
+    repeat_page_image_ids: list[int] = Field(
+        default_factory=list, max_length=occurrence_reviews.MAX_REPEATS_PER_SAVE
+    )
 
 
 class OccurrenceReviewResponse(BaseModel):
-    """The review as stored: notes are trimmed and redacted."""
+    """The review as stored: notes and title are trimmed and redacted."""
 
+    id: int
     decision: occurrence_reviews.Decision | None
     notes: str
+    title: str
+    repeat_of: int | None
     updated_at: str
+    #: Every review in the report that this save changed, the ones it named
+    #: included.
+    changed: list[occurrence_reviews.ReviewChange]
 
 
 #: As the form says it, for a program that sends another address.
@@ -3551,6 +3569,9 @@ def create_app(
                 decision=decision,
                 occurrences=body.a11y_finding_ids,
                 images_on_page=body.page_image_ids,
+                repeat_of=body.repeat_of,
+                repeats=body.repeat_a11y_finding_ids,
+                repeat_images_on_page=body.repeat_page_image_ids,
             )
             try:
                 saved = occurrence_reviews.save_review(
@@ -3561,23 +3582,26 @@ def create_app(
                     page_image_ids=body.page_image_ids,
                     decision=decision,
                     notes=body.notes,
+                    title=body.title,
+                    repeat_of=body.repeat_of,
+                    repeat_a11y_finding_ids=body.repeat_a11y_finding_ids,
+                    repeat_page_image_ids=body.repeat_page_image_ids,
                 )
             except occurrence_reviews.ReviewScopeError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except occurrence_reviews.ReviewError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             except (sqlite3.OperationalError, sqlite3.IntegrityError) as exc:
-                # An older table has another column, or refuses "not a problem".
-                if "occurrence_reviews" not in str(exc) and "decision" not in str(exc):
+                # An older table lacks a column, or refuses "not a problem".
+                names = ("occurrence_reviews", "decision", "title", "repeat_of")
+                if not any(name in str(exc) for name in names):
                     raise
                 raise HTTPException(
                     status_code=503,
                     detail="Database migrations are incomplete. Restart Axcess, or run "
                     "`make migrate`, and try again.",
                 ) from exc
-        return OccurrenceReviewResponse(
-            decision=saved.decision, notes=saved.notes, updated_at=saved.updated_at
-        )
+        return OccurrenceReviewResponse(**asdict(saved))
 
     def _suggestion_call(fn: Callable[[], SuggestionRecord]) -> SuggestionRecord:
         try:
@@ -3798,8 +3822,6 @@ def create_app(
         sort: str = Query(default="occurrences_desc"),
     ) -> JSONResponse:
         """JSON form of the per-issue detail, used by the SPA."""
-        from dataclasses import asdict
-
         from audit.web import issues as issues_mod
 
         with get_conn() as conn:
@@ -3826,8 +3848,6 @@ def create_app(
         sort: str = Query(default="priority_desc"),
     ) -> JSONResponse:
         """JSON form of the unified Issues list, used by the SPA."""
-        from dataclasses import asdict
-
         from audit.labels import FINDING_TYPES, REVIEW_LANES
         from audit.web import issues as issues_mod
 

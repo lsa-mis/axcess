@@ -52,6 +52,8 @@ from audit.analyzer.alfa_evidence import (
     element_html,
     normalize_finding,
 )
+from audit.element_words import describe_element
+from audit.element_words import shorten as _short
 from audit.exports import interaction_coverage
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import InteractionCoverage
@@ -1679,7 +1681,7 @@ def _locations_for_ids(
                     description=(
                         target
                         if r["pipeline"] == "alfa"
-                        else _describe_dom_location(target, str(r["html_snippet"] or ""))
+                        else describe_element(target, str(r["html_snippet"] or ""))
                     ),
                     selector=(
                         str(r["target_selector"]) if target == STRUCTURED_TARGET_LABEL else target
@@ -1932,131 +1934,6 @@ def _format_location(loc: IssueLocation) -> str:
     return f"- **Page:** {page}. **Location on page:** {loc.description}.{target}{seen}{detail}"
 
 
-def _describe_dom_location(selector: str, html_snippet: str) -> str:
-    """Describe an observed DOM target without guessing visual coordinates."""
-    import html
-    import json
-    import re
-
-    if selector.lstrip().startswith(("{", "[")):
-        try:
-            target = json.loads(selector)
-        except (TypeError, ValueError):
-            return "Document or element recorded in Alfa's structured target evidence"
-        if isinstance(target, list) and target:
-            target = target[0]
-        if isinstance(target, dict):
-            node_type = str(target.get("type") or "")
-            if node_type == "document":
-                return "Document root (the page as a whole)"
-            if node_type == "attribute":
-                name = str(target.get("name") or "attribute")
-                value = target.get("value")
-                suffix = f" with value “{_short(str(value), 60)}”" if value else ""
-                return f"The {name} attribute{suffix}"
-            if node_type == "text":
-                data = " ".join(str(target.get("data") or "").split())
-                return (
-                    f"Text node containing “{_short(data, 60)}”" if data else "An empty text node"
-                )
-            if node_type == "element":
-                tag = str(target.get("name") or "element").lower()
-                structured_attrs = {
-                    str(item.get("name") or "").lower(): str(item.get("value") or "")
-                    for item in target.get("attributes") or []
-                    if isinstance(item, dict) and item.get("name")
-                }
-                text_parts = [
-                    str(child.get("data") or "")
-                    for child in target.get("children") or []
-                    if isinstance(child, dict) and child.get("type") == "text"
-                ]
-                text_value = _short(" ".join(" ".join(text_parts).split()), 60)
-                kind = {
-                    "a": "link",
-                    "button": "button",
-                    "img": "image",
-                    "input": f"{structured_attrs.get('type', 'text')} input",
-                    "iframe": "embedded frame",
-                    "meta": "metadata element",
-                }.get(tag, f"{tag} element")
-                label = (
-                    structured_attrs.get("aria-label")
-                    or structured_attrs.get("alt")
-                    or structured_attrs.get("title")
-                )
-                if label:
-                    return f"{kind.capitalize()} labeled “{_short(label, 60)}”"
-                if text_value:
-                    return f"{kind.capitalize()} containing “{text_value}”"
-                for attr in ("href", "src", "name", "placeholder", "type", "id"):
-                    if structured_attrs.get(attr):
-                        return (
-                            f"{kind.capitalize()} with {attr} "
-                            f"“{_short(structured_attrs[attr], 60)}”"
-                        )
-                return f"Empty {kind}"
-        return "Element recorded in Alfa's structured target evidence"
-
-    snippet = " ".join(html_snippet.split())
-    tag_match = re.search(r"<\s*([a-zA-Z][\w:-]*)\b", snippet)
-    tag = tag_match.group(1).lower() if tag_match else ""
-    attrs: dict[str, str] = {}
-    if tag_match:
-        opening_end = snippet.find(">", tag_match.end())
-        opening = snippet[tag_match.end() : opening_end if opening_end >= 0 else len(snippet)]
-        for name, _quote, value in re.findall(
-            r"([\w:-]+)\s*=\s*(['\"])(.*?)\2",
-            opening,
-        ):
-            attrs[name.lower()] = html.unescape(value.strip())
-
-    kind = {
-        "a": "link",
-        "button": "button",
-        "img": "image",
-        "input": f"{attrs.get('type', 'text')} input",
-        "select": "selection control",
-        "textarea": "text area",
-        "label": "form label",
-        "h1": "level 1 heading",
-        "h2": "level 2 heading",
-        "h3": "level 3 heading",
-        "h4": "level 4 heading",
-        "nav": "navigation region",
-        "main": "main content region",
-        "aside": "complementary region",
-        "table": "table",
-        "li": "list item",
-        "p": "paragraph",
-        "span": "text element",
-        "div": "content container",
-    }.get(tag, f"{tag} element" if tag else "affected element")
-
-    accessible_label = attrs.get("aria-label") or attrs.get("alt") or attrs.get("title")
-    visible_text = html.unescape(re.sub(r"<[^>]+>", " ", snippet))
-    visible_text = _short(" ".join(visible_text.split()), 60)
-    if accessible_label:
-        description = f"{kind} labeled “{_short(accessible_label, 60)}”"
-    elif visible_text and tag not in {"input", "img"}:
-        description = f"{kind} containing “{visible_text}”"
-    elif attrs.get("name"):
-        description = f"{kind} named “{_short(attrs['name'], 60)}”"
-    elif attrs.get("placeholder"):
-        description = f"{kind} with placeholder “{_short(attrs['placeholder'], 60)}”"
-    else:
-        description = kind.capitalize()
-
-    if attrs.get("id"):
-        description += f" with ID “{_short(attrs['id'], 50)}”"
-    elif attrs.get("class"):
-        classes = " ".join(attrs["class"].split()[:3])
-        description += f" with class “{_short(classes, 60)}”"
-    elif selector:
-        description += " identified by the recorded page selector"
-    return description
-
-
 def _describe_image_location(*, above_fold: bool, position: int | None) -> str:
     """Turn stored image order/fold evidence into reader-friendly language."""
     order = f"Image {position + 1}" if position is not None else "Image"
@@ -2203,12 +2080,6 @@ def plain_text(text: str) -> str:
 def _md_escape(text: str) -> str:
     """Minimal Markdown table-cell escaping (pipe + newline → spaces)."""
     return text.replace("|", "\\|").replace("\n", " ").strip()
-
-
-def _short(text: str, limit: int) -> str:
-    if not text:
-        return ""
-    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def fix_options_for(row: Any, rules: dict[str, Any]) -> tuple[FixOption, ...]:

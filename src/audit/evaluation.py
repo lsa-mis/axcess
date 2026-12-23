@@ -13,6 +13,7 @@ import json
 import sqlite3
 import zlib
 from collections import defaultdict
+from dataclasses import asdict
 from typing import Any
 
 from audit import coverage_matrix, occurrence_reviews
@@ -23,7 +24,7 @@ from audit.extractor.html_images import locate_image_refs
 from audit.extractor.svg_text import locate_inline_svg_text
 from audit.image_addresses import address_sql
 from audit.labels import MANUAL_RESULT_LABEL
-from audit.web import image_findings_queries
+from audit.repeat_groups import load_facts
 
 OUTCOMES = frozenset({"not_started", "pass", "fail", "not_tested", "needs_follow_up"})
 EVALUATION_STATUSES = frozenset({"draft", "in_progress", "completed"})
@@ -497,7 +498,7 @@ def get_page_evidence(
         dict(row)
         for row in conn.execute(
             f"""
-            SELECT pi.id AS occurrence_id, pi.image_id, pi.alt_text, pi.context_snippet,
+            SELECT pi.id AS occurrence_id, pi.alt_text, pi.context_snippet,
                    pi.position, pi.above_fold, i.content_hash,
                    {address_sql(conn)} AS src_url_canonical, i.mime,
                    a.ocr_text, a.vlm_classification, a.vlm_rationale
@@ -510,14 +511,20 @@ def get_page_evidence(
             (page_id,),
         ).fetchall()
     ]
-    # Which Images with text issue each image belongs to, so the inspector
-    # can outline the images of the issue it was opened from. An image the
-    # scan made no finding for has no key.
-    issue_keys = image_findings_queries.issue_keys_for_images(
-        conn, scan_id, sorted({int(image["image_id"]) for image in images})
+    # What each occurrence is: its issue type, so the inspector can outline the
+    # occurrences of the one it was opened from (an image the scan made no
+    # finding for has none), and what its review needs to know to find others
+    # of the same kind and to name one (``audit.repeat_groups``).
+    finding_facts, image_facts = load_facts(
+        conn,
+        scan_id,
+        finding_ids=[int(finding["id"]) for finding in findings],
+        page_image_ids=[int(image["occurrence_id"]) for image in images],
     )
+    for finding in findings:
+        finding.update(asdict(finding_facts[int(finding["id"])]))
     for image in images:
-        image["issue_key"] = issue_keys.get(int(image.pop("image_id")))
+        image.update(asdict(image_facts[int(image["occurrence_id"])]))
     # Whether a fix suggestion can be asked for each occurrence, by the rule
     # the suggestion service applies, so a screen never offers a button that
     # is refused.

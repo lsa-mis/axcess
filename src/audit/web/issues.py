@@ -49,6 +49,7 @@ from audit.analyzer.markup import base as markup_base
 from audit.labels import DEFAULT_REVIEW_LANES, FINDING_TYPES, PAGE_CHECK_TYPES, FindingType
 from audit.logging import get_logger
 from audit.occurrence_reviews import OccurrenceReview, reviews_for_scan
+from audit.repeat_groups import ConfirmedProblem, confirmed_problems
 from audit.wcag_version import WcagVersion, stored_wcag_version
 from audit.web import a11y_queries, image_findings_queries
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
@@ -181,9 +182,7 @@ class IssuePage:
     # (``audit.occurrence_reviews``). Counted over the same
     # occurrences as ``occurrence_count``, so "3 of 19 checked" adds up.
     checked_count: int = 0
-    # Of those, how many a person confirmed. The inspector offers "Mark … as
-    # repeats" only once an issue has one: a repeat is a repeat of one
-    # already confirmed.
+    # Of those, how many a person confirmed.
     reported_count: int = 0
 
 
@@ -214,6 +213,9 @@ class IssueDetail:
     # card names a shared check (rules/screen_reader_checks.yaml). They go
     # with verify_manual, which says what you should find.
     screen_reader_check: ScreenReaderCheck | None = None
+    # What a person confirmed so far, on every page: what the inspector offers
+    # to choose from for "Yes, but a repeat of …".
+    confirmed: tuple[ConfirmedProblem, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -652,6 +654,7 @@ def detail_for_row(
         acceptance=meta.get("acceptance") or row.acceptance,
         help_url=help_url,
         screen_reader_check=check_for(meta.get("screen_reader_check")),
+        confirmed=tuple(confirmed_problems(conn, scan_id, row.issue_key)),
     )
 
 

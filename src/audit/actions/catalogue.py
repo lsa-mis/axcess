@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from audit.actions import plain
 from audit.actions.web_address import with_scheme
+from audit.element_words import MAX_TITLE_LENGTH
 from audit.labels import (
     AI_ISOLATION_REASON_LABEL,
     AI_RUNTIME_START_LABEL,
@@ -794,7 +795,8 @@ class PageReview(ActionInput):
         description="What a person answered after they looked. problem: a real problem, so the "
         "Excel files list it. repeat: a real problem, but the same as one already confirmed, such "
         "as a menu on another page. not-a-problem: it is fine; its status becomes Not a problem. "
-        "not-checked: take an answer back.",
+        "not-checked: take an answer back. When a confirmed problem is taken back, or is not one, "
+        "its repeats go to another problem of the same kind, or are not checked again.",
     )
     occurrence: list[int] | None = Field(
         default=None,
@@ -815,11 +817,28 @@ class PageReview(ActionInput):
         description="Issue notes, for the people who fix it. The Excel files show them with a "
         "confirmed problem. Left out: the notes stay as they are.",
     )
+    repeat_of: int | None = Field(
+        default=None,
+        ge=1,
+        description="With repeat: the number of the confirmed problem it is the same as, from "
+        "this action's answer or from issue show. The LSA audit report counts the repeats of "
+        "each problem. Left out: a repeat of no problem in particular.",
+    )
+    title: str | None = Field(
+        default=None,
+        max_length=MAX_TITLE_LENGTH,
+        description="With problem: what to call it in the LSA audit report. Empty: the element's "
+        "own words. Left out: the title stays as it is.",
+    )
 
     @model_validator(mode="after")
     def _something_to_review(self) -> PageReview:
         if not self.occurrence and not self.image_on_page:
             raise ValueError("Give at least one occurrence or image-on-page.")
+        if self.repeat_of is not None and self.decision != "repeat":
+            raise ValueError("Give repeat-of only with the decision repeat.")
+        if self.title is not None and self.decision != "problem":
+            raise ValueError("Give a title only with the decision problem.")
         return self
 
     def wire(self) -> dict[str, Any]:
@@ -1605,6 +1624,9 @@ def _page_list(given: PageList, answer: Any) -> Any:
 #: What a page says about an occurrence. Its element code and the rule's own
 #: evidence are in ``occurrence list``.
 _PAGE_OCCURRENCE_FIELDS = (
+    "issue_key",
+    # The same for occurrences of one kind, which are often repeats of one problem.
+    "kind",
     "pipeline",
     "rule_id",
     "wcag_sc",
@@ -1620,6 +1642,7 @@ _PAGE_OCCURRENCE_FIELDS = (
 )
 _PAGE_IMAGE_FIELDS = (
     "issue_key",
+    "kind",
     "src_url_canonical",
     "alt_text",
     "ocr_text",
@@ -1720,12 +1743,25 @@ def _page_code(given: PageCode, answer: Any) -> Any:
 
 
 def _page_review(given: PageReview, answer: Any) -> Any:
+    named = {("a11y_finding_id", number) for number in given.occurrence or []} | {
+        ("page_image_id", number) for number in given.image_on_page or []
+    }
+    followed = [
+        change["after"]["decision"]
+        for change in answer["changed"]
+        if not named & {(name, change[name]) for name in ("a11y_finding_id", "page_image_id")}
+    ]
     return {
         "report": given.report,
         "page_id": given.page,
         "occurrences": given.occurrence or [],
         "images_on_page": given.image_on_page or [],
-        **answer,
+        # Named for the input that takes it.
+        "problem": answer["id"] if answer["decision"] == "report" else None,
+        **{name: value for name, value in answer.items() if name not in {"id", "changed"}},
+        # What became of the repeats of a problem that is no longer one.
+        "repeats_moved": followed.count("repeat"),
+        "repeats_to_check_again": followed.count(None),
         "app_address": inspector_address(given.report, given.page),
     }
 
@@ -1974,6 +2010,20 @@ def _issue_list(given: IssueList, answer: Any) -> Any:
     }
 
 
+#: A confirmed problem, for choosing which one a repeat is the same as.
+_CONFIRMED_FIELDS = (
+    "title",
+    "words",
+    "kind",
+    "colors",
+    "page_id",
+    "page_url",
+    "page_title",
+    "a11y_finding_ids",
+    "page_image_ids",
+)
+
+
 def _issue(given: IssueShow, answer: Any) -> Any:
     pages = answer["pages"]
     row = {name: value for name, value in answer["row"].items() if name not in _SAID_BESIDE_THE_ROW}
@@ -1989,6 +2039,17 @@ def _issue(given: IssueShow, answer: Any) -> Any:
         "pages": [
             _with_address(page, page_address(given.report, page["page_id"]))
             for page in pages[: given.limit]
+        ],
+        "total_confirmed": len(answer["confirmed"]),
+        "confirmed": [
+            {
+                # Named for the input of "page review" that takes it.
+                "problem": problem["review_id"],
+                **{name: problem[name] for name in _CONFIRMED_FIELDS},
+                "repeats": sum(problem["repeats"].values()),
+                "app_address": inspector_address(given.report, problem["page_id"]),
+            }
+            for problem in answer["confirmed"][: given.limit]
         ],
         "app_address": issue_address(given.report, given.issue),
     }
@@ -2710,6 +2771,9 @@ ACTIONS: tuple[Action[Any], ...] = (
             "row.locations",
             "pages[].page_url",
             "pages[].page_title",
+            "confirmed[].words",
+            "confirmed[].page_url",
+            "confirmed[].page_title",
         ),
         missing="Report #{report} has no issue type “{issue}”, or there is no such report.",
     ),

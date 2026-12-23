@@ -1,0 +1,236 @@
+"""A flagged element in words, from what the scan recorded about it.
+
+Three uses, one reading of the element's code:
+
+* :func:`describe_element`: what it is and what it says, for the exports
+  ("link containing “Partners” with class “nav”").
+* :func:`element_title`: only what it says, for a confirmed problem's title
+  while no person has given it one ("Partners"). The page inspector's
+  "a repeat of" drop-down and the LSA audit report show the same words,
+  because both ask here.
+* :func:`opening_tag`: its tag and attributes, for telling whether two
+  elements are the same kind (:mod:`audit.repeat_groups`).
+
+Page text comes out of here. It is untrusted, like the code it came from.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+from typing import Any
+
+#: The longest title a person can give a problem, and so the longest made here.
+MAX_TITLE_LENGTH = 60
+
+_OPENING = re.compile(r"<\s*([a-zA-Z][\w:-]*)\b")
+_ATTRIBUTE = re.compile(r"([\w:-]+)\s*=\s*(['\"])(.*?)\2")
+_TAG = re.compile(r"<[^>]+>")
+#: Code a browser never shows as text.
+_NOT_TEXT = re.compile(r"<(script|style|template)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
+_INNER_ALT = re.compile(r"\balt\s*=\s*(['\"])(.*?)\1", re.IGNORECASE)
+#: How Alfa's JSON starts. A CSS selector can start with a bracket too: [href="/"].
+_RECORDED = re.compile(r"\s*\[?\s*\{")
+
+#: What an element with no words is called, by its tag.
+_NAMELESS = {
+    "a": "Link",
+    "button": "Button",
+    "canvas": "Drawing",
+    "form": "Form",
+    "iframe": "Frame",
+    "img": "Image",
+    "label": "Label",
+    "li": "List item",
+    "main": "Main content",
+    "nav": "Navigation",
+    "ol": "List",
+    "p": "Paragraph",
+    "select": "List box",
+    "svg": "Drawing",
+    "table": "Table",
+    "td": "Table cell",
+    "textarea": "Text field",
+    "th": "Table header",
+    "ul": "List",
+    "video": "Video",
+}
+_NAMELESS_INPUT = {
+    "button": "Button",
+    "checkbox": "Checkbox",
+    "image": "Button",
+    "radio": "Radio button",
+    "reset": "Button",
+    "submit": "Button",
+}
+_WHOLE_PAGE = "The whole page"
+
+
+def shorten(text: str, limit: int) -> str:
+    if not text:
+        return ""
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def opening_tag(snippet: str) -> tuple[str, dict[str, str]]:
+    """The tag that starts ``snippet``, in lower case, and its attributes."""
+    found = _OPENING.search(snippet)
+    if found is None:
+        return "", {}
+    end = snippet.find(">", found.end())
+    opening = snippet[found.end() : end if end >= 0 else len(snippet)]
+    return found.group(1).lower(), {
+        name.lower(): html.unescape(value.strip())
+        for name, _quote, value in _ATTRIBUTE.findall(opening)
+    }
+
+
+def recorded_target(selector: str) -> dict[str, Any] | None:
+    """The element as the rule check (Alfa) records it, or None for a CSS selector.
+
+    Alfa names an element with JSON (its tag, its attributes, its path), not
+    with a selector. ``{}`` stands for JSON that cannot be read.
+    """
+    if _RECORDED.match(selector) is None:
+        return None
+    try:
+        target = json.loads(selector)
+    except (TypeError, ValueError):
+        return {}
+    if isinstance(target, list) and target:
+        target = target[0]
+    return target if isinstance(target, dict) else {}
+
+
+def recorded_attributes(target: dict[str, Any]) -> dict[str, str]:
+    """The attributes in what :func:`recorded_target` gives."""
+    listed = target.get("attributes")
+    return {
+        str(item.get("name") or "").lower(): str(item.get("value") or "")
+        for item in (listed if isinstance(listed, list) else [])
+        if isinstance(item, dict) and item.get("name")
+    }
+
+
+def _recorded_text(target: dict[str, Any]) -> str:
+    """The text right inside a recorded element, on one line. Alfa's record of an
+    element has had its text only in older reports (``alfa_runner/evidence.mjs``)."""
+    if target.get("text"):
+        return " ".join(str(target["text"]).split())
+    children = target.get("children")
+    parts = [
+        str(child.get("data") or "")
+        for child in (children if isinstance(children, list) else [])
+        if isinstance(child, dict) and child.get("type") == "text"
+    ]
+    return " ".join(" ".join(parts).split())
+
+
+def _visible_text(snippet: str) -> str:
+    return " ".join(html.unescape(_TAG.sub(" ", snippet)).split())
+
+
+def _cut_at_word(text: str, limit: int) -> str:
+    """``text`` on one line, cut after a whole word where there is one to cut at."""
+    flat = " ".join(text.split())
+    if len(flat) <= limit:
+        return flat
+    cut = flat[: limit - 1]
+    space = cut.rfind(" ")
+    return (cut[:space] if space > limit // 2 else cut).rstrip(" ·,.;:\u2013-") + "…"
+
+
+def title_from(*words: str | None) -> str:
+    """The first of these that says anything, short enough for a title, or ""."""
+    said = next((text for text in words if text and text.strip()), "")
+    return _cut_at_word(said, MAX_TITLE_LENGTH)
+
+
+def element_title(selector: str, html_snippet: str) -> str:
+    """What the element says, or what it is when it says nothing. Never empty.
+
+    In the order a browser would name it by, as far as the recorded code
+    tells: its label, its text, the alt text of an image inside it, then its
+    kind ("Link"). Not its class, ID or address: those are code, not words.
+    """
+    target = recorded_target(selector)
+    if target is not None:
+        kind = str(target.get("type") or "")
+        if kind == "document":
+            return _WHOLE_PAGE
+        if kind == "text":
+            return title_from(str(target.get("data") or "")) or "Text"
+        tag, attrs = str(target.get("name") or "").lower(), recorded_attributes(target)
+        text, inner = _recorded_text(target), ""
+    else:
+        snippet = _NOT_TEXT.sub(" ", " ".join(html_snippet.split()))
+        tag, attrs = opening_tag(snippet)
+        text = _visible_text(snippet)
+        inner = next((html.unescape(alt) for _, alt in _INNER_ALT.findall(snippet)), "")
+    if tag in {"html", "body"}:
+        return _WHOLE_PAGE
+    label = attrs.get("aria-label") or attrs.get("alt") or attrs.get("title")
+    if tag == "input":
+        kind = attrs.get("type", "text").lower()
+        says = attrs.get("value", "") if kind in {"button", "submit", "reset"} else ""
+        words, nameless = says, _NAMELESS_INPUT.get(kind, "Text field")
+    else:
+        heading = re.fullmatch(r"h([1-6])", tag)
+        words = text or inner
+        nameless = f"Heading level {heading[1]}" if heading else _NAMELESS.get(tag, "")
+    return title_from(label, words, attrs.get("placeholder")) or nameless or "Part of the page"
+
+
+def describe_element(selector: str, html_snippet: str) -> str:
+    """Describe an observed DOM target without guessing visual coordinates.
+
+    For an element named by a CSS selector. One that Alfa recorded has words of
+    its own (:func:`audit.analyzer.alfa_evidence.humanize_target`).
+    """
+    snippet = " ".join(html_snippet.split())
+    tag, attrs = opening_tag(snippet)
+
+    kind = {
+        "a": "link",
+        "button": "button",
+        "img": "image",
+        "input": f"{attrs.get('type', 'text')} input",
+        "select": "selection control",
+        "textarea": "text area",
+        "label": "form label",
+        "h1": "level 1 heading",
+        "h2": "level 2 heading",
+        "h3": "level 3 heading",
+        "h4": "level 4 heading",
+        "nav": "navigation region",
+        "main": "main content region",
+        "aside": "complementary region",
+        "table": "table",
+        "li": "list item",
+        "p": "paragraph",
+        "span": "text element",
+        "div": "content container",
+    }.get(tag, f"{tag} element" if tag else "affected element")
+
+    accessible_label = attrs.get("aria-label") or attrs.get("alt") or attrs.get("title")
+    visible_text = shorten(_visible_text(snippet), 60)
+    if accessible_label:
+        description = f"{kind} labeled “{shorten(accessible_label, 60)}”"
+    elif visible_text and tag not in {"input", "img"}:
+        description = f"{kind} containing “{visible_text}”"
+    elif attrs.get("name"):
+        description = f"{kind} named “{shorten(attrs['name'], 60)}”"
+    elif attrs.get("placeholder"):
+        description = f"{kind} with placeholder “{shorten(attrs['placeholder'], 60)}”"
+    else:
+        description = kind.capitalize()
+
+    if attrs.get("id"):
+        description += f" with ID “{shorten(attrs['id'], 50)}”"
+    elif attrs.get("class"):
+        classes = " ".join(attrs["class"].split()[:3])
+        description += f" with class “{shorten(classes, 60)}”"
+    elif selector:
+        description += " identified by the recorded page selector"
+    return description

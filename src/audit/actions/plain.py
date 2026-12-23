@@ -443,6 +443,19 @@ def issue(given: catalogue.IssueShow, result: Any) -> Iterator[str]:
     else:
         criterion = f" --criterion {row['wcag_sc']}" if row["wcag_sc"] else ""
         yield (f"To list the occurrences: axcess occurrence list {given.report}{criterion}")
+    for problem in result["confirmed"]:
+        title = text(problem["title"] or problem["words"])
+        repeats = f", {_count(problem['repeats'], 'repeat')}" if problem["repeats"] else ""
+        yield (
+            f"Confirmed problem #{problem['problem']}: “{title}”{repeats}, "
+            f"on {text(problem['page_url'])} {problem['app_address']}"
+        )
+    yield from _shown(len(result["confirmed"]), result["total_confirmed"], "confirmed problems")
+    if result["confirmed"]:
+        yield (
+            f"To mark a repeat of one: axcess page review {given.report} PAGE --decision repeat "
+            f"--repeat-of {result['confirmed'][0]['problem']} --occurrence NUMBER"
+        )
     yield f"In the app: {result['app_address']}"
     yield PAGE_TEXT_NOTICE
 
@@ -698,7 +711,18 @@ def _decided(review: dict[str, Any] | None) -> str:
     if not review:
         return ""
     notes = f" Notes: {text(review['notes'])}" if review["notes"] else ""
-    return f". {REVIEW_DECISION_LABEL[review['decision'] or 'none']}.{notes}"
+    return f". {_answer(review)}.{notes}"
+
+
+def _answer(review: dict[str, Any]) -> str:
+    """What was answered, with the number that --repeat-of takes."""
+    said = REVIEW_DECISION_LABEL[review["decision"] or "none"]
+    if review["repeat_of"]:
+        return f"{said} of problem #{review['repeat_of']}"
+    if review["decision"] != "report":
+        return said
+    title = f", “{text(review['title'])}”" if review["title"] else ""
+    return f"{said}, problem #{review['id']}{title}"
 
 
 def page_states(given: catalogue.PageStates, result: Any) -> Iterator[str]:
@@ -747,12 +771,17 @@ def page_code(_given: catalogue.PageCode, result: Any) -> Iterator[str]:
 
 
 def page_review(_given: catalogue.PageReview, result: Any) -> Iterator[str]:
+    answer = _answer({**result, "id": result["problem"]})
     for number in result["occurrences"]:
-        yield f"Occurrence #{number}: {REVIEW_DECISION_LABEL[result['decision'] or 'none']}"
+        yield f"Occurrence #{number}: {answer}"
     for number in result["images_on_page"]:
-        yield f"Image on page #{number}: {REVIEW_DECISION_LABEL[result['decision'] or 'none']}"
+        yield f"Image on page #{number}: {answer}"
     if result["notes"]:
         yield f"Notes: {_one_line(result['notes'])}"
+    if result["repeats_moved"]:
+        yield f"Moved to another problem: {_count(result['repeats_moved'], 'repeat')}"
+    if result["repeats_to_check_again"]:
+        yield f"To check again: {_count(result['repeats_to_check_again'], 'repeat')}"
     yield f"In the app: {result['app_address']}"
 
 

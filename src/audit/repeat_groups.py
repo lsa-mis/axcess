@@ -1,0 +1,267 @@
+"""Repeats: which confirmed problem each one is the same as.
+
+One issue type can hold several different problems: grey words on white in
+one place, pale words on navy in another. A person confirms one element of
+each, and says of the others which of those they repeat (``repeat_of``, in
+:mod:`audit.occurrence_reviews`). What the page inspector, the issue, a save
+and the LSA audit report must agree on is worked out here, once:
+
+* :func:`load_facts`: an occurrence's issue type, its kind, its two colors
+  when the problem is contrast, and its own words, which name a confirmed
+  problem until a person gives it a title.
+* :func:`confirmed_problems`: the list a person chooses from.
+
+**The same kind** is a suggestion, never a decision. The inspector offers to
+include elements of the same kind with an answer, and shows which ones before
+anyone presses anything. What counts as the same:
+
+* Contrast: the same text color on the same background color, whatever the
+  elements are. One fix in the site's colors usually settles all of them.
+* Any other check: the same message, about the same tag with the same
+  classes. The message alone is too loose: on one site, 52 elements "outside
+  any landmark" gave 6 messages for 30 different kinds of element.
+* An image: the same image file.
+
+Words and page titles here are the page's own text, so they are untrusted.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+from collections import defaultdict
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from audit.element_words import (
+    element_title,
+    opening_tag,
+    recorded_attributes,
+    recorded_target,
+    title_from,
+)
+from audit.logging import get_logger
+from audit.web.image_findings_queries import issue_keys_for_images
+
+log = get_logger(__name__)
+
+#: The most confirmed problems of one issue type to choose from. The latest
+#: ones are kept: they are the likeliest to be repeated on the next page.
+MAX_CONFIRMED_PROBLEMS = 200
+
+#: How axe writes the two colors it measured, in what it says is wrong.
+_COLORS = re.compile(
+    r"foreground color: (#[0-9a-f]{6}), background color: (#[0-9a-f]{6})", re.IGNORECASE
+)
+
+
+@dataclass(frozen=True)
+class Facts:
+    """What the scan recorded about an occurrence, for grouping and naming it."""
+
+    #: The Issues page's key for its issue type. None for an image the scan
+    #: found nothing wrong with.
+    issue_key: str | None
+    #: The same for two occurrences of one kind (see above), of one issue type.
+    kind: str
+    #: Text color and background color, when the problem is their contrast.
+    colors: tuple[str, str] | None
+    #: What the element says, or what it is when it says nothing.
+    words: str
+
+
+@dataclass(frozen=True)
+class ConfirmedProblem:
+    """One element a person confirmed, and how many repeats it has."""
+
+    #: What a repeat names (``repeat_of``): the first of ``review_ids``.
+    review_id: int
+    #: An element can carry two occurrences of an issue type, each reviewed.
+    review_ids: tuple[int, ...]
+    page_id: int
+    page_url: str
+    page_title: str | None
+    #: What a person called it, or "" when nobody has.
+    title: str
+    #: Its own words, which stand in for a missing title.
+    words: str
+    kind: str
+    colors: tuple[str, str] | None
+    a11y_finding_ids: tuple[int, ...]
+    page_image_ids: tuple[int, ...]
+    #: How many occurrences are marked as its repeats, by the page they are on.
+    repeats: Mapping[int, int] = field(default_factory=dict)
+
+
+def finding_issue_key(finding: Mapping[str, Any]) -> str:
+    """The issue type of a rule-check occurrence, as the Issues page keys it."""
+    pipeline, rule = str(finding["pipeline"] or "axe"), str(finding["rule_id"])
+    outcome = finding["engine_outcome"] or "failed"
+    if pipeline == "alfa":
+        return f"alfa:{rule}:{outcome}"
+    if pipeline == "axe" and outcome == "cant_tell":
+        return f"axe:{rule}:cant_tell"
+    return f"{pipeline}:{rule.removeprefix('semantic:') if pipeline == 'semantic' else rule}"
+
+
+def load_facts(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    *,
+    finding_ids: Collection[int] = (),
+    page_image_ids: Collection[int] = (),
+) -> tuple[dict[int, Facts], dict[int, Facts]]:
+    """The facts of these occurrences of one report, by id: rule checks, then images."""
+    findings = {
+        int(row["id"]): _finding_facts(row)
+        for row in conn.execute(
+            """
+            SELECT id, pipeline, rule_id, engine_outcome, failure_summary,
+                   target_selector, html_snippet
+              FROM page_a11y_findings
+             WHERE scan_id = ? AND id IN (SELECT value FROM json_each(?))
+            """,
+            (scan_id, json.dumps(list(finding_ids))),
+        )
+    }
+    if not page_image_ids:
+        return findings, {}
+    placed = conn.execute(
+        """
+        SELECT pi.id, pi.image_id, pi.alt_text, i.content_hash,
+               (SELECT a.ocr_text FROM analyses a
+                 WHERE a.image_id = i.id AND a.ocr_text <> ''
+                 ORDER BY a.analyzed_at DESC, a.id DESC LIMIT 1) AS text_in_image
+          FROM page_images pi
+          JOIN pages p ON p.id = pi.page_id
+          JOIN images i ON i.id = pi.image_id
+         WHERE p.scan_id = ? AND pi.id IN (SELECT value FROM json_each(?))
+        """,
+        (scan_id, json.dumps(list(page_image_ids))),
+    ).fetchall()
+    keys = issue_keys_for_images(conn, scan_id, sorted({int(row["image_id"]) for row in placed}))
+    images = {}
+    for row in placed:
+        key = keys.get(int(row["image_id"]))
+        images[int(row["id"])] = Facts(
+            issue_key=key,
+            kind=_kind(key, str(row["content_hash"])),
+            colors=None,
+            words=title_from(row["alt_text"], row["text_in_image"]) or "Image",
+        )
+    return findings, images
+
+
+def _finding_facts(row: Mapping[str, Any]) -> Facts:
+    key = finding_issue_key(row)
+    selector, snippet = str(row["target_selector"] or ""), str(row["html_snippet"] or "")
+    message = " ".join(str(row["failure_summary"] or "").split())
+    measured = _COLORS.search(message)
+    colors = (measured[1].lower(), measured[2].lower()) if measured else None
+    if colors is not None:
+        kind = _kind(key, *colors)
+    else:
+        target = recorded_target(selector)
+        if target is None:
+            tag, attributes = opening_tag(snippet)
+        else:
+            tag, attributes = str(target.get("name") or ""), recorded_attributes(target)
+        kind = _kind(key, message, tag.lower(), *sorted(attributes.get("class", "").split()))
+    return Facts(issue_key=key, kind=kind, colors=colors, words=element_title(selector, snippet))
+
+
+def _kind(*parts: str | None) -> str:
+    """A short name for what the parts say together: the same for the same parts."""
+    joined = "\n".join(part or "" for part in parts)
+    return hashlib.sha256(joined.encode("utf-8", errors="replace")).hexdigest()[:16]
+
+
+def confirmed_problems(
+    conn: sqlite3.Connection, scan_id: int, issue_key: str
+) -> list[ConfirmedProblem]:
+    """The problems a person confirmed for one issue type of a report, oldest first.
+
+    One for each element, as the inspector shows them: the same page, page
+    state, locator and code. An image is one for each place it is in. At most
+    :data:`MAX_CONFIRMED_PROBLEMS`.
+
+    Reviews are extra to a report, so a database whose review table is missing
+    or out of date (migrations not yet applied) gives none.
+    """
+    pipeline, _, rule = issue_key.partition(":")
+    rule = rule.partition(":")[0]
+    try:
+        reviews = conn.execute(
+            """
+            SELECT r.id, r.page_id, r.a11y_finding_id, r.page_image_id, r.title,
+                   p.url_normalized AS page_url, p.title AS page_title,
+                   a.revealed_state_key, a.target_selector, a.html_snippet
+              FROM occurrence_reviews r
+              JOIN pages p ON p.id = r.page_id
+              LEFT JOIN page_a11y_findings a ON a.id = r.a11y_finding_id
+             WHERE r.scan_id = ? AND r.decision = 'report'
+               AND CASE WHEN ? = 'image' THEN r.page_image_id IS NOT NULL
+                        ELSE a.pipeline = ? AND a.rule_id IN (?, 'semantic:' || ?) END
+             ORDER BY r.id
+            """,
+            (scan_id, pipeline, pipeline, rule, rule),
+        ).fetchall()
+        counted = conn.execute(
+            "SELECT repeat_of, page_id, COUNT(*) FROM occurrence_reviews "
+            "WHERE scan_id = ? AND decision = 'repeat' AND repeat_of IS NOT NULL "
+            "GROUP BY repeat_of, page_id",
+            (scan_id,),
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        log.warning("repeat_groups.unreadable", error=str(exc))
+        return []
+    findings, images = load_facts(
+        conn,
+        scan_id,
+        finding_ids=[row["a11y_finding_id"] for row in reviews if row["a11y_finding_id"]],
+        page_image_ids=[row["page_image_id"] for row in reviews if row["page_image_id"]],
+    )
+    elements: dict[tuple[Any, ...], list[tuple[sqlite3.Row, Facts]]] = defaultdict(list)
+    for row in reviews:
+        finding, image = row["a11y_finding_id"], row["page_image_id"]
+        facts = findings.get(finding) if finding is not None else images.get(image)
+        if facts is None or facts.issue_key != issue_key:
+            continue
+        code = " ".join(str(row["html_snippet"] or "").split())
+        same = (row["page_id"], image, row["revealed_state_key"], row["target_selector"], code)
+        elements[same].append((row, facts))
+    repeats: dict[int, dict[int, int]] = defaultdict(dict)
+    for problem, page_id, count in counted:
+        repeats[int(problem)][int(page_id)] = int(count)
+    problems = []
+    for confirmed in elements.values():
+        first, facts = confirmed[0]
+        rows = [row for row, _ in confirmed]
+        by_page: dict[int, int] = defaultdict(int)
+        for row in rows:
+            for page_id, count in repeats[int(row["id"])].items():
+                by_page[page_id] += count
+        problems.append(
+            ConfirmedProblem(
+                review_id=int(first["id"]),
+                review_ids=tuple(int(row["id"]) for row in rows),
+                page_id=int(first["page_id"]),
+                page_url=str(first["page_url"]),
+                page_title=first["page_title"],
+                title=next((str(row["title"]) for row in rows if row["title"]), ""),
+                words=facts.words,
+                kind=facts.kind,
+                colors=facts.colors,
+                a11y_finding_ids=tuple(
+                    int(row["a11y_finding_id"]) for row in rows if row["a11y_finding_id"]
+                ),
+                page_image_ids=tuple(
+                    int(row["page_image_id"]) for row in rows if row["page_image_id"]
+                ),
+                repeats=dict(by_page),
+            )
+        )
+    return problems[-MAX_CONFIRMED_PROBLEMS:]

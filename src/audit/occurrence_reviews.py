@@ -5,9 +5,9 @@ and answers "Is this a real problem?":
 
 * "Yes, confirm it" (``"report"``, a confirmed problem): the Excel files
   list it.
-* "Yes, but a repeat" (``"repeat"``): the same as one already confirmed, so
-  they leave it out. Which elements are repeats is the person's call; Axcess
-  does not decide it.
+* "Yes, but a repeat of …" (``"repeat"``): the same as one already confirmed,
+  so they leave it out. Which elements are repeats, and of which problem, is
+  the person's call; Axcess does not decide it.
 * "No, not a problem" (``"not_a_problem"``): they looked, and it is fine.
   Nothing in the Excel files mentions it, not even a count.
 
@@ -19,6 +19,16 @@ fact, so each follows the other (:func:`save_review`, :func:`set_status`): an
 answer that left the status at "New" would keep a false alarm out of the
 Excel files, and an open problem in all the rest. The developer's rule,
 2026-12-23: bring nothing marked "not a problem" into a report.
+
+A repeat names the confirmed problem it is the same as (``repeat_of``, that
+problem's review), because one issue type can hold several different problems
+and the LSA audit report counts the repeats of each. It names none when nobody
+said which: every repeat from before 2026-12-23, and one saved without it.
+Repeats follow their problem (:func:`_move_repeats_on`). A confirmed problem
+can have a title, a person's words for it in that report and in the list they
+choose from. Without one, the element's own words stand in
+(:mod:`audit.repeat_groups`); they are the page's, and never stored as a
+person's.
 
 One element can carry several occurrences of the issue under review (two
 rules on one element, or an image placed twice), so a save names every
@@ -39,14 +49,16 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import asdict, dataclass
 from typing import Any, Literal, get_args
 
 from audit.db import repo
 from audit.db.schema import write_batch
+from audit.element_words import MAX_TITLE_LENGTH
 from audit.logging import get_logger
 from audit.protected.redaction import redact_text
+from audit.repeat_groups import Facts, load_facts
 
 log = get_logger(__name__)
 
@@ -69,10 +81,17 @@ _NEW_PLACE = "The scan found this image in another place."
 #: an image, which has one status for every page of the report it is on.
 StatusTable = Literal["page_a11y_findings", "findings"]
 
+#: What a review is about, as its table names it: a rule-check occurrence, or
+#: an image in one place on a page.
+_Occurrence = tuple[Literal["a11y_finding_id", "page_image_id"], int]
+
 MAX_NOTES_LENGTH = 2000
 #: Occurrences one save may name. One element rarely carries more than a
 #: few; the bound keeps a request from touching a whole page.
 MAX_OCCURRENCES_PER_SAVE = 50
+#: Others on the page that one "yes" may include as repeats. A person saw them
+#: outlined, and left them ticked.
+MAX_REPEATS_PER_SAVE = 500
 
 
 class ReviewError(ValueError):
@@ -85,9 +104,48 @@ class ReviewScopeError(ReviewError):
 
 @dataclass(frozen=True)
 class OccurrenceReview:
+    id: int
     decision: Decision | None
     notes: str
+    #: What a person calls a confirmed problem. "" when nobody has.
+    title: str
+    #: For a repeat: the review of the confirmed problem it is the same as.
+    #: None when nobody said which.
+    repeat_of: int | None
     updated_at: str
+
+
+@dataclass(frozen=True)
+class ReviewState:
+    """What a review says, but for its notes."""
+
+    decision: Decision | None = None
+    title: str = ""
+    repeat_of: int | None = None
+
+
+@dataclass(frozen=True)
+class ReviewChange:
+    """What one save did to one occurrence's review."""
+
+    review_id: int
+    page_id: int
+    a11y_finding_id: int | None
+    page_image_id: int | None
+    before: ReviewState
+    after: ReviewState
+
+
+@dataclass(frozen=True)
+class SavedReview(OccurrenceReview):
+    """The review as stored, and every review in the report that the save changed.
+
+    That is more than the occurrences it named: those it included as repeats,
+    and the repeats that followed a problem somewhere else, also on other
+    pages. A screen shows what became of them, and can put each one back.
+    """
+
+    changed: tuple[ReviewChange, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -107,6 +165,14 @@ def normalize_notes(notes: str) -> str:
         raise ReviewError(f"Issue notes must be at most {MAX_NOTES_LENGTH:,} characters.")
     safe = redact_text(trimmed) if trimmed else ""
     return safe[:MAX_NOTES_LENGTH].rstrip()
+
+
+def normalize_title(title: str) -> str:
+    """A title on one line, trimmed, bounded and redacted as the notes are."""
+    line = " ".join(title.split())
+    if len(line) > MAX_TITLE_LENGTH:
+        raise ReviewError(f"A title must be at most {MAX_TITLE_LENGTH} characters.")
+    return redact_text(line)[:MAX_TITLE_LENGTH].rstrip()
 
 
 def _check_scope(
@@ -147,81 +213,294 @@ def save_review(
     *,
     scan_id: int,
     page_id: int,
-    a11y_finding_ids: list[int],
-    page_image_ids: list[int],
+    a11y_finding_ids: Collection[int],
+    page_image_ids: Collection[int],
     decision: Decision | Keep | None,
     notes: str | None,
-) -> OccurrenceReview:
+    title: str | None = None,
+    repeat_of: int | None = None,
+    repeat_a11y_finding_ids: Collection[int] = (),
+    repeat_page_image_ids: Collection[int] = (),
+) -> SavedReview:
     """Give every named occurrence this review, all or nothing.
 
-    ``notes=None`` sets the decision only: each occurrence keeps the notes
-    it has (a new review starts with none). The inspector's "Mark … as
-    repeats" uses it, so marking many elements never wipes their notes.
+    ``notes=None`` leaves the notes each occurrence has (a new review starts
+    with none), so putting an answer back never wipes them.
 
-    ``decision=KEEP`` saves the notes only: each occurrence keeps its
-    decision (a new review starts with none). The inspector saves notes as
-    they are typed, so an answer given in the meantime, here or in a list,
-    must not be taken back by them.
+    ``decision=KEEP`` leaves each occurrence's decision (a new review starts
+    with none). The inspector saves notes and titles as they are typed, so an
+    answer given in the meantime, here or in a list, must not be taken back by
+    them.
+
+    ``title`` names a confirmed problem; "" goes back to the element's own
+    words. Anything else has none.
+
+    ``repeat_of`` goes with ``"repeat"``: the review of the confirmed problem
+    it is the same as, on any page of the report. An occurrence of another
+    issue type on the same element names none.
+
+    ``repeat_a11y_finding_ids`` and ``repeat_page_image_ids`` are others on
+    this page that a "yes" includes, as repeats of the problem just confirmed,
+    or of the one ``repeat_of`` names. One that has an answer by now keeps it.
     """
-    a11y_ids = sorted(set(a11y_finding_ids))
-    image_ids = sorted(set(page_image_ids))
-    if not a11y_ids and not image_ids:
+    named = _occurrences(a11y_finding_ids, page_image_ids)
+    others = [
+        one
+        for one in _occurrences(repeat_a11y_finding_ids, repeat_page_image_ids)
+        if one not in named
+    ]
+    if not named:
         raise ReviewError("Name at least one occurrence to review.")
-    if len(a11y_ids) + len(image_ids) > MAX_OCCURRENCES_PER_SAVE:
+    if len(named) > MAX_OCCURRENCES_PER_SAVE:
         raise ReviewError(f"One save can cover at most {MAX_OCCURRENCES_PER_SAVE} occurrences.")
+    if len(others) > MAX_REPEATS_PER_SAVE:
+        raise ReviewError(f"One save can include at most {MAX_REPEATS_PER_SAVE} repeats.")
     if decision is not None and decision != KEEP and decision not in DECISIONS:
         raise ReviewError("Unknown decision.")
-    if decision == KEEP and notes is None:
-        raise ReviewError("Give an answer or issue notes to save.")
+    if decision == KEEP and notes is None and title is None:
+        raise ReviewError("Give an answer, a title or issue notes to save.")
+    if repeat_of is not None and decision != "repeat":
+        raise ReviewError("Only a repeat can name the problem that it repeats.")
+    if others and decision not in ("report", "repeat"):
+        raise ReviewError("Only a problem, or a repeat of one, can include repeats.")
     safe_notes = normalize_notes(notes) if notes is not None else None
+    safe_title = normalize_title(title) if title is not None else None
 
     with write_batch(conn, immediate=True):
         _check_scope(
             conn,
             scan_id=scan_id,
             page_id=page_id,
-            a11y_finding_ids=a11y_ids,
-            page_image_ids=image_ids,
+            a11y_finding_ids=_ids("a11y_finding_id", (*named, *others)),
+            page_image_ids=_ids("page_image_id", (*named, *others)),
         )
-        kept = decision == KEEP
-        for column, ids in (("a11y_finding_id", a11y_ids), ("page_image_id", image_ids)):
-            conn.executemany(
-                f"""
-                INSERT INTO occurrence_reviews (scan_id, page_id, {column}, decision, notes)
-                VALUES (?, ?, ?, ?, COALESCE(?, ''))
-                ON CONFLICT ({column}) WHERE {column} IS NOT NULL
-                DO UPDATE SET decision = CASE WHEN ? THEN decision ELSE excluded.decision END,
-                              notes = COALESCE(?, notes),
-                              updated_at = CURRENT_TIMESTAMP
-                """,  # noqa: S608, one of two fixed names
+        # Notes are saved as a person types, and change nothing else.
+        notes_only = decision == KEEP and title is None
+        before = {} if notes_only else _stored(conn, scan_id)
+        problems: dict[_Occurrence, int] = {}
+        if repeat_of is not None:
+            problems = {
+                one: stored.id
+                for one, stored in before.items()
+                if stored.id == repeat_of and stored.state.decision == "report"
+            }
+            if not problems:
+                raise ReviewError("A repeat must be of a confirmed problem in this report.")
+            if not named.isdisjoint(problems):
+                raise ReviewError("A problem cannot be a repeat of itself.")
+        _write(conn, scan_id, page_id, named, decision=decision, notes=safe_notes)
+        if decision == "report":
+            problems = {one: now.id for one, now in _stored(conn, scan_id).items() if one in named}
+        included = {
+            one for one in others if one not in before or before[one].state.decision is None
+        }
+        _write(conn, scan_id, page_id, included, decision="repeat", notes=None)
+        if decision == "repeat":
+            included |= named
+        repeats = _same_issue_type(conn, scan_id, problems, included)
+        if repeat_of is not None and named.isdisjoint(repeats):
+            raise ReviewError("A repeat must be of a problem of the same issue type.")
+        for (column, occurrence), problem in repeats.items():
+            conn.execute(
+                f"UPDATE occurrence_reviews SET repeat_of = ? WHERE {column} = ?",  # noqa: S608
+                (problem, occurrence),
+            )
+        if safe_title is not None and not _set_title(conn, named, safe_title):
+            raise ReviewError("Only a confirmed problem has a title. Confirm it first.")
+        if decision != KEEP:
+            _statuses_follow_answers(
+                conn,
+                scan_id=scan_id,
+                a11y_finding_ids=_ids("a11y_finding_id", named),
+                page_image_ids=_ids("page_image_id", named),
+            )
+        if decision not in (KEEP, "report"):
+            _move_repeats_on(
+                conn,
+                scan_id,
                 [
-                    (
-                        scan_id,
-                        page_id,
-                        occurrence,
-                        None if kept else decision,
-                        safe_notes,
-                        kept,
-                        safe_notes,
-                    )
-                    for occurrence in ids
+                    stored.id
+                    for one, stored in before.items()
+                    if one in named and stored.state.decision == "report"
                 ],
             )
-        if not kept:
-            _statuses_follow_answers(
-                conn, scan_id=scan_id, a11y_finding_ids=a11y_ids, page_image_ids=image_ids
-            )
+        after = {} if notes_only else _stored(conn, scan_id)
         # Read one back. What was left as it was can differ from one named
         # occurrence to the next, and the first one's stands for the save.
-        column, first = (
-            ("a11y_finding_id", a11y_ids[0]) if a11y_ids else ("page_image_id", image_ids[0])
+        column, first = min(named)
+        found = _read(conn, f"r.{column} = ?", (first,))
+        review = (found.findings or found.images)[first]
+    return SavedReview(**asdict(review), changed=_changes(before, after))
+
+
+@dataclass(frozen=True)
+class _Stored:
+    id: int
+    page_id: int
+    state: ReviewState
+
+
+def _changes(
+    before: Mapping[_Occurrence, _Stored], after: Mapping[_Occurrence, _Stored]
+) -> tuple[ReviewChange, ...]:
+    changed = []
+    for (column, occurrence), now in after.items():
+        was = before.get((column, occurrence))
+        change = ReviewChange(
+            review_id=now.id,
+            page_id=now.page_id,
+            a11y_finding_id=occurrence if column == "a11y_finding_id" else None,
+            page_image_id=occurrence if column == "page_image_id" else None,
+            before=was.state if was else ReviewState(),
+            after=now.state,
         )
-        row = conn.execute(
-            f"SELECT decision, notes, updated_at FROM occurrence_reviews "  # noqa: S608, fixed name
-            f"WHERE {column} = ?",
-            (first,),
-        ).fetchone()
-    return OccurrenceReview(decision=row[0], notes=str(row[1]), updated_at=str(row[2]))
+        if change.before != change.after:
+            changed.append(change)
+    return tuple(changed)
+
+
+def _occurrences(
+    a11y_finding_ids: Iterable[int], page_image_ids: Iterable[int]
+) -> set[_Occurrence]:
+    return {("a11y_finding_id", int(one)) for one in a11y_finding_ids} | {
+        ("page_image_id", int(one)) for one in page_image_ids
+    }
+
+
+def _ids(column: str, occurrences: Iterable[_Occurrence]) -> list[int]:
+    return sorted(one for of, one in occurrences if of == column)
+
+
+def _stored(conn: sqlite3.Connection, scan_id: int) -> dict[_Occurrence, _Stored]:
+    """Every review of the report, oldest first, by the occurrence it is about."""
+    stored: dict[_Occurrence, _Stored] = {}
+    for row in conn.execute(
+        "SELECT id, page_id, a11y_finding_id, page_image_id, decision, title, repeat_of "
+        "FROM occurrence_reviews WHERE scan_id = ? ORDER BY id",
+        (scan_id,),
+    ):
+        one: _Occurrence = (
+            ("a11y_finding_id", row[2]) if row[2] is not None else ("page_image_id", row[3])
+        )
+        stored[one] = _Stored(
+            id=row[0],
+            page_id=row[1],
+            state=ReviewState(decision=row[4], title=row[5], repeat_of=row[6]),
+        )
+    return stored
+
+
+def _write(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    page_id: int,
+    occurrences: Iterable[_Occurrence],
+    *,
+    decision: Decision | Keep | None,
+    notes: str | None,
+) -> None:
+    """Store an answer, notes or both. A new answer repeats nothing yet."""
+    kept = decision == KEEP
+    for column, occurrence in sorted(occurrences):
+        conn.execute(
+            f"""
+            INSERT INTO occurrence_reviews (scan_id, page_id, {column}, decision, notes)
+            VALUES (?, ?, ?, ?, COALESCE(?, ''))
+            ON CONFLICT ({column}) WHERE {column} IS NOT NULL
+            DO UPDATE SET decision = CASE WHEN ? THEN decision ELSE excluded.decision END,
+                          repeat_of = CASE WHEN ? THEN repeat_of END,
+                          notes = COALESCE(?, notes),
+                          updated_at = CURRENT_TIMESTAMP
+            """,  # noqa: S608, one of two fixed names
+            (
+                scan_id,
+                page_id,
+                occurrence,
+                None if kept else decision,
+                notes,
+                kept,
+                kept,
+                notes,
+            ),
+        )
+
+
+def _set_title(conn: sqlite3.Connection, occurrences: Iterable[_Occurrence], title: str) -> bool:
+    """Name the confirmed problem on these occurrences. False if it is not one."""
+    named = 0
+    for column, occurrence in occurrences:
+        named += conn.execute(
+            f"UPDATE occurrence_reviews SET title = ?, updated_at = CURRENT_TIMESTAMP "  # noqa: S608
+            f"WHERE {column} = ? AND decision = 'report'",
+            (title, occurrence),
+        ).rowcount
+    return named > 0
+
+
+def _facts(
+    conn: sqlite3.Connection, scan_id: int, occurrences: Collection[_Occurrence]
+) -> dict[_Occurrence, Facts]:
+    findings, images = load_facts(
+        conn,
+        scan_id,
+        finding_ids=_ids("a11y_finding_id", occurrences),
+        page_image_ids=_ids("page_image_id", occurrences),
+    )
+    return {
+        **{("a11y_finding_id", one): facts for one, facts in findings.items()},
+        **{("page_image_id", one): facts for one, facts in images.items()},
+    }
+
+
+def _same_issue_type(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    problems: Mapping[_Occurrence, int],
+    occurrences: Collection[_Occurrence],
+) -> dict[_Occurrence, int]:
+    """For each occurrence, the review of the first of ``problems`` of its issue type.
+
+    One with none is left out: a repeat of a contrast problem says nothing
+    about another rule that the same element breaks.
+    """
+    if not problems or not occurrences:
+        return {}
+    facts = _facts(conn, scan_id, [*problems, *occurrences])
+    first: dict[str | None, int] = {}
+    for one, review_id in problems.items():
+        first.setdefault(facts[one].issue_key, review_id)
+    return {
+        one: first[facts[one].issue_key] for one in occurrences if facts[one].issue_key in first
+    }
+
+
+def _move_repeats_on(conn: sqlite3.Connection, scan_id: int, gone: Collection[int]) -> None:
+    """Find a place for the repeats of problems that are no longer confirmed.
+
+    A problem that became a repeat takes its repeats with it. The repeats of
+    one that was taken back, or is no problem, go to the first confirmed
+    problem of the same kind, on the same page if there is one. With none they
+    are back to "not checked yet", because what they were the same as is not
+    there, and a report must not count them.
+    """
+    stored = _stored(conn, scan_id)
+    named = {now.state.repeat_of for now in stored.values() if now.state.decision == "repeat"}
+    left = {one: now for one, now in stored.items() if now.id in gone and now.id in named}
+    if not left:
+        return
+    confirmed = {one: now for one, now in stored.items() if now.state.decision == "report"}
+    facts = _facts(conn, scan_id, [*left, *confirmed])
+    for problem, was in left.items():
+        decision, repeat_of = was.state.decision, was.state.repeat_of
+        if decision != "repeat":
+            same = [now for one, now in confirmed.items() if facts[one].kind == facts[problem].kind]
+            same.sort(key=lambda now: (now.page_id != was.page_id, now.id))
+            decision, repeat_of = ("repeat", same[0].id) if same else (None, None)
+        conn.execute(
+            "UPDATE occurrence_reviews SET decision = ?, repeat_of = ?, "
+            "updated_at = CURRENT_TIMESTAMP WHERE repeat_of = ? AND decision = 'repeat'",
+            (decision, repeat_of, was.id),
+        )
 
 
 def _statuses_follow_answers(
@@ -419,15 +698,23 @@ def _answers_follow_status(
     column, occurrences = _REVIEWED_AS[table]
     rows = conn.execute(occurrences, (json.dumps(finding_ids),)).fetchall()
     if no:
+        confirmed = conn.execute(
+            f"SELECT scan_id, id FROM occurrence_reviews "  # noqa: S608, one of two fixed names
+            f"WHERE decision = 'report' AND {column} IN (SELECT value FROM json_each(?))",
+            (json.dumps([row[2] for row in rows]),),
+        ).fetchall()
         conn.executemany(
             f"""
             INSERT INTO occurrence_reviews (scan_id, page_id, {column}, decision)
             VALUES (?, ?, ?, 'not_a_problem')
             ON CONFLICT ({column}) WHERE {column} IS NOT NULL
-            DO UPDATE SET decision = excluded.decision, updated_at = CURRENT_TIMESTAMP
+            DO UPDATE SET decision = excluded.decision, repeat_of = NULL,
+                          updated_at = CURRENT_TIMESTAMP
             """,  # noqa: S608, one of two fixed names
             [tuple(row) for row in rows],
         )
+        for scan_id in {int(row[0]) for row in confirmed}:
+            _move_repeats_on(conn, scan_id, {int(row[1]) for row in confirmed if row[0] == scan_id})
     else:
         conn.executemany(
             f"""
@@ -441,52 +728,57 @@ def _answers_follow_status(
 def reviews_for_page(
     conn: sqlite3.Connection, *, scan_id: int, page_id: int
 ) -> tuple[dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
-    """This page's reviews, keyed by rule-check finding id and by page image id.
-
-    Reviews are extra to the page's evidence, so a database whose review
-    table is missing or out of date (migrations not yet applied) answers
-    with none rather than failing: the inspector must still show the page
-    and outline its elements.
-    """
-    by_finding: dict[int, dict[str, Any]] = {}
-    by_image: dict[int, dict[str, Any]] = {}
-    try:
-        rows = conn.execute(
-            "SELECT a11y_finding_id, page_image_id, decision, notes, updated_at "
-            "FROM occurrence_reviews WHERE scan_id = ? AND page_id = ?",
-            (scan_id, page_id),
-        ).fetchall()
-    except sqlite3.OperationalError as exc:
-        log.warning("occurrence_reviews.unreadable", error=str(exc))
-        return by_finding, by_image
-    for row in rows:
-        review = {"decision": row[2], "notes": str(row[3]), "updated_at": str(row[4])}
-        if row[0] is not None:
-            by_finding[int(row[0])] = review
-        else:
-            by_image[int(row[1])] = review
-    return by_finding, by_image
+    """This page's reviews, keyed by rule-check finding id and by page image id."""
+    reviews = _read(conn, "r.scan_id = ? AND r.page_id = ?", (scan_id, page_id))
+    return (
+        {one: asdict(review) for one, review in reviews.findings.items()},
+        {one: asdict(review) for one, review in reviews.images.items()},
+    )
 
 
 def reviews_for_scan(conn: sqlite3.Connection, scan_id: int) -> ScanReviews:
-    """Every review of one report, for the counts and exports that need them all.
+    """Every review of one report, for the counts and exports that need them all."""
+    return _read(conn, "r.scan_id = ?", (scan_id,))
 
-    Like :func:`reviews_for_page`, a database whose review table is missing
-    or out of date answers with none rather than failing.
+
+def _read(conn: sqlite3.Connection, where: str, values: tuple[int, ...]) -> ScanReviews:
+    """The reviews that ``where`` picks, in the order they were first saved.
+
+    A repeat names its problem only while that is a confirmed one. An older
+    Axcess on the same database would not have moved it on.
+
+    Reviews are extra to a page's evidence and to a report, so a database
+    whose review table is missing or out of date (migrations not yet applied)
+    answers with none rather than failing: the inspector must still show the
+    page and outline its elements.
     """
     by_finding: dict[int, OccurrenceReview] = {}
     by_image: dict[int, OccurrenceReview] = {}
     try:
         rows = conn.execute(
-            "SELECT a11y_finding_id, page_image_id, decision, notes, updated_at "
-            "FROM occurrence_reviews WHERE scan_id = ? ORDER BY id",
-            (scan_id,),
+            f"""
+            SELECT r.a11y_finding_id, r.page_image_id, r.id, r.decision, r.notes, r.title,
+                   CASE WHEN r.decision = 'repeat' THEN problem.id END, r.updated_at
+              FROM occurrence_reviews r
+              LEFT JOIN occurrence_reviews problem
+                ON problem.id = r.repeat_of AND problem.decision = 'report'
+             WHERE {where}
+             ORDER BY r.id
+            """,  # noqa: S608, a fixed clause
+            values,
         ).fetchall()
     except sqlite3.OperationalError as exc:
         log.warning("occurrence_reviews.unreadable", error=str(exc))
         return ScanReviews(findings=by_finding, images=by_image)
     for row in rows:
-        review = OccurrenceReview(decision=row[2], notes=str(row[3]), updated_at=str(row[4]))
+        review = OccurrenceReview(
+            id=int(row[2]),
+            decision=row[3],
+            notes=str(row[4]),
+            title=str(row[5]),
+            repeat_of=row[6],
+            updated_at=str(row[7]),
+        )
         if row[0] is not None:
             by_finding[int(row[0])] = review
         else:
