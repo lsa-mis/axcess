@@ -83,7 +83,7 @@ jobs:
         if: steps.ref.outputs.ref != ''
         with:
           ref: ${{ steps.ref.outputs.ref }}
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         if: steps.ref.outputs.ref != ''
         with:
           enable-cache: true
