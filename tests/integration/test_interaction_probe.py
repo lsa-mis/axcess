@@ -502,6 +502,35 @@ async def test_a_button_that_may_send_reaches_the_page_it_loads(browser) -> None
     ]
 
 
+async def test_a_link_whose_address_is_only_a_script_is_pressed(browser) -> None:  # type: ignore[no-untyped-def]
+    """The course site's menu lists each class as such a link (2026-12-23);
+    the crawler drops the address, so only a press leads to the class."""
+    context = await browser.new_context(service_workers="block")
+    html = """<title>To do</title>
+      <a href="javascript:void(0)"
+        onclick="history.pushState({}, '', '/class/1')">Economics</a>
+      <a href="JavaScript:;" onclick="document.body.dataset.gone = 1">Remove class</a>
+      <a href="/ordinary" onclick="document.body.dataset.followed = 1">Calendar</a>"""
+
+    async def site(route):  # type: ignore[no-untyped-def]
+        await route.fulfill(status=200, content_type="text/html", body=html)
+
+    await context.route("**/*", site)
+    page = await context.new_page()
+    try:
+        await page.goto("https://class.fixture.test/todo")
+        result = await InteractionProbe(axe=_NoopAxe(), settle_ms=50).run(page)  # type: ignore[arg-type]
+        assert "https://class.fixture.test/class/1" in result.urls
+        assert await page.evaluate(
+            "[document.body.dataset.gone, document.body.dataset.followed]"
+        ) == [
+            None,
+            None,
+        ]
+    finally:
+        await context.close()
+
+
 async def test_nothing_is_sent_unless_it_was_chosen_or_to_another_site(browser) -> None:  # type: ignore[no-untyped-def]
     sent, urls, _ = await _course(browser, may_send=None)
     assert sent == [] and not any("work." in url for url in urls)

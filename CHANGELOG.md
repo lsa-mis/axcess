@@ -412,6 +412,9 @@ merge.
 
 ### Fixed
 
+- Click-Through presses links that run a script instead of naming a page
+  (`href="javascript:void(0)"`). It skipped them, so a scan could miss every
+  page behind one, such as a class listed in a course site's menu.
 - Reports: the table's columns keep their widths from one page of sites to
   the next. They moved by up to 35px when a page had a longer address or a
   different rule check. The table also no longer has a scroll bar of its

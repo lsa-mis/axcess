@@ -149,13 +149,17 @@ DEFAULT_BLOCKED_LABELS: tuple[str, ...] = (
 )
 
 # Native and explicitly semantic controls, including controls implemented as
-# placeholder anchors. Real links remain the crawler's responsibility.
+# placeholder anchors. Real links remain the crawler's responsibility. A link
+# whose address is only a script ("javascript:void(0)") is not one: the crawler
+# drops it, so nobody pressed it. A real course site lists each class that way
+# in its menu, and a scan from its To Do page never reached one (2026-12-23).
 _CANDIDATE_SELECTOR = (
     'button, input[type="button"], input[type="checkbox"], input[type="radio"], '
     '[role="button"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], '
     '[role="menuitemradio"], [role="treeitem"], [role="option"], '
     '[role="switch"], [role="checkbox"], [role="radio"], '
-    "details > summary, [aria-expanded], [aria-haspopup], [onclick], [tabindex]"
+    "details > summary, [aria-expanded], [aria-haspopup], [onclick], [tabindex], "
+    'a[href^="javascript:" i]'
 )
 
 # Every link in a revealed state: its resolved address and an approximate
@@ -215,8 +219,9 @@ _DESCRIBE_JS = (
   const style = getComputedStyle(el);
   if (unusable(el)) return null;
   const anchor = el.closest('a');
+  const address = (anchor?.getAttribute('href') || '').trim();
   if (anchor && (anchor.hasAttribute('download') ||
-      !['', '#'].includes(anchor.getAttribute('href') || ''))) return null;
+      !(['', '#'].includes(address) || /^javascript:/i.test(address)))) return null;
   const tag = el.tagName.toLowerCase();
   const role = el.getAttribute('role') || '';
   // Focusable widget containers and focus targets are not themselves
@@ -227,7 +232,8 @@ _DESCRIBE_JS = (
       'button, input[type="button"], input[type="checkbox"], input[type="radio"], ' +
       '[role="button"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], ' +
       '[role="menuitemradio"], [role="treeitem"], [role="option"], [role="switch"], ' +
-      '[role="checkbox"], [role="radio"], summary, [aria-expanded], [aria-haspopup], [onclick]'
+      '[role="checkbox"], [role="radio"], summary, [aria-expanded], [aria-haspopup], ' +
+      '[onclick], a[href^="javascript:" i]'
   )) {
     if (['input', 'textarea', 'select'].includes(tag) || el.isContentEditable) return null;
     if (style.cursor !== 'pointer' && !el.parentElement?.closest(
