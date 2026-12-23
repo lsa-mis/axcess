@@ -105,6 +105,20 @@ jobs:
             echo "== $dir"
             (cd "$dir" && npm audit --package-lock-only --omit=dev --audit-level=high)
           done
+      - name: Electron (what the desktop app runs in)
+        # npm lists Electron as a build tool, so the step above leaves it out,
+        # yet the app ships it. Only Electron's own advisories count here: the
+        # real build tools have some too, and never reach a person's computer.
+        working-directory: desktop
+        run: |
+          npm audit --package-lock-only --json > "$RUNNER_TEMP/desktop.json" || true
+          jq -r 'if .vulnerabilities then . else error("npm audit gave no answer") end
+            | .vulnerabilities.electron.via[]? | objects
+            | select(.severity == "high" or .severity == "critical")
+            | "\(.severity): \(.title) \(.range) \(.url)"' \
+            "$RUNNER_TEMP/desktop.json" > "$RUNNER_TEMP/electron.txt"
+          cat "$RUNNER_TEMP/electron.txt"
+          test ! -s "$RUNNER_TEMP/electron.txt"
 
   python-tests:
     name: Unit, quality and route tests
