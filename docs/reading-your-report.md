@@ -595,6 +595,11 @@ Use it for a problem you find by hand, too.
 A best practice is not a WCAG failure. **Notes** says "Best practice" for it,
 and AI agent data says that there is no WCAG criterion.
 
+One best practice does name a criterion: a focused control hidden behind a
+sticky bar, when the scan checked WCAG 2.1. Its criterion, 2.4.11, is new in
+WCAG 2.2. **Notes** says that WCAG 2.1 does not require it, and `what_is_wrong`
+in AI agent data says why.
+
 If Axcess could not tell what an image with words is for, the row links W3C's
 alt text decision tree. Follow it, and choose a WCAG criterion if one fits,
 such as 1.1.1 for an image with no alt text.

@@ -569,30 +569,37 @@ export const EXPORT_FORMAT_HINT: Record<ExportFormat, string> = {
  * occurrence that is not a problem is not counted here, as it is not in the
  * files (the developer's rule, 2026-12-23).
  *
- * With nothing to report, it says the files will be empty and how to confirm a
- * problem, in the names the screens use (docs/plain-language.md rule 9:
- * messages say what happened and what to do). Once every occurrence is
- * checked, nothing is left to do, so it says only what the files will hold.
+ * The number is what a person confirmed, not what each file lists (AGENTS.md,
+ * Interface language rule 5: accurate to the code). Rejected: "Both files
+ * list only the 1 occurrence…". Once that one is Fixed, the LSA audit report
+ * lists none (EXPORT_SCOPE_NOTE). "Nothing else" is true of both files.
+ *
+ * With nothing to report, it says the files will be empty, what is left out
+ * all the same, and how to confirm a problem, in the names the screens use
+ * (docs/plain-language.md rule 9: messages say what happened and what to do).
+ * Once every occurrence is checked, nothing is left to do, so it says only
+ * what the files will hold.
  * Without the counts (a server started before they existed), it still says
  * what the files hold.
  */
 export function exportReviewText(review: ReviewCounts | undefined): string {
   if (!review) return "Both files list only the problems a person confirmed.";
   const { to_report, repeats, not_checked } = review;
-  if (to_report === 0 && not_checked > 0) {
-    return "No problem is confirmed yet, so both files will list no issues. To confirm one, open an issue type, open one of its pages, then choose “Yes, confirm it” under Manual review.";
-  }
-  const leftOut = [
+  const counts = [
     repeats > 0 && `${repeats.toLocaleString()} ${repeats === 1 ? "repeat" : "repeats"}`,
     not_checked > 0 && `${not_checked.toLocaleString()} not checked yet`,
   ].filter(Boolean);
+  const leftOut = counts.length > 0 ? ` Left out: ${counts.join(" and ")}.` : "";
+  if (to_report === 0) {
+    return not_checked > 0
+      ? `No problem is confirmed yet, so both files will list no issues.${leftOut} To confirm one, open an issue type, open one of its pages, then choose “Yes, confirm it” under Manual review.`
+      : `No problem was confirmed, so both files will list no issues.${leftOut}`;
+  }
   return (
-    (to_report === 0
-      ? "No problem was confirmed, so both files will list no issues."
-      : to_report === 1
-        ? "Both files list only the 1 occurrence a person confirmed as a problem."
-        : `Both files list only the ${to_report.toLocaleString()} occurrences a person confirmed as problems.`) +
-    (leftOut.length > 0 ? ` Left out: ${leftOut.join(" and ")}.` : "")
+    (to_report === 1
+      ? "A person confirmed 1 occurrence as a problem."
+      : `A person confirmed ${to_report.toLocaleString()} occurrences as problems.`) +
+    ` Both files list nothing else.${leftOut}`
   );
 }
 

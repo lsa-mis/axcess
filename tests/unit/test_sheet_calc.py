@@ -34,6 +34,11 @@ def calc() -> Calculator:
         ("=IFERROR(INDEX($A$1:$B$3,1,MATCH(3,$A$1:$B$1,0)),0)", 3),
         ("=COUNTA(A1:A3)", 2),
         ('=COUNTIF(A1:A3,"pear")', 1),
+        ('=COUNTIF(B1:B3,"<>")', 2),
+        # Only the rows that meet both tests: Pear has nothing beside it.
+        ('=COUNTIFS(A1:A3,"apple",B1:B3,"<>")', 1),
+        ('=COUNTIFS(A1:A3,"pear",B1:B3,"<>")', 0),
+        ('=COUNTIFS(A1:A3,"<>",B1:B3,"<>")', 1),
         ("=B1-SUM(B1:B3)", -4),
         ("=B1/B3", 0.75),
         ("='Other page'!B2", "from another sheet"),
@@ -50,6 +55,9 @@ def test_errors_stay_errors_until_iferror_catches_them(calc: Calculator) -> None
     assert isinstance(calc.value("Main", "C1"), SheetError)
     ws["C1"].value = '=IFERROR(B1/B2&"","no")'
     assert calc.value("Main", "C1") == "no"
+    # COUNTIFS compares ranges place by place, so they must be the same shape.
+    ws["C1"].value = '=COUNTIFS(A1:A3,"apple",B1:B2,"<>")'
+    assert isinstance(calc.value("Main", "C1"), SheetError)
 
 
 def test_a_link_shows_its_words_and_keeps_its_address(calc: Calculator) -> None:

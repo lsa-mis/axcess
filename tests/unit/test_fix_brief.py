@@ -154,6 +154,27 @@ def test_issue_type_cap_adds_a_cut_short_notice(
     assert f"/app/scans/{scan_id}/issues) by impact" in brief
 
 
+def test_the_cut_short_notice_offers_no_other_file(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A coding agent would open it, and only the brief is made for one.
+
+    The JSON keeps element locators whole, so it can hold a private value that
+    the brief takes out. It does not mark scanned text as data either.
+    """
+    monkeypatch.setattr(fix_brief, "MAX_ISSUE_TYPES", 1)
+    scan_id = _scan(tmp_db)
+    page = _page(tmp_db, scan_id, "https://shop.example/")
+    for rule in ("rule-one", "rule-two"):
+        _finding(tmp_db, scan_id, page, rule, target='input[data-owner="owner@example.org"]')
+
+    brief = _brief(tmp_db, scan_id)
+
+    assert "**Cut short:** this brief shows 1 of 2 open issue types." in brief
+    assert "owner@example.org" not in brief
+    assert "/export/" not in brief and "report export" not in brief
+
+
 def test_total_size_cap_stops_adding_issue_types(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -29,11 +29,16 @@ playwright_async = pytest.importorskip("playwright.async_api")
 expect = playwright_async.expect
 
 _FORMATS = ("LSA audit report (Excel)", "ITS technical review (Excel)")
-_NOTHING_TO_REPORT = (
-    "No problem is confirmed yet, so both files will list no issues. "
-    "To confirm one, open an issue type, open one of its pages, then choose "
-    "“Yes, confirm it” under Manual review."
-)
+
+
+def _nothing_to_report(not_checked: int) -> str:
+    """The panel's words while no problem is confirmed."""
+    return (
+        "No problem is confirmed yet, so both files will list no issues. "
+        f"Left out: {not_checked} not checked yet. "
+        "To confirm one, open an issue type, open one of its pages, then choose "
+        "“Yes, confirm it” under Manual review."
+    )
 
 
 # One rule with two flagged elements on the seeded report's first page.
@@ -52,6 +57,12 @@ async def _open_by_keyboard(page: Any) -> Any:
     await page.keyboard.press("ArrowDown")
     await expect(trigger).to_have_attribute("aria-expanded", "true")
     return trigger
+
+
+async def _review_counts(page: Any, base: str, scan_id: int) -> dict[str, int]:
+    answer = await page.request.get(f"{base}/api/scans/{scan_id}/issues")
+    counts: dict[str, int] = (await answer.json())["review_counts"]
+    return counts
 
 
 async def _panel_axe(page: Any) -> None:
@@ -83,13 +94,17 @@ async def test_panel_says_what_each_download_delivers(
     await expect(panel.get_by_role("button")).to_have_count(0)
     # Each link's name is its label alone; the format and the size are its
     # description, so a links list stays short. Nobody has reviewed the seeded
-    # report, so the description says too that the file will list no issues.
+    # report, so the description says too that the file will list no issues,
+    # and how many occurrences nobody has checked.
+    counts = await _review_counts(page, base, scan_id)
+    assert (counts["to_report"], counts["repeats"]) == (0, 0) and counts["not_checked"] > 0
+    nothing_to_report = _nothing_to_report(counts["not_checked"])
     for name in _FORMATS:
         link = panel.get_by_role("link", name=name, exact=True)
         await expect(link).to_have_accessible_description(
-            re.compile(re.escape(_NOTHING_TO_REPORT) + r".* about \d+(\.\d)? (B|KB|MB)$")
+            re.compile(re.escape(nothing_to_report) + r".* about \d+(\.\d)? (B|KB|MB)$")
         )
-    await expect(panel).to_contain_text(_NOTHING_TO_REPORT)
+    await expect(panel).to_contain_text(nothing_to_report)
     # The seeded scan's expert review is unfinished.
     await expect(panel).to_contain_text("each file is marked DRAFT")
     await expect(panel).to_contain_text(
@@ -129,9 +144,7 @@ async def test_panel_counts_what_a_person_checked(
     finally:
         conn.close()
     page = await new_page()
-    counts = (await (await page.request.get(f"{base}/api/scans/{scan_id}/issues")).json())[
-        "review_counts"
-    ]
+    counts = await _review_counts(page, base, scan_id)
     assert (counts["to_report"], counts["repeats"]) == (1, 1)
     assert counts["not_checked"] > 0  # the seeded images
 
@@ -139,7 +152,7 @@ async def test_panel_counts_what_a_person_checked(
     await _open_by_keyboard(page)
     panel = page.get_by_role("group", name=f"Export Report #{scan_id}")
     await expect(panel).to_contain_text(
-        "Both files list only the 1 occurrence a person confirmed as a problem. "
+        "A person confirmed 1 occurrence as a problem. Both files list nothing else. "
         f"Left out: 1 repeat and {counts['not_checked']} not checked yet."
     )
     await expect(panel).not_to_contain_text("No problem is confirmed")
@@ -189,7 +202,8 @@ async def test_the_count_follows_a_review_without_a_reload(
     await page.evaluate("window.__sameDocument = true")
     await _open_by_keyboard(page)
     panel = page.get_by_role("group", name=f"Export Report #{scan_id}")
-    await expect(panel).to_contain_text(_NOTHING_TO_REPORT)
+    counts = await _review_counts(page, base, scan_id)
+    await expect(panel).to_contain_text(_nothing_to_report(counts["not_checked"]))
     await page.keyboard.press("Escape")
 
     # "Open an issue type, open one of its pages, then choose “Yes, confirm it”
@@ -213,7 +227,7 @@ async def test_the_count_follows_a_review_without_a_reload(
     await page.wait_for_url("**/issues")
     await _open_by_keyboard(page)
     await expect(panel).to_contain_text(
-        "Both files list only the 1 occurrence a person confirmed as a problem."
+        "A person confirmed 1 occurrence as a problem. Both files list nothing else."
     )
     assert await page.evaluate("window.__sameDocument") is True
 

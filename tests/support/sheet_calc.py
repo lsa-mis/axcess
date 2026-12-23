@@ -72,6 +72,14 @@ def _same(left: Any, right: Any) -> bool:
     return type(left) is not str and type(right) is not str and left == right
 
 
+def _meets(cell: Any, wanted: Any) -> bool:
+    """The test COUNTIF and COUNTIFS apply: plain text, or "<>" for a cell with something in it."""
+    if wanted == "<>":
+        return cell is not None
+    assert not set("*?~<>=") & set(_text(wanted)), 'only plain text and "<>"'
+    return cell is not None and _same(cell, wanted)
+
+
 def _divide(left: Any, right: Any) -> float:
     if _number(right) == 0:
         raise SheetError("#DIV/0!")
@@ -231,8 +239,16 @@ class _Formula:
 
     @staticmethod
     def _countif(cells: Grid, wanted: Any) -> int:
-        assert not set("*?~<>=") & set(_text(wanted)), "only plain text"
-        return sum(cell is not None and _same(cell, wanted) for row in cells for cell in row)
+        return sum(_meets(cell, wanted) for row in cells for cell in row)
+
+    @staticmethod
+    def _countifs(*pairs: Any) -> int:
+        """The places where every range meets its own test: range, test, range, test."""
+        ranges, tests = pairs[::2], pairs[1::2]
+        if len({(len(cells), len(cells[0])) for cells in ranges}) != 1:
+            raise SheetError("#VALUE!")  # Ranges of different shapes.
+        flat = [[cell for row in cells for cell in row] for cells in ranges]
+        return sum(all(map(_meets, place, tests)) for place in zip(*flat, strict=True))
 
     @staticmethod
     def _sum(cells: Grid) -> float:
