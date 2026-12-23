@@ -43,6 +43,7 @@ import {
   pageEvidencePath,
   Select, StatusMessage } from "../components/ui";
 import { useAiRemoved } from "../hooks/useAiSetup";
+import { usePreferences } from "../hooks/usePreferences";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { cn } from "../lib/cn";
 import { suggestIssueNotes } from "../lib/suggestedNotes";
@@ -70,9 +71,10 @@ import {
   type Target,
   type Unreachable,
 } from "../lib/highlightTargets";
+import type { InspectorDrawer } from "../lib/preferences";
 import { checkFingerprint, looksDifferent } from "../lib/styleFingerprint";
 import { withSavedFrames } from "../lib/savedFrames";
-import { OPENS_NEW_WINDOW } from "../lib/terms";
+import { INSPECTOR_DRAWER_LABEL, OPENS_NEW_WINDOW } from "../lib/terms";
 import { decisionsChanged } from "../statusDecision";
 
 type TabId = "page" | "dom";
@@ -1009,7 +1011,9 @@ export default function InspectorRoute() {
   // developer's request, 2026-12-15; it said screen reader users gain most,
   // since every extra press costs them more). The first time, all are
   // closed, as the developer chose on 2026-11-27, so the page copy starts
-  // near the top.
+  // near the top. Settings can name one that is open on every page instead
+  // (2026-12-23, lib/settingsCatalog.ts); another one the reader opens then
+  // stays open until they inspect another page.
   // From 2026-12-01 to 2026-12-03 Element information opened by itself when
   // the page hid the element, because the reason sat only in that closed
   // section and under the copy. Since the "Where the highlight is" note
@@ -1024,7 +1028,11 @@ export default function InspectorRoute() {
   // as when the page hid it (the developer's request, 2026-12-03; see the
   // note's comment in the View bar).
   const noteStandsOut = elementHidden || drawsNoBox(currentElement?.where ?? null);
-  const [openDrawer, setOpenDrawer] = useState(() => readOpenDrawer());
+  const { inspectorDrawer } = usePreferences();
+  const [openDrawer, setOpenDrawer] = useState(() => drawerOpenFirst(inspectorDrawer));
+  // This component stays when the address changes to another page, and Search
+  // can change the setting from here.
+  useEffect(() => setOpenDrawer(drawerOpenFirst(inspectorDrawer)), [page, inspectorDrawer]);
   const chooseDrawer = (key: string) => {
     setOpenDrawer(key);
     try {
@@ -1645,7 +1653,7 @@ export default function InspectorRoute() {
   // issue type or the page state, and show in both.
   const elementDrawers = tab === "page" || domShared;
   const drawers: Array<{
-    key: string;
+    key: keyof typeof INSPECTOR_DRAWER_LABEL;
     id: string;
     name: string;
     label: ReactNode;
@@ -1656,9 +1664,9 @@ export default function InspectorRoute() {
     drawers.push({
       key: "guidance",
       id: "inspect-guidance",
-      name: "Issue guidance",
+      name: INSPECTOR_DRAWER_LABEL.guidance,
       icon: Lightbulb,
-      label: "Issue guidance",
+      label: INSPECTOR_DRAWER_LABEL.guidance,
       content: <IssueGuidance detail={issueDetail} />,
     });
   }
@@ -1666,13 +1674,14 @@ export default function InspectorRoute() {
     drawers.push({
       key: "evidence",
       id: "inspect-evidence",
-      name: "Scan evidence",
+      name: INSPECTOR_DRAWER_LABEL.evidence,
       icon: ScanEye,
       // The count is part of the button's name ("Scan evidence 9
       // occurrences"), right after the words it counts.
       label: (
         <>
-          Scan evidence <span className="font-normal">{`${evidenceCount} occurrence${evidenceCount === 1 ? "" : "s"}`}</span>
+          {INSPECTOR_DRAWER_LABEL.evidence}{" "}
+          <span className="font-normal">{`${evidenceCount} occurrence${evidenceCount === 1 ? "" : "s"}`}</span>
         </>
       ),
       content: (
@@ -1693,9 +1702,9 @@ export default function InspectorRoute() {
     drawers.push({
       key: "ai",
       id: "inspect-ai",
-      name: "AI analysis assistant",
+      name: INSPECTOR_DRAWER_LABEL.ai,
       icon: Sparkles,
-      label: "AI analysis assistant",
+      label: INSPECTOR_DRAWER_LABEL.ai,
       content: (
         <>
           {suggestions && (
@@ -1722,11 +1731,11 @@ export default function InspectorRoute() {
     drawers.push({
       key: "review",
       id: "inspect-review",
-      name: "Manual review",
+      name: INSPECTOR_DRAWER_LABEL.review,
       icon: ClipboardCheck,
       label: (
         <>
-          Manual review
+          {INSPECTOR_DRAWER_LABEL.review}
           {notesFailed && (
             <>
               <span className="sr-only">, </span>
@@ -1771,9 +1780,9 @@ export default function InspectorRoute() {
     drawers.push({
       key: "element",
       id: "inspect-element",
-      name: "Element information",
+      name: INSPECTOR_DRAWER_LABEL.element,
       icon: Info,
-      label: "Element information",
+      label: INSPECTOR_DRAWER_LABEL.element,
       content: (
         <ElementInformation
           element={currentElement}
@@ -3577,7 +3586,9 @@ function withStyle(html: string, css: string, marker = "data-axcess-check-layout
 
 const OPEN_DRAWER_KEY = "axcess.inspect.drawer";
 
-function readOpenDrawer(): string {
+/** What a page opens with: what Settings names, or the last one used ("" for none). */
+function drawerOpenFirst(choice: InspectorDrawer): string {
+  if (choice !== "last") return choice;
   try {
     return localStorage.getItem(OPEN_DRAWER_KEY) ?? "";
   } catch {

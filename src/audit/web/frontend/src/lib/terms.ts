@@ -441,6 +441,19 @@ export const CHECK_LABEL: Record<DetectionPipeline, string> = {
 };
 
 /**
+ * What the page inspector can open above the page, by its key there
+ * (routes/Inspector.tsx): the words on its buttons, and in Settings on the
+ * choice of the one that is open first.
+ */
+export const INSPECTOR_DRAWER_LABEL = {
+  guidance: "Issue guidance",
+  evidence: "Scan evidence",
+  ai: "AI analysis assistant",
+  review: "Manual review",
+  element: "Element information",
+} as const;
+
+/**
  * What a person can answer to "Is this a real problem?", about an element in
  * the page inspector (ElementReview). With no answer it is "not checked yet".
  * Which elements are repeats is the person's call.

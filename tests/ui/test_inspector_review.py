@@ -869,6 +869,56 @@ async def test_drawers_open_one_at_a_time_and_are_remembered(
     assert not violations, _render_violations(violations)
 
 
+async def test_settings_choose_the_drawer_that_is_open_first(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Settings can name one drawer to open on every page (2026-12-23).
+
+    It starts as "Last one used", which the test above covers. With Manual
+    review chosen, a page opens with it, whatever was open before. Another
+    drawer the reader opens stays open from one element to the next. Changed
+    in Search, over the inspector, the choice shows at once.
+    """
+    base, scan_id = live_server
+    page_id = seed(seeded_db[0], scan_id, CAPTURE, RULE, FINDINGS)
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/settings", wait_until="networkidle")
+    first = page.get_by_role("radiogroup", name="Open first in the page inspector")
+    await expect(first.get_by_role("radio", name="Last one used")).to_be_checked()
+    await first.get_by_role("radio", name="Manual review").check()
+
+    await page.goto(
+        f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:{RULE}",
+        wait_until="networkidle",
+    )
+    review = _drawer_button(page, "Manual review")
+    element = _drawer_button(page, "Element information")
+    await expect(review).to_have_attribute("aria-expanded", "true")
+    await expect(_question(page)).to_be_visible()
+
+    await element.click()
+    await _step(page, "Next element").click()
+    await expect(_place(page)).to_contain_text("Flagged element 2 of 2")
+    await expect(element).to_have_attribute("aria-expanded", "true")
+    await page.reload(wait_until="networkidle")
+    await expect(review).to_have_attribute("aria-expanded", "true")
+    await expect(element).to_have_attribute("aria-expanded", "false")
+
+    await (
+        page.get_by_role("complementary", name="Primary")
+        .get_by_role("button", name="Search everything (Cmd+K)", exact=True)
+        .click()
+    )
+    search = page.get_by_role("dialog", name="Search everything")
+    await search.get_by_role("textbox", name="Search").fill("open first")
+    label = "Open first in the page inspector"
+    await search.get_by_role("option", name=re.compile(f"^{label}: Scan evidence")).click()
+    await expect(search.get_by_role("status")).to_have_text(f"{label} is now Scan evidence.")
+    await page.keyboard.press("Escape")
+    await expect(_drawer_button(page, "Scan evidence")).to_have_attribute("aria-expanded", "true")
+    await expect(review).to_have_attribute("aria-expanded", "false")
+
+
 async def test_scan_evidence_shows_all_occurrences_on_request(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:

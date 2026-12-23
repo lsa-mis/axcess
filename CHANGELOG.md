@@ -10,6 +10,9 @@ merge.
 
 ### Added
 
+- Settings, **Workspace**: **Open first in the page inspector** chooses what
+  is open above every page you inspect, such as **Manual review**. It starts
+  as **Last one used**, which works as before.
 - New scan: under **Check the documents the pages link to**, choose how many
   documents the scan downloads with **Maximum documents to download** (200
   unless changed, up to 20,000), or turn on **Download every document it

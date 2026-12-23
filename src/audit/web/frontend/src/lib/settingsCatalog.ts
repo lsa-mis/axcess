@@ -5,6 +5,7 @@
  */
 import type { CSSProperties } from "react";
 import type { Preferences } from "./preferences";
+import { INSPECTOR_DRAWER_LABEL } from "./terms";
 
 /**
  * One choice. `preview` draws the label the way the choice looks: a text
@@ -19,6 +20,8 @@ export interface Setting<K extends keyof Preferences = keyof Preferences> {
   label: string;
   description: string;
   options: ReadonlyArray<Option<Preferences[K]>>;
+  /** The choices are too long to sit beside the words: under them at every width. */
+  choicesBelow?: boolean;
 }
 
 /** Keeps each row's options typed against its own key. */
@@ -301,6 +304,37 @@ export const SETTING_SECTIONS: ReadonlyArray<{ id: string; title: string; settin
           { value: "open", label: "Open" },
           { value: "collapsed", label: "Icons only" },
         ],
+      }),
+      /*
+       * The developer's request, 2026-12-23: someone who reviews page after
+       * page can start each one in Manual review, whatever they looked at
+       * last. "Last one used" is how the inspector worked before, so it is
+       * still the default. It is also the way to start with nothing open:
+       * close the open one.
+       *
+       * Rejected: a "keep open" pin on each button in the inspector. The
+       * choice is made once, and five more buttons would be in front of the
+       * page for everyone who uses a keyboard or a screen reader.
+       *
+       * The AI analysis assistant is left out, because most pages have none
+       * and nothing would open. The choices have the words of the buttons in
+       * the inspector (SC 3.2.4 Consistent Identification, Level AA). The
+       * label needs no word for these parts of the page: the interface has
+       * none, and "drawer" (docs/plain-language.md) is not one to guess.
+       */
+      setting({
+        key: "inspectorDrawer",
+        label: "Open first in the page inspector",
+        description:
+          "Choose what is open above the page when you inspect it. Last one used opens what you left open.",
+        options: [
+          { value: "last", label: "Last one used" },
+          { value: "guidance", label: INSPECTOR_DRAWER_LABEL.guidance },
+          { value: "evidence", label: INSPECTOR_DRAWER_LABEL.evidence },
+          { value: "review", label: INSPECTOR_DRAWER_LABEL.review },
+          { value: "element", label: INSPECTOR_DRAWER_LABEL.element },
+        ],
+        choicesBelow: true,
       }),
       // Where "Don’t show again" on that message is undone (ImageParts.tsx).
       setting({
