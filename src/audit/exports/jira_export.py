@@ -183,7 +183,8 @@ def _summary(finding: ExportFinding) -> str:
         return f"WCAG 1.4.5: image of text, {hint}"
     if finding.has_svg_text:
         return f"WCAG 1.4.5: inline SVG with visible text ({finding.severity})"
-    return f"WCAG 1.4.5: text in image, {finding.severity} ({finding.image_url})"
+    where = f" ({finding.image_url})" if finding.image_url else ""
+    return f"WCAG 1.4.5: text in image, {finding.severity}{where}"
 
 
 def _description(finding: ExportFinding) -> str:
@@ -198,7 +199,7 @@ def _description(finding: ExportFinding) -> str:
     if finding.vlm_classification:
         lines.append(f"**Classification:** {finding.vlm_classification}")
     lines.append(f"**Alt adequacy:** {finding.alt_adequacy}")
-    lines.append(f"**Image URL:** {finding.image_url}")
+    lines.append(f"**Image URL:** {finding.image_url or 'not saved'}")
     if finding.ocr_text:
         lines.append(f"**OCR text:** {finding.ocr_text}")
     if finding.vlm_rationale:
@@ -213,7 +214,12 @@ def _description(finding: ExportFinding) -> str:
     for occ in finding.occurrences:
         alt = "(missing)" if occ.alt_text is None else occ.alt_text or "(empty)"
         fold = " (above fold)" if occ.above_fold else ""
-        lines.append(f"  - {occ.page_url}, alt={alt!r}{fold}")
+        # Only where it is not the one above: a logo can be on hundreds of pages.
+        # A drawing in the page's code has none, only a marker that names the page.
+        address = ""
+        if occ.image_url != finding.image_url and not finding.has_svg_text:
+            address = f", image URL: {occ.image_url or 'not saved'}"
+        lines.append(f"  - {occ.page_url}, alt={alt!r}{fold}{address}")
 
     lines.append("")
     lines.append(f"Review locally: {finding.ui_url}")

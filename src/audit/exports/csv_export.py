@@ -78,7 +78,15 @@ def render_csv(scan: ExportScan) -> str:
 
     for finding in scan.findings:
         if not finding.occurrences:
-            writer.writerow(_image_row(finding, page_url="", alt_text=None, above_fold=False))
+            writer.writerow(
+                _image_row(
+                    finding,
+                    page_url="",
+                    alt_text=None,
+                    above_fold=False,
+                    image_url=finding.image_url,
+                )
+            )
             continue
         for occ in finding.occurrences:
             writer.writerow(
@@ -87,6 +95,7 @@ def render_csv(scan: ExportScan) -> str:
                     page_url=occ.page_url,
                     alt_text=occ.alt_text,
                     above_fold=occ.above_fold,
+                    image_url=occ.image_url,
                 )
             )
 
@@ -104,6 +113,7 @@ def _image_row(
     page_url: str,
     alt_text: str | None,
     above_fold: bool,
+    image_url: str,
 ) -> list[str]:
     return [
         "image_of_text",
@@ -119,7 +129,7 @@ def _image_row(
         finding.alt_adequacy,
         "" if alt_text is None else alt_text,
         "true" if above_fold else "false",
-        finding.image_url,
+        image_url,
         finding.content_hash,
         _one_line(finding.ocr_text),
         "" if finding.ocr_confidence is None else f"{finding.ocr_confidence:.2f}",

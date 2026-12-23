@@ -91,6 +91,7 @@ from audit.exports.json_export import render_json
 from audit.exports.lsa_report import render_lsa_report
 from audit.exports.markdown_report import render_markdown
 from audit.exports.redaction import redact_export, scan_locators
+from audit.image_addresses import address_sql, fill_older_reports, first_address_sql
 from audit.labels import (
     CHECK_LABEL,
     CLICK_THROUGH,
@@ -1163,6 +1164,29 @@ def create_app(
         log_path = configure_logging(log_dir=get_settings().log_dir)
         if log_path is not None:
             get_logger(__name__).info("logging.file_ready", path=str(log_path))
+
+    # Reports from before Axcess saved the address each page has for an image
+    # get it from their pages' saved code (audit/image_addresses.py). That runs
+    # beside the server, so the app opens at once. Until a report is done, its
+    # images are shown with the address they had before.
+    stop_filling = threading.Event()
+    address_fill: asyncio.Task[None] | None = None
+
+    @app.on_event("startup")
+    async def _fill_image_addresses() -> None:
+        nonlocal address_fill
+        stop_filling.clear()
+        address_fill = asyncio.create_task(
+            asyncio.to_thread(fill_older_reports, get_conn, stop_filling)
+        )
+
+    @app.on_event("shutdown")
+    async def _stop_filling_image_addresses() -> None:
+        """Quitting Axcess stops it after a few pages. The next start does the rest."""
+        stop_filling.set()
+        if address_fill is not None:
+            with contextlib.suppress(Exception):
+                await address_fill
 
     @app.on_event("startup")
     async def _start_protected_retention_worker() -> None:
@@ -3933,11 +3957,12 @@ def create_app(
     def api_finding_detail(finding_id: int) -> JSONResponse:
         with get_conn() as conn:
             row = conn.execute(
-                """
+                f"""
                 SELECT f.id, f.scan_id, f.status, f.severity, f.priority_score,
                        f.remediation_hint, f.wcag_criterion,
                        i.id AS image_id, i.content_hash, i.blob_path, i.mime,
-                       i.width, i.height, i.has_svg_text, i.src_url_canonical,
+                       i.width, i.height, i.has_svg_text,
+                       {first_address_sql(conn)} AS src_url_canonical,
                        a.ocr_text, a.ocr_confidence, a.vlm_classification,
                        a.vlm_rationale
                   FROM findings f
@@ -3948,7 +3973,7 @@ def create_app(
                     CASE WHEN a.vlm_classification IS NOT NULL THEN 0 ELSE 1 END,
                     a.analyzed_at DESC
                  LIMIT 1
-                """,
+                """,  # noqa: S608, a fixed string
                 (finding_id,),
             ).fetchone()
             if row is None:
@@ -3962,7 +3987,7 @@ def create_app(
                       FROM page_images pi
                       JOIN pages p ON p.id = pi.page_id
                      WHERE pi.image_id = ? AND p.scan_id = ?
-                     ORDER BY pi.position
+                     ORDER BY pi.position, pi.id
                     """,
                     (row["image_id"], row["scan_id"]),
                 ).fetchall()
@@ -6604,7 +6629,17 @@ def _query_findings(
         clauses.append("a.vlm_classification = ?")
         params.append(filters["classification"])
     if filters["q"]:
-        clauses.append("(i.src_url_canonical LIKE ? OR a.ocr_text LIKE ? OR pi.alt_text LIKE ?)")
+        # The addresses and alt texts the image has on this report's own pages.
+        # The image can be in other reports too, with others.
+        clauses.append(
+            f"""(a.ocr_text LIKE ? OR EXISTS (
+                SELECT 1
+                  FROM page_images pi
+                  JOIN pages p ON p.id = pi.page_id
+                 WHERE pi.image_id = i.id AND p.scan_id = f.scan_id
+                   AND ({address_sql(conn)} LIKE ? OR pi.alt_text LIKE ?)
+            ))"""  # noqa: S608, a fixed string
+        )
         like = f"%{filters['q']}%"
         params.extend([like, like, like])
     where = " AND ".join(clauses)
@@ -6614,7 +6649,6 @@ def _query_findings(
           FROM findings f
           JOIN images i ON i.id = f.image_id
           LEFT JOIN analyses a ON a.image_id = i.id
-          LEFT JOIN page_images pi ON pi.image_id = i.id
          WHERE {where}
     """  # noqa: S608  # `where` built from a closed enum list, not user input
     total = int(conn.execute(count_sql, params).fetchone()["n"])
@@ -6628,7 +6662,6 @@ def _query_findings(
           FROM findings f
           JOIN images i ON i.id = f.image_id
           LEFT JOIN analyses a ON a.image_id = i.id
-          LEFT JOIN page_images pi ON pi.image_id = i.id
          WHERE {where}
          ORDER BY f.priority_score DESC, f.id ASC
          LIMIT ? OFFSET ?
@@ -6640,10 +6673,13 @@ def _query_findings(
     findings: list[dict[str, Any]] = []
     for r in rows:
         item = dict(r)
+        # Sample occurrence for scannable context on the card. The address
+        # shown is the image's address there.
+        sample = samples.get(int(r["image_id"]))
+        if sample:
+            item["src_url_canonical"] = sample["image_url"]
         item["src_url_short"] = _short_url(item["src_url_canonical"])
         item["alt_adequacy"] = None
-        # Sample occurrence for scannable context on the card.
-        sample = samples.get(int(r["image_id"]))
         item["sample_alt"] = sample["alt_text"] if sample else None
         item["sample_page"] = sample["page_url"] if sample else None
         findings.append(item)
@@ -6671,14 +6707,16 @@ def _sample_occurrences(
         placeholders = ",".join("?" * len(chunk))
         rows = conn.execute(
             f"""
-            SELECT image_id, alt_text, page_url FROM (
+            SELECT image_id, alt_text, page_url, image_url FROM (
                 SELECT pi.image_id, pi.alt_text, p.url_normalized AS page_url,
+                       {address_sql(conn)} AS image_url,
                        ROW_NUMBER() OVER (
                            PARTITION BY pi.image_id
-                           ORDER BY pi.above_fold DESC, pi.position ASC
+                           ORDER BY pi.above_fold DESC, pi.position ASC, pi.id ASC
                        ) AS rank
                   FROM page_images pi
                   JOIN pages p ON p.id = pi.page_id
+                  JOIN images i ON i.id = pi.image_id
                  WHERE pi.image_id IN ({placeholders}) AND p.scan_id = ?
             ) WHERE rank = 1
             """,  # noqa: S608, placeholders are bound parameters, not values
@@ -6688,6 +6726,7 @@ def _sample_occurrences(
             out[int(row["image_id"])] = {
                 "alt_text": row["alt_text"],
                 "page_url": row["page_url"],
+                "image_url": row["image_url"],
             }
     return out
 

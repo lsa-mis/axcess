@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from audit.analyzer.alfa_evidence import normalize_finding
+from audit.image_addresses import address_sql, fill_report
 from audit.synthesizer.alt_compare import AltAdequacy, compare, worst
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion, stored_wcag_version
 
@@ -32,6 +33,9 @@ class ExportOccurrence:
     alt_text: str | None
     above_fold: bool
     position: int
+    #: The address this page has for the image, or empty when its saved code
+    #: does not have the image there (:mod:`audit.image_addresses`).
+    image_url: str
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,7 @@ class ExportFinding:
     ocr_text: str | None
     ocr_confidence: float | None
     remediation_hint: str | None
+    #: The address at the first of ``occurrences``. Others can have their own.
     image_url: str
     content_hash: str
     mime: str | None
@@ -164,6 +169,7 @@ def collect_scan(
     ).fetchone()
     if scan_row is None:
         raise ValueError(f"Scan {scan_id} not found")
+    fill_report(conn, scan_id)
 
     # Pull the conformance target out of the stored config (best-effort —
     # an unparseable / missing config falls back to the default "AA").
@@ -363,7 +369,9 @@ def _collect_findings(
                     float(row["ocr_confidence"]) if row["ocr_confidence"] is not None else None
                 ),
                 remediation_hint=row["remediation_hint"],
-                image_url=str(row["src_url_canonical"]),
+                image_url=(
+                    occurrences[0].image_url if occurrences else str(row["src_url_canonical"])
+                ),
                 content_hash=str(row["content_hash"]),
                 mime=row["mime"],
                 has_svg_text=bool(row["has_svg_text"]),
@@ -394,11 +402,12 @@ def _collect_occurrences_for_images(
         rows = conn.execute(
             f"""
             SELECT pi.image_id, pi.page_id, pi.alt_text, pi.above_fold, pi.position,
-                   p.url_normalized AS page_url
+                   p.url_normalized AS page_url, {address_sql(conn)} AS image_url
               FROM page_images pi
               JOIN pages p ON p.id = pi.page_id
+              JOIN images i ON i.id = pi.image_id
              WHERE pi.image_id IN ({placeholders}) AND p.scan_id = ?
-             ORDER BY pi.image_id, pi.position
+             ORDER BY pi.image_id, pi.position, pi.id
             """,  # noqa: S608, placeholders are bound parameters, not values
             (*chunk, scan_id),
         ).fetchall()
@@ -410,6 +419,7 @@ def _collect_occurrences_for_images(
                     alt_text=r["alt_text"],
                     above_fold=bool(r["above_fold"]),
                     position=int(r["position"]),
+                    image_url=str(r["image_url"]),
                 )
             )
     return by_image

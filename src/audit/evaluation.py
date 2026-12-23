@@ -11,6 +11,7 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+import zlib
 from collections import defaultdict
 from typing import Any
 
@@ -20,6 +21,7 @@ from audit.analyzer.alfa_states import screenshot_focused
 from audit.analyzer.semantic.extractor import locate_ordinals
 from audit.extractor.html_images import locate_image_refs
 from audit.extractor.svg_text import locate_inline_svg_text
+from audit.image_addresses import address_sql
 from audit.labels import MANUAL_RESULT_LABEL
 from audit.web import image_findings_queries
 
@@ -494,16 +496,17 @@ def get_page_evidence(
     images = [
         dict(row)
         for row in conn.execute(
-            """
+            f"""
             SELECT pi.id AS occurrence_id, pi.image_id, pi.alt_text, pi.context_snippet,
-                   pi.position, pi.above_fold, i.content_hash, i.src_url_canonical, i.mime,
+                   pi.position, pi.above_fold, i.content_hash,
+                   {address_sql(conn)} AS src_url_canonical, i.mime,
                    a.ocr_text, a.vlm_classification, a.vlm_rationale
               FROM page_images pi
               JOIN images i ON i.id = pi.image_id
               LEFT JOIN analyses a ON a.image_id = i.id
              WHERE pi.page_id = ?
              ORDER BY pi.position, a.analyzed_at DESC
-            """,
+            """,  # noqa: S608, a fixed string
             (page_id,),
         ).fetchall()
     ]
@@ -564,7 +567,11 @@ def get_page_evidence(
 
 
 def saved_copy(conn: sqlite3.Connection, page_id: int) -> tuple[bytes, str] | None:
-    """The page as the scan read it, and the address it was read at; None if not kept."""
+    """The page as the scan read it, and the address it was read at.
+
+    None if it was not kept, or is damaged. ``gzip`` raises any of the three
+    below, by where the damage is.
+    """
     row = conn.execute(
         "SELECT rendered_html, final_url, url_normalized FROM pages WHERE id = ?", (page_id,)
     ).fetchone()
@@ -572,7 +579,7 @@ def saved_copy(conn: sqlite3.Connection, page_id: int) -> tuple[bytes, str] | No
         return None
     try:
         body = gzip.decompress(row["rendered_html"])
-    except (OSError, EOFError):
+    except (OSError, EOFError, zlib.error):
         return None
     return body, str(row["final_url"] or row["url_normalized"])
 

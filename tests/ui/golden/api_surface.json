@@ -1128,8 +1128,14 @@
       "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
       "starlette.exceptions.HTTPException": "http_exception_handler"
     },
-    "on_startup": ["_configure_scan_logging", "_start_protected_retention_worker", "_start_suggestion_worker"],
+    "on_startup": [
+      "_configure_scan_logging",
+      "_fill_image_addresses",
+      "_start_protected_retention_worker",
+      "_start_suggestion_worker"
+    ],
     "on_shutdown": [
+      "_stop_filling_image_addresses",
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
       "_stop_protected_retention_worker",
@@ -2280,8 +2286,14 @@
       "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
       "starlette.exceptions.HTTPException": "http_exception_handler"
     },
-    "on_startup": ["_configure_scan_logging", "_start_protected_retention_worker", "_start_suggestion_worker"],
+    "on_startup": [
+      "_configure_scan_logging",
+      "_fill_image_addresses",
+      "_start_protected_retention_worker",
+      "_start_suggestion_worker"
+    ],
     "on_shutdown": [
+      "_stop_filling_image_addresses",
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
       "_stop_protected_retention_worker",
@@ -3418,8 +3430,14 @@
       "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
       "starlette.exceptions.HTTPException": "http_exception_handler"
     },
-    "on_startup": ["_configure_scan_logging", "_start_protected_retention_worker", "_start_suggestion_worker"],
+    "on_startup": [
+      "_configure_scan_logging",
+      "_fill_image_addresses",
+      "_start_protected_retention_worker",
+      "_start_suggestion_worker"
+    ],
     "on_shutdown": [
+      "_stop_filling_image_addresses",
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
       "_stop_protected_retention_worker",
@@ -4570,8 +4588,14 @@
       "fastapi.exceptions.WebSocketRequestValidationError": "websocket_request_validation_exception_handler",
       "starlette.exceptions.HTTPException": "http_exception_handler"
     },
-    "on_startup": ["_configure_scan_logging", "_start_protected_retention_worker", "_start_suggestion_worker"],
+    "on_startup": [
+      "_configure_scan_logging",
+      "_fill_image_addresses",
+      "_start_protected_retention_worker",
+      "_start_suggestion_worker"
+    ],
     "on_shutdown": [
+      "_stop_filling_image_addresses",
       "_stop_running_crawl",
       "_end_waiting_sign_ins",
       "_stop_protected_retention_worker",

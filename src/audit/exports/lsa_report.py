@@ -140,11 +140,11 @@ beside its row, as a small copy of the file the scan saved, and opens the
 original (:mod:`audit.exports.pictures` makes the copy and the link):
 
 * **On Issues Overview, under the issue type's name**: those of the places the
-  row lists, small (:func:`_overview_pictures`). People look there first. For a
-  day they were only on the issue type's own sheet, and the developer did not
-  find them (2026-12-23). A picture lies on top of the cells, and under a name
-  is the one place in a row that no text needs: a name is short, and the row is
-  tall.
+  row lists, small, each with its place's number (:func:`_overview_pictures`).
+  People look there first. For a day they were only on the issue type's own
+  sheet, and the developer did not find them (2026-12-23). A picture lies on top
+  of the cells, and under a name is the one place in a row that no text needs: a
+  name is short, and the row is tall.
 * **On the issue type's own sheet, all of them, larger**, in the "Image" column,
   under the words for where the image is. The image ZIP's sheet has its
   previews in a column of that name too. An issue type with a picture has a
@@ -154,7 +154,9 @@ original (:mod:`audit.exports.pictures` makes the copy and the link):
   picture under them open the same address. Google Sheets drops a link on a
   picture (tried 2026-12-23), so in it only the words do. "Image address" was
   the link before. It is text now, to read or copy, because two links side by
-  side would do the same thing.
+  side would do the same thing. The address is the one that page has for the
+  image, not where a scan first found the file, which can be another site
+  (:mod:`audit.image_addresses`).
 * **A rule check's place** gets its image by the exact address, as it gets a
   suggested alt text. Its sheet has the column only when it has a picture.
 * **None in a redacted copy.** Private details in a picture cannot be found and
@@ -563,8 +565,8 @@ IMAGE_PLACE_HEADERS = (
 _PLACE_HEADER_ROW = _HEADER_ROW
 # Said right above the header, where a person would sort the rows.
 _PICTURES_STAY = "In Google Sheets, pictures do not follow their rows when you sort or filter."
-# The most a picture takes of Issues Overview, in pixels: as wide as its column
-# has room for. The issue type's own sheet has it larger.
+# The most a picture and its number take of Issues Overview, in pixels: as wide
+# as the column has room for. The issue type's own sheet has it larger.
 _OVERVIEW_PICTURE = (210, 140)
 _PLACE_WIDTHS: dict[str, float] = {
     "Place": 8,
@@ -1553,9 +1555,18 @@ def _fills_in(r: int, last_detail_row: int) -> dict[str, str]:
 def _overview_pictures(ws: Worksheet, r: int, issue: _Issue, cells: Mapping[str, str]) -> None:
     """The pictures of the places a row lists, small, one under another below its name.
 
-    Of those places only, and in their order, so the second picture is never
-    taken for the second place when it is another's. A picture opens the
-    original image; the name above it still opens the issue type's own sheet.
+    A picture opens the original image; the name above it still opens the issue
+    type's own sheet.
+
+    Each has its place's number, written as "Page Link / Locations" writes it. A
+    place may have no picture, and with no number the next one's was taken for
+    it: the second picture, for the third place. The alt text has the number too
+    (WCAG 2.2 SC 1.3.1 Info and Relationships, Level A). It is drawn in the
+    picture, though SC 1.4.5 Images of Text (Level AA) asks for real text where
+    that can do the job: a cell's text cannot stand beside a picture. Rejected:
+    the numbers after the name, in its cell, which then no longer reads as a
+    name; and a stand-in picture for a place that has none, which tells a reader
+    nothing and is one more thing for a screen reader to say.
 
     The row gets a set height, or a picture could lie over the next one. Such a
     row does not grow with its text, as the others do, so it is tall enough for
@@ -1571,7 +1582,11 @@ def _overview_pictures(ws: Worksheet, r: int, issue: _Issue, cells: Mapping[str,
     for number, (place, picture) in enumerate(listed, start=1):
         if picture is None:
             continue
-        small = picture.within(_OVERVIEW_PICTURE)
+        small = (
+            picture.numbered(number, _OVERVIEW_PICTURE)
+            if len(issue.places) > 1
+            else picture.within(_OVERVIEW_PICTURE)
+        )
         add_picture(
             ws,
             f"{_COL[column]}{r}",

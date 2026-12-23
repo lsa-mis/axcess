@@ -3447,7 +3447,7 @@ function ScanEvidence({
               Text in the image: “{shorten(normalizeWhitespace(image.ocr_text), 160)}”
             </p>
           )}
-          {image.locator?.kind !== "svg" && !image.src_url_canonical.startsWith("inline-svg:") && (
+          {image.locator?.kind !== "svg" && image.src_url_canonical && !image.src_url_canonical.startsWith("inline-svg:") && (
             <code className="mt-0.5 block overflow-x-auto whitespace-nowrap rounded-2xs border border-border bg-surface px-2 py-1 text-2xs text-fg">
               {image.locator?.candidate ?? image.src_url_canonical}
             </code>
