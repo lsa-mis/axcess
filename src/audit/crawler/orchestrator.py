@@ -1641,14 +1641,15 @@ def build_search_explorer(
     )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _PageLinks:
-    """The links of one visited page, and what says how deep the page is."""
+    """The links of one visited page, and how deep the page is."""
 
     # The page's own address, and the one it sent the browser to, if any.
     addresses: tuple[str, ...]
-    # The depth its job was queued with.
-    queued_at: int
+    # The depth its job was queued with, then the one its links were last
+    # followed from.
+    depth: int
     # Where the links were read, for the log.
     source: str
     links: tuple[str, ...]
@@ -1696,7 +1697,7 @@ class _WorkerContext:
     sitemap_read: asyncio.Event = field(default_factory=lambda: _set_event())
     sitemap_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     sitemap_queued: bool = False
-    # Pages at the last depth, visited before the sitemaps had been read.
+    # Pages visited before the sitemaps had been read (_follow_nearer_pages).
     before_sitemap: list[_PageLinks] = field(default_factory=list)
     # Whether the site can still be reached. A page that fails to load is
     # checked against it before it is recorded; when the site cannot be
@@ -2670,13 +2671,11 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     # (_consider_url applies both limits).
     page = _PageLinks(
         addresses=(url,) if landing is None else (url, landing),
-        queued_at=depth,
+        depth=depth,
         source=result.url,
         links=_links_on(result),
     )
-    if depth >= ctx.config.max_depth and not ctx.sitemap_read.is_set():
-        # Too deep as far as the crawl knows, but the sitemaps can still say
-        # that this page is nearer: _queue_sitemap_pages looks at it again.
+    if not ctx.sitemap_read.is_set():
         ctx.before_sitemap.append(page)
     await _enqueue_children(ctx, page)
 
@@ -2694,7 +2693,7 @@ def _shortest_depth(ctx: _WorkerContext, page: _PageLinks) -> int:
         crawl_coverage.get_known(ctx.conn, scan_id=ctx.scan_id, url=address)
         for address in page.addresses
     ]
-    return min([page.queued_at, *(state.min_depth for state in known if state is not None)])
+    return min([page.depth, *(state.min_depth for state in known if state is not None)])
 
 
 # Upper bound on the rendered HTML retained per page (uncompressed bytes).
@@ -2841,9 +2840,25 @@ async def _enqueue_children(ctx: _WorkerContext, page: _PageLinks) -> None:
     not queued (``_consider_url``). Calling it again for the same page queues
     nothing twice.
     """
-    depth = _shortest_depth(ctx, page) + 1
+    page.depth = _shortest_depth(ctx, page)
     for link in page.links:
-        await _consider_url(ctx, link, depth=depth, via="link", source=page.source)
+        await _consider_url(ctx, link, depth=page.depth + 1, via="link", source=page.source)
+
+
+async def _follow_nearer_pages(ctx: _WorkerContext) -> None:
+    """Follow the links of pages again that turned out to be nearer to the start.
+
+    The first pages are visited while the sitemaps are still being read. When
+    these put such a page nearer, its links are nearer too, and so are the
+    pages behind them, visited or not: some were refused as too deep and are
+    within the limit after all. Each turn lowers a depth, so this ends. No page
+    is loaded again.
+    """
+    while nearer := [
+        page for page in ctx.before_sitemap if _shortest_depth(ctx, page) < page.depth
+    ]:
+        for page in nearer:
+            await _enqueue_children(ctx, page)
 
 
 async def _consider_url(
@@ -2950,6 +2965,9 @@ async def _read_sitemap_pages(
     page. Each sitemap file takes its own turn of the host's rate limit, like
     a page. A failure here only loses the sitemap; the crawl goes on from
     links. ``ctx.sitemap_read`` is set however it ends.
+
+    What the sitemaps list can put pages visited by then nearer to the start,
+    so their links are looked at once more (``_follow_nearer_pages``).
     """
     try:
         info = await ctx.robots.get_info(seed_url)
@@ -2972,10 +2990,13 @@ async def _read_sitemap_pages(
                 new += 1
         ctx.summary.pages_from_sitemap += new
         log.info("crawl.sitemaps_read", listed=len(urls), new=new)
+        await _follow_nearer_pages(ctx)
     except Exception as exc:
         log.warning("crawl.sitemap_failed", error_type=type(exc).__name__)
     finally:
+        # At once after the last look, so no page visited in between is missed.
         ctx.sitemap_read.set()
+        ctx.before_sitemap.clear()
 
 
 def _reads_sitemaps(config: CrawlConfig) -> bool:
@@ -3020,12 +3041,6 @@ async def _queue_sitemap_pages(ctx: _WorkerContext) -> None:
         ctx.sitemap_queued = True
         if ctx.config.max_depth < _SITEMAP_DEPTH:
             return
-        # Links first here too: a page the sitemaps turned out to put nearer
-        # to the start can have links that are within the limit after all.
-        for page in ctx.before_sitemap:
-            if _shortest_depth(ctx, page) < ctx.config.max_depth:
-                await _enqueue_children(ctx, page)
-        ctx.before_sitemap.clear()
         queued = 0
         for url in crawl_coverage.sitemap_not_visited(ctx.conn, scan_id=ctx.scan_id):
             job_id = queue.enqueue(

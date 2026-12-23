@@ -15,6 +15,8 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
+
 from audit.crawler import orchestrator, url_policy
 from audit.crawler.fetcher import FetchResult
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, _LazyJs, _WorkerContext
@@ -95,13 +97,15 @@ class _Limiter:
         yield
 
 
-def _site(conn: sqlite3.Connection, pages: dict[str, tuple[str, str]]) -> _WorkerContext:
-    """A crawl with a depth limit of 2, of a site with these pages.
+def _site(
+    conn: sqlite3.Connection, pages: dict[str, tuple[str, str]], *, max_depth: int = 2
+) -> _WorkerContext:
+    """A crawl of a site with these pages.
 
     Each page is given as where the browser ends up, and the one page it
     links to.
     """
-    ctx = _context(conn, _scan(conn), max_depth=2, image_extraction_enabled=False)
+    ctx = _context(conn, _scan(conn), max_depth=max_depth, image_extraction_enabled=False)
 
     async def fetch(url: str) -> FetchResult:
         ends_at, link = pages[url.removeprefix(SEED)]
@@ -116,15 +120,32 @@ def _site(conn: sqlite3.Connection, pages: dict[str, tuple[str, str]]) -> _Worke
 
 
 async def _learn(ctx: _WorkerContext, page: str, *, via: crawl_coverage.Via) -> None:
-    """The crawl learns of a page: from a link at the last depth, or the sitemap."""
+    """The crawl learns of a page: from a link two steps in, or from the sitemap."""
     depth = 2 if via == "link" else orchestrator._SITEMAP_DEPTH
     await orchestrator._consider_url(ctx, SEED + page, depth=depth, via=via, source=via)
 
 
 async def _visit_next(ctx: _WorkerContext) -> None:
     job = queue.lease(ctx.conn, orchestrator.JOB_KIND, 60, scan_id=ctx.scan_id)
-    assert job is not None and job.payload["depth"] == 2
+    assert job is not None
     await orchestrator._process_job(ctx, job)
+
+
+async def _sitemap_is_read(
+    ctx: _WorkerContext, monkeypatch: pytest.MonkeyPatch, *pages: str
+) -> None:
+    """The crawl's reader finds these pages in the sitemap, and ends."""
+
+    async def listed(*_args: Any, **_kwargs: Any) -> list[str]:
+        return [SEED + page for page in pages]
+
+    async def get_info(_url: str) -> SimpleNamespace:
+        return SimpleNamespace(sitemaps=[])
+
+    monkeypatch.setattr(orchestrator, "read_site_sitemaps", listed)
+    ctx.robots = cast(Any, SimpleNamespace(get_info=get_info))
+    await orchestrator._read_sitemap_pages(ctx, cast(Any, None), SEED)
+    assert ctx.sitemap_read.is_set()
 
 
 def _queued(ctx: _WorkerContext) -> dict[str, int]:
@@ -144,11 +165,11 @@ async def test_a_sitemap_read_while_a_page_waits_shortens_its_route(
 
     await _visit_next(ctx)
 
-    assert _queued(ctx).get("c.html") == 2
+    assert _queued(ctx) == {"b.html": 2, "c.html": 2}
 
 
 async def test_a_sitemap_read_after_a_page_was_visited_shortens_its_route(
-    tmp_db: sqlite3.Connection,
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PR #99 review: a long sitemap can still be read when its pages are done."""
     ctx = _site(tmp_db, {"b.html": ("b.html", "c.html"), "d.html": ("d.html", "e.html")})
@@ -159,12 +180,29 @@ async def test_a_sitemap_read_after_a_page_was_visited_shortens_its_route(
     await _visit_next(ctx)
     assert _queued(ctx) == {"b.html": 2, "d.html": 2}
 
-    await _learn(ctx, "b.html", via="sitemap")
-    ctx.sitemap_read.set()
-    await orchestrator._queue_sitemap_pages(ctx)
+    await _sitemap_is_read(ctx, monkeypatch, "b.html")
 
     # Not the link of d.html: no sitemap says that page is nearer.
     assert _queued(ctx) == {"b.html": 2, "d.html": 2, "c.html": 2}
+
+
+async def test_a_page_the_sitemap_puts_nearer_brings_the_ones_behind_it_nearer(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #99 review: c.html was visited too, and the depth of its link stayed."""
+    pages = {"b.html": ("b.html", "c.html"), "c.html": ("c.html", "d.html")}
+    ctx = _site(tmp_db, pages, max_depth=3)
+    ctx.sitemap_read.clear()
+    await _learn(ctx, "b.html", via="link")
+    await _visit_next(ctx)
+    await _visit_next(ctx)
+    assert _queued(ctx) == {"b.html": 2, "c.html": 3}
+
+    await _sitemap_is_read(ctx, monkeypatch, "b.html")
+    await orchestrator._queue_sitemap_pages(ctx)
+
+    # One step to b.html, two to c.html, three to d.html.
+    assert _queued(ctx) == {"b.html": 2, "c.html": 3, "d.html": 3}
 
 
 async def test_a_redirect_to_a_page_in_the_sitemap_is_as_near_as_that_page(
