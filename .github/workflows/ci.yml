@@ -196,7 +196,10 @@ jobs:
   accessibility:
     name: Accessibility and Playwright UI suites
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 622 tests take about 30 minutes here, and installing the browser has
+    # taken up to 5 more (2026-12-23). The old limit of 30 cut a run off at
+    # 96%, with nothing failed.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
