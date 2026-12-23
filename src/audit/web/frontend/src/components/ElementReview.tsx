@@ -53,8 +53,10 @@ type Undo = {
   emptied: boolean;
 };
 
-/** What a problem is called now, by the ID of one of its reviews. ``other``: when it is not known. */
-type Named = (id: number, other: string) => string;
+/** What a problem is called now, by the ID of one of its reviews. ``other``:
+ *  when it is not known. ``itself``: for the element it is, which needs no
+ *  number to tell it from another problem of that name. */
+type Named = (id: number, other: string, itself?: boolean) => string;
 
 /** What the last press did, said while the reader is on the element ``at``. */
 type Outcome = {
@@ -372,9 +374,9 @@ export default function ElementReview({
   const answer = pressed ? pressed.answer : decision;
   const repeats = pressed ? pressed.of : decision === "repeat" ? problem : null;
   const names = problemNames(problems);
-  const named: Named = (id, other) => {
+  const named: Named = (id, other, itself = false) => {
     const found = problems.find(({ ids }) => ids.includes(id));
-    return (found && names.get(found.id)) ?? other;
+    return (found && (itself ? problemName(found) : names.get(found.id))) ?? other;
   };
 
   // Others that a "yes" includes. What it offered stays in place while the
@@ -579,7 +581,7 @@ export default function ElementReview({
             (value === "not_a_problem"
               ? `Saved ${what}as ${REVIEW_SAVED_AS[value]}.`
               : value === "report"
-                ? `Saved ${what}as ${now(review.id, `“${facts?.words ?? ""}”`)}.`
+                ? `Saved ${what}as ${now(review.id, `“${facts?.words ?? ""}”`, true)}.`
                 : `Saved ${what}as ${count === 1 ? "a repeat" : "repeats"} of ${of ? now(of.id, problemName(of)) : ""}.`) +
             moved(now) +
             takenOut(text, review.notes),
@@ -731,7 +733,7 @@ export default function ElementReview({
     return () => onShowProblem(null);
   }, [shown, joining, onShowProblem]);
 
-  const itself = problem && named(problem.id, "");
+  const itself = problem && named(problem.id, "", decision === "report");
   const status = outcome
     ? outcome.text(named)
     : !problem

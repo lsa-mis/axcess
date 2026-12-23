@@ -12,6 +12,10 @@
  * The rings are under all the lines: in a menu, one element's ring reaches over
  * the next one's edge, and would hide its line.
  *
+ * Nothing in the layer makes the page larger (``contain: layout``). A ring round
+ * a link at the page's right edge made it 3px wider, so a scroll bar came at the
+ * bottom of the saved copy whenever Manual review was opened.
+ *
  * It is hidden from screen readers, as the numbered box is: what the look says,
  * Manual review says in words for the element the reader is on.
  */
@@ -89,6 +93,7 @@ function startLayer(doc: Document): Layer {
     padding: "0",
     border: "0",
     overflow: "visible",
+    contain: "layout",
     "pointer-events": "none",
     "z-index": LAYER.marks,
   });
@@ -166,7 +171,9 @@ function startLayer(doc: Document): Layer {
     }
     one.check ??= lines.appendChild(checkMark(doc));
     const [first] = parts;
-    const edge = view.scrollX + doc.documentElement.clientWidth - CHECK_SIZE - 2;
+    // The page's own edge, not the view's: on a page wider than the view, the
+    // check mark of an element further right was left alone at the view's edge.
+    const edge = doc.documentElement.scrollWidth - CHECK_SIZE - 2;
     setStyles(one.check, {
       left: `${Math.min(first.left + first.width - 4, edge)}px`,
       top: `${Math.max(first.top - CHECK_SIZE + 4, 2)}px`,
@@ -249,6 +256,7 @@ export function flaggedAround(doc: Document, target: EventTarget | null): number
  * - A click, not the press down, so moving away before letting go takes it back
  *   (SC 2.5.2 Pointer Cancellation, Level A). Text can still be selected: the
  *   click at the end of that goes nowhere, nor does one with a modifier key.
+ *   Text that was selected before does not stop a press.
  * - Enter works on a flagged element with focus, also on one that is no link or
  *   button: focus comes to it from the app (``focusInCopy``). A click made by
  *   keyboard or by a screen reader has no place, so the element it is on counts.
@@ -264,6 +272,10 @@ export function flaggedAround(doc: Document, target: EventTarget | null): number
 export function letPress(doc: Document, press: { readonly current: ((index: number) => void) | null }): void {
   const plain = (event: MouseEvent | KeyboardEvent) =>
     !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+  const selectedText = () => doc.getSelection()?.toString() ?? "";
+  // What was selected when the pointer went down. It is still selected at the
+  // click on a list box, or on text that cannot be selected.
+  let before = "";
 
   doc.addEventListener(
     "click",
@@ -272,8 +284,10 @@ export function letPress(doc: Document, press: { readonly current: ((index: numb
       const index = event.detail === 0 ? flaggedAround(doc, event.target) : flaggedAt(doc, event.clientX, event.clientY);
       if (index === null) return;
       event.preventDefault();
-      // The second of a double press, or the end of selecting text.
-      if (event.detail > 1 || doc.getSelection()?.toString()) return;
+      // The second of a double press, or the end of selecting text. One made by
+      // keyboard or by a screen reader (0) is neither.
+      const text = selectedText();
+      if (event.detail > 1 || (event.detail === 1 && text && text !== before)) return;
       press.current(index);
     },
     true,
@@ -285,10 +299,11 @@ export function letPress(doc: Document, press: { readonly current: ((index: numb
     event.preventDefault();
     press.current(index);
   });
-  // A list box (``<select>``) opens on the press down, before the click.
   doc.addEventListener(
     "mousedown",
     (event) => {
+      before = selectedText();
+      // A list box (``<select>``) opens on the press down, before the click.
       const onList = (event.target as Element | null)?.closest?.("select");
       if (press.current && onList && flaggedAt(doc, event.clientX, event.clientY) !== null) event.preventDefault();
     },
