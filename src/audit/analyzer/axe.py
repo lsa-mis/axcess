@@ -42,6 +42,7 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
@@ -222,8 +223,9 @@ def bundled_axe_version(path: Path = DEFAULT_AXE_BUNDLE) -> str | None:
 
 
 #: Set on the copy of axe-core this analyzer adds to a page, so the next run on
-#: that page knows it from an axe the page has of its own.
-_OUR_COPY = "axcessCopy"
+#: that page knows it from an axe the page has of its own. The name is new each
+#: time Axcess starts, so a page cannot carry it before Axcess puts it there.
+_OUR_COPY = f"axcessCopy{secrets.token_hex(8)}"
 
 
 #: What axe decided about one node. ``failed`` is a violation; ``cant_tell``

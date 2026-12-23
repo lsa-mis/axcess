@@ -42,11 +42,13 @@ async def test_axe_runs_without_weakening_strict_content_security_policy(page) -
 
 async def test_a_page_with_its_own_axe_is_checked_with_axcess_copy(page) -> None:  # type: ignore[no-untyped-def]
     """A site that tests itself loads axe-core too, in its own version. Taken
-    for the scan's copy, this stand-in would report a page with nothing wrong."""
+    for the scan's copy, this stand-in would report a page with nothing wrong.
+    A page cannot know the mark on Axcess's copy, so carrying one like it does
+    not help (PR #99 review)."""
     await page.set_content(
         "<!doctype html>"
         '<html lang="en"><head><title>Own axe</title><script>'
-        'window.axe = { version: "9.9.9", '
+        'window.axe = { version: "9.9.9", axcessCopy: true, '
         "run: async () => ({ violations: [], incomplete: [] }) };"
         "</script></head>"
         '<body><main><h1>Fixture</h1><img src="missing.png"></main></body></html>'
