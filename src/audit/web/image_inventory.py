@@ -275,6 +275,10 @@ def alt_suggestions(conn: sqlite3.Connection, scan_id: int) -> dict[int, str]:
     return {int(image_id): str(suggestion) for image_id, suggestion in rows}
 
 
+#: What ``images`` has for a drawing in the page's code, which has no address.
+_DRAWING = "inline-svg://"
+
+
 @dataclass(frozen=True)
 class SavedImage:
     """An image a scan saved from a page."""
@@ -291,7 +295,8 @@ class ImagesOnPage:
     """One page's saved images, by the address the page itself has for each."""
 
     by_address: Mapping[str, SavedImage]
-    #: The address at each place, by ``page_images.position``.
+    #: The address at each place, by ``page_images.position``. A place it does
+    #: not have is one whose address is not known.
     addresses: Mapping[int, str]
 
 
@@ -307,8 +312,9 @@ def images_on_page(conn: sqlite3.Connection, page_id: int) -> ImagesOnPage:
     (:func:`audit.extractor.html_images.extract_image_refs`).
 
     Nothing is matched on a guess. A place whose alt text is not the saved one is
-    left out, and so is an address that gave two different files. A scan that
-    kept no copy of the page has only the addresses in ``images`` to go by.
+    left out, and so is an address that gave two different files. A drawing keeps
+    its marker. A scan that kept no copy of the page has only the addresses in
+    ``images`` to go by.
     """
     rows = conn.execute(
         """
@@ -325,7 +331,7 @@ def images_on_page(conn: sqlite3.Connection, page_id: int) -> ImagesOnPage:
     addresses: dict[int, str] = {}
     for position, alt, first_address, image_id, file in rows:
         address = str(first_address)
-        if copy is not None:
+        if copy is not None and not address.startswith(_DRAWING):
             ref = in_code.get(position)
             if ref is None or ref.alt != alt:
                 continue

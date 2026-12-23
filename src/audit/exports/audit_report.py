@@ -1626,7 +1626,8 @@ def _locations_for_ids(
     With ``placements``, for an image issue type, ``sample`` holds
     ``page_images`` ids instead, and each gives its own location: that is
     the unit a person reviews (:func:`reviewed_locations`). Its image's address
-    is then the one on that page.
+    is then the one on that page, or none when the page's saved code does not
+    have the image there: the stored one can be another site's.
 
     ``suggestions`` adds the alt text suggested for each image, by
     ``images.id``. A rule check's place then also gets its image's address and
@@ -1749,7 +1750,7 @@ def _locations_for_ids(
             pos = r["position"]
             address = str(r["image_url"] or "")
             if placements:
-                address = images_on(int(r["page_id"])).addresses.get(int(pos), address)
+                address = images_on(int(r["page_id"])).addresses.get(int(pos), "")
             locations.append(
                 IssueLocation(
                     page_url=str(r["page_url"] or ""),

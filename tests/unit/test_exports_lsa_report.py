@@ -1953,6 +1953,28 @@ def test_an_image_opens_at_the_address_its_own_page_has_for_it(
     assert [place["scanned_image_url"] for place in _agent(book)] == own
 
 
+def test_an_image_its_saved_page_does_not_have_there_has_no_address(
+    tmp_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """The stored one can be another site's. The picture itself is certain."""
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 1)  # twice on its one page
+    tmp_db.execute(
+        "UPDATE images SET src_url_canonical = 'https://another-site.example/copied.png'"
+    )
+    _keep_code(tmp_db, "https://example.org/p0", '<img src="/sale.png">')  # and once in its code
+    _review_images(tmp_db, scan_id)
+    data = _render(tmp_db, scan_id, blob_store=_saved(tmp_path, "e"))
+    own = ["https://example.org/sale.png", None]
+    book = _book(data)
+    [sheet] = _issue_sheets(book)
+    assert [place["Image address"] for place in _places(book, sheet)] == own
+    for shown_on in (sheet, labels.LSA_SHEET_ISSUES):
+        assert [picture.link for picture in _pictures(data, shown_on)] == own
+    assert [place["scanned_image_url"] for place in _agent(book)] == own
+    [row] = _overview(book)
+    assert "\nImage address not saved" in row["Page Link / Locations"]
+
+
 def test_a_rule_checks_image_is_found_whoever_had_it_first(
     tmp_db: sqlite3.Connection, rich: int, tmp_path: Path
 ) -> None:

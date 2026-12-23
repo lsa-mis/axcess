@@ -300,6 +300,17 @@ def test_an_image_is_never_matched_on_a_guess(tmp_db: sqlite3.Connection) -> Non
     assert set(found.addresses.values()) == {"http://example.test/later/a.png"}
 
 
+def test_a_drawing_in_the_code_keeps_its_marker(tmp_db: sqlite3.Connection) -> None:
+    """It has no address. Its place comes after the page's images."""
+    page, _image_id = _shared_image(tmp_db, '<img src="logo.png" alt="Logo">', "Logo")
+    drawing = _image(tmp_db, _scan(tmp_db), "dd", svg=True)
+    marker = "inline-svg://http://example.test/later/#0"
+    tmp_db.execute("UPDATE images SET src_url_canonical = ? WHERE id = ?", (marker, drawing))
+    _place(tmp_db, page, drawing, None, 1)
+    found = inv.images_on_page(tmp_db, page)
+    assert found.addresses == {0: "http://example.test/later/logo.png", 1: marker}
+
+
 def test_a_page_whose_code_was_not_kept_has_the_stored_addresses(
     tmp_db: sqlite3.Connection,
 ) -> None:
