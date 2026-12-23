@@ -372,7 +372,7 @@ def test_a_sign_in_page_is_not_checked_in_place_of_the_page(
 
     assert code == axcess_check.NOT_CHECKED, out
     # Only the site: the rest of an address can hold private details.
-    assert f"sent the browser to another page, on {origin}. " in out
+    assert f"sent the browser to another address on {origin}. " in out
     assert "sign-in.html" not in out
 
 
@@ -446,26 +446,36 @@ const pages = {
     "#my-courses": '<h1>My courses</h1><img src="assets/cover.png">',
     "#sign-in": '<h1>Sign in</h1><img src="assets/cover.png" alt="The school">',
 };
+const home = '<h1>Home</h1><img src="assets/cover.png">';
 if (!signedIn) location.replace("#sign-in");
-document.querySelector("main").innerHTML = pages[location.hash] ?? "<h1>Home</h1>";
+document.querySelector("main").innerHTML = pages[location.hash] ?? home;
 </script></html>"""
 
 
 def test_a_name_after_the_hash_is_the_page_that_is_checked(
     tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str]
 ) -> None:
-    """PR #99 review: the name was dropped, and any other one was taken for it."""
+    """PR #99 review: the name was dropped, and any other one was taken for it.
+    One that was not asked for was taken for a place in the page."""
     root, origin = site
     app = root / "app.html"
     app.write_text(_COURSES.replace("!signedIn", "false"), encoding="utf-8")
-    brief = _brief(tmp_db, [("app.html#my-courses", "image-alt", "img", "critical", None)])
+    brief = _brief(
+        tmp_db,
+        [
+            ("app.html#my-courses", "image-alt", "img", "critical", None),
+            ("app.html", "image-alt", "img", "critical", None),
+        ],
+    )
     work = _agent(tmp_path, brief)
 
     code, out = _run(work, origin, "1")
     assert code == axcess_check.FAILED, out
+    assert out.count("FAILED check") == 2, out
 
     # Signed out, the site shows its sign-in page, where the rule passes.
     app.write_text(_COURSES.replace("!signedIn", "true"), encoding="utf-8")
 
     code, out = _run(work, origin, "1")
     assert code == axcess_check.NOT_CHECKED, out
+    assert out.count("NOT CHECKED check") == 2, out

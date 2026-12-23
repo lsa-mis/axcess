@@ -171,25 +171,22 @@ def with_origin(url: str, origin: str | None) -> str:
 def same_page(opened: str, wanted: str) -> bool:
     """Whether the browser is at the address that was asked for.
 
-    http or https, a final slash, the order of the names in the query, and a
-    place within the page (``#main``) that the page added itself make no other
-    page. A part after ``#`` that was asked for has to be there: on some sites
-    it is the page.
+    http or https, a final slash, and the order of the names in the query make
+    no other page. The part after ``#`` does: on some sites it is the page.
     """
+    keep = "surrogateescape"  # bytes that are no text stay apart from each other
 
     def steps(path: str) -> list[str]:
-        return [unquote(step) for step in path.rstrip("/").split("/")]
+        return [unquote(step, errors=keep) for step in path.removesuffix("/").split("/")]
 
     def parts(address: str) -> tuple[Any, ...]:
         at = urlsplit(address)
         port = None if at.port == {"http": 80, "https": 443}.get(at.scheme) else at.port
-        query = sorted(parse_qsl(at.query, keep_blank_values=True), key=lambda pair: pair[0])
-        return at.hostname, port, steps(at.path), query
+        query = parse_qsl(at.query, keep_blank_values=True, errors=keep)
+        query.sort(key=lambda pair: pair[0])
+        return at.hostname, port, steps(at.path), query, steps(at.fragment)
 
-    there, asked = urlsplit(opened).fragment, urlsplit(wanted).fragment
-    if not asked and not there.rstrip("/").startswith(("/", "!/")):
-        there = ""  # a place within the page
-    return steps(there) == steps(asked) and parts(opened) == parts(wanted)
+    return parts(opened) == parts(wanted)
 
 
 def site_of(url: str) -> str:
@@ -300,9 +297,9 @@ def run(args: argparse.Namespace) -> int:
                 opened = page.url
                 if not same_page(opened, url):
                     print(
-                        f"NOT CHECKED {label}: {url} sent the browser to another page, "
-                        f"on {site_of(opened)}. Its full address is left out, because it "
-                        "can hold private details."
+                        f"NOT CHECKED {label}: {url} sent the browser to another address "
+                        f"on {site_of(opened)}. It is not shown in full, because it can "
+                        "hold private details."
                     )
                     worst = max(worst, NOT_CHECKED)
                     continue

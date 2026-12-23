@@ -733,11 +733,18 @@ def test_a_page_that_sent_the_scan_on_is_checked_where_it_ended(
         tmp_db,
         scan_id,
         "http://shop.example/about",
-        final_url="https://shop.example/about/#main",
+        final_url="https://shop.example/about/",
+    )
+    placed = _page(
+        tmp_db,
+        scan_id,
+        "https://shop.example/help",
+        final_url="https://shop.example/help#main",
     )
     _finding(tmp_db, scan_id, moved, "label", impact="critical")
     _finding(tmp_db, scan_id, private, "image-alt", impact="serious")
-    _finding(tmp_db, scan_id, stayed, "region", impact="minor")
+    _finding(tmp_db, scan_id, stayed, "link-name", impact="moderate")
+    _finding(tmp_db, scan_id, placed, "region", impact="minor")
 
     brief = _brief(tmp_db, scan_id)
 
@@ -752,7 +759,9 @@ def test_a_page_that_sent_the_scan_on_is_checked_where_it_ended(
     # Still the page that was asked for, so its address stays as it was.
     assert places["3.1"]["page"] == "http://shop.example/about"
     assert places["3.1"]["page_exact"] is True
-    assert brief.count("the page sent the scan to another address") == 1
+    # On some sites the part after the "#" is the page, so it is kept.
+    assert places["4.1"]["page"] == "https://shop.example/help#main"
+    assert brief.count("the page sent the scan to another address") == 2
 
 
 def test_the_checks_data_counts_toward_the_size_cap(
@@ -849,6 +858,7 @@ def test_the_part_after_the_hash_is_kept_on_another_origin(scanned: str, on_the_
         ("https://shop.example/%7Ean%e9", "https://shop.example/~an%E9"),
         ("https://shop.example/a?y=2&x=1", "https://shop.example/a?x=1&y=2"),
         ("https://shop.example:443/a", "http://shop.example:80/a"),
+        ("https://shop.example/#/", "https://shop.example/"),
         ("http://127.0.0.1:8000/#/cart/", "http://127.0.0.1:8000/#/cart"),
         ("https://shop.example/#my-courses", "https://shop.example/#my-courses"),
     ],
@@ -856,12 +866,6 @@ def test_the_part_after_the_hash_is_kept_on_another_origin(scanned: str, on_the_
 def test_one_page_written_two_ways_is_the_same_page(opened: str, wanted: str) -> None:
     assert axcess_check.same_page(opened, wanted)
     assert axcess_check.same_page(wanted, opened)
-
-
-def test_a_place_the_page_added_itself_is_no_other_page() -> None:
-    assert axcess_check.same_page("https://shop.example/a#main", "https://shop.example/a")
-    # Asked for, it has to be there: on some sites it is the page.
-    assert not axcess_check.same_page("https://shop.example/a", "https://shop.example/a#main")
 
 
 @pytest.mark.parametrize(
@@ -876,6 +880,10 @@ def test_a_place_the_page_added_itself_is_no_other_page() -> None:
         ("https://shop.example/#/sign-in", "https://shop.example/#/account"),
         ("https://shop.example/#/sign-in", "https://shop.example/"),
         ("https://shop.example/#sign-in", "https://shop.example/#my-courses"),
+        ("https://shop.example/#sign-in", "https://shop.example/"),
+        # Bytes that are no UTF-8 text, as on an older site.
+        ("https://shop.example/caf%F1", "https://shop.example/caf%E9"),
+        ("https://shop.example/?name=%F1", "https://shop.example/?name=%E9"),
         ("https://shop.example/a/b", "https://shop.example/a%2Fb"),
         ("http://shop.example:443/a", "http://shop.example/a"),
         ("https://shop.example/a?tag=2&tag=1", "https://shop.example/a?tag=1&tag=2"),

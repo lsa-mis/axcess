@@ -427,8 +427,8 @@ def _landed_addresses(
 ) -> dict[int, str]:
     """Where the scan's browser ended up, for each listed page that sent it to another.
 
-    Not for a page that only went from http to https, or added a final slash or
-    ``#main``: that is still the page that was asked for.
+    Not for a page that only went from http to https, or added a final slash:
+    that is still the page that was asked for.
     """
 
     pages = sorted({location.page_id for row in rows for location in row.locations})
