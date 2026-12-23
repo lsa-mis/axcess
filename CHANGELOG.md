@@ -96,9 +96,24 @@ merge.
 ### Changed
 
 - **Export report** now offers two files, the **LSA audit report (Excel)**
-  and the **ITS technical review (Excel)**. Both list only what a person
-  checked as a problem to report. Before you download, the menu says how
+  and the **ITS technical review (Excel)**. Both list only the problems a
+  person confirmed. Before you download, the menu says how
   many occurrences that is, and how many are left out.
+- Page inspector: **Manual review** asks one question about each flagged
+  element, **Is this a real problem?** There is no dialog to open and close.
+  **Yes, confirm it**, **Yes, but a repeat** and **No, not a problem** each
+  save in one press and show the next element. **Undo answer** takes back the
+  last one.
+- **No, not a problem** and the status **Not a problem** are one decision:
+  each sets the other. The Excel files do not mention such an occurrence, not
+  even in a count. Occurrences that already have this status get the answer
+  when you update.
+- Page inspector: issue notes save by themselves. The notes Axcess suggests
+  are now a few short lines in plain words: what is wrong, where it is, what
+  the check measured, and what to click to see it.
+- Page inspector: **Manual review** says on its header how many of the
+  flagged elements are **checked** and how many are **to check**, even while
+  it is closed.
 - The **LSA audit report** replaces **Issue types with fixes (Excel)**. It
   is the audit report form of the University of Michigan College of
   Literature, Science, and the Arts (LSA), filled in: a cover sheet, a

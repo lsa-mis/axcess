@@ -174,7 +174,7 @@ The group feeds these places, so a change to the rule changes all of them:
   `src/audit/exports/audit_report.py` sorts rows into issue cards and
   appendices. The LSA audit report (`exports/lsa_report.py`) uses neither
   the cards nor the group: like the ITS technical review, it lists what a
-  person marked as a problem to report (`audit_report.reviewed_locations`),
+  person confirmed as a problem (`audit_report.reviewed_locations`),
   whatever the group.
   - Findings already marked `remediated`, `accepted_risk`, or `false_positive`
     move to Appendix A.
@@ -262,7 +262,9 @@ supports that goal and then says plainly what the repo enforces today.
   secret and identifier patterns redacted. Every status change is recorded in
   `finding_history` (image findings) or `a11y_finding_history` (page findings)
   with the old and new status, the time, and an actor of `system` or `user`,
-  not a named person.
+  not a named person. The answer "No, not a problem" in the page inspector
+  sets `false_positive` and writes its own reason; another answer puts back
+  the status from before it (`src/audit/occurrence_reviews.py`).
 
 ### Safeguards in the test suite
 

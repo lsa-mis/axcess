@@ -271,6 +271,7 @@ on and a 5 second busy timeout. The schema lives in
 | `0025` | `scan_search_runs` | The outcome of each configured search journey |
 | `0026` | `scan_interaction_runs` | A per-page ledger of the click-through check |
 | `0028` | `page_dom_states` | Markup of click-revealed states that held a new finding |
+| `0032` | `occurrence_reviews` | A person's answer about each occurrence in the page inspector, and their issue notes. The answer `not_a_problem` (`0052`) and the status `false_positive` are one fact: `src/audit/occurrence_reviews.py` sets each from the other |
 
 Later migrations also add columns. For example, `scans` gained
 `axe_pages_scanned` and `axe_violations_total` (`0002`), per-method coverage
@@ -407,8 +408,9 @@ Exports read the database when you ask for one, through
 `GET /api/scans/{id}/export/{fmt}` or `audit export`.
 
 The app's menu offers only the two Excel forms, which list only the
-occurrences a person marked "Checked: a problem to report"
-(`src/audit/occurrence_reviews.py`). The other formats also hold results
+occurrences a person confirmed as problems
+(`src/audit/occurrence_reviews.py`), and mention nothing marked not a problem.
+The other formats also hold results
 nobody has checked, so they left the menu on 2026-12-21. The route still
 serves them to scripts and to the skill that reads the fix brief.
 

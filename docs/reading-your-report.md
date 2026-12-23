@@ -91,46 +91,52 @@ To reproduce a problem that appears only after a click:
 
 ### Record your review of an element
 
-In **Manual review**, above the page in the inspector, **Checked by a person:** shows what you
-decided about the element the arrow buttons are on, as a badge such as **Not
-checked yet**, and the first two lines of its **Issue notes**. It is there when the inspector was opened for one issue (from **Pages
-with this issue**), in **Page view**.
+In the page inspector, **Manual review** asks one question about the flagged
+element you are on: **Is this a real problem?** It is above the page, in
+**Page view**, whenever the inspector marks a flagged element.
 
-1. Step to the element with the arrow buttons.
-2. Select **Review this element**.
-3. Under **Checked by a person**, choose **Checked: a problem to report**, or
-   **Checked: a repeat of one already reported** if it is the same problem as
-   one you already reported. **Not checked yet** takes a choice back.
-4. Write **Issue notes** for the vendor: where it is, what is wrong, and what
-   to fix. If the element has no saved notes, the box starts with notes
-   suggested from the scan, in the order the ITS team writes them: the page
-   state (After clicking “Menu”), the element's text and what it is, the
-   problem, and any specifics from the check (such as a contrast ratio and
-   its colors). Read and edit them before you save. Saved notes are never
-   replaced by a suggestion.
-5. Select **Save review**. The dialog closes and the panel says **Saved.**
+1. Open **Manual review**.
+2. Look at the element, and read its **Issue notes for the report**.
+3. Choose an answer. One press saves it and shows the next element.
 
-What you mark **Checked: a problem to report** is what the
-[exports](#exports) list, with your issue notes. Repeats, and elements not
-checked yet, are left out.
+| Answer | Choose it when | In the Excel files |
+| --- | --- | --- |
+| **Yes, confirm it** | It is a real problem. | Listed, with your issue notes. |
+| **Yes, but a repeat** | It is the same as one you already confirmed, such as the same menu on another page. | Left out, and the files say so. |
+| **No, not a problem** | You looked at it, and it is fine. | Left out. Nothing in the files mentions it. |
 
-When the rest of the elements are repeats, such as the same menu again,
-report the first one, step through the others with the arrow buttons, then
-choose **Mark 9 elements not checked yet as repeats** (the number is how
-many). Every
-flagged element in the page state on screen with no review yet becomes
-**Checked: a repeat of one already reported**, in one press. Elements
-already checked, and every note, are left as they are. It is offered once
-an element of the issue has been reported, since a repeat is a repeat of
-one already reported; until then, the panel says "Report one element first.
-Then you can mark the rest as repeats in one press." **Undo 9 repeats** then takes exactly those back to
-**Not checked yet**.
+The heading counts the elements you step through: how many are **checked**
+and how many are **to check**. It does so even while the section is closed.
 
-The review covers every occurrence of the issue on that element, in the page
-state on screen. **Close without saving** (or Escape) keeps your choice and
-notes while you stay on the page, and **Checked by a person:** then says **Not saved
-yet** beside the badge. Leaving the page or reloading it discards them. Any report can
-be reviewed, finished or not, except a protected report.
+**To change an answer:**
+
+- **Undo answer** takes back the last one, and returns you to that element.
+- For an older one, step to its element with the arrow buttons. Then choose
+  another answer, or **Clear answer**.
+
+Your notes stay each time.
+
+**Issue notes** save by themselves, a moment after you type. Axcess writes
+the first version from the scan: what is wrong, where it is, what the check
+measured, and what to click to see it. Read it before you confirm, because
+confirming saves it as it stands. Axcess never replaces notes you wrote.
+Email addresses, phone numbers and sign-in tokens are taken out.
+
+**When the rest are repeats**, such as the same menu again, confirm the first
+one. Step through the others to look at them, then choose **Mark all 9 left
+as repeats** (the number is how many). It shows once an element of the issue
+type is confirmed. It changes only elements with no answer, in the page state
+on screen, and keeps every note. **Undo 9 repeats** takes it back.
+
+**"No, not a problem" is also a [status](#recording-decisions).** The answer
+sets the status Not a problem, and that status sets the answer. If you change
+the answer, the status goes back to what it was. An image has one status for
+all its places in the report, so its status changes once you have answered
+"No" for each place.
+
+An answer covers every occurrence of the issue type on that element, in the
+page state on screen. You can review any report, finished or not, except a
+protected report.
 
 ### If you have a ticket or a spreadsheet row, not the app
 
@@ -147,8 +153,8 @@ Reports stay where Axcess ran the scan, so you may get only an export.
   appears).
 - **The "Review locally" link** in a ticket opens only where the Axcess app
   that made the export is running, usually the analyst's computer.
-- **LSA audit report row** (one row for each issue type with a problem to
-  report): **Page Link / Locations** names the first three places, under their
+- **LSA audit report row** (one row for each issue type with a confirmed
+  problem): **Page Link / Locations** names the first three places, under their
   page's address, each with the element's code and element locator (or the
   image address). When there are more, it names the issue type's own sheet,
   which lists them, and the issue type's name links to that sheet. **How to
@@ -399,8 +405,8 @@ The page for an issue type is its full evidence record. It leads with
 **Pages with this issue type**: page title (opens the inspector), Page URL,
 Issue occurrences, Screenshots, Status, and **Checked by a person**: how
 many of the page's occurrences a person has checked in the inspector, as
-**Not checked yet**, **2 of 6 checked** or **All checked**. Both kinds of
-checked count (a problem to report, and a repeat). Sort by it to bring the
+**Not checked yet**, **2 of 6 checked** or **All checked**. Every answer
+counts, also "No, not a problem". Sort by it to bring the
 pages not checked yet to the top. Its header names the WCAG criterion and
 the report group, in the same words as the Issues table's **How sure**
 column.
@@ -457,6 +463,10 @@ Every occurrence starts with the [status](glossary.md#status) New. Then use:
 The last four need a reason, which the app saves in the occurrence's history
 but does not show again.
 
+**Not a problem** and the answer **No, not a problem** in the page inspector
+are one decision: each sets the other. So you can also
+[answer it there](#record-your-review-of-an-element), with no reason to type.
+
 You cannot change status in the Issues table or on the page for an issue
 type. Instead:
 
@@ -468,19 +478,21 @@ type. Instead:
    issue type at once).
 
 Fixed, Accepted risk, and Not a problem results move to the written report's
-Appendix A and leave the Jira CSV. In a Not sure issue type, the
+Appendix A and leave the Jira CSV. The two [Excel files](#exports) do not
+mention a Not a problem result at all. In a Not sure issue type, the
 occurrences marked In progress become an issue card. Status never changes a result's
 report group.
 
 ## Exports
 
 The **Export report** menu, at the top right of the Issues tab, offers two
-Excel files. Both list only what a person marked **Checked: a problem to
-report** in the page inspector (see
+Excel files. Both list only the problems a person confirmed in the page
+inspector (see
 [Record your review of an element](#record-your-review-of-an-element)).
 Before you download, the menu says how many occurrences that is, and how
-many repeats and unchecked occurrences are left out. If nothing is marked
-yet, both files list no issues.
+many repeats and unchecked occurrences are left out. If nothing is confirmed
+yet, both files list no issues. Nothing marked not a problem is in them, not
+even in a count.
 
 | File | Best for | What it holds |
 | --- | --- | --- |
@@ -494,10 +506,12 @@ College of Literature, Science, and the Arts (LSA), filled in from one
 report. It replaced the **Issue types with fixes** workbook in December
 2026.
 
-It lists only the occurrences a person marked **Checked: a problem to
-report**, whatever **How sure** says about the issue type. An issue type is
+It lists only the occurrences a person confirmed as problems, whatever
+**How sure** says about the issue type. An issue type is
 listed while at least one of those is New, Reviewing or In progress. Repeats,
 occurrences not checked yet, and closed issue types are left out and counted.
+An occurrence that is not a problem is left out, and nothing in the file
+mentions it.
 
 | Sheet, in order | Who it is for | What it holds |
 | --- | --- | --- |
@@ -622,27 +636,28 @@ early.
 The ITS technical review is the ITS Accessibility Team's own form. Its
 sheets, formulas, lists, styles and reference tables are kept as the team
 wrote them. The one change is that rows on Findings Issues fill themselves
-in (described below the table). It lists only what a person reported: the
-elements reviewed in the page inspector as **Checked: a problem to report**
+in (described below the table). It lists only the elements a person confirmed
+as problems in the page inspector
 (see [Record your review of an element](#record-your-review-of-an-element)).
-Elements not checked yet, and repeats of a problem already reported, are left
-out. Axcess fills in:
+Elements not checked yet, and repeats, are left out, and the Summary says so.
+Elements that are not a problem are left out, and nothing in the file
+mentions them. Axcess fills in:
 
 | Sheet | What Axcess fills in |
 | --- | --- |
 | Coversheet | Scan date, site name and main web address, and the checks used. If an expert review records a purpose, it goes in Background. Tester(s), Login info and the other prompts are left for a person to answer. |
-| Test Plan | Each place a reported element is, one row each: a page, or a page state reached by clicking (such as "Home, after clicking “Menu”"). URL or location gives the clicks, then the web address. The Description column is left empty for you. These rows are the choices in the Test column. The links to the team's two tutorials (how to choose sections, how to choose functions) are in their own cells above the instructions, because an Excel cell can hold only one link. |
+| Test Plan | Each place a confirmed problem is, one row each: a page, or a page state reached by clicking (such as "Home, after clicking “Menu”"). URL or location gives the clicks, then the web address. The Description column is left empty for you. These rows are the choices in the Test column. The links to the team's two tutorials (how to choose sections, how to choose functions) are in their own cells above the instructions, because an Excel cell can hold only one link. |
 | Summary | A short summary of the scan, in the Narrative Summary box. The form's own counts are left as they are. |
-| Findings Issues | One row for each reported element. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
+| Findings Issues | One row for each element with a confirmed problem. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
 | Reference, Reference Impact | Nothing. They stay as the team wrote them. |
 | Info links | A sheet Axcess adds at the end: each WCAG criterion's number and its page on the W3C website. The Info column gets its links from here. |
 | Criterion lists | A sheet Axcess adds at the end: for each row of Findings Issues, the criteria in that row's Category. The Criterion drop-down list gets its choices from here. |
 | Verified choices | A sheet Axcess adds at the end: the three choices for Verified by a11y team. That drop-down list gets its choices from here. The team's form wrote them in one line separated by commas, which split "Not fixed, tested by UM A11y team" into two choices. |
 
-If nothing has been reported yet, Findings Issues is empty and the summary
-says how to report elements.
+If nothing has been confirmed yet, Findings Issues is empty and the summary
+says how to confirm a problem.
 
-The form has room for 48 rows. If more elements are reported, Axcess still
+The form has room for 48 rows. If more elements are confirmed, Axcess still
 lists them all, but the rows after row 49 have none of the form's own drop-down lists or
 formatting, and the Summary counts leave them out. The summary text says when this happens.
 Those rows still fill themselves in.

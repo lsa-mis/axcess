@@ -221,33 +221,39 @@ type is never High: a person must confirm it first.
 Where an [occurrence](#occurrence) stands in review: New, Reviewing, In progress, Fixed,
 Accepted risk (a known problem your team chose not to fix for now), or Not a
 problem (a [false positive](#false-positive)). The last four need a short
-reason. The [LSA audit report](#lsa-audit-report) uses the same words.
+reason. The [LSA audit report](#lsa-audit-report) uses the same words. Not a
+problem is also an answer in the page inspector: see
+[Checked by a person](#checked-by-a-person).
 
 ### Checked by a person
 
-A person's choice about an element in the page inspector, under **Your review
-of this element**:
+A person's answer to **Is this a real problem?** about one element, under
+**Manual review** in the page inspector:
 
-- **Not checked yet**: no one has decided. This is where every element starts.
-- **Checked: a problem to report**: a person looked at it, and it is a real
-  problem.
-- **Checked: a repeat of one already reported**: a real problem, but the same
-  as one already reported, such as the same menu on another page. Which
-  elements are repeats is the person's call; Axcess does not decide it.
+- **Yes, confirm it**: a person looked at it, and it is a real problem. The
+  files in the **Export report** menu list only these.
+- **Yes, but a repeat**: a real problem, but the same as one already
+  confirmed, such as the same menu on another page. Which elements are repeats
+  is the person's call; Axcess does not decide it.
+- **No, not a problem**: a person looked at it, and it is fine. The files do
+  not mention it. This is the same decision as the [status](#status) Not a
+  problem, so each sets the other.
 
-The files in the **Export report** menu list only what is marked **Checked: a
-problem to report**.
+With no answer, an element is **not checked yet**. Every answer counts as
+checked, as in "3 checked" and "16 to check". The **Pages with this issue
+type** table counts them for each page: Not checked yet, 2 of 6 checked, or
+All checked.
 
-It is separate from the [status](#status): In progress means a fix is planned,
-which is a different decision. The **Pages with this issue** table counts it
-for each page: Not checked yet, 2 of 6 checked, or All checked.
+The other statuses are a different decision. For example, In progress means a
+fix is planned.
 
 ### Issue notes
 
-What a person writes about one element in the page inspector, for the vendor:
-where the problem is, what is wrong, and what to fix. The name matches the
-Issue notes column of the ITS technical review. Email addresses, phone numbers
-and sign-in tokens are removed when the notes are saved.
+What a person writes about one element in the page inspector, for the report:
+what is wrong, where it is, and what helps to see it. The box is **Issue notes
+for the report**. Axcess writes the first version from the scan. The name
+matches the Issue notes column of the ITS technical review. Email addresses,
+phone numbers and sign-in tokens are removed when the notes are saved.
 
 ## WCAG terms
 
@@ -431,9 +437,10 @@ same name, so the site sees one browser throughout.
 
 ### False positive
 
-A result that turns out not to be a real problem. Mark it as a false positive
-with a short reason, and Axcess keeps that decision with the report and moves
-it out of the written report's worklist.
+A result that turns out not to be a real problem. Answer **No, not a problem**
+in the page inspector, or set the [status](#status) **Not a problem** with a
+short reason. Axcess keeps that decision with the report. The Excel files then
+do not mention it, and the written report moves it out of its worklist.
 
 ### Zero false positive goal
 
@@ -860,9 +867,9 @@ says how to get it.
 The Excel file you download as **LSA audit report (Excel)** from the
 **Export report** menu. It is the audit report form of the University of
 Michigan College of Literature, Science, and the Arts (LSA), filled in from
-one report. It lists only what a person marked **Checked: a problem to
-report** (see [Checked by a person](#checked-by-a-person)). It has the LSA
-Web Accessibility Team's cover sheet, a summary, a sheet for a tester (Issues
+one report. It lists only the problems a person confirmed (see
+[Checked by a person](#checked-by-a-person)). It has the LSA Web
+Accessibility Team's cover sheet, a summary, a sheet for a tester (Issues
 Overview, one row for each issue type) and a sheet for an AI agent (AI agent
 data, one row for each place). An issue type with more
 than three confirmed problems, or with pictures to show, also gets a sheet

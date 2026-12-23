@@ -248,8 +248,8 @@ The command line differs from the app's New scan form in a few ways:
 6. If the app should offer it, add it to `PANEL_FORMATS` in
    `audit.web.export_options`, `ExportFormat` in `api/types.ts`, its name and
    hint in `lib/terms.ts`, and `FORMATS` in `components/ExportMenu.tsx`. The
-   panel offers only files that hold nothing but what a person checked as a
-   problem to report (the developer's decision, 2026-12-21): use
+   panel offers only files that hold nothing but the problems a person
+   confirmed (the developer's decision, 2026-12-21): use
    `audit_report.reviewed_locations`.
 7. Record the golden files with `AUDIT_UPDATE_GOLDEN=1` (see
    [Testing](#testing)), review the diff, then run the tests again without it.
