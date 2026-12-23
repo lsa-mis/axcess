@@ -680,8 +680,9 @@ export default function ElementReview({
 const HEADING = "flex min-h-[1.75rem] items-center text-base font-semibold";
 
 /** Text that is a button: 44px tall, but it takes only its line's height, and
- *  its words start where the line starts, also when it wraps to a new one. */
-const TEXT_BUTTON = "-my-2 -ml-[5px] px-1 text-umich-blue underline underline-offset-2";
+ *  its words start where the line starts, also when it goes to a new line, or
+ *  takes two in a narrow window. */
+const TEXT_BUTTON = "-my-2 -ml-[5px] px-1 text-left text-umich-blue underline underline-offset-2";
 
 /** Every button here: holding Enter presses a button again and again, and one
  *  hold is one press. */
