@@ -425,24 +425,15 @@ def _axe_rule(row: issues_mod.IssueRow) -> str | None:
 def _landed_addresses(
     conn: sqlite3.Connection, rows: Iterable[issues_mod.IssueRow]
 ) -> dict[int, str]:
-    """Where the scan's browser ended up, for each listed page that sent it to another.
-
-    Not for a page that only went from http to https, or added a final slash:
-    that is still the page that was asked for.
-    """
+    """Where the scan's browser ended up, for each listed page that sent it on."""
 
     pages = sorted({location.page_id for row in rows for location in row.locations})
     marks = ",".join("?" for _ in pages)
     found = conn.execute(
-        "SELECT id, url_normalized, final_url FROM pages "  # noqa: S608, placeholders only
-        f"WHERE final_url IS NOT NULL AND id IN ({marks})",
+        f"SELECT id, final_url FROM pages WHERE final_url IS NOT NULL AND id IN ({marks})",  # noqa: S608, placeholders only
         pages,
     )
-    return {
-        int(page_id): str(ended_at)
-        for page_id, asked_for, ended_at in found
-        if not axcess_check.same_page(str(ended_at), str(asked_for))
-    }
+    return {int(page_id): str(ended_at) for page_id, ended_at in found}
 
 
 def _script_check(
@@ -478,7 +469,8 @@ def _script_check(
     for number, location in enumerate(row.locations, start=1):
         check_id = f"{index}.{number}"
         # Where the problem was found: the page the scan's browser ended at.
-        address = landed.get(location.page_id) or str(location.page_url or "")
+        asked_for = str(location.page_url or "")
+        address = landed.get(location.page_id, asked_for)
         page = _scanned(address, MAX_VALUE_CHARS, url=True)
         locator = _scanned(location.target, MAX_LOCATOR_CHARS)
         place = {
@@ -492,7 +484,7 @@ def _script_check(
         }
         places[check_id] = place
         line = f"- Place {number}: `{command} {check_id}`"
-        if place["page_exact"] and location.page_id in landed:
+        if place["page_exact"] and not axcess_check.same_page(address, asked_for):
             line += " (the page sent the scan to another address, and the script opens that one)"
         if place["after_click"]:
             line += (

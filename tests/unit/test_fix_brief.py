@@ -756,8 +756,8 @@ def test_a_page_that_sent_the_scan_on_is_checked_where_it_ended(
     # now, so the script does not check that one in its place (PR #99 review).
     assert places["2.1"]["page_exact"] is False
     assert "abc123secretvalue" not in brief
-    # Still the page that was asked for, so its address stays as it was.
-    assert places["3.1"]["page"] == "http://shop.example/about"
+    # The same page, so the brief has no word on it. Its address is exact too.
+    assert places["3.1"]["page"] == "https://shop.example/about/"
     assert places["3.1"]["page_exact"] is True
     # On some sites the part after the "#" is the page, so it is kept.
     assert places["4.1"]["page"] == "https://shop.example/help#main"
