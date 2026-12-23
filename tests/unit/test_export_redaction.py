@@ -175,6 +175,10 @@ def test_url_keeps_host_and_path_and_drops_secrets() -> None:
         ("#/me?token=XYZ", "#/me?token=[redacted]"),
         ("#/orders/123e4567-e89b-12d3-a456-426614174000?tab=2", "#/orders/[redacted ID]?tab=2"),
         ("#/access_token=abc&state=1", "#/access_token=[redacted]&state=1"),
+        # A "?" inside a secret is a part of it (PR #99 review).
+        ("#token=first?second", "#token=[redacted]"),
+        ("#token=?second", "#token=[redacted]"),
+        ("#state=1?token=XYZ", "#state=1?token=[redacted]"),
         ("#!/cart?step=2", "#!/cart?step=2"),
     ],
 )
