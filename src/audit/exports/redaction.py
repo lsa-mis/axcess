@@ -304,7 +304,10 @@ def redact_url(url: str) -> str:
     if query_sep:
         query = _redact_query(query)
     if hash_sep:
-        fragment = _redact_query(fragment) if "=" in fragment else _redact_patterns(fragment)
+        # "#/me?token=..." is an address too, on a site that keeps its pages there.
+        route, values_sep, values = fragment.partition("?")
+        route = _redact_query(route) if "=" in route else _redact_patterns(route)
+        fragment = f"{route}{values_sep}{_redact_query(values)}"
     return f"{scheme}{authority}{path}{query_sep}{query}{hash_sep}{fragment}"
 
 
