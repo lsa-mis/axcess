@@ -88,9 +88,14 @@ jobs:
         with:
           python-version: "3.13"
       - name: Python packages (uv.lock)
+        # One advisory is skipped: no version of Pillow fixes it yet
+        # (2026-12-23). It is about Pillow's ImageMath, which Axcess does not
+        # use. Take the skip out when a fixed Pillow is in uv.lock.
         run: |
           uv export --frozen --no-hashes --no-emit-project --all-extras -o "$RUNNER_TEMP/requirements.txt"
-          uvx pip-audit==2.9.0 --strict --no-deps --disable-pip -r "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit==2.9.0 --strict --no-deps --disable-pip \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9 \
+            -r "$RUNNER_TEMP/requirements.txt"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
