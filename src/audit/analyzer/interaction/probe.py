@@ -355,6 +355,8 @@ _OPEN_DIALOGS_JS = (
 
 # How long a dialog may take to go after Escape or its close control.
 _DIALOG_CLOSE_MS = 3000
+# Time for a page a press opened in the same tab to finish drawing.
+_VIEW_SETTLE_MS = 2000
 
 # Only unambiguously dismissive names. "OK", "Done" and "Continue" are left
 # out on purpose: on a confirmation dialog those are the button that performs
@@ -405,6 +407,15 @@ _CLOSE_CONTROL_JS = (
 # steps" are ordinary text. "Subscribe" is already refused everywhere.
 _FRAME_BLOCKED_WORDS = re.compile(r"\b(like|unlike|follow|unfollow)\b")
 
+# Refused as well when presses may send anything, as whole words: then these
+# act on the account instead of only opening something. Each was met on one
+# real course site (2026-12-23): "Check my work" and "Hint" in a homework,
+# "Yes, renew access", "Start Your Free Trial", "Open chat", and a Language
+# menu that left the account, and the rest of the report, in Spanish.
+_SEND_BLOCKED_WORDS = re.compile(
+    r"\b(check my work|hint|hints|renew|free trial|chat|language|idioma)\b"
+)
+
 DEFAULT_MAX_CLICKS = 100
 DEFAULT_MAX_REPEATED = 20
 DEFAULT_MAX_DEPTH = 5
@@ -423,6 +434,11 @@ _SHOT_TIMEOUT_S = 5.0
 # A selector that names the whole document is not evidence of anything.
 _UNUSABLE_SELECTORS = frozenset({"", "body", "html", "(unknown)", "(none)"})
 DEFAULT_TIMEOUT_S = 120.0
+# With presses that may send, a page's sweep goes on through what they open
+# (``_explore_view``): a class page with two homeworks took 73 clicks and 240
+# seconds before their graph tools were pressed too (2026-12-23). So the
+# clicks, time and kept states of one page are this many times larger.
+SENDS_LIMITS = 5
 
 # Bounds on capturing revealed-state markup. The probe is shared by every
 # crawl worker and captures are held until the page is persisted, so these cap
@@ -604,6 +620,12 @@ class _Budget:
     #: for the same button in another: Google Sites' embeds all have the
     #: address about:blank and the same markup.
     frame: str = ""
+    #: Addresses of the pages gone through in this tab after a press opened
+    #: them (``_explore_view``). Each once: "Next" and "Previous" would
+    #: otherwise lead round in a circle.
+    views: set[str] = field(default_factory=set)
+    #: The controls that led to the view being gone through, by name.
+    view_path: tuple[str, ...] = ()
     #: Seconds spent in each phase of the sweep, for the ``interaction.coverage``
     #: log line. Diagnostic only: never stored, never shown in a report. The
     #: phases do not nest, so they add up to at most the sweep's own time and
@@ -811,8 +833,60 @@ class InteractionProbe:
             stopped_by=stopped_by,
         )
 
+    async def _explore_view(
+        self,
+        page: Frame,
+        budget: _Budget,
+        found: list[RevealedViolation],
+        *,
+        label: str,
+        state_key: str,
+        path_labels: tuple[str, ...],
+        shot: ShotFn | None,
+    ) -> None:
+        """Go through a page a press opened in this tab, like the page itself.
+
+        Only when presses may send (``safety.Sends``). A course site keeps
+        only the last homework started, and shows a question only in the tab
+        that opened it, so the crawl cannot come back for either later (a real
+        class, 2026-12-23). Its controls are pressed too: "Next" leads to the
+        next question. The page's own clicks and time are shared, so this is
+        bounded with it. The caller goes back afterwards.
+        """
+        outer, outer_path = budget.frame, budget.view_path
+        # Two homeworks share one address, so their "Continue" buttons need
+        # telling apart.
+        budget.frame = f"view{len(budget.views)}"
+        budget.view_path = path_labels
+        try:
+            # Its frames first: a control of the page can lead to the next
+            # question, and that site shows an error page on the way back.
+            await self._explore_frames(page.page, budget, found, opened_by=(label, state_key))
+            # Axe is in those frames now, so its run on the page reads them too
+            # and names each element by its frame first: the same issues again.
+            if self.axe is not None and budget.use_axe:
+                with contextlib.suppress(AxeError):
+                    budget.seen_hashes.update(
+                        v.target_hash
+                        for v in await self.axe.run(
+                            page, self.level, self.version, include_incomplete=True
+                        )
+                    )
+            await self._explore(
+                page, budget, found, pinned=page.url, depth=0, fresh_only=False, shot=shot
+            )
+        finally:
+            budget.frame, budget.view_path = outer, outer_path
+            # A dialog that would not close is left behind with its page.
+            budget.halted = False
+
     async def _explore_frames(
-        self, page: Page, budget: _Budget, found: list[RevealedViolation]
+        self,
+        page: Page,
+        budget: _Budget,
+        found: list[RevealedViolation],
+        *,
+        opened_by: tuple[str, str] | None = None,
     ) -> None:
         """Sweep each frame on the page the same way, after the page itself.
 
@@ -828,7 +902,12 @@ class InteractionProbe:
         is the frame's baseline, as the page's load-state result is the
         page's: what was in the frame before any click was not revealed by
         one, and is not reported as if it were.
+
+        ``opened_by`` is the control (name and state) that opened this page,
+        when one did: then the press did reveal what its frames hold, and it
+        is reported.
         """
+        outer = budget.frame
         for index, frame in enumerate(page.frames):
             if frame is page.main_frame:
                 continue
@@ -846,18 +925,23 @@ class InteractionProbe:
                 # them: a frame's load-time cant_tell rows would otherwise all
                 # look revealed by the first click inside it.
                 if self.axe is not None and budget.use_axe:
-                    budget.seen_hashes.update(
-                        v.target_hash
-                        for v in await self.axe.run(
-                            frame, self.level, self.version, include_incomplete=True
-                        )
-                    )
+                    for violation in await self.axe.run(
+                        frame, self.level, self.version, include_incomplete=True
+                    ):
+                        if opened_by and violation.target_hash not in budget.seen_hashes:
+                            label, state_key = opened_by
+                            found.append(
+                                RevealedViolation(
+                                    violation=violation, revealed_by=label, state_key=state_key
+                                )
+                            )
+                        budget.seen_hashes.add(violation.target_hash)
             except Exception as exc:
                 log.debug("interaction.frame_skipped", error_type=type(exc).__name__)
                 continue
-            budget.frame = f"frame{index}"
+            budget.frame = f"{outer}frame{index}"
             await self._explore(frame, budget, found, pinned=frame.url, depth=0, fresh_only=False)
-        budget.frame = ""
+        budget.frame = outer
 
     async def _explore(
         self,
@@ -929,7 +1013,8 @@ class InteractionProbe:
             if budget.remaining <= 0 or budget.halted:
                 break
             if self._is_blocked(
-                control.get("safetyLabel", control["label"]), in_frame=bool(budget.frame)
+                control.get("safetyLabel", control["label"]),
+                in_frame=page.parent_frame is not None,
             ):
                 budget.blocked_keys.add(self._interaction_key(control, pinned))
                 log.info(
@@ -1135,6 +1220,8 @@ class InteractionProbe:
         lowered = re.sub(r"[-_]+", " ", label).casefold()
         if in_frame and _FRAME_BLOCKED_WORDS.search(lowered):
             return True
+        if self.may_send is not None and _SEND_BLOCKED_WORDS.search(lowered):
+            return True
         return any(
             re.sub(r"[-_]+", " ", word).casefold() in lowered for word in self.blocked_labels
         )
@@ -1217,20 +1304,31 @@ class InteractionProbe:
             # it landed on belongs to the crawl frontier, which owns scope,
             # robots, and rate limiting. Undo it and carry on where we were.
             #
-            # Except a view the same document drew, when presses may send: a
-            # homework's question is blank when its address is opened by
-            # itself (a real class, 2026-12-23), so it is checked here, as a
-            # page state. Its own controls are not pressed.
+            #
+            # Except, when presses may send, a page that opens only in this
+            # tab: one the press loaded by sending something, or drew without
+            # leaving the document (``_explore_view``).
             moved = page.url != pinned
+            loaded = budget.sends is not None and budget.sends.loaded_page
+            opened_view = False
+            if moved and path and loaded:
+                # The next panel's button can look the same and load
+                # another page: each homework's panel has its own
+                # "Continue". Bounded by the panels, each opened once.
+                budget.seen_keys.discard(self._interaction_key(control, pinned))
+            if moved and budget.sends is not None and page.parent_frame is None:
+                view = budget.sends.opened_at(page.url)
+                opened_view = view not in budget.views and (
+                    loaded or page.url.split("#")[0] == pinned.split("#")[0]
+                )
+                budget.views.update((pinned, view))
             if moved:
                 self._keep_address(page, budget)
-            drawn_here = (
-                moved
-                and budget.sends is not None
-                and not budget.sends.loaded_page
-                and page.url.split("#")[0] == pinned.split("#")[0]
-            )
-            if moved and not drawn_here:
+            if opened_view:
+                # Time for the app to finish it: a question's answer box was
+                # read before its label was there, and reported without one.
+                await page.wait_for_timeout(_VIEW_SETTLE_MS)
+            if moved and not opened_view:
                 log.info(
                     "interaction.clicked",
                     control=label[:60],
@@ -1239,11 +1337,6 @@ class InteractionProbe:
                     outcome="navigated",
                     **tried,
                 )
-                if path and budget.sends is not None and budget.sends.loaded_page:
-                    # The next panel's button can look the same and load
-                    # another page: each homework's panel has its own
-                    # "Continue". Bounded by the panels, each opened once.
-                    budget.seen_keys.discard(self._interaction_key(control, pinned))
                 await self._restore(page, budget, pinned)
                 return True
 
@@ -1284,6 +1377,8 @@ class InteractionProbe:
                 if not (isinstance(item, list) and len(item) == 2):
                     continue
                 url, name = item
+                if isinstance(url, str) and url.endswith("#"):
+                    continue  # the top of a page, not another one
                 if not (isinstance(url, str) and safe_url(url, self.blocked_labels)):
                     continue
                 if len(budget.urls) < 1000:
@@ -1294,13 +1389,20 @@ class InteractionProbe:
                     )
             before_found = len(found)
             state_key = self._interaction_key(control, pinned)
+            if opened_view:
+                # Each homework's "Continue" is the same button to this key.
+                state_key += f"|view{len(budget.views)}"
+            path_labels = (
+                *budget.view_path,
+                *(_control_label(item) for item in (*path, control)),
+            )
             with _timed(budget, "axe"):
                 await self._collect(page, budget, found, label, state_key)
             # Only states that held something new are worth keeping: a state
             # nothing was found in is real coverage, but no finding points at
             # it, so nothing would ever ask the inspector to show it. A view
             # that opens nowhere else is kept: a person still has to review it.
-            if len(found) > before_found or drawn_here:
+            if len(found) > before_found or opened_view:
                 # Before the nested sweep and before any dialog is dismissed:
                 # this is the only moment the revealed element is on screen.
                 with _timed(budget, "screenshots"):
@@ -1311,7 +1413,7 @@ class InteractionProbe:
                         budget,
                         state_key=state_key,
                         label=label,
-                        path_labels=tuple(_control_label(item) for item in (*path, control)),
+                        path_labels=path_labels,
                     )
             elif budget.alfa_checks is not None and any(
                 check.state_key == state_key for check in budget.alfa_checks.states
@@ -1325,7 +1427,7 @@ class InteractionProbe:
                         budget,
                         state_key=state_key,
                         label=label,
-                        path_labels=tuple(_control_label(item) for item in (*path, control)),
+                        path_labels=path_labels,
                         tentative=True,
                     )
             log.info(
@@ -1337,8 +1439,17 @@ class InteractionProbe:
                 new_violations=len(found) - before_found,
                 **tried,
             )
-            if drawn_here:
-                await self._restore(page, budget, pinned)
+            if opened_view:
+                await self._explore_view(
+                    page,
+                    budget,
+                    found,
+                    label=label,
+                    state_key=state_key,
+                    path_labels=path_labels,
+                    shot=shot,
+                )
+                await self._restore(page, budget, pinned, loaded=loaded)
                 return True
 
             # Whatever this click opened may itself contain controls. Only
@@ -1704,10 +1815,16 @@ class InteractionProbe:
             # would not meet, and the report then held an error page.
             log.info("interaction.address_not_kept", reason="refused_write")
             return
+        if address in budget.views and sends is not None and not sends.loaded_page:
+            # Gone through here already (``_explore_view``). Opened by itself, a
+            # question was a blank page, reported with issues of its own.
+            return
         if safe_url(address, self.blocked_labels) and len(budget.urls) < 1000:
             budget.urls.add(address)
 
-    async def _restore(self, page: Frame, budget: _Budget, pinned: str) -> None:
+    async def _restore(
+        self, page: Frame, budget: _Budget, pinned: str, *, loaded: bool | None = None
+    ) -> None:
         """Return the browser to the page we are probing.
 
         Best-effort by design: if we cannot get back, the next sweep's
@@ -1720,10 +1837,12 @@ class InteractionProbe:
         A page that a press loaded by sending something is not gone back
         from: the step before it can be the page that did the sending. The
         page being probed is opened again, with time for its app to draw it.
+        ``loaded`` says so when other presses came after that one.
         """
         if page.parent_frame is not None:
             return
-        loaded = budget.sends is not None and budget.sends.loaded_page
+        if loaded is None:
+            loaded = budget.sends is not None and budget.sends.loaded_page
         with _timed(budget, "go_back"):
             if not loaded:
                 with contextlib.suppress(Exception):
@@ -1735,3 +1854,6 @@ class InteractionProbe:
                 with contextlib.suppress(Exception):
                     await page.wait_for_load_state("networkidle", timeout=10000)
                 await page.wait_for_timeout(self.settle_ms)
+            elif budget.sends is not None:
+                await page.wait_for_timeout(self.settle_ms)
+                await budget.sends.finished(page)

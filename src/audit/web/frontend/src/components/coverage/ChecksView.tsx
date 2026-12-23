@@ -640,7 +640,7 @@ const HOW: { name: string; on: boolean; criteria: string; points: string[] }[] =
     points: [
       "Opens menus, tabs and dialogs, then runs the rule check on what appears.",
       "Never clicks Delete, Buy, Submit, Save, Send or Sign out.",
-      "Stops after 100 clicks or 2 minutes per page.",
+      "Stops after 100 clicks or 2 minutes per page. When the buttons it presses may send anything, 500 clicks or 10 minutes.",
     ],
   },
   {

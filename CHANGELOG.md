@@ -15,8 +15,10 @@ merge.
   after a button sends something, such as an online homework after "Launch"
   and "Continue", and the question behind its next "Continue". Off by default:
   Axcess then blocks nothing a button sends, so a press can start, change, or
-  delete things. Buttons named Submit, Save, Delete, or Pay are still never
-  pressed. In the sign-in form too, and in `axcess scan start` as
+  delete things. It goes through what opened in the same tab, embedded parts
+  such as a graph tool included. Buttons named Submit, Save, Delete, or Pay are
+  still never pressed, nor are "Check my work", "Hint", "Renew", "Free trial",
+  "Chat", and language menus. In the sign-in form too, and in `axcess scan start` as
   `--let-buttons-send`.
 - New scan: under **Check the documents the pages link to**, choose how many
   documents the scan downloads with **Maximum documents to download** (200

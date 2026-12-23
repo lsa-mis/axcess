@@ -465,10 +465,12 @@ test account.
 
 With it on, Axcess still never presses buttons with words such as Submit, Save,
 Delete, or Pay in their names. It adds each page a button opens to the scan, if
-the scan covers that page's site. When a button shows something new in the same
-page, such as a question of that homework, Axcess checks it there, but does not
-press the buttons in it. Some sites keep only one such page open at a time: then
-the scan reaches the last one it opened, and the others can be missing.
+the scan covers that page's site. It also goes through that page right away, in
+the tab where it opened, and presses its buttons too, because some sites show a
+homework or a question only there. The report keeps these as page states of the
+page the scan started from. It also leaves alone buttons that would act on the
+account or use up something: "Check my work", "Hint", "Renew", "Free trial",
+"Chat", and the language menu.
 
 ### Browser the site sees
 

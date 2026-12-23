@@ -467,7 +467,10 @@ _HOMEWORK = """<!doctype html><title>Homework</title>
 </script><h1>Homework</h1><button onclick="fetch('/next', {method: 'PUT'})
   .then(() => fetch('https://elsewhere.test/draft', {method: 'DELETE', mode: 'cors'}))
   .then(() => { location.hash = '#/question'; })
-  .catch(() => { location.hash = '#/error'; })">Next</button>"""
+  .catch(() => { location.hash = '#/error'; })">Next</button>
+<button onclick="fetch('/check', {method: 'POST'})">Check my work</button>
+<iframe srcdoc="<button onclick=&quot;this.after('Graph described')&quot;>Graph Summary</button>">
+</iframe>"""
 
 
 class _TextAxe(_NoopAxe):
@@ -512,10 +515,24 @@ async def _course(browser, *, may_send, start="https://class.fixture.test/", axe
 async def test_a_button_that_may_send_reaches_the_page_it_loads(browser) -> None:  # type: ignore[no-untyped-def]
     """Both homeworks are found, at the address each opened with, and the
     probe ends on the page it started on."""
-    sent, result, at = await _course(browser, may_send=lambda url: "fixture.test" in url)
+    axe = _TextAxe()
+    sent, result, at = await _course(browser, may_send=lambda url: "fixture.test" in url, axe=axe)
     works = {url for url in result.urls if "work." in url}
+    # Not the questions' addresses: those were gone through where they opened.
     assert works == {f"https://work.fixture.test/open?work={work}" for work in ("Graphs", "Costs")}
+    # Gone through where they opened, each homework's question too: this site
+    # would not open the first homework again.
+    assert [capture.path_labels for capture in result.captures] == [
+        (*homework, *question)
+        for homework in (("Launch Graphs", "Continue"), ("Launch Costs", "Continue"))
+        for question in ((), ("Next",))
+    ]
     assert at == "https://class.fixture.test/"
+    # In each homework and question, the graph tool in its frame was pressed (it
+    # keeps what the first press added), but never "Check my work".
+    assert sum(text.count("Graph described") == 1 for text in axe.texts) == 4
+    assert sum(text.count("Graph described") == 2 for text in axe.texts) == 2
+    assert not any(url.endswith("/check") for _, url in sent)
     # Each homework is started once.
     assert [url for _, url in sent if "/open" in url] == [
         "https://work.fixture.test/open?work=Graphs",
@@ -569,7 +586,8 @@ async def test_a_question_that_a_put_opens_is_checked_where_it_opened(browser) -
         axe=axe,
     )
     # A request to another site is not blocked either.
-    assert sent == [
+    # Pressed again in the question, which leads nowhere new.
+    assert sent == 2 * [
         ("PUT", "https://work.fixture.test/next"),
         ("DELETE", "https://elsewhere.test/draft"),
     ]

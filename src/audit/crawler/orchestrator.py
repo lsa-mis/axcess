@@ -43,6 +43,9 @@ from audit.analyzer.focus import FocusFinding, FocusProbe
 from audit.analyzer.forms import ErrorIdentificationProbe, FormFinding
 from audit.analyzer.interaction import (
     DEFAULT_BLOCKED_LABELS,
+    DEFAULT_MAX_STATE_CAPTURES,
+    DEFAULT_TIMEOUT_S,
+    SENDS_LIMITS,
     InteractionProbe,
     RevealedViolation,
     StateCapture,
@@ -1488,12 +1491,15 @@ async def build_page_checks(
                 ),
             )
         else:
+            more = SENDS_LIMITS if config.interaction_sends else 1
             interaction_probe = InteractionProbe(
                 axe=axe_analyzer,
                 alfa=alfa_worker,
                 level=axe_level,
                 version=config.wcag_version,
-                max_clicks=config.interaction_max_clicks,
+                max_clicks=config.interaction_max_clicks * more,
+                timeout_s=DEFAULT_TIMEOUT_S * more,
+                max_state_captures=DEFAULT_MAX_STATE_CAPTURES * more,
                 max_repeated=config.interaction_max_repeated,
                 max_depth=config.interaction_max_depth,
                 # A scan that opted out of storing rendered pages has opted
