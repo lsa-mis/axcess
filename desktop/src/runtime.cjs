@@ -312,10 +312,15 @@ function nextZoomLevel(current, action) {
  * Keeps the most recent lines of the backend's output so a startup failure
  * can show what the sidecar actually said instead of a generic message.
  * Packaged builds have no terminal, so without this the reason is lost.
+ *
+ * Only the end of a very long line is kept, with "…" before it. The failure
+ * page gets this text in its address, and output with no line breaks would
+ * otherwise grow it, and the memory it takes, without end.
  */
 class OutputTail {
-  constructor(limit = 40) {
+  constructor(limit = 40, lineLimit = 2_000) {
     this.limit = limit;
+    this.lineLimit = lineLimit;
     this.lines = [];
     this.partial = "";
   }
@@ -323,12 +328,16 @@ class OutputTail {
   push(chunk) {
     const text = this.partial + String(chunk);
     const parts = text.split(/\r?\n/);
-    this.partial = parts.pop() || "";
+    this.partial = this.shorten(parts.pop() || "");
     for (const line of parts) {
       if (line.trim() === "") continue;
-      this.lines.push(line);
+      this.lines.push(this.shorten(line));
       if (this.lines.length > this.limit) this.lines.shift();
     }
+  }
+
+  shorten(line) {
+    return line.length > this.lineLimit ? `…${line.slice(1 - this.lineLimit)}` : line;
   }
 
   text() {
