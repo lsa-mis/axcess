@@ -829,7 +829,7 @@ can still find and fix each problem. The file name ends in `_REDACTED`, and a
 notice inside the file says the same.
 
 Redaction is best effort. It can miss names and other private text, and it
-does not change text inside images, so screenshots are left out. It changes
+does not change text inside images, so pictures are left out. It changes
 only the download: the report in Axcess keeps everything. Check the file
 before you share it.
 
@@ -865,12 +865,13 @@ report** (see [Checked by a person](#checked-by-a-person)). It has the LSA
 Web Accessibility Team's cover sheet, a summary, a sheet for a tester (Issues
 Overview, one row for each issue type) and a sheet for an AI agent (AI agent
 data, one row for each place). An issue type with more
-than three occurrences to report also gets a sheet of its own, which lists
-them all. Its texts are short: Axcess has the full guidance. Each row links a
-page about its WCAG criterion, or about its [best practice](#best-practice)
-when it has none. It shows the alt
-text the [local AI model](#local-ai-model) suggested for an image, when there
-is one. Its About this file sheet says what the scan covered and what the
+than three confirmed problems, or with pictures to show, also gets a sheet
+of its own, which lists them all. Its texts are short: Axcess has the full
+guidance. Each row links a page about its WCAG criterion, or about its
+[best practice](#best-practice) when it has none. It shows each image with a
+confirmed problem, when the scan saved it, with a link to the original and the
+alt text the [local AI model](#local-ai-model) suggested, when there is one. Its
+About this file sheet says what the scan covered and what the
 file left out. Before you give it to an AI agent, download it as a
 [redacted copy](#redacted-copy). Until December 2026 this download was
 **Issue types with fixes (Excel)**, a workbook with a tab for each issue

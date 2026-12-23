@@ -504,7 +504,7 @@ occurrences not checked yet, and closed issue types are left out and counted.
 | Cover Sheet | The tester | The LSA Web Accessibility Team's cover. Axcess fills in the date, the site, its address and the scan. The team fills in the rest. |
 | Summary | The tester | What was scanned, chosen and left out, then how many rows of Issues Overview have each severity and each category, as numbers and percentages. The counts change as you change Issues Overview. |
 | Issues Overview | The tester | The form's columns, one row for each issue type to report, most important first, then 10 empty rows for problems found by hand. Category, Criterion and Severity have drop-down lists. |
-| A sheet for one issue type, such as "I01 Text does not stand out" | The tester | Only for an issue type with more than three occurrences to report. One row for each, open ones first: the page, where it shows, the element, the issue notes, what the check reported, and the status. |
+| A sheet for one issue type, such as "I01 Text does not stand out" | The tester | Only for an issue type with more than three confirmed problems, or with pictures to show. One row for each, open ones first: the page, where it shows, the element or the image, the issue notes, what the check reported, and the status. |
 | Criterion details, Criterion lists | Nobody needs to open them | What the Criterion list and the last three columns of Issues Overview read. Do not edit them. |
 | Reference | The tester | The form's lists of categories, WCAG criteria and severity levels. The drop-down lists read them, so do not edit them. Below them, ARIA and best practices: a list with links, for a problem with no WCAG criterion. |
 | AI agent data | An AI agent or a script | One row for each place, up to 10 for each issue type, open ones first. One fact in each cell, with the column names in row 1. |
@@ -576,6 +576,21 @@ If Axcess could not tell what an image with words is for, the row links W3C's
 alt text decision tree. Follow it, and choose a WCAG criterion if one fits,
 such as 1.1.1 for an image with no alt text.
 
+**Pictures.** When a confirmed problem is an image, you see the image itself, as
+a small copy the scan saved. On **Issues Overview**, the images of the places a
+row lists are under the issue type's name. The sheet for that issue type has all
+of them, larger, in its **Image** column. There, the words above each one open
+the original on the site. A picture is a link too, except in Google Sheets,
+which drops links on pictures.
+
+- "No preview" means that there is no picture to show. The image is a drawing
+  (SVG), its file was not saved, or Axcess could not match it to its file.
+- A white image with a see-through background is shown on dark gray, so that
+  you can see it.
+- In Google Sheets, pictures do not follow their rows when you sort or filter.
+- A redacted copy has no pictures, because private details in a picture cannot
+  be removed.
+
 **Suggested alt text.** If you had the local AI model suggest alt text on
 the Images tab, for one image or for all of them (see
 [Alt text verdict](glossary.md#alt-text-verdict)), the report shows it with
@@ -598,8 +613,9 @@ these rules and what each column holds. Turn on **Remove private details
 
 Three things the older workbook had are not in this file: the Pass/Fail
 checklist (Test Tracking), the screenshots, and the list of every page
-Click-Through finished. Screenshots stay in Axcess. About this file lists
-every page where Click-Through stopped early.
+Click-Through finished. Screenshots, which show the page around an element,
+stay in Axcess. About this file lists every page where Click-Through stopped
+early.
 
 ### ITS technical review
 
