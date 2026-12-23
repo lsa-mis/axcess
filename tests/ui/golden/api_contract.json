@@ -486,7 +486,6 @@
           "page_id": "integer",
           "page_title": "string",
           "page_url": "string",
-          "reported_count": "integer",
           "screenshot_hashes": ["string"],
           "screenshots_focused": "boolean",
           "status_summary": {"new": "integer"}
@@ -583,7 +582,6 @@
           "page_id": "integer",
           "page_title": "string",
           "page_url": "string",
-          "reported_count": "integer",
           "screenshot_hashes": [],
           "screenshots_focused": "boolean",
           "status_summary": {"new": "integer"}
@@ -673,7 +671,6 @@
           "page_id": "integer",
           "page_title": "string",
           "page_url": "string",
-          "reported_count": "integer",
           "screenshot_hashes": [],
           "screenshots_focused": "boolean",
           "status_summary": {"new": "integer"}
@@ -770,7 +767,6 @@
           "page_id": "integer",
           "page_title": "string",
           "page_url": "string",
-          "reported_count": "integer",
           "screenshot_hashes": [],
           "screenshots_focused": "boolean",
           "status_summary": {"new": "integer"}
@@ -880,7 +876,6 @@
           "page_id": "integer",
           "page_title": "string",
           "page_url": "string",
-          "reported_count": "integer",
           "screenshot_hashes": ["string"],
           "screenshots_focused": "boolean",
           "status_summary": {"new": "integer"}
@@ -977,7 +972,6 @@
           "page_id": "integer",
           "page_title": "string",
           "page_url": "string",
-          "reported_count": "integer",
           "screenshot_hashes": [],
           "screenshots_focused": "boolean",
           "status_summary": {"new": "integer"}

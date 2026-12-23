@@ -1159,8 +1159,6 @@ export interface IssuePage {
   /** How many of `occurrence_count` a person has checked in the page
    *  inspector, with any answer. */
   checked_count: number;
-  /** Of those, how many they confirmed as a problem. */
-  reported_count: number;
 }
 
 export interface IssueDetail {
