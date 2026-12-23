@@ -48,8 +48,9 @@ export function withScheme(raw: string): string {
  * (``?back=``), and the breadcrumb links to that. A crafted link could name
  * another site there, and a browser reads both "//host" and "/\host" as one.
  * The router follows the first. For the second it throws an error, which
- * replaces the whole page.
+ * replaces the whole page. A browser also drops every tab and line break from
+ * an address first, so "/", a tab and "/host" is "//host" to it.
  */
 export function inAppPath(path: string | null): string | null {
-  return path && /^\/(?![/\\])/.test(path) ? path : null;
+  return path && /^\/(?![/\\])[^\t\n\r]*$/.test(path) ? path : null;
 }

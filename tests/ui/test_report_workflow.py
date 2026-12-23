@@ -1307,15 +1307,21 @@ async def test_a_way_back_to_another_site_is_left_out_of_the_trail(
 ) -> None:
     """A crafted link puts no other site in the trail, and breaks nothing.
 
-    A browser reads both of these as another site. The router throws an error
-    for the second, which used to replace the whole page (PR #14 review).
+    A browser reads all of these as another site: it drops tabs and line
+    breaks from an address (PR #99 review). The router throws an error for the
+    second, which used to replace the whole page (PR #14 review).
     """
     base, scan_id = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
     response = await page.request.get(f"{base}/api/scans/{scan_id}/issues")
     row = (await response.json())["rows"][0]
     issue = f"{base}/app/scans/{scan_id}/issues/{quote(row['issue_key'], safe='')}"
-    for elsewhere in ("//evil.example/x", "/\\evil.example/x"):
+    for elsewhere in (
+        "//evil.example/x",
+        "/\\evil.example/x",
+        "/\t/evil.example/x",
+        "/\r\n/evil.example/x",
+    ):
         await page.goto(
             f"{issue}?origin=Issues&back={quote(elsewhere, safe='')}", wait_until="networkidle"
         )
