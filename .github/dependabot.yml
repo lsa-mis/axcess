@@ -9,9 +9,17 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Packages listed with an extra, such as httpx[http2], have a group of
+    # their own. Next to other packages they make Dependabot drop the whole
+    # group without an error (dependabot-core issue 16431). That lost all 24
+    # Python updates of the first run (2026-12-23). Once the bug is fixed, the
+    # pattern *[*] matches nothing, and these packages join the first group.
     groups:
       python:
         patterns: ["*"]
+        exclude-patterns: ["*[*]"]
+      python-extras:
+        patterns: ["*[*]"]
   # Small and major npm updates come apart. The first run (2026-12-23) put
   # all 36 in one pull request, and it could not be installed: ESLint 10 and
   # TypeScript 7 are newer than our lint packages accept, and they held back
@@ -31,11 +39,13 @@ updates:
       npm:
         patterns: ["*"]
         update-types: ["minor", "patch"]
-      # Major versions, which often need code changes. They open in this
-      # order: first the ones that docs/internal/security-review.md lists as
-      # open items (Electron, Vite, Electron Forge). Packages that need each
-      # other's new version share a group. A major version with no group here
-      # opens on its own, after these.
+      # Major versions, which often need code changes. Dependabot runs the
+      # groups from top to bottom, then the packages with no group, each on
+      # its own. Its guide does not promise that order, but its code and logs
+      # show it (2026-12-23). So the open items of
+      # docs/internal/security-review.md come first: Electron, Vite and
+      # Electron Forge. Packages that need each other's new version share a
+      # group.
       electron-major:
         patterns: ["electron"]
         update-types: ["major"]
