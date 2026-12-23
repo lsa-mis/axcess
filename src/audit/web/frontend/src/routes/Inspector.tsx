@@ -17,13 +17,17 @@ import {
 import DomSource from "../components/DomSource";
 import FixSuggestion, { SuggestionsBlockedNote, useSavedSuggestion } from "../components/FixSuggestion";
 import FlaggedStepper from "../components/FlaggedStepper";
-import ElementReview, { type NotesDraft, type ReviewElement } from "../components/ElementReview";
+import ElementReview, {
+  type NotesDraft,
+  type ReviewedOccurrence,
+  type ReviewElement,
+  type StoredReview,
+} from "../components/ElementReview";
 import ElementInformation, { HIDDEN_NOTE_CLASS } from "../components/ElementInformation";
 import { HIDDEN_CAUSE_TERMS } from "../../../../rules/hidden_at_load.js";
 import { IssueGuidance } from "../components/IssueEvidence";
 import { ApiError, api } from "../api/client";
 import type {
-  OccurrenceReview,
   PageEvidence,
   PageInspection,
   SavedFrame,
@@ -1121,22 +1125,41 @@ export default function InspectorRoute() {
   // Issue notes as typed, by element, until they are stored. They save by
   // themselves a moment later (ElementReview), also after Previous or Next.
   const [notesDrafts, setNotesDrafts] = useState<Record<string, NotesDraft>>({});
-  // Reviews saved while this page is open, by element. Kept here rather than
-  // written into the page evidence: changing that data re-runs the
-  // highlighting, which rebuilds this panel (losing the "Saved." message)
-  // and moves the saved copy under the reader.
-  const [savedReviews, setSavedReviews] = useState<Record<string, OccurrenceReview>>({});
+  // Reviews saved while this page is open, by occurrence, over the ones it
+  // opened with. Kept here rather than written into the page evidence:
+  // changing that data re-runs the highlighting, which rebuilds this panel
+  // (losing the "Saved." message) and moves the saved copy under the reader.
+  const [savedReviews, setSavedReviews] = useState<Record<string, StoredReview>>({});
+  const openedReviews = useMemo(
+    () =>
+      Object.fromEntries<StoredReview | null>([
+        ...(pageEvidence?.a11y_findings ?? []).map((f) => [occurrenceKey("a11y", f.id), f.review] as const),
+        ...(pageEvidence?.image_occurrences ?? []).map(
+          (image) => [occurrenceKey("image", image.occurrence_id), image.review] as const,
+        ),
+      ]),
+    [pageEvidence],
+  );
   // What the stepper goes through, in the page state on screen and in all of
   // them. On its way to another page state, it is already on that one's element.
   const stateElements = elementsByState.get(activeKey) ?? [];
   const pageElements = groups.flatMap((group) => elementsByState.get(group.key) ?? []);
-  const storedReview = (element: ReviewElement): OccurrenceReview | null =>
-    savedReviews[element.key] ??
-    pageEvidence?.a11y_findings.find((f) => element.a11yIds.includes(f.id) && f.review)?.review ??
-    pageEvidence?.image_occurrences.find(
-      (image) => element.imageIds.includes(image.occurrence_id) && image.review,
-    )?.review ??
-    null;
+  const reviewedOccurrences = (element: ReviewElement): ReviewedOccurrence[] =>
+    occurrencesOf(element).map((occurrence) => ({
+      occurrence,
+      review: savedReviews[occurrence.key] ?? openedReviews[occurrence.key] ?? null,
+    }));
+  // One review for the element. It has an answer once every occurrence on it
+  // has: a list can set the status of one, and leave the other to check.
+  const storedReview = (element: ReviewElement): StoredReview | null => {
+    const reviews = reviewedOccurrences(element).flatMap(({ review }) => review ?? []);
+    if (reviews.length === 0) return null;
+    const answered = occurrencesOf(element).length === reviews.filter((review) => review.decision).length;
+    return {
+      decision: answered ? reviews[0].decision : null,
+      notes: reviews.find((review) => review.notes)?.notes ?? "",
+    };
+  };
   const currentReviewElement = pageElements[stepIndex];
   const canReview =
     reviewing &&
@@ -1174,28 +1197,37 @@ export default function InspectorRoute() {
       const next = typeof change === "function" ? change(was) : change;
       return next ? { ...rest, [key]: next } : rest;
     });
-  // The saved review is shown at once, from the server's answer. The page
-  // evidence is marked stale without refetching it now, so the next visit
-  // reads the stored review.
-  const reviewsChanged = (notesOnly = false) => {
-    if (!notesOnly) {
+  /** Show what was stored for these elements at once: an answer, notes, or
+   *  both. The rest of each review stays, as the last save left it. */
+  const keepStored = (elements: ReviewElement[], stored: Partial<StoredReview>) => {
+    setSavedReviews((reviews) => ({
+      ...reviews,
+      ...Object.fromEntries(
+        elements.flatMap(occurrencesOf).map(({ key }) => [
+          key,
+          { ...(reviews[key] ?? openedReviews[key] ?? { decision: null, notes: "" }), ...stored },
+        ]),
+      ),
+    }));
+    if (stored.decision !== undefined) {
       decisionsChanged(queryClient);
       return;
     }
-    // Notes save as they are typed, and change no count and no status.
+    // Notes save as they are typed, and change no count and no status. The
+    // page evidence is marked stale without refetching it now, so the next
+    // visit reads the stored review.
     void queryClient.invalidateQueries({
       queryKey: ["page-evidence", scan, page],
       refetchType: "none",
     });
   };
-  const reviewSaved = (key: string, review: OccurrenceReview, notesOnly = false) => {
-    setSavedReviews((reviews) => ({ ...reviews, [key]: review }));
-    if (!notesOnly) {
+  const reviewSaved = (element: ReviewElement, stored: Partial<StoredReview>) => {
+    if (stored.decision !== undefined) {
       // Only the last thing done can be undone (see ElementReview).
       setLastRepeats([]);
       setBulkMessage(null);
     }
-    reviewsChanged(notesOnly);
+    keepStored([element], stored);
   };
   // The elements, by their number, whose issue notes are not stored yet, for
   // the question before the page is left (UnsavedReviewsGuard). A box a
@@ -1222,11 +1254,9 @@ export default function InspectorRoute() {
   const reportedInIssue =
     (issueDetail?.pages.reduce((total, p) => total + (p.reported_count ?? 0), 0) ?? 0) +
     Object.values(savedReviews).filter((review) => review.decision === "report").length;
-  // The elements the last "Mark … as repeats" changed, with the review each
-  // had before, so it can be taken back exactly.
-  const [lastRepeats, setLastRepeats] = useState<
-    { element: ReviewElement; before: OccurrenceReview | null }[]
-  >([]);
+  // The elements the last "Mark … as repeats" changed, each with only the
+  // occurrences that had no answer before, so it can be taken back exactly.
+  const [lastRepeats, setLastRepeats] = useState<ReviewElement[]>([]);
   // A bulk change's outcome, said in the review region's status line.
   const [bulkMessage, setBulkMessage] = useState<{ text: string; error?: boolean } | null>(null);
   useEffect(() => setBulkMessage(null), [currentReviewElement?.key]);
@@ -1257,26 +1287,22 @@ export default function InspectorRoute() {
   };
   const markRepeats = async () => {
     if (bulkBusy || notCheckedElements.length === 0) return;
-    const elements = notCheckedElements;
-    const before = elements.map((element) => ({ element, before: storedReview(element) }));
+    const elements = notCheckedElements.map((element) => {
+      const left = reviewedOccurrences(element).filter(({ review }) => !review?.decision);
+      return {
+        key: element.key,
+        a11yIds: left.flatMap(({ occurrence }) => occurrence.a11yIds),
+        imageIds: left.flatMap(({ occurrence }) => occurrence.imageIds),
+      };
+    });
     setBulkBusy(true);
     try {
       await saveDecision(elements, "repeat");
-      const now = new Date().toISOString();
-      setSavedReviews((reviews) => ({
-        ...reviews,
-        ...Object.fromEntries(
-          before.map(({ element, before: was }) => [
-            element.key,
-            { decision: "repeat" as const, notes: was?.notes ?? "", updated_at: now },
-          ]),
-        ),
-      }));
-      setLastRepeats(before);
+      keepStored(elements, { decision: "repeat" });
+      setLastRepeats(elements);
       setBulkMessage({
         text: `${plural(elements.length, "element")} marked as ${elements.length === 1 ? "a repeat" : "repeats"}.`,
       });
-      reviewsChanged();
     } catch (error) {
       setBulkMessage({ text: `Axcess could not mark them as repeats. ${errorText(error)} Try again.`, error: true });
     } finally {
@@ -1287,20 +1313,10 @@ export default function InspectorRoute() {
     if (bulkBusy || lastRepeats.length === 0) return;
     setBulkBusy(true);
     try {
-      await saveDecision(lastRepeats.map(({ element }) => element), null);
-      const now = new Date().toISOString();
-      setSavedReviews((reviews) => ({
-        ...reviews,
-        ...Object.fromEntries(
-          lastRepeats.map(({ element, before: was }) => [
-            element.key,
-            { decision: null, notes: was?.notes ?? "", updated_at: now },
-          ]),
-        ),
-      }));
+      await saveDecision(lastRepeats, null);
+      keepStored(lastRepeats, { decision: null });
       setBulkMessage({ text: `${plural(lastRepeats.length, "element")} set back to not checked yet.` });
       setLastRepeats([]);
-      reviewsChanged();
     } catch (error) {
       setBulkMessage({ text: `Axcess could not take them back. ${errorText(error)} Try again.`, error: true });
     } finally {
@@ -1767,6 +1783,7 @@ export default function InspectorRoute() {
               onUndo: undoRepeats,
             }}
             saved={storedReview(currentReviewElement)}
+            occurrences={reviewedOccurrences(currentReviewElement)}
             draft={notesDrafts[currentReviewElement.key]}
             onDraftChange={setNotesDraft}
             onSaved={reviewSaved}
@@ -3277,6 +3294,18 @@ function reviewElement(step: HighlightStep, targets: Target[]): ReviewElement {
   const a11yIds = [...new Set(onIt.flatMap((target) => target.findingIds ?? []))];
   const imageIds = [...new Set(onIt.flatMap(({ imageOccurrenceId: id }) => (id === undefined ? [] : [id])))];
   return { key: `${a11yIds.join(",")}|${imageIds.join(",")}`, a11yIds, imageIds };
+}
+
+/** Each occurrence on an element, as an element of its own: what one review is about. */
+function occurrencesOf({ a11yIds, imageIds }: ReviewElement): ReviewElement[] {
+  return [
+    ...a11yIds.map((id) => ({ key: occurrenceKey("a11y", id), a11yIds: [id], imageIds: [] })),
+    ...imageIds.map((id) => ({ key: occurrenceKey("image", id), a11yIds: [], imageIds: [id] })),
+  ];
+}
+
+function occurrenceKey(kind: "a11y" | "image", id: number): string {
+  return `${kind}-${id}`;
 }
 
 function sameElements(was: ReviewElement[] | undefined, now: ReviewElement[]): boolean {

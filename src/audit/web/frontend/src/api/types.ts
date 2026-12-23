@@ -1835,7 +1835,8 @@ export interface OccurrenceReview {
 export interface OccurrenceReviewRequest {
   a11y_finding_ids: number[];
   page_image_ids: number[];
-  decision: ReviewDecision | null;
+  /** Left out, each occurrence keeps its answer: only the notes are saved. */
+  decision?: ReviewDecision | null;
   /** Null sets the decision only, keeping each occurrence's notes. */
   notes: string | null;
 }

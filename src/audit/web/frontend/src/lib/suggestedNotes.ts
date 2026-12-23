@@ -127,7 +127,7 @@ const FACTS: { kind: string; found: RegExp; say: (...parts: string[]) => string 
   {
     kind: "size",
     found: /diameter of ([\d.]+)px instead of at least ([\d.]+)px/i,
-    say: (space, needed) => `It has ${space} pixels of clear space around it. It needs ${needed}.`,
+    say: (across, needed) => `The space to press it safely is ${across} pixels across. It needs at least ${needed}.`,
   },
   {
     kind: "reflow",

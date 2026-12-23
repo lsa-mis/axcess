@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { ApiError, api } from "../api/client";
-import type { OccurrenceReview, ReviewDecision } from "../api/types";
+import type { OccurrenceReview, OccurrenceReviewRequest, ReviewDecision } from "../api/types";
 import { useHeldInPlace } from "../hooks/useHeldInPlace";
 import { MAX_NOTES } from "../lib/suggestedNotes";
 import { REVIEW_ANSWER_HELP, REVIEW_ANSWER_LABEL, REVIEW_SAVED_AS, reviewCountWords } from "../lib/terms";
@@ -22,11 +22,20 @@ export type ReviewElement = { key: string; a11yIds: number[]; imageIds: number[]
 /** Issue notes as typed, until they are stored. ``failure``: why the last try did not store them. */
 export type NotesDraft = { text: string; failure?: string };
 
+/** What a person said about an occurrence, as stored. */
+export type StoredReview = Pick<OccurrenceReview, "decision" | "notes">;
+
+/** One occurrence on an element, and its own review. */
+export type ReviewedOccurrence = { occurrence: ReviewElement; review: StoredReview | null };
+
 /** What one press changed, so that it can be put back exactly. */
 type Undo = {
   element: ReviewElement;
-  before: OccurrenceReview | null;
-  draft: string | undefined;
+  before: ReviewedOccurrence[];
+  /** Put the notes back too: the press changed them, and the reader did not. */
+  notes: boolean;
+  /** The reader had emptied the notes, so no suggestion fills them again. */
+  emptied: boolean;
 };
 
 /** What the last press did, said while the reader is on the element ``at``. */
@@ -106,7 +115,8 @@ const TYPING_PAUSE_MS = 1000;
  *   they come back, too.
  * - "Undo answer" goes back and puts back the answer before it (SC 3.3.4 Error
  *   Prevention (Legal, Financial, Data), Level AA, paraphrased: a change to a
- *   person's stored data can be reversed, checked or confirmed). It is there
+ *   person's stored data can be reversed, checked or confirmed). It takes back
+ *   the notes Axcess suggested too, but nothing the reader wrote. It is there
  *   until the next press or step. After that, an answer can be changed by
  *   pressing another one, or taken away with "Clear answer". Only one of the
  *   two shows for one element.
@@ -142,17 +152,18 @@ const TYPING_PAUSE_MS = 1000;
  * label says "for the report", the developer's words (2026-12-23), where it
  * said "for the Excel file": the notes still go in both Excel files. They
  * save by themselves: a moment after the last key, and when the reader leaves
- * the box. The developer asked for no "Save notes" and "Close without saving"
- * buttons (2026-12-23), and in their own reports 29 of 30 confirmed problems
- * kept the suggested notes as they were, so buttons served few. Only when a
- * save fails does a button show, "Save notes again", beside the reason: a
- * person cannot be left to guess how to keep what they wrote (SC 3.3.3 Error
- * Suggestion, Level AA). Leaving the page then asks first
- * (UnsavedReviewsGuard). A suggestion is not stored until its problem is
- * confirmed: for the other two answers, Axcess's words would pass for a
- * person's. What the box has to say about private details is said when it
- * happens ("an email address … was taken out"), and how much room is left when
- * there is little, instead of both all the time.
+ * the box. That never touches the answer, and what is typed while a save is on
+ * its way is the newer text, so it stays and is saved next. The developer
+ * asked for no "Save notes" and "Close without saving" buttons (2026-12-23),
+ * and in their own reports 29 of 30 confirmed problems kept the suggested
+ * notes as they were, so buttons served few. Only when a save fails does a
+ * button show, "Save notes again", beside the reason: a person cannot be left
+ * to guess how to keep what they wrote (SC 3.3.3 Error Suggestion, Level AA).
+ * Leaving the page then asks first (UnsavedReviewsGuard). A suggestion is not
+ * stored until its problem is confirmed: for the other two answers, Axcess's
+ * words would pass for a person's. What the box has to say about private
+ * details is said when it happens ("an email address … was taken out"), and
+ * how much room is left when there is little, instead of both all the time.
  *
  * "Mark all N left as repeats" gives every element with no answer yet, in the
  * page state on screen, "Yes, but a repeat" in one press, as the developer
@@ -181,6 +192,7 @@ export default function ElementReview({
   counts,
   bulk,
   saved,
+  occurrences,
   draft,
   onDraftChange,
   onSaved,
@@ -220,7 +232,10 @@ export default function ElementReview({
     onUndo: () => Promise<void>;
   };
   /** The review as stored, or null when no one has saved one. */
-  saved: OccurrenceReview | null;
+  saved: StoredReview | null;
+  /** The same, for each occurrence on the element. They can differ: a list can
+   *  set the status of one of them. */
+  occurrences: ReviewedOccurrence[];
   /** This element's notes as typed, until they are stored, kept by the
    *  inspector while the page is open. */
   draft: NotesDraft | undefined;
@@ -228,8 +243,8 @@ export default function ElementReview({
     key: string,
     draft: NotesDraft | undefined | ((was: NotesDraft | undefined) => NotesDraft | undefined),
   ) => void;
-  /** ``notesOnly``: the answer did not change, so no count did either. */
-  onSaved: (key: string, review: OccurrenceReview, notesOnly?: boolean) => void;
+  /** What was stored for the element: an answer, notes, or both. */
+  onSaved: (element: ReviewElement, stored: Partial<StoredReview>) => void;
   /** An empty element at the top of the page (``useHeldInPlace``). */
   roomAbove: RefObject<HTMLElement | null>;
 }) {
@@ -240,7 +255,6 @@ export default function ElementReview({
   const notesHintId = `${idBase}-notes-hint`;
   const bulkHintId = `${idBase}-bulk-hint`;
   const root = useRef<HTMLDivElement>(null);
-  const answers = useRef<HTMLDivElement>(null);
   const firstAnswer = useRef<HTMLButtonElement>(null);
 
   const element = elements[index] ?? NO_ELEMENT;
@@ -290,20 +304,30 @@ export default function ElementReview({
   // The pressed answer stays where it was on screen (see above).
   const holdInPlace = useHeldInPlace(roomAbove, waiting);
 
-  // Saves go one after another, so notes sent before an answer never land
-  // after it and take the answer away.
+  // Saves go one after another, so older notes never land on newer ones.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const put = (target: ReviewElement, value: ReviewDecision | null, text: string | null) => {
+  // How many are on their way: what is stored is about to change.
+  const pending = useRef(0);
+  const put = async (target: ReviewElement, change: Pick<OccurrenceReviewRequest, "decision" | "notes">) => {
     const sent = queue.current.then(() =>
       api.saveOccurrenceReview(scanId, pageId, {
         a11y_finding_ids: target.a11yIds,
         page_image_ids: target.imageIds,
-        decision: value,
-        notes: text,
+        ...change,
       }),
     );
     queue.current = sent.catch(() => undefined);
-    return sent;
+    pending.current += 1;
+    try {
+      const review = await sent;
+      onSaved(target, {
+        ...(change.decision !== undefined && { decision: review.decision }),
+        ...(change.notes !== null && { notes: review.notes }),
+      });
+      return review;
+    } finally {
+      pending.current -= 1;
+    }
   };
 
   /** Run one press: say when its save is slow, and why when it fails. */
@@ -338,9 +362,9 @@ export default function ElementReview({
   }
 
   // What the last render had, for a save or a timer that ends after it.
-  const latest = useRef({ elements, onGo, element, decision, draft, storedNotes });
+  const latest = useRef({ elements, onGo, element, draft, storedNotes });
   useLayoutEffect(() => {
-    latest.current = { elements, onGo, element, decision, draft, storedNotes };
+    latest.current = { elements, onGo, element, draft, storedNotes };
   });
   const placeOf = (one: ReviewElement) => latest.current.elements.findIndex(({ key }) => key === one.key);
   const go = (one: ReviewElement) => {
@@ -349,26 +373,29 @@ export default function ElementReview({
   };
 
   const many = elements.length > 1;
-  const undoHere = (): Undo => ({ element, before: saved, draft: draft?.text });
 
   const decide = (value: ReviewDecision, button: HTMLElement) =>
     run("Axcess could not save your answer.", async (save) => {
-      window.clearTimeout(typing.current);
       const text = value !== "report" && suggesting ? null : notes;
-      const undo = undoHere();
+      const typedBefore = typed.current;
       const since = Date.now();
       // From the press on: the counts can take a second line.
       holdInPlace(button);
       setPressed(value);
       try {
-        const review = await save(element, value, text);
-        onSaved(element.key, review);
-        onDraftChange(element.key, undefined);
+        const review = await save(element, { decision: value, notes: text });
+        // Not what the reader typed meanwhile, which is still to be saved.
+        onDraftChange(element.key, (was) => (was?.text === draft?.text ? undefined : was));
         setOutcome({
           at: element.key,
           text: `Saved ${many ? `element ${index + 1} ` : ""}as ${REVIEW_SAVED_AS[value]}.${takenOut(text, review)}`,
           counted: true,
-          undo,
+          undo: {
+            element,
+            before: occurrences,
+            notes: draft === undefined && text !== null && typed.current === typedBefore,
+            emptied: draft?.text.trim() === "",
+          },
         });
         const following = latest.current.elements[placeOf(element) + 1];
         if (!following) return;
@@ -380,8 +407,6 @@ export default function ElementReview({
         go(following);
       } finally {
         setPressed(null);
-        // The answer took the notes with it, unless it was not saved.
-        saveNotesSoon();
       }
     });
 
@@ -389,11 +414,13 @@ export default function ElementReview({
     const undo = outcome?.undo;
     if (!undo) return;
     return run("Axcess could not undo your answer.", async (save) => {
-      // The answer goes back, and what the reader wrote stays.
-      const text = undo.draft ?? undo.before?.notes ?? "";
-      const review = await save(undo.element, undo.before?.decision ?? null, text);
-      onSaved(undo.element.key, review);
-      onDraftChange(undo.element.key, undo.draft === "" ? { text: "" } : undefined);
+      for (const { occurrence, review } of undo.before) {
+        await save(occurrence, {
+          decision: review?.decision ?? null,
+          notes: undo.notes ? (review?.notes ?? "") : null,
+        });
+      }
+      if (undo.emptied) onDraftChange(undo.element.key, (was) => was ?? { text: "" });
       setOutcome({ at: undo.element.key, text: "Answer undone.", counted: true });
       go(undo.element);
       firstAnswer.current?.focus();
@@ -402,48 +429,61 @@ export default function ElementReview({
 
   const clearAnswer = () =>
     run("Axcess could not clear your answer.", async (save) => {
-      const undo = undoHere();
-      onSaved(element.key, await save(element, null, null));
+      const undo: Undo = { element, before: occurrences, notes: false, emptied: false };
+      await save(element, { decision: null, notes: null });
       setOutcome({ at: element.key, text: "Answer cleared.", counted: true, undo });
       firstAnswer.current?.focus();
     });
 
-  // Notes save by themselves (see the comment above). The timer outlives the
-  // section, so what was typed just before the reader left is saved too.
-  const typing = useRef(0);
-  const saveNotes = async (leaving: boolean) => {
-    window.clearTimeout(typing.current);
-    const now = latest.current;
-    if (now.draft === undefined) return;
-    const { key } = now.element;
-    const typed = now.draft.text;
+  // Notes save by themselves (see the comment above): what is typed waits
+  // here for a pause, or for the reader to leave its element.
+  const typing = useRef<{ timer: number; save: (leaving: boolean) => void }>(undefined);
+  useEffect(() => () => typing.current?.save(true), [element.key]);
+  // Counts the changes, so an answer on its way can tell that there was one.
+  const typed = useRef(0);
+  const saveNotes = async (one: ReviewElement, text: string, leaving: boolean) => {
+    window.clearTimeout(typing.current?.timer);
+    typing.current = undefined;
+    const { key } = one;
     // Once the reader has left, the box shows what is stored. One they emptied
     // stays empty.
     const finish = () =>
       onDraftChange(key, (was) => {
-        if (was?.text !== typed) return was; // They typed on.
-        if (!leaving) return { text: typed };
-        return typed.trim() ? undefined : { text: "" };
+        if (was?.text !== text) return was; // They typed on.
+        if (!leaving) return { text };
+        return text.trim() ? undefined : { text: "" };
       });
-    if (typed.trim() === now.storedNotes) return finish();
+    const now = latest.current;
+    if (now.element.key === key && text.trim() === now.storedNotes && !pending.current) return finish();
     try {
-      const review = await put(now.element, now.decision, typed);
-      onSaved(key, review, true);
-      setNotesSaved({ at: key, text: `Saved.${leaving ? takenOut(typed, review) : ""}` });
+      const review = await put(one, { notes: text });
+      // An answer pressed right after says it for both.
+      if (!saving.current) setNotesSaved({ at: key, text: `Saved.${leaving ? takenOut(text, review) : ""}` });
       finish();
     } catch (error) {
       onDraftChange(key, (was) => was && { ...was, failure: failureMessage(error) });
     }
   };
-  const saveNotesSoon = () => {
-    window.clearTimeout(typing.current);
-    typing.current = window.setTimeout(() => void saveNotes(false), TYPING_PAUSE_MS);
+  const leaveNotes = () => {
+    if (draft) void saveNotes(element, draft.text, true);
   };
   const type = (text: string) => {
-    // Back to what was there is not a change.
-    onDraftChange(element.key, text === (storedNotes || suggestion) ? undefined : { text });
+    // Back to what was there is not a change, unless that is about to change.
+    const changed = text !== (storedNotes || suggestion) || pending.current > 0;
+    onDraftChange(element.key, changed ? { text } : undefined);
     setNotesSaved(null);
-    saveNotesSoon();
+    // These words are the reader's, so an undo leaves them.
+    typed.current += 1;
+    setOutcome((last) =>
+      last?.undo?.element.key === element.key ? { ...last, undo: { ...last.undo, notes: false } } : last,
+    );
+    window.clearTimeout(typing.current?.timer);
+    typing.current = changed
+      ? {
+          timer: window.setTimeout(() => typing.current?.save(false), TYPING_PAUSE_MS),
+          save: (leaving) => void saveNotes(element, text, leaving),
+        }
+      : undefined;
   };
 
   // The bulk action goes when nothing is left for it, so focus moves to its undo.
@@ -491,7 +531,7 @@ export default function ElementReview({
           the screen. */}
       <div className="grid gap-x-8 gap-y-5 [@container(min-width:52rem)]:grid-cols-[auto_minmax(0,1fr)]">
         <div className="min-w-0">
-          <div ref={answers} role="group" aria-labelledby={questionId} aria-describedby={howId}>
+          <div role="group" aria-labelledby={questionId} aria-describedby={howId}>
             <div className="flex flex-wrap items-center justify-between gap-x-4">
               <p id={questionId} className={HEADING}>
                 Is this a real problem?
@@ -606,10 +646,7 @@ export default function ElementReview({
             readOnly={waiting}
             aria-describedby={notesHintId}
             onChange={(event) => type(event.target.value)}
-            onBlur={(event) => {
-              // An answer saves the notes with it.
-              if (!answers.current?.contains(event.relatedTarget)) void saveNotes(true);
-            }}
+            onBlur={leaveNotes}
             className="field mt-2 block min-h-[7.6875rem] max-w-[36rem] resize-y border-fg-subtle [field-sizing:content] supports-[field-sizing:content]:resize-none"
           />
           {/* Each hint fits on one line in the narrowest column beside the
@@ -625,7 +662,7 @@ export default function ElementReview({
             {left <= 200 && ` ${left.toLocaleString()} characters left.`}
           </p>
           {notesFailed && (
-            <Button type="button" className="mt-2" onClick={() => void saveNotes(true)}>
+            <Button type="button" className="mt-2" onClick={leaveNotes}>
               Save notes again
             </Button>
           )}

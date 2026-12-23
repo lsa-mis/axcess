@@ -22,6 +22,9 @@ from typing import Any
 
 import pytest
 
+from audit.db.schema import connect
+from audit.occurrence_reviews import set_status
+
 from ._inspector_case import box_note, open_inspector, open_manual_review, seed
 from .test_accessibility_axe import _AXE_TAGS, _AXE_TEXT, _render_violations
 from .test_fix_suggestions import GOOD_ANSWER
@@ -424,6 +427,107 @@ async def test_undo_puts_back_the_answer_and_keeps_the_typed_notes(
     assert _reviews(db_path) == [("#one", "report", "My own words.")]
 
 
+async def test_undo_takes_back_axcess_words_and_leaves_the_readers(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Confirming stores the notes Axcess suggested. An undo takes those back,
+    but not what the reader has written since."""
+    base, scan_id = live_server
+    db_path = seeded_db[0]
+    page_id = seed(db_path, scan_id, CAPTURE, RULE, FINDINGS[:1])
+    page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    await open_manual_review(page)
+    notes, confirm = _notes(page), _answer(page, YES)
+    undo = _panel(page).get_by_role("button", name="Undo answer", exact=True)
+
+    # A letter typed and taken out again leaves the suggestion a suggestion.
+    await notes.press("End")
+    await page.keyboard.type("x")
+    await page.keyboard.press("Backspace")
+    await page.wait_for_timeout(1300)
+    assert _reviews(db_path) == []
+
+    await confirm.click()
+    await _stored(db_path, [("#one", "report", SUGGESTED)])
+    await _press(page, undo)
+    await expect(confirm).not_to_have_attribute("aria-current", "true")
+    await expect(notes).to_have_value(SUGGESTED)
+    assert _reviews(db_path) == [("#one", None, "")]
+
+    await _press(page, confirm)
+    await expect(undo).to_be_visible()
+    await notes.fill("My own words.")
+    await expect(notes).to_have_accessible_description("Saved.")
+    assert _reviews(db_path) == [("#one", "report", "My own words.")]
+    await _press(page, undo)
+    await expect(confirm).not_to_have_attribute("aria-current", "true")
+    await expect(notes).to_have_value("My own words.")
+    assert _reviews(db_path) == [("#one", None, "My own words.")]
+
+
+async def test_words_typed_while_an_answer_is_being_saved_are_kept(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """They are newer than the ones the answer stores, and saving them must not
+    take the answer back. The reader is still writing, so nothing moves on."""
+    base, scan_id = live_server
+    db_path = seeded_db[0]
+    page_id = seed(db_path, scan_id, CAPTURE, RULE, FINDINGS)
+    page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    await open_manual_review(page)
+    notes, confirm = _notes(page), _answer(page, YES)
+
+    async def slow_answers(route: Any) -> None:
+        if "decision" in json.loads(route.request.post_data):
+            await asyncio.sleep(1.6)
+        await route.continue_()
+
+    await page.route("**/review", slow_answers)
+    await confirm.click()
+    await notes.evaluate("(box) => { box.focus(); box.selectionStart = box.value.length; }")
+    await page.keyboard.type(" Its icon too.")
+    await _stored(db_path, [("#one", "report", f"{SUGGESTED} Its icon too.")])
+    await expect(notes).to_have_value(f"{SUGGESTED} Its icon too.")
+    await expect(confirm).to_have_attribute("aria-current", "true")
+    await expect(_counts(page)).to_have_text("1 checked, 1 to check")
+    await expect(_place(page)).to_contain_text("Flagged element 1 of 2")
+
+    await _press(page, _panel(page).get_by_role("button", name="Undo answer", exact=True))
+    await _stored(db_path, [("#one", None, f"{SUGGESTED} Its icon too.")])
+
+
+async def test_undo_gives_each_result_on_an_element_its_own_answer_back(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Two results on one element are reviewed as one. A person had set the
+    status of the second in a list, and the first is still to check."""
+    base, scan_id = live_server
+    db_path = seeded_db[0]
+    page_id = seed(db_path, scan_id, CAPTURE, RULE, [FINDINGS[0], FINDINGS[0]])
+    conn = connect(db_path)
+    try:
+        [second] = conn.execute("SELECT MAX(id) FROM page_a11y_findings").fetchone()
+        table, no = "page_a11y_findings", "false_positive"
+        set_status(conn, table=table, finding_ids=[second], status=no, rationale="It has a name.")  # type: ignore[arg-type]
+        status = f"SELECT status FROM {table} WHERE id = {second}"  # noqa: S608
+        page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+        await open_manual_review(page)
+        confirm = _answer(page, YES)
+        await expect(_counts(page)).to_have_text("1 to check")
+        await expect(_question(page).locator("[aria-current]")).to_have_count(0)
+
+        await confirm.click()
+        await expect(_counts(page)).to_have_text("1 checked")
+        await _stored(db_path, [("#one", "report", SUGGESTED)] * 2)
+        assert conn.execute(status).fetchone()[0] == "new"
+        await _press(page, _panel(page).get_by_role("button", name="Undo answer", exact=True))
+        await _stored(db_path, [("#one", None, ""), ("#one", "not_a_problem", "")])
+        await expect(_counts(page)).to_have_text("1 to check")
+        assert conn.execute(status).fetchone()[0] == no
+    finally:
+        conn.close()
+
+
 async def test_notes_save_by_themselves(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
@@ -473,6 +577,12 @@ async def test_notes_save_by_themselves(
     await _step(page, "Previous element").click()
     await expect(notes).to_have_value("Written just before leaving.")
     await _stored(db_path, [("#one", None, "Written just before leaving.")])
+    # Nor does going to the answers, and then stepping on without one.
+    await notes.fill("Written before looking at the answers.")
+    await page.keyboard.press("Shift+Tab")
+    await expect(_answer(page, NO)).to_be_focused()
+    await _step(page, "Next element").click()
+    await _stored(db_path, [("#one", None, "Written before looking at the answers.")])
 
 
 @pytest.mark.parametrize(
@@ -647,14 +757,17 @@ async def test_a_save_that_fails_keeps_the_element_and_the_notes(
     # Notes that could not be saved say so at the box, and stay in it. The
     # drawer's button says so too, for a reader who opens another drawer.
     drawer = _drawer_button(page, "Manual review")
-    await expect(drawer).to_have_accessible_name("Manual review")
-    await notes.press("End")
-    await page.keyboard.type(" All of them.")
     failed = f"Axcess could not save your notes. {NO_SERVER}"
-    await expect(notes).to_have_accessible_description(failed)
-    await expect(_panel(page).get_by_role("status").nth(1)).to_have_text(failed)
-    await expect(notes).to_have_value("Keep these words. All of them.")
-    await expect(drawer).to_have_accessible_name(NOT_SAVED)
+    for typed in ("Keep these words.", "Keep these words. All of them."):
+        await expect(notes).to_have_accessible_description(failed)
+        await expect(_panel(page).get_by_role("status").nth(1)).to_have_text(failed)
+        await expect(notes).to_have_value(typed)
+        await expect(drawer).to_have_accessible_name(NOT_SAVED)
+        if typed == "Keep these words.":
+            # Typing on is a new try, a moment after the last key.
+            await notes.press("End")
+            await page.keyboard.type(" All of them.")
+            await expect(drawer).to_have_accessible_name("Manual review")
     violations = await _axe(page, "#inspect-panel-page")
     assert not violations, _render_violations(violations)
     await _drawer_button(page, "Element information").click()
@@ -1231,6 +1344,27 @@ async def test_suggested_notes_say_the_problem_the_place_and_the_numbers(
     )
 
 
+async def test_suggested_notes_say_how_far_across_the_space_to_press_is(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The rule check measures a circle, not the free space on each side."""
+    base, scan_id = live_server
+    page_id = _seed_finding(
+        seeded_db[0],
+        scan_id,
+        '<!doctype html><html><body><a id="x" href="/">x</a></body></html>',
+        rule="target-size",
+        target="#x",
+        snippet='<a id="x" href="/">x</a>',
+        summary=(
+            "Fix any of the following:\n  Target has insufficient space to its closest "
+            "neighbors. Safe clickable space has a diameter of 6px instead of at least 24px."
+        ),
+    )
+    said = await _suggestion(new_page, base, scan_id, page_id, "target-size")
+    assert said.endswith("\nThe space to press it safely is 6 pixels across. It needs at least 24.")
+
+
 async def test_suggested_notes_end_with_the_click_that_shows_it(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
@@ -1319,8 +1453,15 @@ async def test_mark_all_left_as_repeats_in_one_press(
         "Elements already answered are not changed."
     )
 
-    # Notes on the second, typed right before, with no answer: they must
-    # survive. By keyboard: one press, said in words, focus on its undo.
+    # Notes on the second, with no answer, are still being saved when the
+    # button is pressed: they must survive. By keyboard: one press, said in
+    # words, focus on its undo.
+    async def slow_notes(route: Any) -> None:
+        if len(json.loads(route.request.post_data)["a11y_finding_ids"]) == 1:
+            await asyncio.sleep(1)
+        await route.continue_()
+
+    await page.route("**/review", slow_notes)
     await notes.fill("Looked at it.")
     await page.keyboard.press("Shift+Tab")
     await expect(bulk).to_be_focused()
@@ -1329,6 +1470,7 @@ async def test_mark_all_left_as_repeats_in_one_press(
     await expect(undo).to_be_focused()
     await expect(said).to_have_text("2 elements marked as repeats. All 3 checked.")
     await expect(_answer(page, REPEAT)).to_have_attribute("aria-current", "true")
+    await expect(notes).to_have_value("Looked at it.")
     assert _reviews(db_path) == [
         ("#one", "report", "No name on the button."),
         ("#two", "repeat", "Looked at it."),
@@ -1342,6 +1484,7 @@ async def test_mark_all_left_as_repeats_in_one_press(
         "2 elements set back to not checked yet. 1 checked, 2 to check."
     )
     await expect(bulk).to_be_focused()
+    await expect(notes).to_have_value("Looked at it.")
     assert _reviews(db_path) == [
         ("#one", "report", "No name on the button."),
         ("#two", None, "Looked at it."),
