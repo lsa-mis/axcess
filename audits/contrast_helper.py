@@ -73,6 +73,18 @@ PAIRS: list[tuple[str, str, str, str]] = [
     ("sev.critical on white", "#7A0000", "#FFFFFF", "critical text inline"),
     ("sev.major on white", "#6B2E00", "#FFFFFF", "major text inline"),
     ("sev.minor on white", "#4F4200", "#FFFFFF", "minor text inline"),
+    # A person's review (ReviewPill): words on the pill, then the pill's fill
+    # or line on the section (surface) and on its open header (surface-muted)
+    ("review done, light", "#FFFFFF", "#00274C", "All checked"),
+    ("review done, dark", "#0B121B", "#CFE0F3", "All checked"),
+    ("review part, light", "#111827", "#C4D6EB", "3 checked"),
+    ("review part, dark", "#FFFFFF", "#254F7E", "3 checked"),
+    ("review to do, light", "#111827", "#FFFFFF", "16 to check"),
+    ("review to do, dark", "#E3E9F0", "#111A26", "16 to check"),
+    ("review solid fill on header, light", "#00274C", "#F1F4F8", "pill edge"),
+    ("review solid fill on header, dark", "#CFE0F3", "#202C3C", "pill edge"),
+    ("review line on header, light", "#475263", "#F1F4F8", "pill edge"),
+    ("review line on header, dark", "#AEB9C7", "#202C3C", "pill edge"),
     # Focus ring (non-text — AAA SC 1.4.11 = 3:1)
     ("focus ring on white", "#00274C", "#FFFFFF", "focus indicator"),
     ("focus ring on UMich Blue", "#FFCB05", "#00274C", "focus on dark surface"),

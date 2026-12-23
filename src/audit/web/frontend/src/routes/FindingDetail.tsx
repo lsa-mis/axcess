@@ -24,7 +24,7 @@ import {
   TableHead,
   TableRegion,
 } from "../components/table/Table";
-import { requestStatusRationale } from "../statusDecision";
+import { decisionsChanged, requestStatusRationale } from "../statusDecision";
 import { usePreferences } from "../hooks/usePreferences";
 import { messageDuration } from "../lib/preferences";
 import { STATUS_HELP, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
@@ -79,8 +79,7 @@ export default function FindingDetailRoute() {
     mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
       api.setStatus(id, next, rationale || undefined),
     onSuccess: (_, { next }) => {
-      qc.invalidateQueries({ queryKey: ["finding", id] });
-      qc.invalidateQueries({ queryKey: ["findings"] });
+      decisionsChanged(qc);
       showToast(`Status changed to ${STATUS_LABEL[next]}`);
     },
     onError: () => {

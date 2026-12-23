@@ -32,7 +32,7 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { ActiveFilters, FilterMenu, activeFilterItems, type FilterGroup } from "../components/table/FilterMenu";
-import { requestStatusRationale } from "../statusDecision";
+import { decisionsChanged, requestStatusRationale } from "../statusDecision";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { CHECK_LABEL, OPENS_NEW_WINDOW, REVIEW_TYPE_LABEL, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
 
@@ -483,7 +483,6 @@ function DrillDownView({
                       </Cell>
                       <Cell>
                         <StatusCell
-                          scanId={scanId}
                           findingId={f.id}
                           current={f.status}
                         />
@@ -504,19 +503,17 @@ function DrillDownView({
  * Per-row status select with optimistic-ish save.
  *
  * Each row owns its own mutation so a save on row 3 doesn't grey out
- * row 4's controls. On success we invalidate both the drill-down query
- * (the row now shows its new status) and the rollup (the status-filter
- * counts in the header need to refresh).
+ * row 4's controls. On success everything that shows a status loads again
+ * (decisionsChanged): the drill-down (the row now shows its new status), and
+ * the rollup (the status-filter counts in the header), among others.
  *
  * Auto-submits on change, no Save button, no extra keystrokes. The
  * triager can fly through dozens of findings with Tab + arrow keys.
  */
 function StatusCell({
-  scanId,
   findingId,
   current,
 }: {
-  scanId: number;
   findingId: number;
   current: FindingStatus;
 }) {
@@ -524,10 +521,7 @@ function StatusCell({
   const mutation = useMutation({
     mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
       api.setA11yStatus(findingId, next, rationale || undefined),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["a11y-rollup", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-drill", scanId] });
-    },
+    onSuccess: () => decisionsChanged(qc),
   });
   return (
     <div className="flex flex-col gap-1">

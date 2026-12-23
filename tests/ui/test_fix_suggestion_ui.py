@@ -27,6 +27,7 @@ from audit.suggest.provider import SuggestionError
 from audit.web import server as web_server
 from audit.web.server import create_app
 
+from ._inspector_case import manual_review_header
 from .test_accessibility_axe import _render_violations, _run_axe
 from .test_fix_suggestions import GOOD_ANSWER, FakeProvider, FakeVerifier, _add_finding
 
@@ -349,21 +350,22 @@ async def test_analysis_sections_stack_in_order_with_the_review_open(
         wait_until="networkidle",
     )
     box = page.locator("#inspect-panel-page")
-    review = box.get_by_role("button", name="Manual review", exact=True)
+    review = manual_review_header(box)
     await review.wait_for()
     names = [
         "Issue guidance",
         re.compile(r"^Scan evidence \d+ occurrences?$"),
         "AI analysis assistant",
-        "Manual review",
+        re.compile(r"^Manual review\s+1 to check$"),
         "Element information",
     ]
     buttons = box.locator("h2 > button[aria-expanded]")
     await expect(buttons).to_have_text(names)
-    for name in ("Issue guidance", "AI analysis assistant", "Manual review", "Element information"):
+    for name in ("Issue guidance", "AI analysis assistant", "Element information"):
         await expect(box.get_by_role("button", name=name, exact=True)).to_have_attribute(
             "aria-expanded", "false"
         )
+    await expect(review).to_have_attribute("aria-expanded", "false")
     await expect(page.get_by_role("group", name="The flagged element you are on")).to_be_hidden()
     await review.click()
     await expect(page.get_by_role("group", name="The flagged element you are on")).to_be_visible()

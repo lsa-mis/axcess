@@ -32,7 +32,7 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { ActiveFilters, FilterMenu, activeFilterItems, type FilterGroup } from "../components/table/FilterMenu";
-import { requestStatusRationale } from "../statusDecision";
+import { decisionsChanged, requestStatusRationale } from "../statusDecision";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { OPENS_NEW_WINDOW, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
 
@@ -329,13 +329,9 @@ function BulkStatusBar({
         ? api.bulkSetStatus(findingIds, next, rationale || undefined)
         : api.bulkSetA11yStatus(findingIds, next, rationale || undefined),
     onSuccess: () => {
-      // Refresh the grouped view so counts + status breakdowns update.
-      // Also bust the scan/finding caches because the per-finding
-      // detail page and the flat table share state with this view.
-      void qc.invalidateQueries({ queryKey: ["grouped-findings", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-rollup", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-drill", scanId] });
-      void qc.invalidateQueries({ queryKey: ["findings", scanId] });
+      // The grouped view's counts and status breakdowns, and the per-finding
+      // detail page and the flat table, which share state with this view.
+      decisionsChanged(qc);
       void qc.invalidateQueries({ queryKey: ["scan", scanId] });
     },
   });

@@ -40,7 +40,7 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { ActiveFilters, FilterMenu, activeFilterItems, type FilterGroup } from "../components/table/FilterMenu";
-import { requestStatusRationale } from "../statusDecision";
+import { decisionsChanged, requestStatusRationale } from "../statusDecision";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { CHECK_LABEL, OPENS_NEW_WINDOW, REVIEW_TYPE_LABEL, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
 
@@ -332,7 +332,6 @@ function RuleGroupCard({
           )}
 
           <RuleBulkBar
-            scanId={scanId}
             findingIds={group.findings.map((f) => f.id)}
             ruleId={group.rule_id}
           />
@@ -422,11 +421,9 @@ function FindingRow({
 }
 
 function RuleBulkBar({
-  scanId,
   findingIds,
   ruleId,
 }: {
-  scanId: number;
   findingIds: number[];
   ruleId: string;
 }) {
@@ -435,11 +432,7 @@ function RuleBulkBar({
   const mutation = useMutation({
     mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
       api.bulkSetA11yStatus(findingIds, next, rationale || undefined),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["a11y-by-rule", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-rollup", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-drill", scanId] });
-    },
+    onSuccess: () => decisionsChanged(qc),
   });
   const onApply = () => {
     const rationale = requestStatusRationale(

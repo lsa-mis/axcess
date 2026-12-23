@@ -30,7 +30,7 @@ import { Button, Checkbox, StatusMessage } from "./ui";
  *
  * **Two files, both with only what a person checked** (the developer's
  * decision, 2026-12-21). The LSA audit report and the ITS technical review
- * list only the occurrences a person marked "Checked: a problem to report"
+ * list only the occurrences a person confirmed as problems
  * in the page inspector. Until then the panel also offered the written report
  * and the fix brief (Markdown, with a "Copy fix brief" button), the
  * occurrence list (CSV) and all report data (JSON). Those hold results nobody

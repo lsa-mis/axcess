@@ -6,7 +6,7 @@ import { ExternalLink, FileCode2, Layers, Loader2 } from "lucide-react";
 import DomSource from "../components/DomSource";
 import FixSuggestion, { SuggestionsBlockedNote, useSavedSuggestion } from "../components/FixSuggestion";
 import FlaggedStepper from "../components/FlaggedStepper";
-import ElementReview, { type ReviewDraft } from "../components/ElementReview";
+import ElementReview, { type ReviewElement } from "../components/ElementReview";
 import ElementInformation, { HIDDEN_NOTE_CLASS } from "../components/ElementInformation";
 import { HIDDEN_CAUSE_TERMS } from "../../../../rules/hidden_at_load.js";
 import { IssueGuidance } from "../components/IssueEvidence";
@@ -29,6 +29,7 @@ import {
   HelpTip,
   LinkButton,
   pageEvidencePath,
+  ReviewCountPills,
   Select, StatusMessage } from "../components/ui";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { cn } from "../lib/cn";
@@ -59,6 +60,7 @@ import {
 import { checkFingerprint, looksDifferent } from "../lib/styleFingerprint";
 import { withSavedFrames } from "../lib/savedFrames";
 import { OPENS_NEW_WINDOW } from "../lib/terms";
+import { decisionsChanged } from "../statusDecision";
 
 type TabId = "page" | "dom";
 
@@ -625,6 +627,8 @@ export default function InspectorRoute() {
   // the copy that had focus, or, failing that, the toolbar above the copy.
   const beforeCopyRef = useRef<HTMLElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  // Empty until the answers under Manual review need it to stay in place.
+  const roomAboveRef = useRef<HTMLDivElement | null>(null);
   // Whether focus is in the saved copy, or was when the browser window
   // lost focus: only focus coming in from the app moves to the flagged
   // element, not focus coming back to the copy after switching apps.
@@ -949,9 +953,9 @@ export default function InspectorRoute() {
   // A person's review of the element the reader is on: every occurrence of
   // the issue outlined there, in this page state, gets the same review.
   const queryClient = useQueryClient();
-  // Unsaved edits, by element, while this page is open: they outlast
-  // Previous / Next, and leaving the page discards them.
-  const [reviewDrafts, setReviewDrafts] = useState<Record<string, ReviewDraft>>({});
+  // Issue notes as typed, by element, until they are stored. They save by
+  // themselves a moment later (ElementReview), also after Previous or Next.
+  const [reviewDrafts, setReviewDrafts] = useState<Record<string, string>>({});
   // Reviews saved while this page is open, by element. Kept here rather than
   // written into the page evidence: changing that data re-runs the
   // highlighting, which rebuilds this panel (losing the "Saved." message)
@@ -959,7 +963,7 @@ export default function InspectorRoute() {
   const [savedReviews, setSavedReviews] = useState<Record<string, OccurrenceReview>>({});
   // Each outlined element the stepper steps through, as the occurrences it
   // stands for: the unit a review is saved for.
-  const reviewElements = (highlight?.steps ?? []).map((step) => {
+  const reviewElements: ReviewElement[] = (highlight?.steps ?? []).map((step) => {
     const targets = step.targets
       .map((index) => scopedTargets[index])
       .filter((target): target is Target => Boolean(target));
@@ -973,7 +977,6 @@ export default function InspectorRoute() {
     ];
     return { key: `${a11yIds.join(",")}|${imageIds.join(",")}`, a11yIds, imageIds };
   });
-  type ReviewElement = (typeof reviewElements)[number];
   const storedReview = (element: ReviewElement): OccurrenceReview | null =>
     savedReviews[element.key] ??
     pageEvidence?.a11y_findings.find((f) => element.a11yIds.includes(f.id) && f.review)?.review ??
@@ -1011,40 +1014,49 @@ export default function InspectorRoute() {
             .map((f) => f.failure_summary ?? ""),
         })
       : "";
-  const setReviewDraft = (next: ReviewDraft | undefined) =>
+  const setReviewDraft = (key: string, notes: string | undefined) =>
     setReviewDrafts((drafts) => {
       const rest = { ...drafts };
-      delete rest[reviewKey];
-      return next ? { ...rest, [reviewKey]: next } : rest;
+      delete rest[key];
+      return notes === undefined ? rest : { ...rest, [key]: notes };
     });
   // The saved review is shown at once, from the server's answer. The page
   // evidence is marked stale without refetching it now, so the next visit
   // reads the stored review.
-  const reviewsChanged = () => {
+  const reviewsChanged = (notesOnly = false) => {
+    if (!notesOnly) {
+      decisionsChanged(queryClient);
+      return;
+    }
+    // Notes save as they are typed, and change no count and no status.
     void queryClient.invalidateQueries({
       queryKey: ["page-evidence", scan, page],
       refetchType: "none",
     });
-    // The issue's counts (checked, reported) feed "Mark … as repeats".
-    void queryClient.invalidateQueries({ queryKey: ["issue-detail", scan, issueKey] });
-    // The Export panel on Issues says how many occurrences its files list,
-    // and how large each file is. Both follow from the reviews.
-    void queryClient.invalidateQueries({ queryKey: ["issues", scan] });
-    void queryClient.invalidateQueries({ queryKey: ["export-options", scan] });
   };
-  const reviewSaved = (review: OccurrenceReview) => {
-    setSavedReviews((reviews) => ({ ...reviews, [reviewKey]: review }));
-    reviewsChanged();
+  const reviewSaved = (key: string, review: OccurrenceReview, notesOnly = false) => {
+    setSavedReviews((reviews) => ({ ...reviews, [key]: review }));
+    if (!notesOnly) {
+      // Only the last thing done can be undone (see ElementReview).
+      setLastRepeats([]);
+      setBulkMessage(null);
+    }
+    reviewsChanged(notesOnly);
+  };
+
+  // The counts on the Manual review header: the elements the stepper steps
+  // through in this page state, as "Mark … as repeats" counts them.
+  const reviewCounts = {
+    checked: reviewElements.filter((element) => storedReview(element)?.decision).length,
+    total: reviewElements.length,
   };
 
   // "Mark … as repeats": every element the stepper steps through in this
-  // page state that has no decision yet and no unsaved edit. Offered only
-  // once a person has reported an element of this issue, anywhere in the
-  // report: a repeat is a repeat of one already reported, and marking
-  // everything before that would leave the issue out of the ITS export.
-  const notCheckedElements = reviewElements.filter(
-    (element) => !storedReview(element)?.decision && !reviewDrafts[element.key],
-  );
+  // page state that has no answer yet. Offered only once a person has
+  // confirmed an element of this issue, anywhere in the report: a repeat is
+  // a repeat of one already confirmed, and marking everything before that
+  // would leave the issue out of the Excel files.
+  const notCheckedElements = reviewElements.filter((element) => !storedReview(element)?.decision);
   const reportedInIssue =
     (issueDetail?.pages.reduce((total, p) => total + (p.reported_count ?? 0), 0) ?? 0) +
     Object.values(savedReviews).filter((review) => review.decision === "report").length;
@@ -1099,7 +1111,9 @@ export default function InspectorRoute() {
         ),
       }));
       setLastRepeats(before);
-      setBulkMessage({ text: `${plural(elements.length, "element")} marked as repeats.` });
+      setBulkMessage({
+        text: `${plural(elements.length, "element")} marked as ${elements.length === 1 ? "a repeat" : "repeats"}.`,
+      });
       reviewsChanged();
     } catch (error) {
       setBulkMessage({ text: `Axcess could not mark them as repeats. ${errorText(error)} Try again.`, error: true });
@@ -1329,6 +1343,9 @@ export default function InspectorRoute() {
 
   return (
     <>
+      {/* Over everything else, so that it looks like scrolling and leaves no
+          gap in the page (useHeldInPlace). A new page starts without it. */}
+      <div key={`${scan}:${page}`} ref={roomAboveRef} />
       <ReportHeader
         scanId={scan}
         canCompare={scanData?.has_other_reports ?? false}
@@ -1987,34 +2004,29 @@ export default function InspectorRoute() {
                   </Disclosure>
                 )}
                 {/* The review needs the element described, so it waits for
-                    the copy. Its 21rem column keeps the rows ElementReview's
-                    layout is built for ("Mark ... as repeats" under "Review
-                    this element"). */}
+                    the copy. Its counts are on the header, in view while the
+                    section is closed. */}
                 {showReview && currentElement && (
                   <Disclosure
                     id="inspect-review"
                     title="Manual review"
+                    meta={<ReviewCountPills {...reviewCounts} />}
+                    metaInline
                     className="rounded-none border-0"
                     {...caret("review")}
                   >
-                    <div role="group" aria-label="The flagged element you are on" className="max-w-[21rem]">
+                    <div role="group" aria-label="The flagged element you are on">
                       <ElementReview
                         key={`${scan}:${page}`}
                         scanId={scan}
                         pageId={page}
-                        elementKey={reviewKey}
-                        elementName={[
-                          currentElement.kind,
-                          currentElement.text ? `“${currentElement.text}”` : null,
-                        ]
-                          .filter(Boolean)
-                          .join(", ")}
-                        a11yFindingIds={reviewFindingIds}
-                        pageImageIds={reviewImageIds}
+                        elements={reviewElements}
+                        index={pageMark}
+                        onGo={goToPageMark}
                         suggestedNotes={suggestedNotes}
+                        counts={reviewCounts}
                         bulk={{
                           markCount: reportedInIssue > 0 ? notCheckedElements.length : 0,
-                          needsReport: Boolean(issueDetail) && reportedInIssue === 0 && notCheckedElements.length > 1,
                           undoCount: lastRepeats.length,
                           busy: bulkBusy,
                           message: bulkMessage,
@@ -2025,6 +2037,7 @@ export default function InspectorRoute() {
                         draft={reviewDrafts[reviewKey]}
                         onDraftChange={setReviewDraft}
                         onSaved={reviewSaved}
+                        roomAbove={roomAboveRef}
                       />
                     </div>
                   </Disclosure>

@@ -1059,9 +1059,9 @@ export interface IssuePage {
    *  Visible, in reports made since 2026-11-25), so the caption says so. */
   screenshots_focused: boolean;
   /** How many of `occurrence_count` a person has checked in the page
-   *  inspector (a problem to report, or a repeat). */
+   *  inspector, with any answer. */
   checked_count: number;
-  /** Of those, how many are "a problem to report". */
+  /** Of those, how many they confirmed as a problem. */
   reported_count: number;
 }
 
@@ -1098,8 +1098,9 @@ export interface ScreenReaderCheck {
 
 /**
  * What a person has decided about the whole report's occurrences in the page
- * inspector ("Checked by a person"). The Export panel's files list only the
- * ones in ``to_report`` (``review_counts`` in `src/audit/web/issues.py`).
+ * inspector. The Export panel's files list only the ones in ``to_report``
+ * (``review_counts`` in `src/audit/web/issues.py`). Those that are not a
+ * problem are in none of these: the files do not mention them.
  */
 export interface ReviewCounts {
   to_report: number;
@@ -1722,9 +1723,11 @@ export interface ScanDocumentsResponse {
   files: LinkedFileRow[];
 }
 
-/** What a person decided about an occurrence: a problem to report, or a
- *  repeat of one already reported. Null means not checked yet. */
-export type ReviewDecision = "report" | "repeat";
+/** What a person answered to "Is this a real problem?" about an occurrence:
+ *  "report" confirms it, "repeat" is the same as one already confirmed, and
+ *  "not_a_problem" is also its status "Not a problem": each sets the other.
+ *  Null means not checked yet. */
+export type ReviewDecision = "report" | "repeat" | "not_a_problem";
 /** A person's review of one occurrence, made in the page inspector. */
 export interface OccurrenceReview {
   decision: ReviewDecision | null;

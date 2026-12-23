@@ -1,7 +1,7 @@
 """The report's Export panel, driven the way a keyboard or screen-reader user would.
 
-The panel offers two Excel files, which list only what a person checked as a
-problem to report (the developer's decision, 2026-12-21). It names the report
+The panel offers two Excel files, which list only the problems a person
+confirmed (the developer's decision, 2026-12-21). It names the report
 and says, before any download, how many occurrences that is and how many are
 left out, how large each file is, and when the files will be marked DRAFT.
 Each download then reports its progress and its outcome in words, in the row
@@ -17,7 +17,8 @@ from typing import Any
 
 import pytest
 
-from audit.occurrence_reviews import save_review
+from audit.db.schema import connect
+from audit.occurrence_reviews import StatusTable, save_review, set_status
 
 from ._inspector_case import open_manual_review, seed
 from .test_accessibility_axe import _AXE_TAGS, _AXE_TEXT, _render_violations
@@ -29,9 +30,9 @@ expect = playwright_async.expect
 
 _FORMATS = ("LSA audit report (Excel)", "ITS technical review (Excel)")
 _NOTHING_TO_REPORT = (
-    "Nothing is checked as a problem to report yet, so both files will list no issues. "
-    "To check an occurrence, open an issue type, open one of its pages, then choose "
-    "Review this element under Manual review."
+    "No problem is confirmed yet, so both files will list no issues. "
+    "To confirm one, open an issue type, open one of its pages, then choose "
+    "“Yes, confirm it” under Manual review."
 )
 
 
@@ -138,10 +139,42 @@ async def test_panel_counts_what_a_person_checked(
     await _open_by_keyboard(page)
     panel = page.get_by_role("group", name=f"Export Report #{scan_id}")
     await expect(panel).to_contain_text(
-        "Both files list only the 1 occurrence a person checked as a problem to report. "
+        "Both files list only the 1 occurrence a person confirmed as a problem. "
         f"Left out: 1 repeat and {counts['not_checked']} not checked yet."
     )
-    await expect(panel).not_to_contain_text("Nothing is checked")
+    await expect(panel).not_to_contain_text("No problem is confirmed")
+    await _panel_axe(page)
+
+
+async def test_panel_asks_for_no_more_reviews_once_everything_is_checked(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Every result is "not a problem": nothing to list, nothing left out, nothing to do."""
+    base, scan_id = live_server
+    seed(seeded_db[0], scan_id, _CAPTURE, _RULE, _FINDINGS)
+    conn = connect(seeded_db[0])
+    try:
+        tables: tuple[StatusTable, ...] = ("page_a11y_findings", "findings")
+        for table in tables:
+            ids = conn.execute(f"SELECT id FROM {table} WHERE scan_id = ?", (scan_id,))  # noqa: S608
+            set_status(
+                conn,
+                table=table,
+                finding_ids=[int(row[0]) for row in ids.fetchall()],
+                status="false_positive",
+                rationale="A person looked at each one.",
+            )
+    finally:
+        conn.close()
+    page = await new_page()
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    await _open_by_keyboard(page)
+    panel = page.get_by_role("group", name=f"Export Report #{scan_id}")
+    await expect(panel).to_contain_text(
+        "No problem was confirmed, so both files will list no issues."
+    )
+    await expect(panel).not_to_contain_text("To confirm one")
+    await expect(panel).not_to_contain_text("Left out")
     await _panel_axe(page)
 
 
@@ -159,18 +192,17 @@ async def test_the_count_follows_a_review_without_a_reload(
     await expect(panel).to_contain_text(_NOTHING_TO_REPORT)
     await page.keyboard.press("Escape")
 
-    # "Open an issue type, open one of its pages, then choose Review this
-    # element under Manual review."
+    # "Open an issue type, open one of its pages, then choose “Yes, confirm it”
+    # under Manual review."
     await page.get_by_role("rowheader").get_by_role("link", name="Edge case").click()
     await page.wait_for_url("**/issues/axe*")
     await page.get_by_role("main").get_by_role("table").get_by_role("link").first.click()
     await page.wait_for_url("**/inspect**")
     await open_manual_review(page)
-    await page.get_by_role("button", name="Review this element").click()
-    dialog = page.get_by_role("dialog", name="Review this element")
-    await dialog.get_by_role("radio", name="Checked: a problem to report").check()
-    await dialog.get_by_role("button", name="Save review").click()
-    await expect(dialog).to_be_hidden()
+    review = page.get_by_role("group", name="The flagged element you are on")
+    await review.get_by_role("button", name="Yes, confirm it").click()
+    # The first of the section's two status messages; the other is the notes'.
+    await expect(review.get_by_role("status").first).to_contain_text("as confirmed.")
 
     await page.go_back()
     await page.wait_for_url("**/issues/axe*")
@@ -178,7 +210,7 @@ async def test_the_count_follows_a_review_without_a_reload(
     await page.wait_for_url("**/issues")
     await _open_by_keyboard(page)
     await expect(panel).to_contain_text(
-        "Both files list only the 1 occurrence a person checked as a problem to report."
+        "Both files list only the 1 occurrence a person confirmed as a problem."
     )
     assert await page.evaluate("window.__sameDocument") is True
 

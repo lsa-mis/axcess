@@ -22,8 +22,8 @@ export type PillOption<T extends string> = {
  * `layout="list"` draws the same radio group as a column of classic radio
  * buttons, each with its own hint under its label. It is for options whose
  * labels are a phrase each and do not fit on one line, where segments
- * would wrap into an uneven block (first used by the inspector's
- * "Checked by a person" choice). Same native radios, legend and keys, so
+ * would wrap into an uneven block (the New scan form's form error check).
+ * Same native radios, legend and keys, so
  * the two layouts behave the same; only the drawing differs. As in the
  * segments, the real radio covers its whole row, invisible, so the row is
  * the target (SC 2.5.5 Target Size (Enhanced), Level AAA), and a 22 px

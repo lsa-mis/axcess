@@ -1,0 +1,71 @@
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+
+/** How long what is above may still change: part of it waits for the server. */
+const SETTLES_MS = 1000;
+
+type Hold = { control: HTMLElement; top: number; until: number };
+
+/** How far down the screen the control is from where it was pressed. */
+const movedBy = ({ control, top }: Hold) => control.getBoundingClientRect().top - top;
+
+/**
+ * Keep a control where it is on screen while what is above it changes height.
+ *
+ * For a control that is pressed again and again. In the page inspector an
+ * answer opens the next element (ElementReview), and what is above the answers
+ * is not the same for each element: a "Where the highlight is" note, or a
+ * saved AI suggestion. The answers moved from under the pointer, so the next
+ * press closed the section, or could have marked all the rest as repeats. W3C
+ * COGA asks for this by name: "Ensure Controls and Content Do Not Move
+ * Unexpectedly"
+ * (https://www.w3.org/TR/coga-usable/#ensure-controls-and-content-do-not-move-unexpectedly-pattern).
+ *
+ * The page scrolls by as much as the control moved. At its top a page cannot
+ * scroll up any further, so ``roomAbove``, an empty element over everything
+ * else, takes the rest as height: it looks as if the page had been scrolled.
+ * It is only ever what the page cannot scroll, so it goes again when the
+ * content above grows.
+ *
+ * It holds for a second after the press, because a saved suggestion comes a
+ * moment later than the element, and lets go as soon as the reader scrolls.
+ *
+ * Rejected: empty room right above the control, which is a hole in the middle
+ * of the page; the same sections above for every element, some of them with
+ * nothing to say; and scrolling alone, which was here first and could do
+ * nothing at the top of the page.
+ */
+export function useHeldInPlace(roomAbove: RefObject<HTMLElement | null>): (control: HTMLElement) => void {
+  const held = useRef<Hold | null>(null);
+
+  // After every render, before it is painted, so nothing is seen to jump.
+  useLayoutEffect(() => {
+    const hold = held.current;
+    if (!hold || Math.abs(movedBy(hold)) < 1) return;
+    if (Date.now() > hold.until) {
+      held.current = null;
+      return;
+    }
+    const room = roomAbove.current;
+    if (room) {
+      const had = parseFloat(room.style.height) || 0;
+      room.style.height = `${Math.max(0, had - (window.scrollY + movedBy(hold)))}px`;
+    }
+    // Measured again: some browsers scroll by themselves when what is above
+    // changes (scroll anchoring), so the room may have moved nothing.
+    window.scrollBy({ top: movedBy(hold), behavior: "instant" });
+  });
+
+  // The scrolling above, and a browser's own, leave the control in its place.
+  // The reader's does not.
+  useEffect(() => {
+    const letGo = () => {
+      if (held.current && Math.abs(movedBy(held.current)) >= 1) held.current = null;
+    };
+    window.addEventListener("scroll", letGo, { passive: true });
+    return () => window.removeEventListener("scroll", letGo);
+  }, []);
+
+  return (control) => {
+    held.current = { control, top: control.getBoundingClientRect().top, until: Date.now() + SETTLES_MS };
+  };
+}

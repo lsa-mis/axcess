@@ -1,14 +1,13 @@
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { parseServerTime } from "../lib/serverTime";
 import { createElement, forwardRef, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, ScanEye } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Circle, ScanEye, type LucideIcon } from "lucide-react";
 import { Link } from "react-router";
 import { cn } from "../lib/cn";
-import type { Severity, FindingStatus, ReviewDecision, ScanStatus } from "../api/types";
+import type { Severity, FindingStatus, ScanStatus } from "../api/types";
 import {
   OPENS_NEW_WINDOW,
-  REVIEW_DECISION_HELP,
-  REVIEW_DECISION_LABEL,
+  reviewCountWords,
   scanStatusLabel,
   STATUS_HELP,
   STATUS_LABEL,
@@ -35,17 +34,91 @@ export function StatusChip({ value }: { value: FindingStatus }) {
 }
 
 /**
- * What a person decided about an element in the page inspector, as a chip.
- * The same neutral chip as StatusChip, for the same reason: it is a
- * person's workflow decision, not a severity, so its three values look
- * alike and differ by their words alone (the words carry the meaning, never
- * colour, SC 1.4.1 Use of Color, Level A).
+ * How far a review has got, as a pill's look: "todo" is a dashed line with
+ * no fill, "part" a blue tint with a solid line, "done" solid. The solid one
+ * has a line too, in no colour: forced colors drops every fill and draws it.
  */
-export function ReviewDecisionChip({ value }: { value: ReviewDecision | null }) {
-  const key = value ?? "none";
+const REVIEW_PILL_LOOK = {
+  todo: "border-dashed border-fg-subtle bg-surface text-fg",
+  part: "border-fg-subtle bg-review text-review-ink",
+  done: "border-transparent bg-surface-inverse text-surface-inverse-fg",
+} as const;
+
+/**
+ * How far a person's review has got, as a pill, on the page inspector's
+ * "Manual review" header (ReviewCountPills).
+ *
+ * The developer asked for it (2026-12-22): StatusChip's neutral chip was
+ * tried first, whose words read well (9:1) on a fill that hardly differed
+ * from the section behind it (1.1:1 in the light theme, 1.2:1 in the dark),
+ * so it was easy to miss. They chose this design from a drawing of it in both
+ * themes. The answer about one element had such a pill too, until it was a
+ * filled button instead (ElementReview, 2026-12-23).
+ *
+ * Fill, line, icon and words each tell the three looks apart, so colour is
+ * never the only sign (SC 1.4.1 Use of Color, Level A). One blue, on
+ * purpose. Rejected: red or amber, which say how bad a problem is
+ * (SeverityChip), and green, which reads as a pass, and a checked element can
+ * be a problem. A status keeps the neutral chip: several stand side by side in
+ * a table, and none should look more urgent than another.
+ *
+ * Words are 11.9:1 or more in the light theme and 8.4:1 or more in the dark
+ * (SC 1.4.6 Contrast (Enhanced), Level AAA). The solid fill, and the line of
+ * the other two, are 7:1 or more on the section and on its open header
+ * (audits/contrast_helper.py has each pair).
+ */
+function ReviewPill({
+  look,
+  icon: Icon,
+  children,
+}: {
+  look: keyof typeof REVIEW_PILL_LOOK;
+  icon: LucideIcon;
+  children: ReactNode;
+}) {
   return (
-    <span title={REVIEW_DECISION_HELP[key] || undefined} className={WORKFLOW_CHIP}>
-      {REVIEW_DECISION_LABEL[key]}
+    <span
+      className={cn(
+        // Lined up by its words, not its icon, so they share a line with the
+        // words beside the pill.
+        "inline-flex items-baseline gap-1.5 whitespace-nowrap rounded-full border-[1.5px] px-2.5 py-0.5 text-2xs font-semibold",
+        REVIEW_PILL_LOOK[look],
+      )}
+    >
+      <Icon className="h-3.5 w-3.5 shrink-0 self-center" strokeWidth={2.5} aria-hidden />
+      {children}
+    </span>
+  );
+}
+
+/**
+ * How many of the elements a reader steps through are checked, and how many
+ * are left: "3 checked" and "16 to check", on the header of the page
+ * inspector's "Manual review" section (the developer's request, 2026-12-22).
+ * On the header, because the section starts closed and what is left to do
+ * should not need opening it to see (W3C COGA, "Making Content Usable",
+ * paraphrased: show people where they are in a task,
+ * https://www.w3.org/TR/coga-usable/).
+ *
+ * A count of nothing is left out: "19 to check" before the first review, and
+ * "All 19 checked", solid, after the last. The comma is for a screen reader,
+ * which reads both as part of the header's name.
+ */
+export function ReviewCountPills({ checked, total }: { checked: number; total: number }) {
+  const words = reviewCountWords(checked, total);
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+      {words.checked && (
+        <ReviewPill look={words.toCheck ? "part" : "done"} icon={Check}>
+          {words.checked}
+        </ReviewPill>
+      )}
+      {words.checked && words.toCheck && <span className="sr-only">, </span>}
+      {words.toCheck && (
+        <ReviewPill look="todo" icon={Circle}>
+          {words.toCheck}
+        </ReviewPill>
+      )}
     </span>
   );
 }
@@ -53,8 +126,10 @@ export function ReviewDecisionChip({ value }: { value: ReviewDecision | null }) 
 /**
  * How far a person has got checking a page's occurrences in the page
  * inspector: "Not checked yet", "3 of 19 checked" or "All checked". The
- * same neutral chip as StatusChip and ReviewDecisionChip: it is a person's
- * progress, not a severity, so it is not colour-coded. "All checked" adds a
+ * same neutral chip as StatusChip: it is a person's progress, not a
+ * severity, so it is not colour-coded. The inspector's own counts are blue
+ * pills (ReviewPill); the developer asked for those in its Manual review
+ * section, and has not decided on a column of them. "All checked" adds a
  * check mark, so a finished page stands out by shape, not only by words,
  * and in forced colors too (the icon is drawn in the text colour). The
  * words say the count, so "partly checked" says how much is left.
@@ -738,7 +813,8 @@ export function Disclosure({
    * https://www.nngroup.com/articles/gestalt-proximity/, paraphrased:
    * people read things far apart as unrelated). Inside the button it is
    * part of the button's name, so a screen reader hears the count with
-   * the title; give it plain words, no symbols.
+   * the title; give it plain words, no symbols. Pills (ReviewCountPills)
+   * bring their own colours; plain text is grey.
    */
   metaInline?: boolean;
   className?: string;
@@ -776,7 +852,12 @@ export function Disclosure({
           aria-expanded={open}
           aria-controls={panelId}
           onClick={() => setOpen((v) => !v)}
-          className="flex min-h-target w-full items-center gap-2 rounded-xs px-4 py-3 text-left text-sm font-semibold text-fg"
+          className={cn(
+            "flex min-h-target w-full items-center gap-2 rounded-xs px-4 py-3 text-left text-sm font-semibold text-fg",
+            // An inline meta goes under the title when both do not fit, on a
+            // narrow screen or with large text, rather than squeezing it.
+            metaInline && "flex-wrap gap-y-1.5",
+          )}
         >
           {/* One caret, rotated when open: the turn is the only motion and
               the state is also in aria-expanded and the panel itself. */}

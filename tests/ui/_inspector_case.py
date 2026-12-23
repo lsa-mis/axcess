@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -81,11 +82,16 @@ def box_note(page: Any) -> Any:
     return page.locator("#inspect-box-note")
 
 
+def manual_review_header(page: Any) -> Any:
+    """The "Manual review" section's header. Its name ends with the counts
+    beside it ("Manual review 3 checked, 16 to check")."""
+    return page.get_by_role("button", name=re.compile(r"^Manual review\b"))
+
+
 async def open_manual_review(page: Any) -> None:
     """Open the inspector's "Manual review" section, which starts closed
     (2026-11-27), so the review of the element you are on can be used."""
-    button = page.get_by_role("button", name="Manual review", exact=True)
-    await button.click()
+    await manual_review_header(page).click()
     await page.get_by_role("group", name="The flagged element you are on").wait_for()
 
 
