@@ -452,9 +452,10 @@ def issue(given: catalogue.IssueShow, result: Any) -> Iterator[str]:
         )
     yield from _shown(len(result["confirmed"]), result["total_confirmed"], "confirmed problems")
     if result["confirmed"]:
+        which = "--image-on-page" if row["pipeline"] == "image" else "--occurrence"
         yield (
-            f"To mark a repeat of one: axcess page review {given.report} PAGE --decision repeat "
-            f"--repeat-of {result['confirmed'][0]['problem']} --occurrence NUMBER"
+            f"To mark a repeat of one: axcess page review {given.report} PAGE repeat "
+            f"--repeat-of {result['confirmed'][0]['problem']} {which} NUMBER"
         )
     yield f"In the app: {result['app_address']}"
     yield PAGE_TEXT_NOTICE

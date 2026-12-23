@@ -12,7 +12,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from support.gguf import gguf
+from typer.main import get_command
 
+from audit.actions import command
 from audit.actions.catalogue import ACTIONS, FILE_BY_WORD, ScanStart
 from audit.actions.client import ActionError, Picture, Problem, Server, run_action
 from audit.actions.files import chosen
@@ -384,10 +386,13 @@ def test_a_repeat_is_of_a_problem_that_the_issue_lists(
         line.startswith(f"Confirmed problem #{problem}: “Fields in the form”, 1 repeat, on ")
         for line in lines
     )
-    assert (
-        f"To mark a repeat of one: axcess page review {scan_id} PAGE --decision repeat "
-        f"--repeat-of {problem} --occurrence NUMBER"
-    ) in lines
+    (hint,) = [line for line in lines if line.startswith("To mark a repeat of one: ")]
+    typed = hint.partition(": axcess page review ")[2]
+    assert typed == f"{scan_id} PAGE repeat --repeat-of {problem} --occurrence NUMBER"
+    # The command takes it as it is written, with the two numbers filled in.
+    typed = typed.replace("PAGE", str(page)).replace("NUMBER", str(second))
+    pages = get_command(command.app).commands["page"]
+    pages.commands["review"].make_context("review", typed.split())
     _, lines = _do(client, "page show", report=scan_id, page=page)
     assert any(f"Checked: a repeat of problem #{problem}." in line for line in lines)
 
