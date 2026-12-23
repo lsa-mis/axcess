@@ -28,12 +28,12 @@ from audit.web.export_readiness import PublicExportReadiness, public_export_file
 PanelFormat = Literal["xlsx", "its"]
 
 #: The files the Export panel offers, in the panel's order: the LSA audit
-#: report and the U-M ITS technical review. Both list only what a person
-#: checked as a problem to report. The written report, the fix brief, the CSV
-#: and the JSON hold unreviewed results too, so they left the panel on
-#: 2026-12-21 at the developer's request. The route still serves them, and
-#: ``markdown`` and ``jira``, to scripts and to the skill that reads the
-#: brief; none of them is rendered here.
+#: report and the U-M ITS technical review. Both list only the problems a
+#: person confirmed. The written report, the fix brief, the CSV and the JSON
+#: hold unreviewed results too, so they left the panel on 2026-12-21 at the
+#: developer's request. The route still serves them, and ``markdown`` and
+#: ``jira``, to scripts and to the skill that reads the brief; none of them
+#: is rendered here.
 PANEL_FORMATS: tuple[PanelFormat, ...] = ("xlsx", "its")
 
 

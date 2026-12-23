@@ -1,9 +1,10 @@
 """The LSA audit report: the College of LSA's audit report form, filled in from one report.
 
 The format key is ``xlsx`` (the Export panel's "LSA audit report (Excel)"),
-rendered by ``audit.exports.lsa_report``. It lists only the occurrences a
-person checked as a problem to report. These tests pin that rule and what the
-file says it left out; the form's layout; the Category, Criterion and Severity
+rendered by ``audit.exports.lsa_report``. It lists only the problems a person
+confirmed. These tests pin that rule, what the file says it left out, and that
+it never mentions what is "not a problem"; the form's layout; the Category,
+Criterion and Severity
 dropdowns and the columns that fill themselves in, calculated as a spreadsheet
 app would (``support.sheet_calc``); the ARIA or best practice page an issue
 type with no WCAG criterion cites (``test_best_practices.py`` covers the list
@@ -34,6 +35,7 @@ from openpyxl.workbook.workbook import Workbook
 from PIL import Image
 from support.rich_scan import dom_finding, seed_rich_reviews, seed_rich_scan
 from support.sheet_calc import Calculator
+from support.xlsx_fingerprint import fingerprint_diff, fingerprint_xlsx
 from support.xlsx_pictures import PlacedPicture, pictures_in
 from test_export_locations import (  # tests/unit on sys.path
     seed_form_error,
@@ -74,7 +76,7 @@ from audit.exports.lsa_report import (
     render_lsa_report,
 )
 from audit.exports.redaction import redact_export, scan_locators
-from audit.occurrence_reviews import save_review
+from audit.occurrence_reviews import save_review, set_status
 from audit.synthesizer.findings import synthesize_findings
 from audit.web import image_inventory, issues
 from audit.web.export_readiness import PublicExportReadiness, label_draft_export
@@ -261,7 +263,7 @@ def _review_images(
 
 
 def _open_rows(conn: sqlite3.Connection, scan_id: int) -> list[issues.IssueRow]:
-    """The issue types with an open occurrence, once every one is checked to report.
+    """The issue types with an open occurrence, once every one is confirmed.
 
     Worked out from the issue list's own statuses, not from the export. "For
     information" ones count too: a person's decision outranks it.
@@ -275,7 +277,7 @@ def _open_rows(conn: sqlite3.Connection, scan_id: int) -> list[issues.IssueRow]:
 
 @pytest.fixture
 def rich(tmp_db: sqlite3.Connection) -> int:
-    """The rich scan, with every occurrence checked as a problem to report."""
+    """The rich scan, with every occurrence confirmed as a problem."""
     scan_id = seed_rich_scan(tmp_db)
     _review(tmp_db, scan_id)
     _review_images(tmp_db, scan_id)
@@ -313,7 +315,7 @@ def test_the_file_is_the_lsa_form_with_its_header_in_row_5(
         "Axcess scan, WCAG 2.2 AA, Chromium browser\n\n"
         "Checks with results: Rule check (axe), Rule check (Alfa), Keyboard check, AI review, "
         "Image text check\n\n"
-        "Lists only problems a person chose to report.\n\n"
+        "Lists only problems a person confirmed.\n\n"
         "Automated checks miss some problems. Test by hand too.\n\n"
         "More: About this file"
     )
@@ -794,7 +796,7 @@ def test_summary_counts_follow_issues_overview(tmp_db: sqlite3.Connection, rich:
     assert not any("DIVIDE" in str(cell.value).upper() for row in summary for cell in row)
     narrative = summary["A4"].value
     places = sum({p["issue_id"]: p["occurrences_to_report"] for p in _agent(book)}.values())
-    assert f"chose {places:,} occurrences to report, in {len(rows)} issue types." in narrative
+    assert f"confirmed {places:,} occurrences, in {len(rows)} issue types." in narrative
 
 
 def test_summary_of_a_report_nobody_has_reviewed(tmp_db: sqlite3.Connection) -> None:
@@ -804,11 +806,12 @@ def test_summary_of_a_report_nobody_has_reviewed(tmp_db: sqlite3.Connection) -> 
     # Nothing to share out: empty, not a division by zero.
     assert calc.value(labels.LSA_SHEET_SUMMARY, "C7") == ""
     narrative = book[labels.LSA_SHEET_SUMMARY]["A4"].value
-    assert "No open problem to report." in narrative and "Review this element" in narrative
+    assert "No open confirmed problem." in narrative
+    assert "choose “Yes, confirm it” under Manual review" in narrative
     assert "does not show the site meets WCAG" in narrative
 
 
-# --- Only what a person checked as a problem to report -------------------------
+# --- Only what a person confirmed ----------------------------------------------
 
 
 def test_only_problems_to_report_are_listed_and_the_rest_counted(
@@ -821,7 +824,7 @@ def test_only_problems_to_report_are_listed_and_the_rest_counted(
     book = _book(_render(tmp_db, scan_id))
     places = _agent(book)
 
-    # Contrast: two to report, a repeat, and one nobody has checked.
+    # Contrast: two to report, a repeat, and one that is not a problem.
     contrast = [place for place in places if place["issue_key"] == "axe:color-contrast"]
     assert [place["scanned_element_locator"] for place in contrast] == [
         "p > span.muted",
@@ -834,7 +837,7 @@ def test_only_problems_to_report_are_listed_and_the_rest_counted(
     assert set(by_name) == {place["issue"] for place in places}
     contrast_row = by_name[contrast[0]["issue"]]
     assert contrast_row["Page Link / Locations"].startswith(
-        "2 occurrences on 1 page\nLeft out: 1 repeat, 1 not checked\n\nhttps://example.org/\n\n1. "
+        "2 occurrences on 1 page\nLeft out: 1 repeat\n\nhttps://example.org/\n\n1. "
     )
     # One place, so it has no number.
     assert by_name[link["issue"]]["Page Link / Locations"] == (
@@ -853,6 +856,91 @@ def test_only_problems_to_report_are_listed_and_the_rest_counted(
     assert facts["Repeats left out"].startswith(f"{counts['repeats']:,}. ")
     assert facts["Occurrences not checked yet"].startswith(f"{counts['not_checked']:,}. ")
     assert facts["Issue types with nothing to report"].startswith(f"{len(rows) - len(by_name):,}. ")
+
+
+#: Results a person may find are "not a problem": beside confirmed ones, in two
+#: issue types, and one issue type on its own. It is the only result of its
+#: check, and shows only after a click.
+_NOT_PROBLEMS = (
+    "(target_selector IN ('label.hint', 'nav > a:nth-child(2)', 'nav > a:nth-child(3)') "
+    "OR pipeline = 'keyboard')"
+)
+
+
+@pytest.mark.parametrize("redact", [False, True])
+def test_nothing_that_is_not_a_problem_is_in_the_file(
+    tmp_db: sqlite3.Connection, redact: bool
+) -> None:
+    """The developer's rule, 2026-12-23: "do not bring any stuff" marked so.
+
+    No row, no notes, no count, and no check named for them alone: the file is
+    the one Axcess makes for a report in which it never found them.
+    """
+    scan_id = seed_rich_scan(tmp_db)
+    seed_rich_reviews(tmp_db, scan_id)
+    before = dict(_about(_book(_render(tmp_db, scan_id, redact=redact))))
+    assert "Keyboard check" in before["Checks with results"]
+    assert "2 occurrences show only after a click." in before["What it did"]
+
+    _review(tmp_db, scan_id, _NOT_PROBLEMS, decision="not_a_problem", notes="It is fine.")
+    # An image too, in every place it is in: the logo, which has one.
+    [logo, placement, page_id] = tmp_db.execute(
+        "SELECT f.id, pi.id, pi.page_id FROM findings f "
+        "JOIN page_images pi ON pi.image_id = f.image_id "
+        "JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id "
+        "WHERE f.scan_id = ? AND pi.alt_text = 'Acme Corp'",
+        (scan_id,),
+    ).fetchone()
+    save_review(
+        tmp_db,
+        scan_id=scan_id,
+        page_id=int(page_id),
+        a11y_finding_ids=[],
+        page_image_ids=[int(placement)],
+        decision="not_a_problem",
+        notes="It is fine.",
+    )
+    answered = _render(tmp_db, scan_id, redact=redact)
+    facts = dict(_about(_book(answered)))
+    assert "Keyboard check" not in facts["Checks with results"]
+    assert "1 occurrence shows only after a click." in facts["What it did"]
+    assert not any("It is fine." in str(cell.value) for _sheet, cell in _cells(_book(answered)))
+
+    tmp_db.execute(
+        f"DELETE FROM page_a11y_findings WHERE scan_id = ? AND {_NOT_PROBLEMS}",  # noqa: S608
+        (scan_id,),
+    )
+    tmp_db.execute("DELETE FROM findings WHERE id = ?", (logo,))
+    never_found = _render(tmp_db, scan_id, redact=redact)
+    diff = fingerprint_diff(
+        fingerprint_xlsx(never_found),
+        fingerprint_xlsx(answered),
+        labels=("never found", "not a problem"),
+    )
+    assert not diff, "\n".join(diff)
+
+
+def test_a_status_set_in_a_list_takes_a_confirmed_problem_out(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """ "Not a problem" is one fact, wherever a person says it."""
+    scan_id = seed_rich_scan(tmp_db)
+    _review(tmp_db, scan_id, "rule_id = 'link-name'", notes="The link has no name.")
+    [row] = [r for r in issues.list_issues(tmp_db, scan_id) if r.issue_key == "axe:link-name"]
+    assert len(_agent(_book(_render(tmp_db, scan_id)))) == MAX_PLACES
+    for finding_ids, listed in ((row.finding_ids[:11], 1), (row.finding_ids, 0)):
+        set_status(
+            tmp_db,
+            table="page_a11y_findings",
+            finding_ids=list(finding_ids),
+            status="false_positive",
+            rationale="They have names.",
+        )
+        book = _book(_render(tmp_db, scan_id))
+        assert len(_agent(book)) == len(_overview(book)) == listed
+        # Left out of the counts too, in the row and on About this file.
+        assert not any("Left out" in r["Page Link / Locations"] for r in _overview(book))
+        assert dict(_about(book))["Closed issue types left out"] == "None."
 
 
 def test_issue_notes_go_with_their_places(tmp_db: sqlite3.Connection) -> None:
@@ -880,6 +968,32 @@ def test_issue_notes_go_with_their_places(tmp_db: sqlite3.Connection) -> None:
     ] * 12
 
 
+def test_issue_notes_do_not_repeat_the_name_beside_them(tmp_db: sqlite3.Connection) -> None:
+    """The inspector's suggested notes start with the problem. Its row names it already."""
+    scan_id = seed_rich_scan(tmp_db)
+    seed_rich_reviews(tmp_db, scan_id)
+    book = _book(_render(tmp_db, scan_id))
+    name = next(p["issue"] for p in _agent(book) if p["issue_key"] == "axe:link-name")
+    where = "Where: “Read more” (link)."
+    _review(tmp_db, scan_id, "rule_id = 'link-name'", notes=f"{name}.\n{where}")
+    # A first line that says more than the name, and notes with no other line.
+    _review(tmp_db, scan_id, "target_selector = 'p > span.muted'", notes=f"See below.\n{where}")
+    contrast_name = next(p["issue"] for p in _agent(book) if p["issue_key"] == "axe:color-contrast")
+    _review(tmp_db, scan_id, "target_selector = 'footer small'", notes=f"{contrast_name}.")
+
+    book = _book(_render(tmp_db, scan_id))
+    rows = {_issue_id(row["Notes"]): row["Notes"] for row in _overview(book)}
+    links_id = _issue_id_for(book, "axe:link-name")
+    assert name not in rows[links_id] and f"\n\n1. {where}" in rows[links_id]
+    [sheet] = [title for title in book.sheetnames if title.startswith(f"{links_id} ")]
+    assert {place["Issue notes"] for place in _places(book, sheet)} == {where}
+    contrast = rows[_issue_id_for(book, "axe:color-contrast")]
+    assert f"See below.\n{where}" in contrast and f"{contrast_name}." in contrast
+    # One row of the agent sheet stands on its own, so it keeps every word.
+    kept = {p[REVIEWER_NOTES] for p in _agent(book) if p["issue_key"] == "axe:link-name"}
+    assert kept == {f"{name}.\n{where}"}
+
+
 def test_a_report_nobody_has_reviewed_lists_nothing_and_says_so(
     tmp_db: sqlite3.Connection,
 ) -> None:
@@ -889,9 +1003,7 @@ def test_a_report_nobody_has_reviewed_lists_nothing_and_says_so(
     assert book.sheetnames == [*_FIRST_SHEETS, *_LAST_SHEETS]
     assert not _overview(book) and not _agent(book)
     block = book[labels.LSA_SHEET_ISSUES]["A1"].value
-    assert (
-        "Nobody has chosen a problem to report yet. That does not show the site meets WCAG."
-    ) in block
+    assert ("Nobody has confirmed a problem yet. That does not show the site meets WCAG.") in block
     facts = dict(_about(book))
     assert facts["Occurrences listed"] == "None."
     total = sum(row.occurrence_count for row in rows)
@@ -1251,13 +1363,14 @@ def test_an_issue_type_with_more_places_than_its_row_shows_has_its_own_sheet(
 def test_an_issue_types_sheet_lists_every_place_open_ones_first(
     tmp_db: sqlite3.Connection, rich: int
 ) -> None:
-    # Contrast has four places: one fixed here, one already Not a problem,
-    # and one shown by clicking "Show more".
-    tmp_db.execute(
-        "UPDATE page_a11y_findings SET status = 'remediated' WHERE scan_id = ? "
-        "AND rule_id = 'color-contrast' AND target_selector = 'p > span.muted'",
-        (rich,),
-    )
+    # Contrast has four places: one fixed, one an accepted risk, and one
+    # shown by clicking "Show more".
+    for target, status in (("p > span.muted", "remediated"), ("label.hint", "accepted_risk")):
+        tmp_db.execute(
+            "UPDATE page_a11y_findings SET status = ? WHERE scan_id = ? "
+            "AND rule_id = 'color-contrast' AND target_selector = ?",
+            (status, rich, target),
+        )
     book = _book(_render(tmp_db, rich))
     issue_id = _issue_id_for(book, "axe:color-contrast")
     [sheet] = [name for name in book.sheetnames if name.startswith(f"{issue_id} ")]
@@ -1278,7 +1391,7 @@ def test_an_issue_types_sheet_lists_every_place_open_ones_first(
     assert [place["Place"] for place in places] == [1, 2, 3, 4]
     statuses = [place["Status"] for place in places]
     assert statuses[:2] == ["New", "New"]
-    assert sorted(statuses[2:]) == ["Fixed", "Not a problem"]
+    assert sorted(statuses[2:]) == ["Accepted risk", "Fixed"]
     assert sorted(place["Where it shows"] for place in places) == [
         "After clicking “Show more”",
         "At page load",
@@ -1706,6 +1819,35 @@ def test_issues_overview_shows_the_images_of_the_places_a_row_lists(
     [sheet] = _issue_sheets(book)
     assert ws[f"A{r}"].hyperlink.location == f"'{sheet}'!A1"
     assert "In Google Sheets, pictures do not follow their rows" in ws["A1"].value
+
+
+def test_an_image_that_is_not_a_problem_has_no_picture(
+    tmp_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """It is on four places. Confirmed on one: one picture. On none: no picture."""
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 3)
+    store = _saved(tmp_path, "e")
+    _review_images(tmp_db, scan_id, decision="not_a_problem", notes="It is fine.")
+    assert pictures_in(_render(tmp_db, scan_id, blob_store=store)) == []
+
+    [placement, page_id] = tmp_db.execute(
+        "SELECT id, page_id FROM page_images ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    save_review(
+        tmp_db,
+        scan_id=scan_id,
+        page_id=int(page_id),
+        a11y_finding_ids=[],
+        page_image_ids=[int(placement)],
+        decision="report",
+        notes="",
+    )
+    data = _render(tmp_db, scan_id, blob_store=store)
+    assert len(_pictures(data, labels.LSA_SHEET_ISSUES)) == 1
+    [row] = _overview(_book(data))
+    assert row["Page Link / Locations"].startswith("1 occurrence on 1 page\n")
+    assert "Left out" not in row["Page Link / Locations"]
+    assert "It is fine." not in str(row["Notes"])
 
 
 def test_each_image_is_shown_in_its_row_and_opens_the_original(

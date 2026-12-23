@@ -733,8 +733,7 @@ def export(
             "--format",
             "-f",
             help="csv | json | jira | markdown | xlsx (LSA audit report) | its (ITS "
-            "technical review). xlsx and its list only what a person checked as a "
-            "problem to report.",
+            "technical review). xlsx and its list only the problems a person confirmed.",
         ),
     ] = "csv",
     output: Annotated[
@@ -786,9 +785,9 @@ def export(
         scan = collect_scan(conn, scan_id, ui_base_url=ui_base)
         rendered: str | bytes
         if fmt_lower == "xlsx":
-            # The LSA audit report: what a person checked as a problem to
-            # report, with each issue type's link back to the Axcess at
-            # --ui-base, and small copies of the images the scan saved.
+            # The LSA audit report: the problems a person confirmed, with each
+            # issue type's link back to the Axcess at --ui-base, and small
+            # copies of the images the scan saved.
             rendered = render_lsa_report(
                 scan, conn=conn, ui_base_url=ui_base, blob_store=BlobStore(settings.blob_dir)
             )

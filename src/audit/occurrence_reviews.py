@@ -1,10 +1,24 @@
 """A person's review of an occurrence: their decision, and issue notes.
 
 The auditor reviews in the page inspector, one circled element at a time,
-and chooses one of three: not checked yet (no decision), checked and put
-in the report (``"report"``), or checked and a repeat of one already
-reported (``"repeat"``), which stays out of the report. Which elements are
-repeats is the person's call; Axcess does not decide it.
+and answers "Is this a real problem?":
+
+* "Yes, confirm it" (``"report"``, a confirmed problem): the Excel files
+  list it.
+* "Yes, but a repeat" (``"repeat"``): the same as one already confirmed, so
+  they leave it out. Which elements are repeats is the person's call; Axcess
+  does not decide it.
+* "No, not a problem" (``"not_a_problem"``): they looked, and it is fine.
+  Nothing in the Excel files mentions it, not even a count.
+
+Until then there is no decision: "not checked yet".
+
+"Not a problem" is also a status an occurrence can have (``false_positive``),
+which a person sets from a list and which every export reads. The two are one
+fact, so each follows the other (:func:`save_review`, :func:`set_status`): an
+answer that left the status at "New" would keep a false alarm out of the
+Excel files, and an open problem in all the rest. The developer's rule,
+2026-12-23: bring nothing marked "not a problem" into a report.
 
 One element can carry several occurrences of the issue under review (two
 rules on one element, or an image placed twice), so a save names every
@@ -23,20 +37,32 @@ plaintext evidence that design keeps out.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
 
+from audit.db import repo
 from audit.logging import get_logger
 from audit.protected.redaction import redact_text
 
 log = get_logger(__name__)
 
 #: What a person decided about an occurrence; None means not checked yet.
-Decision = Literal["report", "repeat"]
+Decision = Literal["report", "repeat", "not_a_problem"]
 DECISIONS: tuple[str, ...] = get_args(Decision)
+
+#: The status that says the same as the answer ``"not_a_problem"``.
+NOT_A_PROBLEM_STATUS = "false_positive"
+#: The reason kept with a status that an answer set (the status needs one).
+_ANSWERED_NO = "Answered “No, not a problem” in the page inspector."
+_ANSWER_CHANGED = "The answer in the page inspector changed."
+
+#: Where an occurrence and its status are kept: a rule-check occurrence, or
+#: an image, which has one status for every page of the report it is on.
+StatusTable = Literal["page_a11y_findings", "findings"]
 
 MAX_NOTES_LENGTH = 2000
 #: Occurrences one save may name. One element rarely carries more than a
@@ -187,6 +213,9 @@ def save_review(
                 """,
                 (scan_id, page_id, image_id, decision, safe_notes, safe_notes),
             )
+        _statuses_follow_answers(
+            conn, scan_id=scan_id, a11y_finding_ids=a11y_ids, page_image_ids=image_ids
+        )
         # Every named occurrence now holds the same review; read one back for
         # the time it was saved.
         column, first = (
@@ -199,6 +228,158 @@ def save_review(
     # With notes left as they were, the first occurrence's stand for the save.
     stored = safe_notes if safe_notes is not None else str(row[1])
     return OccurrenceReview(decision=decision, notes=stored, updated_at=str(row[0]))
+
+
+def _statuses_follow_answers(
+    conn: sqlite3.Connection,
+    *,
+    scan_id: int,
+    a11y_finding_ids: list[int],
+    page_image_ids: list[int],
+) -> None:
+    """Set the status "Not a problem" with that answer, and take it back with another.
+
+    An image has one status for every page it is on, so it takes that status
+    once each place it is in has that answer: "no" on one page says nothing
+    about the others.
+    """
+    answered = conn.execute(
+        """
+        SELECT a.id, a.status, r.decision IS 'not_a_problem'
+          FROM page_a11y_findings a
+          JOIN occurrence_reviews r ON r.a11y_finding_id = a.id
+         WHERE a.id IN (SELECT value FROM json_each(?))
+        """,
+        (json.dumps(a11y_finding_ids),),
+    ).fetchall()
+    _set_statuses(conn, "page_a11y_findings", answered)
+    answered = conn.execute(
+        """
+        SELECT f.id, f.status, NOT EXISTS (
+                   SELECT 1
+                     FROM page_images pi
+                     JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
+                     LEFT JOIN occurrence_reviews r ON r.page_image_id = pi.id
+                    WHERE pi.image_id = f.image_id AND r.decision IS NOT 'not_a_problem'
+               )
+          FROM findings f
+         WHERE f.scan_id = ? AND f.image_id IN (
+                   SELECT image_id FROM page_images WHERE id IN (SELECT value FROM json_each(?))
+               )
+        """,
+        (scan_id, json.dumps(page_image_ids)),
+    ).fetchall()
+    _set_statuses(conn, "findings", answered)
+
+
+def _set_statuses(
+    conn: sqlite3.Connection, table: StatusTable, answered: list[tuple[int, str, int]]
+) -> None:
+    """Give each ``(id, status, answered no)`` the status its answer means."""
+    change = repo.bulk_set_findings_status
+    if table == "page_a11y_findings":
+        change = repo.bulk_set_a11y_findings_status
+    said_no = [int(row[0]) for row in answered if row[2] and row[1] != NOT_A_PROBLEM_STATUS]
+    change(conn, finding_ids=said_no, status=NOT_A_PROBLEM_STATUS, rationale=_ANSWERED_NO)
+    for finding_id, status, no in answered:
+        if status == NOT_A_PROBLEM_STATUS and not no:
+            before = _status_before(conn, table, int(finding_id))
+            change(conn, finding_ids=[int(finding_id)], status=before, rationale=_ANSWER_CHANGED)
+
+
+def _status_before(conn: sqlite3.Connection, table: StatusTable, finding_id: int) -> str:
+    """The status an occurrence had before "Not a problem", from its history."""
+    history = "a11y_finding_history" if table == "page_a11y_findings" else "finding_history"
+    row = conn.execute(
+        f"SELECT from_status FROM {history} "  # noqa: S608, one of two fixed names
+        "WHERE finding_id = ? AND to_status = ? ORDER BY id DESC LIMIT 1",
+        (finding_id, NOT_A_PROBLEM_STATUS),
+    ).fetchone()
+    return str(row[0]) if row is not None and row[0] else "new"
+
+
+def set_status(
+    conn: sqlite3.Connection,
+    *,
+    table: StatusTable,
+    finding_ids: list[int],
+    status: str,
+    rationale: str | None,
+) -> int:
+    """Set the status a person chose in a list, and keep the answers in step.
+
+    "Not a problem" answers "No, not a problem" for each occurrence, and for
+    an image, each place it is in. Another status takes that answer back, and
+    leaves the other answers alone. Protected reports keep no reviews, so
+    theirs get none.
+
+    Reviews are extra to a status: on a database whose review table is missing
+    or out of date (migrations not yet applied), the status is still saved.
+    """
+    with _write(conn):
+        if table == "findings":
+            changed = repo.bulk_set_findings_status(
+                conn, finding_ids=finding_ids, status=status, rationale=rationale
+            )
+        else:
+            changed = repo.bulk_set_a11y_findings_status(
+                conn, finding_ids=finding_ids, status=status, rationale=rationale
+            )
+        try:
+            _answers_follow_status(conn, table, finding_ids, no=status == NOT_A_PROBLEM_STATUS)
+        except sqlite3.DatabaseError as exc:
+            log.warning("occurrence_reviews.status_not_followed", error=str(exc))
+    return changed
+
+
+#: Each table's occurrences as a person reviews them, for the ids given.
+_REVIEWED_AS: dict[StatusTable, tuple[str, str]] = {
+    "page_a11y_findings": (
+        "a11y_finding_id",
+        """
+        SELECT a.scan_id, a.page_id, a.id
+          FROM page_a11y_findings a
+         WHERE a.id IN (SELECT value FROM json_each(?))
+           AND a.scan_id NOT IN (SELECT scan_id FROM protected_scans)
+        """,
+    ),
+    "findings": (
+        "page_image_id",
+        """
+        SELECT f.scan_id, pi.page_id, pi.id
+          FROM findings f
+          JOIN page_images pi ON pi.image_id = f.image_id
+          JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
+         WHERE f.id IN (SELECT value FROM json_each(?))
+           AND f.scan_id NOT IN (SELECT scan_id FROM protected_scans)
+        """,
+    ),
+}
+
+
+def _answers_follow_status(
+    conn: sqlite3.Connection, table: StatusTable, finding_ids: list[int], *, no: bool
+) -> None:
+    column, occurrences = _REVIEWED_AS[table]
+    rows = conn.execute(occurrences, (json.dumps(finding_ids),)).fetchall()
+    if no:
+        conn.executemany(
+            f"""
+            INSERT INTO occurrence_reviews (scan_id, page_id, {column}, decision)
+            VALUES (?, ?, ?, 'not_a_problem')
+            ON CONFLICT ({column}) WHERE {column} IS NOT NULL
+            DO UPDATE SET decision = excluded.decision, updated_at = CURRENT_TIMESTAMP
+            """,  # noqa: S608, one of two fixed names
+            [tuple(row) for row in rows],
+        )
+    else:
+        conn.executemany(
+            f"""
+            UPDATE occurrence_reviews SET decision = NULL, updated_at = CURRENT_TIMESTAMP
+             WHERE {column} = ? AND decision = 'not_a_problem'
+            """,  # noqa: S608, one of two fixed names
+            [(row[2],) for row in rows],
+        )
 
 
 def reviews_for_page(

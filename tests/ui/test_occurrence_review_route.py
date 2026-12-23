@@ -12,6 +12,8 @@ from support.rich_scan import dom_finding
 from audit.db.schema import connect
 from audit.web import server
 
+_MIGRATIONS = Path(__file__).resolve().parents[2] / "src/audit/db/migrations"
+
 
 def _page_and_image(db_path: Path, scan_id: int) -> tuple[int, int]:
     conn = connect(db_path)
@@ -78,6 +80,101 @@ def test_saves_a_review_and_the_inspector_reads_it_back(
     assert finding["review"]["decision"] == "report"
     images = [i for i in evidence["image_occurrences"] if i["occurrence_id"] == image_id]
     assert images and images[0]["review"]["notes"] == body["notes"]
+
+
+def test_the_answer_no_and_the_status_not_a_problem_are_one_fact(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """A person says it in the inspector or in a list, and reads it back in both."""
+    db_path, _, scan_id = seeded_db
+    page_id, _ = _page_and_image(db_path, scan_id)
+    finding_id = _add_finding(db_path, scan_id, page_id)
+
+    def stored() -> tuple[str, str | None]:
+        evidence = client.get(f"/api/scans/{scan_id}/pages/{page_id}").json()
+        (finding,) = [f for f in evidence["a11y_findings"] if f["id"] == finding_id]
+        return finding["status"], (finding["review"] or {}).get("decision")
+
+    # In the inspector, and then another answer.
+    for decision, status in (("not_a_problem", "false_positive"), ("report", "new")):
+        resp = client.put(
+            f"/api/scans/{scan_id}/pages/{page_id}/review",
+            json={"a11y_finding_ids": [finding_id], "decision": decision},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["decision"] == decision
+        assert stored() == (status, decision)
+
+    # In a list, one at a time and several at once.
+    for url, named in (
+        (f"/api/a11y-findings/{finding_id}/status", {}),
+        ("/api/a11y-findings/bulk-status", {"finding_ids": [finding_id]}),
+    ):
+        said_no = {"status": "false_positive", "rationale": "The text is large.", **named}
+        assert client.post(url, json=said_no).json() == {"status": "false_positive", "updated": 1}
+        assert stored() == ("false_positive", "not_a_problem")
+        assert client.post(url, json={"status": "reviewing", **named}).status_code == 200
+        assert stored() == ("reviewing", None)
+
+
+def test_an_images_status_is_the_answer_on_each_page_it_is_on(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """The seeded banner is on both pages, and has one status for the two."""
+    db_path, _, scan_id = seeded_db
+    conn = connect(db_path)
+    try:
+        _, placement = _page_and_image(db_path, scan_id)
+        finding_id, image_id = conn.execute(
+            "SELECT f.id, f.image_id FROM findings f JOIN page_images pi "
+            "ON pi.image_id = f.image_id WHERE f.scan_id = ? AND pi.id = ?",
+            (scan_id, placement),
+        ).fetchone()
+        places = conn.execute(
+            "SELECT page_id, id FROM page_images WHERE image_id = ? ORDER BY id", (image_id,)
+        ).fetchall()
+    finally:
+        conn.close()
+    assert len({row[0] for row in places}) == 2
+
+    def answers() -> list[str | None]:
+        found = []
+        for page_id, occurrence in places:
+            evidence = client.get(f"/api/scans/{scan_id}/pages/{page_id}").json()
+            (image,) = [
+                i for i in evidence["image_occurrences"] if i["occurrence_id"] == occurrence
+            ]
+            found.append((image["review"] or {}).get("decision"))
+        return found
+
+    for url, named in (
+        (f"/api/findings/{finding_id}/status", {}),
+        ("/api/findings/bulk-status", {"finding_ids": [finding_id]}),
+    ):
+        said_no = {"status": "false_positive", "rationale": "Decorative.", **named}
+        assert client.post(url, json=said_no).status_code == 200
+        assert answers() == ["not_a_problem", "not_a_problem"]
+        assert client.post(url, json={"status": "new", **named}).status_code == 200
+        assert answers() == [None, None]
+
+
+def test_a_database_that_is_behind_asks_for_its_migrations(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """The table from before 0052 refuses "not a problem": say what to do about it."""
+    db_path, _, scan_id = seeded_db
+    page_id, image_id = _page_and_image(db_path, scan_id)
+    conn = connect(db_path)
+    conn.executescript((_MIGRATIONS / "0052_not_a_problem.rollback.sql").read_text())
+    conn.close()
+    url = f"/api/scans/{scan_id}/pages/{page_id}/review"
+
+    resp = client.put(url, json={"page_image_ids": [image_id], "decision": "not_a_problem"})
+    assert resp.status_code == 503
+    assert "Restart Axcess" in resp.json()["detail"]
+    # The answers that table does hold are still saved.
+    resp = client.put(url, json={"page_image_ids": [image_id], "decision": "report"})
+    assert resp.status_code == 200, resp.text
 
 
 def test_any_report_can_be_reviewed_finished_or_not(

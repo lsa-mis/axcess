@@ -30,7 +30,7 @@ _FORMATS = ("xlsx", "audit", "csv", "json", "markdown", "jira")
 
 
 def _report_seeded(db_path: Path, scan_id: int) -> None:
-    """Check each seeded occurrence as a problem to report.
+    """Confirm each seeded occurrence as a problem.
 
     The LSA audit report lists nothing else, so without this its checks below
     would pass on an empty form.

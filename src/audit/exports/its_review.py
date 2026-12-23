@@ -52,11 +52,12 @@ Google Sheets calculate them on opening, but a file preview may show those
 cells empty, as it already does for the Summary counts.
 
 Only what a person confirmed is listed. In the page inspector, the auditor
-reviews each flagged element and chooses "Checked: a problem to report",
-"Checked: a repeat of one already reported", or leaves it "Not checked yet"
-(``audit.occurrence_reviews``). The workbook lists the first kind only:
-the barriers the team hands to the vendor, each element once. Elements not
-checked yet, and repeats of a problem already reported, are left out.
+answers "Is this a real problem?" for each flagged element: yes, yes but a
+repeat, or no (``audit.occurrence_reviews``). The workbook lists the first
+kind only: the barriers the team hands to the vendor, each element once.
+Repeats, and elements nobody has answered for, are left out, and the Summary
+says so. Elements that are not a problem are left out, and nothing in the
+workbook mentions them (the developer's rule, 2026-12-23).
 
 What each sheet receives:
 
@@ -1128,9 +1129,9 @@ def _fill_summary(
         _put_text(
             ws,
             "A4",
-            scanned + "No element has been checked and reported yet, so Findings Issues "
-            "is empty. In Axcess, open an issue type's pages in the inspector, and choose "
-            "Checked: a problem to report for each element that is a real problem.",
+            scanned + "No problem has been confirmed yet, so Findings Issues is empty. "
+            "In Axcess, open an issue type's pages in the inspector, and choose “Yes, "
+            "confirm it” for each element that is a real problem.",
         )
         return
     issue_count = len({item.issue.issue_key for item in rows})
@@ -1148,11 +1149,11 @@ def _fill_summary(
     _put_text(
         ws,
         "A4",
-        scanned + "A person checked its results and reported "
+        scanned + "A person checked its results and confirmed "
         f"{_plural(len(rows), 'element', 'elements')} with "
         f"{_plural(issue_count, 'problem', 'problems')}. Findings Issues has one row for "
         "each, with the person's issue notes. Results not checked yet, and repeats of a "
-        "problem already reported, are left out. Automated checks find only some "
+        "confirmed problem, are left out. Automated checks find only some "
         "accessibility problems, so test by hand as well.\n"
         "Severity comes from the kind of problem: Blocker when some people cannot use "
         "something at all, Critical when some people cannot tell what it is or what it "

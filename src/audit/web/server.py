@@ -90,7 +90,6 @@ from audit.crawler.orchestrator import (
 from audit.crawler.search import SearchConfig, search_url_allowed
 from audit.crawler.tab_pool import TabPool
 from audit.crawler.user_agent import CHROME_CHOICE, chosen_user_agent
-from audit.db import repo
 from audit.db.linked_files import reopen_for_continuing
 from audit.db.reports import record_pages_found, scan_coverage
 from audit.db.schema import connect
@@ -241,8 +240,9 @@ class OccurrenceReviewRequest(BaseModel):
     page_image_ids: list[int] = Field(
         default_factory=list, max_length=occurrence_reviews.MAX_OCCURRENCES_PER_SAVE
     )
-    #: None: not checked yet. "report": checked, a problem to report.
-    #: "repeat": checked, a repeat of one already reported.
+    #: None: not checked yet. "report": a confirmed problem. "repeat": the
+    #: same as one already confirmed. "not_a_problem": also sets the status
+    #: "Not a problem".
     decision: occurrence_reviews.Decision | None
     #: Leave out (or null) to set the decision only and keep each
     #: occurrence's notes, as "Mark … as repeats" does.
@@ -3516,7 +3516,8 @@ def create_app(
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except occurrence_reviews.ReviewError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-            except sqlite3.OperationalError as exc:
+            except (sqlite3.OperationalError, sqlite3.IntegrityError) as exc:
+                # An older table has another column, or refuses "not a problem".
                 if "occurrence_reviews" not in str(exc) and "decision" not in str(exc):
                     raise
                 raise HTTPException(
@@ -4192,11 +4193,11 @@ def create_app(
             if existing is None:
                 raise HTTPException(status_code=404, detail="Finding not found")
             try:
-                updated = repo.bulk_set_findings_status(
+                updated = occurrence_reviews.set_status(
                     conn,
+                    table="findings",
                     finding_ids=[finding_id],
                     status=status,
-                    actor="user",
                     rationale=rationale,
                 )
             except ValueError as exc:
@@ -4236,11 +4237,11 @@ def create_app(
         with get_conn() as conn:
             _require_protected_bulk_access(conn, request, settings, finding_ids, table="findings")
             try:
-                updated = repo.bulk_set_findings_status(
+                updated = occurrence_reviews.set_status(
                     conn,
+                    table="findings",
                     finding_ids=finding_ids,
                     status=status,
-                    actor="user",
                     rationale=rationale,
                 )
             except ValueError as exc:
@@ -4273,11 +4274,11 @@ def create_app(
                 conn, request, settings, finding_ids, table="page_a11y_findings"
             )
             try:
-                updated = repo.bulk_set_a11y_findings_status(
+                updated = occurrence_reviews.set_status(
                     conn,
+                    table="page_a11y_findings",
                     finding_ids=finding_ids,
                     status=status,
-                    actor="user",
                     rationale=rationale,
                 )
             except ValueError as exc:
@@ -4318,11 +4319,11 @@ def create_app(
             if existing is None:
                 raise HTTPException(status_code=404, detail="Finding not found")
             try:
-                updated = repo.bulk_set_a11y_findings_status(
+                updated = occurrence_reviews.set_status(
                     conn,
+                    table="page_a11y_findings",
                     finding_ids=[finding_id],
                     status=status,
-                    actor="user",
                     rationale=rationale,
                 )
             except ValueError as exc:

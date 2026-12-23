@@ -3857,7 +3857,7 @@
           },
           "page_image_ids": {"items": {"type": "integer"}, "type": "array", "maxItems": 50, "title": "Page Image Ids"},
           "decision": {
-            "anyOf": [{"type": "string", "enum": ["report", "repeat"]}, {"type": "null"}],
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
             "title": "Decision"
           },
           "notes": {"anyOf": [{"type": "string", "maxLength": 2000}, {"type": "null"}], "title": "Notes"}
@@ -3871,7 +3871,7 @@
       "OccurrenceReviewResponse": {
         "properties": {
           "decision": {
-            "anyOf": [{"type": "string", "enum": ["report", "repeat"]}, {"type": "null"}],
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
             "title": "Decision"
           },
           "notes": {"type": "string", "title": "Notes"},

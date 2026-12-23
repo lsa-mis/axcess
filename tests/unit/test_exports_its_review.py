@@ -15,6 +15,7 @@ from openpyxl import load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.workbook.workbook import Workbook
 from support.rich_scan import dom_finding, seed_rich_reviews, seed_rich_scan
+from support.xlsx_fingerprint import fingerprint_diff, fingerprint_xlsx
 from test_audit_report import _scan_with_real_findings  # tests/unit on sys.path
 from typer.testing import CliRunner
 
@@ -167,7 +168,7 @@ def test_keeps_the_templates_sheets_and_reference_tables(tmp_db: sqlite3.Connect
 
 
 def test_lists_only_the_elements_a_person_reported(tmp_db: sqlite3.Connection) -> None:
-    """Reported elements only: not checked yet, and repeats, are left out."""
+    """Confirmed ones only: repeats, those not checked yet and "not a problem" are left out."""
     scan_id = _rich(tmp_db)
     wb = _render(tmp_db, scan_id)
     rows = _issue_rows(wb)
@@ -186,6 +187,39 @@ def test_lists_only_the_elements_a_person_reported(tmp_db: sqlite3.Connection) -
     text = _all_text(wb)
     assert "Same muted text as the home page." not in text  # a repeat
     assert "nav > a:nth-child(2)" not in text  # not checked yet
+    assert "Hint text for a turned off field." not in text  # not a problem
+
+
+def test_nothing_that_is_not_a_problem_is_in_the_file(tmp_db: sqlite3.Connection) -> None:
+    """The developer's rule, 2026-12-23: the file is the one for a report without them."""
+    scan_id = _rich(tmp_db)
+    # A confirmed problem that a person then takes back, and a whole issue type.
+    targets = ("nav > a:nth-child(1)", "#menu-trap")
+    for target in targets:
+        _review(
+            tmp_db,
+            scan_id,
+            [_finding_id(tmp_db, scan_id, target)],
+            decision="not_a_problem",
+            notes="It is fine.",
+        )
+    answered = render_its_review(collect_scan(tmp_db, scan_id), conn=tmp_db)
+    book = load_workbook(io.BytesIO(answered))
+    assert len(_issue_rows(book)) == 3
+    assert "It is fine." not in _all_text(book)
+
+    for target in (*targets, "label.hint"):
+        tmp_db.execute(
+            "DELETE FROM page_a11y_findings WHERE scan_id = ? AND target_selector = ?",
+            (scan_id, target),
+        )
+    never_found = render_its_review(collect_scan(tmp_db, scan_id), conn=tmp_db)
+    diff = fingerprint_diff(
+        fingerprint_xlsx(never_found),
+        fingerprint_xlsx(answered),
+        labels=("never found", "not a problem"),
+    )
+    assert not diff, "\n".join(diff)
 
 
 def _lookups(wb: Workbook) -> tuple[int, int]:
@@ -737,8 +771,8 @@ def test_summary_when_nothing_is_reported_yet(tmp_db: sqlite3.Connection) -> Non
     assert _issue_rows(wb) == []
     assert _tests(wb) == []
     narrative = str(wb["Summary"]["A4"].value)
-    assert "No element has been checked and reported yet" in narrative
-    assert "Checked: a problem to report" in narrative
+    assert "No problem has been confirmed yet" in narrative
+    assert "choose “Yes, confirm it” for each element" in narrative
 
 
 def test_summary_says_when_its_counts_miss_rows(tmp_db: sqlite3.Connection) -> None:
@@ -769,7 +803,7 @@ def test_summary_says_when_its_counts_miss_rows(tmp_db: sqlite3.Connection) -> N
     assert ws["F51"].data_type == "f"
     assert any(str(v.sqref) == "E51" for v in ws.data_validations.dataValidation)
     assert wb["Criterion lists"]["B51"].value is not None
-    assert "reported 50 elements with 1 problem" in narrative
+    assert "confirmed 50 elements with 1 problem" in narrative
     assert "The counts below include the first 48 rows only." in narrative
     assert "2 more rows are listed" in narrative
     assert "Blocker when some people cannot use something at all" in narrative

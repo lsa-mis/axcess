@@ -1759,14 +1759,16 @@ def _locations_for_ids(
 class ReviewedLocations:
     """One issue type's occurrences, by what a person decided about each.
 
-    The decision is the page inspector's "Checked by a person" choice
-    (:mod:`audit.occurrence_reviews`), not the occurrence's status.
+    The decision is their answer to the page inspector's "Is this a real
+    problem?" (:mod:`audit.occurrence_reviews`), not the occurrence's status.
+    One marked "not a problem" is in none of these, so no count of it can
+    reach a report (the developer's rule, 2026-12-23).
     """
 
-    #: "Checked: a problem to report", each with its issue notes. Occurrences
+    #: Confirmed problems, each with its issue notes. Occurrences
     #: still open come first, each half in the order the scan recorded them.
     to_report: list[IssueLocation]
-    #: How many are "Checked: a repeat of one already reported".
+    #: How many are repeats: the same as one already confirmed.
     repeats: int
     #: How many nobody has checked yet, of those the Issues table counts.
     not_checked: int

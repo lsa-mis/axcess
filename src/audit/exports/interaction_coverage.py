@@ -117,6 +117,8 @@ class InteractionCoverage:
     controls_operated: int
     blocked_controls: int
     dialogs_stuck: int
+    #: Occurrences that show only after a click, without those a person marked
+    #: "not a problem": no report counts one (the developer's rule, 2026-12-23).
     findings_revealed: int
     pages: list[PageInteraction] = field(default_factory=list)
 
@@ -226,7 +228,8 @@ def load(conn: sqlite3.Connection, scan_id: int) -> InteractionCoverage:
     findings_revealed = int(
         conn.execute(
             "SELECT COUNT(*) FROM page_a11y_findings "
-            "WHERE scan_id = ? AND revealed_by IS NOT NULL AND revealed_by != ''",
+            "WHERE scan_id = ? AND revealed_by IS NOT NULL AND revealed_by != '' "
+            "AND status != 'false_positive'",
             (scan_id,),
         ).fetchone()[0]
         or 0

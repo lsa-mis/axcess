@@ -14,11 +14,14 @@ from audit import evaluation
 from audit.occurrence_reviews import (
     MAX_NOTES_LENGTH,
     MAX_OCCURRENCES_PER_SAVE,
+    Decision,
     ReviewError,
     ReviewScopeError,
+    StatusTable,
     reviews_for_page,
     reviews_for_scan,
     save_review,
+    set_status,
 )
 from audit.web import issues
 
@@ -246,6 +249,7 @@ def test_reports_reviews_and_counts_stay_in_their_own_report(tmp_db: sqlite3.Con
 
     reviews = reviews_for_scan(tmp_db, scan_id)
     assert sorted(str(r.decision) for r in reviews.findings.values()) == [
+        "not_a_problem",
         "repeat",
         "report",
         "report",
@@ -255,12 +259,14 @@ def test_reports_reviews_and_counts_stay_in_their_own_report(tmp_db: sqlite3.Con
     finding_id, _page = _finding(tmp_db, scan_id, "color-contrast")
     assert reviews.findings[finding_id].notes == "Muted grey text on white fails contrast."
 
+    # Six are checked. "Not a problem" is one of them, and has no count here:
+    # the files do not mention it, so neither does the panel.
     rows = issues.list_issues(tmp_db, scan_id)
     total = sum(row.occurrence_count for row in rows)
     assert issues.review_counts(tmp_db, scan_id, rows) == {
         "to_report": 4,
         "repeats": 1,
-        "not_checked": total - 5,
+        "not_checked": total - 6,
     }
     assert not reviews_for_scan(tmp_db, other).findings
     other_rows = issues.list_issues(tmp_db, other)
@@ -302,17 +308,18 @@ def _pages(conn: sqlite3.Connection, scan_id: int, issue_key: str) -> dict[int, 
 
 
 def test_pages_table_counts_what_a_person_checked(tmp_db: sqlite3.Connection) -> None:
-    """Both kinds of checked count; not checked yet does not."""
+    """Each answer counts as checked; not checked yet does not."""
     scan_id = seed_rich_scan(tmp_db)
     rows = tmp_db.execute(
         "SELECT id, page_id FROM page_a11y_findings WHERE scan_id = ? AND rule_id = 'link-name' "
-        "ORDER BY id LIMIT 3",
+        "ORDER BY id LIMIT 4",
         (scan_id,),
     ).fetchall()
     page_id = int(rows[0][1])
     before = _pages(tmp_db, scan_id, "axe:link-name")[page_id]
     assert before[0] == 0
-    for (finding_id, _), decision in zip(rows, ("report", "repeat", None), strict=True):
+    answers = ("report", "repeat", "not_a_problem", None)
+    for (finding_id, _), decision in zip(rows, answers, strict=True):
         save_review(
             tmp_db,
             scan_id=scan_id,
@@ -322,7 +329,7 @@ def test_pages_table_counts_what_a_person_checked(tmp_db: sqlite3.Connection) ->
             decision=decision,  # type: ignore[arg-type]
             notes="",
         )
-    assert _pages(tmp_db, scan_id, "axe:link-name")[page_id] == (2, before[1])
+    assert _pages(tmp_db, scan_id, "axe:link-name")[page_id] == (3, before[1])
 
 
 def test_pages_table_counts_checked_images(tmp_db: sqlite3.Connection) -> None:
@@ -419,3 +426,360 @@ def test_pages_table_counts_what_was_reported(tmp_db: sqlite3.Connection) -> Non
     assert detail is not None
     (page,) = [p for p in detail.pages if p.page_id == page_id]
     assert (page.checked_count, page.reported_count) == (2, 1)
+
+
+# --- "Not a problem": an answer and a status, kept as one fact -----------------
+#
+# A person can say it in the page inspector (an answer) or in a list (the
+# occurrence's status). The developer's rule, 2026-12-23: bring nothing marked
+# "not a problem" into a report. The Excel files read answers and the other
+# exports read statuses, so one without the other would break it.
+
+_FINDINGS: StatusTable = "page_a11y_findings"
+_IMAGES: StatusTable = "findings"
+
+
+def _status(conn: sqlite3.Connection, table: StatusTable, finding_id: int) -> str:
+    row = conn.execute(f"SELECT status FROM {table} WHERE id = ?", (finding_id,)).fetchone()  # noqa: S608
+    return str(row[0])
+
+
+def _links(conn: sqlite3.Connection, scan_id: int, count: int) -> tuple[int, list[int]]:
+    """The first ``count`` "Links must have discernible text" results, on one page."""
+    rows = conn.execute(
+        "SELECT page_id, id FROM page_a11y_findings WHERE scan_id = ? AND rule_id = 'link-name' "
+        "ORDER BY id LIMIT ?",
+        (scan_id, count),
+    ).fetchall()
+    assert len({row[0] for row in rows}) == 1
+    return int(rows[0][0]), [int(row[1]) for row in rows]
+
+
+def _answer(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    page_id: int,
+    *,
+    findings: list[int] | None = None,
+    images: list[int] | None = None,
+    decision: Decision | None,
+    notes: str | None = None,
+) -> None:
+    save_review(
+        conn,
+        scan_id=scan_id,
+        page_id=page_id,
+        a11y_finding_ids=findings or [],
+        page_image_ids=images or [],
+        decision=decision,
+        notes=notes,
+    )
+
+
+def _banner(conn: sqlite3.Connection, scan_id: int) -> tuple[int, list[tuple[int, int]]]:
+    """The rich scan's banner, on two pages: its one result, and (page, placement) of each."""
+    finding_id, image_id = conn.execute(
+        "SELECT f.id, f.image_id FROM findings f JOIN images i ON i.id = f.image_id "
+        "WHERE f.scan_id = ? AND i.src_url_canonical LIKE '%/banner.png'",
+        (scan_id,),
+    ).fetchone()
+    places = conn.execute(
+        "SELECT pi.page_id, pi.id FROM page_images pi JOIN pages p ON p.id = pi.page_id "
+        "WHERE p.scan_id = ? AND pi.image_id = ? ORDER BY pi.id",
+        (scan_id, image_id),
+    ).fetchall()
+    assert len({row[0] for row in places}) == 2
+    return int(finding_id), [(int(row[0]), int(row[1])) for row in places]
+
+
+def _answers(conn: sqlite3.Connection, scan_id: int) -> dict[tuple[str, int], str | None]:
+    """Every answer of one report, by the occurrence it is about."""
+    reviews = reviews_for_scan(conn, scan_id)
+    return {("finding", key): review.decision for key, review in reviews.findings.items()} | {
+        ("image", key): review.decision for key, review in reviews.images.items()
+    }
+
+
+@pytest.mark.parametrize("other", ["report", "repeat", None])
+def test_answering_no_sets_the_status_until_the_answer_changes(
+    tmp_db: sqlite3.Connection, other: Decision | None
+) -> None:
+    scan_id = seed_rich_scan(tmp_db)
+    page_id, [finding_id, neighbour] = _links(tmp_db, scan_id, 2)
+    set_status(
+        tmp_db,
+        table=_FINDINGS,
+        finding_ids=[finding_id],
+        status="in_progress",
+        rationale="Ticket opened.",
+    )
+
+    _answer(tmp_db, scan_id, page_id, findings=[finding_id], decision="not_a_problem")
+    assert _status(tmp_db, _FINDINGS, finding_id) == "false_positive"
+    # The same answer again is not a second decision.
+    _answer(tmp_db, scan_id, page_id, findings=[finding_id], decision="not_a_problem")
+
+    # Another answer brings back the status it had, not "New".
+    _answer(tmp_db, scan_id, page_id, findings=[finding_id], decision=other)
+    assert _status(tmp_db, _FINDINGS, finding_id) == "in_progress"
+    assert _status(tmp_db, _FINDINGS, neighbour) == "new"
+    history = tmp_db.execute(
+        "SELECT from_status, to_status, actor, note FROM a11y_finding_history "
+        "WHERE finding_id = ? ORDER BY id",
+        (finding_id,),
+    ).fetchall()
+    assert [tuple(row) for row in history] == [
+        ("new", "in_progress", "user", "Ticket opened."),
+        (
+            "in_progress",
+            "false_positive",
+            "user",
+            "Answered “No, not a problem” in the page inspector.",
+        ),
+        ("false_positive", "in_progress", "user", "The answer in the page inspector changed."),
+    ]
+
+
+@pytest.mark.parametrize("status", ["new", "reviewing", "in_progress", "remediated"])
+def test_the_other_answers_leave_the_status_alone(tmp_db: sqlite3.Connection, status: str) -> None:
+    """A confirmed problem can be fixed, or in progress: the two say different things."""
+    scan_id = seed_rich_scan(tmp_db)
+    page_id, [finding_id] = _links(tmp_db, scan_id, 1)
+    tmp_db.execute("UPDATE page_a11y_findings SET status = ? WHERE id = ?", (status, finding_id))
+    for decision in ("report", "repeat", None):
+        _answer(tmp_db, scan_id, page_id, findings=[finding_id], decision=decision)  # type: ignore[arg-type]
+        assert _status(tmp_db, _FINDINGS, finding_id) == status
+    assert tmp_db.execute("SELECT COUNT(*) FROM a11y_finding_history").fetchone()[0] == 0
+
+
+def test_a_status_with_no_history_goes_back_to_new(tmp_db: sqlite3.Connection) -> None:
+    """The rich scan's "Not a problem" was never set by anyone, so nothing says what it was."""
+    scan_id = seed_rich_scan(tmp_db)
+    (finding_id, page_id) = tmp_db.execute(
+        "SELECT id, page_id FROM page_a11y_findings WHERE scan_id = ? "
+        "AND target_selector = 'label.hint'",
+        (scan_id,),
+    ).fetchone()
+    assert _status(tmp_db, _FINDINGS, finding_id) == "false_positive"
+    _answer(tmp_db, scan_id, page_id, findings=[finding_id], decision="report")
+    assert _status(tmp_db, _FINDINGS, finding_id) == "new"
+
+
+def test_an_image_is_not_a_problem_once_every_place_it_is_in_is_not(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """It has one status for all its pages, and "no" on one says nothing about the others."""
+    scan_id = seed_rich_scan(tmp_db)
+    finding_id, [(home, first), (about, second)] = _banner(tmp_db, scan_id)
+
+    _answer(tmp_db, scan_id, home, images=[first], decision="not_a_problem")
+    assert _status(tmp_db, _IMAGES, finding_id) == "new"
+    _answer(tmp_db, scan_id, about, images=[second], decision="not_a_problem")
+    assert _status(tmp_db, _IMAGES, finding_id) == "false_positive"
+    # One place answered another way, and it is open again.
+    _answer(tmp_db, scan_id, about, images=[second], decision="report")
+    assert _status(tmp_db, _IMAGES, finding_id) == "new"
+    assert _answers(tmp_db, scan_id) == {
+        ("image", first): "not_a_problem",
+        ("image", second): "report",
+    }
+
+
+def test_the_status_in_a_list_is_the_answer_in_the_inspector(tmp_db: sqlite3.Connection) -> None:
+    scan_id = seed_rich_scan(tmp_db)
+    page_id, [confirmed, unchecked, repeat] = _links(tmp_db, scan_id, 3)
+    _answer(tmp_db, scan_id, page_id, findings=[confirmed], decision="report", notes="No name.")
+    _answer(tmp_db, scan_id, page_id, findings=[repeat], decision="repeat")
+
+    changed = set_status(
+        tmp_db,
+        table=_FINDINGS,
+        finding_ids=[confirmed, unchecked],
+        status="false_positive",
+        rationale="They have names.",
+    )
+    assert changed == 2
+    assert _answers(tmp_db, scan_id) == {
+        ("finding", confirmed): "not_a_problem",
+        ("finding", unchecked): "not_a_problem",
+        ("finding", repeat): "repeat",
+    }
+    # What the person wrote is kept, for if they change their mind.
+    assert reviews_for_scan(tmp_db, scan_id).findings[confirmed].notes == "No name."
+
+    # Another status takes back that answer, and no other one.
+    set_status(
+        tmp_db,
+        table=_FINDINGS,
+        finding_ids=[confirmed, unchecked, repeat],
+        status="reviewing",
+        rationale=None,
+    )
+    assert _answers(tmp_db, scan_id) == {
+        ("finding", confirmed): None,
+        ("finding", unchecked): None,
+        ("finding", repeat): "repeat",
+    }
+    assert reviews_for_scan(tmp_db, scan_id).findings[confirmed].notes == "No name."
+
+
+def test_an_images_status_answers_for_each_place_it_is_in(tmp_db: sqlite3.Connection) -> None:
+    """In its own report: another report can hold the same image."""
+    scan_id = seed_rich_scan(tmp_db)
+    other = seed_rich_scan(tmp_db)
+    finding_id, places = _banner(tmp_db, scan_id)
+    _finding_there, places_there = _banner(tmp_db, other)
+    _answer(tmp_db, other, places_there[0][0], images=[places_there[0][1]], decision="report")
+
+    set_status(
+        tmp_db,
+        table=_IMAGES,
+        finding_ids=[finding_id],
+        status="false_positive",
+        rationale="Decorative.",
+    )
+    assert _answers(tmp_db, scan_id) == {("image", place): "not_a_problem" for _, place in places}
+    assert _answers(tmp_db, other) == {("image", places_there[0][1]): "report"}
+
+    set_status(tmp_db, table=_IMAGES, finding_ids=[finding_id], status="new", rationale=None)
+    assert _answers(tmp_db, scan_id) == {("image", place): None for _, place in places}
+    assert _answers(tmp_db, other) == {("image", places_there[0][1]): "report"}
+
+
+def test_a_status_no_one_may_set_changes_no_answer(tmp_db: sqlite3.Connection) -> None:
+    """All or nothing: the reason is missing, so neither is saved."""
+    scan_id = seed_rich_scan(tmp_db)
+    page_id, [finding_id] = _links(tmp_db, scan_id, 1)
+    _answer(tmp_db, scan_id, page_id, findings=[finding_id], decision="report")
+    with pytest.raises(ValueError, match="rationale is required"):
+        set_status(
+            tmp_db,
+            table=_FINDINGS,
+            finding_ids=[finding_id],
+            status="false_positive",
+            rationale=None,
+        )
+    assert _status(tmp_db, _FINDINGS, finding_id) == "new"
+    assert _answers(tmp_db, scan_id) == {("finding", finding_id): "report"}
+
+
+def _protect(conn: sqlite3.Connection, scan_id: int) -> None:
+    """Mark a report protected. The real table demands vault metadata; only the id is read here."""
+    conn.execute("ALTER TABLE protected_scans RENAME TO saved_protected_scans")
+    conn.execute("CREATE TABLE protected_scans (scan_id INTEGER PRIMARY KEY)")
+    conn.execute("INSERT INTO protected_scans VALUES (?)", (scan_id,))
+
+
+def test_a_protected_reports_status_leaves_no_review(tmp_db: sqlite3.Connection) -> None:
+    """They keep no reviews: this one's status is saved, and that is all."""
+    public, protected = seed_rich_scan(tmp_db), seed_rich_scan(tmp_db)
+    _protect(tmp_db, protected)
+    ids = [_links(tmp_db, scan_id, 1)[1][0] for scan_id in (public, protected)]
+    images = [_banner(tmp_db, scan_id)[0] for scan_id in (public, protected)]
+    for table, finding_ids in ((_FINDINGS, ids), (_IMAGES, images)):
+        assert (
+            set_status(
+                tmp_db,
+                table=table,
+                finding_ids=finding_ids,
+                status="false_positive",
+                rationale="Looked at both.",
+            )
+            == 2
+        )
+    assert len(_answers(tmp_db, public)) == 3  # the link, and the banner's two places
+    assert _answers(tmp_db, protected) == {}
+
+
+@pytest.mark.parametrize("state", ["missing", "before 0052"])
+def test_a_status_is_saved_when_reviews_cannot_be(tmp_db: sqlite3.Connection, state: str) -> None:
+    """Reviews are extra to a status, on a database whose migrations have not all run."""
+    scan_id = seed_rich_scan(tmp_db)
+    page_id, [finding_id] = _links(tmp_db, scan_id, 1)
+    _answer(tmp_db, scan_id, page_id, findings=[finding_id], decision="report")
+    if state == "missing":
+        tmp_db.execute("DROP TABLE occurrence_reviews")
+    else:
+        tmp_db.executescript((MIGRATIONS / "0052_not_a_problem.rollback.sql").read_text())
+
+    changed = set_status(
+        tmp_db,
+        table=_FINDINGS,
+        finding_ids=[finding_id],
+        status="false_positive",
+        rationale="It has a name.",
+    )
+    assert changed == 1
+    assert _status(tmp_db, _FINDINGS, finding_id) == "false_positive"
+
+
+def test_0052_answers_what_a_list_already_said(tmp_db: sqlite3.Connection) -> None:
+    """Occurrences marked "Not a problem" before the inspector could say it."""
+    scan_id, protected = seed_rich_scan(tmp_db), seed_rich_scan(tmp_db)
+    tmp_db.executescript((MIGRATIONS / "0052_not_a_problem.rollback.sql").read_text())
+    _protect(tmp_db, protected)
+    page_id, [rejected, confirmed, repeat] = _links(tmp_db, scan_id, 3)
+    for finding_id, decision, notes in (
+        (rejected, "report", "Confirmed first, then marked in a list."),
+        (confirmed, "report", "No name."),
+        (repeat, "repeat", ""),
+    ):
+        tmp_db.execute(
+            "INSERT INTO occurrence_reviews (scan_id, page_id, a11y_finding_id, decision, notes) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (scan_id, page_id, finding_id, decision, notes),
+        )
+    banner, places = _banner(tmp_db, scan_id)
+    tmp_db.execute(
+        "UPDATE page_a11y_findings SET status = 'false_positive' WHERE id = ?", (rejected,)
+    )
+    tmp_db.execute("UPDATE findings SET status = 'false_positive' WHERE id = ?", (banner,))
+    tmp_db.execute("UPDATE findings SET status = 'false_positive' WHERE scan_id = ?", (protected,))
+    ids_before = [row[0] for row in tmp_db.execute("SELECT id FROM occurrence_reviews ORDER BY id")]
+
+    tmp_db.executescript((MIGRATIONS / "0052_not_a_problem.sql").read_text())
+
+    hint = tmp_db.execute(
+        "SELECT id FROM page_a11y_findings WHERE scan_id = ? AND target_selector = 'label.hint'",
+        (scan_id,),
+    ).fetchone()[0]
+    assert _answers(tmp_db, scan_id) == {
+        ("finding", rejected): "not_a_problem",
+        ("finding", confirmed): "report",
+        ("finding", repeat): "repeat",
+        ("finding", hint): "not_a_problem",  # the seed's own, never reviewed
+        **{("image", place): "not_a_problem" for _, place in places},
+    }
+    assert _answers(tmp_db, protected) == {}
+    # Every review that was there is kept: its row, and what the person wrote.
+    kept = tmp_db.execute("SELECT id FROM occurrence_reviews ORDER BY id LIMIT 3").fetchall()
+    assert [row[0] for row in kept] == ids_before
+    notes = reviews_for_scan(tmp_db, scan_id).findings
+    assert notes[rejected].notes == "Confirmed first, then marked in a list."
+    assert notes[confirmed].notes == "No name."
+    # And the table still refuses what it always did.
+    assert tmp_db.execute("PRAGMA foreign_key_check(occurrence_reviews)").fetchall() == []
+    for decision, finding_id in (("maybe", _links(tmp_db, scan_id, 4)[1][3]), ("report", repeat)):
+        with pytest.raises(sqlite3.IntegrityError):
+            tmp_db.execute(
+                "INSERT INTO occurrence_reviews (scan_id, page_id, a11y_finding_id, decision) "
+                "VALUES (?, ?, ?, ?)",
+                (scan_id, page_id, finding_id, decision),
+            )
+
+
+def test_rolling_back_0052_keeps_the_notes_and_the_status(tmp_db: sqlite3.Connection) -> None:
+    scan_id = seed_rich_scan(tmp_db)
+    page_id, [no, yes] = _links(tmp_db, scan_id, 2)
+    _answer(tmp_db, scan_id, page_id, findings=[no], decision="not_a_problem", notes="It is named.")
+    _answer(tmp_db, scan_id, page_id, findings=[yes], decision="report", notes="No name.")
+
+    tmp_db.executescript((MIGRATIONS / "0052_not_a_problem.rollback.sql").read_text())
+
+    reviews = reviews_for_scan(tmp_db, scan_id).findings
+    assert (reviews[no].decision, reviews[no].notes) == (None, "It is named.")
+    assert (reviews[yes].decision, reviews[yes].notes) == ("report", "No name.")
+    assert _status(tmp_db, _FINDINGS, no) == "false_positive"
+    # Forward again, and the status gives the answer back.
+    tmp_db.executescript((MIGRATIONS / "0052_not_a_problem.sql").read_text())
+    assert reviews_for_scan(tmp_db, scan_id).findings[no].decision == "not_a_problem"

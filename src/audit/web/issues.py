@@ -177,13 +177,13 @@ class IssuePage:
     # so the report says so beside them.
     screenshots_focused: bool = False
     # How many of ``occurrence_count`` a person has checked in the page
-    # inspector: decided "a problem to report" or "a repeat of one already
-    # reported" (``audit.occurrence_reviews``). Counted over the same
+    # inspector: they answered "Is this a real problem?", with any answer
+    # (``audit.occurrence_reviews``). Counted over the same
     # occurrences as ``occurrence_count``, so "3 of 19 checked" adds up.
     checked_count: int = 0
-    # Of those, how many a person decided are "a problem to report". The
-    # inspector offers "Mark … as repeats" only once an issue has one: a
-    # repeat is a repeat of one already reported.
+    # Of those, how many a person confirmed. The inspector offers "Mark … as
+    # repeats" only once an issue has one: a repeat is a repeat of one
+    # already confirmed.
     reported_count: int = 0
 
 
@@ -975,13 +975,15 @@ def default_view_counts(rows: list[IssueRow]) -> dict[str, int]:
 def review_counts(conn: sqlite3.Connection, scan_id: int, rows: list[IssueRow]) -> dict[str, int]:
     """What a person has decided about the report's occurrences so far.
 
-    ``rows`` is the whole report. The decision is the page inspector's
-    "Checked by a person" choice (:mod:`audit.occurrence_reviews`).
+    ``rows`` is the whole report. The decision is the answer to the page
+    inspector's "Is this a real problem?" (:mod:`audit.occurrence_reviews`).
     ``to_report`` is what the Export panel's files list, so the panel can say
     how many there are before anyone downloads one. ``to_report`` and
     ``repeats`` count every review, those of an element's later pages
     included (``repeat_finding_ids``), as the files do. ``not_checked`` is
-    counted over ``occurrence_count``, the occurrences the table shows.
+    counted over ``occurrence_count``, the occurrences the table shows. Those
+    marked "not a problem" are checked, and have no count of their own: the
+    files do not mention them, so neither does the panel.
     """
     reviews = reviews_for_scan(conn, scan_id)
     decisions = [

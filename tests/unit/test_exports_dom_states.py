@@ -134,6 +134,18 @@ def test_coverage_projection_reports_operated_against_found(
     assert "not yet compared across scans" in " ".join(cov.caveats)
 
 
+def test_what_is_not_a_problem_is_not_counted_as_found_by_clicking(
+    tmp_db: sqlite3.Connection, scan_with_click_revealed_finding: int
+) -> None:
+    """A closed problem is still one Click-Through found; a false alarm is not."""
+    scan_id = scan_with_click_revealed_finding
+    for status, counted in (("remediated", 1), ("accepted_risk", 1), ("false_positive", 0)):
+        tmp_db.execute(
+            "UPDATE page_a11y_findings SET status = ? WHERE scan_id = ?", (status, scan_id)
+        )
+        assert interaction_coverage.load(tmp_db, scan_id).findings_revealed == counted, status
+
+
 def test_a_disabled_probe_is_not_reported_as_a_clean_sweep(
     tmp_db: sqlite3.Connection,
 ) -> None:
