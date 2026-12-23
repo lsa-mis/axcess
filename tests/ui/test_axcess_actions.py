@@ -287,7 +287,7 @@ def test_pages_are_listed_shown_and_reviewed(
     assert any(line.startswith(f"Occurrence #{occurrence}: Form elements") for line in lines)
     image = shown["images"][0]["image_on_page"]
 
-    _, lines = _do(
+    saved, lines = _do(
         client,
         "page review",
         report=scan_id,
@@ -297,7 +297,7 @@ def test_pages_are_listed_shown_and_reviewed(
         image_on_page=[image],
         notes="Seen",
     )
-    assert f"Occurrence #{occurrence}: Checked: confirmed" in lines
+    assert f"Occurrence #{occurrence}: Checked: confirmed, problem #{saved['problem']}" in lines
     shown, _ = _do(client, "page show", report=scan_id, page=number)
     (reviewed,) = [row for row in shown["occurrences"] if row["occurrence"] == occurrence]
     assert (reviewed["review"]["decision"], reviewed["review"]["notes"]) == ("report", "Seen")
@@ -329,6 +329,74 @@ def test_pages_are_listed_shown_and_reviewed(
             occurrence=[occurrence],
         )
     assert caught.value.problem == Problem.NOT_FOUND
+
+
+def test_a_repeat_is_of_a_problem_that_the_issue_lists(
+    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+) -> None:
+    """The number to give for a repeat is where a person or an agent looks for it."""
+    db_path, _, scan_id = seeded_db
+    with connect(db_path) as conn:
+        page = int(
+            conn.execute(
+                "SELECT page_id FROM page_a11y_findings WHERE id = ?", (occurrence,)
+            ).fetchone()[0]
+        )
+        # The same kind of field again, further down the page.
+        conn.execute(
+            "INSERT INTO page_a11y_findings (page_id, scan_id, pipeline, rule_id, wcag_sc, "
+            "wcag_scs, wcag_level, impact, help, help_url, target_selector, failure_summary, "
+            "html_snippet, target_hash, status, engine_outcome) "
+            "SELECT page_id, scan_id, pipeline, rule_id, wcag_sc, wcag_scs, wcag_level, impact, "
+            "help, help_url, '#second', failure_summary, '<input id=\"second\">', 'second', "
+            "status, engine_outcome FROM page_a11y_findings WHERE id = ?",
+            (occurrence,),
+        )
+        second = int(conn.execute("SELECT MAX(id) FROM page_a11y_findings").fetchone()[0])
+    shown, _ = _do(client, "page show", report=scan_id, page=page)
+    kinds = {row["occurrence"]: (row["issue_key"], row["kind"]) for row in shown["occurrences"]}
+    assert kinds[occurrence] == kinds[second]
+    assert kinds[occurrence][0] == "axe:label"
+
+    def review(number: int, decision: str, **more: Any) -> tuple[Any, list[str]]:
+        return _do(
+            client,
+            "page review",
+            report=scan_id,
+            page=page,
+            decision=decision,
+            occurrence=[number],
+            **more,
+        )
+
+    problem = review(occurrence, "problem", title="Fields in the form")[0]["problem"]
+    _, lines = review(second, "repeat", repeat_of=problem)
+    assert f"Occurrence #{second}: Checked: a repeat of problem #{problem}" in lines
+
+    issue, lines = _do(client, "issue show", report=scan_id, issue="axe:label")
+    (listed,) = issue["confirmed"]
+    assert (listed["problem"], listed["title"], listed["repeats"]) == (
+        problem,
+        "Fields in the form",
+        1,
+    )
+    assert any(
+        line.startswith(f"Confirmed problem #{problem}: “Fields in the form”, 1 repeat, on ")
+        for line in lines
+    )
+    assert (
+        f"To mark a repeat of one: axcess page review {scan_id} PAGE --decision repeat "
+        f"--repeat-of {problem} --occurrence NUMBER"
+    ) in lines
+    _, lines = _do(client, "page show", report=scan_id, page=page)
+    assert any(f"Checked: a repeat of problem #{problem}." in line for line in lines)
+
+    # Not a problem after all, and the only one of its kind.
+    _, lines = review(occurrence, "not-a-problem")
+    assert "To check again: 1 repeat" in lines
+    with pytest.raises(ActionError, match="confirmed problem in this report") as caught:
+        review(second, "repeat", repeat_of=problem)
+    assert caught.value.problem == Problem.WRONG_INPUT
 
 
 def test_page_code_comes_from_the_saved_copy(

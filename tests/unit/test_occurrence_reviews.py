@@ -1,4 +1,8 @@
-"""A person's review of an occurrence: scoped to one page of one report."""
+"""A person's review of an occurrence: scoped to one page of one report.
+
+Which problem a repeat belongs to, and a problem's title:
+``test_repeat_groups.py``.
+"""
 
 from __future__ import annotations
 
@@ -44,6 +48,10 @@ def _count(conn: sqlite3.Connection) -> int:
     return int(conn.execute("SELECT COUNT(*) FROM occurrence_reviews").fetchone()[0])
 
 
+def _run(conn: sqlite3.Connection, migration: str) -> None:
+    conn.executescript((MIGRATIONS / f"{migration}.sql").read_text())
+
+
 def test_saves_and_updates_one_review_per_occurrence(tmp_db: sqlite3.Connection) -> None:
     scan_id = seed_rich_scan(tmp_db)
     finding_id, page_id = _finding(tmp_db, scan_id, "color-contrast")
@@ -74,7 +82,7 @@ def test_saves_and_updates_one_review_per_occurrence(tmp_db: sqlite3.Connection)
 def test_page_evidence_carries_each_occurrences_review(tmp_db: sqlite3.Connection) -> None:
     scan_id = seed_rich_scan(tmp_db)
     finding_id, page_id = _finding(tmp_db, scan_id, "color-contrast")
-    save_review(
+    saved = save_review(
         tmp_db,
         scan_id=scan_id,
         page_id=page_id,
@@ -82,15 +90,19 @@ def test_page_evidence_carries_each_occurrences_review(tmp_db: sqlite3.Connectio
         page_image_ids=[],
         decision="report",
         notes="Checked.",
+        title="Muted grey text",
     )
 
     evidence = evaluation.get_page_evidence(tmp_db, scan_id=scan_id, page_id=page_id)
     assert evidence is not None
     reviews = {f["id"]: f["review"] for f in evidence["a11y_findings"]}
     assert reviews[finding_id] == {
+        "id": saved.id,
         "decision": "report",
         "notes": "Checked.",
-        "updated_at": reviews[finding_id]["updated_at"],
+        "title": "Muted grey text",
+        "repeat_of": None,
+        "updated_at": saved.updated_at,
     }
     assert all(review is None for fid, review in reviews.items() if fid != finding_id)
 
@@ -369,7 +381,7 @@ def test_pages_table_loads_when_reviews_cannot_be_read(tmp_db: sqlite3.Connectio
 
 
 def test_a_decision_alone_keeps_each_occurrences_notes(tmp_db: sqlite3.Connection) -> None:
-    """``notes=None`` sets the decision only, as "Mark … as repeats" saves it."""
+    """``notes=None`` sets the decision only, as putting an answer back saves it."""
     scan_id = seed_rich_scan(tmp_db)
     rows = tmp_db.execute(
         "SELECT id, page_id FROM page_a11y_findings WHERE scan_id = ? AND rule_id = 'link-name' "
@@ -587,7 +599,7 @@ def test_notes_alone_keep_each_occurrences_answer(tmp_db: sqlite3.Connection) ->
         "new",
         "new",
     ]
-    with pytest.raises(ReviewError, match="Give an answer or issue notes"):
+    with pytest.raises(ReviewError, match="Give an answer, a title or issue notes"):
         save_review(
             tmp_db,
             scan_id=scan_id,
@@ -809,7 +821,7 @@ def test_a_protected_reports_status_leaves_no_review(tmp_db: sqlite3.Connection)
     assert _answers(tmp_db, protected) == {}
 
 
-@pytest.mark.parametrize("state", ["missing", "before 0053"])
+@pytest.mark.parametrize("state", ["missing", "before 0053", "before 0056"])
 def test_a_status_is_saved_when_reviews_cannot_be(tmp_db: sqlite3.Connection, state: str) -> None:
     """Reviews are extra to a status, on a database whose migrations have not all run."""
     scan_id = seed_rich_scan(tmp_db)
@@ -818,7 +830,9 @@ def test_a_status_is_saved_when_reviews_cannot_be(tmp_db: sqlite3.Connection, st
     if state == "missing":
         tmp_db.execute("DROP TABLE occurrence_reviews")
     else:
-        tmp_db.executescript((MIGRATIONS / "0053_not_a_problem.rollback.sql").read_text())
+        _run(tmp_db, "0056_repeat_groups.rollback")
+    if state == "before 0053":
+        _run(tmp_db, "0053_not_a_problem.rollback")
 
     changed = set_status(
         tmp_db,
@@ -834,7 +848,8 @@ def test_a_status_is_saved_when_reviews_cannot_be(tmp_db: sqlite3.Connection, st
 def test_0053_answers_what_a_list_already_said(tmp_db: sqlite3.Connection) -> None:
     """Occurrences marked "Not a problem" before the inspector could say it."""
     scan_id, protected = seed_rich_scan(tmp_db), seed_rich_scan(tmp_db)
-    tmp_db.executescript((MIGRATIONS / "0053_not_a_problem.rollback.sql").read_text())
+    _run(tmp_db, "0056_repeat_groups.rollback")
+    _run(tmp_db, "0053_not_a_problem.rollback")
     _protect(tmp_db, protected)
     page_id, [rejected, confirmed, repeat] = _links(tmp_db, scan_id, 3)
     for finding_id, decision, notes in (
@@ -855,7 +870,8 @@ def test_0053_answers_what_a_list_already_said(tmp_db: sqlite3.Connection) -> No
     tmp_db.execute("UPDATE findings SET status = 'false_positive' WHERE scan_id = ?", (protected,))
     ids_before = [row[0] for row in tmp_db.execute("SELECT id FROM occurrence_reviews ORDER BY id")]
 
-    tmp_db.executescript((MIGRATIONS / "0053_not_a_problem.sql").read_text())
+    _run(tmp_db, "0053_not_a_problem")
+    _run(tmp_db, "0056_repeat_groups")  # The code reads the columns it adds.
 
     hint = tmp_db.execute(
         "SELECT id FROM page_a11y_findings WHERE scan_id = ? AND target_selector = 'label.hint'",
@@ -892,12 +908,16 @@ def test_rolling_back_0053_keeps_the_notes_and_the_status(tmp_db: sqlite3.Connec
     _answer(tmp_db, scan_id, page_id, findings=[no], decision="not_a_problem", notes="It is named.")
     _answer(tmp_db, scan_id, page_id, findings=[yes], decision="report", notes="No name.")
 
-    tmp_db.executescript((MIGRATIONS / "0053_not_a_problem.rollback.sql").read_text())
+    _run(tmp_db, "0056_repeat_groups.rollback")
+    _run(tmp_db, "0053_not_a_problem.rollback")
 
-    reviews = reviews_for_scan(tmp_db, scan_id).findings
-    assert (reviews[no].decision, reviews[no].notes) == (None, "It is named.")
-    assert (reviews[yes].decision, reviews[yes].notes) == ("report", "No name.")
+    reviews = {
+        row[0]: (row[1], row[2])
+        for row in tmp_db.execute("SELECT a11y_finding_id, decision, notes FROM occurrence_reviews")
+    }
+    assert reviews == {no: (None, "It is named."), yes: ("report", "No name.")}
     assert _status(tmp_db, _FINDINGS, no) == "false_positive"
     # Forward again, and the status gives the answer back.
-    tmp_db.executescript((MIGRATIONS / "0053_not_a_problem.sql").read_text())
+    _run(tmp_db, "0053_not_a_problem")
+    _run(tmp_db, "0056_repeat_groups")
     assert reviews_for_scan(tmp_db, scan_id).findings[no].decision == "not_a_problem"

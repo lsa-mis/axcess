@@ -3982,7 +3982,21 @@
             "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
             "title": "Decision"
           },
-          "notes": {"anyOf": [{"type": "string", "maxLength": 2000}, {"type": "null"}], "title": "Notes"}
+          "notes": {"anyOf": [{"type": "string", "maxLength": 2000}, {"type": "null"}], "title": "Notes"},
+          "title": {"anyOf": [{"type": "string", "maxLength": 60}, {"type": "null"}], "title": "Title"},
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "repeat_a11y_finding_ids": {
+            "items": {"type": "integer"},
+            "type": "array",
+            "maxItems": 500,
+            "title": "Repeat A11Y Finding Ids"
+          },
+          "repeat_page_image_ids": {
+            "items": {"type": "integer"},
+            "type": "array",
+            "maxItems": 500,
+            "title": "Repeat Page Image Ids"
+          }
         },
         "additionalProperties": false,
         "type": "object",
@@ -3991,17 +4005,25 @@
       },
       "OccurrenceReviewResponse": {
         "properties": {
+          "id": {"type": "integer", "title": "Id"},
           "decision": {
             "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
             "title": "Decision"
           },
           "notes": {"type": "string", "title": "Notes"},
-          "updated_at": {"type": "string", "title": "Updated At"}
+          "title": {"type": "string", "title": "Title"},
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "updated_at": {"type": "string", "title": "Updated At"},
+          "changed": {
+            "items": {"$ref": "#/components/schemas/ReviewChange"},
+            "type": "array",
+            "title": "Changed"
+          }
         },
         "type": "object",
-        "required": ["decision", "notes", "updated_at"],
+        "required": ["id", "decision", "notes", "title", "repeat_of", "updated_at", "changed"],
         "title": "OccurrenceReviewResponse",
-        "description": "The review as stored: notes are trimmed and redacted."
+        "description": "The review as stored: notes and title are trimmed and redacted."
       },
       "OpenLink": {
         "properties": {"path": {"type": "string", "title": "Path"}},
@@ -4220,6 +4242,33 @@
         "type": "object",
         "required": ["id", "seed_url", "started_at"],
         "title": "ReportIdentity"
+      },
+      "ReviewChange": {
+        "properties": {
+          "review_id": {"type": "integer", "title": "Review Id"},
+          "page_id": {"type": "integer", "title": "Page Id"},
+          "a11y_finding_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "A11Y Finding Id"},
+          "page_image_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Page Image Id"},
+          "before": {"$ref": "#/components/schemas/ReviewState"},
+          "after": {"$ref": "#/components/schemas/ReviewState"}
+        },
+        "type": "object",
+        "required": ["review_id", "page_id", "a11y_finding_id", "page_image_id", "before", "after"],
+        "title": "ReviewChange",
+        "description": "What one save did to one occurrence's review."
+      },
+      "ReviewState": {
+        "properties": {
+          "decision": {
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
+            "title": "Decision"
+          },
+          "title": {"type": "string", "title": "Title", "default": ""},
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"}
+        },
+        "type": "object",
+        "title": "ReviewState",
+        "description": "What a review says, but for its notes."
       },
       "RuleCount": {
         "properties": {

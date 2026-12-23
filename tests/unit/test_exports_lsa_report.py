@@ -4,18 +4,19 @@ The format key is ``xlsx`` (the Export panel's "LSA audit report (Excel)"),
 rendered by ``audit.exports.lsa_report``. It lists only the problems a person
 confirmed. These tests pin that rule, what the file says it left out, and that
 it never mentions what is "not a problem"; the form's layout; the Category,
-Criterion and Severity
-dropdowns and the columns that fill themselves in, calculated as a spreadsheet
-app would (``support.sheet_calc``); the ARIA or best practice page an issue
-type with no WCAG criterion cites (``test_best_practices.py`` covers the list
-itself); the Cover Sheet and the Summary; the AI
-agent sheet's contract and its rules (page text only in ``scanned_`` columns,
-the reviewer's notes and a suggested alt text, scanned text never a formula);
-the sheet an issue type gets when it has more places than its row shows; what
-is a link, and the empty line between the parts of a cell; suggested alt text;
-the picture of each image listed, its number and its link; and what "About this
-file" says. ``test_lsa_report_texts.py`` covers the rules' short texts, and
-``test_export_pictures.py`` how a picture is made and saved.
+Criterion and Severity dropdowns and the columns that fill themselves in,
+calculated as a spreadsheet app would (``support.sheet_calc``); the ARIA or
+best practice page an issue type with no WCAG criterion cites
+(``test_best_practices.py`` covers the list itself); the Cover Sheet and the
+Summary; each problem's title and how many repeats it has; the AI agent
+sheet's contract and its rules (page text only in ``scanned_`` columns, the
+reviewer's title and notes and a suggested alt text, scanned text never a
+formula); the sheet an issue type gets when it has more places than its row
+shows; what is a link, and the empty line between the parts of a cell;
+suggested alt text; the picture of each image listed, its number and its link;
+and what "About this file" says. ``test_lsa_report_texts.py`` covers the
+rules' short texts, and ``test_export_pictures.py`` how a picture is made and
+saved.
 """
 
 from __future__ import annotations
@@ -65,6 +66,7 @@ from audit.exports.lsa_report import (
     PLACE_HEADERS,
     PRACTICE_HEADERS,
     REVIEWER_NOTES,
+    REVIEWER_TITLE,
     SCANNED_PREFIX,
     SUGGESTED_ALT,
     TEAM_NAME,
@@ -92,6 +94,9 @@ _LAST_SHEETS = [
     labels.LSA_SHEET_ABOUT,
 ]
 _SUGGESTED_COLUMN = "Suggested alt text (AI, check it)"
+# Columns an issue type's sheet has only when one of its places has a title,
+# or repeats.
+_PROBLEM_COLUMNS = {"Title", "Repeats"}
 _COLUMN = {name: letter for letter, name in zip("ABCDEFGHIJK", OVERVIEW_HEADERS, strict=True)}
 _HEADER_ROW = 5
 # Where Reference's list of ARIA and best practices starts: a title, a note,
@@ -1163,6 +1168,137 @@ def test_not_a_problem_on_one_page_leaves_the_next_one_to_check(
         assert facts["Occurrences not checked yet"].startswith(f"{left:,}. ")
 
 
+# --- A problem's title, and its own repeats ------------------------------------
+
+
+def _links_with_problems(conn: sqlite3.Connection) -> tuple[int, dict[str, int]]:
+    """A report with four confirmed problems of one issue type, and three repeats.
+
+    "Menu" has a title and two repeats, "Ask …" no title and one, "Map"
+    neither, and "Help" a title and no repeats. Gives the occurrences' numbers.
+    """
+    scan_id = seed_rich_scan(conn)
+    home, about, contact = (
+        int(row[0])
+        for row in conn.execute(
+            "SELECT id FROM pages WHERE scan_id = ? ORDER BY id LIMIT 3", (scan_id,)
+        )
+    )
+    numbers: dict[str, int] = {}
+
+    def save(page_id: int, words: str, decision: str, **more: Any) -> int:
+        target = f"a.{words.split()[0].lower()}"
+        dom_finding(
+            conn,
+            scan_id=scan_id,
+            page_id=page_id,
+            rule_id="shared-menu",
+            help_text="Links must have a clear name",
+            target=target,
+            impact="serious",
+            wcag_sc="2.4.4",
+            wcag_level="A",
+            html_snippet=f'<a href="/">{words}</a>',
+        )
+        numbers[words] = conn.execute("SELECT MAX(id) FROM page_a11y_findings").fetchone()[0]
+        return save_review(
+            conn,
+            scan_id=scan_id,
+            page_id=page_id,
+            a11y_finding_ids=[numbers[words]],
+            page_image_ids=[],
+            decision=decision,  # type: ignore[arg-type]
+            notes=None,
+            **more,
+        ).id
+
+    menu = save(home, "Menu", "report", title="Links in the menu")
+    save(home, "News", "repeat", repeat_of=menu)
+    save(about, "Menu again", "repeat", repeat_of=menu)
+    ask = save(home, f"Ask {_EMAIL}", "report")
+    save(contact, "Ask again", "repeat", repeat_of=ask)
+    save(about, "Map", "report")
+    save(contact, "Help", "report", title="Help link")
+    return scan_id, numbers
+
+
+def test_each_problem_has_its_title_and_its_own_repeats(tmp_db: sqlite3.Connection) -> None:
+    """One number for all of them does not say which problem comes back most."""
+    scan_id, numbers = _links_with_problems(tmp_db)
+    book = _book(_render(tmp_db, scan_id))
+    [row] = _overview(book)
+    [sheet] = _issue_sheets(book)
+    # A place with repeats and no title is named by the element's own words:
+    # "1 repeat" under a line of code does not say of what. One with neither
+    # starts with its code, as before.
+    assert row["Page Link / Locations"] == (
+        "4 occurrences on 3 pages\nLeft out: 3 repeats\n"
+        f"All are on “{sheet}”. First 3:\n\n"
+        "https://example.org/\n\n"
+        "1. “Links in the menu”, 2 repeats\n"
+        '<a href="/">Menu</a>\nLocator: a.menu\n\n'
+        f"2. “Ask {_EMAIL}”, 1 repeat\n"
+        f'<a href="/">Ask {_EMAIL}</a>\nLocator: a.ask\n\n'
+        "https://example.org/about\n\n"
+        '3. <a href="/">Map</a>\nLocator: a.map'
+    )
+    assert [(place["Title"], place["Repeats"]) for place in _places(book, sheet)] == [
+        ("Links in the menu", 2),
+        (f"Ask {_EMAIL}", 1),
+        (None, 0),
+        ("Help link", 0),
+    ]
+    # Only a person's own words are the reviewer's title. The element's are
+    # website text, so on this sheet they stay in the scanned_ columns.
+    columns = (
+        "occurrence_id",
+        REVIEWER_TITLE,
+        "occurrence_repeats",
+        "occurrences_repeated",
+        "occurrences_to_report",
+    )
+    assert [tuple(place[name] for name in columns) for place in _agent(book)] == [
+        (numbers["Menu"], "Links in the menu", 2, 3, 4),
+        (numbers[f"Ask {_EMAIL}"], None, 1, 3, 4),
+        (numbers["Map"], None, 0, 3, 4),
+        (numbers["Help"], "Help link", 0, 3, 4),
+    ]
+    assert dict(_about(book))["Repeats left out"] == (
+        "3. Real problems, the same as one already confirmed. Each is counted at the one it "
+        "repeats, where a person said which."
+    )
+
+
+def test_a_repeat_that_names_no_problem_is_only_in_the_total(tmp_db: sqlite3.Connection) -> None:
+    """Every repeat marked before 2026-12-23 is one."""
+    scan_id, _numbers = _links_with_problems(tmp_db)
+    tmp_db.execute("UPDATE occurrence_reviews SET repeat_of = NULL, title = ''")
+    book = _book(_render(tmp_db, scan_id))
+    [row] = _overview(book)
+    assert "Left out: 3 repeats" in row["Page Link / Locations"]
+    assert '\n\n1. <a href="/">Menu</a>\n' in row["Page Link / Locations"]
+    places = _agent(book)
+    assert {(place["occurrence_repeats"], place["occurrences_repeated"]) for place in places} == {
+        (0, 3)
+    }
+    [sheet] = _issue_sheets(book)
+    assert not _PROBLEM_COLUMNS & set(_places(book, sheet)[0])
+
+
+def test_an_elements_words_are_redacted_where_they_name_its_problem(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    scan_id, _numbers = _links_with_problems(tmp_db)
+    book = _book(_render(tmp_db, scan_id, redact=True))
+    [sheet] = _issue_sheets(book)
+    assert [place["Title"] for place in _places(book, sheet)][:2] == [
+        "Links in the menu",
+        "Ask [redacted email]",
+    ]
+    assert "2. “Ask [redacted email]”, 1 repeat\n" in _overview(book)[0]["Page Link / Locations"]
+    assert not [cell.coordinate for _sheet, cell in _cells(book) if _EMAIL in str(cell.value)]
+
+
 # --- AI agent data -----------------------------------------------------------
 
 
@@ -1174,6 +1310,7 @@ def test_agent_columns_are_a_contract() -> None:
         "issue_key",
         "occurrence_number",
         "occurrence_id",
+        "occurrence_repeats",
         "occurrences_listed",
         "occurrences_to_report",
         "occurrences_repeated",
@@ -1198,6 +1335,7 @@ def test_agent_columns_are_a_contract() -> None:
         "axcess_url",
         "status",
         "where_it_shows",
+        "reviewer_title",
         "reviewer_notes",
         "suggested_alt_text",
         "scanned_page_url",
@@ -1301,8 +1439,11 @@ def test_page_text_sits_only_in_scanned_columns(tmp_db: sqlite3.Connection, rich
         "WHERE scan_id = ? AND rule_id = 'sia-r2'",
         (rich,),
     )
-    # The reviewer's notes can quote the page: the inspector suggests them so.
-    tmp_db.execute("UPDATE occurrence_reviews SET notes = 'NOTEMARK “Sale” button has no name'")
+    # The reviewer's words can quote the page: the inspector suggests notes that do.
+    tmp_db.execute(
+        "UPDATE occurrence_reviews SET notes = 'NOTEMARK “Sale” button has no name', "
+        "title = 'NAMEMARK “Sale” button'"
+    )
     # So can the local AI model's suggestion.
     _suggest_alt(tmp_db, rich, "ALTMARK sale banner")
     alfa = next(
@@ -1320,6 +1461,7 @@ def test_page_text_sits_only_in_scanned_columns(tmp_db: sqlite3.Connection, rich
             else:
                 assert not found, f"{column} holds page text: {value!r}"
             assert ("NOTEMARK" in str(value or "")) == (column == REVIEWER_NOTES)
+            assert ("NAMEMARK" in str(value or "")) == (column == REVIEWER_TITLE)
             assert "ALTMARK" not in str(value or "") or column == SUGGESTED_ALT
     assert any(place[SUGGESTED_ALT] for place in _agent(book))
     assert seen == set(marks)
@@ -1466,10 +1608,12 @@ def test_an_issue_types_sheet_lists_every_place_open_ones_first(
     assert ws["A2"].value == "4 occurrences on 3 pages, 2 open"
     assert ws["A3"].value == "Go to Issues Overview"
     assert ws["A3"].hyperlink.location == "'Issues Overview'!A1"
-    # No alt text was suggested for these, and none is an image, so the
-    # columns for those are left out.
+    # No alt text was suggested for these, none is an image, and none has a
+    # title or repeats, so the columns for those are left out.
     assert [cell.value for cell in ws[_HEADER_ROW]] == [
-        name for name in PLACE_HEADERS if name not in {_SUGGESTED_COLUMN, "Image"}
+        name
+        for name in PLACE_HEADERS
+        if name not in {*_PROBLEM_COLUMNS, _SUGGESTED_COLUMN, "Image"}
     ]
     assert ws.freeze_panes == f"A{_HEADER_ROW + 1}"
     assert not ws.merged_cells.ranges
@@ -1608,7 +1752,9 @@ def test_an_image_issue_types_sheet_has_image_columns(tmp_db: sqlite3.Connection
     book = _book(_render(tmp_db, scan_id))
     [sheet] = _issue_sheets(book)
     ws = book[sheet]
-    headers = [name for name in IMAGE_PLACE_HEADERS if name != _SUGGESTED_COLUMN]
+    headers = [
+        name for name in IMAGE_PLACE_HEADERS if name not in {*_PROBLEM_COLUMNS, _SUGGESTED_COLUMN}
+    ]
     assert [cell.value for cell in ws[_HEADER_ROW]] == headers
     places = _places(book, sheet)
     assert [place["Page address"] for place in places] == [
@@ -1767,7 +1913,9 @@ def test_suggested_alt_text_goes_with_its_image(tmp_db: sqlite3.Connection) -> N
     [row] = _overview(book)
     assert row["Page Link / Locations"].count(f"\n{_SUGGESTED_COLUMN}: Sale ends Friday") == 3
     [sheet] = _issue_sheets(book)
-    assert [cell.value for cell in book[sheet][_HEADER_ROW]] == list(IMAGE_PLACE_HEADERS)
+    assert [cell.value for cell in book[sheet][_HEADER_ROW]] == [
+        name for name in IMAGE_PLACE_HEADERS if name not in _PROBLEM_COLUMNS
+    ]
     assert [place[_SUGGESTED_COLUMN] for place in _places(book, sheet)] == ["Sale ends Friday"] * 4
     assert {place[SUGGESTED_ALT] for place in _agent(book)} == {"Sale ends Friday"}
     assert dict(_about(book))["Suggested alt text"] == (
@@ -2124,7 +2272,7 @@ def test_a_rule_checks_image_is_shown_when_its_address_matches(
 
     [sheet] = sheets("axe:image-alt")
     assert [cell.value for cell in book[sheet][_HEADER_ROW]] == [
-        name for name in PLACE_HEADERS if name != _SUGGESTED_COLUMN
+        name for name in PLACE_HEADERS if name not in {*_PROBLEM_COLUMNS, _SUGGESTED_COLUMN}
     ]
     assert [place["Image"] for place in _places(book, sheet)] == ["Open the image"]
     [picture] = _pictures(data, sheet)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -28,7 +29,16 @@ def _page_and_image(db_path: Path, scan_id: int) -> tuple[int, int]:
     return int(row[0]), int(row[1])
 
 
-def _add_finding(db_path: Path, scan_id: int, page_id: int) -> int:
+def _pages(db_path: Path, scan_id: int) -> list[int]:
+    conn = connect(db_path)
+    try:
+        rows = conn.execute("SELECT id FROM pages WHERE scan_id = ? ORDER BY id", (scan_id,))
+        return [int(row[0]) for row in rows]
+    finally:
+        conn.close()
+
+
+def _add_finding(db_path: Path, scan_id: int, page_id: int, target: str = "p.muted") -> int:
     conn = connect(db_path)
     try:
         dom_finding(
@@ -37,7 +47,7 @@ def _add_finding(db_path: Path, scan_id: int, page_id: int) -> int:
             page_id=page_id,
             rule_id="color-contrast",
             help_text="Elements must meet minimum color contrast",
-            target="p.muted",
+            target=target,
             impact="serious",
             wcag_sc="1.4.3",
             wcag_level="AA",
@@ -74,10 +84,12 @@ def test_saves_a_review_and_the_inspector_reads_it_back(
     assert body["decision"] == "report"
     assert body["notes"] == "Grey text on white fails contrast."
     assert body["updated_at"]
+    assert (body["title"], body["repeat_of"]) == ("", None)
 
     evidence = client.get(f"/api/scans/{scan_id}/pages/{page_id}").json()
     (finding,) = [f for f in evidence["a11y_findings"] if f["id"] == finding_id]
     assert finding["review"]["decision"] == "report"
+    assert finding["review"]["id"] == body["id"]
     images = [i for i in evidence["image_occurrences"] if i["occurrence_id"] == image_id]
     assert images and images[0]["review"]["notes"] == body["notes"]
 
@@ -159,23 +171,145 @@ def test_an_images_status_is_the_answer_on_each_page_it_is_on(
         assert answers() == [None, None]
 
 
+def test_a_problem_its_title_and_its_repeats_on_two_pages(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """One "yes" with another element included, a repeat elsewhere, then a "no"."""
+    db_path, _, scan_id = seeded_db
+    home, about = _pages(db_path, scan_id)
+    first, second = (_add_finding(db_path, scan_id, home, target) for target in ("#a", "#b"))
+    menu = _add_finding(db_path, scan_id, about, "#a")
+
+    def review(page_id: int, **body: Any) -> dict[str, Any]:
+        resp = client.put(f"/api/scans/{scan_id}/pages/{page_id}/review", json=body)
+        assert resp.status_code == 200, resp.text
+        saved: dict[str, Any] = resp.json()
+        return saved
+
+    def reviews(page_id: int) -> dict[int, dict[str, Any] | None]:
+        evidence = client.get(f"/api/scans/{scan_id}/pages/{page_id}").json()
+        return {finding["id"]: finding["review"] for finding in evidence["a11y_findings"]}
+
+    problem = review(
+        home,
+        a11y_finding_ids=[first],
+        decision="report",
+        title=" Muted  text ",
+        repeat_a11y_finding_ids=[second],
+    )
+    assert problem["title"] == "Muted text"
+    nothing = {"decision": None, "title": "", "repeat_of": None}
+    assert problem["changed"][1] == {
+        "review_id": problem["changed"][1]["review_id"],
+        "page_id": home,
+        "a11y_finding_id": second,
+        "page_image_id": None,
+        "before": nothing,
+        "after": {"decision": "repeat", "title": "", "repeat_of": problem["id"]},
+    }
+    review(about, a11y_finding_ids=[menu], decision="repeat", repeat_of=problem["id"])
+    stored = reviews(home)[second]
+    assert stored is not None and stored["repeat_of"] == problem["id"]
+
+    # What the inspector offers for "a repeat of", whatever page it is on.
+    issue = f"/api/scans/{scan_id}/issues/axe:color-contrast"
+    [listed] = client.get(issue).json()["confirmed"]
+    assert (listed["review_id"], listed["title"], listed["page_id"]) == (
+        problem["id"],
+        "Muted text",
+        home,
+    )
+    assert listed["repeats"] == {str(home): 1, str(about): 1}
+
+    # Not a problem after all: the answer says what went with it, on both pages.
+    back = review(home, a11y_finding_ids=[first], decision="not_a_problem")
+    assert [(one["page_id"], one["after"]["decision"]) for one in back["changed"]] == [
+        (home, "not_a_problem"),
+        (home, None),
+        (about, None),
+    ]
+    assert client.get(issue).json()["confirmed"] == []
+    stored = reviews(about)[menu]
+    assert stored is not None and (stored["decision"], stored["repeat_of"]) == (None, None)
+
+
+def test_a_repeat_must_name_a_problem_confirmed_in_its_own_report(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    db_path, _, scan_id = seeded_db
+    home, _about = _pages(db_path, scan_id)
+    first, second = (_add_finding(db_path, scan_id, home, target) for target in ("#a", "#b"))
+    conn = connect(db_path)
+    other = conn.execute(
+        "INSERT INTO scans (seed_url, status, config_json) VALUES ('http://other.test/', "
+        "'completed', '{}')"
+    ).lastrowid
+    page = conn.execute(
+        "INSERT INTO pages (scan_id, url_normalized, status_code, render_mode) "
+        "VALUES (?, 'http://other.test/', 200, 'js')",
+        (other,),
+    ).lastrowid
+    conn.commit()
+    conn.close()
+    assert other is not None and page is not None
+    theirs = _add_finding(db_path, other, page)
+    confirmed = client.put(
+        f"/api/scans/{other}/pages/{page}/review",
+        json={"a11y_finding_ids": [theirs], "decision": "report", "title": "Their secret"},
+    ).json()
+
+    url = f"/api/scans/{scan_id}/pages/{home}/review"
+    for number in (confirmed["id"], 99999):
+        resp = client.put(
+            url, json={"a11y_finding_ids": [first], "decision": "repeat", "repeat_of": number}
+        )
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "A repeat must be of a confirmed problem in this report."
+    # A title is for a confirmed problem, and theirs is not listed here.
+    resp = client.put(url, json={"a11y_finding_ids": [second], "title": "Menu"})
+    assert resp.status_code == 400
+    detail = client.get(f"/api/scans/{scan_id}/issues/axe:color-contrast").json()
+    assert detail["confirmed"] == []
+    # An occurrence of their page cannot be included either.
+    resp = client.put(
+        url,
+        json={
+            "a11y_finding_ids": [first],
+            "decision": "report",
+            "repeat_a11y_finding_ids": [theirs],
+        },
+    )
+    assert resp.status_code == 404
+    evidence = client.get(f"/api/scans/{scan_id}/pages/{home}").json()
+    assert all(finding["review"] is None for finding in evidence["a11y_findings"])
+
+
 def test_a_database_that_is_behind_asks_for_its_migrations(
     client: TestClient, seeded_db: tuple[Path, Path, int]
 ) -> None:
-    """The table from before 0053 refuses "not a problem": say what to do about it."""
+    """The table from before 0056 has no place for a title or a problem: say what to do."""
     db_path, _, scan_id = seeded_db
     page_id, image_id = _page_and_image(db_path, scan_id)
     conn = connect(db_path)
-    conn.executescript((_MIGRATIONS / "0053_not_a_problem.rollback.sql").read_text())
+    conn.executescript((_MIGRATIONS / "0056_repeat_groups.rollback.sql").read_text())
     conn.close()
     url = f"/api/scans/{scan_id}/pages/{page_id}/review"
 
-    resp = client.put(url, json={"page_image_ids": [image_id], "decision": "not_a_problem"})
-    assert resp.status_code == 503
-    assert "Restart Axcess" in resp.json()["detail"]
-    # The answers that table does hold are still saved.
-    resp = client.put(url, json={"page_image_ids": [image_id], "decision": "report"})
-    assert resp.status_code == 200, resp.text
+    for body in (
+        {"decision": "report"},
+        {"decision": "repeat"},
+        {"decision": "not_a_problem"},
+        {"decision": None},
+        {"notes": "Look again."},
+    ):
+        resp = client.put(url, json={"page_image_ids": [image_id], **body})
+        assert resp.status_code == 503, body
+        assert "Restart Axcess" in resp.json()["detail"]
+    # Nothing is half saved, and the page still opens.
+    raw = sqlite3.connect(db_path)
+    assert raw.execute("SELECT COUNT(*) FROM occurrence_reviews").fetchone()[0] == 0
+    raw.close()
+    assert client.get(f"/api/scans/{scan_id}/pages/{page_id}").status_code == 200
 
 
 def test_any_report_can_be_reviewed_finished_or_not(
@@ -227,6 +361,11 @@ def test_rejects_requests_it_cannot_bound(
 
     too_long = {"page_image_ids": [image_id], "decision": "report", "notes": "x" * 2001}
     assert client.put(url, json=too_long).status_code == 422
+    long_title = {"page_image_ids": [image_id], "decision": "report", "title": "x" * 61}
+    assert client.put(url, json=long_title).status_code == 422
+    many = {"page_image_ids": [image_id], "decision": "report"}
+    for name in ("repeat_a11y_finding_ids", "repeat_page_image_ids"):
+        assert client.put(url, json={**many, name: list(range(501))}).status_code == 422
     unknown_decision = {"page_image_ids": [image_id], "decision": "maybe", "notes": ""}
     assert client.put(url, json=unknown_decision).status_code == 422
     unknown_field = {"page_image_ids": [image_id], "decision": "report", "sql": "1"}

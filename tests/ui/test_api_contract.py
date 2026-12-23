@@ -3,7 +3,8 @@
 Each endpoint's JSON body is reduced to a type skeleton and compared with a
 committed golden: dicts keep their (sorted) keys, lists keep the merged shape
 of their first few elements, and scalars become their JSON type name. Values
-are never recorded, so timestamps and ids cannot make it flaky, but a renamed
+are never recorded, nor are keys that are ids (``{"7": 2}`` is ``{"[id]":
+"integer"}``), so timestamps and ids cannot make it flaky, but a renamed
 key, a dropped field, or a string that became a number fails. Status code and
 content type are pinned alongside the body.
 
@@ -86,6 +87,11 @@ _ENDPOINTS: tuple[tuple[str, str], ...] = (
         "GET /api/scans/{scan_id}/issues/{issue_key} (form error issue)",
         "/api/scans/{scan}/issues/{forms_issue}",
     ),
+    # A contrast issue: its confirmed problem carries the two colors.
+    (
+        "GET /api/scans/{scan_id}/issues/{issue_key} (contrast issue)",
+        "/api/scans/{scan}/issues/axe%3Acolor-contrast-enhanced",
+    ),
     ("GET /api/scans/{scan_id}/findings", "/api/scans/{scan}/findings"),
     (
         "GET /api/scans/{scan_id}/findings?page=0 (validation error)",
@@ -144,8 +150,8 @@ _ENDPOINTS: tuple[tuple[str, str], ...] = (
 # issue rows) without letting a long list dominate the run time. Six since
 # the merge of UX-Nov-6 (2026-11-13): a page's evidence list gained a landmark
 # row and a form error row ahead of the seeded Alfa row, whose evidence fields
-# the golden pins.
-_LIST_SAMPLE = 6
+# the golden pins. Seven since 2026-12-23: it gained a contrast row.
+_LIST_SAMPLE = 7
 _ABSENT = "absent"
 _SCALAR_NAMES: tuple[tuple[type, str], ...] = (
     # bool before int: ``True`` is an ``int`` too.
@@ -206,6 +212,10 @@ _UNPINNED_PATHS: dict[tuple[str, str], str] = {
         "reorders the issue lists' first page and hides their null fields; "
         "tests/unit/test_saved_copy_places.py pins its value."
     ),
+    ("GET /api/scans/{scan_id}/pages/{page_id}", "body.image_occurrences[].colors"): (
+        "The two colors of a contrast problem, which no image has. It is there because a "
+        "rule check's occurrences and the images share one shape (repeat_groups.Facts)."
+    ),
 }
 
 
@@ -250,6 +260,8 @@ def _union(a: Any, b: Any) -> Any:
 
 def _skeleton(value: Any) -> Any:
     if isinstance(value, dict):
+        if value and all(key.isdecimal() for key in value):
+            return {"[id]": functools.reduce(_union, map(_skeleton, value.values()))}
         return {key: _skeleton(value[key]) for key in sorted(value)}
     if isinstance(value, list):
         if not value:
@@ -489,6 +501,30 @@ def _add_a11y_evidence(conn: sqlite3.Connection, blob_dir: Path, scan_id: int) -
         html_snippet='<div class="promo">',
         target_hash="api-contract-region",
     )
+    # Contrast, with the sentence axe writes: its two colors are read from it,
+    # so the page's evidence and the issue's confirmed problem carry ``colors``.
+    # The stricter rule (1.4.6), so 1.4.3 keeps only the seeded Alfa row, whose
+    # empty impact is pinned.
+    repo.upsert_axe_violation(
+        conn,
+        page_id=home,
+        scan_id=scan_id,
+        rule_id="color-contrast-enhanced",
+        wcag_sc="1.4.6",
+        wcag_scs="1.4.6",
+        wcag_level="AAA",
+        impact="serious",
+        help="Elements must meet enhanced color contrast ratio thresholds",
+        help_url="https://dequeuniversity.com/rules/axe/4.10/color-contrast-enhanced",
+        target_selector="p.fine-print",
+        failure_summary=(
+            "Fix any of the following:\n  Element has insufficient color contrast of 5.74 "
+            "(foreground color: #666666, background color: #ffffff, font size: 12.0pt (16px), "
+            "font weight: normal). Expected contrast ratio of 7:1"
+        ),
+        html_snippet='<p class="fine-print">Offer ends Friday</p>',
+        target_hash="api-contract-contrast",
+    )
     repo.upsert_alfa_finding(
         conn,
         page_id=home,
@@ -677,18 +713,18 @@ def _add_scan_states(conn: sqlite3.Connection) -> dict[str, int]:
 
 
 def _add_occurrence_reviews(conn: sqlite3.Connection, scan_id: int) -> None:
-    """A person's review on every occurrence, so the inspector's review shape is pinned."""
-    for page_id in _page_ids(conn, scan_id):
-        findings = [
-            int(row[0])
-            for row in conn.execute(
-                "SELECT id FROM page_a11y_findings WHERE page_id = ?", (page_id,)
-            )
-        ]
-        images = [
-            int(row[0])
-            for row in conn.execute("SELECT id FROM page_images WHERE page_id = ?", (page_id,))
-        ]
+    """A person's review on every occurrence, so the inspector's review shape is pinned.
+
+    Two on the home page are repeats: the second field with no label, of the
+    first, and the banner, of the same one on the next page. So ``repeat_of``
+    is a number in one row and null in another, and a problem has ``repeats``.
+    """
+    pages = _page_ids(conn, scan_id)
+
+    def ids(query: str, *values: object) -> list[int]:
+        return [int(row[0]) for row in conn.execute(query, values)]
+
+    def save(page_id: int, findings: list[int], images: list[int], **answer: Any) -> None:
         if findings or images:
             occurrence_reviews.save_review(
                 conn,
@@ -696,9 +732,30 @@ def _add_occurrence_reviews(conn: sqlite3.Connection, scan_id: int) -> None:
                 page_id=page_id,
                 a11y_finding_ids=findings,
                 page_image_ids=images,
-                decision="report",
                 notes="Contract review.",
+                **answer,
             )
+
+    for page_id in pages:
+        save(
+            page_id,
+            ids("SELECT id FROM page_a11y_findings WHERE page_id = ?", page_id),
+            ids("SELECT id FROM page_images WHERE page_id = ?", page_id),
+            decision="report",
+        )
+    confirmed = occurrence_reviews.reviews_for_scan(conn, scan_id)
+    first, second = ids(
+        "SELECT id FROM page_a11y_findings WHERE page_id = ? AND rule_id = 'label' ORDER BY id",
+        pages[0],
+    )
+    save(pages[0], [second], [], decision="repeat", repeat_of=confirmed.findings[first].id)
+    here, there = ids(
+        "SELECT pi.id FROM page_images pi JOIN images i ON i.id = pi.image_id "
+        "WHERE i.src_url_canonical LIKE '%/banner.png' AND pi.page_id IN (?, ?) "
+        "ORDER BY pi.page_id",
+        *pages[:2],
+    )
+    save(pages[0], [], [here], decision="repeat", repeat_of=confirmed.images[there].id)
 
 
 def _add_contract_evidence(db_path: Path, blob_dir: Path, scan_id: int) -> dict[str, Any]:
@@ -877,6 +934,7 @@ def test_read_endpoint_shapes_match_golden(
         ([{"x": 1}, {"x": "s", "y": 2.5}], [{"x": "integer|string", "y": "absent|number"}]),
         ([None, {"x": 1}], [{"anyOf": ["null", {"x": "integer"}]}]),
         ([[], [1]], [["integer"]]),
+        ({"12": 1, "7": None}, {"[id]": "integer|null"}),
     ],
 )
 def test_skeleton_records_shape_not_values(value: Any, expected: Any) -> None:

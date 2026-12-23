@@ -322,13 +322,14 @@ def test_rich_scan_reaches_the_paths_its_goldens_pin(
     # The LSA audit report (format xlsx since 2026-12-21) lists only the
     # problems a person confirmed: an issue type with a repeat left out and
     # counted, and one "not a problem" left out and not counted, a place with
-    # issue notes and one without, a confirmed image, a Click-Through page that
-    # stopped early, the expert review's record, and no screenshots, although
-    # the store has the scan's evidence screenshots. It has no file for the
-    # confirmed image, so there is no picture of that either: an image
-    # library's output can change with its version, so no golden holds one.
-    # test_exports_lsa_report.py covers the pictures, and the sheets for one
-    # issue type, which need more reviews than this fixture has.
+    # a title, issue notes and that repeat, and one without, a confirmed
+    # image, a Click-Through page that stopped early, the expert review's
+    # record, and no screenshots, although the store has the scan's evidence
+    # screenshots. It has no file for the confirmed image, so there is no
+    # picture of that either: an image library's output can change with its
+    # version, so no golden holds one. test_exports_lsa_report.py covers the
+    # pictures, and the sheets for one issue type, which need more reviews
+    # than this fixture has.
     rendered = render_unlabeled(tmp_db, rich_scan, "xlsx", blob_store=rich_blobs)
     assert isinstance(rendered, bytes)
     assert sum(len(sheet["images"]) for sheet in fingerprint_xlsx(rendered)["sheets"]) == 0
@@ -339,11 +340,15 @@ def test_rich_scan_reaches_the_paths_its_goldens_pin(
         dict(zip(header, row, strict=True)) for row in agent.iter_rows(min_row=2, values_only=True)
     ]
     contrast = [place for place in places if place["issue_key"] == "axe:color-contrast"]
-    assert [
-        (place["scanned_element_locator"], place[lsa_report.REVIEWER_NOTES]) for place in contrast
-    ] == [
-        ("p > span.muted", "Muted grey text on white fails contrast."),
-        ("footer small", None),
+    columns = (
+        "scanned_element_locator",
+        lsa_report.REVIEWER_TITLE,
+        lsa_report.REVIEWER_NOTES,
+        "occurrence_repeats",
+    )
+    assert [tuple(place[name] for name in columns) for place in contrast] == [
+        ("p > span.muted", "Muted grey text", "Muted grey text on white fails contrast.", 1),
+        ("footer small", None, None, 0),
     ]
     assert {
         (

@@ -540,39 +540,43 @@ def seed_rich_scan(conn: sqlite3.Connection) -> int:
 def seed_rich_reviews(conn: sqlite3.Connection, scan_id: int) -> None:
     """A person's reviews on the rich scan, so both Excel files have rows.
 
-    Confirmed, with notes; confirmed without notes (the ITS technical review
-    then uses the issue's title); a repeat, which both files leave out and
-    the LSA audit report counts; "not a problem", as that occurrence's status
-    already says, which neither file mentions; and a confirmed image. Separate
-    from :func:`seed_rich_scan`, which many tests use with no reviews at all.
+    Confirmed, with notes and a title; confirmed without them (the ITS
+    technical review then uses the issue's title); a repeat of the first one,
+    which both files leave out and the LSA audit report counts with it; "not a
+    problem", as that occurrence's status already says, which neither file
+    mentions; and a confirmed image. Separate from :func:`seed_rich_scan`,
+    which many tests use with no reviews at all.
     """
     from audit.occurrence_reviews import save_review
 
-    def finding(target: str) -> tuple[int, int]:
-        row = conn.execute(
+    def review(target: str, decision: str, notes: str, **more: Any) -> int:
+        """Review the occurrence with this locator, and give the review's number."""
+        finding_id, page_id = conn.execute(
             "SELECT id, page_id FROM page_a11y_findings WHERE scan_id = ? AND target_selector = ? "
             "ORDER BY id LIMIT 1",
             (scan_id, target),
         ).fetchone()
-        return int(row[0]), int(row[1])
-
-    for target, decision, notes in (
-        ("p > span.muted", "report", "Muted grey text on white fails contrast."),
-        ("footer small", "report", ""),
-        (".details p", "repeat", "Same muted text as the home page."),
-        ("label.hint", "not_a_problem", "Hint text for a turned off field."),
-        ("nav > a:nth-child(1)", "report", "The first menu link has no name."),
-    ):
-        finding_id, page_id = finding(target)
-        save_review(
+        return save_review(
             conn,
             scan_id=scan_id,
-            page_id=page_id,
-            a11y_finding_ids=[finding_id],
+            page_id=int(page_id),
+            a11y_finding_ids=[int(finding_id)],
             page_image_ids=[],
             decision=decision,  # type: ignore[arg-type]
             notes=notes,
-        )
+            **more,
+        ).id
+
+    muted = review(
+        "p > span.muted",
+        "report",
+        "Muted grey text on white fails contrast.",
+        title="Muted grey text",
+    )
+    review("footer small", "report", "")
+    review(".details p", "repeat", "Same muted text as the home page.", repeat_of=muted)
+    review("label.hint", "not_a_problem", "Hint text for a turned off field.")
+    review("nav > a:nth-child(1)", "report", "The first menu link has no name.")
     image = conn.execute(
         "SELECT pi.id, pi.page_id FROM page_images pi JOIN pages p ON p.id = pi.page_id "
         "JOIN findings f ON f.image_id = pi.image_id AND f.scan_id = p.scan_id "

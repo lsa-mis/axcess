@@ -592,6 +592,79 @@ def test_a_review_takes_a_decision_back_by_sending_none() -> None:
         review(report=2, page=5, decision="problem")
 
 
+def test_only_a_repeat_names_a_problem_and_only_a_problem_has_a_title() -> None:
+    review = _action("page review").input
+    sent = review(report=2, page=5, decision="repeat", occurrence=[7], repeat_of=31).wire()
+    assert sent == {
+        "scan_id": 2,
+        "page_id": 5,
+        "decision": "repeat",
+        "a11y_finding_ids": [7],
+        "repeat_of": 31,
+    }
+    # An empty title is sent: it takes the title away.
+    sent = review(report=2, page=5, decision="problem", occurrence=[7], title="").wire()
+    assert (sent["decision"], sent["title"]) == ("report", "")
+    with pytest.raises(ValidationError, match="repeat-of only with the decision repeat"):
+        review(report=2, page=5, decision="problem", occurrence=[7], repeat_of=31)
+    with pytest.raises(ValidationError, match="title only with the decision problem"):
+        review(report=2, page=5, decision="repeat", occurrence=[7], title="Menu links")
+
+
+def _reviewed(**saved: Any) -> Handler:
+    """The server's answer to a review, for occurrence #7."""
+    review = {"id": 31, "notes": "", "title": "", "repeat_of": None, "updated_at": "", **saved}
+    changed = [
+        {"a11y_finding_id": number, "page_image_id": None, "after": {"decision": decision}}
+        for number, decision in saved.get("changed", [])
+    ]
+    return _answer(200, {**review, "changed": changed})
+
+
+@pytest.mark.parametrize(
+    ("decision", "saved", "said"),
+    [
+        ("problem", {"decision": "report"}, ["Occurrence #7: Checked: confirmed, problem #31"]),
+        (
+            "problem",
+            {"decision": "report", "title": "Menu links"},
+            ["Occurrence #7: Checked: confirmed, problem #31, “Menu links”"],
+        ),
+        # The number is the one to give for --repeat-of.
+        (
+            "repeat",
+            {"id": 40, "decision": "repeat", "repeat_of": 31},
+            ["Occurrence #7: Checked: a repeat of problem #31"],
+        ),
+        ("repeat", {"id": 40, "decision": "repeat"}, ["Occurrence #7: Checked: a repeat"]),
+        # Its repeats followed it: the page shows each, and so does this.
+        (
+            "not-a-problem",
+            {
+                "decision": "not_a_problem",
+                "changed": [(7, "not_a_problem"), (8, "repeat"), (9, "repeat"), (10, None)],
+            },
+            [
+                "Occurrence #7: Checked: not a problem",
+                "Moved to another problem: 2 repeats",
+                "To check again: 1 repeat",
+            ],
+        ),
+    ],
+)
+def test_a_review_says_which_problem_and_what_became_of_its_repeats(
+    decision: str, saved: dict[str, Any], said: list[str]
+) -> None:
+    given = {"report": 2, "page": 5, "decision": decision, "occurrence": [7]}
+    if saved.get("repeat_of"):
+        given["repeat_of"] = saved["repeat_of"]
+    action = _action("page review")
+    result = _run("page review", _reviewed(**saved), **given)
+    lines = list(action.lines(action.input(**given), result))
+    assert lines[:-1] == said
+    assert lines[-1].startswith("In the app: ")
+
+
 def test_documents_that_were_not_looked_for_are_not_called_none() -> None:
     with pytest.raises(ActionError, match="did not look for documents") as caught:
         _run("document list", _answer(200, {"recorded": False, "files": []}), report=2)

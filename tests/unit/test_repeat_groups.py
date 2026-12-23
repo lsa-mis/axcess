@@ -1,0 +1,768 @@
+"""Repeats: which confirmed problem each one is the same as, and what it is called.
+
+What counts as the same kind, the list a person chooses from, saving an
+answer with its repeats, and what becomes of them when that answer changes.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections import Counter
+from collections.abc import Collection
+from pathlib import Path
+from typing import Any
+
+import pytest
+from support.rich_scan import dom_finding, seed_rich_scan
+
+from audit import evaluation, repeat_groups
+from audit.db import repo
+from audit.element_words import MAX_TITLE_LENGTH
+from audit.occurrence_reviews import (
+    KEEP,
+    MAX_REPEATS_PER_SAVE,
+    Decision,
+    Keep,
+    ReviewError,
+    ReviewScopeError,
+    SavedReview,
+    reviews_for_scan,
+    save_review,
+    set_status,
+)
+from audit.repeat_groups import confirmed_problems, finding_issue_key, load_facts
+from audit.web import issues
+
+MIGRATIONS = Path(__file__).parents[2] / "src/audit/db/migrations"
+CONTRAST = "axe:color-contrast"
+
+
+def _contrast(text: str = "#a89b86", background: str = "#fcfaf6", size: str = "9.0pt") -> str:
+    """What axe says about two colors."""
+    return (
+        "Fix any of the following:\n  Element has insufficient color contrast of 2.6 "
+        f"(foreground color: {text}, background color: {background}, font size: {size} (12px), "
+        "font weight: normal). Expected contrast ratio of 4.5:1"
+    )
+
+
+class _Report:
+    """A small report: pages, the elements a check flagged on them, and answers."""
+
+    def __init__(self, conn: sqlite3.Connection, site: str = "https://a.test/") -> None:
+        self.conn, self.site = conn, site
+        self.scan_id = int(
+            conn.execute(
+                "INSERT INTO scans (seed_url, status, config_json) VALUES (?, 'completed', '{}')",
+                (site,),
+            ).lastrowid
+            or 0
+        )
+
+    def page(self, title: str) -> int:
+        return repo.upsert_page(
+            self.conn,
+            scan_id=self.scan_id,
+            url_normalized=self.site + title.lower(),
+            status_code=200,
+            title=title,
+            render_mode="js",
+            html_hash=title,
+        )
+
+    def flag(
+        self,
+        page_id: int,
+        words: str,
+        *,
+        rule: str = "color-contrast",
+        message: str | None = None,
+        tag: str = "span",
+        classes: str = "name",
+        code: str | None = None,
+        target: str | None = None,
+        pipeline: str = "axe",
+    ) -> int:
+        """Flag one element, and give its occurrence's number."""
+        count = self.conn.execute("SELECT COUNT(*) FROM page_a11y_findings").fetchone()[0]
+        dom_finding(
+            self.conn,
+            scan_id=self.scan_id,
+            page_id=page_id,
+            rule_id=rule,
+            help_text=rule,
+            target=target or f"main > :nth-child({count + 1})",
+            impact="serious",
+            pipeline=pipeline,
+            failure_summary=_contrast() if message is None else message,
+            html_snippet=code or f'<{tag} class="{classes}">{words}</{tag}>',
+        )
+        return int(self.conn.execute("SELECT MAX(id) FROM page_a11y_findings").fetchone()[0])
+
+    def save(
+        self,
+        page_id: int,
+        findings: Collection[int],
+        decision: Decision | Keep | None,
+        *,
+        include: Collection[int] = (),
+        notes: str | None = None,
+        **more: Any,
+    ) -> SavedReview:
+        return save_review(
+            self.conn,
+            scan_id=self.scan_id,
+            page_id=page_id,
+            a11y_finding_ids=findings,
+            page_image_ids=[],
+            decision=decision,
+            notes=notes,
+            repeat_a11y_finding_ids=include,
+            **more,
+        )
+
+    def answers(self) -> dict[int, tuple[Decision, int | None]]:
+        """Each occurrence with an answer: the answer, and the problem it repeats."""
+        reviews = reviews_for_scan(self.conn, self.scan_id).findings
+        return {
+            occurrence: (review.decision, review.repeat_of)
+            for occurrence, review in reviews.items()
+            if review.decision is not None
+        }
+
+    def problem(self, occurrence: int) -> int:
+        """The number of the problem confirmed on this occurrence."""
+        review = reviews_for_scan(self.conn, self.scan_id).findings[occurrence]
+        assert review.decision == "report"
+        return review.id
+
+    def kinds(self, *occurrences: int) -> list[str]:
+        facts, _images = load_facts(self.conn, self.scan_id, finding_ids=occurrences)
+        return [facts[one].kind for one in occurrences]
+
+
+@pytest.fixture
+def report(tmp_db: sqlite3.Connection) -> _Report:
+    return _Report(tmp_db)
+
+
+# --- What is the same kind -------------------------------------------------------
+
+
+def test_contrast_is_one_kind_for_each_pair_of_colors(report: _Report) -> None:
+    """One change of color settles all of them, whatever the elements are."""
+    home, about = report.page("Home"), report.page("About")
+    first = report.flag(home, "Partners")
+    same = (
+        report.flag(home, "Read more", tag="a", classes="more"),
+        report.flag(home, "Large words", message=_contrast(size="18.0pt")),
+        report.flag(about, "Partners", message=_contrast("#A89B86", "#FCFAF6")),
+    )
+    others = (
+        report.flag(home, "On white", message=_contrast(background="#ffffff")),
+        report.flag(home, "Darker", message=_contrast(text="#767676")),
+    )
+    assert set(report.kinds(*same)) == set(report.kinds(first))
+    assert len(set(report.kinds(first, *others))) == 3
+    facts, _images = load_facts(report.conn, report.scan_id, finding_ids=[first, same[2]])
+    assert {one.colors for one in facts.values()} == {("#a89b86", "#fcfaf6")}
+
+
+def test_another_check_is_one_kind_for_one_message_tag_and_classes(report: _Report) -> None:
+    """The message alone is too loose: one says it of a menu and of a footer."""
+    page = report.page("Home")
+    outside = "Some page content is not contained by landmarks"
+
+    def flag(message: str = outside, **more: Any) -> int:
+        return report.flag(page, "Hi", rule="region", message=message, **more)
+
+    first = flag(classes="card wide")
+    same = (
+        flag(classes="wide   card"),
+        flag(f"  {outside}\n", classes="card wide"),
+        flag(code='<SPAN id="offer" class="card wide" data-n="2">Other words</SPAN>'),
+    )
+    assert set(report.kinds(*same)) == set(report.kinds(first))
+    others = (
+        flag(classes="card"),
+        flag(classes="card wide", tag="div"),
+        flag("Another message", classes="card wide"),
+        report.flag(page, "Hi", rule="bypass", message=outside, classes="card wide"),
+    )
+    assert len(set(report.kinds(first, *others))) == 5
+    facts, _images = load_facts(report.conn, report.scan_id, finding_ids=[first])
+    assert facts[first].colors is None
+
+
+def test_an_alfa_element_is_told_apart_by_what_alfa_recorded(report: _Report) -> None:
+    """Alfa names an element with JSON, and saves none of its code."""
+    page = report.page("Home")
+
+    def flag(name: str, classes: str, link: str) -> int:
+        attributes = [{"name": "class", "value": classes}, {"name": "href", "value": link}]
+        target = {"type": "element", "name": name, "attributes": attributes, "path": f"/a[{link}]"}
+        return report.flag(
+            page,
+            "",
+            rule="sia-r11",
+            pipeline="alfa",
+            message="The link has no name.",
+            target=json.dumps(target),
+            code=" ",
+        )
+
+    first, same = flag("a", "icon", "/one"), flag("A", "icon", "/two")
+    others = flag("a", "logo", "/one"), flag("button", "icon", "/one")
+    assert report.kinds(first) == report.kinds(same)
+    assert len(set(report.kinds(first, *others))) == 3
+
+
+def test_an_image_is_one_kind_for_each_file(tmp_db: sqlite3.Connection) -> None:
+    scan_id = seed_rich_scan(tmp_db)
+    files = {
+        int(row[0]): str(row[1])
+        for row in tmp_db.execute(
+            "SELECT pi.id, i.content_hash FROM page_images pi "
+            "JOIN images i ON i.id = pi.image_id JOIN pages p ON p.id = pi.page_id "
+            "WHERE p.scan_id = ?",
+            (scan_id,),
+        )
+    }
+    assert len(files) > len(set(files.values())) > 1  # Some are on two pages.
+    _findings, images = load_facts(tmp_db, scan_id, page_image_ids=list(files))
+    pairs = {(files[one], facts.kind) for one, facts in images.items()}
+    assert len(pairs) == len(set(files.values())) == len({kind for _file, kind in pairs})
+
+
+def test_each_occurrence_has_the_issue_type_the_issues_page_counts_it_in(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """Every pipeline, both of its outcomes, and images: the same key, the same number."""
+    scan_id = seed_rich_scan(tmp_db)
+    findings, images = load_facts(
+        tmp_db,
+        scan_id,
+        finding_ids=[
+            row[0]
+            for row in tmp_db.execute(
+                "SELECT id FROM page_a11y_findings WHERE scan_id = ?", (scan_id,)
+            )
+        ],
+        page_image_ids=[
+            row[0]
+            for row in tmp_db.execute(
+                "SELECT pi.id FROM page_images pi JOIN pages p ON p.id = pi.page_id "
+                "WHERE p.scan_id = ?",
+                (scan_id,),
+            )
+        ],
+    )
+    counted = Counter(facts.issue_key for facts in [*findings.values(), *images.values()])
+    rows = issues.list_issues(tmp_db, scan_id)
+    assert counted == {row.issue_key: row.occurrence_count for row in rows}
+
+
+@pytest.mark.parametrize(
+    ("pipeline", "rule", "outcome", "key"),
+    [
+        (None, "region", None, "axe:region"),
+        ("axe", "region", "failed", "axe:region"),
+        ("axe", "region", "cant_tell", "axe:region:cant_tell"),
+        ("alfa", "sia-r2", "failed", "alfa:sia-r2:failed"),
+        ("alfa", "sia-r2", "cant_tell", "alfa:sia-r2:cant_tell"),
+        ("semantic", "semantic:2.4.4", "failed", "semantic:2.4.4"),
+        ("keyboard", "keyboard-trap", "failed", "keyboard:keyboard-trap"),
+    ],
+)
+def test_the_key_of_an_issue_type(
+    pipeline: str | None, rule: str, outcome: str | None, key: str
+) -> None:
+    finding = {"pipeline": pipeline, "rule_id": rule, "engine_outcome": outcome}
+    assert finding_issue_key(finding) == key
+
+
+def test_facts_are_of_one_report(tmp_db: sqlite3.Connection) -> None:
+    ours, theirs = _Report(tmp_db), _Report(tmp_db, "https://b.test/")
+    here = ours.flag(ours.page("Home"), "Partners")
+    there = theirs.flag(theirs.page("Home"), "Partners")
+    findings, images = load_facts(tmp_db, ours.scan_id, finding_ids=[here, there])
+    assert list(findings) == [here]
+    assert images == {}
+
+
+def test_page_evidence_says_what_kind_each_occurrence_is(tmp_db: sqlite3.Connection) -> None:
+    """The page inspector outlines the same kind, and names a problem by its words."""
+    report = _Report(tmp_db)
+    page = report.page("Home")
+    partners, rotary = report.flag(page, "Partners"), report.flag(page, "Rotary")
+    outside = report.flag(page, "Hi", rule="region", message="Outside any landmark")
+
+    evidence = evaluation.get_page_evidence(tmp_db, scan_id=report.scan_id, page_id=page)
+    assert evidence is not None
+    seen = {finding["id"]: finding for finding in evidence["a11y_findings"]}
+    assert [(seen[one]["issue_key"], seen[one]["words"]) for one in (partners, rotary)] == [
+        (CONTRAST, "Partners"),
+        (CONTRAST, "Rotary"),
+    ]
+    assert seen[partners]["kind"] == seen[rotary]["kind"] != seen[outside]["kind"]
+    assert seen[partners]["colors"] == ("#a89b86", "#fcfaf6")
+    assert seen[outside]["colors"] is None
+
+
+# --- The list to choose from -----------------------------------------------------
+
+
+def test_the_list_holds_this_issue_types_confirmed_problems_oldest_first(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    report, other = _Report(tmp_db), _Report(tmp_db, "https://b.test/")
+    home, about = report.page("Home"), report.page("About")
+    names = [report.flag(home, words) for words in ("Partners", "Rotary", "Leo")]
+    optional = report.flag(home, "(optional)", message=_contrast(background="#ffffff"))
+    elsewhere = report.flag(about, "Partners")
+    outside = report.flag(home, "Hi", rule="region", message="Outside any landmark")
+    theirs = other.flag(other.page("Home"), "Partners")
+
+    first = report.save(home, [names[0]], "report", include=names[1:])
+    second = report.save(home, [optional], "report", title="Optional fields")
+    report.save(about, [elsewhere], "repeat", repeat_of=first.id)
+    report.save(home, [outside], "report")
+    other.save(other.page("Home"), [theirs], "report")
+
+    listed = confirmed_problems(tmp_db, report.scan_id, CONTRAST)
+    assert [
+        (one.review_id, one.title, one.words, one.colors, one.page_id, one.repeats)
+        for one in listed
+    ] == [
+        (first.id, "", "Partners", ("#a89b86", "#fcfaf6"), home, {home: 2, about: 1}),
+        (second.id, "Optional fields", "(optional)", ("#a89b86", "#ffffff"), home, {}),
+    ]
+    assert (listed[0].page_url, listed[0].page_title) == ("https://a.test/home", "Home")
+    assert (listed[0].a11y_finding_ids, listed[0].page_image_ids) == ((names[0],), ())
+    assert listed[0].kind == report.kinds(names[1])[0]
+    # The issue type a person has open is the one whose list they get.
+    assert [one.words for one in confirmed_problems(tmp_db, report.scan_id, "axe:region")] == ["Hi"]
+    assert confirmed_problems(tmp_db, report.scan_id, "axe:link-name") == []
+    detail = issues.get_issue_detail(tmp_db, report.scan_id, CONTRAST)
+    assert detail is not None and detail.confirmed == tuple(listed)
+
+
+def test_two_results_on_one_element_are_one_problem(report: _Report) -> None:
+    """The inspector shows the element once, so the list does too."""
+    home = report.page("Home")
+    here = [report.flag(home, "Partners", target="nav > a")]
+    # The same element, reported again: another result, with its own review.
+    report.conn.execute(
+        "INSERT INTO page_a11y_findings (page_id, scan_id, pipeline, rule_id, impact, help, "
+        "target_selector, failure_summary, html_snippet, target_hash, status, engine_outcome) "
+        "SELECT page_id, scan_id, pipeline, rule_id, impact, help, target_selector, ?, "
+        "html_snippet, 'again', status, engine_outcome FROM page_a11y_findings WHERE id = ?",
+        (_contrast(background="#ffffff"), here[0]),
+    )
+    here.append(int(report.conn.execute("SELECT MAX(id) FROM page_a11y_findings").fetchone()[0]))
+    others = [report.flag(home, words) for words in ("Rotary", "Leo")]
+    saved = report.save(home, here, "report", title="Names")
+    numbers = tuple(report.problem(one) for one in here)
+    for occurrence, number in zip(others, numbers, strict=True):
+        report.save(home, [occurrence], "repeat", repeat_of=number)
+
+    [problem] = confirmed_problems(report.conn, report.scan_id, CONTRAST)
+    assert saved.id == problem.review_id == numbers[0]
+    assert (problem.review_ids, problem.a11y_finding_ids) == (numbers, tuple(here))
+    # A repeat of either result is a repeat of the element.
+    assert (problem.title, problem.repeats) == ("Names", {home: 2})
+
+
+def test_a_long_list_keeps_the_latest(report: _Report, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(repeat_groups, "MAX_CONFIRMED_PROBLEMS", 2)
+    home = report.page("Home")
+    for words in ("First", "Second", "Third"):
+        report.save(home, [report.flag(home, words)], "report")
+    listed = confirmed_problems(report.conn, report.scan_id, CONTRAST)
+    assert [problem.words for problem in listed] == ["Second", "Third"]
+
+
+@pytest.mark.parametrize("state", ["missing", "before 0056"])
+def test_the_list_is_empty_when_answers_cannot_be_read(report: _Report, state: str) -> None:
+    home = report.page("Home")
+    report.save(home, [report.flag(home, "Partners")], "report")
+    if state == "missing":
+        report.conn.execute("DROP TABLE occurrence_reviews")
+    else:
+        report.conn.executescript((MIGRATIONS / "0056_repeat_groups.rollback.sql").read_text())
+    assert confirmed_problems(report.conn, report.scan_id, CONTRAST) == []
+
+
+# --- Saving an answer with its repeats -------------------------------------------
+
+
+def test_one_yes_can_include_others_as_its_repeats(report: _Report) -> None:
+    home = report.page("Home")
+    first, second, third, fourth = (report.flag(home, words) for words in "ABCD")
+
+    saved = report.save(home, [first], "report", notes="Too pale.", include=[second, third])
+
+    assert (saved.decision, saved.repeat_of, saved.notes) == ("report", None, "Too pale.")
+    assert report.answers() == {
+        first: ("report", None),
+        second: ("repeat", saved.id),
+        third: ("repeat", saved.id),
+    }
+    # The notes are about the element they were written for.
+    reviews = reviews_for_scan(report.conn, report.scan_id).findings
+    assert [reviews[one].notes for one in (first, second, third)] == ["Too pale.", "", ""]
+    assert [
+        (one.a11y_finding_id, one.before.decision, one.after.decision, one.after.repeat_of)
+        for one in saved.changed
+    ] == [
+        (first, None, "report", None),
+        (second, None, "repeat", saved.id),
+        (third, None, "repeat", saved.id),
+    ]
+    assert fourth not in report.answers()
+
+
+def test_a_repeat_can_include_others_too(report: _Report) -> None:
+    home = report.page("Home")
+    first, second, third = (report.flag(home, words) for words in "ABC")
+    problem = report.save(home, [first], "report").id
+    report.save(home, [second], "repeat", repeat_of=problem, include=[third])
+    assert report.answers() == {
+        first: ("report", None),
+        second: ("repeat", problem),
+        third: ("repeat", problem),
+    }
+
+
+def test_a_repeat_can_be_of_a_problem_on_another_page(report: _Report) -> None:
+    home, about = report.page("Home"), report.page("About")
+    menu, again = report.flag(home, "Menu"), report.flag(about, "Menu")
+    problem = report.save(home, [menu], "report").id
+    saved = report.save(about, [again], "repeat", repeat_of=problem)
+    assert (saved.decision, saved.repeat_of) == ("repeat", problem)
+
+
+def test_an_answer_someone_gave_is_never_overwritten_by_including_it(report: _Report) -> None:
+    """The page can be older than the answer: another window, or a list."""
+    home = report.page("Home")
+    first, confirmed, rejected, noted = (report.flag(home, words) for words in "ABCD")
+    other = report.save(home, [confirmed], "report").id
+    report.save(home, [rejected], "not_a_problem")
+    report.save(home, [noted], KEEP, notes="Look at this one again.")
+
+    saved = report.save(home, [first], "report", include=[confirmed, rejected, noted])
+
+    assert report.answers() == {
+        first: ("report", None),
+        confirmed: ("report", None),
+        rejected: ("not_a_problem", None),
+        noted: ("repeat", saved.id),  # Notes are no answer, and they stay.
+    }
+    assert report.problem(confirmed) == other
+    reviews = reviews_for_scan(report.conn, report.scan_id).findings
+    assert reviews[noted].notes == "Look at this one again."
+
+
+def test_a_repeat_of_no_problem_in_particular_is_still_one(report: _Report) -> None:
+    """Every repeat from before 2026-12-23, and one the axcess command saves without."""
+    home = report.page("Home")
+    first, second = report.flag(home, "A"), report.flag(home, "B")
+    report.save(home, [first], "report")
+    saved = report.save(home, [second], "repeat")
+    assert (saved.decision, saved.repeat_of) == ("repeat", None)
+    # It belongs to no problem, so it stays when that one goes.
+    report.save(home, [first], "not_a_problem")
+    assert report.answers() == {first: ("not_a_problem", None), second: ("repeat", None)}
+
+
+def test_another_issue_type_on_the_same_element_repeats_nothing(report: _Report) -> None:
+    """One element can break two rules. A repeat of a contrast problem is about contrast."""
+    home = report.page("Home")
+    pale, unnamed = report.flag(home, "A"), report.flag(home, "A", rule="region", message="Out")
+    problem = report.save(home, [report.flag(home, "B")], "report").id
+    report.save(home, [pale, unnamed], "repeat", repeat_of=problem)
+    assert (report.answers()[pale], report.answers()[unnamed]) == (
+        ("repeat", problem),
+        ("repeat", None),
+    )
+
+
+def test_an_image_in_another_place_can_be_the_repeat(tmp_db: sqlite3.Connection) -> None:
+    scan_id = seed_rich_scan(tmp_db)
+    (home, first), (about, second) = tmp_db.execute(
+        "SELECT pi.page_id, pi.id FROM page_images pi JOIN images i ON i.id = pi.image_id "
+        "JOIN pages p ON p.id = pi.page_id "
+        "WHERE p.scan_id = ? AND i.src_url_canonical LIKE '%/banner.png' ORDER BY pi.id",
+        (scan_id,),
+    ).fetchall()
+    common: dict[str, Any] = {"scan_id": scan_id, "a11y_finding_ids": [], "notes": None}
+    problem = save_review(
+        tmp_db, page_id=home, page_image_ids=[first], decision="report", title="Banner", **common
+    )
+    save_review(
+        tmp_db,
+        page_id=about,
+        page_image_ids=[second],
+        decision="repeat",
+        repeat_of=problem.id,
+        **common,
+    )
+    [listed] = confirmed_problems(tmp_db, scan_id, "image:essential_missing")
+    assert (listed.title, listed.words) == ("Banner", "BUY WIDGETS NOW")
+    assert (listed.page_image_ids, listed.a11y_finding_ids) == ((first,), ())
+    assert listed.repeats == {about: 1}
+    # The same file, so the repeat finds nothing else to be the same as.
+    save_review(tmp_db, page_id=home, page_image_ids=[first], decision=None, **common)
+    images = reviews_for_scan(tmp_db, scan_id).images
+    assert (images[second].decision, images[second].repeat_of) == (None, None)
+
+
+def test_what_cannot_be_saved_changes_nothing(tmp_db: sqlite3.Connection) -> None:
+    report, other = _Report(tmp_db), _Report(tmp_db, "https://b.test/")
+    home, about = report.page("Home"), report.page("About")
+    first, second, third = (report.flag(home, words) for words in "ABC")
+    elsewhere = report.flag(about, "D")
+    outside = report.flag(home, "E", rule="region", message="Out")
+    problem = report.save(home, [first], "report", include=[second]).id
+    a_repeat = reviews_for_scan(tmp_db, report.scan_id).findings[second].id
+    their_page = other.page("Home")
+    theirs = other.flag(their_page, "F")
+
+    def refused(message: str, *args: Any, on: _Report = report, **more: Any) -> None:
+        before = report.answers(), other.answers()
+        with pytest.raises(ReviewError, match=message):
+            on.save(*args, **more)
+        assert (report.answers(), other.answers()) == before
+
+    confirmed = "must be of a confirmed problem in this report"
+    refused(confirmed, their_page, [theirs], "repeat", on=other, repeat_of=problem)
+    refused(confirmed, home, [third], "repeat", repeat_of=a_repeat)
+    refused(confirmed, home, [third], "repeat", repeat_of=9999)
+    refused("a repeat of itself", home, [first], "repeat", repeat_of=problem)
+    refused("the same issue type", home, [outside], "repeat", repeat_of=problem)
+    refused("Only a repeat can name", home, [third], "report", repeat_of=problem)
+    refused("Only a repeat can name", home, [third], KEEP, notes="x", repeat_of=problem)
+    refused("can include repeats", home, [third], "not_a_problem", include=[second])
+    refused("can include repeats", home, [third], None, include=[second])
+    refused("an answer, a title or issue notes", home, [third], KEEP)
+    refused("not on this page", home, [third], "report", include=[elsewhere])
+    refused("Only a confirmed problem has a title", home, [third], KEEP, title="Pale")
+    refused("Only a confirmed problem has a title", home, [third], "repeat", title="Pale")
+    refused("at most 60", home, [first], KEEP, title="x" * (MAX_TITLE_LENGTH + 1))
+    many = range(10_000, 10_001 + MAX_REPEATS_PER_SAVE)
+    refused("at most 500 repeats", home, [third], "report", include=many)
+    with pytest.raises(ReviewScopeError):
+        report.save(home, [third], "report", include=[theirs])
+
+
+# --- Its title -------------------------------------------------------------------
+
+
+def test_a_title_is_a_persons_words_on_one_line(report: _Report) -> None:
+    home = report.page("Home")
+    first = report.flag(home, "Partners")
+    saved = report.save(home, [first], "report", title="  Names  of\npartners ")
+    assert saved.title == "Names of partners"
+    # Saved alone, as the inspector does while a person types.
+    saved = report.save(home, [first], KEEP, title="Names")
+    assert (saved.decision, saved.title) == ("report", "Names")
+    assert [(one.before.title, one.after.title) for one in saved.changed] == [
+        ("Names of partners", "Names")
+    ]
+    # Emptied, and the element's own words stand in for it again.
+    assert report.save(home, [first], KEEP, title=" ").title == ""
+    [problem] = confirmed_problems(report.conn, report.scan_id, CONTRAST)
+    assert (problem.title, problem.words) == ("", "Partners")
+
+
+def test_a_title_is_redacted_as_notes_are(report: _Report) -> None:
+    """It goes into a file for a vendor."""
+    home = report.page("Home")
+    saved = report.save(home, [report.flag(home, "A")], "report", title="Ask jo@example.org")
+    assert "jo@example.org" not in saved.title
+    assert saved.title == report.conn.execute("SELECT title FROM occurrence_reviews").fetchone()[0]
+
+
+def test_a_title_waits_for_the_problem_to_be_confirmed_again(report: _Report) -> None:
+    """A person who takes an answer back and gives it again typed the title once."""
+    home = report.page("Home")
+    first = report.flag(home, "Partners")
+    report.save(home, [first], "report", title="Names")
+    report.save(home, [first], None)
+    assert report.save(home, [first], "report").title == "Names"
+
+
+def test_notes_alone_change_no_answer(report: _Report) -> None:
+    home = report.page("Home")
+    first, second = report.flag(home, "A"), report.flag(home, "B")
+    report.save(home, [first], "report", title="Names", include=[second])
+    before = report.answers()
+    saved = report.save(home, [first], KEEP, notes="Paler still.")
+    assert (saved.title, saved.notes, saved.changed) == ("Names", "Paler still.", ())
+    assert report.answers() == before
+
+
+# --- What becomes of the repeats when the answer changes ---------------------------
+
+
+@pytest.mark.parametrize("answer", ["not_a_problem", None])
+def test_repeats_of_what_is_no_problem_are_back_to_check(
+    report: _Report, answer: Decision | None
+) -> None:
+    """A report must not count repeats of a problem that is not in it."""
+    home, about = report.page("Home"), report.page("About")
+    first, second, other = (report.flag(home, words) for words in "ABC")
+    menu = report.flag(about, "A")
+    white = report.flag(home, "W", message=_contrast(background="#ffffff"))
+    problem = report.save(home, [first], "report", include=[second]).id
+    report.save(about, [menu], "repeat", repeat_of=problem)
+    # Another problem, of another kind: nothing moves to it.
+    another = report.save(home, [white], "report", include=[other]).id
+
+    saved = report.save(home, [first], answer)
+
+    left = {first: (answer, None)} if answer else {}
+    assert report.answers() == {**left, white: ("report", None), other: ("repeat", another)}
+    # The save says so, with what each one was, on both pages.
+    assert [
+        (one.page_id, one.a11y_finding_id, one.before.decision, one.before.repeat_of)
+        for one in saved.changed
+    ] == [
+        (home, first, "report", None),
+        (home, second, "repeat", problem),
+        (about, menu, "repeat", problem),
+    ]
+    assert [one.after.decision for one in saved.changed] == [answer, None, None]
+
+
+def test_repeats_move_to_a_problem_of_their_kind_the_same_page_first(report: _Report) -> None:
+    home, about = report.page("Home"), report.page("About")
+    menu = report.flag(about, "Menu")
+    first, second, third = (report.flag(home, words) for words in "ABC")
+    elsewhere = report.save(about, [menu], "report").id
+    report.save(home, [first], "report", include=[second])
+    here = report.save(home, [third], "report").id
+
+    report.save(home, [first], None)
+    assert report.answers()[second] == ("repeat", here)
+    # With none left on the page, they go to the one on the other page.
+    report.save(home, [third], "not_a_problem")
+    assert report.answers()[second] == ("repeat", elsewhere)
+
+
+def test_a_problem_that_becomes_a_repeat_takes_its_repeats_with_it(report: _Report) -> None:
+    home = report.page("Home")
+    first, second, third = (report.flag(home, words) for words in "ABC")
+    kept = report.save(home, [first], "report").id
+    report.save(home, [second], "report", title="Names", include=[third])
+
+    report.save(home, [second], "repeat", repeat_of=kept)
+
+    assert report.answers() == {
+        first: ("report", None),
+        second: ("repeat", kept),
+        third: ("repeat", kept),
+    }
+    [problem] = confirmed_problems(report.conn, report.scan_id, CONTRAST)
+    assert problem.repeats == {home: 2}
+
+
+def test_not_a_problem_in_a_list_moves_the_repeats_on_too(report: _Report) -> None:
+    home = report.page("Home")
+    first, second, third = (report.flag(home, words) for words in "ABC")
+    report.save(home, [first], "report", include=[second])
+    other = report.save(home, [third], "report").id
+
+    def say_no(occurrence: int) -> None:
+        set_status(
+            report.conn,
+            table="page_a11y_findings",
+            finding_ids=[occurrence],
+            status="false_positive",
+            rationale="Fine.",
+        )
+
+    say_no(first)
+    assert report.answers()[second] == ("repeat", other)
+    say_no(third)
+    assert report.answers() == {first: ("not_a_problem", None), third: ("not_a_problem", None)}
+
+
+def test_what_a_save_changed_is_enough_to_put_everything_back(report: _Report) -> None:
+    """The inspector's "Undo answer" saves what each one was, so it needs all of them."""
+    home, about = report.page("Home"), report.page("About")
+    first, second = report.flag(home, "A"), report.flag(home, "B")
+    menu = report.flag(about, "A")
+    problem = report.save(home, [first], "report", title="Names", include=[second]).id
+    report.save(about, [menu], "repeat", repeat_of=problem)
+    before = report.answers()
+
+    saved = report.save(home, [first], "not_a_problem")
+    assert report.answers() != before
+    # Problems first: a repeat needs its problem to be there.
+    for change in sorted(saved.changed, key=lambda one: one.before.decision != "report"):
+        assert change.a11y_finding_id is not None
+        report.save(
+            change.page_id,
+            [change.a11y_finding_id],
+            change.before.decision,
+            repeat_of=change.before.repeat_of,
+        )
+    assert report.answers() == before
+    assert reviews_for_scan(report.conn, report.scan_id).findings[first].title == "Names"
+
+
+def test_a_repeat_whose_problem_is_deleted_names_none(report: _Report) -> None:
+    """A page scanned again loses its old occurrences, and the reviews on them."""
+    home, about = report.page("Home"), report.page("About")
+    first, menu = report.flag(home, "A"), report.flag(about, "A")
+    problem = report.save(home, [first], "report").id
+    report.save(about, [menu], "repeat", repeat_of=problem)
+    report.conn.execute("DELETE FROM page_a11y_findings WHERE id = ?", (first,))
+    assert report.answers() == {menu: ("repeat", None)}
+
+
+def test_a_repeat_names_only_a_problem_that_is_confirmed(report: _Report) -> None:
+    """An older Axcess on the same database changes the answer, and moves nothing on."""
+    home = report.page("Home")
+    first, second = report.flag(home, "A"), report.flag(home, "B")
+    problem = report.save(home, [first], "report", include=[second]).id
+    report.conn.execute("UPDATE occurrence_reviews SET decision = NULL WHERE id = ?", (problem,))
+    assert report.answers() == {second: ("repeat", None)}
+
+
+# --- The database change ---------------------------------------------------------
+
+
+def test_0056_keeps_every_answer_both_ways(report: _Report) -> None:
+    home = report.page("Home")
+    first, second, third = (report.flag(home, words) for words in "ABC")
+    report.save(home, [first], "report", notes="Too pale.", title="Names", include=[second])
+    conn = report.conn
+
+    conn.executescript((MIGRATIONS / "0056_repeat_groups.rollback.sql").read_text())
+    kept = conn.execute(
+        "SELECT a11y_finding_id, decision, notes FROM occurrence_reviews ORDER BY id"
+    ).fetchall()
+    assert [tuple(row) for row in kept] == [(first, "report", "Too pale."), (second, "repeat", "")]
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(occurrence_reviews)")}
+    assert not columns & {"title", "repeat_of"}
+
+    conn.executescript((MIGRATIONS / "0056_repeat_groups.sql").read_text())
+    # What the older table could not hold is gone, and nothing else.
+    assert report.answers() == {first: ("report", None), second: ("repeat", None)}
+    reviews = reviews_for_scan(conn, report.scan_id).findings
+    assert (reviews[first].notes, reviews[first].title) == ("Too pale.", "")
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    # One review for each occurrence, as before, and a title that fits.
+    for occurrence, title, refused in (
+        (first, "", "UNIQUE"),
+        (third, "x" * (MAX_TITLE_LENGTH + 1), "CHECK"),
+    ):
+        with pytest.raises(sqlite3.IntegrityError, match=refused):
+            conn.execute(
+                "INSERT INTO occurrence_reviews (scan_id, page_id, a11y_finding_id, title) "
+                "VALUES (?, ?, ?, ?)",
+                (report.scan_id, home, occurrence, title),
+            )
