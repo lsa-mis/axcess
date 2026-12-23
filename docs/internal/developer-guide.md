@@ -255,7 +255,8 @@ this folder's settings (`make run` has the same), which stops by itself after
 | `axcess image picture 12 5`, `occurrence screenshot 12 5 40`, `document picture 12 3` | Save a picture as a file (`--to`). An agent sees it in the answer |
 | `axcess image statuses 12`, `image show-text 3` | The images with text, by the number their status has |
 | `axcess page list 12`, `page show 12 5`, `page states 12 5`, `page code 12 5 --find "<button"` | The pages; one with its occurrences and images; how it looked after a click; a part of its saved code |
-| `axcess page review 12 5 problem --occurrence 40` | Record "Checked by a person", as the page inspector does |
+| `axcess page review 12 5 problem --occurrence 40 --title "Grey links"` | Record "Checked by a person", as the page inspector does. The answer gives the problem's number |
+| `axcess page review 12 5 repeat --repeat-of 7 --occurrence 41` | Mark a repeat of problem 7. `issue show` lists the confirmed problems of an issue type |
 | `axcess document list 12`, `document show 12 3`, `document links 12 3 5`, `document hidden-links 12 3 5`, `document link-states 12 3 5` | The documents pages link to; one with its checks and pages; where and how one page shows it |
 | `axcess suggestion status`, `suggestion start 12 40`, `suggestion show 12 1`, `suggestion latest 12 40`, `suggestion stop 12 1`, `suggestion rate 12 1 helpful` | Ask the AI model on this computer for a fix. The answer comes later |
 | `axcess manual-check list 12`, `manual-check show 12 1.4.3`, `manual-check set-result 12 1.4.3 pass --reason "…"`, `manual-check add-note 12 1.4.3 "…"` | What a person must test; record what they found |

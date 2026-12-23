@@ -741,7 +741,9 @@ left in `NOT_YET`.
   never does that.
 - **`page review` is the inspector's "Checked by a person"**, by occurrence
   number. Agents are told to write there only what the person told them. The
-  security event log has `occurrence.review`.
+  security event log has `occurrence.review`. Since 2026-12-23 a repeat can name
+  the problem it is of (`--repeat-of`), and a problem can have a title
+  (`--title`). `issue show` lists the confirmed problems with their numbers.
 - **Shown** on 127.0.0.1 with the fixture site, by command and through the MCP
   client: documents of each result, a link hidden in a menu, page states five
   clicks deep, and a page without a saved copy.
