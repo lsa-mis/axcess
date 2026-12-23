@@ -11,6 +11,7 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+import zlib
 from collections import defaultdict
 from typing import Any
 
@@ -567,7 +568,11 @@ def get_page_evidence(
 
 
 def saved_copy(conn: sqlite3.Connection, page_id: int) -> tuple[bytes, str] | None:
-    """The page as the scan read it, and the address it was read at; None if not kept."""
+    """The page as the scan read it, and the address it was read at.
+
+    None if it was not kept, or is damaged. ``gzip`` raises any of the three
+    below, by where the damage is.
+    """
     row = conn.execute(
         "SELECT rendered_html, final_url, url_normalized FROM pages WHERE id = ?", (page_id,)
     ).fetchone()
@@ -575,7 +580,7 @@ def saved_copy(conn: sqlite3.Connection, page_id: int) -> tuple[bytes, str] | No
         return None
     try:
         body = gzip.decompress(row["rendered_html"])
-    except (OSError, EOFError):
+    except (OSError, EOFError, zlib.error):
         return None
     return body, str(row["final_url"] or row["url_normalized"])
 

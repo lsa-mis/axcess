@@ -58,6 +58,8 @@ _OWN = {
 }
 #: The one address ``images`` has, when site one was scanned first.
 _STORED = _OWN[ONE][0]
+#: A saved page damaged after its first bytes, so that it fails while it is unpacked.
+_DAMAGED = gzip.compress(b"<p>Our shop</p>")[:10] + b"\xff" * 20
 
 
 @dataclass(frozen=True)
@@ -263,10 +265,8 @@ def _surfaces(
             occurrence_id=int(place["id"]),
         )
         yield f"Question to the AI model about page {page}", str(asked.image_facts), (address,)
-    for fmt in ("csv", "json", "audit", "brief"):
+    for fmt in ("csv", "json", "jira", "markdown", "audit", "brief"):
         yield f"Export: {fmt}", _export(app, scan_id, fmt).decode(), own
-    for fmt in ("jira", "markdown"):
-        yield f"Export: {fmt}", _export(app, scan_id, fmt).decode(), first
     yield "Export: xlsx", _sheets(_export(app, scan_id, "xlsx")), own
     yield "Export: its", _sheets(_export(app, scan_id, "its")), ()
     archive = zipfile.ZipFile(io.BytesIO(_get(app, f"{report}/images/export.zip")))
@@ -317,6 +317,29 @@ def test_a_list_of_places_gives_each_place_its_own_address(app: _App) -> None:
         }
 
 
+def test_a_ticket_names_an_address_again_only_where_it_is_another_one(app: _App) -> None:
+    """A logo can be on hundreds of pages, so the same address is not repeated for each."""
+    _scan(app, ONE)
+    scan_id = _scan(app, TWO)
+    first, second = _PAGES[TWO]
+
+    def check(jira: str, markdown: str) -> None:
+        for fmt, address in (("jira", jira), ("markdown", markdown)):
+            lines = _export(app, scan_id, fmt).decode().splitlines()
+            assert f"  - {first}, alt='(missing)'" in lines, fmt
+            assert f"  - {second}, alt='(missing)', {address}" in lines, fmt
+            # A drawing has no address. Its marker only names the page once more.
+            assert f"inline-svg://{second}#0" not in "\n".join(lines), fmt
+
+    check(f"image URL: {_OWN[TWO][1]}", f"image: {_OWN[TWO][1]}")
+    app.conn.execute(
+        "UPDATE page_images SET src_url = '' WHERE image_id = ? AND page_id IN "
+        "(SELECT id FROM pages WHERE url_normalized = ?)",
+        (_image_id(app), second),
+    )
+    check("image URL: not saved", "image: address not saved")
+
+
 def test_an_export_of_an_older_report_has_its_own_addresses(app: _App) -> None:
     """An export works them out first, so one from the command line has them too."""
     _scan(app, ONE)
@@ -355,6 +378,23 @@ def test_a_report_with_no_addresses_of_its_own_shows_the_stored_one(app: _App, w
     _check(app, scan_id, (_STORED, _STORED), never="Image address not saved")
 
 
+def test_a_damaged_saved_page_does_not_stop_an_export(app: _App) -> None:
+    """An export works the addresses out first. This page's stay as they were."""
+    _scan(app, ONE)
+    scan_id = _scan(app, TWO)
+    _forget(app, scan_id)
+    app.conn.execute(
+        "UPDATE pages SET rendered_html = ? WHERE scan_id = ? AND url_normalized = ?",
+        (_DAMAGED, scan_id, next(iter(_PAGES[TWO]))),
+    )
+    exported = json.loads(_export(app, scan_id, "json"))
+    [image] = [finding for finding in exported["findings"] if not finding["has_svg_text"]]
+    assert [place["image_url"] for place in image["occurrences"]] == [_STORED, _OWN[TWO][1]]
+    for fmt in ("csv", "jira", "markdown", "audit", "brief", "xlsx", "its"):
+        _export(app, scan_id, fmt)
+    _get(app, f"/api/scans/{scan_id}/images/export.zip")
+
+
 def test_an_image_its_saved_page_does_not_have_shows_no_address(app: _App) -> None:
     """The stored address can be another site's, so it is not shown in its place."""
     _scan(app, ONE)
@@ -375,6 +415,21 @@ def test_an_image_its_saved_page_does_not_have_shows_no_address(app: _App) -> No
     assert "- **Image:** address not saved" in said["Export: markdown"]
     assert "image file address: not saved" in said["Export: brief"]
     assert "Image address not saved" in said["Export: xlsx"]
+
+
+def test_an_agent_and_the_ai_model_get_no_secret_from_an_address(app: _App) -> None:
+    """What they are given can leave this computer. A person's screens show it as it is."""
+    scan_id = _scan(app, ONE)
+    address = f"{_STORED}?token=abc123"
+    app.conn.execute(
+        "UPDATE page_images SET src_url = ? WHERE image_id = ?", (address, _image_id(app))
+    )
+    said = {name: text for name, text, _ in _surfaces(app, scan_id, (address, address))}
+    given = [name for name in said if name.startswith(("Agents' tool", "Question to the AI"))]
+    assert len(given) == 3
+    for name in given:
+        assert _STORED in said[name] and "abc123" not in said[name], name
+    assert address in said["An image's own page"]
 
 
 def test_a_search_finds_the_addresses_a_report_shows(app: _App) -> None:

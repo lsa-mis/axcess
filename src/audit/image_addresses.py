@@ -32,12 +32,14 @@ that the page and the address agree. A list of places shows each place's own.
 from __future__ import annotations
 
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Iterator
 from threading import Event
 
-from audit.db.schema import write_batch
+from audit.db.schema import has_column, write_batch
 from audit.extractor.html_images import extract_image_refs
 from audit.logging import get_logger
+from audit.protected.redaction import redact_url
 from audit.web.scan_settings import strip_userinfo
 
 log = get_logger(__name__)
@@ -45,6 +47,9 @@ log = get_logger(__name__)
 # How many pages are read between two writes. A write holds the database's one
 # write lock, which a running scan needs too, so each is kept short.
 _PAGES_PER_WRITE = 25
+
+#: How the marker of a drawing in a page's code starts.
+_DRAWING = "inline-svg://"
 
 
 def address_sql(conn: sqlite3.Connection) -> str:
@@ -81,7 +86,7 @@ def first_address_sql(conn: sqlite3.Connection) -> str:
 
 def _has_column(conn: sqlite3.Connection) -> bool:
     """Whether migration 0054 has been applied to the database."""
-    return any(row[1] == "src_url" for row in conn.execute("PRAGMA table_info(page_images)"))
+    return has_column(conn, "page_images", "src_url")
 
 
 def file_address(url: str) -> str:
@@ -98,14 +103,27 @@ def drawing_address(page_url: str, number: int) -> str:
 
     ``number`` counts the page's drawings that have text in them, from 0.
     """
-    return f"inline-svg://{strip_userinfo(page_url)}#{number}"
+    return f"{_DRAWING}{strip_userinfo(page_url)}#{number}"
+
+
+def redacted(address: str) -> str:
+    """An image's address without a secret in it, such as a token in its query.
+
+    For the AI model and for agents: what they are given can leave this
+    computer. The saved address does not change. A drawing's marker keeps its
+    form, with the page's address in it redacted.
+    """
+    if not address.startswith(_DRAWING):
+        return redact_url(address)
+    page, _, number = address.removeprefix(_DRAWING).rpartition("#")
+    return f"{_DRAWING}{redact_url(page)}#{number}"
 
 
 def fill_report(conn: sqlite3.Connection, scan_id: int, *, stop: Event | None = None) -> int:
     """Save each image's own address in a report that was scanned before they were saved.
 
     Returns how many were saved. Costs one short query when there is nothing to
-    do. A place on a page whose code was not kept is left as it is.
+    do. A place on a page whose code was not kept, or is damaged, is left as it is.
 
     A database that cannot be written now is left as it is too: the report is
     still readable, with the addresses it had.
@@ -148,8 +166,10 @@ def fill_report(conn: sqlite3.Connection, scan_id: int, *, stop: Event | None = 
 def _own_addresses(conn: sqlite3.Connection, page_id: int) -> Iterator[tuple[str, int]]:
     """``(address, page_images.id)`` for each image on a page whose address can be known.
 
-    Nothing is matched on a guess. Where the code has no image, or one with other
-    alt text than the scan saved, the address is empty.
+    Nothing is matched on a guess. The address is empty where the code has no
+    image, or one with other alt text than the scan saved. It is empty too where
+    the scan saved two files for one place. It read the page twice then, and the
+    page had changed: which of the two the saved code has there is not known.
     """
     # ``evaluation`` imports the queries that import this module.
     from audit.evaluation import saved_copy
@@ -168,6 +188,7 @@ def _own_addresses(conn: sqlite3.Connection, page_id: int) -> Iterator[tuple[str
     ).fetchall()
     copy = saved_copy(conn, page_id)
     in_code = {ref.position: ref for ref in extract_image_refs(*copy)} if copy else {}
+    files_at = Counter(int(p["position"]) for p in places if not p["has_svg_text"])
     # A scan saves the page's drawings after its image files, in their order.
     first_drawing = min((int(p["position"]) for p in places if p["has_svg_text"]), default=0)
     for place in places:
@@ -178,8 +199,8 @@ def _own_addresses(conn: sqlite3.Connection, page_id: int) -> Iterator[tuple[str
             continue
         else:
             ref = in_code.get(position)
-            same = ref is not None and ref.alt == place["alt_text"]
-            address = file_address(ref.url) if ref is not None and same else ""
+            sure = files_at[position] == 1 and ref is not None and ref.alt == place["alt_text"]
+            address = file_address(ref.url) if ref is not None and sure else ""
         yield address, int(place["id"])
 
 

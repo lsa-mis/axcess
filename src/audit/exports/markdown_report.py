@@ -298,7 +298,11 @@ def _format_finding_block(finding: ExportFinding) -> list[str]:
         for occ in finding.occurrences[:5]:
             alt = "(missing)" if occ.alt_text is None else occ.alt_text or "(empty)"
             fold = ", above fold" if occ.above_fold else ""
-            lines.append(f"  - {occ.page_url}, alt={alt!r}{fold}")
+            # Only where it is not the one above, as in the Jira export.
+            address = ""
+            if occ.image_url != finding.image_url and not finding.has_svg_text:
+                address = f", image: {occ.image_url or 'address not saved'}"
+            lines.append(f"  - {occ.page_url}, alt={alt!r}{fold}{address}")
         if len(finding.occurrences) > 5:
             lines.append(f"  - …{len(finding.occurrences) - 5} more")
     lines.append(f"- **Review:** {finding.ui_url}")

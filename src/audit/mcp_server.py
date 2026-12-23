@@ -12,7 +12,7 @@ from dataclasses import asdict
 from typing import Any, cast
 
 from audit import coverage_matrix, evaluation
-from audit.image_addresses import first_address_sql
+from audit.image_addresses import first_address_sql, redacted
 from audit.synthesizer.diff import compute_diff
 from audit.web import issues
 
@@ -142,6 +142,7 @@ def get_finding_evidence(
     if row is None:
         return None
     evidence = dict(row)
+    evidence["src_url_canonical"] = redacted(str(evidence["src_url_canonical"] or ""))
     for key in ("ocr_text", "vlm_rationale", "remediation_hint"):
         value = evidence.get(key)
         if isinstance(value, str):

@@ -227,7 +227,12 @@ def _description(finding: ExportFinding) -> str:
     for occ in finding.occurrences:
         alt = "(missing)" if occ.alt_text is None else occ.alt_text or "(empty)"
         fold = " (above fold)" if occ.above_fold else ""
-        lines.append(f"  - {occ.page_url}, alt={alt!r}{fold}")
+        # Only where it is not the one above: a logo can be on hundreds of pages.
+        # A drawing in the page's code has none, only a marker that names the page.
+        address = ""
+        if occ.image_url != finding.image_url and not finding.has_svg_text:
+            address = f", image URL: {occ.image_url or 'not saved'}"
+        lines.append(f"  - {occ.page_url}, alt={alt!r}{fold}{address}")
 
     lines.append("")
     lines.append(f"Review locally: {finding.ui_url}")

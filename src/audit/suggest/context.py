@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup, Tag
 
 from audit.extractor.html_images import image_element_html
-from audit.image_addresses import address_sql
+from audit.image_addresses import address_sql, redacted
 from audit.protected.redaction import redact_text, redact_url
 from audit.suggest.models import (
     MAX_SNIPPET_CHARS,
@@ -502,7 +502,7 @@ def _build_image(
         "Words found in the image (OCR)": safe_text(occ["ocr_text"], 1200) or "(none)",
         "What the image check decided": str(occ["vlm_classification"] or "unknown"),
         "Why it decided that": safe_text(occ["vlm_rationale"], 600) or "(none)",
-        "Image address": redact_url(str(occ["image_url"] or "")) or "(none)",
+        "Image address": redacted(str(occ["image_url"] or "")) or "(none)",
     }
     if occ["role"]:
         facts["Role"] = str(occ["role"])

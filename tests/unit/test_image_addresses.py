@@ -30,16 +30,25 @@ MIGRATION = "0054_page_image_addresses"
 _DRAWING = '<svg role="img" aria-label="Open today"><text>Open today</text></svg>'
 _ONE = {"https://one.example/": f'<img src="/logo.png" alt="Logo">{_DRAWING}'}
 _TWO = {"https://two.example/shop/": f'<img src="img/mark.png?v=2" alt="Logo">{_DRAWING}'}
+#: A saved page damaged after its first bytes, so that it fails while it is unpacked.
+_DAMAGED = gzip.compress(b"<p>Our shop</p>")[:10] + b"\xff" * 20
 
 
 class _OneFile:
-    """Every address gives the same file, as two sites that share a logo do."""
+    """Every address gives the same file, as two sites that share a logo do.
+
+    Except one that ends with ``other``, which gives another file.
+    """
+
+    def __init__(self, other: str | None = None) -> None:
+        self._other = other
 
     async def download(self, url: str) -> DownloadedImage:
+        content = "b" if self._other and url.endswith(self._other) else "a"
         return DownloadedImage(
             url=url,
-            content_hash="a" * 64,
-            blob_path=f"aa/{'a' * 64}.png",
+            content_hash=content * 64,
+            blob_path=f"{content * 2}/{content * 64}.png",
             mime="image/png",
             bytes_len=10,
             width=10,
@@ -48,7 +57,13 @@ class _OneFile:
 
 
 async def _visit(
-    conn: sqlite3.Connection, scan_id: int, url: str, code: str, *, keep_code: bool = True
+    conn: sqlite3.Connection,
+    scan_id: int,
+    url: str,
+    code: str,
+    *,
+    keep_code: bool = True,
+    other_file: str | None = None,
 ) -> None:
     page_id = repo.upsert_page(
         conn,
@@ -66,7 +81,7 @@ async def _visit(
         scan_id=scan_id,
         page_url=url,
         body=code.encode(),
-        downloader=_OneFile(),
+        downloader=_OneFile(other_file),
     )
 
 
@@ -96,7 +111,7 @@ def _at_each_place(conn: sqlite3.Connection, scan_id: int, column: str) -> list[
     rows = conn.execute(
         f"SELECT {column} FROM page_images pi "  # noqa: S608, a fixed string
         "JOIN pages p ON p.id = pi.page_id JOIN images i ON i.id = pi.image_id "
-        "WHERE p.scan_id = ? ORDER BY p.id, pi.position",
+        "WHERE p.scan_id = ? ORDER BY p.id, pi.position, pi.id",
         (scan_id,),
     )
     return [row[0] for row in rows]
@@ -210,7 +225,25 @@ async def test_an_image_is_never_matched_on_a_guess(tmp_db: sqlite3.Connection) 
     assert image_addresses.fill_report(tmp_db, scan_id) == 0
 
 
-@pytest.mark.parametrize("kept", [None, b"not a saved page"], ids=["not kept", "not readable"])
+async def test_two_files_at_one_place_have_no_address(tmp_db: sqlite3.Connection) -> None:
+    """The scan read the page twice, and its banner had changed. The second code is kept."""
+    page, logo = "https://one.example/", '<img src="logo.png" alt="Logo">'
+    scan_id = await _scan(tmp_db, {page: f'<img src="old.png" alt="Banner">{logo}'})
+    again = f'<img src="new.png" alt="Banner">{logo}'
+    await _visit(tmp_db, scan_id, page, again, other_file="new.png")
+    own = [f"{page}old.png", f"{page}new.png", f"{page}logo.png"]
+    assert _saved(tmp_db, scan_id) == own
+    # An older report has the second code only, which says nothing about the first file.
+    _forget(tmp_db, scan_id)
+    assert image_addresses.fill_report(tmp_db, scan_id) == 3
+    assert _saved(tmp_db, scan_id) == ["", "", f"{page}logo.png"]
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [None, b"not a saved page", _DAMAGED],
+    ids=["not kept", "not a saved page", "damaged"],
+)
 async def test_a_page_with_no_code_to_read_shows_the_stored_address(
     tmp_db: sqlite3.Connection, kept: bytes | None
 ) -> None:
@@ -297,6 +330,29 @@ async def test_every_report_is_done_newest_first_whatever_one_does(
     assert tried == []
 
 
+# --- What a model or an agent is given ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("address", "given"),
+    [
+        ("https://one.example/logo.png?v=2", "https://one.example/logo.png?v=2"),
+        (
+            "https://one.example/my logo.png?token=abc123&w=20#key=abc123",
+            "https://one.example/my logo.png?token=%3Credacted%3E&w=20",
+        ),
+        (
+            "inline-svg://https://one.example/?session=abc123#2",
+            "inline-svg://https://one.example/?session=%3Credacted%3E#2",
+        ),
+        ("", ""),
+    ],
+    ids=["nothing to hide", "a token", "a drawing", "no address"],
+)
+def test_an_address_is_given_without_the_secrets_in_it(address: str, given: str) -> None:
+    assert image_addresses.redacted(address) == given
+
+
 # --- The database ------------------------------------------------------------
 
 
@@ -311,6 +367,26 @@ async def test_a_database_without_the_column_shows_the_stored_address(
     assert _shown(tmp_db, scan_id) == [
         "https://one.example/logo.png",
         "inline-svg://https://one.example/#0",
+    ]
+
+
+async def test_a_scan_that_runs_before_the_migration_saves_its_images(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """``make run`` starts the server without applying migrations."""
+    tmp_db.executescript((MIGRATIONS / f"{MIGRATION}.rollback.sql").read_text(encoding="utf-8"))
+    await _scan(tmp_db, _ONE)
+    scan_id = await _scan(tmp_db, _TWO)
+    assert _shown(tmp_db, scan_id) == [
+        "https://one.example/logo.png",
+        "inline-svg://https://one.example/#0",
+    ]
+    # Its own addresses come once the migration has run.
+    tmp_db.executescript((MIGRATIONS / f"{MIGRATION}.sql").read_text(encoding="utf-8"))
+    assert image_addresses.fill_report(tmp_db, scan_id) == 2
+    assert _saved(tmp_db, scan_id) == [
+        "https://two.example/shop/img/mark.png?v=2",
+        "inline-svg://https://two.example/shop/#0",
     ]
 
 

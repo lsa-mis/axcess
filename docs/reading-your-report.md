@@ -144,7 +144,7 @@ Reports stay where Axcess ran the scan, so you may get only an export.
   report.
   A ticket for an image of text instead lists **Image URL**, **OCR text**, any
   **Suggested fix**, and each page under **Occurrences** (each place the image
-  appears).
+  appears). A page that has the image at another address lists that one too.
 - **The "Review locally" link** in a ticket opens only where the Axcess app
   that made the export is running, usually the analyst's computer.
 - **LSA audit report row** (one row for each issue type with a problem to

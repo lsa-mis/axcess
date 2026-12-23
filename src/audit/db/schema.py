@@ -47,6 +47,15 @@ def connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
+    """Whether a table has a column yet.
+
+    New code can run for a while against a database whose migrations are still
+    to be applied: ``make run`` does not apply them.
+    """
+    return any(row[1] == column for row in conn.execute(f"PRAGMA table_info({table})"))
+
+
 @contextmanager
 def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     """Explicit transaction block. Commits on success, rolls back on exception.
