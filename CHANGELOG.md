@@ -447,6 +447,8 @@ merge.
   other reports.
 - Page inspector: a page state whose name is very long opens. Axcess said that
   the report had no saved copy of it.
+- Page inspector: closing **Manual review**, or opening another section, right
+  after an answer no longer leaves a large empty space above the page.
 - Rule check (axe): a page that loads axe itself is checked with Axcess's own
   copy. Before, Axcess used the page's, which can have fewer rules.
 - New scan: when the site to start at was wrong, **Start scan** works right

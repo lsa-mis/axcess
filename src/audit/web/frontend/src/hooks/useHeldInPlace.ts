@@ -30,7 +30,9 @@ const movedBy = ({ control, top }: Hold) => control.getBoundingClientRect().top 
  * It holds for a second after the press, because the notes about an element
  * come a moment after it, and while ``waiting`` for what the press opens (the
  * next page state's copy) and a second after that. It lets go as soon as the
- * reader scrolls.
+ * reader scrolls, or closes the section that the control is in: a control that
+ * is not shown has no place, and the page made room for it at the top, over
+ * 500px of nothing.
  *
  * Rejected: empty room right above the control, which is a hole in the middle
  * of the page; the same sections above for every element, some of them with
@@ -46,6 +48,7 @@ export function useHeldInPlace(
 
   // After every render, before it is painted, so nothing is seen to jump.
   useLayoutEffect(() => {
+    if (held.current?.control.getClientRects().length === 0) held.current = null;
     const hold = held.current;
     if (hold && (waiting || waited.current)) hold.until = Date.now() + SETTLES_MS;
     waited.current = waiting;
