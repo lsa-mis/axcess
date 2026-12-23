@@ -18,7 +18,7 @@ from typing import Any, cast
 from audit.crawler import orchestrator, url_policy
 from audit.crawler.fetcher import FetchResult
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, _LazyJs, _WorkerContext
-from audit.db import queue
+from audit.db import crawl_coverage, queue
 
 SEED = "https://x.test/docs/"
 
@@ -95,37 +95,109 @@ class _Limiter:
         yield
 
 
+def _site(conn: sqlite3.Connection, pages: dict[str, tuple[str, str]]) -> _WorkerContext:
+    """A crawl with a depth limit of 2, of a site with these pages.
+
+    Each page is given as where the browser ends up, and the one page it
+    links to.
+    """
+    ctx = _context(conn, _scan(conn), max_depth=2, image_extraction_enabled=False)
+
+    async def fetch(url: str) -> FetchResult:
+        ends_at, link = pages[url.removeprefix(SEED)]
+        return _html(
+            SEED + ends_at, f'<html><body><a href="{link}">Next</a></body></html>'.encode()
+        )
+
+    ctx.js = None
+    ctx.limiter = cast(Any, _Limiter())
+    ctx.static = cast(Any, SimpleNamespace(fetch=fetch))
+    return ctx
+
+
+async def _learn(ctx: _WorkerContext, page: str, *, via: crawl_coverage.Via) -> None:
+    """The crawl learns of a page: from a link at the last depth, or the sitemap."""
+    depth = 2 if via == "link" else orchestrator._SITEMAP_DEPTH
+    await orchestrator._consider_url(ctx, SEED + page, depth=depth, via=via, source=via)
+
+
+async def _visit_next(ctx: _WorkerContext) -> None:
+    job = queue.lease(ctx.conn, orchestrator.JOB_KIND, 60, scan_id=ctx.scan_id)
+    assert job is not None and job.payload["depth"] == 2
+    await orchestrator._process_job(ctx, job)
+
+
+def _queued(ctx: _WorkerContext) -> dict[str, int]:
+    """The pages the crawl has queued, and how many steps in each one is."""
+    rows = [json.loads(row[0]) for row in ctx.conn.execute("SELECT payload_json FROM jobs")]
+    return {job["url"].removeprefix(SEED): job["depth"] for job in rows}
+
+
 async def test_a_sitemap_read_while_a_page_waits_shortens_its_route(
     tmp_db: sqlite3.Connection,
 ) -> None:
     """The sitemaps are read beside the workers, so a link can queue a page at
     the last depth before the sitemap says it is one step from the start."""
-    scan_id = _scan(tmp_db)
-    ctx = _context(tmp_db, scan_id, max_depth=2, image_extraction_enabled=False)
-    page, child = SEED + "b.html", SEED + "c.html"
+    ctx = _site(tmp_db, {"b.html": ("b.html", "c.html")})
+    await _learn(ctx, "b.html", via="link")
+    await _learn(ctx, "b.html", via="sitemap")
 
-    async def fetch(url: str) -> FetchResult:
-        return _html(url, b'<html><body><a href="c.html">Next</a></body></html>')
+    await _visit_next(ctx)
 
-    ctx.js = None
-    ctx.limiter = cast(Any, _Limiter())
-    ctx.static = cast(Any, SimpleNamespace(fetch=fetch))
-    await orchestrator._consider_url(ctx, page, depth=2, via="link", source=SEED + "a.html")
-    await orchestrator._consider_url(
-        ctx, page, depth=orchestrator._SITEMAP_DEPTH, via="sitemap", source="sitemap"
+    assert _queued(ctx).get("c.html") == 2
+
+
+async def test_a_sitemap_read_after_a_page_was_visited_shortens_its_route(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """PR #99 review: a long sitemap can still be read when its pages are done."""
+    ctx = _site(tmp_db, {"b.html": ("b.html", "c.html"), "d.html": ("d.html", "e.html")})
+    ctx.sitemap_read.clear()
+    await _learn(ctx, "b.html", via="link")
+    await _learn(ctx, "d.html", via="link")
+    await _visit_next(ctx)
+    await _visit_next(ctx)
+    assert _queued(ctx) == {"b.html": 2, "d.html": 2}
+
+    await _learn(ctx, "b.html", via="sitemap")
+    ctx.sitemap_read.set()
+    await orchestrator._queue_sitemap_pages(ctx)
+
+    # Not the link of d.html: no sitemap says that page is nearer.
+    assert _queued(ctx) == {"b.html": 2, "d.html": 2, "c.html": 2}
+
+
+async def test_a_redirect_to_a_page_in_the_sitemap_is_as_near_as_that_page(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """PR #99 review: the page is visited under its old address, and never again."""
+    ctx = _site(tmp_db, {"old.html": ("new.html", "c.html")})
+    await _learn(ctx, "old.html", via="link")
+    await _learn(ctx, "new.html", via="sitemap")
+
+    await _visit_next(ctx)
+
+    assert _queued(ctx).get("c.html") == 2
+
+
+async def test_a_page_queued_before_depths_were_kept_stays_as_deep_as_it_was(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """PR #99 review: a scan paused before migration 0051 has queued pages the
+    crawl knows no depth of. Taken for the start, they led past the limit."""
+    ctx = _site(tmp_db, {"b.html": ("b.html", "c.html")})
+    queue.enqueue(
+        tmp_db,
+        orchestrator.JOB_KIND,
+        {"url": SEED + "b.html", "depth": 2, "scan_id": ctx.scan_id},
+        dedupe_key=orchestrator._dedupe_key(ctx.scan_id, SEED + "b.html"),
     )
-    job = queue.lease(tmp_db, orchestrator.JOB_KIND, 60, scan_id=scan_id)
-    assert job is not None and job.payload["depth"] == 2
 
-    await orchestrator._process_job(ctx, job)
+    await _visit_next(ctx)
 
-    queued = {
-        payload["url"]: payload["depth"]
-        for payload in map(
-            json.loads, (row[0] for row in tmp_db.execute("SELECT payload_json FROM jobs"))
-        )
-    }
-    assert queued.get(child) == 2
+    assert _queued(ctx) == {"b.html": 2}
+    known = crawl_coverage.get_known(tmp_db, scan_id=ctx.scan_id, url=SEED + "c.html")
+    assert known is not None and known.min_depth == 3
 
 
 def test_a_retried_redirect_is_not_a_duplicate_of_its_own_row(
