@@ -38,6 +38,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -52,7 +53,7 @@ from audit.analyzer.alfa_evidence import (
     element_html,
     normalize_finding,
 )
-from audit.element_words import describe_element
+from audit.element_words import describe_element, element_title, image_title
 from audit.element_words import shorten as _short
 from audit.exports import interaction_coverage
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
@@ -70,6 +71,7 @@ from audit.labels import (
     REVIEW_LANE_LABELS,
 )
 from audit.occurrence_reviews import ScanReviews
+from audit.repeat_groups import TEXT_IN_IMAGE
 from audit.web import issues as issues_mod
 from audit.web.image_inventory import SavedImage, images_on_page
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
@@ -284,6 +286,10 @@ class IssueLocation:
     # place, which has no element code. In a redacted export it is read from
     # the redacted copy of the evidence, like ``description``.
     html_snippet: str | None = None
+    # What the element says, or the image: a name for the place where no person
+    # gave it a title. The page's own text, and in a redacted export read from
+    # the redacted copy. See ``audit.element_words``.
+    words: str = ""
     # What the check reported about this place, whole and on one line.
     # ``detail`` is the same text cut to fit a sentence of the written report
     # (120 characters), which cuts a contrast result off before its colours.
@@ -304,6 +310,10 @@ class IssueLocation:
     # What the person who checked this place wrote about it: "Issue notes" in
     # the page inspector. Their words, which can quote the page.
     notes: str = ""
+    # The title they gave the problem, or "".
+    title: str = ""
+    # How many occurrences, on any page, they marked as repeats of this one.
+    repeats: int = 0
     # The alt text the local AI model suggested for this image, when a person
     # asked for one on the Images tab. A lead to check, and it can repeat
     # words from the image or the page.
@@ -1658,7 +1668,8 @@ def _locations_for_ids(
         # "axe:image-alt", with or without an outcome after it.
         rule = row.issue_key.partition(":")[2].partition(":")[0]
         for raw in db_rows:
-            r = normalize_finding(redact_evidence(dict(raw)) if redact else dict(raw))
+            saved = redact_evidence(dict(raw)) if redact else dict(raw)
+            r = normalize_finding(saved)
             suggested, address, image = "", None, None
             if suggestions is not None and rule in _IMAGE_RULES:
                 # The saved code, not the redacted copy: an address with a
@@ -1703,6 +1714,9 @@ def _locations_for_ids(
                         else str(r["html_snippet"] or "")
                     )
                     or None,
+                    words=element_title(
+                        str(saved["target_selector"] or ""), str(saved["html_snippet"] or "")
+                    ),
                     report=report or None,
                     messages=messages,
                     suggested_alt=suggested,
@@ -1725,7 +1739,8 @@ def _locations_for_ids(
                    i.id AS image_id, {address_sql(conn)} AS image_url,
                    i.blob_path AS image_file,
                    pi.above_fold AS above_fold, pi.position AS position,
-                   pi.id AS page_image_id,
+                   pi.id AS page_image_id, pi.alt_text AS alt_text,
+                   {TEXT_IN_IMAGE} AS text_in_image,
                    f.id AS finding_id, f.status AS status
               FROM findings f
               JOIN images i ON i.id = f.image_id
@@ -1738,6 +1753,9 @@ def _locations_for_ids(
         ).fetchall()
         for r in db_rows:
             pos = r["position"]
+            says = [str(r[name] or "") for name in ("alt_text", "text_in_image")]
+            if redact:
+                says = [redact_field(text) for text in says]
             locations.append(
                 IssueLocation(
                     page_url=str(r["page_url"] or ""),
@@ -1751,6 +1769,7 @@ def _locations_for_ids(
                     detail=None,
                     finding_id=int(r["finding_id"]),
                     status=str(r["status"] or "new"),
+                    words=image_title(*says),
                     page_image_id=int(r["page_image_id"]) if placements else None,
                     suggested_alt=(suggestions.get(int(r["image_id"]), "") if suggestions else ""),
                     image_file=r["image_file"] or None,
@@ -1772,7 +1791,8 @@ class ReviewedLocations:
     #: Confirmed problems, each with its issue notes. Occurrences
     #: still open come first, each half in the order the scan recorded them.
     to_report: list[IssueLocation]
-    #: How many are repeats: the same as one already confirmed.
+    #: How many are repeats: the same as one already confirmed. More than the
+    #: places' own ``repeats`` add up to when nobody said which one some are.
     repeats: int
     #: How many nobody has checked yet: each element once, as the Issues table
     #: counts them (``issues.elements_not_checked``), and an image at each
@@ -1825,6 +1845,11 @@ def reviewed_locations(
         occurrence: reviewed[occurrence].decision for occurrence in ids if occurrence in reviewed
     }
     order = [occurrence for occurrence in ids if decisions.get(occurrence) == "report"]
+    repeats_of = Counter(
+        reviewed[occurrence].repeat_of
+        for occurrence, decision in decisions.items()
+        if decision == "repeat"
+    )
 
     located: dict[int, IssueLocation] = {}
     for start in range(0, len(order), _LOCATION_BATCH):
@@ -1838,7 +1863,13 @@ def reviewed_locations(
         ):
             occurrence = location.page_image_id if image else location.finding_id
             if occurrence is not None:
-                located[occurrence] = replace(location, notes=reviewed[occurrence].notes)
+                review = reviewed[occurrence]
+                located[occurrence] = replace(
+                    location,
+                    notes=review.notes,
+                    title=review.title,
+                    repeats=repeats_of[review.id],
+                )
     to_report = [located[occurrence] for occurrence in order if occurrence in located]
     # The sort is stable, so each half keeps the order above.
     to_report.sort(key=lambda location: location.status not in _OPEN_STATUSES)

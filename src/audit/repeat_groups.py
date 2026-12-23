@@ -38,10 +38,10 @@ from typing import Any
 
 from audit.element_words import (
     element_title,
+    image_title,
     opening_tag,
     recorded_attributes,
     recorded_target,
-    title_from,
 )
 from audit.logging import get_logger
 from audit.web.image_findings_queries import issue_keys_for_images
@@ -51,6 +51,11 @@ log = get_logger(__name__)
 #: The most confirmed problems of one issue type to choose from. The latest
 #: ones are kept: they are the likeliest to be repeated on the next page.
 MAX_CONFIRMED_PROBLEMS = 200
+
+#: The text last read in an image (``images i``), for a query's columns.
+TEXT_IN_IMAGE = """(SELECT a.ocr_text FROM analyses a
+                 WHERE a.image_id = i.id AND a.ocr_text <> ''
+                 ORDER BY a.analyzed_at DESC, a.id DESC LIMIT 1)"""
 
 #: How axe writes the two colors it measured, in what it says is wrong.
 _COLORS = re.compile(
@@ -130,16 +135,14 @@ def load_facts(
     if not page_image_ids:
         return findings, {}
     placed = conn.execute(
-        """
+        f"""
         SELECT pi.id, pi.image_id, pi.alt_text, i.content_hash,
-               (SELECT a.ocr_text FROM analyses a
-                 WHERE a.image_id = i.id AND a.ocr_text <> ''
-                 ORDER BY a.analyzed_at DESC, a.id DESC LIMIT 1) AS text_in_image
+               {TEXT_IN_IMAGE} AS text_in_image
           FROM page_images pi
           JOIN pages p ON p.id = pi.page_id
           JOIN images i ON i.id = pi.image_id
          WHERE p.scan_id = ? AND pi.id IN (SELECT value FROM json_each(?))
-        """,
+        """,  # noqa: S608, a fixed column
         (scan_id, json.dumps(list(page_image_ids))),
     ).fetchall()
     keys = issue_keys_for_images(conn, scan_id, sorted({int(row["image_id"]) for row in placed}))
@@ -150,7 +153,7 @@ def load_facts(
             issue_key=key,
             kind=_kind(key, str(row["content_hash"])),
             colors=None,
-            words=title_from(row["alt_text"], row["text_in_image"]) or "Image",
+            words=image_title(row["alt_text"], row["text_in_image"]),
         )
     return findings, images
 

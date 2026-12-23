@@ -147,6 +147,11 @@ def title_from(*words: str | None) -> str:
     return _cut_at_word(said, MAX_TITLE_LENGTH)
 
 
+def image_title(alt_text: str | None, text_in_image: str | None) -> str:
+    """An image's alt text, or the text in it, or "Image"."""
+    return title_from(alt_text, text_in_image) or _NAMELESS["img"]
+
+
 def element_title(selector: str, html_snippet: str) -> str:
     """What the element says, or what it is when it says nothing. Never empty.
 
