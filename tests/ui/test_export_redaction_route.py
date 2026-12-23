@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
+from support.xlsx_pictures import pictures_in
 
 from audit.exports.redaction import REDACTION_NOTICE
 from audit.occurrence_reviews import save_review
@@ -158,8 +159,8 @@ def test_lsa_audit_report_holds_no_screenshots(
 
     The issue workbook it replaced (December 2026) embedded screenshots and
     left them out of a redacted copy. The LSA audit report never embeds one,
-    even when the scan saved screenshot evidence; the redaction pass still
-    removes any picture a workbook holds.
+    even when the scan saved screenshot evidence. Its pictures are the images
+    with a confirmed problem (the next test), and there is none here.
     """
     db_path, blob_dir, scan_id = seeded_db
     add_screenshot_finding(db_path, blob_dir, scan_id)
@@ -173,6 +174,41 @@ def test_lsa_audit_report_holds_no_screenshots(
 
     assert picture_count(redact=False) == 0
     assert picture_count(redact=True) == 0
+
+
+def test_an_image_with_a_confirmed_problem_is_shown_except_in_a_redacted_copy(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """The image's own saved file, which the route has to pass to the report."""
+    db_path, _blob_dir, scan_id = seeded_db
+    with sqlite3.connect(db_path) as conn:
+        placement, page_id = conn.execute(
+            "SELECT pi.id, pi.page_id FROM page_images pi "
+            "JOIN pages p ON p.id = pi.page_id JOIN images i ON i.id = pi.image_id "
+            "WHERE p.scan_id = ? AND i.src_url_canonical = 'http://example.com/banner.png' "
+            "ORDER BY pi.id LIMIT 1",
+            (scan_id,),
+        ).fetchone()
+        save_review(
+            conn,
+            scan_id=scan_id,
+            page_id=page_id,
+            a11y_finding_ids=[],
+            page_image_ids=[placement],
+            decision="report",
+            notes="",
+        )
+
+    def links(**redact: str) -> list[str | None]:
+        response = client.get(
+            f"/api/scans/{scan_id}/export/xlsx", params={"draft": "acknowledged", **redact}
+        )
+        assert response.status_code == 200, response.text
+        return [picture.link for picture in pictures_in(response.content)]
+
+    # On Issues Overview, and on the issue type's own sheet.
+    assert links() == ["http://example.com/banner.png"] * 2
+    assert links(redact="true") == []
 
 
 def test_redaction_does_not_change_the_report_in_the_app(

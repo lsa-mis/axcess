@@ -295,6 +295,37 @@ def alt_suggestions(conn: sqlite3.Connection, scan_id: int) -> AltSuggestions:
     return AltSuggestions(by_image=by_image, by_address=by_address)
 
 
+@dataclass(frozen=True)
+class SavedImage:
+    """An image a scan saved from one page."""
+
+    address: str
+    #: Its file in the blob store. None for one that has none, such as a
+    #: drawing in the page's code.
+    file: str | None
+
+
+def image_at(conn: sqlite3.Connection, page_id: int, address: str) -> SavedImage | None:
+    """The image saved from ``address`` on one page, or None when there is none.
+
+    For a result that points at the page's code and not at an image, as
+    ``AltSuggestions.by_address`` is: the address is the page's own, whole, so
+    an image is never matched on a guess.
+    """
+    row = conn.execute(
+        """
+        SELECT i.src_url_canonical, i.blob_path
+          FROM page_images pi
+          JOIN images i ON i.id = pi.image_id
+         WHERE pi.page_id = ? AND i.src_url_canonical = ?
+         ORDER BY pi.position
+         LIMIT 1
+        """,
+        (page_id, address),
+    ).fetchone()
+    return SavedImage(address=str(row[0]), file=row[1] or None) if row is not None else None
+
+
 def _scan_finding_ids(conn: sqlite3.Connection, scan_id: int) -> dict[int, int]:
     rows = conn.execute(
         "SELECT image_id, MIN(id) AS id FROM findings WHERE scan_id = ? GROUP BY image_id",

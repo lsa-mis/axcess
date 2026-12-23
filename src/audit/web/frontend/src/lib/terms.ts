@@ -545,10 +545,11 @@ export const EXPORT_SCOPE_NOTE =
  * keeps each fact of the notice written into the files (AGENTS.md, Interface
  * language rule 4), including one added in PR #58 review: the files keep
  * element locators whole, so a locator that quotes a value from the page
- * still shows it.
+ * still shows it. "Pictures", not "screenshots": the LSA audit report shows
+ * small copies of the site's images, and a redacted copy has none.
  */
 export const REDACTION_LIMITS =
-  "Removing private details is best effort. It can miss names and other private text, and it does not change text inside images, so screenshots are left out. The files keep element locators (CSS selectors) whole, so they still find the element, even when one quotes a value from the page. The links back to Axcess open the full report. Check each file before you share it.";
+  "Removing private details is best effort. It can miss names and other private text, and it does not change text inside images, so pictures are left out. The files keep element locators (CSS selectors) whole, so they still find the element, even when one quotes a value from the page. The links back to Axcess open the full report. Check each file before you share it.";
 
 /**
  * How a scan ended, said as what happened to its coverage, for the report's

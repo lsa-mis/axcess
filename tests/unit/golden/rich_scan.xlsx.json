@@ -414,7 +414,7 @@
         ["A6", "Cover Sheet", "s", "General", "d512c3e97c33"], ["B6", "The team fills in the rest.", "s", "General", "1ee99272aa26"],
         ["A7", "Summary", "s", "General", "d512c3e97c33"], ["B7", "The counts follow your changes.", "s", "General", "1ee99272aa26"],
         ["A8", "Issues Overview", "s", "General", "d512c3e97c33"], ["B8", "One row for each issue type. Change it, and add rows.", "s", "General", "1ee99272aa26"],
-        ["A9", "Sheets for one issue type", "s", "General", "d512c3e97c33"], ["B9", "None in this file. Only for more than 3 to report.", "s", "General", "1ee99272aa26"],
+        ["A9", "Sheets for one issue type", "s", "General", "d512c3e97c33"], ["B9", "None in this file. Only for more than 3 confirmed problems, or to show pictures.", "s", "General", "1ee99272aa26"],
         ["A10", "Criterion details, Criterion lists", "s", "General", "d512c3e97c33"], ["B10", "They fill in cells and drop-down lists. Do not edit.", "s", "General", "1ee99272aa26"],
         ["A11", "Reference", "s", "General", "d512c3e97c33"], ["B11", "The form's lists, which the drop-down lists read, so do not edit them. Then ARIA and best practices, with their links.", "s", "General", "1ee99272aa26"],
         ["A12", "AI agent data", "s", "General", "d512c3e97c33"], ["B12", "For an AI agent or a script. One row for each place.", "s", "General", "1ee99272aa26"],

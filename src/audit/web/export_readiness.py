@@ -19,6 +19,7 @@ from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from audit import evaluation
+from audit.exports.pictures import save_workbook
 from audit.web import issues
 
 _DRAFT_TITLE = "DRAFT, INCOMPLETE ACCESSIBILITY EVALUATION"
@@ -244,7 +245,5 @@ def _label_draft_workbook(rendered: bytes, *, status_label: str) -> bytes:
     for column in ("C", "D", "E", "F"):
         notice.column_dimensions[column].width = 14
     workbook.active = 0
-
-    output = io.BytesIO()
-    workbook.save(output)
-    return output.getvalue()
+    # Not ``workbook.save``, which drops the links of the pictures it read.
+    return save_workbook(workbook)

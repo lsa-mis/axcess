@@ -313,6 +313,7 @@ def test_rich_scan_export_matches_golden(
 def test_rich_scan_reaches_the_paths_its_goldens_pin(
     tmp_db: sqlite3.Connection,
     rich_scan: int,
+    rich_blobs: BlobStore,
 ) -> None:
     """Fail loudly if a fixture edit stops exercising a pinned path."""
     rows = issues.list_issues(tmp_db, rich_scan)
@@ -323,9 +324,13 @@ def test_rich_scan_reaches_the_paths_its_goldens_pin(
     # an unchecked occurrence left out and counted, a place with issue notes
     # and one without, a reported image, a Click-Through page that stopped
     # early, the expert review's record, and no screenshots, although the
-    # scan has evidence screenshots. The sheets for one issue type need more
-    # reviews than this fixture has: test_exports_lsa_report.py covers them.
-    rendered = render_unlabeled(tmp_db, rich_scan, "xlsx")
+    # store has the scan's evidence screenshots. It has no file for the
+    # image with a confirmed problem, so there is no picture of that either:
+    # an image library's output can change with its version, so no golden
+    # holds one.
+    # test_exports_lsa_report.py covers the pictures, and the sheets for one
+    # issue type, which need more reviews than this fixture has.
+    rendered = render_unlabeled(tmp_db, rich_scan, "xlsx", blob_store=rich_blobs)
     assert isinstance(rendered, bytes)
     assert sum(len(sheet["images"]) for sheet in fingerprint_xlsx(rendered)["sheets"]) == 0
     book = load_workbook(io.BytesIO(rendered))

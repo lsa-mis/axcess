@@ -4574,9 +4574,12 @@ def create_app(
         elif fmt == "xlsx":
             # The LSA audit report. Like the written report it writes
             # sentences from element code, so ``redact`` makes it read a
-            # redacted copy of the evidence. It has no screenshots; the
-            # workbook pass below still removes any picture.
-            rendered = render_lsa_report(scan, conn=conn, redact=redact, ui_base_url=ui_base_url)
+            # redacted copy of the evidence. ``redact`` also leaves out its
+            # pictures, small copies of the images in ``blob_store``; the
+            # workbook pass below removes any picture all the same.
+            rendered = render_lsa_report(
+                scan, conn=conn, redact=redact, ui_base_url=ui_base_url, blob_store=blob_store
+            )
         elif fmt == "its":
             # The ITS team's own template. A redacted copy goes through the
             # same workbook pass as the LSA audit report, below.

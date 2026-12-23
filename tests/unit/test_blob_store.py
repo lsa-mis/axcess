@@ -53,6 +53,17 @@ def test_store_is_idempotent(tmp_path: Path) -> None:
     assert len(list(bucket.iterdir())) == 1
 
 
+def test_read_gives_a_blob_and_nothing_from_outside_the_store(tmp_path: Path) -> None:
+    """An export puts what it reads into a file that leaves this computer."""
+    store = BlobStore(tmp_path / "blobs")
+    _hash, rel = store.store(b"a picture", "image/png")
+    assert store.read(rel) == b"a picture"
+    assert store.read("aa/missing.png") is None
+    (tmp_path / "secret.txt").write_text("not a blob")
+    assert store.read("../secret.txt") is None
+    assert store.read(str(tmp_path / "secret.txt")) is None
+
+
 def test_store_preserves_file_even_if_mime_mismatches(tmp_path: Path) -> None:
     """If the same bytes are stored under two mime types, first one wins."""
     store = BlobStore(tmp_path)

@@ -45,8 +45,8 @@ Cover Sheet         Tester   Who tested what, for the team to fill in.
 Summary             Tester   A few sentences, and counts of the next sheet.
 Issues Overview     Tester   The LSA form: one row per issue type.
 "I01 ...", and on   Tester   One sheet for each issue type with more places
-                             than its Issues Overview row shows: its places,
-                             one on each row.
+                             than its Issues Overview row shows, or with a
+                             picture: its places, one on each row.
 Criterion details,  Neither  What the Criterion dropdowns and the columns
 Criterion lists              that fill themselves in look up.
 Reference           Tester   The form's own lists, then ARIA and best
@@ -88,11 +88,11 @@ too much info", "precise, lowest character possible"). What follows from that:
 
 **A link covers a whole cell**, because that is all an .xlsx file can say. So
 only a cell that holds nothing but an address, or a few words for one, is a
-link: an issue type's name, Info, the addresses on an issue type's sheet and
-the site's on the Cover Sheet. "Page Link / Locations" was one link over
-fifteen lines, and the developer asked for text (2026-12-21). A link to a
-sheet also needs its text repeated (:func:`_sheet_link`), or Google Sheets
-shows the link's address in its place.
+link: an issue type's name, Info, a page's address and an image's words on an
+issue type's sheet, and the site's address on the Cover Sheet. "Page Link /
+Locations" was one link over fifteen lines, and the developer asked for text
+(2026-12-21). A link to a sheet also needs its text repeated
+(:func:`_sheet_link`), or Google Sheets shows the link's address in its place.
 
 **ARIA and best practices.** An issue type with no WCAG criterion had no
 Category, said "No WCAG criterion (best practice)" and linked its rule's page,
@@ -130,10 +130,48 @@ A rule check's result points at page code, not at an image, so it is matched
 by the image's exact address on that page, and shows nothing when none
 matches.
 
+**Pictures.** The developer asked (2026-12-22) to "literally have images in
+images with link on it". So each image with a confirmed problem is shown
+beside its row, as a small copy of the file the scan saved, and opens the
+original (:mod:`audit.exports.pictures` makes the copy and the link):
+
+* **On Issues Overview, under the issue type's name**: those of the places the
+  row lists, small (:func:`_overview_pictures`). People look there first. For a
+  day they were only on the issue type's own sheet, and the developer did not
+  find them (2026-12-23). A picture lies on top of the cells, and under a name
+  is the one place in a row that no text needs: a name is short, and the row is
+  tall.
+* **On the issue type's own sheet, all of them, larger**, in the "Image" column,
+  under the words for where the image is. The image ZIP's sheet has its
+  previews in a column of that name too. An issue type with a picture has a
+  sheet even when its places fit in its row, because those words are the link
+  that works in every app.
+* **One link** (AGENTS.md, "One control, one job"): there, the words and the
+  picture under them open the same address. Google Sheets drops a link on a
+  picture (tried 2026-12-23), so in it only the words do. "Image address" was
+  the link before. It is text now, to read or copy, because two links side by
+  side would do the same thing.
+* **A rule check's place** gets its image by the exact address, as it gets a
+  suggested alt text. Its sheet has the column only when it has a picture.
+* **None in a redacted copy.** Private details in a picture cannot be found and
+  taken out. "About this file" says so, and the redaction pass removes any.
+* **Google Sheets does not move a picture with its row** when a person sorts,
+  or hide it when they filter (tried 2026-12-23, and what Google's own post on
+  pictures in cells says,
+  https://workspaceupdates.googleblog.com/2019/03/sheets-images-in-cells.html,
+  paraphrased), and the team opens the file there. Both sheets say so above
+  their table. Rejected: the ``IMAGE`` formula, whose picture does keep to its
+  row.
+  It loads the image from the site each time someone opens the file. So it
+  shows nothing for one behind a sign-in or one the site has since removed,
+  it tells the site when the report is read, and Excel 2021 and older do not
+  have it.
+
 Two more decisions of the developer's (asked 2026-12-21):
 
 * **Replace the old sheets.** Gone from the Excel download: the Pass/Fail
-  checklist (Test Tracking), the screenshots, and the per-page Click-Through
+  checklist (Test Tracking), the screenshots (a picture here is the image
+  itself, never the page around an element), and the per-page Click-Through
   list of pages that finished. "About this file" holds the coverage facts,
   and every page where Click-Through stopped early.
 * **Redaction follows the "Remove private details" tick box.** ``redact``
@@ -221,8 +259,9 @@ type with many occurrences get a tab of its own, as each issue type had in
 the old workbook. How it works, and why:
 
 * **Which issue types.** Those with more occurrences to report than their
-  Issues Overview row shows (:data:`TESTER_PLACES`). Each one is then on a
-  tester's sheet: in the row, or on the issue type's own sheet. Rejected: a
+  Issues Overview row shows (:data:`TESTER_PLACES`), and those with a picture
+  ("Pictures", above). Each occurrence is then on a tester's sheet: in the
+  row, or on the issue type's own sheet. Rejected: a
   fixed "many" (10 or 25), which leaves the fourth and later places only
   on "AI agent data", a sheet not made for a person; and a sheet for every
   issue type, which adds sheets that only repeat a row.
@@ -246,13 +285,12 @@ the old workbook. How it works, and why:
 
 from __future__ import annotations
 
-import io
 import json
 import math
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
@@ -271,6 +309,7 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
 from audit import coverage_matrix, evaluation
+from audit.blob_store import BlobStore
 from audit.db.reports import ScanCoverage, scan_coverage
 from audit.exports import interaction_coverage
 from audit.exports.audit_report import (
@@ -307,6 +346,7 @@ from audit.exports.its_review import (
     _understanding_links,
     reference_sheet,
 )
+from audit.exports.pictures import Picture, SavedPictures, add_picture, save_workbook
 from audit.labels import (
     CLICK_THROUGH,
     CLICK_THROUGH_STATES_LABEL,
@@ -486,12 +526,14 @@ _SUGGESTED_ALT_HEADER = "Suggested alt text (AI, check it)"
 
 #: The columns of a sheet for one issue type, in order. An image issue type
 #: has no element code or locator, so its sheet has its own columns. The
-#: suggested alt text is left out of a sheet where no place has one.
+#: suggested alt text is left out of a sheet where no place has one, and so is
+#: "Image" for a check of page code where no place has a picture.
 PLACE_HEADERS = (
     "Place",
     "Page title",
     "Page address",
     "Where it shows",
+    "Image",
     "Element",
     "Issue notes",
     _SUGGESTED_ALT_HEADER,
@@ -512,6 +554,11 @@ IMAGE_PLACE_HEADERS = (
 )
 # A sheet for one issue type has its header in row 5, as Issues Overview does.
 _PLACE_HEADER_ROW = _HEADER_ROW
+# Said right above the header, where a person would sort the rows.
+_PICTURES_STAY = "In Google Sheets, pictures do not follow their rows when you sort or filter."
+# The most a picture takes of Issues Overview, in pixels: as wide as its column
+# has room for. The issue type's own sheet has it larger.
+_OVERVIEW_PICTURE = (210, 140)
 _PLACE_WIDTHS: dict[str, float] = {
     "Place": 8,
     "Page title": 30,
@@ -587,6 +634,11 @@ _REFERENCE_WIDTHS = (13.25, 21.75, 23.13, 27.63, 20.13, 24.38, 25.13, 25.38, 46.
 # line; "Most affects people who are/have" takes two.
 _NOTE_HEIGHT = 160.5
 _HEADER_HEIGHT = 28.5
+# About the height of a line of 10 point text, and the room around it, in
+# points. Excel's rows go up to 409 points.
+_LINE_HEIGHT = 13.0
+_ROOM = 8.0
+_ROW_LIMIT = 409
 
 # Colours carry "FF" (opaque) in front. openpyxl would write "00", which an
 # app may read as see-through (the ITS review found this, its_review.py).
@@ -779,18 +831,25 @@ class _Issue:
     #: Every occurrence a person checked as a problem to report, with its
     #: issue notes. Open ones come first, and at least one is open.
     places: tuple[IssueLocation, ...]
+    #: For each of those places, in the same order, the small copy of its
+    #: image, or None.
+    pictures: tuple[Picture | None, ...]
     #: Checked as a repeat of one already reported: counted, not listed.
     repeats: int
     #: Not checked by a person yet: counted, not listed.
     not_checked: int
     #: The name of the issue type's own sheet, or None when its places all
-    #: fit in its Issues Overview row.
+    #: fit in its Issues Overview row and none has a picture.
     sheet: str | None
 
     @property
     def form_criterion(self) -> str:
         """What the Criterion cell holds: the WCAG criterion, or the best practice."""
         return self.practice.name if self.practice else self.criterion
+
+    @property
+    def has_pictures(self) -> bool:
+        return any(picture is not None for picture in self.pictures)
 
     @property
     def page_count(self) -> int:
@@ -814,6 +873,10 @@ class _Contents:
     #: occurrences nobody has checked yet.
     repeats: int
     not_checked: int
+
+    @property
+    def has_pictures(self) -> bool:
+        return any(issue.has_pictures for issue in self.listed)
 
 
 def _sheet_name(issue_id: str, name: str) -> str:
@@ -852,6 +915,7 @@ def _contents(
     reference: ReferenceSheet,
     *,
     redact: bool,
+    pictures: SavedPictures,
 ) -> _Contents:
     """The issue types with an open occurrence to report, in the issue list's order.
 
@@ -875,6 +939,7 @@ def _contents(
             closed += 1
             continue
         issue_id = f"I{len(listed) + 1:02d}"
+        copies = tuple(pictures.of(place.image_file) for place in found.to_report)
         short = issues_mod.rule_meta_for(row, _short_texts())
         name = _issue_name(row, short)
         practice = _practice_for(row)
@@ -895,10 +960,13 @@ def _contents(
                 # cannot be about two different rules.
                 short=short,
                 places=tuple(found.to_report),
+                pictures=copies,
                 repeats=found.repeats,
                 not_checked=found.not_checked,
                 sheet=(
-                    _sheet_name(issue_id, name) if len(found.to_report) > TESTER_PLACES else None
+                    _sheet_name(issue_id, name)
+                    if len(copies) > TESTER_PLACES or any(copies)
+                    else None
                 ),
             )
         )
@@ -1226,8 +1294,11 @@ def _page_locations(issue: _Issue) -> str:
     """
     shown = issue.places[:TESTER_PLACES]
     head = _count_lines(issue)
-    if issue.sheet is not None:
-        head.append(f"All are on “{issue.sheet}”. First {len(shown)}:")
+    if len(issue.places) > len(shown):
+        pictures = ", with pictures" if issue.has_pictures else ""
+        head.append(f"All are on “{issue.sheet}”{pictures}. First {len(shown)}:")
+    elif issue.sheet is not None:
+        head.append(f"Larger pictures are on “{issue.sheet}”.")
     parts = ["\n".join(head)]
     page = None
     for number, place in enumerate(shown, start=1):
@@ -1274,10 +1345,10 @@ def _note_height(blocks: list[tuple[str, float]]) -> float:
 
     Excel and LibreOffice do not size a merged cell's row to its text, so the
     row is given a height (the ITS review's Test Plan note has the same
-    need). About 13 points a line for Arial 10.
+    need).
     """
     lines = max(_wrapped_lines(text, width) for text, width in blocks)
-    return max(_NOTE_HEIGHT, lines * 13.0 + 8.0)
+    return max(_NOTE_HEIGHT, lines * _LINE_HEIGHT + _ROOM)
 
 
 def _scan_block(tools: _Tools, contents: _Contents) -> str:
@@ -1298,6 +1369,7 @@ def _scan_block(tools: _Tools, contents: _Contents) -> str:
             f"Checks with results: {tools.checks}",
             lists,
             _SCAN_LIMIT,
+            _PICTURES_STAY if contents.has_pictures else "",
             f"More: {LSA_SHEET_ABOUT}",
         )
     )
@@ -1431,6 +1503,43 @@ def _fills_in(r: int, last_detail_row: int) -> dict[str, str]:
     }
 
 
+def _overview_pictures(ws: Worksheet, r: int, issue: _Issue, cells: Mapping[str, str]) -> None:
+    """The pictures of the places a row lists, small, one under another below its name.
+
+    Of those places only, and in their order, so the second picture is never
+    taken for the second place when it is another's. A picture opens the
+    original image; the name above it still opens the issue type's own sheet.
+
+    The row gets a set height, or a picture could lie over the next one. Such a
+    row does not grow with its text, as the others do, so it is tall enough for
+    its longest text, counted on the tall side, and for its pictures.
+    """
+    if not any(issue.pictures[:TESTER_PLACES]):
+        return
+    widths = dict(zip(OVERVIEW_HEADERS, _OVERVIEW_WIDTHS, strict=True))
+    column = "Accessibility Issues identified"
+    # Bold letters are wider, so fewer fit on a line.
+    below = _wrapped_lines(issue.name, widths[column] * 0.9) * _LINE_HEIGHT + _ROOM
+    listed = zip(issue.places[:TESTER_PLACES], issue.pictures[:TESTER_PLACES], strict=True)
+    for number, (place, picture) in enumerate(listed, start=1):
+        if picture is None:
+            continue
+        small = picture.within(_OVERVIEW_PICTURE)
+        add_picture(
+            ws,
+            f"{_COL[column]}{r}",
+            small,
+            alt=f"The image at place {number}.",
+            below=below,
+            link=_original(place),
+            in_mac_preview=False,  # the rows above fit their text
+        )
+        below += small.height_in_points + _ROOM
+    lines = max(_wrapped_lines(text, widths[name]) for name, text in cells.items())
+    height = max(below, lines * _LINE_HEIGHT + _ROOM)
+    ws.row_dimensions[r].height = min(_ROW_LIMIT, math.ceil(height))
+
+
 def _fill_overview(
     ws: Worksheet,
     scan: ExportScan,
@@ -1497,7 +1606,8 @@ def _fill_overview(
     for r in range(_FIRST_ROW, last + 1):
         # No fill on the rows: the stripes come from the table style, so
         # they stay regular when a tester sorts or adds a row. No height
-        # either, so each row grows to fit its text.
+        # either, so each row grows to fit its text (but for a row with
+        # pictures: _overview_pictures).
         for name, letter in _COL.items():
             cell = ws[f"{letter}{r}"]
             cell.font = {
@@ -1551,6 +1661,7 @@ def _fill_overview(
             name_cell = f"{_COL['Accessibility Issues identified']}{r}"
             _sheet_link(ws, name_cell, issue.sheet)
             ws[name_cell].font = _ARIAL_BOLD_LINK
+        _overview_pictures(ws, r, issue, cells)
 
     # Dropdowns that read the Reference sheet. A range, not a typed list:
     # Excel and Google Sheets split a typed list at every comma, and Sheets
@@ -2195,7 +2306,33 @@ def _fill_agent(
 # --- A sheet for one issue type ----------------------------------------------
 
 
-def _place_values(issue: _Issue, place: IssueLocation, number: int) -> _AgentValues:
+def _original(place: IssueLocation) -> str | None:
+    """The web address of a place's image, or None when there is none to open."""
+    address = _link_address(place.image_url or "")
+    return address if _is_web_address(address) else None
+
+
+def _image_words(issue: _Issue, place: IssueLocation, picture: Picture | None) -> str:
+    """What the "Image" column says above the picture. It is the link to the original.
+
+    With no picture it says so, in the image ZIP's words, when another row of
+    the sheet has one: a gap there would look like a picture that failed.
+    """
+    words = ""
+    if issue.row.pipeline == "image":
+        words = place.description
+    elif _original(place) is not None:
+        # A verb and what it opens (docs/plain-language.md rule 8). Where the
+        # image is on the page is not known here, only its address.
+        words = "Open the image"
+    if picture is not None or not issue.has_pictures:
+        return words
+    return f"{words} (no preview)" if words else "No preview"
+
+
+def _place_values(
+    issue: _Issue, place: IssueLocation, number: int, picture: Picture | None
+) -> _AgentValues:
     """One place as a row of an issue type's sheet, by column name."""
     status = str(place.status or "new")
     values: _AgentValues = {
@@ -2205,10 +2342,10 @@ def _place_values(issue: _Issue, place: IssueLocation, number: int) -> _AgentVal
         "Issue notes": place.notes,
         _SUGGESTED_ALT_HEADER: place.suggested_alt,
         "Status": STATUS_LABELS.get(status, status),
+        "Image": _image_words(issue, place, picture),
     }
     if issue.row.pipeline == "image":
         raw = str(place.image_url or "")
-        values["Image"] = place.description
         values["Image address"] = _INLINE_SVG_TEXT if raw.startswith(_INLINE_SVG) else raw
         return values
     values["Where it shows"] = (
@@ -2226,23 +2363,68 @@ def _place_values(issue: _Issue, place: IssueLocation, number: int) -> _AgentVal
     return values
 
 
+def _picture_row(
+    ws: Worksheet,
+    coordinate: str,
+    place: IssueLocation,
+    picture: Picture | None,
+    values: _AgentValues,
+    number: int,
+) -> None:
+    """Set the height of a place's row, and put its picture under the words of its cell.
+
+    Every row of a sheet with pictures has a set height, also one with no
+    picture (:func:`audit.exports.pictures.add_picture` needs it). Such a row
+    does not grow with its text, as others do, so it is tall enough for the
+    longest text in it, counted on the tall side, and for the picture.
+
+    The alt text says which place the picture is at, not what it shows: that is
+    what the row says is missing or wrong, and the words an AI model suggested
+    for it are in their own column, to check. Nor does it say that the picture
+    opens the original: Google Sheets keeps the alt text and drops the link, so
+    there it would be false.
+    """
+    lines = {
+        name: _wrapped_lines(str(value), _PLACE_WIDTHS[name])
+        for name, value in values.items()
+        if value
+    }
+    height = max(lines.values()) * _LINE_HEIGHT + _ROOM
+    if picture is not None:
+        words = lines.get("Image", 0) * _LINE_HEIGHT + _ROOM
+        height = max(height, words + picture.height_in_points + _ROOM)
+        add_picture(
+            ws,
+            coordinate,
+            picture,
+            alt=f"The image at place {number}.",
+            below=words,
+            link=_original(place),
+        )
+    # Whole points: the preview drops a fraction, and many would add up.
+    ws.row_dimensions[ws[coordinate].row].height = min(_ROW_LIMIT, math.ceil(height))
+
+
 def _fill_places(ws: Worksheet, issue: _Issue, *, table_style: str) -> None:
     """An issue type's own sheet: a title, its counts, then one row for each place.
 
     Every value is written as text or as a number, never as a formula: the
-    page titles, addresses and element code here are the scanned site's.
+    page titles, addresses and element code here are the scanned site's. An
+    image the scan saved is shown in its place's row (:func:`_picture_row`).
     """
     headers: tuple[str, ...] = (
         IMAGE_PLACE_HEADERS if issue.row.pipeline == "image" else PLACE_HEADERS
     )
     if not any(place.suggested_alt for place in issue.places):
         headers = tuple(name for name in headers if name != _SUGGESTED_ALT_HEADER)
+    if issue.row.pipeline != "image" and not issue.has_pictures:
+        headers = tuple(name for name in headers if name != "Image")
     letters = [get_column_letter(column) for column in range(1, len(headers) + 1)]
     for letter, name in zip(letters, headers, strict=True):
         ws.column_dimensions[letter].width = _PLACE_WIDTHS[name]
 
-    # Rows 1 to 3 are single lines with nothing to their right, so the text
-    # runs on across the empty cells and needs no merge.
+    # The rows above the header are single lines with nothing to their right,
+    # so the text runs on across the empty cells and needs no merge.
     _put(ws, "A1", issue.name)
     ws["A1"].font = _ARIAL_TITLE
     _put(ws, "A2", ". ".join(_count_lines(issue)))
@@ -2251,6 +2433,13 @@ def _fill_places(ws: Worksheet, issue: _Issue, *, table_style: str) -> None:
     _put(ws, "A3", f"Go to {LSA_SHEET_ISSUES}")
     _sheet_link(ws, "A3", LSA_SHEET_ISSUES)
     ws["A3"].font = _ARIAL_LINK
+    if issue.has_pictures:
+        _put(ws, "A4", _PICTURES_STAY)
+        ws["A4"].font = _ARIAL
+        # Set, as every row is on a sheet with pictures (:func:`_picture_row`):
+        # one line of 14 point text, then three of 10 point.
+        for row, height in ((1, 18), (2, 15), (3, 15), (4, 15)):
+            ws.row_dimensions[row].height = height
 
     for column, name in enumerate(headers, start=1):
         cell = ws.cell(row=_PLACE_HEADER_ROW, column=column, value=name)
@@ -2261,9 +2450,11 @@ def _fill_places(ws: Worksheet, issue: _Issue, *, table_style: str) -> None:
     ws.row_dimensions[_PLACE_HEADER_ROW].height = _HEADER_HEIGHT
 
     r = _PLACE_HEADER_ROW
-    for number, place in enumerate(issue.places, start=1):
+    for number, (place, picture) in enumerate(
+        zip(issue.places, issue.pictures, strict=True), start=1
+    ):
         r += 1
-        values = _place_values(issue, place, number)
+        values = _place_values(issue, place, number, picture)
         for letter, name in zip(letters, headers, strict=True):
             coordinate = f"{letter}{r}"
             _put(ws, coordinate, values.get(name))
@@ -2271,16 +2462,20 @@ def _fill_places(ws: Worksheet, issue: _Issue, *, table_style: str) -> None:
             cell.font = _ROBOTO
             cell.alignment = _TOP_WRAP
             cell.border = _GRID
-        for name, url in (("Page address", place.page_url), ("Image address", place.image_url)):
-            if name in headers:
+        # "Image address" is text: the image's words and picture are its link.
+        for name, url in (("Page address", place.page_url), ("Image", place.image_url)):
+            if name in headers and values[name]:
                 coordinate = f"{letters[headers.index(name)]}{r}"
                 if _link(ws, coordinate, url):
                     ws[coordinate].font = _ROBOTO_LINK
+        if issue.has_pictures:
+            image_cell = f"{letters[headers.index('Image')]}{r}"
+            _picture_row(ws, image_cell, place, picture, values, number)
 
     # The header stays in view while a person scrolls the places.
     ws.freeze_panes = f"A{_PLACE_HEADER_ROW + 1}"
-    # A sheet exists only for more than TESTER_PLACES places, so the table
-    # always has rows under its header.
+    # An issue type with no place has no sheet, so the table always has rows
+    # under its header.
     table = Table(
         displayName=f"Places{issue.issue_id}", ref=f"A{_PLACE_HEADER_ROW}:{letters[-1]}{r}"
     )
@@ -2610,17 +2805,26 @@ def _about_overview(about: _About, listed: list[_Issue]) -> None:
         about.fact(label, text)
     if any(place.suggested_alt for issue in listed for place in issue.places):
         about.fact("Suggested alt text", "From a local AI model. Check it before you use it.")
+    if any(issue.has_pictures for issue in listed):
+        about.fact(
+            "Pictures",
+            "Small copies the scan saved. The issue type's own sheet has them all. The site may "
+            "have changed since.",
+        )
 
 
-def _about_privacy(about: _About, *, redact: bool) -> None:
+def _about_privacy(about: _About, *, redact: bool, pictures: bool) -> None:
     about.heading("Private details")
     about.fact(
         "This copy",
         "Redacted, as best effort. The REDACTION NOTICE sheet says what it can miss. Check the "
         "file before you share it."
         if redact
-        else "Not redacted. It can hold names, email addresses and words typed into forms.",
+        else "Not redacted. It can hold names, email addresses and words typed into forms."
+        + (" So can its pictures." if pictures else ""),
     )
+    if redact:
+        about.fact("Pictures", "Left out. Private details in a picture cannot be removed.")
     about.fact(
         "Before you give it to an AI agent",
         "An AI agent sends what it reads to its service. Give it a redacted copy: turn on "
@@ -2739,7 +2943,7 @@ def _fill_about(
         (
             "Sheets for one issue type",
             f"{'Every occurrence. ' if with_sheet else 'None in this file. '}Only for more than "
-            f"{TESTER_PLACES} to report.",
+            f"{TESTER_PLACES} confirmed problems, or to show pictures.",
         ),
         (
             f"{LSA_SHEET_CRITERIA}, {LSA_SHEET_CRITERION_LISTS}",
@@ -2772,7 +2976,7 @@ def _fill_about(
         ),
     )
     _about_overview(about, contents.listed)
-    _about_privacy(about, redact=redact)
+    _about_privacy(about, redact=redact, pictures=contents.has_pictures)
     _about_agent(about)
     _about_data(about, conn, scan, scan_row, interaction)
 
@@ -2786,6 +2990,7 @@ def render_lsa_report(
     conn: sqlite3.Connection,
     redact: bool = False,
     ui_base_url: str = DEFAULT_UI_BASE,
+    blob_store: BlobStore | None = None,
 ) -> bytes:
     """Fill the LSA audit report from ``scan`` and return the .xlsx bytes.
 
@@ -2802,6 +3007,9 @@ def render_lsa_report(
 
     ``ui_base_url`` is where this Axcess is served, for each issue type's
     link back to it.
+
+    ``blob_store`` holds the images the scan saved, for the pictures. Without
+    it, and always when ``redact`` is set, the file has none.
     """
     app_base = ui_base_url.rstrip("/")
     if not app_base.endswith("/app"):
@@ -2809,7 +3017,15 @@ def render_lsa_report(
     rules = load_report_rules()
     reference = reference_sheet()
     rows = issues_mod.list_issues(conn, scan.id)
-    contents = _contents(conn, scan.id, rows, rules, reference, redact=redact)
+    contents = _contents(
+        conn,
+        scan.id,
+        rows,
+        rules,
+        reference,
+        redact=redact,
+        pictures=SavedPictures(None if redact else blob_store),
+    )
 
     scan_row = _scan_row(conn, scan.id)
     pages_visited = _pages_visited(conn, scan)
@@ -2876,10 +3092,7 @@ def render_lsa_report(
     wb.properties.creator = "Axcess"
     wb.properties.title = LSA_REPORT
     wb.active = 0
-
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
+    return save_workbook(wb)
 
 
 __all__ = [
