@@ -2630,9 +2630,21 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         ctx,
         base_url=result.url,
         body=result.body,
-        depth=depth + 1,
+        depth=_shortest_depth(ctx, url, depth) + 1,
         extra_urls=result.discovered_urls,
     )
+
+
+def _shortest_depth(ctx: _WorkerContext, url: str, queued_at: int) -> int:
+    """The fewest steps from the start to ``url`` known by now.
+
+    ``queued_at`` is the depth its job was queued with. The sitemaps are read
+    beside the workers, so a page that a link queued at the last depth can
+    turn out, while it waits or loads, to be one step from the start. Its own
+    links are then within the depth limit, and must not be refused as too deep.
+    """
+    known = crawl_coverage.get_known(ctx.conn, scan_id=ctx.scan_id, url=url)
+    return queued_at if known is None else min(queued_at, known.min_depth)
 
 
 # Upper bound on the rendered HTML retained per page (uncompressed bytes).

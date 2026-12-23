@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any, cast
 
 from audit.crawler import orchestrator, url_policy
 from audit.crawler.fetcher import FetchResult
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, _LazyJs, _WorkerContext
+from audit.db import queue
 
 SEED = "https://x.test/docs/"
 
@@ -75,14 +79,53 @@ async def test_a_sitemap_page_reached_by_a_deeper_link_keeps_the_sitemap_depth(
     assert payload["depth"] == orchestrator._SITEMAP_DEPTH
 
 
-def _html(url: str) -> FetchResult:
+def _html(url: str, body: bytes = b"<html><body>Page</body></html>") -> FetchResult:
     return FetchResult(
         url=url,
         status_code=200,
         content_type="text/html",
-        body=b"<html><body>Page</body></html>",
+        body=body,
         retry_after=None,
     )
+
+
+class _Limiter:
+    @asynccontextmanager
+    async def throttle(self, _url: str) -> AsyncIterator[None]:
+        yield
+
+
+async def test_a_sitemap_read_while_a_page_waits_shortens_its_route(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """The sitemaps are read beside the workers, so a link can queue a page at
+    the last depth before the sitemap says it is one step from the start."""
+    scan_id = _scan(tmp_db)
+    ctx = _context(tmp_db, scan_id, max_depth=2, image_extraction_enabled=False)
+    page, child = SEED + "b.html", SEED + "c.html"
+
+    async def fetch(url: str) -> FetchResult:
+        return _html(url, b'<html><body><a href="c.html">Next</a></body></html>')
+
+    ctx.js = None
+    ctx.limiter = cast(Any, _Limiter())
+    ctx.static = cast(Any, SimpleNamespace(fetch=fetch))
+    await orchestrator._consider_url(ctx, page, depth=2, via="link", source=SEED + "a.html")
+    await orchestrator._consider_url(
+        ctx, page, depth=orchestrator._SITEMAP_DEPTH, via="sitemap", source="sitemap"
+    )
+    job = queue.lease(tmp_db, orchestrator.JOB_KIND, 60, scan_id=scan_id)
+    assert job is not None and job.payload["depth"] == 2
+
+    await orchestrator._process_job(ctx, job)
+
+    queued = {
+        payload["url"]: payload["depth"]
+        for payload in map(
+            json.loads, (row[0] for row in tmp_db.execute("SELECT payload_json FROM jobs"))
+        )
+    }
+    assert queued.get(child) == 2
 
 
 def test_a_retried_redirect_is_not_a_duplicate_of_its_own_row(
