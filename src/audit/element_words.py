@@ -11,6 +11,10 @@ Three uses, one reading of the element's code:
 * :func:`opening_tag`: its tag and attributes, for telling whether two
   elements are the same kind (:mod:`audit.repeat_groups`).
 
+The code can stop anywhere, even inside a tag: some checks keep only the first
+240 to 600 characters of an element. A tag, a value or a script that was cut
+off ends where the code does, so no code is ever read as words.
+
 Page text comes out of here. It is untrusted, like the code it came from.
 """
 
@@ -25,10 +29,10 @@ from typing import Any
 MAX_TITLE_LENGTH = 60
 
 _OPENING = re.compile(r"<\s*([a-zA-Z][\w:-]*)\b")
-_ATTRIBUTE = re.compile(r"([\w:-]+)\s*=\s*(['\"])(.*?)\2")
-_TAG = re.compile(r"<[^>]+>")
+_ATTRIBUTE = re.compile(r"([\w:-]+)\s*=\s*(['\"])(.*?)(?:\2|\Z)")
+_TAG = re.compile(r"<[^>]*(?:>|\Z)")
 #: Code a browser never shows as text.
-_NOT_TEXT = re.compile(r"<(script|style|template)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
+_NOT_TEXT = re.compile(r"<(script|style|template)\b.*?(?:</\1\s*>|\Z)", re.IGNORECASE | re.DOTALL)
 _INNER_ALT = re.compile(r"\balt\s*=\s*(['\"])(.*?)\1", re.IGNORECASE)
 #: How Alfa's JSON starts. A CSS selector can start with a bracket too: [href="/"].
 _RECORDED = re.compile(r"\s*\[?\s*\{")
@@ -156,8 +160,9 @@ def element_title(selector: str, html_snippet: str) -> str:
     """What the element says, or what it is when it says nothing. Never empty.
 
     In the order a browser would name it by, as far as the recorded code
-    tells: its label, its text, the alt text of an image inside it, then its
-    kind ("Link"). Not its class, ID or address: those are code, not words.
+    tells: its label, its text, the alt text of an image inside it, its
+    tooltip, then its kind ("Link"). Not its class, ID or address: those are
+    code, not words. Words that were cut off end in "…".
     """
     target = recorded_target(selector)
     if target is not None:
@@ -169,13 +174,16 @@ def element_title(selector: str, html_snippet: str) -> str:
         tag, attrs = str(target.get("name") or "").lower(), recorded_attributes(target)
         text, inner = _recorded_text(target), ""
     else:
-        snippet = _NOT_TEXT.sub(" ", " ".join(html_snippet.split()))
+        code = " ".join(html_snippet.split())
+        if code and not code.endswith((">", "…")):
+            code += "…"
+        snippet = _NOT_TEXT.sub(" ", code)
         tag, attrs = opening_tag(snippet)
         text = _visible_text(snippet)
         inner = next((html.unescape(alt) for _, alt in _INNER_ALT.findall(snippet)), "")
     if tag in {"html", "body"}:
         return _WHOLE_PAGE
-    label = attrs.get("aria-label") or attrs.get("alt") or attrs.get("title")
+    label = attrs.get("aria-label") or attrs.get("alt")
     if tag == "input":
         kind = attrs.get("type", "text").lower()
         says = attrs.get("value", "") if kind in {"button", "submit", "reset"} else ""
@@ -184,7 +192,8 @@ def element_title(selector: str, html_snippet: str) -> str:
         heading = re.fullmatch(r"h([1-6])", tag)
         words = text or inner
         nameless = f"Heading level {heading[1]}" if heading else _NAMELESS.get(tag, "")
-    return title_from(label, words, attrs.get("placeholder")) or nameless or "Part of the page"
+    hints = attrs.get("title"), attrs.get("placeholder")
+    return title_from(label, words, *hints) or nameless or "Part of the page"
 
 
 def describe_element(selector: str, html_snippet: str) -> str:

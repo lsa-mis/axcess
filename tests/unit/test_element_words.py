@@ -26,7 +26,9 @@ from audit.element_words import (
         ('<img src="bus.png" alt="A red bus">', "A red bus"),
         # Its label is what a screen reader says, so it comes before the text.
         ('<a aria-label="Close the menu" href="#">X</a>', "Close the menu"),
+        # Its tooltip only when it says nothing itself.
         ('<a href="/" title="Home page"></a>', "Home page"),
+        ('<a href="/" title="Opens in a new window">Partners</a>', "Partners"),
         ('<input name="mail" placeholder="Your email">', "Your email"),
         ('<input type="submit" value="Send">', "Send"),
         # What a person typed is theirs, not a name for the field.
@@ -44,6 +46,32 @@ from audit.element_words import (
 )
 def test_an_elements_title(code: str, title: str) -> None:
     assert element_title("main > *", code) == title
+
+
+@pytest.mark.parametrize(
+    ("code", "title"),
+    [
+        ('<a class="block" href="/projects"><div class="flex to-', "Link"),
+        ('<p>Partners and <a class="more" href="/fri', "Partners and"),
+        ("<p>Partners and fri", "Partners and fri…"),
+        ('<p title="x">Partners and fri…', "Partners and fri…"),
+        ('<button aria-label="Close the me', "Close the me…"),
+        ('<div>Hi <script>var a = "b', "Hi"),
+        ("<p>Hi</", "Hi"),
+    ],
+)
+def test_code_that_was_cut_off_is_never_a_title(code: str, title: str) -> None:
+    """Some checks keep only the start of an element's code, up to 240 characters or more."""
+    assert element_title("main > *", code) == title
+    assert "<" not in describe_element("main > *", code)
+
+
+def test_a_list_of_classes_that_was_cut_off_is_still_read() -> None:
+    """Without it, two elements of one tag would be one kind, whatever their classes are."""
+    assert opening_tag('<div id="a" class="flex gap-2 to-') == (
+        "div",
+        {"id": "a", "class": "flex gap-2 to-"},
+    )
 
 
 def test_a_long_title_ends_after_a_whole_word() -> None:
