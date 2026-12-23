@@ -121,7 +121,14 @@ export default function AboutRoute() {
         className="flex items-start gap-3 rounded-xs border border-edge bg-umich-blue/10 px-5 py-4 text-sm leading-6 text-fg"
       >
         <Info className="mt-1 h-4 w-4 shrink-0 text-fg-muted" aria-hidden />
-        <p className="max-w-measure">
+        {/* As wide as its box, at the developer's request (2026-12-23): kept
+            to the reading width (``max-w-measure``), the words filled only its
+            left half. The cost is a line of more than 80 characters on a wide
+            screen, the most that SC 1.4.8 Visual Presentation (Level AAA)
+            names. It is two lines there, and they wrap sooner in a narrower
+            window (technique C20). Longer text, such as the introduction
+            above, keeps the reading width. */}
+        <p>
           <strong>Evidence, not a verdict.</strong> Automated and AI-assisted results do not
           prove WCAG conformance, legal compliance, or the accessibility of a whole website.
           They are evidence for an expert to review.
