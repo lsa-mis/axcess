@@ -23,8 +23,11 @@ export function useAiSetup() {
  * Whether AI features are not set up in the desktop app: never, or no longer
  * ("Remove AI features"). False on a shared server, which has no such setup.
  * True until it is known, so what it hides does not appear and go again.
+ * Once known it stays known (``isFetched``, not ``isPending``): what it hides
+ * asks for the setup again when it appears, and where that answers 404 it hid
+ * and appeared without end, asking 500 times a second.
  */
 export function useAiRemoved(): boolean {
-  const { data, isPending } = useQuery(aiSetup);
-  return isPending || data?.current === null;
+  const { data, isFetched } = useQuery(aiSetup);
+  return !isFetched || data?.current === null;
 }

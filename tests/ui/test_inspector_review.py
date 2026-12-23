@@ -548,6 +548,26 @@ async def test_the_answers_stay_under_the_pointer(
     assert len(_reviews(seeded_db[0])) == 3
 
 
+async def test_a_saved_suggestion_asks_about_the_ai_setup_once(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Only the desktop app has an AI setup to ask about; this server answers
+    404. The page hid and showed the saved suggestion without end, asking again
+    each time (2026-12-23)."""
+    base, scan_id = live_server
+    page_id = seed(seeded_db[0], scan_id, CAPTURE, RULE, FINDINGS)
+    _suggest(seeded_db[0], "#one")
+    page = await new_page()
+    asked: list[str] = []
+    page.on("request", lambda one: asked.append(one.url) if "/api/ai/plan" in one.url else None)
+    await page.goto(f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:{RULE}")
+    assistant = _drawer_button(page, "AI analysis assistant")
+    await assistant.wait_for()
+    await page.wait_for_timeout(500)
+    await expect(assistant).to_have_count(1)
+    assert len(asked) <= 2
+
+
 async def test_the_answers_let_go_when_the_reader_scrolls(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
