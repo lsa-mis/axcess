@@ -154,33 +154,25 @@ def test_issue_type_cap_adds_a_cut_short_notice(
     assert f"/app/scans/{scan_id}/issues) by impact" in brief
 
 
-def test_the_cut_short_notice_links_to_the_axcess_that_made_the_brief(
+def test_the_cut_short_notice_offers_no_other_file(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An address, not a command, and one that gives a redacted copy.
+    """A coding agent would open it, and only the brief is made for one.
 
-    The desktop app keeps its own database, and `audit export` reads the one of
-    the folder it runs in. The command could fail there, or export another
-    report with the same number.
+    The JSON keeps element locators whole, so it can hold a private value that
+    the brief takes out. It does not mark scanned text as data either.
     """
     monkeypatch.setattr(fix_brief, "MAX_ISSUE_TYPES", 1)
     scan_id = _scan(tmp_db)
     page = _page(tmp_db, scan_id, "https://shop.example/")
-    _finding(tmp_db, scan_id, page, "rule-shown")
-    _finding(tmp_db, scan_id, page, "rule-left-out")
+    for rule in ("rule-one", "rule-two"):
+        _finding(tmp_db, scan_id, page, rule, target='input[data-owner="owner@example.org"]')
 
-    brief = render_fix_brief(
-        collect_scan(tmp_db, scan_id),
-        conn=tmp_db,
-        ui_base_url="http://127.0.0.1:49152",
-        generated_at=WHEN,
-    )
+    brief = _brief(tmp_db, scan_id)
 
-    assert (
-        f"(http://127.0.0.1:49152/api/scans/{scan_id}/export/json"
-        "?redact=true&draft=acknowledged). It is a redacted copy too." in brief
-    )
-    assert "audit export" not in brief
+    assert "**Cut short:** this brief shows 1 of 2 open issue types." in brief
+    assert "owner@example.org" not in brief
+    assert "/export/" not in brief and "audit export" not in brief
 
 
 def test_total_size_cap_stops_adding_issue_types(
@@ -722,8 +714,8 @@ def test_checks_data_is_redacted_and_cut_like_other_scanned_values(
 def test_the_checks_data_counts_toward_the_size_cap(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Room for the fixed part (about 17,000 characters) and three issue types.
-    cap = 24_000
+    # Room for the fixed part (about 15,000 characters) and a few issue types.
+    cap = 19_000
     monkeypatch.setattr(fix_brief, "MAX_BRIEF_CHARS", cap)
     scan_id = _scan(tmp_db)
     for number in range(30):
