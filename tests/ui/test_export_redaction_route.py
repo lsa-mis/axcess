@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from support.xlsx_pictures import pictures_in
 
+from audit.exports import fix_brief
 from audit.exports.redaction import REDACTION_NOTICE
 from audit.occurrence_reviews import save_review
 
@@ -150,6 +152,29 @@ def test_redacted_json_is_still_valid_and_marked(
     assert finding["html_snippet"] == (
         '<input name="card" value="[redacted]" data-owner="[redacted email]">'
     )
+
+
+def test_the_address_in_a_cut_short_brief_gives_a_redacted_copy(
+    client: TestClient, seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The brief sends an AI agent there for the issue types it leaves out.
+
+    So the address has to work as written, for this report, and must not hand
+    over what the brief itself redacts.
+    """
+    db_path, _, scan_id = seeded_db
+    _seed_private_details(db_path, scan_id)
+    monkeypatch.setattr(fix_brief, "MAX_ISSUE_TYPES", 1)
+
+    brief = client.get(f"/api/scans/{scan_id}/export/brief", params={"draft": "acknowledged"})
+    address = re.search(r"\((http://testserver/api/\S+)\)", brief.text)
+    assert address is not None, brief.text
+    response = client.get(address[1])
+
+    assert response.status_code == 200, response.text
+    assert response.headers["X-Axcess-Export-Redaction"] == "best-effort"
+    assert response.json()["scan"]["id"] == scan_id
+    assert _FIELD_VALUE not in response.text
 
 
 def test_lsa_audit_report_holds_no_screenshots(
