@@ -163,7 +163,10 @@ async def test_the_count_follows_a_review_without_a_reload(
     # element under Manual review."
     await page.get_by_role("rowheader").get_by_role("link", name="Edge case").click()
     await page.wait_for_url("**/issues/axe*")
-    await page.get_by_role("main").get_by_role("table").get_by_role("link").first.click()
+    # The address changes before the screen does. Until the issue type's page has
+    # loaded, the list is still shown, so "the first link" was sometimes the one
+    # just pressed. These words are only on the new page's links.
+    await page.get_by_role("link", name="opens the saved copy with this issue").first.click()
     await page.wait_for_url("**/inspect**")
     await open_manual_review(page)
     await page.get_by_role("button", name="Review this element").click()
