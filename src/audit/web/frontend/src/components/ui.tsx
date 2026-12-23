@@ -4,6 +4,7 @@ import { createElement, forwardRef, useEffect, useId, useLayoutEffect, useRef, u
 import { Check, ChevronDown, ChevronRight, ScanEye } from "lucide-react";
 import { Link } from "react-router";
 import { cn } from "../lib/cn";
+import { inAppPath } from "../lib/webAddress";
 import type { Severity, FindingStatus, ScanStatus } from "../api/types";
 import {
   OPENS_NEW_WINDOW,
@@ -1505,7 +1506,7 @@ export function Select({
  * absolute in-app paths, so there is nothing to gain by decorating one.
  */
 export function withReturnTrail(to: string, origin?: string, backTo?: string): string {
-  if (!origin || !backTo || !to.startsWith("/") || to.startsWith("//")) return to;
+  if (!origin || !backTo || !inAppPath(to)) return to;
   const [beforeHash, ...hashParts] = to.split("#");
   const hash = hashParts.length ? `#${hashParts.join("#")}` : "";
   const [path, query = ""] = beforeHash.split("?");

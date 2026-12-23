@@ -1641,6 +1641,20 @@ def build_search_explorer(
     )
 
 
+@dataclass(slots=True)
+class _PageLinks:
+    """The links of one visited page, and how deep the page is."""
+
+    # The page's own address, and the one it sent the browser to, if any.
+    addresses: tuple[str, ...]
+    # The depth its job was queued with, then the one its links were last
+    # followed from.
+    depth: int
+    # Where the links were read, for the log.
+    source: str
+    links: tuple[str, ...]
+
+
 @dataclass
 class _WorkerContext:
     conn: sqlite3.Connection
@@ -1683,6 +1697,10 @@ class _WorkerContext:
     sitemap_read: asyncio.Event = field(default_factory=lambda: _set_event())
     sitemap_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     sitemap_queued: bool = False
+    # Pages visited before the sitemaps had been read (_follow_nearer_pages),
+    # and the addresses they link to, each once: a menu is on every page.
+    before_sitemap: list[_PageLinks] = field(default_factory=list)
+    kept_links: dict[str, str] = field(default_factory=dict)
     # Whether the site can still be reached. A page that fails to load is
     # checked against it before it is recorded; when the site cannot be
     # reached the page goes back to the queue and the workers wait
@@ -2278,7 +2296,14 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                     await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(static_exc))
                     ctx.summary.errors += 1
-                    _record_page(ctx, url, status_code=None, result=None, render_mode="static")
+                    _record_page(
+                        ctx,
+                        url,
+                        status_code=None,
+                        result=None,
+                        render_mode="static",
+                        depth=depth,
+                    )
                     return
             render_mode = "static"
     else:
@@ -2311,7 +2336,14 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                         error_type=type(exc).__name__,
                     )
                     ctx.summary.errors += 1
-                    _record_page(ctx, url, status_code=None, result=None, render_mode="js")
+                    _record_page(
+                        ctx,
+                        url,
+                        status_code=None,
+                        result=None,
+                        render_mode="js",
+                        depth=depth,
+                    )
                     return
             else:
                 try:
@@ -2320,7 +2352,14 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                     await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(exc))
                     ctx.summary.errors += 1
-                    _record_page(ctx, url, status_code=None, result=None, render_mode="static")
+                    _record_page(
+                        ctx,
+                        url,
+                        status_code=None,
+                        result=None,
+                        render_mode="static",
+                        depth=depth,
+                    )
                     return
                 render_mode = "static"
 
@@ -2347,7 +2386,12 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         return
 
     page_id = _record_page(
-        ctx, url, status_code=result.status_code, result=result, render_mode=render_mode
+        ctx,
+        url,
+        status_code=result.status_code,
+        result=result,
+        render_mode=render_mode,
+        depth=depth,
     )
     ctx.summary.pages_fetched += 1
     # The site answered, so a later failure may mean the connection is lost.
@@ -2384,9 +2428,10 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             complete=render_mode == "static",
         )
     redirected = bool(result.url and result.url != url)
+    landing: str | None = None
     if redirected:
         ctx.summary.pages_redirected += 1
-        _mark_landing_visited(ctx, result.url, depth=depth)
+        landing = _mark_landing_visited(ctx, result.url, depth=depth)
     auth_wall = bool(
         result.is_html and looks_like_authentication_page(result.url or url, result.body)
     )
@@ -2626,13 +2671,34 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     # then, but they are recorded, so the report can count the pages it knew
     # of and did not visit instead of silently stopping at the limit
     # (_consider_url applies both limits).
-    await _enqueue_children(
-        ctx,
-        base_url=result.url,
-        body=result.body,
-        depth=depth + 1,
-        extra_urls=result.discovered_urls,
+    page = _PageLinks(
+        addresses=(url,) if landing is None else (url, landing),
+        depth=depth,
+        source=result.url,
+        links=_links_on(result),
     )
+    # The sitemaps put no page nearer than _SITEMAP_DEPTH, so one that near
+    # needs no second look.
+    if depth > _SITEMAP_DEPTH and not ctx.sitemap_read.is_set():
+        page.links = tuple(ctx.kept_links.setdefault(link, link) for link in page.links)
+        ctx.before_sitemap.append(page)
+    await _enqueue_children(ctx, page)
+
+
+def _shortest_depth(ctx: _WorkerContext, page: _PageLinks) -> int:
+    """The fewest steps from the start to ``page`` known by now.
+
+    The sitemaps are read beside the workers, so a page that a link queued at
+    the last depth can turn out, while it waits or loads, to be one step from
+    the start. Its own links are then within the depth limit, and must not be
+    refused as too deep. The same holds when the page sent the browser on, and
+    the sitemap lists the address it ended at.
+    """
+    known = [
+        crawl_coverage.get_known(ctx.conn, scan_id=ctx.scan_id, url=address)
+        for address in page.addresses
+    ]
+    return min([page.depth, *(state.min_depth for state in known if state is not None)])
 
 
 # Upper bound on the rendered HTML retained per page (uncompressed bytes).
@@ -2663,6 +2729,7 @@ def _record_page(
     status_code: int | None,
     result: FetchResult | None,
     render_mode: str,
+    depth: int,
 ) -> int | None:
     title = _extract_title(result.body) if result and result.is_html else None
     html_hash = hashlib.sha256(result.body).hexdigest() if result and result.body else None
@@ -2694,7 +2761,9 @@ def _record_page(
         html_hash=html_hash,
         rendered_html=rendered_html,
     )
-    crawl_coverage.set_outcome(ctx.conn, scan_id=ctx.scan_id, url=url, outcome="visited")
+    crawl_coverage.set_outcome(
+        ctx.conn, scan_id=ctx.scan_id, url=url, outcome="visited", depth=depth
+    )
     if ctx.config.store_rendered_html:
         # The saved copy's CSS goes with the saved copy: none when the copy
         # was not kept (too large, not HTML), and a re-fetch replaces it.
@@ -2751,33 +2820,50 @@ def _extract_title(body: bytes) -> str | None:
     return text or None
 
 
-async def _enqueue_children(
-    ctx: _WorkerContext,
-    *,
-    base_url: str,
-    body: bytes,
-    depth: int,
-    extra_urls: tuple[str, ...] = (),
-) -> None:
-    """Record every address the page leads to, and queue the ones to visit.
+def _links_on(result: FetchResult) -> tuple[str, ...]:
+    """Every address the page leads to, each once.
 
     Reads links, image-map areas and button-only navigation from the page
     (see ``audit.crawler.links``), plus the addresses Click-Through or search
-    revealed in the browser. Called even at the depth or page limit: the
-    addresses are then recorded, not queued (``_consider_url``).
+    revealed in the browser.
     """
-    seen: set[str] = set()
-    for href in [*discover_links(base_url, body), *extra_urls[:1000]]:
+    found: dict[str, None] = {}
+    for href in [*discover_links(result.url, result.body), *result.discovered_urls[:1000]]:
         if not href:
             continue
         try:
-            normalized = url_policy.normalize(urljoin(base_url, href))
+            found[url_policy.normalize(urljoin(result.url, href))] = None
         except ValueError:
             continue
-        if normalized in seen:
-            continue
-        seen.add(normalized)
-        await _consider_url(ctx, normalized, depth=depth, via="link", source=base_url)
+    return tuple(found)
+
+
+async def _enqueue_children(ctx: _WorkerContext, page: _PageLinks) -> None:
+    """Record every address the page leads to, and queue the ones to visit.
+
+    Called even at the depth or page limit: the addresses are then recorded,
+    not queued (``_consider_url``). Calling it again for the same page queues
+    nothing twice.
+    """
+    page.depth = _shortest_depth(ctx, page)
+    for link in page.links:
+        await _consider_url(ctx, link, depth=page.depth + 1, via="link", source=page.source)
+
+
+async def _follow_nearer_pages(ctx: _WorkerContext) -> None:
+    """Follow the links of pages again that turned out to be nearer to the start.
+
+    The first pages are visited while the sitemaps are still being read. When
+    these put such a page nearer, its links are nearer too, and so are the
+    pages behind them, visited or not: some were refused as too deep and are
+    within the limit after all. Each turn lowers a depth, so this ends. No page
+    is loaded again.
+    """
+    while nearer := [
+        page for page in ctx.before_sitemap if _shortest_depth(ctx, page) < page.depth
+    ]:
+        for page in nearer:
+            await _enqueue_children(ctx, page)
 
 
 async def _consider_url(
@@ -2884,6 +2970,9 @@ async def _read_sitemap_pages(
     page. Each sitemap file takes its own turn of the host's rate limit, like
     a page. A failure here only loses the sitemap; the crawl goes on from
     links. ``ctx.sitemap_read`` is set however it ends.
+
+    What the sitemaps list can put pages visited by then nearer to the start,
+    so their links are looked at once more (``_follow_nearer_pages``).
     """
     try:
         info = await ctx.robots.get_info(seed_url)
@@ -2906,10 +2995,14 @@ async def _read_sitemap_pages(
                 new += 1
         ctx.summary.pages_from_sitemap += new
         log.info("crawl.sitemaps_read", listed=len(urls), new=new)
+        await _follow_nearer_pages(ctx)
     except Exception as exc:
         log.warning("crawl.sitemap_failed", error_type=type(exc).__name__)
     finally:
+        # At once after the last look, so no page visited in between is missed.
         ctx.sitemap_read.set()
+        ctx.before_sitemap.clear()
+        ctx.kept_links.clear()
 
 
 def _reads_sitemaps(config: CrawlConfig) -> bool:
@@ -3069,19 +3162,24 @@ def _skip_duplicate(
     )
 
 
-def _mark_landing_visited(ctx: _WorkerContext, landed: str, *, depth: int) -> None:
-    """Record where a redirect landed as visited, so it is not fetched again."""
+def _mark_landing_visited(ctx: _WorkerContext, landed: str, *, depth: int) -> str | None:
+    """Record where a redirect landed as visited, so it is not fetched again.
+
+    Returns the address it is recorded under, or None when that is not a page
+    of this scan.
+    """
     try:
         normalized = url_policy.normalize(landed)
     except ValueError:
-        return
+        return None
     if not url_policy.is_in_scope(
         normalized, ctx.scope, allow_subdomains=ctx.config.allow_subdomains
     ):
-        return
+        return None
     crawl_coverage.set_outcome(
         ctx.conn, scan_id=ctx.scan_id, url=normalized, outcome="visited", depth=depth
     )
+    return normalized
 
 
 def _count_unvisited(ctx: _WorkerContext) -> None:

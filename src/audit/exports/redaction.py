@@ -305,6 +305,10 @@ def redact_url(url: str) -> str:
         query = _redact_query(query)
     if hash_sep:
         fragment = _redact_query(fragment) if "=" in fragment else _redact_patterns(fragment)
+        # "#/me?token=..." is an address too, on a site that keeps its pages
+        # there, so each side of the "?" is read again by itself. Second,
+        # because a "?" can also be a part of a secret, which is gone by now.
+        fragment = "?".join(_redact_query(part) for part in fragment.split("?"))
     return f"{scheme}{authority}{path}{query_sep}{query}{hash_sep}{fragment}"
 
 

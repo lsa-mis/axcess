@@ -19,6 +19,10 @@ The details are in
 You need: a keyboard, and a web page with a button that opens a dialog. Do
 not use the mouse once you start.
 
+**On a real site, do not press a control that sends, buys, changes or deletes
+something.** Try those only on a [practice page](#practice-pages) or a test
+copy of the site. Write down which ones you left out.
+
 1. Load the page. Click once on an empty part of the page, then put the
    mouse aside.
 2. Press **Tab** until the button that opens the dialog is highlighted.
@@ -30,8 +34,8 @@ not use the mouse once you start.
 | A. Focus moves in | Look at the screen right after the dialog opens. | The highlight (focus) is inside the dialog, on its first control or its heading. | 2.4.3 Focus Order |
 | B. Tab stays inside | Press **Tab** about 10 times. | The highlight moves through the dialog's controls and goes back to the first one. It never lands on the page behind the dialog, and never disappears. | 2.4.3 Focus Order |
 | C. Order makes sense | Watch the order while you press Tab. | It follows the order you read the dialog: top to bottom, left to right. | 2.4.3 Focus Order |
-| D. Backwards works | Press **Shift+Tab** a few times. | The highlight moves backwards through the same controls. | 2.1.2 No Keyboard Trap |
-| E. Every control works | On each control, press **Enter** (or **Space** for check boxes). | Each one does what it would do with a click. | 2.1.1 Keyboard |
+| D. Backwards works | Press **Shift+Tab** a few times. | The highlight moves backwards through the same controls. | 2.4.3 Focus Order, if it goes to the page behind the dialog. If it only stops moving, that is not a WCAG failure on its own: step H tells you if you are trapped. |
+| E. Every control works | On each control that is safe to press (see above), press **Enter** (or **Space** for check boxes). | Each one does what it would do with a click. | 2.1.1 Keyboard |
 | F. Escape closes | Open the dialog again. Press **Escape**. | The dialog closes. | Recommended pattern, not a WCAG failure on its own |
 | G. Focus comes back | Look at the screen right after the dialog closes. | The highlight is on the button you used to open it. | 2.4.3 Focus Order |
 | H. You can always leave | If the dialog has no Escape, find another way out with only the keyboard (a Close button, for example). | There is at least one way out. If there is none, and Tab and Shift+Tab are stuck, you are trapped. | 2.1.2 No Keyboard Trap (serious: report it first) |

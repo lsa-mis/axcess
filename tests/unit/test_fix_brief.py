@@ -38,11 +38,12 @@ def _scan(conn: sqlite3.Connection, seed: str = "https://shop.example/") -> int:
     return int(cur.lastrowid or 0)
 
 
-def _page(conn: sqlite3.Connection, scan_id: int, url: str) -> int:
+def _page(conn: sqlite3.Connection, scan_id: int, url: str, *, final_url: str | None = None) -> int:
     return repo.upsert_page(
         conn,
         scan_id=scan_id,
         url_normalized=url,
+        final_url=final_url,
         status_code=200,
         title="Page",
         render_mode="js",
@@ -711,11 +712,63 @@ def test_checks_data_is_redacted_and_cut_like_other_scanned_values(
     assert "Its element locator was cut short or redacted" in brief
 
 
+def test_a_page_that_sent_the_scan_on_is_checked_where_it_ended(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """PR #58 review: the script must know a page's own redirect from a new one."""
+    scan_id = _scan(tmp_db)
+    moved = _page(
+        tmp_db,
+        scan_id,
+        "https://shop.example/",
+        final_url="https://www.shop.example/en/",
+    )
+    private = _page(
+        tmp_db,
+        scan_id,
+        "https://shop.example/cart",
+        final_url="https://shop.example/sign-in?token=abc123secretvalue",
+    )
+    stayed = _page(
+        tmp_db,
+        scan_id,
+        "http://shop.example/about",
+        final_url="https://shop.example/about/",
+    )
+    placed = _page(
+        tmp_db,
+        scan_id,
+        "https://shop.example/help",
+        final_url="https://shop.example/help#main",
+    )
+    _finding(tmp_db, scan_id, moved, "label", impact="critical")
+    _finding(tmp_db, scan_id, private, "image-alt", impact="serious")
+    _finding(tmp_db, scan_id, stayed, "link-name", impact="moderate")
+    _finding(tmp_db, scan_id, placed, "region", impact="minor")
+
+    brief = _brief(tmp_db, scan_id)
+
+    places = axcess_check.load_checks(brief)["places"]
+    # The problem was found where the page ended, so that is what gets checked.
+    assert places["1.1"]["page"] == "https://www.shop.example/en/"
+    assert places["1.1"]["page_exact"] is True
+    # Where it ended is redacted. The first address could show another page by
+    # now, so the script does not check that one in its place (PR #99 review).
+    assert places["2.1"]["page_exact"] is False
+    assert "abc123secretvalue" not in brief
+    # The same page, so the brief has no word on it. Its address is exact too.
+    assert places["3.1"]["page"] == "https://shop.example/about/"
+    assert places["3.1"]["page_exact"] is True
+    # On some sites the part after the "#" is the page, so it is kept.
+    assert places["4.1"]["page"] == "https://shop.example/help#main"
+    assert brief.count("the page sent the scan to another address") == 2
+
+
 def test_the_checks_data_counts_toward_the_size_cap(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Room for the fixed part (about 15,000 characters) and a few issue types.
-    cap = 19_000
+    # Room for the fixed part (about 17,000 characters) and a few issue types.
+    cap = 21_000
     monkeypatch.setattr(fix_brief, "MAX_BRIEF_CHARS", cap)
     scan_id = _scan(tmp_db)
     for number in range(30):
@@ -774,11 +827,85 @@ def test_the_script_helpers_match_how_axcess_saved_locators() -> None:
     assert axcess_check.target_text([]) == "(unknown)"
     assert (
         axcess_check.with_origin("https://shop.example/a/b?x=1#top", "http://127.0.0.1:8000")
-        == "http://127.0.0.1:8000/a/b?x=1"
+        == "http://127.0.0.1:8000/a/b?x=1#top"
     )
     assert axcess_check.with_origin("https://shop.example/a", None) == "https://shop.example/a"
     with pytest.raises(KeyError):
         axcess_check.pick({"places": {"1.1": {}}}, "2")
+
+
+@pytest.mark.parametrize(
+    ("scanned", "on_the_copy"),
+    [
+        ("https://shop.example/#/checkout", "http://127.0.0.1:8000/#/checkout"),
+        ("https://shop.example/app#!/cart?step=2", "http://127.0.0.1:8000/app#!/cart?step=2"),
+        # Where a sign-in ended. A scan keeps no other part of this form.
+        ("https://shop.example/#my-courses", "http://127.0.0.1:8000/#my-courses"),
+    ],
+)
+def test_the_part_after_the_hash_is_kept_on_another_origin(scanned: str, on_the_copy: str) -> None:
+    """PR #58 and #99 reviews: on such a site that part is the page."""
+    assert axcess_check.with_origin(scanned, "http://127.0.0.1:8000") == on_the_copy
+
+
+@pytest.mark.parametrize(
+    ("opened", "wanted"),
+    [
+        ("https://shop.example/a", "http://shop.example/a"),
+        ("https://shop.example/a/", "https://shop.example/a"),
+        ("https://shop.example/", "https://shop.example"),
+        ("https://shop.example/caf%C3%A9", "https://shop.example/café"),
+        ("https://shop.example/%7Ean%e9", "https://shop.example/~an%E9"),
+        ("https://shop.example/a?y=2&x=1", "https://shop.example/a?x=1&y=2"),
+        ("https://shop.example:443/a", "http://shop.example:80/a"),
+        ("https://shop.example/#/", "https://shop.example/"),
+        ("http://127.0.0.1:8000/#/cart/", "http://127.0.0.1:8000/#/cart"),
+        ("https://shop.example/#my-courses", "https://shop.example/#my-courses"),
+    ],
+)
+def test_one_page_written_two_ways_is_the_same_page(opened: str, wanted: str) -> None:
+    assert axcess_check.same_page(opened, wanted)
+    assert axcess_check.same_page(wanted, opened)
+
+
+@pytest.mark.parametrize(
+    ("opened", "wanted"),
+    [
+        ("https://shop.example/sign-in", "https://shop.example/account"),
+        ("https://sign-in.example/account", "https://shop.example/account"),
+        ("https://shop.example/account", "http://127.0.0.1:8000/account"),
+        ("http://127.0.0.1:8001/account", "http://127.0.0.1:8000/account"),
+        ("https://shop.example/index.php?page=sign-in", "https://shop.example/index.php"),
+        ("https://shop.example/index.php?page=sign-in", "https://shop.example/index.php?page=me"),
+        ("https://shop.example/#/sign-in", "https://shop.example/#/account"),
+        ("https://shop.example/#/sign-in", "https://shop.example/"),
+        ("https://shop.example/#sign-in", "https://shop.example/#my-courses"),
+        ("https://shop.example/#sign-in", "https://shop.example/"),
+        # Bytes that are no UTF-8 text, as on an older site.
+        ("https://shop.example/caf%F1", "https://shop.example/caf%E9"),
+        ("https://shop.example/?name=%F1", "https://shop.example/?name=%E9"),
+        ("https://shop.example/a/b", "https://shop.example/a%2Fb"),
+        ("http://shop.example:443/a", "http://shop.example/a"),
+        ("https://shop.example/a?tag=2&tag=1", "https://shop.example/a?tag=1&tag=2"),
+    ],
+)
+def test_a_page_the_browser_was_sent_to_is_another_page(opened: str, wanted: str) -> None:
+    """PR #58 and #99 reviews: only the page that was asked for is ever judged."""
+    assert not axcess_check.same_page(opened, wanted)
+    assert not axcess_check.same_page(wanted, opened)
+
+
+@pytest.mark.parametrize(
+    ("address", "printed"),
+    [
+        ("https://shop.example/sign-in?code=4711&next=%2Fme", "https://shop.example"),
+        ("https://shop.example/records/550e8400-e29b-41d4-a716", "https://shop.example"),
+        ("https://sam:secret@sign-in.example:8443/#/me", "https://sign-in.example:8443"),
+    ],
+)
+def test_only_the_site_the_browser_was_sent_to_is_printed(address: str, printed: str) -> None:
+    """PR #99 review: the rest is private text the brief itself would redact."""
+    assert axcess_check.site_of(address) == printed
 
 
 # --- The check script's verdicts (PR #60 review) ------------------------------

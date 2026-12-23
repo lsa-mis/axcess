@@ -124,27 +124,17 @@ export default function IssuesRoute() {
 
   const scanQuery = useScanQuery(id);
   const issuesQuery = useQuery({
-    // Ordering is done here, not by the server: every row is already in
-    // hand, and the column headers can then sort by any column in either
-    // direction instead of the four orders the API offers.
-    queryKey: ["issues", id, conformance, lane, findingType, q],
-    queryFn: () =>
-      api.listIssues(id, {
-        conformance,
-        review_lane: lane,
-        finding_type: findingType,
-        q,
-        sort: "priority_desc",
-      }),
+    ...issueRowsQuery(id, conformance, lane, findingType, q),
     placeholderData: (previous, query) => query?.queryKey[1] === id ? keepPreviousData(previous) : undefined,
     enabled: Number.isFinite(id),
   });
-  // The summary above the table describes the whole report, so it needs the
-  // unfiltered rows. Unfiltered, the table's own response is exactly that;
-  // only a filtered table needs the second request.
-  const summaryQuery = useQuery({
-    queryKey: ["issues", id, "workspace-summary"],
-    queryFn: () => api.listIssues(id),
+  // "What was checked", under the table, counts the whole report, so it needs
+  // the unfiltered rows. Unfiltered, the table's own response is exactly
+  // that; only a filtered table needs the second request. It is the
+  // unfiltered table's own query, so a reader who loaded the whole table and
+  // then filtered it keeps those rows even if this request fails.
+  const wholeReportQuery = useQuery({
+    ...issueRowsQuery(id),
     enabled: Number.isFinite(id) && hasFilter,
   });
 
@@ -236,7 +226,7 @@ export default function IssuesRoute() {
 
   const scan = scanQuery.data;
   const data = issuesQuery.data;
-  const summaryRows = hasFilter ? summaryQuery.data?.rows : data.rows;
+  const wholeReportRows = hasFilter ? wholeReportQuery.data?.rows : data.rows;
   const onSort = (next: SortState) => setParam("sort", serializeSort(next));
   const exportMenu = (
     <ExportMenu
@@ -401,7 +391,11 @@ export default function IssuesRoute() {
           the numbers with nothing to step over. Why, and what keeps the
           limit in view, is on ReportCoverageNote. */}
       <ReportNotes className="mt-8">
-        <ReportCoverageNote scan={scan} rows={summaryRows} />
+        <ReportCoverageNote
+          scan={scan}
+          rows={wholeReportRows}
+          rowsFailed={!wholeReportRows && wholeReportQuery.isError}
+        />
         <ReportScanNote scan={scan} />
         <IssueGlossary />
         {/* Last, after everything a reviewer reads: see ReportDangerZone. */}
@@ -528,6 +522,27 @@ const CONFORMANCE_LEVELS = ["A", "AA", "AAA", "BP"] as const satisfies readonly 
 function parseList(raw: string | null, allowed: readonly string[]): string {
   const on = new Set(splitFilter(raw ?? ""));
   return allowed.filter((value) => on.has(value)).join(",");
+}
+
+/**
+ * The issue table's rows for these filters; "" is no filter.
+ *
+ * Ordering is done here, not by the server: every row is already in hand,
+ * and the column headers can then sort by any column in either direction
+ * instead of the four orders the API offers.
+ */
+function issueRowsQuery(id: number, conformance = "", lane = "", findingType = "", q = "") {
+  return {
+    queryKey: ["issues", id, conformance, lane, findingType, q],
+    queryFn: () =>
+      api.listIssues(id, {
+        conformance,
+        review_lane: lane,
+        finding_type: findingType,
+        q,
+        sort: "priority_desc",
+      }),
+  };
 }
 
 const COLUMNS = [

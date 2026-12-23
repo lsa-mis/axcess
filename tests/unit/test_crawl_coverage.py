@@ -60,8 +60,8 @@ def test_repeat_sightings_widen_what_is_known(tmp_db: sqlite3.Connection) -> Non
 def test_visited_is_never_replaced(tmp_db: sqlite3.Connection) -> None:
     scan_id = _scan(tmp_db)
     url = BASE + "a.html"
-    crawl_coverage.set_outcome(tmp_db, scan_id=scan_id, url=url, outcome="visited")
-    crawl_coverage.set_outcome(tmp_db, scan_id=scan_id, url=url, outcome="blocked")
+    crawl_coverage.set_outcome(tmp_db, scan_id=scan_id, url=url, outcome="visited", depth=0)
+    crawl_coverage.set_outcome(tmp_db, scan_id=scan_id, url=url, outcome="blocked", depth=0)
     known = crawl_coverage.get_known(tmp_db, scan_id=scan_id, url=url)
     assert known is not None and known.outcome == "visited"
 
@@ -70,7 +70,7 @@ def test_finalize_counts_each_reason(tmp_db: sqlite3.Connection) -> None:
     scan_id = _scan(tmp_db)
     note = crawl_coverage.note_known
     note(tmp_db, scan_id=scan_id, url=BASE, depth=0, via="link")
-    crawl_coverage.set_outcome(tmp_db, scan_id=scan_id, url=BASE, outcome="visited")
+    crawl_coverage.set_outcome(tmp_db, scan_id=scan_id, url=BASE, outcome="visited", depth=0)
     note(tmp_db, scan_id=scan_id, url=BASE + "waiting.html", depth=2, via="link")
     note(tmp_db, scan_id=scan_id, url=BASE + "deep.html", depth=11, via="link")
     crawl_coverage.set_outcome(
@@ -114,16 +114,20 @@ def test_pages_found_counts_pages_visited_and_failed_once(tmp_db: sqlite3.Connec
     for name in ("a.html", "landing.html", "broken.html", "saved-error.html"):
         crawl_coverage.note_known(tmp_db, scan_id=scan_id, url=BASE + name, depth=1, via="link")
     _page(tmp_db, scan_id, BASE + "a.html")
-    crawl_coverage.set_outcome(tmp_db, scan_id=scan_id, url=BASE + "a.html", outcome="visited")
+    crawl_coverage.set_outcome(
+        tmp_db, scan_id=scan_id, url=BASE + "a.html", outcome="visited", depth=0
+    )
     # A redirect's landing address is marked visited but has no page row of
     # its own: it is the page saved under the address that led to it.
     crawl_coverage.set_outcome(
-        tmp_db, scan_id=scan_id, url=BASE + "landing.html", outcome="visited"
+        tmp_db, scan_id=scan_id, url=BASE + "landing.html", outcome="visited", depth=0
     )
-    crawl_coverage.set_outcome(tmp_db, scan_id=scan_id, url=BASE + "broken.html", outcome="failed")
+    crawl_coverage.set_outcome(
+        tmp_db, scan_id=scan_id, url=BASE + "broken.html", outcome="failed", depth=0
+    )
     _page(tmp_db, scan_id, BASE + "saved-error.html")
     crawl_coverage.set_outcome(
-        tmp_db, scan_id=scan_id, url=BASE + "saved-error.html", outcome="failed"
+        tmp_db, scan_id=scan_id, url=BASE + "saved-error.html", outcome="failed", depth=0
     )
 
     crawl_coverage.finalize(tmp_db, scan_id=scan_id, max_depth=10, page_limit_reached=False)
@@ -139,7 +143,9 @@ def test_sitemap_not_visited_keeps_the_sitemap_order(tmp_db: sqlite3.Connection)
     scan_id = _scan(tmp_db)
     for name in ("c.html", "a.html", "b.html"):
         crawl_coverage.note_known(tmp_db, scan_id=scan_id, url=BASE + name, depth=1, via="sitemap")
-    crawl_coverage.set_outcome(tmp_db, scan_id=scan_id, url=BASE + "a.html", outcome="visited")
+    crawl_coverage.set_outcome(
+        tmp_db, scan_id=scan_id, url=BASE + "a.html", outcome="visited", depth=0
+    )
     crawl_coverage.note_known(
         tmp_db, scan_id=scan_id, url=BASE + "linked.html", depth=1, via="link"
     )

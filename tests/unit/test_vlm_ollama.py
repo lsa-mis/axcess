@@ -247,3 +247,22 @@ async def test_classify_sends_a_jpeg_or_png_image_with_the_same_bytes() -> None:
 
     sent = [json.loads(call.request.content)["images"][0] for call in route.calls]
     assert sent == [base64.b64encode(png).decode("ascii"), base64.b64encode(jpeg).decode("ascii")]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_classify_does_not_send_a_picture_too_large_to_read() -> None:
+    """12,000 x 12,000 pixels in a file of 17 KB. Axcess does not unpack it
+    (audit.image_decode), so the model service is not asked to either."""
+    from PIL import Image
+
+    huge = io.BytesIO()
+    Image.new("1", (12_000, 12_000)).save(huge, format="PNG")
+    async with httpx.AsyncClient() as client:
+        provider = OllamaProvider(client, model=MODEL, base_url=BASE)
+        with (
+            pytest.warns(Image.DecompressionBombWarning),
+            pytest.raises(VlmError, match="12000 x 12000 pixels"),
+        ):
+            await provider.classify(huge.getvalue(), "image/png", _ctx())
+    assert not respx.calls

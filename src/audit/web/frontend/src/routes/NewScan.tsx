@@ -17,7 +17,6 @@ import {
   settingsFromSnapshot,
   toLocalLoginPayload,
   validateScan,
-  mayBePattern,
   withAddressRules,
   type FieldError,
   type FieldKey,
@@ -26,6 +25,7 @@ import {
 } from "../components/newScan/scanPolicy";
 import { useScopePreview } from "../components/newScan/useScopePreview";
 import { CUSTOM_USER_AGENT_CHOICE } from "../components/newScan/userAgents";
+import { withScheme } from "../lib/webAddress";
 
 const FIELD_IDS = {
   url: "scan-url",
@@ -501,15 +501,21 @@ export default function NewScanRoute() {
     // An address with wildcards that names no one site needs "Site to start
     // at". The server decides what a pattern is (the browser cannot parse
     // "?" or "[" in a site name), so its answer, already on screen under the
-    // address, names the field here. The server checks again on Start.
-    // An empty box is "missing" whatever the last answer said: that answer
-    // may be about text just deleted, and the check waits for a pause.
-    const startAtProblem = !preview.data?.needs_start_at
+    // address, names the field here. The server checks again on Start, so an
+    // answer about other text than the form now holds says nothing: pressing
+    // Enter right after correcting the site must start the scan, not show the
+    // old message again (PR #92 review). An empty box is "missing" as long as
+    // the answer is about this address, even if its own text was just deleted.
+    const answer = preview.data?.about.url === withScheme(settings.url) ? preview.data : null;
+    const startAt = settings.start_at.trim();
+    const startAtProblem = !answer?.needs_start_at
       ? null
-      : !settings.start_at.trim()
+      : !startAt
         ? START_AT.missing
-        : preview.data.start_at_error;
-    if (startAtProblem && mayBePattern(settings.url)) found.push({ field: "start_at", message: startAtProblem });
+        : answer.about.startAt === startAt
+          ? answer.start_at_error
+          : null;
+    if (startAtProblem) found.push({ field: "start_at", message: startAtProblem });
     setErrors(found);
     setEndNotice(null);
     if (found.length) return;

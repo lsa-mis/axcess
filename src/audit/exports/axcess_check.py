@@ -14,7 +14,8 @@ page code:
 * 2: could not check. For example the element is gone, its locator now
   matches more than one element, the place appears only after a click, the
   axe-core version is not the one the brief names, the page did not load or answered with
-  an error (such as 404 Not Found), or axe-core could not decide (an
+  an error (such as 404 Not Found), the page sent the browser to another
+  address (such as a sign-in page), or axe-core could not decide (an
   "incomplete" result). A person or a new scan in Axcess has to decide.
 
 A pass is never the default. The script finds the saved element in the page
@@ -41,7 +42,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 FORMAT = "axcess-fix-brief-checks/1"
 PASSED, FAILED, NOT_CHECKED = 0, 1, 2
@@ -111,7 +112,35 @@ def with_origin(url: str, origin: str | None) -> str:
     if not origin:
         return url
     new, old = urlsplit(origin), urlsplit(url)
-    return urlunsplit((new.scheme, new.netloc, old.path, old.query, ""))
+    return urlunsplit((new.scheme, new.netloc, old.path, old.query, old.fragment))
+
+
+def same_page(opened: str, wanted: str) -> bool:
+    """Whether the browser is at the address that was asked for.
+
+    http or https, a final slash, and the order of the names in the query make
+    no other page. The part after ``#`` does: on some sites it is the page.
+    """
+    keep = "surrogateescape"  # bytes that are no text stay apart from each other
+
+    def steps(path: str) -> list[str]:
+        return [unquote(step, errors=keep) for step in path.removesuffix("/").split("/")]
+
+    def parts(address: str) -> tuple[Any, ...]:
+        at = urlsplit(address)
+        port = None if at.port == {"http": 80, "https": 443}.get(at.scheme) else at.port
+        query = parse_qsl(at.query, keep_blank_values=True, errors=keep)
+        query.sort(key=lambda pair: pair[0])
+        return at.hostname, port, steps(at.path), query, steps(at.fragment)
+
+    return parts(opened) == parts(wanted)
+
+
+def site_of(url: str) -> str:
+    """The site of ``url``, to print. The rest of an address can hold private details."""
+
+    at = urlsplit(url)
+    return f"{at.scheme}://{at.netloc.rsplit('@', 1)[-1]}"
 
 
 def target_text(target: list[Any]) -> str:
@@ -198,6 +227,9 @@ def run(args: argparse.Namespace) -> int:
             url = with_origin(place["page"], args.origin)
             whole_page = bool(args.whole_page or not place["locator_exact"])
             try:
+                # A blank page first: between two "#/" routes on one address the
+                # browser loads nothing, so there is no response to check.
+                page.goto("about:blank")
                 response = page.goto(url, wait_until="load", timeout=args.timeout * 1000)
                 problem = response_problem(response)
                 if problem is not None:
@@ -209,6 +241,15 @@ def run(args: argparse.Namespace) -> int:
                 outcome = page.evaluate(
                     _RUN_RULE, [place["rule"], None if whole_page else place["locator"]]
                 )
+                opened = page.url
+                if not same_page(opened, url):
+                    print(
+                        f"NOT CHECKED {label}: {url} sent the browser to another address "
+                        f"on {site_of(opened)}. It is not shown in full, because it can "
+                        "hold private details."
+                    )
+                    worst = max(worst, NOT_CHECKED)
+                    continue
             except Exception as error:  # any failure means "not checked"
                 print(f"NOT CHECKED {label}: {url} could not be checked: {error}")
                 worst = max(worst, NOT_CHECKED)

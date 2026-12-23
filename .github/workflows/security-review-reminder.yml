@@ -36,7 +36,9 @@ jobs:
       - name: Open the issue, or comment on the one still open
         run: |
           set -euo pipefail
-          open=$(gh issue list --state open --limit 200 --json number,title \
+          # GitHub looks for the title among all open issues. A list has a limit,
+          # and a reminder older than that many issues would be missed.
+          open=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
             --jq "map(select(.title | startswith(\"$TITLE\"))) | .[0].number // empty")
           if [ -n "$open" ]; then
             gh issue comment "$open" --body "A new month has started, and this review is still open."

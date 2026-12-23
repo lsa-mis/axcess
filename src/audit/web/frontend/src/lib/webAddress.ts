@@ -40,3 +40,17 @@ export function withScheme(raw: string): string {
   const local = host === "localhost" || host.endsWith(".localhost") || IPV4.test(host) || ipv6;
   return `${local ? "http" : "https"}://${rest}`;
 }
+
+/**
+ * ``path`` when it leads to a place in this app, or null.
+ *
+ * A link's own address can carry the way back to where it was opened from
+ * (``?back=``), and the breadcrumb links to that. A crafted link could name
+ * another site there, and a browser reads both "//host" and "/\host" as one.
+ * The router follows the first. For the second it throws an error, which
+ * replaces the whole page. A browser also drops every tab and line break from
+ * an address first, so "/", a tab and "/host" is "//host" to it.
+ */
+export function inAppPath(path: string | null): string | null {
+  return path && /^\/(?![/\\])[^\t\n\r]*$/.test(path) ? path : null;
+}

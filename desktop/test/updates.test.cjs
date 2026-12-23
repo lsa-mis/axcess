@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
+  FIRST_LAUNCH_URL,
   RELEASES_API_URL,
   compareVersions,
   describeRelease,
@@ -8,6 +9,7 @@ const {
   isNewerRelease,
   isReleaseAssetUrl,
   nextReleaseVersion,
+  offerMacDownload,
   packageVersion,
   parseVersion,
   releaseVersion,
@@ -187,3 +189,38 @@ test("Linux releases resolve to the AppImage for the running architecture", () =
   assert.equal(describeRelease(release(), { platform: "win32", arch: "x64" }).appImageUrl, null);
 });
 
+/** Offer an update, pressing these buttons in turn; what opened, in order. */
+async function offered(...presses) {
+  const opened = [];
+  const messages = [];
+  await offerMacDownload({
+    release: describeRelease(release(), { platform: "darwin", arch: "arm64" }),
+    running: "0.1.50",
+    show: async (message) => {
+      messages.push(message);
+      return message.buttons.indexOf(presses.shift());
+    },
+    open: (address) => opened.push(address),
+  });
+  assert.deepEqual(presses, [], "every press was asked for");
+  return { opened, messages };
+}
+
+test("on a Mac, the first-launch steps open from a button, and the offer stays", async () => {
+  const dmg = `${DOWNLOAD}/Axcess-0.1.57-Mac-Apple-Silicon.dmg`;
+  const { opened, messages } = await offered("Open the macOS steps", "Download");
+  assert.deepEqual(opened, [FIRST_LAUNCH_URL, dmg]);
+  assert.equal(messages.length, 2);
+  // The message names the button, and no address that cannot be clicked.
+  assert.match(messages[0].detail, /choose Open the macOS steps\.$/);
+  assert.doesNotMatch(messages[0].detail, /https?:/);
+  assert.equal(messages[0].message, "Axcess 0.1.57 is available.");
+});
+
+test("on a Mac, closing the update message opens nothing", async () => {
+  const { opened, messages } = await offered("Later");
+  assert.deepEqual(opened, []);
+  // Escape is Later, and Return is Download.
+  assert.equal(messages[0].buttons[messages[0].cancelId], "Later");
+  assert.equal(messages[0].buttons[messages[0].defaultId], "Download");
+});
