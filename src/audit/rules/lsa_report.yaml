@@ -143,8 +143,9 @@ axe_rules:
     check: 'Read the page with a screen reader. It reads nothing.'
   aria-hidden-focus:
     fix:
-      - 'Hide it from everyone: display: none, hidden or inert.'
+      - 'Hide it from everyone: display: none or hidden.'
       - 'Or show it to everyone: remove aria-hidden.'
+      - 'Must it stay in view, but not be used? Add inert.'
     check: 'Press Tab with a screen reader on. Focus lands here and nothing useful is read.'
   aria-input-field-name:
     fix:
@@ -659,11 +660,12 @@ semantic_criteria:
     fix:
       - 'Add scroll-padding as tall as the sticky bar.'
       - 'Or make the bar shorter.'
-    check: 'Press Tab to this control. A sticky bar covers it.'
+    check: 'Press Tab or Shift+Tab to this control. A sticky bar covers all of it, not just part.'
     impact: 'Keyboard users cannot see which control has focus.'
   '2.4.3':
     fix:
-      - 'Remove the tabindex above 0.'
+      - 'Remove the tabindex above 0. Links, buttons and form fields need none.'
+      - 'A custom control? Change it to 0, so Tab still reaches it.'
       - 'To move the element earlier, move it in the page code.'
     check: 'Press Tab from the top. Focus jumps out of reading order.'
   '1.4.2':
@@ -805,9 +807,9 @@ alfa_rules:
   sia-r14:
     name: 'A control''s name does not include its visible words'
     fix:
-      - 'Start the aria-label with the visible words.'
-      - 'Or remove the aria-label.'
-    check: 'Compare the visible words with the aria-label. The words are not in it.'
+      - 'Start its name (aria-label or aria-labelledby) with the visible words.'
+      - 'Or remove that attribute, so the visible words are the name.'
+    check: 'Open the Accessibility panel in the developer tools. The name there leaves out the visible words.'
     impact: 'Voice control fails when people say the words they see.'
   sia-r15:
     name: 'Different embedded frames share the same name'
@@ -826,8 +828,9 @@ alfa_rules:
   sia-r17:
     name: 'Hidden content can still get keyboard focus'
     fix:
-      - 'Hide it from everyone: display: none, hidden or inert.'
+      - 'Hide it from everyone: display: none or hidden.'
       - 'Or show it to everyone: remove aria-hidden.'
+      - 'Must it stay in view, but not be used? Add inert.'
     check: 'Press Tab with a screen reader on. Focus lands here and nothing useful is read.'
     impact: 'Screen reader users land on something they cannot identify.'
   sia-r24:
@@ -1007,6 +1010,7 @@ alfa_rules:
     name: 'Text size is set in pixels'
     fix:
       - 'Set the text size in rem, not px.'
+      - 'Do not set the font size of <html> in px, or rem will not grow. Use 100%, or leave it out.'
     check: 'Make the browser''s default text bigger. This text does not grow.'
     impact: 'People who set bigger text in the browser do not get it here.'
   sia-r76:

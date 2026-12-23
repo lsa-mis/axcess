@@ -176,13 +176,25 @@ _VOID_ELEMENTS = frozenset(
 )
 
 
+#: Stands for the part of an element's code that its Alfa record lacks.
+NOT_SAVED = "…"
+
+
 def element_html(raw: Any) -> str:
     """The element of a stored Alfa target as HTML, the way the page wrote it.
 
     Alfa saves an element as JSON ({"type": "element", "name": "a",
-    "attributes": [...], "text": "..."}), which a person cannot read. A set of
-    elements (links that share a name) gives the first three. What is not such
-    JSON is returned as it is.
+    "attributes": [...]}), which a person cannot read. A set of elements
+    (links that share a name) gives the first three. What is not such JSON is
+    returned as it is.
+
+    A record is a summary, not the element's whole code, so ``…`` marks what
+    it lacks. Without the mark, a link with words in it reads as an empty one,
+    which is a different problem with a different fix. The runner
+    (``alfa_runner/evidence.mjs``) keeps at most two attributes and nothing
+    from inside the element. Reports from before September 2026 also have a
+    "text": the element's own words, but not the elements inside it, so an
+    empty one does not mean that the element is empty.
     """
     value = raw
     if isinstance(raw, str):
@@ -205,9 +217,12 @@ def element_html(raw: Any) -> str:
         for item in value.get("attributes") or []
         if isinstance(item, dict) and item.get("name")
     )
+    if "text" not in value:
+        attributes += f" {NOT_SAVED}"
     if name in _VOID_ELEMENTS:
         return f"<{name}{attributes}>"
-    return f"<{name}{attributes}>{html.escape(str(value.get('text') or ''), quote=False)}</{name}>"
+    content = html.escape(str(value.get("text") or ""), quote=False) or NOT_SAVED
+    return f"<{name}{attributes}>{content}</{name}>"
 
 
 def evidence_notice(status: str | None) -> str:

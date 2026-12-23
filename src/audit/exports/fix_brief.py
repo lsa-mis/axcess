@@ -641,6 +641,11 @@ def _check_lines(row: issues_mod.IssueRow, meta: dict[str, Any]) -> list[str]:
 
 def _cut_short_note(open_total: int, shown: int, scan_id: int, *, app_base: str) -> list[str]:
     left = open_total - shown
+    # The JSON download and ``audit export`` are not offered here. A coding agent
+    # would open that file, and it has none of this brief's protection: it keeps
+    # element locators whole, private values included, and does not mark scanned
+    # text as data. For a report this long it is also too big to read (10 million
+    # characters for one real report).
     return [
         "## Not in this brief",
         "",
@@ -654,8 +659,6 @@ def _cut_short_note(open_total: int, shown: int, scan_id: int, *, app_base: str)
         "leave the next brief, so the next ones move up.",
         f"2. Or filter the Issues table in Axcess ({app_base}/scans/{scan_id}/issues) "
         "by impact, how sure, or WCAG criterion, and open each issue type there.",
-        f"3. Or run `audit export {scan_id} --format json` where Axcess is installed, for a "
-        "file with every detail.",
         "",
     ]
 

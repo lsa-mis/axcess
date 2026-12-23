@@ -53,6 +53,37 @@ def test_a_short_text_keeps_to_its_limits(group: str, key: str, entry: dict[str,
             assert text[-1] in ".?", text
 
 
+@pytest.mark.parametrize(
+    ("group", "key", "field", "words"),
+    [
+        # With part of the control in view, 2.4.11 passes.
+        ("semantic_criteria", "2.4.11", "check", "all of it, not just part"),
+        # Tab skips a custom control that has no tabindex at all.
+        ("semantic_criteria", "2.4.3", "fix", "custom control? Change it to 0"),
+        # The name can come from either, and removing the wrong one changes nothing.
+        ("alfa_rules", "sia-r14", "fix", "aria-label or aria-labelledby"),
+        # rem is sized from <html>, so a size in px there undoes the fix.
+        ("alfa_rules", "sia-r74", "fix", "Do not set the font size of <html> in px"),
+    ],
+)
+def test_a_short_text_keeps_what_makes_its_advice_right(
+    group: str, key: str, field: str, words: str
+) -> None:
+    """Each was lost when the text was cut down from its card (PR #89 review)."""
+    said = _short_texts()[group][key][field]
+    assert words in (said if field == "check" else " ".join(said))
+
+
+@pytest.mark.parametrize(
+    ("group", "key"), [("axe_rules", "aria-hidden-focus"), ("alfa_rules", "sia-r17")]
+)
+def test_inert_is_not_offered_as_a_way_to_hide_content(group: str, key: str) -> None:
+    """``inert`` keeps focus out and leaves the content in view (PR #89 review)."""
+    hide, _show, keep = _short_texts()[group][key]["fix"]
+    assert "from everyone" in hide and "inert" not in hide
+    assert "stay in view" in keep and "inert" in keep
+
+
 def test_impact_is_written_where_the_its_form_has_no_words() -> None:
     """The ITS form's Impact is used wherever it has the criterion."""
     its_words = reference_sheet().index.impact
