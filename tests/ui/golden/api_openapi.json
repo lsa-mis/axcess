@@ -3986,7 +3986,6 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["decision"],
         "title": "OccurrenceReviewRequest",
         "description": "A person's review of the occurrences on one circled element."
       },
