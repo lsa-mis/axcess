@@ -11,7 +11,10 @@
 > - The baseline runner in `audits/baseline/` still targets the removed
 >   Jinja routes.
 > - The focus ring is now a 3 px `#00274C` ring (`boxShadow.focus` in
->   `tailwind.config.ts`).
+>   `tailwind.config.ts`). Sections that say `#003f75` describe the old one.
+> - The look changed in December 2026 (soft shadows, few lines, large
+>   tight titles). [UI overhaul](ui-overhaul-plan.md) says why and lists the
+>   accessibility rules it keeps.
 > - `tests/ui/test_accessibility_text_spacing.py` does not exist.
 > - There are no `j/k` or `?` shortcuts. The finding detail page has `0` to
 >   `5` status keys, and Ctrl or Cmd+K opens a search palette.
@@ -100,12 +103,32 @@ thresholds against [`audits/contrast_helper.py`](../../audits/contrast_helper.py
 | Large text (18pt+ / 14pt+ bold) | **4.5:1** | 1.4.6 (AAA, large-text exception) |
 | Non-text UI elements (focus ring, control border, severity chip border) | **3.0:1** | 1.4.11 |
 
-**Source of truth: [`tailwind.config.ts`](../../src/audit/web/frontend/tailwind.config.ts)
-and `static/styles.css` (removed).** Every
-named color in those two files has been verified in
-`contrast_helper.py`'s `PAIRS` matrix. Adding a new color means adding
-a new row; the helper exits non-zero if any cell falls below the
-threshold for its category.
+**Source of truth: [`src/styles.css`](../../src/audit/web/frontend/src/styles.css).**
+Every colour is a CSS variable there, and
+[`tailwind.config.ts`](../../src/audit/web/frontend/tailwind.config.ts) only
+names them. `contrast_helper.py` reads that file, so it cannot drift from
+what the app draws. It checks every text colour on every surface it can land
+on, in each theme, contrast setting and colour-vision setting. It also checks
+see-through tints, the light at the top of the page, and text passing through
+the shadow of the sidebar or the top bar, which must keep 4.5:1 (SC 1.4.3, AA).
+Adding a colour means adding it to `TEXT`, `SURFACES`, `TINTS` or
+`OUTLINES`; the helper exits non-zero if any pair falls below its threshold.
+
+On 2026-12-16 it checked 10,488 pairs and none failed. The lowest text
+contrast was 7.29:1 in the light theme and 7.31:1 in the dark theme. In a
+bar's shadow it was 6.84:1 and 5.77:1.
+
+axe cannot judge text over a gradient: it lists it as "needs review". The
+helper covers that gap by checking text on each colour the gradient passes
+through.
+
+**Lines that are allowed to be faint, and lines that are not.** The edge of a
+card, chip or button (`--edge`) is decoration: the words inside identify it,
+and SC 1.4.11 does not ask for one. The outline of a field or checkbox
+(`--c-border-strong`) is not, and must reach 3:1. `--edge` becomes a real
+outline in Settings > Contrast (More and Most) and in Windows High Contrast.
+Never use `--edge` around a field. A button and a field have the same 8 px
+corners, so that outline is also what tells a field from a button.
 
 **The pinned brand pairs.**
 
@@ -113,12 +136,13 @@ threshold for its category.
 |---|---:|---|
 | UMich Blue `#00274C` on white | 16.0:1 | Primary on white, fine |
 | Maize `#FFCB05` on UMich Blue | 9.85:1 | Pinned brand pair, fine |
+| Navy `#00274C` on Maize `#FFCB05` | 9.85:1 | The main buttons in the dark theme, except New scan (light blue) |
 | Maize `#FFCB05` on white | 1.7:1 | **Reserved for non-text accents only.** Maize-on-white text would fail even AA; the Tailwind config and the `Checkbox` primitive document this. |
 
 **Run the helper before locking a token change:**
 
 ```bash
-# Print the canonical matrix (every documented pair, AAA-graded):
+# Check every pair in every theme; exits 1 if one fails (--all prints them all):
 python audits/contrast_helper.py
 
 # Spot-check one pair:
@@ -262,17 +286,19 @@ explicit work in Phase 2; items in italics are inherited from Phase 1.
 These statuses were recorded while the Jinja UI still existed and have not
 been re-verified since, so treat them as history, not as the current
 contract. In September 2026, rows 1.4.10, 1.4.12, and 2.1.3 were corrected
-to drop evidence that no longer exists.
+to drop evidence that no longer exists. On 2026-12-16 rows 1.4.10, 1.4.12 and
+2.4.11 were checked again on 29 screens, and 4.1.2 for names on plain elements.
 
 | SC | Title | Status | How |
 |---|---|---|---|
 | 1.4.6 | Contrast (Enhanced, 7:1) | **Pass** | §3 contrast contract; every token verified. |
 | 1.4.8 | Visual Presentation | Partial | Body text widths capped via Tailwind `prose`-style max-widths on long text (Card descriptions, finding rationale). User-controlled spacing inherited from native browser controls. |
 | 1.4.9 | Images of Text (No Exception) | N/A | Tool ships no images-of-text in its UI chrome (the audited *content* is the whole point). |
-| 1.4.10 | Reflow | *Pass* | The app hides its sidebar below `md` (`AppShell.tsx`). Last verified after the Phase-2 token recolor, when the Jinja UI still existed. |
+| 1.4.10 | Reflow | *Pass* | No screen scrolls sideways at 320 px; data tables scroll inside their own region. The sidebar is hidden below `md` (`AppShell.tsx`). Words in a card's header must wrap: use `Disclosure` or `GroupToggle`. Test: `test_no_words_run_out_of_a_phone_screen`. |
 | 1.4.11 | Non-text Contrast | **Pass** | §5 focus ring; severity chip borders ≥3:1 in the recolored token set. |
-| 1.4.12 | Text Spacing | Unverified | Tailwind defaults respect user CSS, but no automated test checks for clipping. `tests/ui/test_accessibility_text_spacing.py`, which this row used to cite, does not exist. |
+| 1.4.12 | Text Spacing | Pass | Checked at 320 and 1280 px with the criterion's four values. Cells cut with dots on purpose keep their whole words in a tooltip or on the page they open. Test: the same one, with wide spacing. |
 | 1.4.13 | Content on Hover or Focus | Pass | Tooltips on disabled-export buttons (`title=` attr) are dismissible, hoverable, and persistent (native `title` semantics). |
+| 2.4.11 | Focus Not Obscured (Minimum, AA) | Pass | `TableRegion` scrolls a focused control clear of the pinned first column, and lets the column go when it leaves under 126 px. Mark a pinned column with `PINNED` and `data-pinned`. Tests: `test_focus_in_a_table_is_never_behind_its_pinned_column`, `test_focus_is_never_under_the_top_bar`. |
 | 2.1.3 | Keyboard (No Exception) | Pass | All interactive elements reachable via Tab; `0` to `5` set a finding's status on the finding detail page, and Ctrl or Cmd+K opens the search palette. |
 | 2.2.3 | No Timing | Pass | No session timeouts. Background scans poll, but the user is never timed out. |
 | 2.2.4 | Interruptions | Pass | The only interruption is `aria-live` polite, never assertive. |

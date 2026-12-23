@@ -538,12 +538,13 @@ def seed_rich_scan(conn: sqlite3.Connection) -> int:
 
 
 def seed_rich_reviews(conn: sqlite3.Connection, scan_id: int) -> None:
-    """A person's reviews on the rich scan, so the ITS technical review has rows.
+    """A person's reviews on the rich scan, so both Excel files have rows.
 
-    Reported, with notes; reported without notes (the workbook then uses the
-    issue's title); a repeat (left out of the workbook); and a reported
-    image. Separate from :func:`seed_rich_scan`, which many tests use with
-    no reviews at all.
+    Confirmed, with notes; confirmed without notes (the ITS technical review
+    then uses the issue's title); a repeat, which both files leave out and
+    the LSA audit report counts; "not a problem", as that occurrence's status
+    already says, which neither file mentions; and a confirmed image. Separate
+    from :func:`seed_rich_scan`, which many tests use with no reviews at all.
     """
     from audit.occurrence_reviews import save_review
 
@@ -559,6 +560,7 @@ def seed_rich_reviews(conn: sqlite3.Connection, scan_id: int) -> None:
         ("p > span.muted", "report", "Muted grey text on white fails contrast."),
         ("footer small", "report", ""),
         (".details p", "repeat", "Same muted text as the home page."),
+        ("label.hint", "not_a_problem", "Hint text for a turned off field."),
         ("nav > a:nth-child(1)", "report", "The first menu link has no name."),
     ):
         finding_id, page_id = finding(target)

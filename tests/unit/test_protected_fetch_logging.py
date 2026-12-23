@@ -81,7 +81,6 @@ def _context(conn: sqlite3.Connection, scan_id: int, error: Exception) -> _Worke
         blob_store=SimpleNamespace(),  # type: ignore[arg-type]
         ocr=None,
         vlm=None,
-        alfa=None,
         in_flight=0,
         summary=SimpleNamespace(errors=0, pages_skipped_scope=0, pages_skipped_robots=0),  # type: ignore[arg-type]
     )

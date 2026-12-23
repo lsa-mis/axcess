@@ -4,21 +4,26 @@ const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
+const os = require("node:os");
 const path = require("node:path");
 const {
   OutputTail,
   contentSecurityPolicy,
-  desktopEnvironment,
+  desktopPaths,
   historyStepFor,
   isAxcessUrl,
   isSafeExternalUrl,
   nextZoomLevel,
   portableDataDir,
+  requestedScreen,
+  serverEnvironment,
+  windowAddress,
   windowsUpdateMethod,
   zoomActionFor,
   startupFailureDetails,
   stopChildProcess,
   PORTABLE_DATA_FOLDER,
+  PORTABLE_TEMPORARY_FOLDER,
 } = require("./runtime.cjs");
 const {
   RELEASES_API_URL,
@@ -33,14 +38,22 @@ const packageJson = require("../package.json");
 // Storage" key to encrypt saved cookies and passwords, and while the app is
 // not signed by Apple, macOS asks people to allow that ("Axcess wants to use
 // your confidential information"), again after updates. Axcess keeps nothing
-// there: the desktop backend sets no access cookie (AUDIT_ACCESS_TOKEN is
-// empty, runtime.cjs), the window keeps only display preferences in
-// localStorage, and reports live in the backend's own database. The scan
+// lasting there: the one cookie holds the key the backend made for this launch
+// (windowAddress, runtime.cjs), which is useless once it stops and is in the
+// owner-only server.json in the same folder anyway. The window keeps only
+// display preferences in localStorage, and reports live in the backend's own
+// database. The scan
 // browsers already use a stand-in keychain (Playwright passes the same
 // switch). Set before the app is ready, when Chromium reads its switches.
 if (process.platform === "darwin") app.commandLine.appendSwitch("use-mock-keychain");
 
 const STARTUP_TIMEOUT_MS = 60_000;
+// audit.web.launch.ServerAlreadyRunningError.EXIT_CODE.
+const SERVER_ALREADY_RUNNING = 75;
+// How often this window tells a server it did not start that it is still
+// used. Well inside the server's own wait before it stops when idle
+// (BACKGROUND_IDLE_MINUTES in audit/installed_app.py).
+const KEEP_ALIVE_MS = 60_000;
 const HEALTH_POLL_MS = 200;
 const UPDATE_FETCH_TIMEOUT_MS = 10_000;
 
@@ -52,16 +65,24 @@ const UPDATE_FETCH_TIMEOUT_MS = 10_000;
 // single-instance lock included, so a portable copy and an installed one
 // each keep their own reports. Windows itself still records a few things
 // about any program it runs (recent apps, prefetch).
-const portableData = app.isPackaged
-  ? portableDataDir({ execPath: process.execPath, platform: process.platform, exists: fs.existsSync })
-  : null;
+// Where everything goes: the portable folder, or appData/Axcess. One rule
+// for this window, its server and the `axcess` command (desktopPaths in
+// runtime.cjs).
+const { userData, portable: portableData } = desktopPaths({
+  platform: process.platform,
+  env: process.env,
+  home: os.homedir(),
+  execPath: process.execPath,
+  packaged: app.isPackaged,
+  exists: fs.existsSync,
+});
+app.setPath("userData", userData);
 // A data folder Axcess cannot write to (unzipped somewhere read-only) stops
 // it with a message, rather than quietly writing to %APPDATA% after all.
 let portableDataUnwritable = null;
 if (portableData) {
-  app.setPath("userData", portableData);
   app.setPath("crashDumps", path.join(portableData, "crash reports"));
-  const temporary = path.join(portableData, "temporary files");
+  const temporary = path.join(portableData, PORTABLE_TEMPORARY_FOLDER);
   try {
     fs.mkdirSync(temporary, { recursive: true });
     fs.accessSync(portableData, fs.constants.W_OK);
@@ -76,6 +97,11 @@ const appIcon = path.join(__dirname, "../assets/axcess.png");
 let mainWindow = null;
 let backendProcess = null;
 let backendOrigin = null;
+// The server this window uses was already running, started by the `axcess`
+// command while the app was closed (`axcess-server --background`). The window
+// does not own it: quitting leaves it to end itself once nobody uses it.
+let backendAdopted = false;
+let adoptedKeepAlive = null;
 let backendOutput = new OutputTail();
 let backendExitCode = null;
 // Backend output is copied into the launcher log only until /health answers;
@@ -83,8 +109,15 @@ let backendExitCode = null;
 let backendReady = false;
 const LAUNCHER_LOG_LIMIT = 1024 * 1024;
 let quitting = false;
+// Quit was asked for while the window was open: the window closes first, and
+// quitting goes on once it has (see "before-quit").
+let quitAfterWindow = false;
 let updateOffered = false;
 let failureShown = false;
+// The screen to show next, from --open= (`axcess open`); null for the reports.
+let screenToOpen = requestedScreen(process.argv);
+// The backend is up and the window shows the app, so it can move at once.
+let workbenchShown = false;
 
 // Packaged builds have no terminal, so the launcher keeps its own log next to
 // the backend's. This is the first place to look when Axcess "could not start".
@@ -159,12 +192,17 @@ function startBackend(port) {
   }
   const env = {
     ...process.env,
-    ...desktopEnvironment({
-      userDataPath: app.getPath("userData"),
-      electronExecutable: process.execPath,
+    ...serverEnvironment({
+      platform: process.platform,
+      env: process.env,
+      home: os.homedir(),
+      execPath: process.execPath,
       resourcesPath: process.resourcesPath,
       packaged: app.isPackaged,
-    }),
+      appPath: app.getAppPath(),
+      appImage: process.env.APPIMAGE,
+      exists: fs.existsSync,
+    }).environment,
   };
   backendOutput = new OutputTail();
   backendExitCode = null;
@@ -205,7 +243,8 @@ function startBackend(port) {
     backendProcess = null;
     backendExitCode = code === null ? signal : code;
     logLauncher(`backend exited: code ${code} signal ${signal}`);
-    if (!quitting && code !== 0) {
+    // 75: another server already uses this data folder; launch() uses it.
+    if (!quitting && code !== 0 && code !== SERVER_ALREADY_RUNNING) {
       showStartupFailure(new Error("Axcess backend stopped unexpectedly."));
     }
   });
@@ -327,9 +366,34 @@ function createWindow() {
     if (step === "back" && history.canGoBack()) history.goBack();
     if (step === "forward" && history.canGoForward()) history.goForward();
   });
+  // The page inspector asks before it is left with issue notes not saved yet
+  // (beforeunload in UnsavedReviewsGuard, the app's only one). A browser
+  // then asks "Leave site?" itself; Electron asks nothing and keeps the
+  // page, so the window could not be closed, reloaded or quit at all. This
+  // asks the page's own question, with the same two choices. "Stay on this
+  // page" comes first and is the default and the Escape choice, as in the
+  // page's dialog: the choice that loses nothing.
+  window.webContents.on("will-prevent-unload", (event) => {
+    const choice = dialog.showMessageBoxSync(window, {
+      type: "question",
+      buttons: ["Stay on this page", "Leave without saving"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: "Axcess",
+      message: "Leave without saving your notes?",
+      detail: "Your issue notes on this page are not saved yet. If you leave, they are lost.",
+    });
+    if (choice === 1) {
+      event.preventDefault();
+      return;
+    }
+    quitAfterWindow = false;
+  });
   window.once("ready-to-show", () => window.show());
   window.on("closed", () => {
     if (mainWindow === window) mainWindow = null;
+    if (quitAfterWindow) app.quit();
   });
   return window;
 }
@@ -561,8 +625,102 @@ function isFirstLaunch() {
   return firstLaunch;
 }
 
+// Shows the screen asked for, or the reports. One asked for while this one
+// loads is shown after it.
+async function showWorkbench() {
+  workbenchShown = false;
+  do {
+    const next = screenToOpen || undefined;
+    screenToOpen = null;
+    const address = await windowAddress({
+      origin: backendOrigin,
+      dataRoot: path.join(app.getPath("userData"), "data"),
+      next,
+    });
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    await mainWindow.loadURL(address);
+  } while (screenToOpen);
+  workbenchShown = true;
+}
+
+// The server the `axcess` command started while the app was closed, when it
+// still answers: this window uses it rather than start a second server on
+// the same reports (one folder, one server: audit.web.launch). Its address
+// comes from its server.json; windowAddress then proves its key works.
+async function adoptRunningServer() {
+  let running = null;
+  try {
+    const file = path.join(app.getPath("userData"), "data", "server.json");
+    running = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return false;
+  }
+  // Only a plain http server on this computer, as this window's own is.
+  let address = null;
+  try {
+    address = new URL(running.address);
+  } catch {
+    return false;
+  }
+  if (address.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(address.hostname)) {
+    return false;
+  }
+  if (address.origin !== running.address) return false;
+  if (!(await healthCheck(running.address))) return false;
+  backendOrigin = running.address;
+  backendAdopted = true;
+  backendReady = true;
+  logLauncher(`using the Axcess server already running at ${backendOrigin}`);
+  // Each check is a request, which keeps the server from ending while this
+  // window shows it. When it has gone, this window starts its own.
+  clearInterval(adoptedKeepAlive);
+  adoptedKeepAlive = setInterval(async () => {
+    if (!backendAdopted || quitting) return;
+    if (await healthCheck(backendOrigin)) return;
+    logLauncher("the server this window used has stopped; starting a new one");
+    clearInterval(adoptedKeepAlive);
+    backendAdopted = false;
+    backendOrigin = null;
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
+    mainWindow = null;
+    void launch().catch((error) => showStartupFailure(error));
+  }, KEEP_ALIVE_MS);
+  return true;
+}
+
+// Starts this window's own server, or uses one that is already running.
+async function connectBackend() {
+  if (backendAdopted && (await healthCheck(backendOrigin))) return;
+  if (backendProcess && backendOrigin) {
+    await waitForBackend(backendOrigin);
+    return;
+  }
+  backendAdopted = false;
+  if (await adoptRunningServer()) return;
+  const port = await findOpenPort();
+  backendOrigin = `http://127.0.0.1:${port}`;
+  startBackend(port);
+  try {
+    await waitForBackend(backendOrigin);
+  } catch (error) {
+    // Another server holds these reports: one the command started between
+    // the check above and this start, or one still building a new database,
+    // which answers only when it is done. Use it once it answers.
+    if (backendExitCode !== SERVER_ALREADY_RUNNING) throw error;
+    const deadline = Date.now() + STARTUP_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      if (await adoptRunningServer()) return;
+      await new Promise((resolve) => setTimeout(resolve, HEALTH_POLL_MS));
+    }
+    throw new Error(
+      "Another Axcess is using your reports and did not answer. Close it, or wait and open Axcess again.",
+    );
+  }
+}
+
 async function launch() {
   failureShown = false;
+  workbenchShown = false;
   mainWindow = createWindow();
   // When the backend is already running (Dock click after closing the window),
   // /health answers before loading.html finishes. Navigating to the workbench
@@ -571,17 +729,10 @@ async function launch() {
   const loadingShown = mainWindow
     .loadFile(path.join(__dirname, "../static/loading.html"), isFirstLaunch() ? { hash: "first-launch" } : {})
     .catch(() => {});
-  if (!backendProcess || !backendOrigin) {
-    const port = await findOpenPort();
-    backendOrigin = `http://127.0.0.1:${port}`;
-    startBackend(port);
-  }
-  await waitForBackend(backendOrigin);
+  await connectBackend();
   firstLaunch = false;
   await loadingShown;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    await mainWindow.loadURL(`${backendOrigin}/app/`);
-  }
+  await showWorkbench();
   void checkForUpdates().catch(() => {});
 }
 
@@ -595,15 +746,28 @@ if (portableDataUnwritable) {
     );
     app.quit();
   });
-} else if (!app.requestSingleInstanceLock()) {
+} else if (!app.requestSingleInstanceLock({ open: screenToOpen })) {
   logLauncher("another Axcess is already running; handing this launch to it");
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    if (!mainWindow) return;
+  app.on("second-instance", (_event, _argv, _directory, asked) => {
+    const screen = typeof asked?.open === "string" ? asked.open : null;
+    if (screen) screenToOpen = screen;
+    if (!mainWindow) {
+      // macOS: the app can be open without a window.
+      if (screen) void launch().catch((error) => showStartupFailure(error));
+      return;
+    }
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
+    // While the app is still starting, launch() shows it.
+    if (screen && workbenchShown) {
+      void showWorkbench().catch((error) => {
+        workbenchShown = true;
+        logLauncher(`could not open the screen asked for: ${error.message}`);
+      });
+    }
   });
 
   app.whenReady().then(() => {
@@ -617,11 +781,21 @@ if (portableDataUnwritable) {
   app.on("activate", () => {
     if (!mainWindow) void launch().catch((error) => showStartupFailure(error));
   });
+  // Quitting closes the window first, while the server still runs: a page
+  // with issue notes not saved yet asks before it goes (will-prevent-unload),
+  // and "Stay on this page" must leave a window that still works. Once the
+  // window has closed, quitting goes on.
   // Quitting waits for the backend to stop (stopBackend), then quits again.
   // A second quit while it waits (a second Cmd+Q) does not start another.
   let backendStopped = false;
   let stopping = null;
   app.on("before-quit", (event) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      event.preventDefault();
+      quitAfterWindow = true;
+      mainWindow.close();
+      return;
+    }
     quitting = true;
     if (backendStopped || !backendProcess) return;
     event.preventDefault();

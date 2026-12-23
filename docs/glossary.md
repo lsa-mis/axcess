@@ -221,33 +221,39 @@ type is never High: a person must confirm it first.
 Where an [occurrence](#occurrence) stands in review: New, Reviewing, In progress, Fixed,
 Accepted risk (a known problem your team chose not to fix for now), or Not a
 problem (a [false positive](#false-positive)). The last four need a short
-reason. The [LSA audit report](#lsa-audit-report) uses the same words.
+reason. The [LSA audit report](#lsa-audit-report) uses the same words. Not a
+problem is also an answer in the page inspector: see
+[Checked by a person](#checked-by-a-person).
 
 ### Checked by a person
 
-A person's choice about an element in the page inspector, under **Your review
-of this element**:
+A person's answer to **Is this a real problem?** about one element, under
+**Manual review** in the page inspector:
 
-- **Not checked yet**: no one has decided. This is where every element starts.
-- **Checked: a problem to report**: a person looked at it, and it is a real
-  problem.
-- **Checked: a repeat of one already reported**: a real problem, but the same
-  as one already reported, such as the same menu on another page. Which
-  elements are repeats is the person's call; Axcess does not decide it.
+- **Yes, confirm it**: a person looked at it, and it is a real problem. The
+  files in the **Export report** menu list only these.
+- **Yes, but a repeat**: a real problem, but the same as one already
+  confirmed, such as the same menu on another page. Which elements are repeats
+  is the person's call; Axcess does not decide it.
+- **No, not a problem**: a person looked at it, and it is fine. The files do
+  not mention it. This is the same decision as the [status](#status) Not a
+  problem, so each sets the other.
 
-The files in the **Export report** menu list only what is marked **Checked: a
-problem to report**.
+With no answer, an element is **not checked yet**. Every answer counts as
+checked, as in "3 checked" and "16 to check". The **Pages with this issue
+type** table counts them for each page: Not checked yet, 2 of 6 checked, or
+All checked.
 
-It is separate from the [status](#status): In progress means a fix is planned,
-which is a different decision. The **Pages with this issue** table counts it
-for each page: Not checked yet, 2 of 6 checked, or All checked.
+The other statuses are a different decision. For example, In progress means a
+fix is planned.
 
 ### Issue notes
 
-What a person writes about one element in the page inspector, for the vendor:
-where the problem is, what is wrong, and what to fix. The name matches the
-Issue notes column of the ITS technical review. Email addresses, phone numbers
-and sign-in tokens are removed when the notes are saved.
+What a person writes about one element in the page inspector, for the report:
+what is wrong, where it is, and what helps to see it. The box is **Issue notes
+for the report**. Axcess writes the first version from the scan. The name
+matches the Issue notes column of the ITS technical review. Email addresses,
+phone numbers and sign-in tokens are removed when the notes are saved.
 
 ## WCAG terms
 
@@ -379,6 +385,34 @@ browser closed with Axcess. When a report is continued, Axcess also checks
 the files it had not finished checking, and files the version that started
 the report could not open yet (such as Google Docs before 2026-11-18).
 
+### Waiting for connection
+
+A running scan's status while the site it is scanning does not answer,
+which usually means the computer lost its internet connection. The scan
+is paused, not stopped:
+
+- The page that could not load goes back to the list of pages waiting to
+  be checked. It is not counted as a page that could not be loaded.
+- An image or document (such as a PDF) that a page was downloading when
+  the connection was lost is downloaded again once it is back, instead of
+  being left out of the report or listed as a broken link.
+- Axcess checks every 10 seconds whether the site answers. It checks by
+  opening a connection to the site's start address, without sending any
+  request. It does not contact any other service.
+- When the site answers, the scan goes on by itself, checks the pages it
+  put back, and downloads again the images and documents that were cut off.
+
+The scan waits as long as it takes. **Stop scan** ends it as usual.
+
+This applies only to a site on the internet, and only after one of its
+pages has loaded. An image or document that fails with an answer from its
+server (such as "not found") is a broken file, not a lost connection, and
+is recorded at once. A site on your own network (such as `192.168.1.20`,
+`localhost` or a `.local` name) is not held: losing the internet does not
+cut you off from it, so a page there that fails is recorded at once. A
+scan whose first page never loads fails at once too, so a mistyped
+address does not wait forever.
+
 ### Pages not reached
 
 Pages the scan tried but could not load, which the report summary counts
@@ -394,6 +428,31 @@ out (its robots.txt file) are counted under
 The part of a site a scan may visit: pages under the address you start from,
 such as everything under `www.example.edu/admissions/`. A page limit and a limit
 on how many links deep the [crawl](#crawl) goes also apply.
+
+### Wildcard
+
+A `*` in the site name of the address, to scan several sites in one scan.
+It works as in a file name: `*` stands for any text, `?` for one character,
+and `[12]` for one character from a set.
+
+- `*.bus.umich.edu` scans `bus.umich.edu` and every site under it, such as
+  `rossweb.bus.umich.edu`.
+- `bus*.umich.edu` scans `bus.umich.edu`, `business.umich.edu` and other
+  sites whose names start with "bus".
+- `*.bus.umich.*` ends in `.*`, which stands for any ending, such as `.edu`,
+  `.com` or `.co.uk`. Axcess warns that sites with other endings may belong to
+  other organizations.
+
+Write out the organization's name: `bus*` or `*.edu` alone would match
+websites run by anyone, so Axcess does not accept them. Wildcards go in the
+site name only, not in the rest of the address.
+
+### Site to start at
+
+The one site a scan with a [wildcard](#wildcard) begins from. Axcess asks for
+it when the address names no single site, such as `bus*.umich.edu`; the site
+must match the address. For `*.bus.umich.edu`, the scan starts at
+`bus.umich.edu`, or at `www.bus.umich.edu` if `bus.umich.edu` has no website.
 
 ### Page state
 
@@ -431,9 +490,10 @@ same name, so the site sees one browser throughout.
 
 ### False positive
 
-A result that turns out not to be a real problem. Mark it as a false positive
-with a short reason, and Axcess keeps that decision with the report and moves
-it out of the written report's worklist.
+A result that turns out not to be a real problem. Answer **No, not a problem**
+in the page inspector, or set the [status](#status) **Not a problem** with a
+short reason. Axcess keeps that decision with the report. The Excel files then
+do not mention it, and the written report moves it out of its worklist.
 
 ### Zero false positive goal
 
@@ -595,7 +655,9 @@ records every PDF, Word, Excel, PowerPoint, OpenDocument, RTF and Google file
 the scanned pages link to or show inside the page (in a frame, object or
 embed), including links that appear only after a click, and files on other
 sites. During the scan it downloads each PDF, Word (.docx) and PowerPoint
-(.pptx) file once (at most 10 MB, at most 200 downloads a scan), checks it on
+(.pptx) file once (at most 10 MB each, and at most the scan's "Maximum
+documents to download", 200 unless changed, or every one when "Download every
+document it finds" is on), checks it on
 your computer with no AI, and keeps only the result, in the background while
 the scan goes on to the next page. A Google Doc or Google Slides file is
 downloaded as the Word or PowerPoint file Google exports, and checked as
@@ -815,8 +877,9 @@ on. See [AI fix suggestions](./ai-suggestions.md).
 ### Draft export
 
 An export downloaded from the app before expert review is finished. The app
-marks it DRAFT in the file name and inside the file; command-line exports are
-not marked.
+marks it DRAFT in the file name and inside the file, and so does
+`axcess report export`. Files from the older `audit export` command are not
+marked.
 
 ### Redacted copy
 
@@ -860,9 +923,9 @@ says how to get it.
 The Excel file you download as **LSA audit report (Excel)** from the
 **Export report** menu. It is the audit report form of the University of
 Michigan College of Literature, Science, and the Arts (LSA), filled in from
-one report. It lists only what a person marked **Checked: a problem to
-report** (see [Checked by a person](#checked-by-a-person)). It has the LSA
-Web Accessibility Team's cover sheet, a summary, a sheet for a tester (Issues
+one report. It lists only the problems a person confirmed (see
+[Checked by a person](#checked-by-a-person)). It has the LSA Web
+Accessibility Team's cover sheet, a summary, a sheet for a tester (Issues
 Overview, one row for each issue type) and a sheet for an AI agent (AI agent
 data, one row for each place). An issue type with more
 than three confirmed problems, or with pictures to show, also gets a sheet

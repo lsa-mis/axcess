@@ -3,7 +3,6 @@ import ImpactChip from "../components/ImpactChip";
 import { Link, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ChevronDown,
   ChevronRight,
   ExternalLink,
   Info,
@@ -16,6 +15,7 @@ import {
   Card,
   ElementCode,
   EmptyState,
+  GroupToggle,
   LinkButton,
   PageHeader,
   PageLink,
@@ -40,7 +40,7 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { ActiveFilters, FilterMenu, activeFilterItems, type FilterGroup } from "../components/table/FilterMenu";
-import { requestStatusRationale } from "../statusDecision";
+import { decisionsChanged, requestStatusRationale } from "../statusDecision";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { CHECK_LABEL, OPENS_NEW_WINDOW, REVIEW_TYPE_LABEL, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
 
@@ -126,7 +126,7 @@ export default function A11yByRuleRoute() {
       />
 
       <Card
-        className="mb-4 border-umich-blue/30 bg-umich-blue/5 p-4"
+        className="mb-4 bg-umich-blue/10 p-4"
         role="note"
       >
         <div className="flex items-start gap-3">
@@ -232,50 +232,43 @@ function RuleGroupCard({
 
   return (
     <Card className="overflow-hidden">
-      {/* eslint-disable-next-line react/forbid-elements -- Convert: a card-header disclosure, the job of Disclosure in ui.tsx */}
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="flex min-h-target w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-muted/60"
+      <GroupToggle
+        open={open}
+        onToggle={() => setOpen((v) => !v)}
+        facts={
+          <>
+            <strong className="text-fg">{group.violation_count}</strong>{" "}
+            occurrence{group.violation_count !== 1 ? "s" : ""} on{" "}
+            <strong className="text-fg">{group.page_count}</strong> page
+            {group.page_count !== 1 ? "s" : ""}
+          </>
+        }
       >
-        <span className="flex items-center gap-3">
-          {open ? (
-            <ChevronDown className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
-          ) : (
-            <ChevronRight className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
-          )}
-          {group.impact && <ImpactChip value={group.impact} />}
-          <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-fg-muted">
-            {CHECK_LABEL[group.pipeline] ?? group.pipeline}
+        {group.impact && <ImpactChip value={group.impact} />}
+        <span className="rounded-full bg-surface-muted px-2 py-0.5 text-xs font-semibold text-fg-muted">
+          {CHECK_LABEL[group.pipeline] ?? group.pipeline}
+        </span>
+        {group.pipeline === "alfa" && group.outcome_group && (
+          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${group.outcome_group === "failed" ? "bg-sev-critical-bg text-sev-critical" : "bg-sev-minor-bg text-sev-minor"}`}>
+            {group.outcome_group === "failed" ? "Failed a standard test (ACT)" : `${REVIEW_TYPE_LABEL.expert_review} (Alfa cannot tell)`}
           </span>
-          {group.pipeline === "alfa" && group.outcome_group && (
-            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${group.outcome_group === "failed" ? "bg-sev-critical-bg text-sev-critical" : "bg-sev-minor-bg text-sev-minor"}`}>
-              {group.outcome_group === "failed" ? "Failed a standard test (ACT)" : `${REVIEW_TYPE_LABEL.expert_review} (Alfa cannot tell)`}
-            </span>
-          )}
-          <code className="font-mono text-base font-semibold text-fg">
-            {group.rule_id}
-          </code>
-          {group.wcag_sc && (
-            <span className="text-sm text-fg-muted">
-              WCAG {group.wcag_sc}
-              {group.wcag_level && ` · Level ${group.wcag_level}`}
-            </span>
-          )}
-        </span>
-        <span className="text-sm text-fg-muted">
-          <strong className="text-fg">{group.violation_count}</strong>{" "}
-          occurrence{group.violation_count !== 1 ? "s" : ""} on{" "}
-          <strong className="text-fg">{group.page_count}</strong> page
-          {group.page_count !== 1 ? "s" : ""}
-        </span>
-      </button>
+        )}
+        {/* Breaks inside the name only when one word is wider than the card. */}
+        <code className="min-w-0 font-mono text-base font-semibold text-fg [overflow-wrap:anywhere]">
+          {group.rule_id}
+        </code>
+        {group.wcag_sc && (
+          <span className="text-sm text-fg-muted">
+            WCAG {group.wcag_sc}
+            {group.wcag_level && ` · Level ${group.wcag_level}`}
+          </span>
+        )}
+      </GroupToggle>
 
       {open && (
         <div className="border-t border-border px-4 py-3">
           {group.help && (
-            <div className="mb-3 border-l-4 border-umich-blue bg-umich-blue/5 px-3 py-2">
+            <div className="mb-3 rounded-xs border border-edge bg-umich-blue/[0.08] px-4 py-3">
               <div className="flex items-start gap-2">
                 <Lightbulb
                   className="mt-0.5 h-4 w-4 shrink-0 text-umich-blue"
@@ -332,7 +325,6 @@ function RuleGroupCard({
           )}
 
           <RuleBulkBar
-            scanId={scanId}
             findingIds={group.findings.map((f) => f.id)}
             ruleId={group.rule_id}
           />
@@ -422,11 +414,9 @@ function FindingRow({
 }
 
 function RuleBulkBar({
-  scanId,
   findingIds,
   ruleId,
 }: {
-  scanId: number;
   findingIds: number[];
   ruleId: string;
 }) {
@@ -435,11 +425,7 @@ function RuleBulkBar({
   const mutation = useMutation({
     mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
       api.bulkSetA11yStatus(findingIds, next, rationale || undefined),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["a11y-by-rule", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-rollup", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-drill", scanId] });
-    },
+    onSuccess: () => decisionsChanged(qc),
   });
   const onApply = () => {
     const rationale = requestStatusRationale(
@@ -451,10 +437,11 @@ function RuleBulkBar({
   };
 
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xs border border-border bg-surface-muted/40 px-3 py-2 text-sm">
+    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xs border border-edge bg-surface-subtle px-3 py-2 text-sm">
       <Select
         id={`rule-bulk-${ruleId}`}
         label="New status for all:"
+        stacked="when-narrow"
         value={target}
         onChange={(next) => setTarget(next as FindingStatus)}
         disabled={mutation.isPending || findingIds.length === 0}

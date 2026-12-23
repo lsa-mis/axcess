@@ -212,7 +212,7 @@ def test_evaluation_cannot_complete_without_context_and_terminal_manual_decision
     assert response.status_code == 409
     detail = response.json()["detail"]
     assert detail["code"] == "evaluation_not_ready"
-    assert any("Required context is missing" in blocker for blocker in detail["blockers"])
+    assert any("Still to write: " in blocker for blocker in detail["blockers"])
     assert any("not started" in blocker for blocker in detail["blockers"])
     assert client.get(f"/api/scans/{scan_id}/evaluation").json()["status"] == "draft"
 
@@ -228,7 +228,7 @@ def test_decided_manual_check_requires_a_nonempty_rationale(
     )
 
     assert response.status_code == 400
-    assert "rationale is required" in response.json()["detail"]
+    assert "Give a reason" in response.json()["detail"]
     checks = client.get(f"/api/scans/{scan_id}/manual-checks").json()["checks"]
     result = next(check for check in checks if check["criterion"]["sc"] == "1.1.1")
     assert result["outcome"] == "not_started"
@@ -252,7 +252,8 @@ def test_needs_follow_up_blocks_completion_even_with_a_rationale(
 
     assert response.status_code == 409
     assert any(
-        "still need follow-up" in blocker for blocker in response.json()["detail"]["blockers"]
+        "with the result Needs follow-up" in blocker
+        for blocker in response.json()["detail"]["blockers"]
     )
 
 

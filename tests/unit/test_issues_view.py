@@ -9,6 +9,7 @@ and the priority formula.
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 
 from audit.db import repo
 from audit.synthesizer.findings import synthesize_findings
@@ -237,10 +238,35 @@ def test_list_issues_search_matches_title_and_sc(
 ) -> None:
     """Search is case-insensitive and matches title or WCAG SC."""
     scan_id = _seed_two_pipelines(tmp_db)
-    by_title = issues_mod.list_issues(tmp_db, scan_id, search="contrast")
-    assert all("contrast" in r.title.lower() for r in by_title)
+    contrast = next(
+        row
+        for row in issues_mod.list_issues(tmp_db, scan_id)
+        if row.issue_key == "axe:color-contrast"
+    )
+    # Each search names the row it must find: an empty answer used to pass.
+    by_title = issues_mod.list_issues(tmp_db, scan_id, search=contrast.title.upper())
+    assert [r.issue_key for r in by_title] == ["axe:color-contrast"]
     by_sc = issues_mod.list_issues(tmp_db, scan_id, search="1.4.3")
-    assert all((r.wcag_sc or "") == "1.4.3" for r in by_sc)
+    assert [r.issue_key for r in by_sc] == ["axe:color-contrast"]
+
+
+def test_list_issues_search_matches_the_name_of_the_criterion_shown(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """A report's contrast issue was not found by "contrast": its title says
+    it in other words, and only the criterion's name has the word."""
+    scan_id = _seed_two_pipelines(tmp_db)
+    rows = [
+        replace(row, title="Text is hard to read")
+        for row in issues_mod.list_issues(tmp_db, scan_id)
+        if row.issue_key == "axe:color-contrast"
+    ]
+    assert [row.wcag_name for row in rows] == ["Contrast (Minimum)"]
+    assert issues_mod.filter_and_sort(rows, search="CONTRAST") == rows
+    assert issues_mod.filter_and_sort(rows, search="1.4.3 contrast") == rows
+    # A name with no number is not on screen, so it is not searched.
+    hidden = [replace(row, wcag_sc=None) for row in rows]
+    assert issues_mod.filter_and_sort(hidden, search="contrast") == []
 
 
 def test_list_issues_deep_link_to_dedicated_detail(

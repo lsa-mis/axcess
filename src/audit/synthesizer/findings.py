@@ -5,8 +5,8 @@ analysis, collect its occurrences across pages, derive the visible text,
 compare against each occurrence's alt, compute a priority score and
 severity, and upsert a single findings row keyed on ``(image_id, scan_id)``.
 
-Runs once at end of crawl (or via ``audit synthesize``). Idempotent: repeat
-runs with the same inputs produce the same rows.
+Runs once at end of crawl. Idempotent: repeat runs with the same inputs
+produce the same rows.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from audit.analyzer.vlm.base import VlmLabel
 from audit.db import repo
 from audit.logging import get_logger
+from audit.occurrence_reviews import follow_new_places
 from audit.synthesizer.alt_compare import compare, worst
 from audit.synthesizer.diff import materialize_history
 from audit.synthesizer.priority import compute_priority_score, severity_for
@@ -95,6 +96,7 @@ def synthesize_findings(
         result.findings_written += 1
         result.by_severity[severity.value] = result.by_severity.get(severity.value, 0) + 1
 
+    follow_new_places(conn, scan_id)
     _refresh_scan_finding_count(conn, scan_id)
 
     if compare_to is not None and compare_to != scan_id:

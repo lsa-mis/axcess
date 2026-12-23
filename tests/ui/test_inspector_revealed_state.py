@@ -359,8 +359,59 @@ async def test_the_open_list_marks_a_missing_state_while_viewing_another(
         # name is what a screen reader hears: sentence case, not the chip's
         # uppercase styling, and separated from the state's own name.
         await playwright_async.expect(option).to_have_accessible_name(
-            re.compile(r"^No longer here, After clicking"), timeout=10000
+            # Chromium puts a space before the full stop after the state's
+            # name, which a screen reader does not say.
+            re.compile(r"^No longer here, After “Filter” ?\. 1 occurrence\. Click “Filter”\.$"),
+            timeout=10000,
         )
+    finally:
+        await page.context.close()
+
+
+async def test_the_page_state_list_is_on_the_views_row_after_them(
+    seeded_db: tuple[Path, Path, int],
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """The Page state list is in the View bar's box, after Page view and HTML
+    view, and still its own control (2026-12-17; first in the bar, on a row
+    of its own, from 2026-12-15)."""
+    db_path, _, scan_id = seeded_db
+    page_id, _ = _seed_two_state_issue(db_path, scan_id)
+    url = (
+        f"{live_server[0]}/app/scans/{scan_id}/pages/{page_id}/inspect"
+        "?issue=axe:aria-required-parent&state="
+    )
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    try:
+        await page.goto(url, wait_until="domcontentloaded")
+        picker = page.get_by_role("combobox", name="Page state")
+        views = page.get_by_role("navigation", name="How to view this page")
+        await playwright_async.expect(picker).to_be_visible()
+        placed = await views.evaluate(
+            """(nav, picker) => {
+                let box = nav.parentElement;
+                while (box && !box.contains(picker)) box = box.parentElement;
+                const panel = document.getElementById('inspect-panel-page');
+                const a = nav.getBoundingClientRect(), b = picker.getBoundingClientRect();
+                return {
+                    sameBox: box !== null && !box.contains(panel),
+                    after: Boolean(
+                        nav.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING
+                    ),
+                    sameRow: b.top < a.bottom && a.top < b.bottom,
+                };
+            }""",
+            await picker.element_handle(),
+        )
+        assert placed == {"sameBox": True, "after": True, "sameRow": True}
+        # The closed box names the choice in short: no count in it. Its
+        # visible text only: the box also holds every choice, laid out
+        # unseen to set its width. "No longer here" is the choice's tag.
+        await playwright_async.expect(picker).to_have_text(
+            re.compile(r"At page load$"), use_inner_text=True
+        )
+        await playwright_async.expect(picker).not_to_contain_text("occurrence", use_inner_text=True)
     finally:
         await page.context.close()
 

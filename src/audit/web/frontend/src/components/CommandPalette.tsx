@@ -181,7 +181,7 @@ export default function CommandPalette({
           id: `scan-${s.id}`,
           group: "Reports",
           label,
-          sublabel: `Report #${s.id} · ${scanStatusLabel(s.status, s.can_continue)}`,
+          sublabel: `Report #${s.id} · ${scanStatusLabel(s.status, s.can_continue, s.waiting_for_connection)}`,
           to: `/scans/${s.id}`,
         });
       }
@@ -291,13 +291,13 @@ export default function CommandPalette({
         type="button"
         aria-label="Close search"
         onClick={onClose}
-        className="absolute inset-0 h-full w-full cursor-default bg-black/40"
+        className="absolute inset-0 h-full w-full cursor-default bg-scrim backdrop-blur-[3px]"
       />
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Search everything"
-        className="relative z-10 w-full max-w-xl overflow-hidden rounded-xl border border-border bg-surface-raised shadow-2xl"
+        className="ax-pop relative z-10 w-full max-w-xl overflow-hidden rounded-xl border border-edge bg-surface-raised shadow-raised"
       >
         <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
@@ -317,7 +317,7 @@ export default function CommandPalette({
             aria-label="Search"
             className="min-w-0 flex-1 bg-transparent text-base text-fg outline-none placeholder:text-fg-subtle"
           />
-          <kbd className="hidden shrink-0 rounded-2xs border border-border bg-surface-muted px-1.5 py-0.5 text-2xs text-fg-subtle sm:inline">
+          <kbd className="hidden shrink-0 rounded-2xs border border-edge bg-surface-muted px-1.5 py-0.5 text-2xs text-fg-subtle sm:inline">
             esc
           </kbd>
         </div>
@@ -377,10 +377,10 @@ export default function CommandPalette({
 
         <div className="flex items-center gap-3 border-t border-border px-3 py-2 text-2xs text-fg-subtle">
           <span className="inline-flex items-center gap-1">
-            <kbd className="rounded-2xs border border-border bg-surface-muted px-1 py-0.5">↑↓</kbd> move
+            <kbd className="rounded-2xs border border-edge bg-surface-muted px-1 py-0.5">↑↓</kbd> move
           </span>
           <span className="inline-flex items-center gap-1">
-            <kbd className="rounded-2xs border border-border bg-surface-muted px-1 py-0.5">↵</kbd> open or change
+            <kbd className="rounded-2xs border border-edge bg-surface-muted px-1 py-0.5">↵</kbd> open or change
           </span>
           <span className="ml-auto inline-flex items-center gap-1">
             <CornerDownLeft className="h-3 w-3" aria-hidden /> ⌘K or Ctrl+K opens search anytime

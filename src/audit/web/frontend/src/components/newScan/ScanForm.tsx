@@ -2,16 +2,17 @@ import { useEffect, useState, type FormEvent, type ReactNode, type Ref } from "r
 import { withScheme } from "../../lib/webAddress";
 import { Disclosure } from "../ui";
 import ChecksGroup from "./ChecksGroup";
-import { GROUPS } from "./copy";
+import { GROUPS, START_AT } from "./copy";
 import CoverageGroup from "./CoverageGroup";
 import FormErrorAlert from "./FormErrorAlert";
 import type { Capabilities } from "./groupProps";
 import LocalAiGroup from "./LocalAiGroup";
-import type { FieldError, FieldKey, ScanPolicy, ScanSettings } from "./scanPolicy";
+import { mayBePattern, type FieldError, type FieldKey, type ScanPolicy, type ScanSettings } from "./scanPolicy";
 import ScanSummaryCard from "./ScanSummaryCard";
 import { SCAN_PANEL_ID, scanTabId } from "./ScanTypeTabs";
 import SpeedGroup from "./SpeedGroup";
 import { SUBMIT_NOTE_ID } from "./SubmitBar";
+import TextField from "./TextField";
 import UrlHero from "./UrlHero";
 import type { ScopePreviewState } from "./useScopePreview";
 import type { ScopePreview } from "../../api/types";
@@ -24,9 +25,9 @@ const GROUP_KEYS: GroupKey[] = ["coverage", "checks", "localAi", "speed"];
 /** The fields a failed submit can name, by the group that holds them. */
 const GROUP_FIELDS: Record<GroupKey, readonly FieldKey[]> = {
   coverage: ["max_pages", "max_depth"],
-  checks: [],
+  checks: ["max_documents"],
   localAi: [],
-  speed: ["static_only", "user_agent"],
+  speed: ["user_agent"],
 };
 
 /**
@@ -43,7 +44,7 @@ const GROUP_FIELDS: Record<GroupKey, readonly FieldKey[]> = {
  * screen is the address, the group names, and the rail beside them saying
  * in words what will run, so nothing has to be scrolled past to start. A
  * failed submit opens the group that holds a named field (the page limits
- * under Pages to scan, or Fast scan or a typed browser name under Speed),
+ * under Pages to scan, or a typed browser name under Speed),
  * so the alert's link lands on a visible control.
  *
  * Four groups since 2026-11-02. A fifth, "Limits and rule check tool", held
@@ -88,6 +89,7 @@ export default function ScanForm({
     static_only: string;
     max_pages: string;
     max_depth: string;
+    max_documents: string;
   };
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   urlInputRef?: Ref<HTMLInputElement>;
@@ -97,6 +99,16 @@ export default function ScanForm({
   actions?: ReactNode;
 }) {
   const urlError = errors.find((error) => error.field === "url")?.message;
+  // "Site to start at" shows while the server says the address names no one
+  // site, and stays while something is typed in it, so a box with text never
+  // vanishes between keystrokes of the address.
+  const showStartAt =
+    mayBePattern(settings.url) && (Boolean(preview.data?.needs_start_at) || settings.start_at !== "");
+  // The check's answer only while the box has text: an answer about text
+  // just deleted would otherwise stay on an empty box.
+  const startAtError =
+    errors.find((error) => error.field === "start_at")?.message ??
+    (settings.start_at.trim() ? (preview.data?.start_at_error ?? undefined) : undefined);
   const groupProps = { settings, update, policy, capabilities, errors, fieldIds };
 
   // Which accordion rows are open; none on arrival. Keyed on the errors
@@ -161,7 +173,18 @@ export default function ScanForm({
             afterSignIn={policy.mode === "login"}
             autoFocus
             inputRef={urlInputRef}
-          />
+          >
+            {showStartAt && (
+              <TextField
+                id={fieldIds.start_at}
+                label={START_AT.label}
+                hint={START_AT.hint(preview.data?.pattern ?? settings.url, preview.data?.start_example ?? null)}
+                value={settings.start_at}
+                onChange={(start_at) => update({ start_at })}
+                error={startAtError}
+              />
+            )}
+          </UrlHero>
 
           {beforeGroups}
 

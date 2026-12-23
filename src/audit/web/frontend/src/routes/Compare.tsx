@@ -169,17 +169,17 @@ export default function CompareRoute() {
           <Card className="mb-5 p-4" role="region" aria-labelledby="trend-heading">
             {historyQuery.error ? (
               <>
-                <h2 id="trend-heading" className="text-base font-semibold">Trend over time</h2>
+                <h2 id="trend-heading" className="section-title">Trend over time</h2>
                 <p className="mt-1 text-sm text-sev-critical" role="alert">The trend could not load. Try again later. The comparison below still works.</p>
               </>
             ) : !history ? (
               <>
-                <h2 id="trend-heading" className="text-base font-semibold">Trend over time</h2>
+                <h2 id="trend-heading" className="section-title">Trend over time</h2>
                 <StatusMessage className="mt-1 text-sm text-fg-muted">Loading trend…</StatusMessage>
               </>
             ) : history.scans.length < 2 ? (
               <>
-                <h2 id="trend-heading" className="text-base font-semibold">Trend over time</h2>
+                <h2 id="trend-heading" className="section-title">Trend over time</h2>
                 <p className="mt-1 text-sm text-fg-muted">This site has one report so far. The trend appears after you scan the site again.</p>
               </>
             ) : (
@@ -280,7 +280,7 @@ function Comparison({
           <Link className="report-link" to={`/scans/${baseline.id}/issues`}>report #{baseline.id}</Link>
         </p>
         {total !== null && (
-          <span className="rounded-full border border-border bg-surface-muted px-3 py-1 text-xs font-semibold">
+          <span className="rounded-full border border-edge bg-surface-muted px-3 py-1 text-xs font-semibold">
             {count(total, "report")} of this site so far
           </span>
         )}
@@ -297,7 +297,7 @@ function Comparison({
         )}
       </div>
       {unsure > 0 && (
-        <p className="mb-3 flex max-w-4xl items-start gap-2 rounded-xs border border-sev-major/30 bg-sev-major-bg px-3 py-2 text-sm text-sev-major">
+        <p className="mb-3 flex max-w-4xl items-start gap-2 rounded-xs border border-edge bg-sev-major-bg px-3 py-2 text-sm text-sev-major">
           <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <span>
             The checks or pages were different in these two scans. So{" "}
@@ -323,12 +323,12 @@ function Comparison({
               title={CHANGE_HELP[key]}
               onClick={() => onChange(active ? "" : key)}
               className={cn(
-                "rounded-xs border bg-surface p-4 text-left shadow-card transition-colors hover:border-umich-blue focus-visible:outline-none focus-visible:shadow-focus",
-                active ? "border-umich-blue ring-2 ring-inset ring-umich-blue" : "border-border",
+                "ax-panel p-5 text-left transition-colors hover:border-umich-blue focus-visible:outline-none focus-visible:shadow-focus",
+                active && "border-umich-blue ring-2 ring-inset ring-umich-blue",
               )}
             >
               <ChangeTag change={key} hint={false} />
-              <span className="mt-2 block text-3xl font-semibold leading-none tabular-nums text-fg">
+              <span className="big-number mt-2 block text-fg">
                 {data.changes[key].toLocaleString()}
               </span>
               <span className="sr-only"> {data.changes[key] === 1 ? "issue type" : "issue types"}</span>
@@ -450,8 +450,8 @@ function CoverageNotes({ data }: { data: ComparisonReport }) {
             className={cn(
               "rounded-full border px-2 py-0.5 text-xs font-semibold",
               differences.length > 0
-                ? "border-sev-major/30 bg-sev-major-bg text-sev-major"
-                : "border-border bg-surface-muted text-fg",
+                ? "border-edge bg-sev-major-bg text-sev-major"
+                : "border-edge bg-surface-muted text-fg",
             )}
           >
             {verdict}
@@ -523,7 +523,7 @@ function CoverageNotes({ data }: { data: ComparisonReport }) {
                         {differs && (
                           <>
                             <span className="sr-only">,</span>{" "}
-                            <span className="whitespace-nowrap rounded-full border border-sev-major/30 px-2 text-xs text-sev-major">
+                            <span className="whitespace-nowrap rounded-full border border-edge bg-sev-major-bg px-2 text-xs text-sev-major">
                               Differs
                             </span>
                           </>
@@ -590,6 +590,14 @@ const SETTING_NAMES: Record<string, string> = {
   max_depth: "Maximum link depth",
   whole_host: "Whole website",
   allow_subdomains: "Subdomains",
+  // Changes only between a report from before 2026-12-10, which followed
+  // every address in the start address's domain (all of umich.edu), and a
+  // newer one, which follows only addresses under the start host (only
+  // *.bus.umich.edu). See ``url_policy.SubdomainRule``.
+  subdomain_rule: "Which subdomains were followed",
+  // The wildcard pattern a report's address had (``CrawlConfig.host_pattern``),
+  // such as *.bus.umich.edu; null for a plain address.
+  host_pattern: "Address with wildcards (*)",
   ignore_robots: "robots.txt",
   browser_only: "Use a browser for every page",
   js_eager: "Use a browser for every page",
@@ -597,6 +605,7 @@ const SETTING_NAMES: Record<string, string> = {
   search: "Search",
   rps: "Pages per second",
   browser_headless: "Show the browser",
+  browser_minimized: "Keep the browser minimized",
   // The New scan label, word for word.
   user_agent: "Browser the site sees (user agent)",
   resumable: "Resume after a stop",
@@ -618,7 +627,7 @@ function TermsDialog({
   baselineId: number | null;
   currentId: number;
 }) {
-  const ref = useModalDialog(open);
+  const ref = useModalDialog(open, onClose);
   const earlier = baselineId !== null ? `report #${baselineId}` : "the earlier report";
   const later = `report #${currentId}`;
   const terms: Array<[ComparisonChange | "group" | "occurrence", string, string]> = [
@@ -641,11 +650,10 @@ function TermsDialog({
     <dialog
       ref={ref}
       aria-labelledby="compare-terms-title"
-      onClose={onClose}
-      className="w-[min(92vw,34rem)] rounded-xs border border-border bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-black/40"
+      className="w-[min(92vw,34rem)] rounded-xs border border-edge bg-surface-raised p-0 text-fg shadow-raised backdrop:bg-scrim"
     >
-      <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-3">
-        <h2 id="compare-terms-title" className="text-base font-semibold">What these terms mean</h2>
+      <div className="flex items-center justify-between gap-4 px-5 pb-1 pt-4">
+        <h2 id="compare-terms-title" className="section-title">What these terms mean</h2>
         <Button type="button" variant="ghost" onClick={onClose} aria-label="Close terms">
           <X className="h-5 w-5" aria-hidden />
         </Button>

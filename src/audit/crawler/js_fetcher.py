@@ -21,9 +21,10 @@ import gzip
 import io
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Self, cast
+from urllib.parse import urlsplit
 
 from PIL import Image, ImageDraw
 
@@ -46,7 +47,9 @@ from audit.analyzer.visual import VisualFinding, VisualProbe
 from audit.crawler import live_progress
 from audit.crawler.fetcher import FetchError, FetchResult
 from audit.crawler.frame_snapshot import SavedFrame, capture_frames
+from audit.crawler.minimized_browser import MinimizedWindows, ReusedWindows
 from audit.crawler.render_detect import looks_like_authentication_page
+from audit.crawler.scan_browser import PageGuard, guard_page, launch_scan_browser
 from audit.crawler.search import SearchExplorer
 from audit.crawler.style_snapshot import SheetCache, StyleSnapshot, capture_styles, concatenate
 from audit.crawler.tab_pool import TabPool
@@ -55,7 +58,17 @@ from audit.logging import get_logger
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion
 
 if TYPE_CHECKING:
-    from playwright.async_api import Browser, BrowserContext, Page, Playwright, ViewportSize
+    from playwright.async_api import (
+        Browser,
+        BrowserContext,
+        HttpCredentials,
+        Page,
+        Playwright,
+        Response,
+        ViewportSize,
+    )
+
+    from audit.protected.egress import ScanAddressRule
 
 log = get_logger(__name__)
 
@@ -236,6 +249,32 @@ def _draw_issue_outline(
     return output.getvalue()
 
 
+def _empty_error_answer(
+    exc: Exception, answers: Sequence[Response], url: str
+) -> FetchResult | None:
+    """The page's own answer, when the site sent an error status and no content.
+
+    The full Chromium (``scan_browser.FULL_CHROMIUM``) then shows an error page
+    of its own, and Playwright reports a load that failed, though the site did
+    answer. Without this the status was lost: a sign-in scan saved such a page
+    with none, and a public scan asked for it a second time. The stripped-down
+    browser used before 2026-12-14 showed an empty page. Nothing is read from
+    the tab, which holds the browser's words, not the site's.
+    """
+    if not answers or "ERR_HTTP_RESPONSE_CODE_FAILURE" not in str(exc):
+        return None
+    answer = answers[-1]
+    # As for every other page: an address that keeps its "#/route".
+    fragment = urlsplit(url).fragment
+    return FetchResult(
+        url=f"{answer.url}#{fragment}" if fragment else answer.url,
+        status_code=answer.status,
+        content_type=answer.headers.get("content-type", "text/html"),
+        body=b"",
+        retry_after=None,
+    )
+
+
 class RenderedPageTooLargeError(FetchError):
     """The caller-set rendered-HTML bound was exceeded before extraction.
 
@@ -279,10 +318,25 @@ class JsFetcher:
         private_context: bool = False,
         max_rendered_html_chars: int | None = None,
         headless: bool = True,
+        minimized: bool = False,
+        minimized_windows: int = 1,
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
+        http_credentials: Mapping[str, Any] | None = None,
+        address_rule: ScanAddressRule | None = None,
     ) -> None:
         self._user_agent = user_agent
+        # Which addresses this scan's pages may go to
+        # (``audit.crawler.scan_browser``). A shared (signed-in) context has
+        # its own policy and is not given one.
+        self._address_rule = address_rule
+        # The start address's sign-in (``audit.crawler.start_sign_in``), as
+        # Playwright ``http_credentials`` limited to that address's origin.
+        # Each page's own context gets it; a shared (signed-in) context is
+        # the caller's and is used as it is.
+        self._http_credentials: HttpCredentials | None = (
+            cast("HttpCredentials", dict(http_credentials)) if http_credentials else None
+        )
         self._viewport = viewport or _DEFAULT_VIEWPORT
         self._nav_timeout_ms = nav_timeout_ms
         # None means "use the module default"; the orchestrator passes the
@@ -355,6 +409,18 @@ class JsFetcher:
         # watch page navigation. Protected scans inject their already-headed
         # shared context and ignore this launch preference.
         self._headless = headless
+        # "Open but minimized" (New scan): a visible browser whose windows
+        # are kept minimized (``crawler.minimized_browser``). Only with a
+        # visible browser of this fetcher's own; a sign-in scan's session
+        # minimizes its own browser.
+        self._minimized = minimized and not headless and shared_context is None
+        # How many to open at the start: one per worker ("Pages at once").
+        self._minimized_windows = minimized_windows
+        self._minimizer: MinimizedWindows | None = None
+        # The minimized browser's windows, one per worker, reused for every
+        # page (``ReusedWindows``): a new context per page would open, and
+        # show, a new window per page.
+        self._windows: ReusedWindows | None = None
         self._search_explorer = search_explorer
         # Save the page's CSS beside its saved copy (and each captured
         # state's), so the inspector need not fetch it from the live site.
@@ -362,7 +428,7 @@ class JsFetcher:
         # helper app): the CSS is stored wherever the saved copy itself is
         # stored, by the same code. The cache lives as long as this fetcher,
         # which is one crawl.
-        self._sheet_cache = SheetCache()
+        self._sheet_cache = SheetCache(address_rule=address_rule)
         if max_rendered_html_chars is not None and max_rendered_html_chars <= 0:
             raise ValueError("max_rendered_html_chars must be positive when configured")
         self._max_rendered_html_chars = max_rendered_html_chars
@@ -375,7 +441,26 @@ class JsFetcher:
         from playwright.async_api import async_playwright
 
         self._pw = await async_playwright().start()
-        self._browser = await self._pw.chromium.launch(headless=self._headless)
+        self._browser = await launch_scan_browser(self._pw, headless=self._headless)
+        if self._minimized:
+            browser = self._browser
+            self._minimizer = MinimizedWindows(
+                lambda: [page for context in browser.contexts for page in context.pages]
+            )
+            self._windows = ReusedWindows(
+                browser,
+                self._minimizer,
+                viewport=self._viewport,
+                # What a page's own context gets below, except the viewport.
+                context_options={
+                    "user_agent": self._user_agent,
+                    "service_workers": "block",
+                    "accept_downloads": False,
+                    "http_credentials": self._http_credentials,
+                },
+            )
+            await self._windows.open(self._minimized_windows)
+            await self._minimizer.start()
         return self
 
     async def __aexit__(
@@ -384,6 +469,9 @@ class JsFetcher:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
+        if self._minimizer is not None:
+            await self._minimizer.stop()
+            self._minimizer = None
         if self._browser is not None:
             await self._browser.close()
             self._browser = None
@@ -424,10 +512,11 @@ class JsFetcher:
     async def _fetch(self, url: str, *, primary: bool) -> FetchResult:
         if self._browser is None and self._shared_context is None:
             raise RuntimeError("JsFetcher used outside its async context")
+        ctx: BrowserContext | None = None
+        owns_context = False
         if self._shared_context is not None:
             ctx = self._shared_context
-            owns_context = False
-        else:
+        elif self._windows is None:
             browser = self._browser
             if browser is None:  # Defensive narrowing for static type checking.
                 raise RuntimeError("JsFetcher browser is unavailable")
@@ -436,9 +525,11 @@ class JsFetcher:
                 viewport=self._viewport,
                 service_workers="block",
                 accept_downloads=False,
+                http_credentials=self._http_credentials,
             )
             owns_context = True
         page: Page | None = None
+        guard: PageGuard | None = None
         pooled_page = False
         alfa_checks = AlfaPageChecks() if self._alfa_worker is not None else None
         alfa_handed_over = False
@@ -447,7 +538,29 @@ class JsFetcher:
                 page = await self.tab_pool.acquire(primary=primary)
                 pooled_page = True
             else:
-                page = await ctx.new_page()
+                if self._windows is not None:
+                    # A new tab in a reused, minimized window, its own
+                    # isolation kept (``ReusedWindows``).
+                    page = await self._windows.acquire()
+                elif ctx is not None:
+                    page = await ctx.new_page()
+                else:  # Defensive narrowing for static type checking.
+                    raise RuntimeError("JsFetcher has no browser context")
+                if self._address_rule is not None:
+                    guard = await guard_page(
+                        page, self._address_rule, credentials=self._http_credentials
+                    )
+            # The site's answers for the page itself, in order: see
+            # ``_empty_error_answer``.
+            answers: list[Response] = []
+            main_frame = page.main_frame
+
+            def note_answer(response: Response) -> None:
+                request = response.request
+                if request.is_navigation_request() and request.frame == main_frame:
+                    answers.append(response)
+
+            page.on("response", note_answer)
             try:
                 resp = await page.goto(url, timeout=self._nav_timeout_ms, wait_until="load")
                 if resp is None:
@@ -461,9 +574,16 @@ class JsFetcher:
                 if resp is None:
                     raise FetchError("Browser navigation returned no document response.")
             except Exception as exc:
+                empty = _empty_error_answer(exc, answers, url)
+                if empty is not None:
+                    return empty
                 if self._private_context:
                     raise FetchError("Protected browser navigation failed.") from exc
+                if guard is not None and guard.refused:
+                    raise FetchError(f"{url}: {guard.refused}") from exc
                 raise FetchError(f"{url}: {exc}") from exc
+            finally:
+                page.remove_listener("response", note_answer)
             # networkidle can reasonably time out on pages with live connections;
             # we still want the rendered HTML in that case.
             with contextlib.suppress(Exception):
@@ -509,12 +629,17 @@ class JsFetcher:
             if 200 <= status < 300 and "text/html" in headers.get("content-type", "text/html"):
                 styles = await self._snapshot_styles(page)
                 # The frames' documents, at the same moment as the page's, so
-                # the inspector can show them as the scan saw them. Not in a
-                # sign-in scan: a frame there can hold another service's
-                # signed-in content, and the inspector does not open those
-                # reports anyway.
-                if not self._private_context:
-                    frames = await capture_frames(page)
+                # the inspector can show them as the scan saw them. In a
+                # sign-in scan too (the developer's decision, 2026-12-01):
+                # the inspector opens a desktop sign-in report like any
+                # other, and without the frames it could not show what they
+                # held. A frame there can hold another service's signed-in
+                # content; it is kept on this computer like the page itself,
+                # and the one "do not store rendered pages" choice leaves
+                # out both (orchestrator._record_page keeps frames only with
+                # the page's saved copy). The hosted protected companion
+                # keeps no page code at all, so this changes nothing there.
+                frames = await capture_frames(page)
             # ``Response.url`` omits the fragment because fragments are not
             # sent over HTTP. ``Page.url`` retains React/Vue hash-router
             # routes such as ``#/projects`` and also reflects client-side
@@ -864,7 +989,10 @@ class JsFetcher:
             # old "new context per fetch" isolation guarantee.
             if pooled_page and page is not None and self.tab_pool is not None:
                 await self.tab_pool.release(page)
-            elif owns_context:
+            elif self._windows is not None:
+                if page is not None:
+                    await self._windows.release(page)
+            elif owns_context and ctx is not None:
                 await ctx.close()
             elif page is not None:
                 with contextlib.suppress(Exception):

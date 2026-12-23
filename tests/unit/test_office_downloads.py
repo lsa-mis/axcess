@@ -16,6 +16,7 @@ import sqlite3
 from typing import Any
 
 import httpx
+import pytest
 from support.office_docs import slides, word
 
 from audit.linked_files.google import export_address
@@ -51,6 +52,7 @@ async def _track(
     *,
     ignore_robots: bool = False,
     google_robots: str = GOOGLE_ROBOTS,
+    max_downloads: int | None = 200,
 ) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """Record one page linking ``links`` (address -> text), answer each
     download from ``answers`` by address, and return each file's row and
@@ -74,7 +76,11 @@ async def _track(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         tracker = LinkedFileTracker(
-            conn, scan_id=scan_id, scope=build_scope(SITE), allow_subdomains=False
+            conn,
+            scan_id=scan_id,
+            scope=build_scope(SITE),
+            allow_subdomains=False,
+            max_downloads=max_downloads,
         )
         tracker.attach_downloads(
             client=client,
@@ -123,6 +129,25 @@ async def test_word_and_powerpoint_links_are_downloaded_and_checked(
     assert rows[f"{SITE}deck.pptx"]["status"] == "not_sure"
     # A deck's page count is its slides.
     assert rows[f"{SITE}deck.pptx"]["page_count"] == 2
+
+
+@pytest.mark.parametrize(("limit", "left"), [(2, 1), (None, 0)])
+async def test_the_scan_downloads_as_many_documents_as_it_was_set_to(
+    tmp_db: sqlite3.Connection, limit: int | None, left: int
+) -> None:
+    """New scan's "Maximum documents to download" (2026-12-18): past it, a
+    document is listed but not downloaded, with the reason "limit". "Download
+    every document it finds" (None) downloads all of them."""
+    files = {f"{SITE}{name}.docx": name for name in ("a", "b", "c")}
+    rows, asked = await _track(
+        tmp_db, files, {url: _ok(CLEAN_WORD) for url in files}, max_downloads=limit
+    )
+    assert set(rows) == set(files)
+    reasons = [row["reason"] for row in rows.values()]
+    assert reasons.count("limit") == left
+    assert len([url for url in asked if url in files]) == len(files) - left
+    checked = [row for row in rows.values() if row["checked_as"] == "docx"]
+    assert len(checked) == len(files) - left
 
 
 async def test_google_docs_and_slides_are_checked_as_the_file_google_exports(

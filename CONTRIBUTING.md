@@ -16,9 +16,13 @@ make setup            # Python packages, Playwright Chromium, data/ folders
 make migrate          # create or upgrade data/audit.db
 make frontend-build   # install and build the React review app
 make alfa-install     # optional: the Siteimprove Alfa rule engine
-make run              # http://127.0.0.1:8765/app/ with auto-reload
+make run              # prints a link to open, with auto-reload
 ```
 
+- The link `make run` prints lets one browser in. It works once, for 10
+  minutes; that browser then stays let in until the server stops, through every
+  reload. To open it again, run `uv run axcess open`; for another browser, add
+  `--link` and open the link it prints. For `make frontend-dev`, add `--dev`.
 - `make run-stable` serves the same app without auto-reload. Use it for long
   login scans: the signed-in session lives only in the server's memory, so a
   reload interrupts the scan.
@@ -100,6 +104,9 @@ Other workflows:
 - CI runs Python 3.13, and ruff and mypy target 3.11 (the minimum version).
 - `pages.yml` publishes the public site, and [Releases](docs/internal/releases.md)
   covers the desktop build.
+- `security-review-reminder.yml` opens an issue on the 1st of each month, to
+  update the packages Axcess uses and run the
+  [security review](docs/internal/security-review.md).
 - The desktop app has two workflows. See
   [Desktop builds and releases](#desktop-builds-and-releases).
 

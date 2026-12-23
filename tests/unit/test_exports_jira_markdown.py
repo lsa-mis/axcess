@@ -223,6 +223,7 @@ def test_every_check_the_schema_allows_has_a_label_in_each_export() -> None:
     from pathlib import Path
 
     from audit.exports import jira_export, markdown_report
+    from audit.labels import CHECK_LABEL, PAGE_CHECK_TYPES
 
     migrations = Path(__file__).parents[2] / "src" / "audit" / "db" / "migrations"
     listing = [
@@ -236,6 +237,9 @@ def test_every_check_the_schema_allows_has_a_label_in_each_export() -> None:
         )
     )
     assert "forms" in allowed, (listing.name, allowed)
+    # Every export names checks from the one table, and every check stored
+    # per page is in the one list (audit.labels).
+    assert not allowed - set(CHECK_LABEL), allowed - set(CHECK_LABEL)
+    assert not allowed - set(PAGE_CHECK_TYPES), allowed - set(PAGE_CHECK_TYPES)
     for module in (jira_export, markdown_report):
-        missing = allowed - set(module._SOURCE_LABELS)
-        assert not missing, (module.__name__, missing)
+        assert module.CHECK_LABEL is CHECK_LABEL, module.__name__

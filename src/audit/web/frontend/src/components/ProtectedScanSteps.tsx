@@ -55,14 +55,14 @@ export default function ProtectedScanSteps({
 
   return (
     <section
-      className={`rounded-xs border border-border bg-surface p-5 shadow-card ${className}`}
+      className={`ax-panel p-5 ${className}`}
       aria-labelledby="protected-scan-steps-title"
     >
       <div className="max-w-3xl">
         <p className="text-xs font-semibold text-umich-blue">
           Sign in before scanning
         </p>
-        <h2 id="protected-scan-steps-title" className="mt-1 text-lg font-semibold text-fg">
+        <h2 id="protected-scan-steps-title" className="section-title mt-1">
           How a sign-in scan works
         </h2>
         <p className="mt-1 text-sm text-fg-muted">
@@ -83,7 +83,7 @@ export default function ProtectedScanSteps({
               className={`rounded-xs border p-3 ${
                 active
                   ? "border-umich-blue bg-umich-blue/5"
-                  : "border-border bg-surface-muted/60"
+                  : "border-edge bg-surface-muted"
               }`}
             >
               <div className="flex items-center gap-2">

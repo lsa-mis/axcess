@@ -70,10 +70,10 @@ async def open_inspector(
 
 
 def box_note(page: Any) -> Any:
-    """The line over the saved copy, right after the line on what the copy
-    is, that says where the highlight is when it is not simply around the
+    """The line in the View bar, right under its controls,
+    that says where the highlight is when it is not simply around the
     element ("Where the highlight is: ..."). It was under the copy until
-    2026-12-03.
+    2026-12-03, and over the copy, in the Page view panel, until 2026-12-15.
 
     It followed the key to the marks until 2026-11-27, when the key moved
     into the "?" beside Hide highlights (see ``highlight_key``).
@@ -82,10 +82,15 @@ def box_note(page: Any) -> Any:
 
 
 async def open_manual_review(page: Any) -> None:
-    """Open the inspector's "Manual review" section, which starts closed
-    (2026-11-27), so the review of the element you are on can be used."""
+    """Open the inspector's "Manual review" drawer, so the review of the
+    element you are on can be used. All drawers start closed (2026-11-27),
+    and the one left open is open again on the next page (2026-12-15), so it
+    is pressed only when closed: pressing an open drawer's button closes it.
+    """
     button = page.get_by_role("button", name="Manual review", exact=True)
-    await button.click()
+    await button.wait_for()
+    if await button.get_attribute("aria-expanded") != "true":
+        await button.click()
     await page.get_by_role("group", name="The flagged element you are on").wait_for()
 
 

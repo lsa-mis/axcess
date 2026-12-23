@@ -24,9 +24,10 @@ from audit.linked_files.formats import (
     initial_status,
 )
 
-#: Files recorded per scan. A site with more is not unusual (a document
-#: library), but the report's list and the checks need a bound.
-MAX_FILES_PER_SCAN = 2000
+#: No cap on the files a scan records (the developer's decision, 2026-12-18):
+#: a document library can link thousands, and every one belongs in the
+#: report. It was 2,000. The report's list is paged, and how many are
+#: downloaded and checked is the scan's own setting (``max_documents``).
 #: References kept per file. A file in a site-wide footer is linked from
 #: every page; the count stops being useful long before this.
 MAX_REFS_PER_FILE = 500
@@ -62,14 +63,6 @@ class CheckResult:
     file_modified_at: str | None = None
 
 
-def file_count(conn: sqlite3.Connection, scan_id: int) -> int:
-    return int(
-        conn.execute("SELECT COUNT(*) FROM linked_files WHERE scan_id = ?", (scan_id,)).fetchone()[
-            0
-        ]
-    )
-
-
 def upsert_file(
     conn: sqlite3.Connection,
     *,
@@ -78,20 +71,17 @@ def upsert_file(
     file_type: FileType,
     found_by: FoundBy,
     off_site: bool,
-) -> int | None:
+) -> int:
     """The file's id, recording it first if this scan has not seen it.
 
     A file seen again keeps its first type and status: the first answer is
-    the one the checks ran on. Returns None when the scan already holds
-    ``MAX_FILES_PER_SCAN`` files and this one is new.
+    the one the checks ran on.
     """
     row = conn.execute(
         "SELECT id FROM linked_files WHERE scan_id = ? AND url = ?", (scan_id, url)
     ).fetchone()
     if row is not None:
         return int(row[0])
-    if file_count(conn, scan_id) >= MAX_FILES_PER_SCAN:
-        return None
     status, reason = initial_status(file_type)
     cur = conn.execute(
         "INSERT INTO linked_files (scan_id, url, file_type, found_by, off_site, status, reason) "
@@ -270,8 +260,8 @@ def google_files_without_dates(conn: sqlite3.Connection, scan_id: int) -> list[t
         for row in conn.execute(
             "SELECT id, url FROM linked_files WHERE scan_id = ? "
             "AND file_type IN ('google_doc', 'google_sheet', 'google_slides') "
-            "AND file_created_at IS NULL AND file_modified_at IS NULL ORDER BY id LIMIT ?",
-            (scan_id, MAX_FILES_PER_SCAN),
+            "AND file_created_at IS NULL AND file_modified_at IS NULL ORDER BY id",
+            (scan_id,),
         )
     ]
 

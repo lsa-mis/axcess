@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 import audit
 from audit import cli
+from audit.actions import command
 from audit.config import Settings
 
 # Typer renders help through Rich and forces terminal styling when
@@ -28,13 +29,14 @@ def test_cli_help_runs() -> None:
     runner = CliRunner()
     result = runner.invoke(cli.app, ["--help"])
     assert result.exit_code == 0
-    assert "crawl" in _plain(result.output)
-    assert "status" in _plain(result.output)
+    assert "serve" in _plain(result.output)
+    # Scans are started with the axcess command, through the server (step 13).
+    for removed in ("crawl", "export", "status", "synthesize"):
+        assert runner.invoke(cli.app, [removed, "--help"]).exit_code != 0
 
 
-def test_crawl_help_lists_flags() -> None:
-    runner = CliRunner()
-    result = runner.invoke(cli.app, ["crawl", "--help"])
+def test_scan_start_help_lists_flags() -> None:
+    result = CliRunner().invoke(command.app, ["scan", "start", "--help"])
     assert result.exit_code == 0
     assert "--max-pages" in _plain(result.output)
     assert "--ignore-robots" in _plain(result.output)

@@ -43,7 +43,7 @@ export default function CoverageRoute({ view }: { view: "checks" | "found" }) {
       <Tabs
         mode="nav"
         label="Coverage pages"
-        attached
+        slides
         className="mb-6"
         value={view}
         items={[

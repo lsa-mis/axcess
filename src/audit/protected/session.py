@@ -4,7 +4,10 @@ This module owns local Playwright browsers on the auditor's machine.
 The auditor completes sign-in and any second factor directly in that
 window. No method exports Playwright storage state, cookies, credentials, or
 MFA material to callers. Local login scans transfer supported state in memory
-to a new headless browser; closing the session destroys both browsers.
+to a new headless browser; closing the session destroys both browsers. With
+"Open but minimized" chosen, the scan stays in the visible browser the
+auditor signed in to, and that browser is kept minimized
+(``audit.crawler.minimized_browser``).
 
 Before the auditor confirms, the session also keeps a copy of the signed-in
 state in memory (cookies, local storage, IndexedDB and the tab's
@@ -33,7 +36,6 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import urlsplit
 
-from audit.analyzer.alfa import AlfaAnalyzer, AlfaResult
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer
 from audit.analyzer.axe import Level as AxeLevel
@@ -47,6 +49,13 @@ from audit.analyzer.visual import VisualProbe
 from audit.blob_store import BlobStore
 from audit.crawler.fetcher import AuthenticatedStaticFetcher
 from audit.crawler.js_fetcher import JsFetcher
+from audit.crawler.minimized_browser import (
+    MinimizedWindows,
+    open_cover_tab,
+    prepare_minimized_context,
+    prepare_scan_tab,
+)
+from audit.crawler.scan_browser import FULL_CHROMIUM
 from audit.crawler.search import SearchExplorer
 from audit.extractor.downloader import AuthenticatedImageDownloader
 from audit.linked_files.fetch import SignedInFileFetcher
@@ -67,10 +76,22 @@ from audit.protected.handoff import (
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion
 
 if TYPE_CHECKING:
-    from playwright.async_api import Browser, BrowserContext, Page, Playwright, Route
+    from playwright.async_api import (
+        Browser,
+        BrowserContext,
+        Page,
+        Playwright,
+        Route,
+        ViewportSize,
+    )
 
 _DEFAULT_USER_AGENT = "axcess/0.1 (+authorized protected accessibility audit)"
 _DEFAULT_NAV_TIMEOUT_MS = 30_000
+# The scan's standard viewport, the one a public scan renders at
+# (``crawler.js_fetcher``): the headless handoff's tabs, and a minimized
+# browser's, whose windows have no default viewport.
+_SCAN_VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
+
 _BROWSER_ARGS = [
     "--disable-background-timer-throttling",
     "--disable-quic",
@@ -480,6 +501,7 @@ class ManualAuthenticationSession:
         playwright_start: Callable[[], Awaitable[Playwright]] | None = None,
         allow_any_public_auth_origin: bool = False,
         keep_refresh_s: float | None = _KEEP_REFRESH_S,
+        minimize_window: bool = False,
     ) -> None:
         self._policies = build_manual_auth_policies(
             approved_target_origins=approved_target_origins,
@@ -522,6 +544,13 @@ class ManualAuthenticationSession:
         # A headed browser launched to reopen the sign-in window. The first
         # window is a persistent context and has no separate browser object.
         self._login_browser: Browser | None = None
+        # "Open but minimized" (2026-12-14): the visible browser scans, kept
+        # minimized. Its windows then have no default viewport, from the
+        # first one on, or Playwright would resize (and so show) them; scan
+        # tabs are sized explicitly (``prepare_background_scan_pages``).
+        self._minimize_window = minimize_window
+        self._scan_cover: Page | None = None
+        self._minimizer: MinimizedWindows | None = None
 
     @property
     def state(self) -> ManualAuthState:
@@ -531,6 +560,11 @@ class ManualAuthenticationSession:
     def window_open(self) -> bool:
         """Whether a sign-in window is open on this computer."""
         return self._window_open
+
+    @property
+    def minimized(self) -> bool:
+        """Whether the scanning browser's windows were minimized when last checked."""
+        return self._minimizer is not None and self._minimizer.minimized
 
     @property
     def has_kept_sign_in(self) -> bool:
@@ -583,6 +617,7 @@ class ManualAuthenticationSession:
                 user_agent=self._user_agent,
                 accept_downloads=False,
                 service_workers="block",
+                **self._viewport_options(),
             )
             # Keep WebRTC from opening a UDP/STUN connection that the route
             # guard never sees. The init script is applied before any document
@@ -727,12 +762,16 @@ class ManualAuthenticationSession:
                     storage = kept.storage
                 browser = await self._playwright.chromium.launch(
                     headless=True,
+                    # The full Chromium without a window, not the stripped-down
+                    # headless shell: the browser the site sees is the one the
+                    # auditor signed in with (``FULL_CHROMIUM``).
+                    channel=FULL_CHROMIUM,
                     args=_BROWSER_ARGS,
                 )
                 context = await browser.new_context(
                     storage_state=storage,
                     user_agent=self._user_agent,
-                    viewport={"width": 1440, "height": 900},
+                    viewport=_SCAN_VIEWPORT,
                     accept_downloads=False,
                     service_workers="block",
                 )
@@ -761,7 +800,58 @@ class ManualAuthenticationSession:
                     await browser.close()
             raise
 
+    def _viewport_options(self) -> dict[str, Any]:
+        """A visible window's viewport options: none when it is kept minimized.
+
+        Without the choice, Playwright's own default, as before.
+        """
+        return {"no_viewport": True} if self._minimize_window else {}
+
     async def prepare_background_scan_pages(self, count: int) -> tuple[Page, ...]:
+        """Open the scan's ``count`` tabs in the signed-in browser.
+
+        With "Open but minimized", every tab the crawl will use is made now,
+        and sized to the scan's viewport, then a cover tab is put in front
+        (``crawler.minimized_browser``): Chromium raises a minimized window
+        whenever a tab is created in it, and stops drawing the front one.
+        """
+
+        pages = await self._open_scan_tabs(count)
+        if self._minimize_window:
+            # Applies to the tabs already open as well, from their next page.
+            await prepare_minimized_context(self.context)
+            for page in pages:
+                await prepare_scan_tab(page, _SCAN_VIEWPORT)
+            self._scan_cover = await open_cover_tab(self.context)
+        return pages
+
+    async def keep_minimized(self, scan_pages: Iterable[Page]) -> bool:
+        """Minimize the signed-in browser for the scan, and keep it minimized.
+
+        Chromium cannot switch a live signed-in browser from visible to
+        headless, so "Open but minimized" minimizes it instead, which keeps
+        the session while the auditor uses the computer. Call after
+        :meth:`prepare_background_scan_pages` and
+        :meth:`discard_manual_auth_page`. Returns whether every window is
+        minimized now; it is kept so until the session closes. Window
+        management is best effort: a platform or Chromium build may not
+        expose a native window.
+        """
+
+        if self._state is not ManualAuthState.AUTHENTICATED:
+            raise ManualAuthenticationError(
+                "Complete and verify manual sign-in before minimizing the browser."
+            )
+        if self._minimizer is None:
+            context = self.context
+            cover = self._scan_cover
+            if cover is None or cover.is_closed():
+                cover = await open_cover_tab(context)
+            self._minimizer = MinimizedWindows(lambda: context.pages)
+            self._minimizer.watch(context, scan_pages=scan_pages, cover=cover)
+        return await self._minimizer.start()
+
+    async def _open_scan_tabs(self, count: int) -> tuple[Page, ...]:
         """Prepare up to ``count`` authenticated tabs before hiding Chromium.
 
         macOS restores a minimized Chromium window whenever Playwright creates
@@ -817,71 +907,6 @@ class ManualAuthenticationSession:
             raise
         return tuple(pages)
 
-    async def minimize_for_background_scan(self, page: Page | None = None) -> bool:
-        """Minimize the headed sign-in window before reusing its context.
-
-        Chromium cannot switch a live authenticated context from headed to
-        headless mode. Minimizing the existing window preserves the memory-only
-        session while allowing the auditor to keep using the computer. Some
-        macOS Chromium builds ignore the minimized state, so an off-screen
-        window is the verified fallback. CDP window management is best-effort
-        because a platform or Chromium build may not expose a native window.
-        """
-
-        if self._state is not ManualAuthState.AUTHENTICATED:
-            raise ManualAuthenticationError(
-                "Complete and verify manual sign-in before backgrounding the browser."
-            )
-        target_page = page or self._page
-        if target_page is None:
-            return False
-        cdp_session: Any | None = None
-        try:
-            cdp_session = await self.context.new_cdp_session(target_page)
-            window = await cdp_session.send("Browser.getWindowForTarget")
-            window_id = window.get("windowId")
-            if not isinstance(window_id, int):
-                return False
-            await cdp_session.send(
-                "Browser.setWindowBounds",
-                {
-                    "windowId": window_id,
-                    "bounds": {"windowState": "minimized"},
-                },
-            )
-            bounds = await cdp_session.send("Browser.getWindowBounds", {"windowId": window_id})
-            native_bounds = bounds.get("bounds", {})
-            if native_bounds.get("windowState") == "minimized":
-                return True
-
-            # macOS may acknowledge but ignore `windowState=minimized`.
-            # Move the persistent scan window out of the working area instead;
-            # Chromium clamps it to a small off-screen edge while keeping the
-            # renderer active for Playwright.
-            await cdp_session.send(
-                "Browser.setWindowBounds",
-                {
-                    "windowId": window_id,
-                    "bounds": {
-                        "windowState": "normal",
-                        "left": -10_000,
-                        "top": -10_000,
-                        "width": 1280,
-                        "height": 800,
-                    },
-                },
-            )
-            bounds = await cdp_session.send("Browser.getWindowBounds", {"windowId": window_id})
-            native_bounds = bounds.get("bounds", {})
-            left = native_bounds.get("left")
-            return isinstance(left, int) and left < 0
-        except Exception:
-            return False
-        finally:
-            if cdp_session is not None:
-                with contextlib.suppress(Exception):
-                    await cdp_session.detach()
-
     async def discard_manual_auth_page(self) -> None:
         """Close sign-in tabs that have not been retained for scanning.
 
@@ -930,6 +955,10 @@ class ManualAuthenticationSession:
         shared_pages: tuple[Page, ...] = (),
         search_explorer: SearchExplorer | None = None,
         alfa_worker: AlfaWorker | None = None,
+        # How long a page may take to go quiet, as the scan set it
+        # (``CrawlConfig.js_idle_timeout_ms``). Not passed until 2026-12-04,
+        # so a sign-in scan waited the fetcher's own 10 s, not the scan's.
+        idle_timeout_ms: int | None = None,
     ) -> JsFetcher:
         """Return a fetcher that reuses this in-memory authenticated context.
 
@@ -959,6 +988,7 @@ class ManualAuthenticationSession:
             shared_pages=shared_pages,
             private_context=True,
             max_rendered_html_chars=max_rendered_html_chars,
+            idle_timeout_ms=idle_timeout_ms,
             search_explorer=search_explorer,
             # Alfa snapshots this signed-in tab like axe, so no cookie or
             # browser state is handed to another process for Alfa.
@@ -1020,58 +1050,6 @@ class ManualAuthenticationSession:
             validate_url=validate_image_url,
         )
 
-    async def run_alfa(
-        self,
-        analyzer: AlfaAnalyzer,
-        url: str,
-        *,
-        level: str = "AA",
-        version: str = LEGACY_WCAG_VERSION,
-    ) -> AlfaResult:
-        """Run Alfa with one in-memory, one-use copy of the browser session.
-
-        Alfa's maintained Playwright adapter launches its own browser, so it
-        cannot attach to our existing context directly.  The companion obtains
-        a transient state object only after manual verification and streams it
-        straight to the local Node child through its inherited stdin pipe.
-        It is never returned to a caller, written as a reusable state file,
-        logged, placed in an environment variable, or retained after the
-        child exits. Chromium may materialize the supplied state only inside
-        the documented mode-0700 ephemeral runner profile, which is removed
-        on runner cleanup and must live on encrypted ephemeral storage.
-        """
-        if self._state is not ManualAuthState.AUTHENTICATED:
-            raise ManualAuthenticationError(
-                "Complete and verify manual sign-in before running Alfa."
-            )
-        storage_state: Any | None = None
-        try:
-            validated = self._policies.scan.validate_url(url)
-            storage_state = await self.context.storage_state()
-            return await analyzer.run(
-                validated.url,
-                level=level,
-                version=version,
-                storage_state=storage_state,
-                # The scan policy no longer carries an allowlist, and Alfa's
-                # runner keeps its own copy of the restrictions this module
-                # dropped, handing it an empty set would block every
-                # subresource. Give it the approved targets so it behaves as
-                # it did before; lifting Alfa's own gates is separate work.
-                # The page's own origin too: a sign-in scan may follow links
-                # to subdomains (2026-11-16), and a page there needs its own
-                # resources. The scan policy has already checked the URL.
-                allowed_origins=_with_origin(self._policies.target.allowed_origins, validated.url),
-                target_origins=_with_origin(self._policies.target.allowed_origins, validated.url),
-            )
-        except EgressViolation as exc:
-            raise ManualAuthenticationError("Alfa URL is outside the approved scan scope.") from exc
-        finally:
-            # Python cannot promise physical zeroization of immutable strings,
-            # but dropping the only companion-side aggregate reference as
-            # soon as the local child exits prevents deliberate retention.
-            storage_state = None
-
     async def close(self) -> None:
         """Close the context and destroy its in-memory browser session."""
         if self._state is ManualAuthState.CLOSED:
@@ -1080,6 +1058,9 @@ class ManualAuthenticationSession:
         # Erase the kept sign-in first: nothing may read it from here on.
         self._kept = None
         self._stop_keeping()
+        minimizer, self._minimizer = self._minimizer, None
+        if minimizer is not None:
+            await minimizer.stop()
         self._window_open = False
         context = self._context
         browser = self._browser
@@ -1171,6 +1152,7 @@ class ManualAuthenticationSession:
                 user_agent=self._user_agent,
                 accept_downloads=False,
                 service_workers="block",
+                **self._viewport_options(),
             )
             await context.add_init_script(_WEBRTC_BLOCK_INIT_SCRIPT)
             await self._route_guard.install_on_context(context)

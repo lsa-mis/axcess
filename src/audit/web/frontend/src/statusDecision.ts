@@ -1,5 +1,38 @@
+import type { QueryClient } from "@tanstack/react-query";
 import type { FindingStatus } from "./api/types";
 import { STATUS_LABEL } from "./lib/terms";
+
+/**
+ * What shows an occurrence's status, its answer in the page inspector, or a
+ * count of either, by the first part of its query's key.
+ */
+const SHOWS_DECISIONS = [
+  "a11y-by-rule",
+  "a11y-drill",
+  "a11y-rollup",
+  "export-options", // how large each file is, which follows from the answers
+  "finding",
+  "findings",
+  "grouped-findings",
+  "issue-detail", // also says whether "Mark all … left as repeats" is offered
+  "issues",
+];
+
+/**
+ * After a person sets a status or an answer, load again whatever shows either.
+ *
+ * "Not a problem" is both (``src/audit/occurrence_reviews.py``), so a screen
+ * left alone could show the old one for as long as its data counts as fresh
+ * (main.tsx). What is on screen loads now, the rest when it is next opened.
+ *
+ * A page's evidence always waits until then: the inspector draws its
+ * highlights again when that data changes, which would move the saved page
+ * under the reader.
+ */
+export function decisionsChanged(queryClient: QueryClient): void {
+  for (const name of SHOWS_DECISIONS) void queryClient.invalidateQueries({ queryKey: [name] });
+  void queryClient.invalidateQueries({ queryKey: ["page-evidence"], refetchType: "none" });
+}
 
 export const RATIONALE_REQUIRED_STATUSES = new Set<FindingStatus>([
   "in_progress",

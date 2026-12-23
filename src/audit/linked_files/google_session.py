@@ -84,6 +84,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlencode, urljoin, urlsplit
 
+from audit.crawler.scan_browser import FULL_CHROMIUM
 from audit.linked_files.fetch import FETCH_TIMEOUT_S, MAX_FILE_BYTES, FetchedFile
 from audit.linked_files.google import DOWNLOAD_URL, drive_file_id, virus_scan_form_url
 from audit.logging import get_logger
@@ -603,7 +604,7 @@ class GoogleBrowserSession:
             headless=True,
             # The full Chromium in its new headless mode, so the browser
             # Google sees is the one the person signed in with.
-            channel="chromium",
+            channel=FULL_CHROMIUM,
             user_agent=self._user_agent,
             **self._context_options(),
         )
@@ -1010,7 +1011,11 @@ class GoogleBrowserSession:
             with contextlib.suppress(Exception):
                 context = await asyncio.wait_for(
                     playwright.chromium.launch_persistent_context(
-                        profile, headless=True, **self._context_options()
+                        profile,
+                        headless=True,
+                        # The full Chromium, as the profile was signed in with.
+                        channel=FULL_CHROMIUM,
+                        **self._context_options(),
                     ),
                     timeout=SIGN_OUT_TIMEOUT_S,
                 )

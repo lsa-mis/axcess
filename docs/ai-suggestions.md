@@ -185,7 +185,9 @@ Files are kept in the Axcess data folder, under `ai/`:
 
 **Remove AI features** stops the private AI service, deletes the AI files
 Axcess downloaded, and forgets the setup. It keeps the saved off choice so
-the welcome does not repeat.
+the welcome does not repeat. Saved suggestions are not deleted. The page
+inspector hides its **AI analysis assistant** section until you set AI
+features up again; the page details still show them.
 An older version of Axcess could also use an Ollama you already had. For a
 setup saved that way, removing only forgets the setup; the models stay in
 your Ollama.

@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from audit.analyzer.alfa_evidence import parse_evidence
 from audit.analyzer.forms import base as forms_base
 from audit.crawler import url_policy
-from audit.labels import CLICK_THROUGH_STATES
+from audit.labels import CHECK_TYPES, CLICK_THROUGH_STATES
 from audit.wcag_version import stored_wcag_version
 from audit.web import image_findings_queries, issues
 
@@ -46,17 +46,10 @@ CATEGORIES: tuple[Category, ...] = (
     "no_longer_detected",
     "cannot_compare",
 )
-PIPELINES: tuple[Pipeline, ...] = (
-    "axe",
-    "alfa",
-    "keyboard",
-    "responsive",
-    "focus",
-    "visual",
-    "forms",
-    "markup",
-    "semantic",
-    "image",
+# Every check type but the hosted sign-in service's, which Compare reports
+# does not cover, from the one list (``audit.labels.CHECK_TYPES``).
+PIPELINES: tuple[Pipeline, ...] = cast(
+    "tuple[Pipeline, ...]", tuple(t for t in CHECK_TYPES if t != "protected_image")
 )
 CHANGES: tuple[Change, ...] = ("new", "resolved", "remaining")
 # Every issue group of two reports fits: a group is one rule or image
@@ -687,7 +680,7 @@ def compare_reports(
     if baseline_id == scan_id:
         raise ComparisonError("Choose two different reports.")
     if site_scope(str(current["seed_url"])) != site_scope(str(baseline["seed_url"])):
-        raise ComparisonError("Reports must have the same normalized seed URL.")
+        raise ComparisonError("Choose two reports of the same site (the same website address).")
     earlier = conn.execute(
         "SELECT julianday(?) < julianday(?) OR (julianday(?) = julianday(?) AND ? < ?)",
         (
@@ -700,7 +693,7 @@ def compare_reports(
         ),
     ).fetchone()[0]
     if not earlier:
-        raise ComparisonError("The baseline must be an earlier report.")
+        raise ComparisonError("Choose an earlier report to compare with.")
 
     before = _groups(conn, baseline_id)
     after = _groups(conn, scan_id)
@@ -723,6 +716,12 @@ def compare_reports(
     # 2.2; compare what each scan actually ran, not whether the key exists.
     for cfg in (old_cfg, new_cfg):
         cfg["wcag_version"] = stored_wcag_version(cfg)
+        # Likewise a report stored before the subdomain rule followed the
+        # whole registrable domain. With subdomains off the rule did nothing,
+        # so it is not a difference between two reports.
+        cfg["subdomain_rule"] = (
+            url_policy.stored_subdomain_rule(cfg) if cfg.get("allow_subdomains") else None
+        )
     # Do not echo configuration values: search inputs and provider fields can
     # contain private data. Only report names of changed detection settings.
     changed = sorted(

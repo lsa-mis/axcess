@@ -318,8 +318,8 @@ def board_login() -> str:
         step_card("5", ["axcess"], "The session moves in memory",
                   "Axcess copies the session (cookies and site storage) in memory to a hidden "
                   "scanning browser and closes the sign-in window. With "
-                  f"{q('Show the scanning browser window')} on, it keeps scanning in the "
-                  "visible window.", 468, 284),
+                  f"{q('Scanning browser window')} set to Shown or Open but minimized, it "
+                  "keeps scanning in the visible window.", 468, 284),
         step_card("6", ["axcess"], "Scan from where you landed",
                   "The scan crawls from where you landed and stays in scope. Rendered pages "
                   "and screenshots are saved to the local report unless you choose "

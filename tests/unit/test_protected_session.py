@@ -473,37 +473,15 @@ async def test_manual_session_is_headed_ephemeral_and_scans_after_verification()
     assert scan_pages == tuple(context.additional_pages)
     assert len(set(map(id, scan_pages))) == 2
 
-    # Prepare the fixed worker tabs before minimizing. Creating a new tab
-    # after this point restores a minimized Chromium window on macOS.
     await session.discard_manual_auth_page()
     assert page.closed
     with pytest.raises(ManualAuthenticationError):
         _ = session.page
 
-    assert await session.minimize_for_background_scan(scan_pages[0])
-    assert context.cdp_session.calls == [
-        ("Browser.getWindowForTarget", None),
-        (
-            "Browser.setWindowBounds",
-            {"windowId": 7, "bounds": {"windowState": "minimized"}},
-        ),
-        ("Browser.getWindowBounds", {"windowId": 7}),
-        (
-            "Browser.setWindowBounds",
-            {
-                "windowId": 7,
-                "bounds": {
-                    "windowState": "normal",
-                    "left": -10_000,
-                    "top": -10_000,
-                    "width": 1280,
-                    "height": 800,
-                },
-            },
-        ),
-        ("Browser.getWindowBounds", {"windowId": 7}),
-    ]
-    assert context.cdp_session.detached
+    # Without "Open but minimized" the window is left as it is
+    # (``crawler.minimized_browser`` has its own tests).
+    assert not session.minimized
+    assert context.cdp_session.calls == []
 
     # A scan no longer refuses these. An identity-provider origin is a public
     # HTTPS origin like any other; a POST is how a single-page application

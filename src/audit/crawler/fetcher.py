@@ -39,6 +39,17 @@ class FetchError(Exception):
     """Raised when a URL cannot be fetched at all (timeout, DNS, connection error)."""
 
 
+class AddressRefusedError(httpx.RequestError):
+    """Axcess did not send this request: the scan may not load that address.
+
+    Raised by the crawl's HTTP client (``protected.egress.ScanAddressRule``).
+    An httpx error, so everything that already copes with a failed request
+    (robots.txt, sitemaps, pages, images, linked files) copes with this one.
+    Here and not in ``egress.py`` because ``linked_files.fetch`` needs it, and
+    the ``audit.protected`` package imports that module.
+    """
+
+
 @dataclass(frozen=True)
 class FetchResult:
     """One completed HTTP response.

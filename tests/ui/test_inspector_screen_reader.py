@@ -178,7 +178,7 @@ async def test_tab_and_shift_tab_go_on_from_the_element_in_page_order(
     middle_page = seed(db_path, scan_id, MIDDLE_CAPTURE, RULE, MIDDLE_FINDINGS)
     base, _ = live_server
     page = await open_inspector(new_page, base, scan_id, middle_page, RULE)
-    await page.get_by_role("button", name="Show element").wait_for()
+    await page.get_by_role("button", name="Scroll to element").wait_for()
     await settled(page)
     copy = page.frame_locator('iframe[title^="Saved copy"]')
     await _tab_into_copy(page)
@@ -213,7 +213,7 @@ async def test_a_hidden_element_is_not_promised(
     hidden_page = seed(db_path, scan_id, HIDDEN_CAPTURE, RULE, HIDDEN_FINDINGS)
     base, _ = live_server
     page = await open_inspector(new_page, base, scan_id, hidden_page, RULE)
-    await page.get_by_role("button", name="Show element").wait_for()
+    await page.get_by_role("button", name="Scroll to element").wait_for()
     await settled(page)
     frame = _frame(page)
     await playwright_async.expect(frame).to_have_attribute(

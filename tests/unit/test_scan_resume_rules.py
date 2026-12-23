@@ -267,3 +267,21 @@ def test_retrying_failed_pages_stays_inside_one_scan(tmp_db: sqlite3.Connection)
 
     assert _retry_failed_pages(tmp_db, scan_id) == 0
     assert _state(tmp_db, other, SEED + "failed/") == "failed"
+
+
+@pytest.mark.parametrize("used", ["google_sign_in", "start_address_sign_in"])
+def test_a_report_made_with_a_sign_in_stays_one_when_continued(
+    tmp_db: sqlite3.Connection, used: str
+) -> None:
+    """Continue scan goes on without the sign-in, but the pages and files saved
+    through it are still there, and programs may not use them unasked
+    (``audit.web.program_access``)."""
+    scan_id = _scan(tmp_db, "interrupted")
+    tmp_db.execute(
+        "UPDATE scans SET config_json = ? WHERE id = ?", (json.dumps({used: True}), scan_id)
+    )
+    _ensure_scan(tmp_db, SEED, CrawlConfig(seed_url=SEED, scan_id=scan_id))
+    row = tmp_db.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    stored = json.loads(row["config_json"])
+    assert stored[used] is True
+    assert stored["max_pages"] == CrawlConfig(seed_url=SEED).max_pages

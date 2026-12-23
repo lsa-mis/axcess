@@ -32,7 +32,7 @@ import {
   TableStatus,
 } from "../components/table/Table";
 import { ActiveFilters, FilterMenu, activeFilterItems, type FilterGroup } from "../components/table/FilterMenu";
-import { requestStatusRationale } from "../statusDecision";
+import { decisionsChanged, requestStatusRationale } from "../statusDecision";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { CHECK_LABEL, OPENS_NEW_WINDOW, REVIEW_TYPE_LABEL, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
 
@@ -163,7 +163,7 @@ export default function A11yRoute() {
       {noDomPagesScanned ? (
         <EmptyState
           title="No rule check ran in this scan"
-          message="Start a new scan and choose Rule check (axe), Rule check (Alfa), or both. The axe check needs Axcess to open pages in a browser. The Alfa check also works in static-only mode, where the scan reads page code without a browser."
+          message="Start a new scan and choose Rule check (axe), Rule check (Alfa), or both. Both check only the pages Axcess opens in a browser, so a fast scan checks only the pages it opens in one."
           action={
             <LinkButton to="/scans/new" variant="primary">
               Start a new scan
@@ -196,7 +196,7 @@ export default function A11yRoute() {
 function ScopeBanner() {
   return (
     <Card
-      className="mb-4 border-umich-blue/30 bg-umich-blue/5 p-4"
+      className="mb-4 bg-umich-blue/10 p-4"
       role="note"
       aria-label="What this page shows"
     >
@@ -226,7 +226,7 @@ function ScopeBanner() {
 function RollupView({ scanId, groups }: { scanId: number; groups: A11ySCGroup[] }) {
   return (
     <div className="space-y-3">
-      <h2 className="text-base font-semibold text-fg-subtle">
+      <h2 className="section-title text-fg-subtle">
         Issues by WCAG criterion
       </h2>
       {groups.map((g) => (
@@ -244,7 +244,7 @@ function SCGroupCard({ scanId, group }: { scanId: number; group: A11ySCGroup }) 
   return (
     <Card className="p-4">
       <header className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-lg font-semibold">
+        <h3 className="section-title">
           {group.wcag_sc ? (
             <Link
               to={`/scans/${scanId}/a11y?${linkParams}`}
@@ -272,7 +272,7 @@ function SCGroupCard({ scanId, group }: { scanId: number; group: A11ySCGroup }) 
         {group.rules.map((r) => (
           <li
             key={`${r.pipeline}:${r.rule_id}`}
-            className="rounded-xs border border-border bg-surface-muted/40 p-3"
+            className="rounded-xs border border-edge bg-surface-subtle p-3"
           >
             <div className="mb-1 flex flex-wrap items-center gap-2">
               <code className="font-mono text-sm text-fg">{r.rule_id}</code>
@@ -352,7 +352,7 @@ function DrillDownView({
   return (
     <>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-lg font-semibold">
+        <h2 className="section-title">
           {wcagSc ? `WCAG ${wcagSc}` : "Best practice (no WCAG criterion)"}
           {group && (
             <span className="ml-2 text-sm font-normal text-fg-muted">
@@ -483,7 +483,6 @@ function DrillDownView({
                       </Cell>
                       <Cell>
                         <StatusCell
-                          scanId={scanId}
                           findingId={f.id}
                           current={f.status}
                         />
@@ -504,19 +503,17 @@ function DrillDownView({
  * Per-row status select with optimistic-ish save.
  *
  * Each row owns its own mutation so a save on row 3 doesn't grey out
- * row 4's controls. On success we invalidate both the drill-down query
- * (the row now shows its new status) and the rollup (the status-filter
- * counts in the header need to refresh).
+ * row 4's controls. On success everything that shows a status loads again
+ * (decisionsChanged): the drill-down (the row now shows its new status), and
+ * the rollup (the status-filter counts in the header), among others.
  *
  * Auto-submits on change, no Save button, no extra keystrokes. The
  * triager can fly through dozens of findings with Tab + arrow keys.
  */
 function StatusCell({
-  scanId,
   findingId,
   current,
 }: {
-  scanId: number;
   findingId: number;
   current: FindingStatus;
 }) {
@@ -524,10 +521,7 @@ function StatusCell({
   const mutation = useMutation({
     mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
       api.setA11yStatus(findingId, next, rationale || undefined),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["a11y-rollup", scanId] });
-      void qc.invalidateQueries({ queryKey: ["a11y-drill", scanId] });
-    },
+    onSuccess: () => decisionsChanged(qc),
   });
   return (
     <div className="flex flex-col gap-1">

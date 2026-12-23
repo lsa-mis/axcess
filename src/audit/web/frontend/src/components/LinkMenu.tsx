@@ -9,6 +9,7 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { ChevronDown } from "lucide-react";
+import { useDismiss } from "../hooks/useDismiss";
 import { cn } from "../lib/cn";
 import { Button } from "./ui";
 
@@ -87,8 +88,11 @@ export type LinkMenuItem = {
  * of blank inside its 16px box, so 4px of padding leaves the same 8px
  * between the arrow's ink and the button's edge as the left side has before
  * the words. Still 44px tall (SC 2.5.5 Target Size (Enhanced), Level AAA).
+ *
+ * In dark it lights up one step more than other ghost buttons: on Reports it
+ * sits in a box of the colour they turn to, so pointing at it showed nothing.
  */
-export const LINK_MENU_TRIGGER_CLASS = "report-link whitespace-nowrap pl-2 pr-1";
+export const LINK_MENU_TRIGGER_CLASS = "report-link whitespace-nowrap pl-2 pr-1 dark:hover:bg-surface-lifted";
 
 export default function LinkMenu({
   label,
@@ -162,32 +166,9 @@ export default function LinkMenu({
     panel.current?.querySelector("a")?.focus();
   }, [open, place]);
 
-  useEffect(() => {
-    if (!open) return;
-    const outside = (target: EventTarget | null) => !container.current?.contains(target as Node | null);
-    const onPointer = (event: PointerEvent) => {
-      if (outside(event.target)) setOpen(false);
-    };
-    const onFocus = (event: FocusEvent) => {
-      // Coming back to the window focuses <body>; that is not focus leaving.
-      if (event.target === document.body) return;
-      if (outside(event.target)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setOpen(false);
-      button.current?.focus();
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("focusin", onFocus);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("focusin", onFocus);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  // Escape, a press outside or focus moving out closes it, as every panel
+  // in the app closes (``useDismiss``).
+  useDismiss(open, container, button, () => setOpen(false));
 
   const links = () => Array.from(panel.current?.querySelectorAll("a") ?? []);
 
@@ -249,7 +230,7 @@ export default function LinkMenu({
             ? { top: place.top, left: place.left, maxHeight: place.maxHeight }
             : { top: 0, left: 0, visibility: "hidden" }
         }
-        className="fixed z-30 min-w-[12rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xs border border-border bg-surface-raised p-1.5 text-left shadow-raised"
+        className="ax-pop fixed z-30 min-w-[12rem] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xs border border-edge bg-surface-raised p-2 text-left shadow-raised"
       >
         {intro && <p className="whitespace-normal px-2.5 pb-1 pt-1.5 text-xs font-semibold text-fg-muted">{intro}</p>}
         <ul>
@@ -259,7 +240,7 @@ export default function LinkMenu({
                 to={item.to}
                 onClick={() => setOpen(false)}
                 onKeyDown={onLinkKey}
-                className="report-link flex min-h-target items-center rounded-2xs px-2.5 py-2 text-sm font-semibold hover:bg-surface-muted"
+                className="report-link flex min-h-target items-center rounded-2xs px-3 py-2 text-sm font-semibold hover:bg-surface-muted"
               >
                 {item.label}
                 {item.context && <span className="sr-only">{item.context}</span>}

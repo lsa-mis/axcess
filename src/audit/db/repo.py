@@ -8,15 +8,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from typing import Literal
 
 from audit.analyzer.interaction.base import StateCapture
 from audit.crawler.frame_snapshot import SavedFrame
 from audit.crawler.search import SearchOutcome
 from audit.crawler.style_snapshot import SheetRef, StoredStyles
-from audit.db.schema import has_column
+from audit.db.schema import has_column, write_batch
 from audit.protected.redaction import redact_text
 
 
@@ -34,7 +33,7 @@ def record_search_run(
         is None
     ):
         raise ValueError("Search page does not belong to scan")
-    with _status_transaction(conn):
+    with write_batch(conn, immediate=True):
         conn.execute(
             "INSERT INTO scan_search_runs (scan_id, page_id, status, states, discovered, detail) "
             "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(scan_id, page_id) DO UPDATE SET "
@@ -71,7 +70,7 @@ def replace_page_dom_states(
         is None
     ):
         raise ValueError("DOM state page does not belong to scan")
-    with _status_transaction(conn):
+    with write_batch(conn, immediate=True):
         conn.execute("DELETE FROM page_dom_states WHERE page_id = ?", (page_id,))
         for state in states:
             if not state.state_key or not state.html:
@@ -145,7 +144,7 @@ def set_page_styles(
     longer holds. The scan-belongs check mirrors ``replace_page_dom_states``.
     """
     _styles_page_check(conn, scan_id, page_id)
-    with _status_transaction(conn):
+    with write_batch(conn, immediate=True):
         if styles is None:
             conn.execute(
                 "DELETE FROM saved_copy_styles WHERE page_id = ? AND state_key = ''",
@@ -169,7 +168,7 @@ def replace_state_styles(
     """
     _styles_page_check(conn, scan_id, page_id)
     written = 0
-    with _status_transaction(conn):
+    with write_batch(conn, immediate=True):
         conn.execute(
             "DELETE FROM saved_copy_styles WHERE page_id = ? AND state_key != ''",
             (page_id,),
@@ -243,7 +242,7 @@ def replace_page_frames(
         is None
     ):
         raise ValueError("Saved frames page does not belong to scan")
-    with _status_transaction(conn):
+    with write_batch(conn, immediate=True):
         conn.execute("DELETE FROM page_frames WHERE page_id = ?", (page_id,))
         conn.executemany(
             "INSERT INTO page_frames (scan_id, page_id, frame_id, parent_id, frame_index, "
@@ -307,7 +306,7 @@ def record_interaction_run(
         is None
     ):
         raise ValueError("Interaction page does not belong to scan")
-    with _status_transaction(conn):
+    with write_batch(conn, immediate=True):
         conn.execute(
             "INSERT INTO scan_interaction_runs (scan_id, page_id, controls_found, "
             "clicks_attempted, clicks_succeeded, controls_operated, states, "
@@ -571,8 +570,8 @@ def normalize_status_rationale(status: str, rationale: str | None) -> str | None
         safe = safe[:MAX_STATUS_RATIONALE_LENGTH].rstrip()
     if status in _DECISIVE_STATUSES and not safe:
         raise ValueError(
-            "A rationale is required for confirmed barriers, remediated, accepted risk, "
-            "and false positive decisions."
+            "Give a reason. The statuses In progress, Fixed, Accepted risk and "
+            "Not a problem need one."
         )
     return safe or None
 
@@ -580,23 +579,6 @@ def normalize_status_rationale(status: str, rationale: str | None) -> str | None
 def _validate_history_actor(actor: str) -> None:
     if actor not in _VALID_HISTORY_ACTORS:
         raise ValueError("Unknown history actor")
-
-
-@contextmanager
-def _status_transaction(conn: sqlite3.Connection) -> Iterator[None]:
-    """Make each status update and its history rows one atomic operation."""
-
-    if conn.in_transaction:
-        yield
-        return
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        yield
-    except Exception:
-        conn.execute("ROLLBACK")
-        raise
-    else:
-        conn.execute("COMMIT")
 
 
 def bulk_set_findings_status(
@@ -630,7 +612,7 @@ def bulk_set_findings_status(
         "SELECT id, scan_id, status FROM findings "  # noqa: S608, placeholders only
         f"WHERE id IN ({placeholders}) AND status <> ?"
     )
-    with _status_transaction(conn):
+    with write_batch(conn, immediate=True):
         rows = conn.execute(select_sql, (*finding_ids, status)).fetchall()
         if not rows:
             return 0
@@ -689,7 +671,7 @@ def bulk_set_a11y_findings_status(
         "SELECT id, scan_id, status FROM page_a11y_findings "  # noqa: S608, placeholders only
         f"WHERE id IN ({placeholders}) AND status <> ?"
     )
-    with _status_transaction(conn):
+    with write_batch(conn, immediate=True):
         rows = conn.execute(select_sql, (*finding_ids, status)).fetchall()
         if not rows:
             return 0
@@ -881,8 +863,11 @@ def upsert_keyboard_finding(
             criterion_sc = excluded.criterion_sc,
             screenshot_hash = excluded.screenshot_hash,
             before_screenshot_hash = excluded.before_screenshot_hash,
-            -- First write wins, as for the rule check's revealed rows.
-            revealed_by = COALESCE(page_a11y_findings.revealed_by, excluded.revealed_by),
+            -- revealed_by is deliberately NOT updated, as in
+            -- upsert_axe_violation: the first write wins. An occurrence first
+            -- seen as the page loads keeps its NULL and is never relabelled as
+            -- click-only by a later state that merely still shows it. (Until
+            -- 2026-12-04 this was COALESCE, which filled the NULL.)
             updated_at = CURRENT_TIMESTAMP
         """,
         (

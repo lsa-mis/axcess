@@ -234,8 +234,14 @@ export const LINKED_FILE_REASON_TEXT: Record<LinkedFileReason, string> = {
   // is the row every Drive file gets in a scan that follows robots.txt.
   robots:
     "Not checked, because the scan followed robots.txt: the file’s site asks scanners not to download it. To check it, scan again with “Ignore the site’s robots.txt rules” turned on.",
-  blocked: "The scan's settings say not to visit this address.",
-  limit: "The scan reached its limit of 200 files to download.",
+  // Two causes share this reason: an address the scan was set to skip, and
+  // one on a private network, which a scan of a public site never loads.
+  blocked:
+    "Not downloaded: the scan's settings say not to visit this address, or the address is on a private network.",
+  // The limit is New scan's "Maximum documents to download" (2026-12-18),
+  // so the way to check the file is named, as robots.txt's is above.
+  limit:
+    "Not downloaded: the scan had already downloaded as many documents as it was set to. To check it, scan again with a higher “Maximum documents to download”, or with “Download every document it finds” turned on.",
   // True however the scan ended (2026-11-17): a file is left "not checked"
   // when the scan stops first, and also when its check fails, which a
   // completed scan's report had wrongly called a stop.
@@ -435,23 +441,75 @@ export const CHECK_LABEL: Record<DetectionPipeline, string> = {
 };
 
 /**
- * What a person decided about an element in the page inspector, the
- * "Checked by a person" choice. "none" is not checked yet, the starting
- * choice: a radio cannot be cleared, so it is also how a reviewer takes a
- * decision back. Which elements are repeats is the person's call.
+ * What the page inspector can open above the page, by its key there
+ * (routes/Inspector.tsx): the words on its buttons, and in Settings on the
+ * choice of the one that is open first.
  */
-export const REVIEW_DECISION_LABEL: Record<ReviewDecision | "none", string> = {
-  none: "Not checked yet",
-  report: "Checked: a problem to report",
-  repeat: "Checked: a repeat of one already reported",
+export const INSPECTOR_DRAWER_LABEL = {
+  guidance: "Issue guidance",
+  evidence: "Scan evidence",
+  ai: "AI analysis assistant",
+  review: "Manual review",
+  element: "Element information",
+} as const;
+
+/**
+ * What a person can answer to "Is this a real problem?", about an element in
+ * the page inspector (ElementReview). With no answer it is "not checked yet".
+ * Which elements are repeats is the person's call.
+ *
+ * Each starts with yes or no, the answer to the question, so its first word is
+ * enough to choose by: the developer asked for this to be clear to any user
+ * (2026-12-23). "Confirm" is the developer's word, chosen from three
+ * (2026-12-22): the app already says that a person must confirm a Not sure
+ * result (PRIORITY_HELP). "Not a problem" is the status's own name
+ * (STATUS_LABEL), because the two are one fact: each sets the other
+ * (`src/audit/occurrence_reviews.py`). One thing keeps one name (W3C COGA,
+ * "Making Content Usable", paraphrased: use the same words for the same thing,
+ * https://www.w3.org/TR/coga-usable/). Rejected: "a problem to report", which
+ * could be read as still to do.
+ */
+export const REVIEW_ANSWER_LABEL: Record<ReviewDecision, string> = {
+  report: "Yes, confirm it",
+  repeat: "Yes, but a repeat",
+  not_a_problem: "No, not a problem",
 };
 
-export const REVIEW_DECISION_HELP: Record<ReviewDecision | "none", string> = {
-  none: "",
-  report: "You looked at it, and it is a real problem.",
-  repeat:
-    "A real problem, but the same as one you already reported, such as the same menu on another page.",
+/** What an element was answered as, in "Saved element 3 as confirmed." The
+ *  `axcess` command says it with the same words (REVIEW_DECISION_LABEL in
+ *  src/audit/labels.py). */
+export const REVIEW_SAVED_AS: Record<ReviewDecision, string> = {
+  report: "confirmed",
+  repeat: "a repeat",
+  not_a_problem: "not a problem",
 };
+
+/** What each answer means for the Excel files, as its button's hint. */
+export const REVIEW_ANSWER_HELP: Record<ReviewDecision, string> = {
+  report: "You looked at it, and it is a real problem. The Excel files list only these, with their issue notes.",
+  repeat:
+    "A real problem, but the same as one you already confirmed, such as the same menu on another page. The Excel files leave it out.",
+  not_a_problem: "You looked at it, and it is fine. The Excel files leave it out.",
+};
+
+/**
+ * How many elements a person has answered for, and how many are left: "3
+ * checked, 16 to check". It stands beside the question in the inspector's
+ * "Manual review" drawer, and ends the message after a save. "Checked" is the
+ * word an issue's pages table uses for the same count ("Checked by a person").
+ * A count of nothing is left out, so it never says "0 to check": "All 19
+ * checked" says the same and that the page is done.
+ */
+export function reviewCountText(checked: number, total: number): string {
+  const left = total - checked;
+  const all = left === 0 && total > 1 ? "All " : "";
+  return [
+    checked > 0 && `${all}${checked.toLocaleString()} checked`,
+    left > 0 && `${left.toLocaleString()} to check`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
 
 /**
  * A rule check by its tool's name alone, for a column already headed "Rule
@@ -491,35 +549,37 @@ export const EXPORT_FORMAT_HINT: Record<ExportFormat, string> = {
   // file goes to one: an agent sends what it reads to the service that runs
   // it (AGENTS.md, Interface language rule 4: never drop a privacy fact).
   // "Turn on" is the verb the New scan form uses for its settings.
-  // "With only what a person checked as a problem to report": each file's
-  // own line says it, as the ITS one does, because a reader who expects
-  // every issue would take a short form for a broken export (rule 4 again).
-  xlsx: "The University of Michigan College of Literature, Science, and the Arts (LSA) audit report form, with only what a person checked as a problem to report. It has one row for each issue type, with how to fix it, and a sheet for an AI agent. Turn on Remove private details (redact) before you give it to an AI agent.",
-  its: "The University of Michigan Information and Technology Services (ITS) Accessibility Team's form, with only the elements checked as a problem to report",
+  // "With only the problems a person confirmed": each file's own line says
+  // it, because a reader who expects every issue would take a short form for
+  // a broken export (rule 4 again).
+  xlsx: "The University of Michigan College of Literature, Science, and the Arts (LSA) audit report form, with only the problems a person confirmed. It has one row for each issue type, with how to fix it, and a sheet for an AI agent. Turn on Remove private details (redact) before you give it to an AI agent.",
+  its: "The University of Michigan Information and Technology Services (ITS) Accessibility Team's form, with only the problems a person confirmed",
 };
 
 /**
  * What the Export panel's files will hold, said under the report's name
  * before anyone downloads one. They list only the occurrences a person
- * checked as a problem to report (the developer's decision, 2026-12-21), so
+ * confirmed as problems (the developer's decision, 2026-12-21), so
  * the sentence counts those, then what is left out: a review half done must
- * not pass for a finished one (AGENTS.md, Interface language rule 4). "Repeat"
- * and "not checked yet" are the "Checked by a person" choices' own words
- * (REVIEW_DECISION_LABEL).
+ * not pass for a finished one (AGENTS.md, Interface language rule 4). An
+ * occurrence that is not a problem is not counted here, as it is not in the
+ * files (the developer's rule, 2026-12-23).
  *
- * The number is what a person checked, not what each file lists (AGENTS.md,
+ * The number is what a person confirmed, not what each file lists (AGENTS.md,
  * Interface language rule 5: accurate to the code). Rejected: "Both files
  * list only the 1 occurrence…". Once that one is Fixed, the LSA audit report
  * lists none (EXPORT_SCOPE_NOTE). "Nothing else" is true of both files.
  *
  * With nothing to report, it says the files will be empty, what is left out
- * all the same, and how to check an occurrence, in the names the screens use
+ * all the same, and how to confirm a problem, in the names the screens use
  * (docs/plain-language.md rule 9: messages say what happened and what to do).
+ * Once every occurrence is checked, nothing is left to do, so it says only
+ * what the files will hold.
  * Without the counts (a server started before they existed), it still says
  * what the files hold.
  */
 export function exportReviewText(review: ReviewCounts | undefined): string {
-  if (!review) return "Both files list only what a person checked as a problem to report.";
+  if (!review) return "Both files list only the problems a person confirmed.";
   const { to_report, repeats, not_checked } = review;
   const counts = [
     repeats > 0 && `${repeats.toLocaleString()} ${repeats === 1 ? "repeat" : "repeats"}`,
@@ -527,12 +587,14 @@ export function exportReviewText(review: ReviewCounts | undefined): string {
   ].filter(Boolean);
   const leftOut = counts.length > 0 ? ` Left out: ${counts.join(" and ")}.` : "";
   if (to_report === 0) {
-    return `Nothing is checked as a problem to report yet, so both files will list no issues.${leftOut} To check an occurrence, open an issue type, open one of its pages, then choose Review this element under Manual review.`;
+    return not_checked > 0
+      ? `No problem is confirmed yet, so both files will list no issues.${leftOut} To confirm one, open an issue type, open one of its pages, then choose “Yes, confirm it” under Manual review.`
+      : `No problem was confirmed, so both files will list no issues.${leftOut}`;
   }
   return (
     (to_report === 1
-      ? "A person checked 1 occurrence as a problem to report."
-      : `A person checked ${to_report.toLocaleString()} occurrences as problems to report.`) +
+      ? "A person confirmed 1 occurrence as a problem."
+      : `A person confirmed ${to_report.toLocaleString()} occurrences as problems.`) +
     ` Both files list nothing else.${leftOut}`
   );
 }
@@ -540,9 +602,9 @@ export function exportReviewText(review: ReviewCounts | undefined): string {
 /**
  * What the panel's own counts do not say: the table's filters change nothing,
  * and the two files differ on closed occurrences. The LSA audit report leaves
- * an issue type out once everything to report in it is Fixed, Accepted risk
- * or Not a problem; its "About this file" sheet gives the exact counts. The
- * ITS technical review lists every element to report, whatever its status.
+ * an issue type out once everything to report in it is Fixed or Accepted risk;
+ * its "About this file" sheet gives the exact counts. The ITS technical review
+ * lists every element to report, whatever its status.
  */
 export const EXPORT_SCOPE_NOTE =
   "The table's filters do not change the files. The LSA audit report lists open issue types only. Its About this file sheet says what it left out.";
@@ -607,9 +669,24 @@ export const SCAN_STATUS_LABEL: Record<ScanStatus, string> = {
  */
 export const SCAN_NOT_FINISHED_LABEL = "Not finished";
 
-/** A scan's status in words, telling "Not finished" from "Stopped". */
-export function scanStatusLabel(status: ScanStatus, canContinue?: boolean): string {
+/**
+ * A running scan held because its site stopped answering, which usually
+ * means the internet connection was lost (audit/crawler/connection.py). It
+ * goes on by itself when the site answers again, so it is still running,
+ * but "Scanning" would say it is moving when nothing is. "Connection", not
+ * "internet": the scan checks that the site answers, and a site that is
+ * down looks the same from here. Mirrors `SCAN_WAITING_LABEL` in
+ * src/audit/labels.py (the `axcess` command's words).
+ */
+export const SCAN_WAITING_LABEL = "Waiting for connection";
+
+/**
+ * A scan's status in words, telling "Not finished" from "Stopped", and
+ * "Waiting for connection" from "Scanning".
+ */
+export function scanStatusLabel(status: ScanStatus, canContinue?: boolean, waiting?: boolean): string {
   if (status === "interrupted" && canContinue) return SCAN_NOT_FINISHED_LABEL;
+  if (status === "running" && waiting) return SCAN_WAITING_LABEL;
   return SCAN_STATUS_LABEL[status] ?? status;
 }
 
@@ -633,9 +710,9 @@ export const IMAGE_GROUP_LABEL: Record<ImageGroup, string> = {
  * a word that sounds like a pass would claim a check that did not run. It
  * was "Not checked yet" until 2026-11-16, when the developer renamed it to
  * say who acts: most of a report's images land here, and "not checked yet"
- * read as Axcess still working on them. The new words also part it from the
- * "Checked by a person" value "Not checked yet" (REVIEW_DECISION_LABEL),
- * which is about an occurrence, not an image.
+ * read as Axcess still working on them. The new words also part it from "Not
+ * checked yet" in an issue's pages table (CheckedChip), which is about an
+ * occurrence, not an image.
  * Rejected: "Bad alt text", which blames, and says less than "needs better".
  */
 export const ALT_VERDICT_LABEL: Record<AltVerdict, string> = {

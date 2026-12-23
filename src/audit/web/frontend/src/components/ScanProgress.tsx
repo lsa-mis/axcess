@@ -13,10 +13,11 @@
  * process (see ``audit.crawler.live_progress``). A page it has no record of
  * says only what the queue knows, and never claims a check ran.
  */
-import { useId, useState, type ReactNode } from "react";
-import { Check, CircleDot, Clock3, Minus, Pause, Play, Square } from "lucide-react";
+import { useId, type ReactNode } from "react";
+import { Check, CircleDot, Clock3, Minus, Pause, Play, Square, WifiOff } from "lucide-react";
 import type {
   PageCheckState,
+  ScanConnectionWait,
   ScanDetail,
   ScanMethodCoverage,
   ScanMethodState,
@@ -27,6 +28,7 @@ import ReportHeader from "./ReportHeader";
 import { siteLabel, withoutUserinfo } from "./ReportCrumb";
 import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion } from "./table/Table";
 import { Button, Card, relativeTime, StatusMessage } from "./ui";
+import { useAddressFlag } from "../hooks/useAddressFlag";
 import { cn } from "../lib/cn";
 import { CLICK_THROUGH } from "../lib/labels";
 import { checkedCountText, checkedShare, formatScanEta, type CheckedShare } from "../lib/scanProgress";
@@ -68,7 +70,7 @@ const CHECK_NAME: Record<string, string> = {
 };
 
 
-type StepStatus = "done" | "active" | "waiting";
+type StepStatus = "done" | "active" | "paused" | "waiting";
 
 export default function ScanProgressView({
   scan,
@@ -86,6 +88,10 @@ export default function ScanProgressView({
   const progress = scan.progress;
   const stage = progress?.stage ?? "starting";
   const preparing = stage === "preparing_report";
+  // Set while the site does not answer, usually because the internet
+  // connection was lost: the scan is held and goes on by itself when the
+  // site answers again (audit/crawler/connection.py).
+  const held = stage === "waiting_for_connection" ? (progress?.connection ?? null) : null;
   const discovered = progress?.discovered ?? 0;
   const completed = progress?.completed ?? 0;
   const share = checkedShare(progress, scan.coverage.page_limit);
@@ -121,16 +127,21 @@ export default function ScanProgressView({
       />
 
       {/* Said once per refresh, politely, in the words the bar and the
-          steps show. */}
+          steps show. A live region speaks only when its text changes, so
+          the paused sentence is said once when the connection is lost, not
+          every 2 seconds while the scan waits. */}
       <StatusMessage className="sr-only" aria-live="polite" aria-atomic="true">
         {preparing
           ? "All pages are checked. Preparing the report."
-          : `${percent}% checked: ${checkedCountText(share)}. ${progress?.leased ?? 0} being checked now.`}
+          : held
+            ? `Scan paused: Axcess cannot reach ${held.host}. It goes on by itself when the connection is back. ${percent}% checked: ${checkedCountText(share)}.`
+            : `${percent}% checked: ${checkedCountText(share)}. ${progress?.leased ?? 0} being checked now.`}
       </StatusMessage>
 
       <ProgressCard
         progress={progress}
         preparing={preparing}
+        held={held}
         stage={stage}
         discovered={discovered}
         completed={completed}
@@ -160,6 +171,7 @@ export default function ScanProgressView({
 function ProgressCard({
   progress,
   preparing,
+  held,
   stage,
   discovered,
   completed,
@@ -169,6 +181,7 @@ function ProgressCard({
 }: {
   progress: ScanProgress | null;
   preparing: boolean;
+  held: ScanConnectionWait | null;
   stage: ScanProgress["stage"];
   discovered: number;
   completed: number;
@@ -176,18 +189,26 @@ function ProgressCard({
   cancel: { mutate: () => void; isPending: boolean };
   details: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  // Whether the details are shown is in the address (`?details=shown`), so a
+  // reload, a link or `axcess open` shows them as they were (useAddressFlag;
+  // plan step 11).
+  const [open, setOpen] = useAddressFlag("details", "shown");
   const detailsId = useId();
+  // While the scan waits for its site, finding and checking both stop, so
+  // both steps say "Paused" rather than "In progress", and the second keeps
+  // the current-step mark: it is where the scan will go on.
   const steps: { title: string; status: StepStatus; detail: string }[] = [
     {
       title: "Find pages",
-      status: preparing ? "done" : "active",
+      status: preparing ? "done" : held ? "paused" : "active",
       detail: `${discovered.toLocaleString()} found · ${(progress?.pending ?? 0).toLocaleString()} waiting`,
     },
     {
       title: "Check pages",
-      status: preparing ? "done" : stage === "starting" ? "waiting" : "active",
-      detail: `${completed.toLocaleString()} checked · ${(progress?.leased ?? 0).toLocaleString()} now`,
+      status: preparing ? "done" : held ? "paused" : stage === "starting" ? "waiting" : "active",
+      detail: held
+        ? `${completed.toLocaleString()} checked · paused until the connection is back`
+        : `${completed.toLocaleString()} checked · ${(progress?.leased ?? 0).toLocaleString()} now`,
     },
     {
       title: "Prepare report",
@@ -197,21 +218,21 @@ function ProgressCard({
   ];
   // Finding and checking run together, so two steps can be in progress at
   // once; the later one is the step the scan is on.
-  const currentStep = steps.map((step) => step.status).lastIndexOf("active");
+  const currentStep = held ? 1 : steps.map((step) => step.status).lastIndexOf("active");
 
   return (
     <Card className="p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <h2 className="text-lg font-semibold text-fg">
-            {preparing ? "Preparing your report" : "Finding and checking pages"}
+          <h2 className="section-title">
+            {preparing ? "Preparing your report" : held ? "Waiting for the connection" : "Finding and checking pages"}
           </h2>
           {/* The percent leads; the counts it comes from follow, since the
               total grows as the scan finds links. The total is the page
               limit when that is smaller than the pages found, and the words
               say so (checkedShare). */}
           <p className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="text-4xl font-semibold leading-none tabular-nums text-umich-blue">
+            <span className="big-number">
               {share.percent}%
             </span>
             <span className="text-sm text-fg-muted">
@@ -231,6 +252,8 @@ function ProgressCard({
           {cancel.isPending ? "Stopping…" : "Stop scan"}
         </Button>
       </div>
+
+      {held && <ConnectionWait held={held} />}
 
       {/* The count above is the accessible version of this bar. */}
       <div aria-hidden className="mt-4 h-3 overflow-hidden rounded-full bg-surface-muted ring-1 ring-inset ring-border">
@@ -258,7 +281,7 @@ function ProgressCard({
           type="button"
           aria-expanded={open}
           aria-controls={detailsId}
-          onClick={() => setOpen((value) => !value)}
+          onClick={() => setOpen(!open)}
           className="inline-flex min-h-target items-center gap-1.5 rounded-xs px-1 text-sm font-semibold text-umich-blue underline underline-offset-2 hover:bg-surface-muted focus-visible:outline-none focus-visible:shadow-focus"
         >
           {open ? "Hide details" : "Show details"}
@@ -271,7 +294,57 @@ function ProgressCard({
   );
 }
 
-const STEP_WORD: Record<StepStatus, string> = { done: "Done", active: "In progress", waiting: "Waiting" };
+const STEP_WORD: Record<StepStatus, string> = {
+  done: "Done",
+  active: "In progress",
+  paused: "Paused",
+  waiting: "Waiting",
+};
+
+/**
+ * Why the scan is held and what happens next, under the percent, while the
+ * scan's site does not answer (audit/crawler/connection.py).
+ *
+ * It says what Axcess knows, that it cannot reach the site, and only then
+ * the likely cause, the internet connection: from here a site that is down
+ * looks the same (Interface language rule 5, accurate to the code). Then
+ * what the reader needs to know to wait or leave: it goes on by itself,
+ * how often it checks (from the API, so the number follows the code), and
+ * that nothing it was loading is lost: pages, and the images and documents
+ * pages were downloading, are all tried again (audit/crawler/connection.py). Stop scan above stays the one way to end it; no
+ * "Try again now" button, which would be a second way to do what the scan
+ * already does every few seconds (W3C COGA, "Making Content Usable",
+ * https://www.w3.org/TR/coga-usable/, paraphrased: one way to do one thing).
+ *
+ * Plain text, not a live region: the visually hidden status above already
+ * says it once when the scan pauses, and a second region would say it
+ * twice. Amber like the "Waiting for connection" badge, with the words
+ * carrying the meaning (SC 1.4.1 Use of Color, Level A). Both lines in the
+ * full text colour: the muted one is not checked for 7:1 on amber (SC
+ * 1.4.6 Contrast (Enhanced), Level AAA, which this repo meets).
+ *
+ * Not ``BlockedScanNotice``: that is a page-level card over a finished
+ * report; this is one line of state inside the progress card, beside the
+ * percent it explains.
+ */
+function ConnectionWait({ held }: { held: ScanConnectionWait }) {
+  return (
+    <div className="mt-4 flex items-start gap-3 rounded-xs border border-edge bg-sev-major-bg p-3 text-sm text-fg">
+      <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-sev-major" aria-hidden />
+      <div className="min-w-0 space-y-1">
+        <p>
+          Axcess cannot reach <strong className="break-all">{held.host}</strong>, so the scan is paused. The
+          internet connection may be lost.
+        </p>
+        <p>
+          Axcess checks every {held.check_every_seconds.toLocaleString()} seconds and goes on by itself when the
+          site answers. Pages, images and documents that did not load will be tried again.{" "}
+          <span title={held.since}>The connection was lost {relativeTime(held.since)}.</span>
+        </p>
+      </div>
+    </div>
+  );
+}
 
 /** One step: a numbered circle, a green tick once done; the word says it too. */
 function ScanStep({
@@ -292,7 +365,11 @@ function ScanStep({
       aria-current={current ? "step" : undefined}
       className={cn(
         "flex items-start gap-3 rounded-xs border p-3",
-        status === "active" ? "border-umich-blue/40 bg-umich-blue/5" : "border-border bg-surface",
+        status === "active"
+          ? "border-edge bg-umich-blue/5"
+          : status === "paused"
+            ? "border-edge bg-sev-major-bg"
+            : "border-edge bg-surface-subtle",
       )}
     >
       <span
@@ -411,10 +488,10 @@ function Chip({ tone, children }: { tone: PageCheckState; children: ReactNode })
       className={cn(
         "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-2xs font-semibold",
         tone === "done"
-          ? "border-ok/30 bg-ok-bg text-ok"
+          ? "border-edge bg-ok-bg text-ok"
           : tone === "running"
             ? "border-umich-maize/60 bg-umich-maize/15 text-fg"
-            : "border-border bg-surface text-fg-muted",
+            : "border-edge bg-surface-muted text-fg-muted",
       )}
     >
       <Icon className="h-3 w-3 shrink-0" strokeWidth={3} aria-hidden />
@@ -484,7 +561,7 @@ function PagesTable({
   return (
     <Card className="mt-5 overflow-hidden">
       <div className="px-5 pb-3 pt-4">
-        <h2 id="progress-pages-title" className="text-base font-semibold text-fg">
+        <h2 id="progress-pages-title" className="section-title">
           {tracked ? "Pages and checks" : "Pages"}
         </h2>
         <p className="mt-1 text-sm text-fg-muted">

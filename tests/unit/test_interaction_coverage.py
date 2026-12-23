@@ -268,3 +268,33 @@ def test_the_form_error_check_row_off_unknown_and_empty() -> None:
         "1 of 2 pages checked; 0 forms pressed; "
         "2 forms not pressed, such as sign-in, payment or search forms"
     )
+
+
+@pytest.mark.parametrize(
+    ("config", "state", "result"),
+    [
+        # The defaults: text in images is read, the vision model is off.
+        ({"ocr_enabled": True, "vlm_enabled": False}, "checked", "3 images analyzed"),
+        ({"ocr_enabled": True, "vlm_enabled": True}, "checked", "3 images analyzed"),
+        ({"ocr_enabled": False, "vlm_enabled": True}, "not_selected", "Not selected"),
+        (
+            {"ocr_enabled": True, "image_extraction_enabled": False},
+            "not_selected",
+            "Not selected",
+        ),
+        (
+            {"ocr_enabled": True, "protected_work_spec": "encrypted"},
+            "coverage_unknown",
+            "This kind of scan does not record which images it read",
+        ),
+    ],
+)
+def test_the_image_check_is_reading_text_with_or_without_the_vision_model(
+    config: dict[str, object], state: str, result: str
+) -> None:
+    methods = _methods_used(
+        {"status": "completed", "page_count": 2, "config_json": json.dumps(config)},
+        {"rendered_pages": 2, "analyzed_images": 3, "discovered_images": 3},
+    )
+    image = next(method for method in methods if method["key"] == "image")
+    assert (image["state"], image["result"]) == (state, result)

@@ -159,7 +159,7 @@ export default function FindingsRoute() {
       />
 
       {error && (
-        <Card className="mb-4 border-sev-critical/30 bg-sev-critical-bg p-4 text-sm text-sev-critical">
+        <Card className="mb-4 bg-sev-critical-bg p-4 text-sm text-sev-critical">
           {error instanceof Error ? error.message : String(error)}
         </Card>
       )}
@@ -318,7 +318,7 @@ function FindingsTable({
                   </div>
                   <div role="cell">
                     {f.has_svg_text ? (
-                      <span className="flex h-12 w-[72px] items-center justify-center rounded-xs border border-border bg-umich-blue/10 font-mono text-2xs font-semibold text-umich-blue">
+                      <span className="flex h-12 w-[72px] items-center justify-center rounded-xs border border-border bg-umich-blue/10 font-mono text-2xs font-semibold text-fg">
                         SVG
                       </span>
                     ) : f.content_hash ? (

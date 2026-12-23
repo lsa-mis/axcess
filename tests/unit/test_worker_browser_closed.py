@@ -48,7 +48,6 @@ def _context(conn: sqlite3.Connection, *, browser_closed: bool) -> _WorkerContex
         blob_store=none,
         ocr=None,
         vlm=None,
-        alfa=None,
         in_flight=0,
         summary=CrawlSummary(scan_id=SCAN_ID, seed_url=SEED),
     )

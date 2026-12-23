@@ -12,10 +12,11 @@ import { imageName } from "./ImageParts";
  * The topbar's orientation line for everything under a report, and the only
  * breadcrumb trail on any page.
  *
- * ``Reports › app.codegra.de #40 › Contrast (Minimum) › 12 affected pages ›
- * Dashboard | Sage Campus``: where you are in the app, which report you are reading (one
- * site can have several, so the number is part of the name), and the path
- * from the report down to this page. On the report's own views, Issues,
+ * ``Reports › app.codegra.de › Report #40 › Contrast (Minimum) › 12 affected
+ * pages › Dashboard | Sage Campus``: where you are in the app, which site,
+ * which of its reports you are reading (one site can have several; see the
+ * comment on the site's crumb below), and the path from the report down to
+ * this page. On the report's own views, Issues,
  * Images, Documents and Compare reports, the trail ends at the report: the
  * lit tab already says which view, and "Issues" as a crumb, a tab and a
  * heading was the same word three times on one screen. Images joined the
@@ -490,6 +491,9 @@ function reportTrail(
  * A). Still a "Breadcrumb" navigation landmark, so it is found where the
  * trail is found on a wider screen (SC 3.2.3 Consistent Navigation, Level
  * AA). Rejected: the trail on two lines, which made the bar two lines tall.
+ * From the report itself the step up is Reports, not the site over it: both
+ * open the Reports page, and a site's address does not fit beside the menu
+ * button and New scan at 320 px.
  */
 export default function ReportCrumb({ compact = false }: { compact?: boolean }) {
   const { match, trail } = useReportTrail();
@@ -514,8 +518,14 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
       ? null
       : {
           ...reportTrail(trail, pathname, match.scanId),
-          // Blank until the scan loads: the tag already says "Report #N".
+          // Blank until the scan loads, and then its crumb is left out.
           site: seedUrl ? siteLabel(seedUrl) : "",
+          // Reports, searched for this site and with its scans open, the
+          // same address as searching and opening it there by hand.
+          siteTo: `/scans?${new URLSearchParams({
+            q: siteLabel(scanQuery.data?.site_url ?? ""),
+            open: withoutUserinfo(scanQuery.data?.site_url ?? ""),
+          })}`,
           id: match.scanId,
         };
   const crumbs = report ? report.crumbs : trail;
@@ -530,10 +540,23 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
         : report && current
           ? {
               to: report.reportTo,
-              label: <ReportName site={report.site} id={report.id} cap={null} />,
-              title: report.site ? `${report.site} · Report #${report.id}` : `Report #${report.id}`,
+              // The number alone: beside the menu button and New scan, a
+              // phone has 94px here at 320px, and the site after it came out
+              // as a lone underline with no letters. It stays in the link's
+              // name and tooltip. The tag may take two lines, so a reader's
+              // own wider text spacing does not cut it off (SC 1.4.12 Text
+              // Spacing, Level AA).
+              label: (
+                <>
+                  <ScanTag id={report.id} className="min-w-0 shrink whitespace-normal text-center" />
+                  {report.site && <span className="sr-only"> {report.site}</span>}
+                </>
+              ),
+              title: report.site ? `Report #${report.id} · ${report.site}` : `Report #${report.id}`,
             }
-          : { to: "/scans", label: <span className="truncate">Reports</span>, title: "Reports" };
+          : // Never cut, as in the whole trail below: the top bar keeps room for
+            // it, with wider text spacing too (AppShell).
+            { to: "/scans", label: <span className="whitespace-nowrap">Reports</span>, title: "Reports" };
     return (
       <nav aria-label="Breadcrumb" className="min-w-0 text-sm">
         <ol className="-m-[3px] flex min-w-0 overflow-hidden p-[3px]">
@@ -573,18 +596,44 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
           {/* The root is never cut: it is short, and it is not measured. */}
           <span className="whitespace-nowrap">Reports</span>
         </Crumb>
+        {/* The site, then the report's number: two crumbs, two places.
+
+            A report belongs to a site, and Reports lists it that way: a row
+            for the site, its reports under it. A trail shows that order, from
+            the widest place to the one you are in, not the order things were
+            opened in (NN/g, "Breadcrumbs: 11 Design Guidelines for Desktop
+            and Mobile", https://www.nngroup.com/articles/breadcrumbs/,
+            paraphrased). The developer's order, 2026-12-17: "Reports ›
+            rossweb.bus.umich.edu/ross-it › Report #100 › Container…".
+
+            From 2026-12-15 it was one crumb, "Report #100
+            rossweb.bus.umich.edu/ross-it", because the number and the site
+            led to one place, and two links side by side to one place are two
+            stops for a keyboard that do the same thing (WCAG technique H2).
+            That still holds, so the site's crumb has a place of its own:
+            Reports with that site's reports open. A crumb is a link to a page
+            above this one, and one with no page would be left out (the same
+            NN/g article, paraphrased).
+
+            Both look like every other crumb. The number was on a grey tag,
+            to set it apart from the site in the same crumb; the arrow on each
+            side does that now, and an underline says it is a link (SC 1.4.1
+            Use of Color, Level A; SC 3.2.4 Consistent Identification, Level
+            AA). It is never cut: it tells two reports of one site apart. The
+            site can be cut, like any long crumb. */}
+        {report?.site && (
+          <Crumb to={report.siteTo} title={report.site}>
+            <CrumbText cap={cap}>{report.site}</CrumbText>
+          </Crumb>
+        )}
         {report &&
           (current ? (
-            <Crumb
-              to={report.reportTo}
-              title={report.site ? `${report.site} · Report #${report.id}` : `Report #${report.id}`}
-              className="group !no-underline"
-            >
-              <ReportName site={report.site} id={report.id} cap={cap} linked />
+            <Crumb to={report.reportTo}>
+              <span className="whitespace-nowrap">Report #{report.id}</span>
             </Crumb>
           ) : (
-            <Current title={`${report.site} · scan ${report.id}`}>
-              <ReportName site={report.site} id={report.id} cap={cap} />
+            <Current title={`Report #${report.id}`}>
+              <span className="whitespace-nowrap">Report #{report.id}</span>
             </Current>
           ))}
         {ancestors.map((ancestor) => (
@@ -602,37 +651,6 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
   );
 }
 
-/** ``app.codegra.de [scan 40]``. The site can be cut like any long crumb;
- *  the scan tag never is, since it tells two reports of one site apart. The
- *  space sits in text, not a margin, so the link's name is "site scan 40".
- *  On the link only the site is underlined: an underline on the whole link
- *  also ran under that space, a stray stub that butted into the tag. */
-function ReportName({
-  site,
-  id,
-  cap,
-  linked = false,
-}: {
-  site: string;
-  id: number;
-  cap: number | null;
-  linked?: boolean;
-}) {
-  return (
-    <>
-      <CrumbText
-        cap={cap}
-        className={
-          linked ? "underline decoration-1 underline-offset-4 group-hover:decoration-2" : undefined
-        }
-      >
-        {site}
-      </CrumbText>
-      <span className="shrink-0 whitespace-pre"> <ScanTag id={id} /></span>
-    </>
-  );
-}
-
 /**
  * One line, and when it is full, the longest crumbs are cut first.
  *
@@ -640,7 +658,7 @@ function ReportName({
  * does not, one shared width cap is found (by water-filling) that makes the
  * line fit exactly: every crumb shorter than the cap is left whole, and only
  * crumbs longer than it are cut to it, with an ellipsis. So a short crumb
- * such as the report name keeps every character while a long title gives
+ * such as a site's address keeps every character while a long title gives
  * up the width, and two long titles are cut to the same length.
  *
  * Cutting a short crumb to save a few pixels removes most of what it says;
@@ -666,7 +684,7 @@ function useLongestFirstCap(
       const first = items[0].getBoundingClientRect();
       const last = items[items.length - 1].getBoundingClientRect();
       // Everything that is not measured text: "Reports", separators,
-      // padding, gaps, and the report number. It does not change with the cap.
+      // padding, gaps, and the report's number. It does not change with the cap.
       const fixed = last.right - first.left - shown;
       // clientWidth counts the list's padding (room for focus rings), which
       // the crumbs cannot use.
@@ -695,6 +713,11 @@ function useLongestFirstCap(
     // late web font changes every text's width.
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
     observer?.observe(list);
+    // Each crumb as well: wider text spacing, set in Settings or by the
+    // reader's own style sheet, widens the crumbs and leaves the line as it
+    // is, so the last crumb was cut off with no dots (SC 1.4.12 Text Spacing,
+    // Level AA). A cap that has settled changes no width, so this ends.
+    for (const crumb of Array.from(list.children)) observer?.observe(crumb);
     void document.fonts?.ready.then(fit);
     return () => observer?.disconnect();
   }, [listRef, trailText, setCap]);

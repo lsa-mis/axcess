@@ -40,6 +40,22 @@ export interface ScanSummary {
    *  Continue scan can carry the same report on (audit/web/continuing.py).
    *  Absent from an older server: read as false. */
   can_continue?: boolean;
+  /** Running, and waiting for its site to answer again after the connection
+   *  was lost (audit/crawler/connection.py). Absent from an older server:
+   *  read as false. */
+  waiting_for_connection?: boolean;
+  /** The start address had a user:password@, which Axcess does not keep
+   *  after a scan, so Continue scan asks for it again (review M5).
+   *  Absent from an older server: read as false. */
+  start_address_sign_in?: boolean;
+}
+
+/** `POST /api/scans/{id}/continue`: the start address's sign-in, given again
+ *  for a report that had one (`ContinueScanRequest` in
+ *  audit/web/continuing.py). Never stored. */
+export interface ContinueScanSignIn {
+  user_name: string;
+  password: string;
 }
 
 /** A rule check by its pipeline key (labels: RULE_CHECK_TOOL in lib/terms.ts). */
@@ -84,8 +100,12 @@ export interface ScanIssueCounts {
 }
 
 export interface ScanProgress {
-  /** Durable pipeline stage derived from queue state; never an estimated percentage. */
-  stage: "starting" | "scanning" | "preparing_report";
+  /**
+   * Pipeline stage derived from queue state; never an estimated percentage.
+   * "waiting_for_connection": the site stopped answering mid-scan and the
+   * scan waits for it (audit/crawler/connection.py).
+   */
+  stage: "starting" | "scanning" | "waiting_for_connection" | "preparing_report";
   /** All crawl jobs discovered so far. This may grow as new links are found. */
   discovered: number;
   completed: number;
@@ -96,11 +116,17 @@ export interface ScanProgress {
   rendered_pages: number;
   static_pages: number;
   eta: {
-    state: "estimating" | "range" | "finalizing";
+    state: "estimating" | "range" | "waiting" | "finalizing";
     min_seconds: number | null;
     max_seconds: number | null;
     based_on_pages: number;
   };
+  /**
+   * Set only while the scan waits for its site to answer: the site's host,
+   * when the connection was lost, and how often the scan checks it.
+   * Absent from an older server.
+   */
+  connection?: ScanConnectionWait | null;
   recent_pages: {
     url_normalized: string;
     status_code: number | null;
@@ -123,6 +149,14 @@ export interface ScanProgress {
    * predates it.
    */
   page_checks?: ScanPageChecks[];
+}
+
+/** A running scan waiting for its site to answer again (`ScanProgress.connection`). */
+export interface ScanConnectionWait {
+  host: string;
+  /** When the connection was lost, as an ISO 8601 time. */
+  since: string;
+  check_every_seconds: number;
 }
 
 /** Where one check stands on one page of a running scan. */
@@ -192,6 +226,8 @@ export interface ScanDetail extends ScanSummary {
   /** Another report of the same site exists, earlier or later, so this
    *  report offers Compare reports. */
   has_other_reports: boolean;
+  /** The site this report is of: the `site_url` of its row in Reports. */
+  site_url: string;
   /** How much of the site this scan covered, as facts rather than a
    *  "partial" or "full" label (src/audit/db/reports.py, ScanCoverage). */
   coverage: ScanCoverage;
@@ -343,6 +379,24 @@ export interface ScopePreview {
   auto_slash_added: boolean;
   whole_host: boolean;
   error: string | null;
+  /**
+   * An address with wildcards (`audit.web.start_address`): the site name
+   * pattern, such as "*.bus.umich.edu". Null for a plain address, and then
+   * the fields below are false or null.
+   */
+  pattern: string | null;
+  /** The pattern starts with "*.": "Follow links to subdomains" is on. */
+  subdomains: boolean;
+  /** The pattern ends with ".*": any ending, such as .com or .org. */
+  any_ending: boolean;
+  /** The site a pattern names to start at ("bus.umich.edu"), or null. */
+  start_host: string | null;
+  /** The pattern names no one site: the form asks where to start. */
+  needs_start_at: boolean;
+  /** What is wrong with the Start at sent, or null. */
+  start_at_error: string | null;
+  /** A site shaped like the pattern, for the Start at hint, or null. */
+  start_example: string | null;
 }
 
 export interface LocalAnalysisCapability {
@@ -390,9 +444,29 @@ export interface SearchConfig {
  *  standard); the server rejects anything else. */
 export type WcagVersion = "2.1" | "2.2";
 
+/** May the axcess command and AI agents use reports made with a sign-in? */
+export interface ProgramAccess {
+  sign_in_reports: boolean;
+}
+
+/** Is the axcess command in the person's terminal? (audit.terminal_command) */
+export interface TerminalCommand {
+  /** Only the installed app has the command to add. */
+  available: boolean;
+  added: boolean;
+  /** Where it is, or would be: a file, or on Windows a folder. */
+  where: string | null;
+  /** What the person needs to know, in plain words. */
+  note: string | null;
+  /** What turning it on does on this computer, in one sentence. */
+  does: string | null;
+}
+
 export interface NewScanPayload {
   search?: SearchConfig | null;
   url: string;
+  /** For an address with wildcards that names no one site: where to start. */
+  start_at: string;
   max_pages: number;
   /**
    * No page limit: the scan ends when it runs out of pages in scope within
@@ -416,6 +490,11 @@ export interface NewScanPayload {
   static_only: boolean;
   /** Show Axcess' Playwright page navigation on the computer running Axcess. */
   show_browser: boolean;
+  /**
+   * With `show_browser`: keep the browser's windows minimized ("Open but
+   * minimized"). Ignored without `show_browser`.
+   */
+  minimize_browser: boolean;
   /** DOM rule engine selection. `both` retains distinct evidence per engine. */
   scan_engine: "axe" | "alfa" | "both";
   /** Skip clicking controls and re-running axe in newly revealed DOM states. */
@@ -438,6 +517,12 @@ export interface NewScanPayload {
    *  site sign-in), and the document check uses that sign-in only. Off
    *  unless chosen, and only with the document check on. */
   google_sign_in: boolean;
+  /** "Maximum documents to download" (2026-12-18): the most documents the
+   *  document check downloads. Every document found is still listed. */
+  max_documents: number;
+  /** "Download every document it finds": no document limit.
+   *  `max_documents` then only keeps the form's value. */
+  all_documents: boolean;
   /** Skip motion and vision-assisted visual probes. */
   skip_visual: boolean;
   /** Skip the form error check (WCAG 3.3.1). Off unless chosen. */
@@ -519,6 +604,8 @@ export interface ProtectedScanCapability {
 export interface LocalLoginScanPayload {
   search?: SearchConfig | null;
   seed_url: string;
+  /** As in `NewScanPayload`. */
+  start_at: string;
   /** Exact HTTPS origins used only while the auditor completes sign-in. */
   approved_auth_origins: string[];
   authorization_acknowledged: true;
@@ -536,6 +623,8 @@ export interface LocalLoginScanPayload {
   static_only: boolean;
   /** Keep the signed-in browser visible instead of transferring to headless Chromium. */
   show_browser?: boolean;
+  /** With `show_browser`: scan in the signed-in browser, kept minimized. */
+  minimize_browser?: boolean;
   /** DOM rule engines run against the signed-in application scope. */
   scan_engine: ProtectedScanEngine;
   axe_level: "A" | "AA" | "AAA";
@@ -550,6 +639,10 @@ export interface LocalLoginScanPayload {
   /** "Sign in to Google for Google files": a second, separate Google window
    *  after the site sign-in, for the document check only. Needs the document check. */
   google_sign_in: boolean;
+  /** As in `NewScanPayload`. */
+  max_documents: number;
+  /** As in `NewScanPayload`. */
+  all_documents: boolean;
   skip_semantic: boolean;
   skip_visual: boolean;
   skip_forms: boolean;
@@ -659,6 +752,8 @@ export interface LocalLoginScanState {
   error: string | null;
   /** True once the login session has transferred to the headless scan browser. */
   browser_backgrounded?: boolean;
+  /** True once the scan runs in the signed-in browser, kept minimized. */
+  browser_minimized?: boolean;
   message?: string;
 }
 
@@ -1062,9 +1157,9 @@ export interface IssuePage {
    *  Visible, in reports made since 2026-11-25), so the caption says so. */
   screenshots_focused: boolean;
   /** How many of `occurrence_count` a person has checked in the page
-   *  inspector (a problem to report, or a repeat). */
+   *  inspector, with any answer. */
   checked_count: number;
-  /** Of those, how many are "a problem to report". */
+  /** Of those, how many they confirmed as a problem. */
   reported_count: number;
 }
 
@@ -1101,8 +1196,9 @@ export interface ScreenReaderCheck {
 
 /**
  * What a person has decided about the whole report's occurrences in the page
- * inspector ("Checked by a person"). The Export panel's files list only the
- * ones in ``to_report`` (``review_counts`` in `src/audit/web/issues.py`).
+ * inspector. The Export panel's files list only the ones in ``to_report``
+ * (``review_counts`` in `src/audit/web/issues.py`). Those that are not a
+ * problem are in none of these: the files do not mention them.
  */
 export interface ReviewCounts {
   to_report: number;
@@ -1725,9 +1821,11 @@ export interface ScanDocumentsResponse {
   files: LinkedFileRow[];
 }
 
-/** What a person decided about an occurrence: a problem to report, or a
- *  repeat of one already reported. Null means not checked yet. */
-export type ReviewDecision = "report" | "repeat";
+/** What a person answered to "Is this a real problem?" about an occurrence:
+ *  "report" confirms it, "repeat" is the same as one already confirmed, and
+ *  "not_a_problem" is also its status "Not a problem": each sets the other.
+ *  Null means not checked yet. */
+export type ReviewDecision = "report" | "repeat" | "not_a_problem";
 /** A person's review of one occurrence, made in the page inspector. */
 export interface OccurrenceReview {
   decision: ReviewDecision | null;
@@ -1740,7 +1838,8 @@ export interface OccurrenceReview {
 export interface OccurrenceReviewRequest {
   a11y_finding_ids: number[];
   page_image_ids: number[];
-  decision: ReviewDecision | null;
+  /** Left out, each occurrence keeps its answer: only the notes are saved. */
+  decision?: ReviewDecision | null;
   /** Null sets the decision only, keeping each occurrence's notes. */
   notes: string | null;
 }
@@ -1772,6 +1871,9 @@ export interface PageEvidence {
     html_snippet: string | null;
     status: FindingStatus;
     screenshot_hash: string | null;
+    /** The form error check's picture from before the form's button was
+     *  pressed, beside `screenshot_hash` from after it. */
+    before_screenshot_hash: string | null;
     /** The screenshot was taken with keyboard focus on the element (Focus
      *  Visible, in reports made since 2026-11-25), so the caption says so. */
     screenshot_focused: boolean;
@@ -1860,6 +1962,9 @@ export interface PageInspection {
     status_code: number | null;
     render_mode: string;
     captured_at: string | null;
+    /** Whether the page as it loaded was saved. Without it, asking for that
+     *  page state loads the live site. */
+    saved_copy: boolean;
   };
   /**
    * Whether the scan was configured to persist rendered pages. When false

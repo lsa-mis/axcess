@@ -47,7 +47,13 @@ export default function ScanTypeTabs({
       if (!track || !chip) return setSlot(null);
       const t = track.getBoundingClientRect();
       const c = chip.getBoundingClientRect();
-      setSlot({ left: c.left - t.left, top: c.top - t.top, width: c.width, height: c.height });
+      // From inside the track's 1px border, where an absolute child starts.
+      setSlot({
+        left: c.left - t.left - track.clientLeft,
+        top: c.top - t.top - track.clientTop,
+        width: c.width,
+        height: c.height,
+      });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -76,12 +82,12 @@ export default function ScanTypeTabs({
         ref={trackRef}
         role="tablist"
         aria-label="Scan type"
-        className="relative inline-flex flex-wrap gap-1 rounded-md border border-border bg-surface-muted p-1"
+        className="segments relative"
       >
         {slot && (
           <span
             aria-hidden
-            className="pointer-events-none absolute left-0 top-0 rounded-xs bg-umich-blue transition-[transform,width,height] duration-300 ease-out motion-reduce:transition-none"
+            className="pointer-events-none absolute left-0 top-0 rounded-2xs bg-umich-blue transition-[transform,width,height] duration-300 ease-out motion-reduce:transition-none"
             style={{ width: slot.width, height: slot.height, transform: `translate(${slot.left}px, ${slot.top}px)` }}
           />
         )}
@@ -105,12 +111,8 @@ export default function ScanTypeTabs({
               onClick={() => !disabled && onChange(tabMode)}
               onKeyDown={onKeyDown}
               className={cn(
-                "relative inline-flex min-h-target items-center gap-2 rounded-xs px-4 text-sm font-semibold transition-colors duration-200 motion-reduce:transition-none",
-                // The sliding fill is dropped in forced colors, so the
-                // selected tab also gets an outline there.
-                selected
-                  ? "text-fg-inverse forced-colors:outline forced-colors:outline-2 forced-colors:-outline-offset-2"
-                  : "text-fg hover:bg-surface",
+                "segment",
+                selected ? "text-fg-inverse" : "text-fg hover:bg-surface",
                 disabled && "cursor-not-allowed opacity-60",
               )}
             >

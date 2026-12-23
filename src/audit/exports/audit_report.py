@@ -58,10 +58,13 @@ from audit.exports.interaction_coverage import InteractionCoverage
 from audit.exports.redaction import redact_evidence, redact_field
 from audit.image_addresses import address_sql, file_address
 from audit.labels import (
+    CHECK_LABEL,
+    CHECK_TYPES,
     CLICK_THROUGH,
     CLICK_THROUGH_STATES_LABEL,
     LSA_REPORT,
     LSA_SHEET_ABOUT,
+    PAGE_CHECK_TYPES,
     REVIEW_LANE_LABELS,
 )
 from audit.occurrence_reviews import ScanReviews
@@ -127,17 +130,8 @@ _PRINCIPLE = {
 
 # Human-readable label for the pipeline that produced an issue. Drives the
 # coverage section and the per-card method note.
-_PIPELINE_LABEL = {
-    "axe": "axe-core (deterministic DOM rules)",
-    "alfa": "Siteimprove Alfa (ACT rules)",
-    "image": "image-of-text VLM",
-    "semantic": "per-criterion LLM analyzer",
-    "keyboard": "dynamic keyboard-trap probe",
-    "responsive": "responsive & zoom probe",
-    "focus": "live-page focus probe",
-    "visual": "visual order and media playback probe",
-    "markup": "page code check (deterministic DOM questions axe-core does not ask)",
-}
+# Each check by its interface name, from the one table (``audit.labels``).
+_PIPELINE_LABEL: dict[str, str] = dict(CHECK_LABEL)
 
 # Static description of each detection pipeline for the coverage section.
 # Editorial, not derived, what each method can and can't see. The
@@ -1527,7 +1521,8 @@ def _locations_for_row(
 ) -> tuple[list[IssueLocation], int]:
     """Pull element-level "exactly where" pointers for a row's findings.
 
-    DOM pipelines (axe/semantic/keyboard) live in ``page_a11y_findings``;
+    Every check but the image text check lives in ``page_a11y_findings``
+    (``PAGE_CHECK_TYPES``);
     image findings live in ``findings`` joined out to their pages. Capped
     at ``limit`` (``MAX_LOCATIONS_PER_CARD`` by default) with the remainder
     reported as overflow; ``limit=None`` loads every occurrence.
@@ -1644,15 +1639,7 @@ def _locations_for_ids(
             read[page_id] = images_on_page(conn, page_id)
         return read[page_id]
 
-    # Every check but the image text check saves its occurrences in
-    # ``page_a11y_findings`` (``issues._axe_issue_rows`` builds those rows;
-    # ``issues._image_issue_rows`` builds the ``image`` ones from
-    # ``findings``). This test used to name the page-code checks one by one,
-    # and the form error check (``forms``), added later, was not on the list.
-    # Its occurrence ids were then looked up in ``findings``, where the same
-    # numbers belong to other records, so its places came back wrong or
-    # missing. Asking "is it the image check?" cannot leave a new check out.
-    if row.pipeline != "image":
+    if row.pipeline in PAGE_CHECK_TYPES:
         db_rows = conn.execute(
             f"""
             SELECT p.url_normalized AS page_url, p.title AS page_title,
@@ -1774,16 +1761,20 @@ def _locations_for_ids(
 class ReviewedLocations:
     """One issue type's occurrences, by what a person decided about each.
 
-    The decision is the page inspector's "Checked by a person" choice
-    (:mod:`audit.occurrence_reviews`), not the occurrence's status.
+    The decision is their answer to the page inspector's "Is this a real
+    problem?" (:mod:`audit.occurrence_reviews`), not the occurrence's status.
+    One marked "not a problem" is in none of these, so no count of it can
+    reach a report (the developer's rule, 2026-12-23).
     """
 
-    #: "Checked: a problem to report", each with its issue notes. Occurrences
+    #: Confirmed problems, each with its issue notes. Occurrences
     #: still open come first, each half in the order the scan recorded them.
     to_report: list[IssueLocation]
-    #: How many are "Checked: a repeat of one already reported".
+    #: How many are repeats: the same as one already confirmed.
     repeats: int
-    #: How many nobody has checked yet, of those the Issues table counts.
+    #: How many nobody has checked yet: each element once, as the Issues table
+    #: counts them (``issues.elements_not_checked``), and an image at each
+    #: place it is in.
     not_checked: int
 
 
@@ -1852,7 +1843,11 @@ def reviewed_locations(
     return ReviewedLocations(
         to_report=to_report,
         repeats=sum(decision == "repeat" for decision in decisions.values()),
-        not_checked=sum(decisions.get(occurrence) is None for occurrence in counted),
+        not_checked=(
+            sum(decisions.get(placement) is None for placement in counted)
+            if image
+            else issues_mod.elements_not_checked(conn, row, reviews.findings)
+        ),
     )
 
 
@@ -1880,21 +1875,7 @@ def _status_phrase(summary: dict[str, int]) -> str:
 def _methods_line(rows: list[Any]) -> str:
     """Comma-joined human labels for the pipelines that produced findings."""
     present = {r.pipeline for r in rows}
-    labels = [
-        _PIPELINE_LABEL[p]
-        for p in (
-            "axe",
-            "alfa",
-            "markup",
-            "image",
-            "semantic",
-            "keyboard",
-            "responsive",
-            "focus",
-            "visual",
-        )
-        if p in present
-    ]
+    labels = [_PIPELINE_LABEL[p] for p in CHECK_TYPES if p in present and p in _PIPELINE_LABEL]
     return ", ".join(labels) if labels else "none (no findings produced)"
 
 

@@ -12,9 +12,12 @@
  * page. So for text targets we build a **text fragment** URL
  * (``#:~:text=…``), which Chrome, Edge and Safari resolve by scrolling the
  * live page to that exact text and highlighting it. That is the closest thing
- * to "point at it" available for findings that have no screenshot, which is
- * every Alfa finding, Alfa evaluates in its own browser subprocess, so the
- * crawler never has its element on screen to photograph.
+ * to "point at it" available for findings that have no screenshot: Alfa
+ * findings in reports made before 23 November 2026, when Alfa checked each
+ * page in its own browser and the crawler never had the element on screen,
+ * and any finding whose element could not be photographed. Since then Alfa
+ * snapshots the crawler's own tab, so its findings get screenshots like
+ * axe's (``analyzer/alfa_worker.py``).
  */
 export interface FindingLocation {
   /** The literal text Alfa judged, or null when the target is an element. */

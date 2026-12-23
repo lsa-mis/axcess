@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ChevronDown, ListFilter } from "lucide-react";
+import { useDismiss } from "../../hooks/useDismiss";
 import { cn } from "../../lib/cn";
 import FilterDate, { describeDateRange } from "./FilterDate";
 
@@ -127,36 +128,9 @@ export function FilterMenu({
   const active = groups.filter((group) => valueOf(group)).length;
 
   // While open: a press elsewhere or focus moving elsewhere closes the
-  // panel; Escape closes it and returns focus to the button.
-  useEffect(() => {
-    if (!open) return;
-    const outside = (target: EventTarget | null) => !wrapper.current?.contains(target as Node | null);
-    const onPointer = (event: PointerEvent) => {
-      if (outside(event.target)) setOpen(false);
-    };
-    const onFocus = (event: FocusEvent) => {
-      // Pressing an option's text (not its box) moves focus to the nearest
-      // focusable ancestor, the page's <main>, before the click lands. That
-      // is not focus leaving the menu; closing on it swallowed the click.
-      const target = event.target as Node | null;
-      if (target?.contains(wrapper.current)) return;
-      if (outside(target)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setOpen(false);
-      button.current?.focus();
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("focusin", onFocus);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("focusin", onFocus);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  // panel; Escape closes it and returns focus to the button (``useDismiss``,
+  // shared with every panel in the app).
+  useDismiss(open, wrapper, button, () => setOpen(false));
 
   const close = () => {
     setOpen(false);
@@ -172,10 +146,10 @@ export function FilterMenu({
         aria-controls={panelId}
         onClick={() => setOpen((current) => !current)}
         className={cn(
-          "inline-flex min-h-target items-center gap-2 rounded-xs border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:shadow-focus",
+          "inline-flex min-h-target items-center gap-2 rounded-xs border px-4 text-sm font-semibold focus-visible:outline-none focus-visible:shadow-focus",
           active
             ? "border-umich-blue bg-umich-blue/10 text-umich-blue"
-            : "border-border-strong bg-surface text-fg hover:bg-surface-muted",
+            : "btn-quiet border-edge text-fg",
         )}
       >
         <ListFilter className="h-4 w-4 shrink-0" aria-hidden />
@@ -195,7 +169,7 @@ export function FilterMenu({
       <div
         id={panelId}
         hidden={!open}
-        className="absolute left-0 top-full z-30 mt-1 max-h-[70vh] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-xs border border-border-strong bg-surface-raised p-3 text-fg shadow-lg"
+        className="absolute left-0 top-full z-30 mt-2 ax-pop max-h-[70vh] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-xs border border-edge bg-surface-raised p-4 text-fg shadow-raised"
       >
         {groups.map((group) =>
           group.dateRange ? (
@@ -267,7 +241,7 @@ export function FilterMenu({
           <button
             type="button"
             onClick={close}
-            className="min-h-target rounded-xs border border-border-strong bg-surface px-4 text-sm font-semibold text-fg hover:bg-surface-muted focus-visible:outline-none focus-visible:shadow-focus"
+            className="btn-quiet min-h-target rounded-xs border border-edge px-5 text-sm font-semibold text-fg focus-visible:outline-none focus-visible:shadow-focus"
           >
             Close filters
           </button>
@@ -301,7 +275,7 @@ export function activeFilterItems(groups: readonly FilterGroup[]): string[] {
 export function ActiveFilters({ items, onClear }: { items: readonly string[]; onClear: () => void }) {
   if (items.length === 0) return null;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-4 py-1 text-sm">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2 text-sm">
       <p className="text-fg-muted">
         <span className="font-semibold text-fg">Filtered by</span> {items.join(" · ")}
       </p>

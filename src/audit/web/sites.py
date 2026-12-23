@@ -42,6 +42,12 @@ class ScanSummaryModel(BaseModel):
     #: Not finished: Axcess closed mid-scan with addresses still waiting,
     #: so Continue scan can carry it on (``audit.web.continuing``).
     can_continue: bool = False
+    #: Running, and waiting for its site to answer again after the
+    #: connection was lost (``audit.crawler.connection``).
+    waiting_for_connection: bool = False
+    #: The start address had a ``user:password@``, which Axcess does not
+    #: keep, so Continue scan asks for it again (``audit.web.continuing``).
+    start_address_sign_in: bool = False
 
 
 class SiteGroup(BaseModel):
@@ -128,8 +134,8 @@ def group_scans(conn: sqlite3.Connection, summaries: Iterable[dict[str, Any]]) -
 # evidence they were counted from. Reports polls every few seconds while a scan runs, and
 # building the full issue list for every site on every poll grew with the
 # number of sites times their evidence. An ended report's count changes
-# only if its evidence does (``audit synthesize`` rewrites image findings),
-# so the cheap fingerprint below decides when to count again.
+# only if its evidence does (rewriting its image findings changes it), so the
+# cheap fingerprint below decides when to count again.
 _issue_counts: dict[tuple[str, int], tuple[tuple[int, ...], tuple[int, int, int, int]]] = {}
 _issue_counts_lock = threading.Lock()
 

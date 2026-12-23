@@ -10,6 +10,27 @@ merge.
 
 ### Added
 
+- Settings, **Workspace**: **Open first in the page inspector** chooses what
+  is open above every page you inspect, such as **Manual review**. It starts
+  as **Last one used**, which works as before.
+- New scan: under **Check the documents the pages link to**, choose how many
+  documents the scan downloads with **Maximum documents to download** (200
+  unless changed, up to 20,000), or turn on **Download every document it
+  finds** for no limit. Both are in the sign-in form too, and in
+  `axcess scan start` as `--max-documents` and `--every-document`. **What
+  this scan will do** says which. A document past the limit is still listed,
+  and its reason now says how to check it next time. A scan also lists every
+  document it finds: it stopped at 2,000 before.
+- New scan: **Scanning browser window** replaces the "Show the scanning
+  browser window" switch with three choices: **Hidden** (the default, as
+  before), **Shown**, and **Open but minimized**, a real browser window kept
+  minimized for the whole scan. In a sign-in scan it keeps scanning in the
+  window you signed in to, without copying your sign-in to a hidden
+  browser. In a public scan it opens one window for each of the
+  Pages at once as the scan starts. They show for about a second then, and
+  stay minimized after; each page still starts with no cookies or stored
+  data from the page before. On the command line and for AI agents it
+  is `minimize_browser`.
 - New scan: **Check that forms describe their errors** (WCAG 3.3.1 Error
   Identification), on by default for public websites and never in sign-in
   scans. It presses
@@ -96,9 +117,29 @@ merge.
 ### Changed
 
 - **Export report** now offers two files, the **LSA audit report (Excel)**
-  and the **ITS technical review (Excel)**. Both list only what a person
-  checked as a problem to report. Before you download, the menu says how
+  and the **ITS technical review (Excel)**. Both list only the problems a
+  person confirmed. Before you download, the menu says how
   many occurrences that is, and how many are left out.
+- Page inspector: **Manual review** asks one question about each flagged
+  element, **Is this a real problem?** There is no dialog to open and close.
+  **Yes, confirm it**, **Yes, but a repeat** and **No, not a problem** each
+  save in one press and show the next element, also from one page state to
+  the next. **Undo answer** takes back the last one. Two counts beside the
+  question say how many of the page's flagged elements are **checked** and
+  how many are **to check**.
+- **No, not a problem** and the status **Not a problem** are one decision:
+  each sets the other. The Excel files do not mention such an occurrence, not
+  even in a count. Occurrences that already have this status get the answer
+  when you update.
+- Page inspector: issue notes save by themselves. The notes Axcess suggests
+  are now a few short lines in plain words: what is wrong, where it is, what
+  the check measured, and what to click to see it.
+- Page inspector: when issue notes could not be saved, the **Manual review**
+  button says **Not saved yet**, and leaving the page asks first. A link or
+  Back opens **Leave without saving your notes?**, with **Stay on this page**
+  and **Leave without saving**; a reload or a closed window gets the same
+  question from the browser or the desktop app. Until now they were lost
+  without a word.
 - The **LSA audit report** replaces **Issue types with fixes (Excel)**. It
   is the audit report form of the University of Michigan College of
   Literature, Science, and the Arts (LSA), filled in: a cover sheet, a
@@ -116,6 +157,93 @@ merge.
   menu, because they also hold results nobody has checked. You can still
   get them: see "Other files, for scripts and other tools" in the report
   guide.
+- A new look for the whole app. Cards float on a softly tinted page with wide,
+  faint shadows instead of grey outlines. Page titles are larger and bolder,
+  and report numbers are bolder. Buttons have a quiet fill and no outline, and
+  only text fields keep one. In the dark theme, the background is a near-black
+  ink in place of navy, cards are clearly lighter than the page, main buttons
+  other than New scan are maize, and light blue marks only what you can press
+  and the place you are in, so a report's numbers no longer look like links.
+  The sidebar and the top bar stand above the page on a soft shadow, with no
+  line. Every text colour still has at least 7:1 contrast. The lines between
+  table columns stay. **Contrast** in Settings (**More** and **Most**) and
+  Windows High Contrast bring the outlines back.
+- The report's tabs no longer have a line and a pointer under them.
+- A switch with a few choices, as in Settings, shows a tick on the chosen one.
+- New scan: **Checks** is in three parts, each with a heading and an icon:
+  **Standard** (the level, the WCAG version and the rule check tool),
+  **Checks on each web page**, and **Documents** (the document check and its
+  settings). The forms question is now last in its part.
+- Every scroll bar in the app, the page's own included, looks like the one
+  over a wide table: a thin steel-blue bar that is always shown and turns
+  navy under the pointer (light blue in dark). The grey bars with arrow
+  buttons are gone. The bar has at least 3:1 contrast on every background
+  it sits on.
+- Images tab: **Text in the image** and **Current alt text**, the two the
+  verdict compares, are the same width and the widest columns. The alt text
+  had what the other columns left, sometimes one word to a line. An image's
+  file name wraps after a hyphen, as on the Documents tab, not in the middle
+  of a word.
+
+- Scans without a window now run the full Chromium, the same browser as a
+  visible window, instead of Playwright's stripped-down headless build,
+  which sites can tell apart. This covers public scans, sign-in scans after
+  you sign in, and the Google Drive download. It uses a little more memory
+  and starts a little more slowly.
+- Page inspector: Issue guidance, Scan evidence, AI analysis assistant,
+  Manual review and Element information are a row of buttons, each opening
+  its drawer under the row, one at a time, instead of a stack of closed
+  sections. The drawer left open is open again on the next page inspected.
+  A closed drawer keeps what was typed in it.
+- Page inspector: Scan evidence names the issue type once, then lists its
+  occurrences as "Occurrence 1 of 4", "Occurrence 2 of 4", each with its
+  code, in a numbered list. It lists three at first; **Show all 9
+  occurrences** lists the rest, where "+ 6 more occurrences in this page
+  state" used to lead nowhere.
+- Page inspector: the header lists the page title, the page URL, then the
+  issue type. The title is a step larger than the two lines under it, and
+  none of the three is bold. The notes about the view (where the highlight
+  is, why one is missing, the window the zoom and layout check used) are in
+  the View bar, under Page view and HTML view.
+- Page inspector: the **Page state** list is on the same line as Page view
+  and HTML view, after them, and short: it names only the last click, such
+  as After “Expand to full screen”. The open list says, under each choice,
+  how many occurrences it holds and every click to it. The line "A copy the scan
+  saved. It can look different from the live page." is gone; the "?" beside
+  Page view and HTML view still says so. The buttons under the bar (**Issue
+  guidance**, **Scan evidence** and the rest) are white buttons with a soft
+  shadow, like **Search** in the sidebar, standing apart with no box around
+  them, and the open one is navy. In HTML
+  view, **Previous element**, **Next element** and **Copy page code** are in
+  the bar too, in the same place as Page view's, not above the code.
+- Page inspector: Page view and HTML view are on the same flagged element.
+  HTML view opens on the element Page view is on, and its **Previous
+  element** and **Next element** move Page view too, so both say the same
+  number. The buttons under the bar (**Issue guidance** and the rest) are in
+  HTML view too, so **Manual review** and **Element information** are about
+  the element the code shows, and each has an icon before its words. Notes you
+  typed are kept when you change view. The lines "Page code (DOM), as
+  the browser built it" and "2 flagged elements are marked in the code below."
+  are gone; the count is in **Flagged element 1 of 2**. A note still shows
+  when no flagged element was found in the code, or the code was cut short.
+- Page inspector: **Previous element** and **Next element** go through every
+  flagged element on the page, in all its page states. From the last one in
+  a page state, **Next element** opens the next page state on its first
+  element, and the **Page state** list shows it; **Previous element** comes
+  back to the last one. The count is the page's ("Flagged element 3 of 4"),
+  the number on the highlight matches it, and a screen reader also hears the
+  page state. HTML view steps the same way. "N more occurrences are in
+  another page state" now names only what the buttons cannot reach.
+- Page inspector: on a page with one flagged element, **Show element** is
+  now **Scroll to element**, which is what it does. It scrolls back to the
+  element and keeps focus on the button; Tab into the copy moves focus onto
+  the element.
+- Page inspector: HTML view's line ("Page code (DOM), as the browser built
+  it", how many elements are marked, whether the code was cut short) is in
+  the View bar too, where Page view's notes are.
+- The breadcrumb names the site, then the report: "Reports ›
+  rooms.si.umich.edu/rooms › Report #44 › …". The site is a link of its own: it
+  opens Reports with that site's reports listed.
 - Every table has thin lines between its columns, as the Reports table
   does, so a value can be followed up to its column's header.
 - Page inspector: "N more occurrences appear only after clicking a
@@ -268,7 +396,7 @@ merge.
   other number readouts in the app. Every colour still has at least 7:1
   contrast. More space above and below the four, and between them, than
   inside each one, so they read as one group without a box.
-- Every card and panel has the same rounded corners, 8 pixels, like the
+- Every card and panel has the same rounded corners, like the
   Last scanned card. Several used to look square-cornered because what was
   inside painted square corners over the card's rounded ones: a table's bar
   and last row, the first and last rows of the report's "What was checked"
@@ -325,6 +453,44 @@ merge.
 - Written report: a result of the form error check now shows the right
   place. An image is listed only on its own report's pages, even when
   another report of the same site has the same image.
+- Reports: the table's columns keep their widths from one page of sites to
+  the next. They moved by up to 35px when a page had a longer address or a
+  different rule check. The table also no longer has a scroll bar of its
+  own going up and down.
+- Images and Pages visited have no empty space under their title.
+- **View larger image**, **Issue guidance**, **What do these terms mean?** and
+  the other buttons that open a dialog open it each time you press them.
+  Pressed again right after Escape, the dialog sometimes stayed shut.
+- A page that answers with an error, such as 404 or 401, and sends no content
+  keeps that status in the report. The full Chromium that scans now use says
+  such a page failed to load, so a sign-in scan saved it with no status, and a
+  public scan asked the site for it twice.
+- On a narrow screen or at 400% zoom, moving through the Reports table with the
+  Tab key no longer puts the focus behind the Site column. The table scrolls to
+  show the whole button or link (WCAG 2.4.11).
+- On a 320-pixel screen, an image's page, **Images, grouped by issue type**,
+  **Rule check issues by rule** and Coverage fit without scrolling sideways, and their words are no longer cut
+  off or drawn over each other (WCAG 1.4.10).
+- With wider text spacing, the links at the top of a report, its tabs, the notes
+  about a scan and the Compare reports lists show all their words (WCAG
+  1.4.12).
+- Page inspector: **Show at full width** looks different when it is on (WCAG
+  1.4.1).
+- A link to one occurrence on a page's details now tells a screen reader which
+  occurrence it moved to, and a scan's status is read with its name (WCAG
+  4.1.2).
+- Older breadcrumbs, Coverage's occurrence links and the "pages with this image"
+  buttons are 44 pixels tall.
+- Text fields are easier to see in the light theme: their outlines had less
+  than 2:1 contrast and now have at least 3:1 (WCAG 1.4.11).
+- On a 320-pixel screen, the fill behind the chosen report tab covered both
+  rows of tabs and hid the words "Compare reports".
+- The blue line under the column a table is sorted by now shows. A column line
+  was drawn over it.
+- Table rows have lines between them in the **Most** contrast setting and in
+  Windows High Contrast. They were never drawn.
+- The chosen report tab and the current page number now show in Windows High
+  Contrast.
 - Form error check: it now judges forms built from web components, whose
   fields and messages sit inside the component (shadow DOM). Before, such
   forms were not found at all. It also hears the browser's own message for

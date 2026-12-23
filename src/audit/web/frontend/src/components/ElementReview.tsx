@@ -1,456 +1,734 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 import { ApiError, api } from "../api/client";
-import type { OccurrenceReview, ReviewDecision } from "../api/types";
-import { useModalDialog } from "../hooks/useModalDialog";
-import { REVIEW_DECISION_HELP, REVIEW_DECISION_LABEL } from "../lib/terms";
-import PillGroup from "./newScan/PillGroup";
+import type { OccurrenceReview, OccurrenceReviewRequest, ReviewDecision } from "../api/types";
+import { useHeldInPlace } from "../hooks/useHeldInPlace";
+import { MAX_NOTES } from "../lib/suggestedNotes";
+import { REVIEW_ANSWER_HELP, REVIEW_ANSWER_LABEL, REVIEW_SAVED_AS, reviewCountText } from "../lib/terms";
 import { cn } from "../lib/cn";
-import { Button, ReviewDecisionChip, StatusMessage } from "./ui";
+import { Check, Flag, FlagOff, Repeat2, type LucideIcon } from "lucide-react";
+import { Button, StatusMessage } from "./ui";
 
-/** What the review holds while it is being edited, before Save. */
-export type ReviewDraft = { decision: ReviewDecision | null; notes: string };
+/** A flagged element, as the occurrences that a review of it is saved for. */
+export type ReviewElement = { key: string; a11yIds: number[]; imageIds: number[] };
 
-type Choice = ReviewDecision | "none";
-const CHOICES: Choice[] = ["none", "report", "repeat"];
+/** Issue notes as typed, until they are stored. ``failure``: why the last try did not store them. */
+export type NotesDraft = { text: string; failure?: string };
 
-const MAX_NOTES = 2000;
+/** What a person said about an occurrence, as stored. */
+export type StoredReview = Pick<OccurrenceReview, "decision" | "notes">;
+
+/** One occurrence on an element, and its own review. */
+export type ReviewedOccurrence = { occurrence: ReviewElement; review: StoredReview | null };
+
+/** What one press changed, so that it can be put back exactly. */
+type Undo = {
+  element: ReviewElement;
+  before: ReviewedOccurrence[];
+  /** Put the notes back too: the press changed them, and the reader did not. */
+  notes: boolean;
+  /** The reader had emptied the notes, so no suggestion fills them again. */
+  emptied: boolean;
+};
+
+/** What the last press did, said while the reader is on the element ``at``. */
+type Outcome = {
+  at: string;
+  text: string;
+  error?: boolean;
+  /** It changed an answer, so the counts are said too. */
+  counted?: boolean;
+  undo?: Undo;
+};
+
+const ANSWERS: ReviewDecision[] = ["report", "repeat", "not_a_problem"];
+/** Each answer's icon until it is pressed. The repeat's is two arrows, not two
+ *  squares, which is Copy on the same page. */
+const ANSWER_ICON: Record<ReviewDecision, LucideIcon> = {
+  report: Flag,
+  repeat: Repeat2,
+  not_a_problem: FlagOff,
+};
+const NO_ELEMENT: ReviewElement = { key: "|", a11yIds: [], imageIds: [] };
+/** How long the pressed answer shows filled in before the next element opens. */
+const ANSWER_SHOWS_MS = 600;
+/** How soon after that a press is still ignored: the end of a double press. */
+const DOUBLE_PRESS_MS = 250;
+/** A save, and the next element, take a moment. A slower one says that it is running. */
+const SLOW_MS = 600;
+/** How long after the last key what was typed in the notes is saved. */
+const TYPING_PAUSE_MS = 1000;
 
 /**
- * A person's review of the element the page inspector has circled:
- * "Checked by a person" and Issue notes.
+ * A person's review of the element the page inspector has circled: one
+ * question, "Is this a real problem?", three answers, and the issue notes that
+ * go in the Excel files. It fills the inspector's "Manual review" drawer, in
+ * Page view and in HTML view.
  *
- * What it does. In the element facts panel, a region of fixed width shows
- * the review at a glance: the decision as a chip (ReviewDecisionChip, the
- * neutral chip occurrence statuses use, so the three decisions look alike
- * and differ by their words), the issue notes cut to two lines, and a
- * "Review this element" button. The button opens a dialog with the choice, the
- * notes, "Save review" (saves and closes) and "Close without saving" (keeps
- * the unsaved edit for this element while the page is open).
+ * Why it looks like this. The developer asked for it to be simple (2026-12-23):
+ * the version before was "chaotic" and "not clear for any user". It opened
+ * with a status instead of a question, had five hints on screen at once, and
+ * its text box cut off its own text. So now there is one question, its answers
+ * in the words of an answer, and one line of help on each side; everything
+ * else shows when it is needed. The rule behind it is W3C COGA's, "Making
+ * Content Usable" (https://www.w3.org/TR/coga-usable/), paraphrased: make it
+ * clear what to do, and leave out what does not help do it. Before that each
+ * element took a choice, "Save review" and Next: first in a dialog, and from
+ * 2026-12-15 in this drawer. Two places for the form were rejected because
+ * they pushed the saved page away: one made it 22rem narrower, the other moved
+ * it off a laptop's screen. The drawer is over the saved page, so it keeps its
+ * height from one element to the next, and the page stays where it is.
  *
- * Why here, and why a dialog. The developer chose it from three designs.
- * Rejected: the form in a column beside the saved page (it made the saved
- * page 22rem narrower, so some sites switched to a narrower layout of their
- * own) and the form beside the element facts (taller than the facts, it
- * pushed the saved page below the fold on a laptop screen, so after Next the
- * element was out of view, and it cut the facts' reading width short). The
- * line and button are short, so the saved page stays where it was, at full
- * width. The cost is one more action per element (open the dialog); the
- * line keeps each element's review in view without opening it.
+ * "No, not a problem" does the job of a status a person can set from the
+ * lists of results, "Not a problem" (routes/A11y.tsx, A11yByRule.tsx,
+ * GroupedFindings.tsx, FindingDetail.tsx): two controls for one fact, which
+ * AGENTS.md says to avoid ("One control, one job"). The developer was told so
+ * (2026-12-23), and their rule is that nothing marked "not a problem" goes in
+ * a report. So the fact is one, with two places to say it, and the two cannot
+ * disagree: this answer sets that status, and that status sets this answer
+ * (``src/audit/occurrence_reviews.py``). It is asked here because here is
+ * where a person looks at the element; the lists are for many at once.
+ * Rejected: an answer that leaves the status alone, which would keep a false
+ * alarm out of the Excel files and an open problem everywhere else.
  *
- * Accessibility. A native modal <dialog> opened with showModal(), as the
- * app's other dialogs (useModalDialog): the browser keeps focus inside,
- * makes the page behind inert, closes it on Escape, and returns focus to
- * "Review this element" (WAI-ARIA APG Dialog (Modal) pattern,
- * https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/, met by the native
- * element). It is named by its heading and described by which element it is
- * for (aria-labelledby, aria-describedby). Opening it puts focus on the
- * chosen radio, where the arrow keys choose from. Every control has a visible label that
- * is its name (SC 2.5.3 Label in Name, Level A), and every button says what
- * it does in its own words (repo rule 8), so the dialog has no icon-only
- * close button: "Close without saving" and Escape close it.
+ * One press answers, saves, and opens the next element (the developer's
+ * choice, 2026-12-23, over choosing and then saving). It has to be safe:
+ * - A line above the answers says that a press moves on, before anyone presses
+ *   one, and it stays there (the developer's request, 2026-12-23, so that it
+ *   is obvious). It was under the answers in grey, where it was missed, and
+ *   what the last press did took its place. SC 3.2.2 On Input (Level A) and
+ *   its technique G13 ask the same of a form control, paraphrased: say what
+ *   will change before the person uses it. Rejected: on the question's own
+ *   line, which kept the answers level with the notes box but read as part of
+ *   the question; and in each answer's name, the same words three times.
+ * - The pressed answer fills in with a check mark and stays so for a moment
+ *   before the next element opens, so the reader sees that it took (the
+ *   developer's request). A shape as well as a colour, so it is never colour
+ *   alone (SC 1.4.1 Use of Color, Level A). It is how the answer looks when
+ *   they come back, too.
+ * - "Undo answer" goes back and puts back the answer before it (SC 3.3.4 Error
+ *   Prevention (Legal, Financial, Data), Level AA, paraphrased: a change to a
+ *   person's stored data can be reversed, checked or confirmed). It takes back
+ *   the notes Axcess suggested too, but nothing the reader wrote. It is there
+ *   until the next press or step. After that, an answer can be changed by
+ *   pressing another one, or taken away with "Clear answer". Only one of the
+ *   two shows for one element.
+ * - A second press in the moment before the next element opens does nothing,
+ *   and neither does Enter held down: nobody has seen the next element yet.
  *
- * "Checked by a person" is a native radio group of three, as the developer
- * asked: one choice of several (APG Radio Group pattern, met by native
- * inputs). Rejected: a toggle switch (on/off only) and toggle buttons
- * (nothing stops two being pressed). "Not checked yet" is the starting
- * choice because a radio cannot be cleared; it also takes a decision back.
+ * "The next element" is the one Next goes to: after the last one in a page
+ * state, the first in the next page state (``waiting`` while its copy opens).
+ * One way to go through a page, not two that end in different places (SC 3.2.4
+ * Consistent Identification, Level AA).
  *
- * The decision chip is the button's description (aria-describedby), so a
- * screen reader hears the current decision on the button (the notes are
- * left out: up to 2,000 characters is too long to hear on every focus),
- * and it is words, never colour alone (SC 1.4.1 Use of Color, Level A). "Saved." is said in a
- * polite status region outside the dialog, always in the page, since the
- * dialog closes on save (SC 4.1.3 Status Messages, Level AA). A failed save
- * keeps the dialog open with the reason as an alert and the edit intact.
+ * It has to be easy to repeat. Focus stays on the answer, so a keyboard user
+ * reviews a page with Enter (SC 2.4.3 Focus Order, Level A), and the answers
+ * stay under the pointer, though some elements have more above them than
+ * others (``useHeldInPlace``).
  *
- * "Mark N elements not checked yet as repeats", beside "Review this element", gives
- * every flagged element in the page state on screen that has no review
- * yet (and no unsaved edit) "Checked: a repeat of one already reported",
- * in one press, as the developer chose. Evaluators step through a page's
- * elements with Next, and once the first is reported the rest are often
- * the same shared header, menu or footer. Its scope is what Previous and
- * Next step through, so it only marks elements the reader could have just
- * looked at; elements already checked, and every note, are left as they
- * are (the save sends no notes). It is offered only once an element of
- * this issue has been reported, anywhere in the report: a repeat is a
- * repeat of one already reported, and marking everything first would
- * leave the issue out of the ITS technical review. The count is in its
- * name, so it says exactly how much it changes, and its description says
- * which elements. "Elements not checked yet", not "not checked": the label
- * names what it marks and uses the review status's own words ("Not checked
- * yet"), as the developer asked (2026-11-14; "Mark 25 not checked as
- * repeats" did not say 25 of what). Not "other elements": the count can
- * include the element on screen when it has no review yet. It replaces a one-element "Mark as repeat", which made
- * a second way to make one choice (the dialog's); a press on many
- * elements is a different job, so there is one way to do each (W3C COGA
- * "Making Content Usable", paraphrased: one way to do one thing,
- * https://www.w3.org/TR/coga-usable/).
+ * How many are checked and how many are left stand beside the question, for
+ * the whole page, as Next counts it: "3 checked, 16 to check" (the developer's
+ * request, 2026-12-22). They show people where they are in a task, which W3C
+ * COGA asks for (paraphrased). Not on the drawer's button, where they would be
+ * in view while it is closed: the five buttons just fit on one line in a
+ * 1366px window (Tabs), and counts on one would send the last to a second
+ * line.
  *
- * It takes a row of its own under "Review this element": the full label
- * (322 px for "Mark 2 elements not checked yet as repeats") does not
- * fit beside it in the 21rem column, and "Mark 2 as repeats" would no longer say which
- * elements (repo rule 8: a button names what it does). So while it is
- * offered, the region is one button taller and the saved page sits that
- * much lower; it is offered only once an element is reported.
+ * They are bold words with nothing around them, so that nobody takes them for
+ * something to press (the developer's request, 2026-12-23). COGA's pattern
+ * 4.2.5, "Clearly Identify Controls and Their Use", asks for this: "Ensuring
+ * items that are not clickable do not look like links or controls". In this
+ * app an outline or a fill says field or button (VARIANT_CLASSES, ui.tsx), and
+ * the count just above, "Flagged element 3 of 19", is plain words too
+ * (FlaggedStepper). Until then they were two pills: "3 checked" on a blue
+ * tint, and "16 to check" in a dashed line with an empty circle. Those had the
+ * outline, the ink and the leading icon of the answers right under them, so
+ * they looked like two filters, and the circle like a radio button. The
+ * developer had chosen the pills because a grey chip was easy to miss, so the
+ * words are bold and in the question's own ink (17.7:1 in the light theme,
+ * 13.9:1 in the dark), not the stepper's grey. Rejected: the tint without the
+ * outline (NN/g, "Beyond Blue Links: Making Clickable Elements Recognizable",
+ * https://www.nngroup.com/articles/clickable-elements/, paraphrased: a
+ * background colour is enough to make a heading look like a button), and blue
+ * words, which are links here. Once every element is checked, a check mark
+ * comes before "All 19 checked", so a finished page shows by shape as well as
+ * by words, as in the list of pages (CheckedChip).
  *
- * Undo instead of a confirmation: "Undo N repeats" takes its place and
- * puts exactly those elements back as they were, so a slip costs one
- * press and the common case costs none. The two buttons take turns in
- * one place, and focus moves to whichever is there. The outcome is said
- * on the "Checked by a person:" line, in the region's one status region.
+ * The chosen answer is ``aria-current``, not a changed name: a screen reader
+ * reads a focused button's new name out, which would talk over the status
+ * message ("Saved element 3 as a repeat. 3 checked, 8 to check."; SC 4.1.3
+ * Status Messages, Level AA). The counts in it are for a screen reader only: a
+ * sighted reader sees them change beside the question. Not yet checked with a
+ * screen reader. What each answer means for the Excel files is its hint
+ * (``title``), which follows the app's Hints setting.
  *
- * Until it is offered (no element of this issue reported yet, and more
- * than one element on screen to mark), a line in its place says how to get
- * it: "Report one element first. Then you can mark the rest as repeats in
- * one press." The developer did not find the button and asked whether it
- * had been removed (2026-11-30), so the way to it is said in words, where
- * it will appear (W3C COGA, "Making Content Usable", paraphrased: make it
- * clear what to do next, https://www.w3.org/TR/coga-usable/). Text, not an
- * unavailable button: a control that does nothing yet invites a press that
- * fails, and the developer chose the hint over it.
+ * Issue notes are a plain text box with a label, as tall as its text, so
+ * nothing in it is cut off (SC 1.4.12 and SC 1.4.10 at any text size). The
+ * label says "for the report", the developer's words (2026-12-23), where it
+ * said "for the Excel file": the notes still go in both Excel files. They
+ * save by themselves: a moment after the last key, and when the reader leaves
+ * the box. That never touches the answer, and what is typed while a save is on
+ * its way is the newer text, so it stays and is saved next. The developer
+ * asked for no "Save notes" and "Close without saving" buttons (2026-12-23),
+ * and in their own reports 29 of 30 confirmed problems kept the suggested
+ * notes as they were, so buttons served few. Only when a save fails does a
+ * button show, "Save notes again", beside the reason: a person cannot be left
+ * to guess how to keep what they wrote (SC 3.3.3 Error Suggestion, Level AA).
+ * Leaving the page then asks first (UnsavedReviewsGuard). A suggestion is not
+ * stored until its problem is confirmed: for the other two answers, Axcess's
+ * words would pass for a person's. What the box has to say about private
+ * details is said when it happens ("an email address … was taken out"), and
+ * how much room is left when there is little, instead of both all the time.
  *
- * Suggested notes. An element with no saved notes opens with notes built
- * from the scan (``suggestIssueNotes``: page state, element, problem, in
- * the ITS team's own note style), as the developer chose, and the hint
- * says so first: "Suggested from the scan. Read and edit it before you
- * save." It is a suggestion, not an edit: nothing is stored until Save
- * review, and saved notes are never replaced by one. Rejected: a
- * "Suggest issue notes" button, one more step for every element.
- *
- * Hints say only what the code does: the server removes email addresses,
- * phone numbers and sign-in tokens from notes (``redact_text``).
+ * "Mark all N left as repeats" gives every element with no answer yet, in the
+ * page state on screen, "Yes, but a repeat" in one press, as the developer
+ * chose. Once the first element is confirmed, the rest are often the same
+ * shared header, menu or footer. On a page with several page states it says
+ * "in this page state", since the counts beside the question are the page's.
+ * It shows only once an element of this issue has been confirmed, anywhere in
+ * the report: a repeat is a repeat of one already confirmed, and marking
+ * everything first would leave the issue out of the Excel files. It is a
+ * different job from the "repeat" answer, which is about one element, and it
+ * hides when that one is the only one left. Until 2026-12-23 a line said how to
+ * get it before it was there, because the developer had not found it
+ * (2026-11-30); it now appears right under the answers, where they are looking,
+ * and the line was one hint too many. Only the last thing done can be undone,
+ * so an undo never takes back an answer given after it.
  */
-function failureMessage(error: unknown): string {
-  return error instanceof ApiError
-    ? error.message
-    : "The Axcess server did not respond. Check that it is still running.";
-}
-
 export default function ElementReview({
   scanId,
   pageId,
-  elementKey,
-  elementName,
-  a11yFindingIds,
-  pageImageIds,
+  elements,
+  index,
+  onGo,
+  waiting,
+  more,
   suggestedNotes,
+  counts,
   bulk,
   saved,
+  occurrences,
   draft,
   onDraftChange,
   onSaved,
+  roomAbove,
 }: {
   scanId: number;
   pageId: number;
-  /** Which element this is, so a message about another element is not shown. */
-  elementKey: string;
-  /** What the element is, as the facts say it, for the dialog's description. */
-  elementName: string;
-  a11yFindingIds: number[];
-  pageImageIds: number[];
+  /** The elements that Previous and Next step through, in all the page's page
+   *  states, in order. */
+  elements: ReviewElement[];
+  /** Which one the reader is on, from 0. */
+  index: number;
+  /** Show another element, as the toolbar's buttons do. */
+  onGo: (index: number) => void;
+  /** The element is in a page state whose copy is still opening. */
+  waiting: boolean;
+  /** Other page states may hold elements not counted yet. */
+  more: boolean;
   /** Issue notes built from the scan (``suggestIssueNotes``); "" when none. */
   suggestedNotes: string;
+  /** How many of ``elements`` have an answer, and how many there are. */
+  counts: { checked: number; total: number };
   /**
-   * "Mark … as repeats" for the page state on screen, run by the inspector,
-   * which knows every element in it. ``markCount`` is how many have no
-   * review yet (0 hides the button, as does no element of the issue being
-   * reported yet); ``undoCount`` how many the last press changed.
-   * ``needsReport``: the button is held back only because nothing of this
-   * issue is reported yet, and there are elements it would mark; the hint
-   * that says so shows in its place.
+   * "Mark all … as repeats" for the page state on screen, run by the
+   * inspector, which knows every element in it. ``markCount`` is how many
+   * have no answer yet (0 hides it, as does no element of the issue being
+   * confirmed yet); ``undoCount`` how many the last press changed;
+   * ``oneOfSeveral`` whether other page states hold elements too.
    */
   bulk?: {
+    oneOfSeveral: boolean;
     markCount: number;
     undoCount: number;
-    needsReport?: boolean;
     busy: boolean;
     message: { text: string; error?: boolean } | null;
     onMark: () => Promise<void>;
     onUndo: () => Promise<void>;
   };
   /** The review as stored, or null when no one has saved one. */
-  saved: OccurrenceReview | null;
-  /** This element's unsaved edit, kept by the inspector while the page is open. */
-  draft: ReviewDraft | undefined;
-  onDraftChange: (next: ReviewDraft | undefined) => void;
-  onSaved: (review: OccurrenceReview) => void;
+  saved: StoredReview | null;
+  /** The same, for each occurrence on the element. They can differ: a list can
+   *  set the status of one of them. */
+  occurrences: ReviewedOccurrence[];
+  /** This element's notes as typed, until they are stored, kept by the
+   *  inspector while the page is open. */
+  draft: NotesDraft | undefined;
+  onDraftChange: (
+    key: string,
+    draft: NotesDraft | undefined | ((was: NotesDraft | undefined) => NotesDraft | undefined),
+  ) => void;
+  /** What was stored for the element: an answer, notes, or both. */
+  onSaved: (element: ReviewElement, stored: Partial<StoredReview>) => void;
+  /** An empty element at the top of the page (``useHeldInPlace``). */
+  roomAbove: RefObject<HTMLElement | null>;
 }) {
   const idBase = useId();
-  const titleId = `${idBase}-title`;
-  const subjectId = `${idBase}-subject`;
-  const summaryId = `${idBase}-summary`;
-  const summaryLabelId = `${idBase}-summary-label`;
-  const bulkHintId = `${idBase}-bulk-hint`;
-  const reviewButton = useRef<HTMLButtonElement>(null);
+  const questionId = `${idBase}-question`;
+  const howId = `${idBase}-how`;
   const notesId = `${idBase}-notes`;
   const notesHintId = `${idBase}-notes-hint`;
-  const [open, setOpen] = useState(false);
-  const dialogRef = useModalDialog(open);
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [announcement, setAnnouncement] = useState<{ text: string; error?: boolean }>({ text: "" });
-  // On opening, focus the chosen radio. The browser would focus the first
-  // control, "Not checked yet", even when another is chosen, and the arrow
-  // keys would then move from the wrong place.
+  const bulkHintId = `${idBase}-bulk-hint`;
+  const root = useRef<HTMLDivElement>(null);
+  const firstAnswer = useRef<HTMLButtonElement>(null);
+
+  const element = elements[index] ?? NO_ELEMENT;
+  const decision = saved?.decision ?? null;
+  const storedNotes = saved?.notes ?? "";
+  // A person who confirmed a problem with an empty box meant it to be empty,
+  // so no suggestion fills it again.
+  const suggestion = !storedNotes && decision !== "report" ? suggestedNotes : "";
+  const suggesting = draft === undefined && suggestion !== "";
+  const notes = draft?.text ?? (storedNotes || suggestion);
+  // The answer just pressed, filled in at once; ``saved`` follows in a moment.
+  const [pressed, setPressed] = useState<ReviewDecision | null>(null);
+  const answer = pressed ?? decision;
+
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [notesSaved, setNotesSaved] = useState<{ at: string; text: string } | null>(null);
+  const onScreen = useRef(element.key);
   useEffect(() => {
-    if (open) dialogRef.current?.querySelector<HTMLInputElement>("input[type=radio]:checked")?.focus();
-  }, [open, dialogRef]);
-  // A message belongs to the element it was about.
+    onScreen.current = element.key;
+    // What was said goes when the reader steps away from where it was said.
+    setOutcome((last) => (last && last.at !== element.key ? null : last));
+    setNotesSaved(null);
+  }, [element.key]);
+
+  // One answer at a time, and none right after another (see the comment above).
+  const saving = useRef(false);
+  const quietUntil = useRef(0);
+  const ready = () => !saving.current && !waiting && !bulk?.busy && Date.now() >= quietUntil.current;
+  const settle = () => {
+    quietUntil.current = Date.now() + DOUBLE_PRESS_MS;
+  };
+  // The next page state takes a moment to open. The answers wait for it, and
+  // the line above them says so when that is long.
+  const waited = useRef(waiting);
+  const [opening, setOpening] = useState(false);
   useEffect(() => {
-    setAnnouncement({ text: "" });
-    setFailure(null);
-  }, [elementKey]);
+    if (waited.current && !waiting) settle();
+    waited.current = waiting;
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setOpening(true), SLOW_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setOpening(false);
+    };
+  }, [waiting]);
 
-  const stored: ReviewDraft = { decision: saved?.decision ?? null, notes: saved?.notes ?? "" };
-  const value = draft ?? stored;
-  const dirty = value.decision !== stored.decision || value.notes !== stored.notes;
-  // In the dialog, an element with no saved notes starts with the notes
-  // suggested from the scan. The suggestion is not an edit: until the reader
-  // changes something, nothing is "not saved", and the region above keeps
-  // saying "None yet". Saved notes are never replaced by a suggestion.
-  const suggesting = !draft && !stored.notes && Boolean(suggestedNotes);
-  const editing: ReviewDraft = suggesting ? { ...stored, notes: suggestedNotes } : value;
-  const count = a11yFindingIds.length + pageImageIds.length;
+  // The pressed answer stays where it was on screen (see above).
+  const holdInPlace = useHeldInPlace(roomAbove, waiting);
 
-  function change(next: ReviewDraft) {
-    const same = next.decision === stored.decision && next.notes === stored.notes;
-    // Emptying a suggestion is an edit: dropping the draft would bring the
-    // suggestion straight back, and the box could never be cleared.
-    const clearedSuggestion = suggesting || (draft !== undefined && !stored.notes && !next.notes);
-    onDraftChange(same && !clearedSuggestion ? undefined : next);
-  }
-
-  function close() {
-    setOpen(false);
-    setFailure(null);
-  }
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) return;
-    setSaving(true);
-    setFailure(null);
+  // Saves go one after another, so older notes never land on newer ones.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  // How many are on their way: what is stored is about to change.
+  const pending = useRef(0);
+  const put = async (target: ReviewElement, change: Pick<OccurrenceReviewRequest, "decision" | "notes">) => {
+    const sent = queue.current.then(() =>
+      api.saveOccurrenceReview(scanId, pageId, {
+        a11y_finding_ids: target.a11yIds,
+        page_image_ids: target.imageIds,
+        ...change,
+      }),
+    );
+    queue.current = sent.catch(() => undefined);
+    pending.current += 1;
     try {
-      const result = await api.saveOccurrenceReview(scanId, pageId, {
-        a11y_finding_ids: a11yFindingIds,
-        page_image_ids: pageImageIds,
-        decision: editing.decision,
-        notes: editing.notes,
+      const review = await sent;
+      onSaved(target, {
+        ...(change.decision !== undefined && { decision: review.decision }),
+        ...(change.notes !== null && { notes: review.notes }),
       });
-      onSaved(result);
-      onDraftChange(undefined);
-      setOpen(false);
-      setAnnouncement({
-        text:
-          result.notes !== editing.notes.trim()
-            ? "Saved. Email addresses, phone numbers or sign-in tokens were removed from the notes."
-            : "Saved.",
-      });
-    } catch (error) {
-      setFailure(failureMessage(error));
+      return review;
     } finally {
-      setSaving(false);
+      pending.current -= 1;
+    }
+  };
+
+  /** Run one press: say when its save is slow, and why when it fails. */
+  async function run(failed: string, work: (save: typeof put) => Promise<void>) {
+    if (!ready()) return;
+    saving.current = true;
+    const save: typeof put = async (...review) => {
+      const slow = window.setTimeout(
+        () => setOutcome((last) => ({ at: onScreen.current, text: "Saving…", undo: last?.undo })),
+        SLOW_MS,
+      );
+      try {
+        return await put(...review);
+      } finally {
+        window.clearTimeout(slow);
+      }
+    };
+    try {
+      await work(save);
+      settle();
+    } catch (error) {
+      // What the last press can still take back is kept.
+      setOutcome((last) => ({
+        at: onScreen.current,
+        text: `${failed} ${failureMessage(error)} Try again.`,
+        error: true,
+        undo: last?.undo,
+      }));
+    } finally {
+      saving.current = false;
     }
   }
 
-  // The bulk action and its undo take turns in one place, so when one
-  // replaces the other, focus moves to the one now there rather than
-  // falling to the top of the page.
-  const markButton = useRef<HTMLButtonElement>(null);
+  // What the last render had, for a save or a timer that ends after it.
+  const latest = useRef({ elements, onGo, element, draft, storedNotes });
+  useLayoutEffect(() => {
+    latest.current = { elements, onGo, element, draft, storedNotes };
+  });
+  const placeOf = (one: ReviewElement) => latest.current.elements.findIndex(({ key }) => key === one.key);
+  const go = (one: ReviewElement) => {
+    const place = placeOf(one);
+    if (place >= 0) latest.current.onGo(place);
+  };
+
+  const many = elements.length > 1;
+
+  const decide = (value: ReviewDecision, button: HTMLElement) =>
+    run("Axcess could not save your answer.", async (save) => {
+      const text = value !== "report" && suggesting ? null : notes;
+      const typedBefore = typed.current;
+      const since = Date.now();
+      // From the press on: the counts can take a second line.
+      holdInPlace(button);
+      setPressed(value);
+      try {
+        const review = await save(element, { decision: value, notes: text });
+        // Not what the reader typed meanwhile, which is still to be saved.
+        onDraftChange(element.key, (was) => (was?.text === draft?.text ? undefined : was));
+        setOutcome({
+          at: element.key,
+          text: `Saved ${many ? `element ${index + 1} ` : ""}as ${REVIEW_SAVED_AS[value]}.${takenOut(text, review)}`,
+          counted: true,
+          undo: {
+            element,
+            before: occurrences,
+            notes: draft === undefined && text !== null && typed.current === typedBefore,
+            emptied: draft?.text.trim() === "",
+          },
+        });
+        const following = latest.current.elements[placeOf(element) + 1];
+        if (!following) return;
+        await new Promise((done) => window.setTimeout(done, ANSWER_SHOWS_MS - (Date.now() - since)));
+        // Not when the reader stepped somewhere else, or wrote more, in the meantime.
+        if (onScreen.current !== element.key || latest.current.draft) return;
+        holdInPlace(button);
+        setOutcome((last) => last && { ...last, at: following.key });
+        go(following);
+      } finally {
+        setPressed(null);
+      }
+    });
+
+  const undoAnswer = () => {
+    const undo = outcome?.undo;
+    if (!undo) return;
+    return run("Axcess could not undo your answer.", async (save) => {
+      for (const { occurrence, review } of undo.before) {
+        await save(occurrence, {
+          decision: review?.decision ?? null,
+          notes: undo.notes ? (review?.notes ?? "") : null,
+        });
+      }
+      if (undo.emptied) onDraftChange(undo.element.key, (was) => was ?? { text: "" });
+      setOutcome({ at: undo.element.key, text: "Answer undone.", counted: true });
+      go(undo.element);
+      firstAnswer.current?.focus();
+    });
+  };
+
+  const clearAnswer = () =>
+    run("Axcess could not clear your answer.", async (save) => {
+      const undo: Undo = { element, before: occurrences, notes: false, emptied: false };
+      await save(element, { decision: null, notes: null });
+      setOutcome({ at: element.key, text: "Answer cleared.", counted: true, undo });
+      firstAnswer.current?.focus();
+    });
+
+  // Notes save by themselves (see the comment above): what is typed waits
+  // here for a pause, or for the reader to leave its element.
+  const typing = useRef<{ timer: number; save: (leaving: boolean) => void }>(undefined);
+  useEffect(() => () => typing.current?.save(true), [element.key]);
+  // Counts the changes, so an answer on its way can tell that there was one.
+  const typed = useRef(0);
+  const saveNotes = async (one: ReviewElement, text: string, leaving: boolean) => {
+    window.clearTimeout(typing.current?.timer);
+    typing.current = undefined;
+    const { key } = one;
+    // Once the reader has left, the box shows what is stored. One they emptied
+    // stays empty.
+    const finish = () =>
+      onDraftChange(key, (was) => {
+        if (was?.text !== text) return was; // They typed on.
+        if (!leaving) return { text };
+        return text.trim() ? undefined : { text: "" };
+      });
+    const now = latest.current;
+    if (now.element.key === key && text.trim() === now.storedNotes && !pending.current) return finish();
+    try {
+      const review = await put(one, { notes: text });
+      // An answer pressed right after says it for both.
+      if (!saving.current) setNotesSaved({ at: key, text: `Saved.${leaving ? takenOut(text, review) : ""}` });
+      finish();
+    } catch (error) {
+      onDraftChange(key, (was) => was && { ...was, failure: failureMessage(error) });
+    }
+  };
+  const leaveNotes = () => {
+    if (draft) void saveNotes(element, draft.text, true);
+  };
+  const type = (text: string) => {
+    // Back to what was there is not a change, unless that is about to change.
+    const changed = text !== (storedNotes || suggestion) || pending.current > 0;
+    onDraftChange(element.key, changed ? { text } : undefined);
+    setNotesSaved(null);
+    // These words are the reader's, so an undo leaves them.
+    typed.current += 1;
+    setOutcome((last) =>
+      last?.undo?.element.key === element.key ? { ...last, undo: { ...last.undo, notes: false } } : last,
+    );
+    window.clearTimeout(typing.current?.timer);
+    typing.current = changed
+      ? {
+          timer: window.setTimeout(() => typing.current?.save(false), TYPING_PAUSE_MS),
+          save: (leaving) => void saveNotes(element, text, leaving),
+        }
+      : undefined;
+  };
+
+  // The bulk action goes when nothing is left for it, so focus moves to its undo.
   const undoButton = useRef<HTMLButtonElement>(null);
+  const markButton = useRef<HTMLButtonElement>(null);
   const [focusAfterBulk, setFocusAfterBulk] = useState<"mark" | "undo" | null>(null);
   useEffect(() => {
-    if (focusAfterBulk === "undo" && undoButton.current) {
-      undoButton.current.focus();
-      setFocusAfterBulk(null);
-    } else if (focusAfterBulk === "mark" && markButton.current) {
-      markButton.current.focus();
-      setFocusAfterBulk(null);
-    } else if (focusAfterBulk && !bulk?.busy) {
-      // Neither is there (nothing left to mark): the region's next control.
-      reviewButton.current?.focus();
-      setFocusAfterBulk(null);
-    }
+    if (!focusAfterBulk || bulk?.busy) return;
+    const target = focusAfterBulk === "undo" ? undoButton.current : markButton.current;
+    if (target) target.focus();
+    else if (!root.current?.contains(document.activeElement)) firstAnswer.current?.focus();
+    setFocusAfterBulk(null);
   }, [focusAfterBulk, bulk?.busy, bulk?.undoCount, bulk?.markCount]);
-  const status = announcement.text ? announcement : (bulk?.message ?? { text: "" });
+  const runBulk = async (action: () => Promise<void>, then: "mark" | "undo") => {
+    if (!ready()) return;
+    setOutcome(null);
+    await queue.current;
+    await action();
+    settle();
+    setFocusAfterBulk(then);
+  };
+
+  const status: { text: string; error?: boolean; counted?: boolean } = outcome ??
+    (bulk?.message ? { ...bulk.message, counted: true } : { text: "" });
+  const countsText = reviewCountText(counts.checked, counts.total);
+  const how = opening
+    ? "Opening the next element…"
+    : elements[index + 1]
+      ? "Choose an answer to save it and move to the next element."
+      : many && !more
+        ? "Choose an answer to save it. This is the last element."
+        : "Choose an answer to save it.";
+  // With only the element on screen left, "Yes, but a repeat" is the same thing.
+  const canMarkRest = bulk && bulk.undoCount === 0 && bulk.markCount > (decision === null ? 1 : 0);
+  const left = MAX_NOTES - notes.length;
+  const notesFailed = draft?.failure && `Axcess could not save your notes. ${draft.failure}`;
+  const notesSaid = notesSaved?.at === element.key ? notesSaved.text : null;
 
   return (
-    <div className="min-w-0 text-sm text-fg">
-      {/* The review at a glance, one label and its value per line, then the
-          button (the developer's layout, 2026-11-30): "Checked by a person:
-          Not checked yet", "Issue notes: None yet", [Review this element].
-          It was "Your review:" with the decision as a chip on the line under
-          it. The labels are the words the rest of the app uses for these two
-          things: "Checked by a person" is the issue page's column and the
-          dialog's question, "Issue notes" the ITS technical review's column.
-          The developer's draft said "Review status" and "Review notes";
-          "review status" is a word the terms table rules out, because
-          "status" is where a fix stands (New, In progress, Fixed), and the
-          developer chose the current words (docs/plain-language.md; W3C
-          COGA: the same word for the same thing). The outcome of a save
-          ("Saved.") is said at the end of the first line, in its status
-          region; a long decision wraps the line rather than pushing the
-          region taller than it needs. */}
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <p id={summaryLabelId} className="font-semibold">
-          Checked by a person:
-        </p>{" "}
-        <span id={summaryId}>
-          <ReviewDecisionChip value={value.decision} />
-          {dirty && <span className="font-semibold"> Not saved yet</span>}
-        </span>{" "}
-        <StatusMessage
-          className={cn(
-            "text-sm has-[>:empty]:sr-only",
-            status.error ? "font-semibold text-sev-critical" : "text-fg",
-          )}
-        >
-          {status.text}
-        </StatusMessage>
-      </div>
-      {/* Two lines at most, so the panel stays about as tall as the element
-          facts beside it and the saved page below keeps its place; the
-          whole note is in the dialog. Clipped for the eye only: a screen
-          reader reads all of it. */}
-      <p className="mt-1.5 line-clamp-2 whitespace-pre-line [overflow-wrap:anywhere]">
-        <span className="font-semibold">Issue notes: </span>
-        {value.notes.trim() ? value.notes : <span className="text-fg-muted">None yet</span>}
-      </p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button
-          ref={reviewButton}
-          type="button"
-          variant="secondary"
-          aria-describedby={`${summaryLabelId} ${summaryId}`}
-          onClick={() => {
-            setAnnouncement({ text: "" });
-            setOpen(true);
-          }}
-        >
-          Review this element
-        </Button>
-        {bulk && bulk.undoCount > 0 ? (
-          <Button
-            ref={undoButton}
-            type="button"
-            variant="secondary"
-            aria-disabled={bulk.busy || undefined}
-            onClick={async () => {
-              setAnnouncement({ text: "" });
-              await bulk.onUndo();
-              setFocusAfterBulk("mark");
-            }}
-          >
-            Undo {bulk.undoCount} {bulk.undoCount === 1 ? "repeat" : "repeats"}
-          </Button>
-        ) : bulk && bulk.markCount > 0 ? (
-          <Button
-            ref={markButton}
-            type="button"
-            variant="secondary"
-            aria-describedby={bulkHintId}
-            // aria-disabled, not disabled: a disabled button drops focus.
-            aria-disabled={bulk.busy || undefined}
-            onClick={async () => {
-              setAnnouncement({ text: "" });
-              await bulk.onMark();
-              setFocusAfterBulk("undo");
-            }}
-          >
-            Mark {bulk.markCount} {bulk.markCount === 1 ? "element" : "elements"} not checked yet as{" "}
-            {bulk.markCount === 1 ? "a repeat" : "repeats"}
-          </Button>
-        ) : null}
-        <span id={bulkHintId} hidden>
-          Every flagged element in this page state with no review yet becomes Checked: a
-          repeat of one already reported. Elements already checked are not changed.
-        </span>
-      </div>
-      {bulk?.needsReport && bulk.markCount === 0 && bulk.undoCount === 0 && (
-        <p className="mt-2 text-sm text-fg-muted">
-          Report one element first. Then you can mark the rest as repeats in one press.
-        </p>
-      )}
-
-      <dialog
-        ref={dialogRef}
-        aria-labelledby={titleId}
-        aria-describedby={subjectId}
-        // Escape and "Close without saving" end the same way: closed, with
-        // the unsaved edit kept for this element.
-        onClose={close}
-        className="max-h-[90vh] w-[min(94vw,36rem)] overflow-y-auto rounded-xs border border-border bg-surface p-0 text-fg shadow-raised backdrop:bg-black/40"
-      >
-        <form onSubmit={submit}>
-          <div className="border-b border-border px-6 py-4">
-            <h2 id={titleId} className="text-xl font-semibold">
-              Review this element
-            </h2>
-            <p id={subjectId} className="mt-0.5 text-base text-fg-muted [overflow-wrap:anywhere]">
-              {elementName}
-              {count > 1 && `. Your review applies to all ${count} occurrences on this element.`}
-            </p>
-          </div>
-          <div className="space-y-4 px-6 py-5">
-            <PillGroup<Choice>
-              layout="list"
-              name={`${idBase}-decision`}
-              label="Checked by a person"
-              value={editing.decision ?? "none"}
-              onChange={(choice) => change({ ...editing, decision: choice === "none" ? null : choice })}
-              options={CHOICES.map((choice) => ({
-                value: choice,
-                label: REVIEW_DECISION_LABEL[choice],
-                hint: REVIEW_DECISION_HELP[choice] || undefined,
-              }))}
-            />
-            <div className="flex min-w-0 flex-col gap-1">
-              <label htmlFor={notesId} className="text-sm font-semibold text-fg">
-                Issue notes
-              </label>
-              <textarea
-                id={notesId}
-                value={editing.notes}
-                maxLength={MAX_NOTES}
-                rows={5}
-                aria-describedby={notesHintId}
-                onChange={(event) => change({ ...editing, notes: event.target.value })}
-                className="min-h-target w-full resize-y rounded-xs border border-border bg-surface px-3 py-2 text-base text-fg focus:border-umich-blue focus:outline-none"
-              />
-              <p id={notesHintId} className="text-xs text-fg-muted">
-                {suggesting && (
-                  <span className="mb-0.5 block font-semibold text-fg">
-                    Suggested from the scan. Read and edit it before you save.
-                  </span>
+    <div ref={root} className="min-w-0 text-sm text-fg [container-type:inline-size]">
+      {/* The question, then the notes: side by side where there is room for
+          both (the section's own width, not the window's, which does not say
+          how much of it the sidebar takes), so the saved page stays high on
+          the screen. */}
+      <div className="grid gap-x-8 gap-y-5 [@container(min-width:52rem)]:grid-cols-[auto_minmax(0,1fr)]">
+        <div className="min-w-0">
+          <div role="group" aria-labelledby={questionId} aria-describedby={howId}>
+            <div className="flex flex-wrap items-center justify-between gap-x-4">
+              <p id={questionId} className={HEADING}>
+                Is this a real problem?
+              </p>
+              {/* Not a control, and it must not look like one (see above). */}
+              <span className="inline-flex items-center gap-1.5 font-semibold">
+                {counts.checked === counts.total && (
+                  <Check className="h-4 w-4 shrink-0" strokeWidth={2.5} aria-hidden />
                 )}
-                Write it for the vendor: where the problem is, what is wrong, and what to fix. Up
-                to 2,000 characters. Email addresses, phone numbers and sign-in tokens are removed
-                when you save.
-              </p>
+                {countsText}
+              </span>
             </div>
-            {failure && (
-              <p role="alert" className="text-sm font-semibold text-sev-critical">
-                Axcess could not save your review. {failure} Your changes are still here. Try
-                again.
-              </p>
-            )}
+            <p id={howId}>{how}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {ANSWERS.map((value) => {
+                const chosen = answer === value;
+                const Icon = chosen ? Check : ANSWER_ICON[value];
+                return (
+                  <Button
+                    key={value}
+                    {...ONE_PRESS}
+                    ref={value === "report" ? firstAnswer : undefined}
+                    variant={chosen ? "primary" : "secondary"}
+                    aria-current={chosen ? "true" : undefined}
+                    // aria-disabled, not disabled: a disabled button drops focus.
+                    aria-disabled={opening || undefined}
+                    title={REVIEW_ANSWER_HELP[value]}
+                    // No fade: the label changes colour at once, so while the
+                    // fill faded in under it nobody could read it.
+                    className={cn("transition-none", !chosen && "border-fg-subtle")}
+                    onClick={(event) => void decide(value, event.currentTarget)}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                    {REVIEW_ANSWER_LABEL[value]}
+                  </Button>
+                );
+              })}
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3 border-t border-border px-6 py-4">
-            <Button
-              type="submit"
-              variant="primary"
-              // aria-disabled, not disabled: a disabled button drops the
-              // focus the reader just put on it.
-              aria-disabled={saving || undefined}
+          {/* One line: what the last press did, with its undo. It keeps its
+              height when empty, so nothing below it moves. The negative
+              margins let each 44px target (SC 2.5.5 Target Size (Enhanced),
+              Level AAA) use the space around the line, and the gap between
+              lines keeps two of them apart when they wrap. As wide as the
+              answers and no wider (no width of its own), so a long line does
+              not push the notes beside it. */}
+          <div className="mt-2 flex min-h-[1.75rem] w-0 min-w-full flex-wrap items-center gap-x-[9px] gap-y-4">
+            <StatusMessage
+              className={cn("has-[>:empty]:sr-only", status.error ? "font-semibold text-sev-critical" : "text-fg")}
             >
-              {saving ? "Saving review…" : "Save review"}
-            </Button>
-            <Button type="button" variant="secondary" onClick={close}>
-              Close without saving
-            </Button>
+              {status.text}
+              {status.counted && !status.error && countsText && (
+                <span className="sr-only"> {countsText}.</span>
+              )}
+            </StatusMessage>
+            {outcome?.undo ? (
+              <Button {...ONE_PRESS} variant="ghost" className={TEXT_BUTTON} onClick={() => void undoAnswer()}>
+                Undo answer
+              </Button>
+            ) : bulk && bulk.undoCount > 0 ? (
+              <Button
+                {...ONE_PRESS}
+                ref={undoButton}
+                variant="ghost"
+                className={TEXT_BUTTON}
+                aria-disabled={bulk.busy || undefined}
+                onClick={() => void runBulk(bulk.onUndo, "mark")}
+              >
+                Undo {bulk.undoCount} {bulk.undoCount === 1 ? "repeat" : "repeats"}
+              </Button>
+            ) : (
+              decision && (
+                <Button
+                  {...ONE_PRESS}
+                  variant="ghost"
+                  className={TEXT_BUTTON}
+                  onClick={() => void clearAnswer()}
+                >
+                  Clear answer
+                </Button>
+              )
+            )}
+            {bulk && canMarkRest && (
+              <Button
+                {...ONE_PRESS}
+                ref={markButton}
+                variant="ghost"
+                className={TEXT_BUTTON}
+                aria-describedby={bulkHintId}
+                aria-disabled={bulk.busy || undefined}
+                onClick={() => void runBulk(bulk.onMark, "undo")}
+              >
+                {bulk.markCount === 1 ? "Mark the last one left" : `Mark all ${bulk.markCount} left`}
+                {bulk.oneOfSeveral && " in this page state"}
+                {bulk.markCount === 1 ? " as a repeat" : " as repeats"}
+              </Button>
+            )}
+            <span id={bulkHintId} hidden>
+              Every flagged element in this page state with no answer yet becomes a repeat. Elements
+              already answered are not changed.
+            </span>
           </div>
-        </form>
-      </dialog>
+        </div>
+
+        <div className="min-w-0 border-border [@container(min-width:52rem)]:border-l [@container(min-width:52rem)]:pl-8">
+          <label htmlFor={notesId} className={HEADING}>
+            Issue notes for the report
+          </label>
+          {/* As tall as its text (``field-sizing``), with room for five lines,
+              the usual length, so the section keeps its height. A browser
+              that cannot do that shows five lines, and the reader can drag
+              the box taller. */}
+          <textarea
+            id={notesId}
+            value={notes}
+            maxLength={MAX_NOTES}
+            rows={5}
+            readOnly={waiting}
+            aria-describedby={notesHintId}
+            onChange={(event) => type(event.target.value)}
+            onBlur={leaveNotes}
+            className="field mt-2 block min-h-[7.6875rem] max-w-[36rem] resize-y border-fg-subtle [field-sizing:content] supports-[field-sizing:content]:resize-none"
+          />
+          {/* Each hint fits on one line in the narrowest column beside the
+              question, so the section keeps its height and the saved page
+              below stays where it is. A longer first one ("Change it if you
+              need to. It saves by itself.") took two lines at 1280px, and the
+              page jumped with every answer. That it saves by itself is said
+              once a person types, when there is something to save. */}
+          <p id={notesHintId} className={cn("mt-1.5", notesFailed ? "font-semibold text-sev-critical" : "text-fg-muted")}>
+            {notesFailed ||
+              notesSaid ||
+              (suggesting ? "Axcess wrote this. You can change it." : "You can change this. It saves by itself.")}
+            {left <= 200 && ` ${left.toLocaleString()} characters left.`}
+          </p>
+          {notesFailed && (
+            <Button type="button" className="mt-2" onClick={leaveNotes}>
+              Save notes again
+            </Button>
+          )}
+          {/* Said once, when the reader leaves the box, not at every pause. */}
+          <StatusMessage className="sr-only">
+            {notesFailed || (notesSaid && draft === undefined ? `Notes: ${notesSaid}` : "")}
+          </StatusMessage>
+        </div>
+      </div>
     </div>
   );
+}
+
+/** The two headings share one line, though one has a button beside it. */
+const HEADING = "flex min-h-[1.75rem] items-center text-base font-semibold";
+
+/** Text that is a button: 44px tall, but it takes only its line's height, and
+ *  its words start where the line starts, also when it goes to a new line, or
+ *  takes two in a narrow window. */
+const TEXT_BUTTON = "-my-2 -ml-[5px] px-1 text-left text-umich-blue underline underline-offset-2";
+
+/** Every button here: holding Enter presses a button again and again, and one
+ *  hold is one press. */
+const ONE_PRESS = {
+  type: "button",
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === "Enter" && event.repeat) event.preventDefault();
+  },
+} as const;
+
+function failureMessage(error: unknown): string {
+  return error instanceof ApiError
+    ? error.message
+    : "The Axcess server did not respond. Check that it is still running.";
+}
+
+/** Said when the server took something out of the notes it was sent. */
+function takenOut(sent: string | null, review: OccurrenceReview): string {
+  return sent !== null && review.notes !== sent.trim()
+    ? " An email address, phone number or sign-in token was taken out."
+    : "";
 }

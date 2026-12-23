@@ -1,0 +1,28 @@
+# Review H5 (2026-12-03): propose upgrades for locked packages with known
+# advisories, so they do not wait for a security review to be noticed. The
+# CI job "Known advisories in locked packages" (ci.yml) fails until they
+# are taken. Weekly, and grouped per ecosystem, so a week's upgrades arrive
+# as one pull request to review and test in the running app.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directories:
+      - /src/audit/web/frontend
+      - /desktop
+      - /src/audit/alfa_runner
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

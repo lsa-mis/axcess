@@ -13,7 +13,7 @@ import argparse
 import asyncio
 import json
 import os
-import signal
+import socket
 import sys
 import threading
 import time
@@ -26,38 +26,19 @@ import uvicorn
 from yoyo import get_backend, read_migrations
 
 from audit.config import get_settings
+from audit.web.launch import (
+    ServerAlreadyRunningError,
+    exit_cleanly_on_terminate,
+    launched,
+    try_lock_file,
+    unlock_file,
+)
 
 
 def bundled_migrations_dir() -> Path:
     """Return the migrations shipped with the Python package or executable."""
 
     return Path(__file__).resolve().parent / "db" / "migrations"
-
-
-def _try_lock_file(handle: IO[bytes]) -> None:
-    """Take a non-blocking exclusive lock; raises ``OSError`` when it is held."""
-
-    handle.seek(0)
-    if sys.platform == "win32":
-        import msvcrt
-
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-
-def _unlock_file(handle: IO[bytes]) -> None:
-    handle.seek(0)
-    if sys.platform == "win32":
-        import msvcrt
-
-        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 @contextmanager
@@ -74,7 +55,7 @@ def exclusive_migration_lock(db_path: Path, timeout: float = 30.0) -> Iterator[N
         deadline = time.monotonic() + timeout
         while True:
             try:
-                _try_lock_file(handle)
+                try_lock_file(handle)
                 break
             except OSError as error:
                 if time.monotonic() >= deadline:
@@ -85,7 +66,7 @@ def exclusive_migration_lock(db_path: Path, timeout: float = 30.0) -> Iterator[N
         try:
             yield
         finally:
-            _unlock_file(handle)
+            unlock_file(handle)
 
 
 def release_abandoned_migration_lock(backend: Any) -> None:
@@ -107,6 +88,27 @@ def release_abandoned_migration_lock(backend: Any) -> None:
     backend.break_lock()
 
 
+@contextmanager
+def without_network_name_lookups() -> Iterator[None]:
+    """Let yoyo log this computer's plain name instead of looking up its full one.
+
+    yoyo writes ``socket.getfqdn()`` in its own log for every migration. On
+    some networks that lookup waits: on 2026-12-07 it took 1.5 seconds each
+    time, so the 53 migrations of a new database took 79 seconds. The desktop
+    shell waits 60 (``STARTUP_TIMEOUT_MS``), and a first launch ended with
+    "Axcess could not start". Axcess never reads that log.
+
+    Replaces the name for the whole process, so use it only at start-up,
+    before anything else runs.
+    """
+    full_name = socket.getfqdn
+    socket.getfqdn = lambda name="": name or socket.gethostname()
+    try:
+        yield
+    finally:
+        socket.getfqdn = full_name
+
+
 def apply_desktop_migrations(
     db_path: Path,
     migrations_dir: Path | None = None,
@@ -120,26 +122,12 @@ def apply_desktop_migrations(
 
     resolved_db = db_path.expanduser().resolve()
     resolved_db.parent.mkdir(parents=True, exist_ok=True)
-    with exclusive_migration_lock(resolved_db, lock_timeout):
+    with exclusive_migration_lock(resolved_db, lock_timeout), without_network_name_lookups():
         backend = get_backend(f"sqlite:///{resolved_db.as_posix()}")
         migrations = read_migrations(str(source))
         release_abandoned_migration_lock(backend)
         with backend.lock():
             backend.apply_migrations(backend.to_apply(migrations))
-
-
-def exit_cleanly_on_terminate() -> None:
-    """Turn SIGTERM into ``SystemExit`` so startup cleanup runs when the shell quits.
-
-    Python's default SIGTERM action ends the process without unwinding, which
-    skips the migration lock's cleanup.  uvicorn installs its own handlers once
-    it is serving.
-    """
-
-    def _terminate(_signum: int, _frame: object) -> None:
-        raise SystemExit(143)
-
-    signal.signal(signal.SIGTERM, _terminate)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -156,6 +144,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--exit-with-parent",
         action="store_true",
         help="shut down when standard input closes (the desktop shell has gone)",
+    )
+    parser.add_argument(
+        "--background",
+        action="store_true",
+        help="started without a window by the axcess command: use the installed app's "
+        "data folder and environment (audit.actions.background)",
+    )
+    parser.add_argument(
+        "--stop-when-idle",
+        type=float,
+        metavar="MINUTES",
+        help="stop after this many minutes with no request and nothing in progress",
     )
     return parser
 
@@ -188,6 +188,9 @@ class DesktopServer(uvicorn.Server):
         self._deadline_started = threading.Event()
         #: The running deadline, once shutdown has started.
         self.deadline_timer: threading.Timer | None = None
+        #: When the last request arrived (``time.monotonic``), for
+        #: :meth:`stop_when_idle`.
+        self.last_request = time.monotonic()
 
     def handle_exit(self, sig: int, frame: object) -> None:
         self.start_deadline()
@@ -217,6 +220,37 @@ class DesktopServer(uvicorn.Server):
         self.start_deadline()
         self.should_exit = True
 
+    def stop_when_idle(
+        self, app: Any, idle_s: float, *, check_every_s: float = 30.0
+    ) -> threading.Thread:
+        """Shut down once nobody has asked anything for ``idle_s`` and nothing a
+        person started is in progress (``app.state.work_in_progress``).
+
+        For a server started without a window (step 10). A window that uses it
+        asks ``/health`` every minute (``KEEP_ALIVE_MS`` in main.cjs), so it
+        does not end under the window.
+        """
+
+        def _watch() -> None:
+            while not self.should_exit:
+                time.sleep(check_every_s)
+                if time.monotonic() - self.last_request < idle_s:
+                    continue
+                busy = getattr(app.state, "work_in_progress", None)
+                if busy is not None and busy():
+                    continue
+                print(
+                    f"Axcess backend: unused for {idle_s / 60:.0f} minutes; stopping.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                self.request_shutdown()
+                return
+
+        watcher = threading.Thread(target=_watch, name="idle-watch", daemon=True)
+        watcher.start()
+        return watcher
+
     def exit_when_input_closes(self, stream: IO[bytes] | None = None) -> threading.Thread:
         """Start the shutdown when ``stream`` (standard input) reaches its end."""
         source = stream if stream is not None else sys.stdin.buffer
@@ -243,9 +277,11 @@ async def verify_runtime() -> dict[str, str]:
     from PIL import Image
     from playwright.async_api import async_playwright
 
-    from audit.analyzer.alfa import AlfaAnalyzer, availability, chromium_executable_path
+    from audit.analyzer.alfa import availability, chromium_executable_path
+    from audit.analyzer.alfa_worker import AlfaWorker
     from audit.analyzer.ocr.tesseract import run_tesseract
     from audit.crawler import url_policy
+    from audit.crawler.scan_browser import FULL_CHROMIUM
 
     progress("application assets")
     package_dir = Path(__file__).resolve().parent
@@ -254,7 +290,7 @@ async def verify_runtime() -> dict[str, str]:
         "frontend": package_dir / "web" / "frontend" / "dist" / "index.html",
         "migrations": package_dir / "db" / "migrations",
         "rules": package_dir / "rules",
-        "alfa_runner": package_dir / "alfa_runner" / "runner.mjs",
+        "alfa_runner": package_dir / "alfa_runner" / "worker.mjs",
         "alfa_modules": package_dir / "alfa_runner" / "node_modules" / "@siteimprove" / "alfa-act",
         # Read as text by audit.exports.fix_brief when the application is
         # imported; named here so a build that leaves it out says which file.
@@ -276,7 +312,9 @@ async def verify_runtime() -> dict[str, str]:
 
     progress("Chromium and axe-core")
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(headless=True)
+        # The Chromium every scan runs (``FULL_CHROMIUM``), not the headless
+        # shell, so this proves the one that is used.
+        browser = await playwright.chromium.launch(headless=True, channel=FULL_CHROMIUM)
         try:
             page = await browser.new_page()
             await page.set_content("<main><h1>Axcess runtime check</h1></main>")
@@ -288,19 +326,21 @@ async def verify_runtime() -> dict[str, str]:
             axe_version = await page.evaluate("window.axe && window.axe.version")
             if not isinstance(axe_version, str) or not axe_version:
                 raise RuntimeError("Bundled axe-core rules could not run in Chromium.")
+
+            # Alfa the way a scan runs it: its snapshot of this same page,
+            # checked by the bundled Node worker (2026-12-07; until then the
+            # check started Alfa's own browser, a second way to run Alfa).
+            progress("Alfa browser analysis")
+            chromium_path = await chromium_executable_path()
+            if chromium_path is None:
+                raise RuntimeError("Bundled Chromium executable could not be resolved for Alfa.")
+            alfa = AlfaWorker(chromium_path=chromium_path)
+            try:
+                await (await alfa.submit(page, level="AA"))
+            finally:
+                await alfa.close()
         finally:
             await browser.close()
-
-    progress("Alfa browser analysis")
-    chromium_path = await chromium_executable_path()
-    if chromium_path is None:
-        raise RuntimeError("Bundled Chromium executable could not be resolved for Alfa.")
-    alfa = AlfaAnalyzer(
-        user_agent="Axcess desktop runtime verification",
-        chromium_path=chromium_path,
-    )
-
-    await alfa.run("http://axcess-runtime.invalid/", level="AA")
 
     import io
 
@@ -362,18 +402,44 @@ def main(argv: list[str] | None = None) -> None:
     if not 1 <= args.port <= 65535:
         raise SystemExit("Desktop backend port must be between 1 and 65535.")
 
+    if args.background:
+        # The installed app's reports, browser and OCR, as the window gives
+        # them to its own server (audit.installed_app).
+        from audit.installed_app import use_app_environment
+
+        use_app_environment()
+
     exit_cleanly_on_terminate()
     settings = get_settings()
     settings.ensure_dirs()
-    apply_desktop_migrations(settings.db_path)
+    try:
+        # Makes this launch's key and server.json, which the shell reads to
+        # open its window (desktop/src/main.cjs). Before the migrations: a
+        # second server on these reports must not touch them at all.
+        with launched(settings, host=args.host, port=args.port):
+            apply_desktop_migrations(settings.db_path)
+            _serve(args)
+    except ServerAlreadyRunningError as exc:
+        print(f"Axcess backend: {exc}", file=sys.stderr, flush=True)
+        raise SystemExit(ServerAlreadyRunningError.EXIT_CODE) from exc
 
+
+def _serve(args: argparse.Namespace) -> None:
     # Import only after migrations and directory setup. ``server`` constructs
     # its module-level FastAPI application using the current AUDIT_* settings.
     from audit.web.server import app
 
+    server: DesktopServer
+
+    async def counted(scope: Any, receive: Any, send: Any) -> None:
+        # Every request, /health too, counts as use (stop_when_idle).
+        if scope["type"] == "http":
+            server.last_request = time.monotonic()
+        await app(scope, receive, send)
+
     server = DesktopServer(
         uvicorn.Config(
-            app,
+            counted,
             host=args.host,
             port=args.port,
             log_level="warning",
@@ -385,6 +451,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     if args.exit_with_parent:
         server.exit_when_input_closes()
+    if args.stop_when_idle:
+        server.stop_when_idle(app, args.stop_when_idle * 60)
     server.run()
 
 

@@ -200,20 +200,39 @@ export function findTargetElement(doc: Document, target: Target): Element | null
   return located.status === "found" ? located.elements[0] : null;
 }
 
+/** The elements ``located`` names, in document order, each with the targets found on it. */
+function locatedElements(located: Located[]): [Element, number[]][] {
+  const byElement = new Map<Element, number[]>();
+  located.forEach((result, index) => {
+    if (result.status !== "found") return;
+    for (const element of result.elements) {
+      const list = byElement.get(element);
+      if (list) list.push(index);
+      else byElement.set(element, [index]);
+    }
+  });
+  return [...byElement].sort(([a], [b]) => documentOrder(a, b));
+}
+
 /**
- * How many of ``targets`` are located in ``html``, without re-serializing.
- * One that no saved copy can hold counts too: it is not missing from this
- * one, so the state picker does not call it "No longer here".
+ * What one saved copy holds of ``targets``, without re-serializing it.
+ *
+ * ``found`` is how many are located. One that no saved copy can hold counts
+ * too: it is not missing from this one, so the state picker does not call it
+ * "No longer here". ``steps`` are the elements those are on, as
+ * ``buildHighlightedHtml`` gives them: what the stepper goes through, and a
+ * person reviews, in a page state that is not on screen.
  */
-export function countFound(html: string | null, targets: Target[]): number {
-  if (!html || targets.length === 0) return 0;
+export function countFound(html: string | null, targets: Target[]): { found: number; steps: HighlightStep[] } {
+  if (!html || targets.length === 0) return { found: 0, steps: [] };
   try {
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    return locateTargets(doc, targets).filter(
-      (located) => located.status === "found" || located.status === "unreachable",
-    ).length;
+    const located = locateTargets(new DOMParser().parseFromString(html, "text/html"), targets);
+    return {
+      found: located.filter((result) => result.status === "found" || result.status === "unreachable").length,
+      steps: locatedElements(located).map(([, onIt]) => ({ targets: onIt })),
+    };
   } catch {
-    return 0;
+    return { found: 0, steps: [] };
   }
 }
 
@@ -240,19 +259,10 @@ export function buildHighlightedHtml(html: string | null, targets: Target[]): Hi
     const located = locateTargets(doc, targets);
     const unreachable = { shadow: 0, frame: 0 };
     for (const result of located) if (result.status === "unreachable") unreachable[result.where] += 1;
-    const byElement = new Map<Element, number[]>();
-    located.forEach((result, index) => {
-      if (result.status !== "found") return;
-      for (const element of result.elements) {
-        const list = byElement.get(element);
-        if (list) list.push(index);
-        else byElement.set(element, [index]);
-      }
-    });
     const ambiguous = located.filter((result) => result.status === "ambiguous").length;
-    if (byElement.size === 0) return { srcDoc: html, ...none, ambiguous, unreachable };
-    const ordered = [...byElement.keys()].sort(documentOrder);
-    for (const element of ordered) {
+    const ordered = locatedElements(located);
+    if (ordered.length === 0) return { srcDoc: html, ...none, ambiguous, unreachable };
+    for (const [element] of ordered) {
       if (element instanceof HTMLElement || element instanceof SVGElement) markElement(element);
     }
     return {
@@ -262,7 +272,7 @@ export function buildHighlightedHtml(html: string | null, targets: Target[]): Hi
       total: targets.length,
       ambiguous,
       unreachable,
-      steps: ordered.map((element) => ({ targets: byElement.get(element) ?? [] })),
+      steps: ordered.map(([, onIt]) => ({ targets: onIt })),
     };
   } catch {
     return { srcDoc: html, ...none };

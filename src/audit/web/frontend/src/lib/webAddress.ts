@@ -32,12 +32,11 @@ export function withScheme(raw: string): string {
   const rest = typed.replace(/^\/\//, "");
   const authority = rest.split(/[/?#]/, 1)[0] ?? "";
   const hostAndPort = authority.slice(authority.lastIndexOf("@") + 1);
-  const host = (
-    hostAndPort.startsWith("[")
-      ? hostAndPort.slice(0, hostAndPort.indexOf("]") + 1)
-      : hostAndPort.split(":")[0]
-  ).toLowerCase();
-  const local =
-    host === "localhost" || host.endsWith(".localhost") || IPV4.test(host) || host.startsWith("[");
+  // An IPv6 address is in brackets with colons, such as [::1]; a site name
+  // pattern may start with a set, such as [ab]x.umich.edu, which has none.
+  const bracket = hostAndPort.startsWith("[") ? hostAndPort.slice(0, hostAndPort.indexOf("]") + 1) : "";
+  const ipv6 = bracket.includes(":");
+  const host = (ipv6 ? bracket : hostAndPort.split(":")[0]).toLowerCase();
+  const local = host === "localhost" || host.endsWith(".localhost") || IPV4.test(host) || ipv6;
   return `${local ? "http" : "https"}://${rest}`;
 }

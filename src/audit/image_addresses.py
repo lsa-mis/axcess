@@ -36,11 +36,11 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from threading import Event
 
+from audit.crawler.start_sign_in import strip_userinfo
 from audit.db.schema import has_column, write_batch
 from audit.extractor.html_images import extract_image_refs
 from audit.logging import get_logger
 from audit.protected.redaction import redact_url
-from audit.web.scan_settings import strip_userinfo
 
 log = get_logger(__name__)
 

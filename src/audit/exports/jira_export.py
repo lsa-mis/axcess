@@ -17,7 +17,7 @@ import io
 
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import reproduction_step
-from audit.labels import REVIEW_LANE_LABELS
+from audit.labels import CHECK_LABEL, REVIEW_LANE_LABELS
 
 JIRA_COLUMNS = (
     "Summary",
@@ -50,19 +50,6 @@ _IMPACT_TO_PRIORITY = {
 
 _ISSUE_TYPE = "Bug"
 _COMPONENT = "Accessibility"
-
-_SOURCE_LABELS = {
-    "axe": "axe-core",
-    "alfa": "Siteimprove Alfa",
-    "semantic": "Semantic analyzer",
-    "keyboard": "Keyboard probe",
-    "responsive": "Reflow and zoom probe",
-    "focus": "Focus visibility probe",
-    "visual": "Visual analysis",
-    "protected_image": "Protected image analysis",
-    "forms": "Form error check",
-    "markup": "Page code check",
-}
 
 # Statuses that mean "we're not opening a ticket for this." Jira import
 # would silently create issues for accepted_risk / false_positive rows
@@ -183,7 +170,7 @@ def _a11y_labels(af: ExportA11yFinding) -> list[str]:
 
 
 def _a11y_source_label(af: ExportA11yFinding) -> str:
-    return _SOURCE_LABELS.get(af.pipeline, af.pipeline or "Unknown detector")
+    return CHECK_LABEL.get(af.pipeline, af.pipeline or "Unknown check")
 
 
 def _summary(finding: ExportFinding) -> str:

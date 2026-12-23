@@ -33,6 +33,13 @@ import { LinkButton } from "./ui";
  *   link makes sense on its own (SC 2.4.9 Link Purpose (Link Only),
  *   Level AAA). No `aria-label`: real words carry the meaning.
  */
+/**
+ * The `link` look's classes, shared with the Reports table's sizing rows
+ * (routes/Scans.tsx, SizerRows), whose stand-in must be as wide as the link.
+ */
+export const SCAN_AGAIN_LINK_CLASS =
+  "report-link inline-flex min-h-target items-center gap-1.5 whitespace-nowrap px-1 font-semibold";
+
 export default function ScanAgainLink({
   scanId,
   site,
@@ -55,10 +62,7 @@ export default function ScanAgainLink({
   );
   if (look === "link") {
     return (
-      <Link
-        to={to}
-        className="report-link inline-flex min-h-target items-center gap-1.5 whitespace-nowrap px-1 font-semibold"
-      >
+      <Link to={to} className={SCAN_AGAIN_LINK_CLASS}>
         {words}
       </Link>
     );

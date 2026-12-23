@@ -73,6 +73,53 @@ jobs:
       - run: uv run --no-sync ruff format --check src tests scripts
       - run: uv run --no-sync mypy
 
+  dependency-audit:
+    # Review H5 (2026-12-03): Pillow, Starlette and others had published
+    # advisories and nothing in CI said so. This fails when a locked Python
+    # package has a known advisory, or an npm package has one rated high or
+    # critical, so the lock files are upgraded before a release ships them.
+    # Dependabot (.github/dependabot.yml) proposes the upgrades weekly.
+    name: Known advisories in locked packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Python packages (uv.lock)
+        # One advisory is skipped: no version of Pillow fixes it yet
+        # (2026-12-23). It is about Pillow's ImageMath, which Axcess does not
+        # use. Take the skip out when a fixed Pillow is in uv.lock.
+        run: |
+          uv export --frozen --no-hashes --no-emit-project --all-extras -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit==2.9.0 --strict --no-deps --disable-pip \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9 \
+            -r "$RUNNER_TEMP/requirements.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: npm packages (frontend, desktop shell, Alfa runner)
+        run: |
+          for dir in src/audit/web/frontend desktop src/audit/alfa_runner; do
+            echo "== $dir"
+            (cd "$dir" && npm audit --package-lock-only --omit=dev --audit-level=high)
+          done
+      - name: Electron (what the desktop app runs in)
+        # npm lists Electron as a build tool, so the step above leaves it out,
+        # yet the app ships it. Only Electron's own advisories count here: the
+        # real build tools have some too, and never reach a person's computer.
+        working-directory: desktop
+        run: |
+          npm audit --package-lock-only --json > "$RUNNER_TEMP/desktop.json" || true
+          jq -r 'if .vulnerabilities then . else error("npm audit gave no answer") end
+            | .vulnerabilities.electron.via[]? | objects
+            | select(.severity == "high" or .severity == "critical")
+            | "\(.severity): \(.title) \(.range) \(.url)"' \
+            "$RUNNER_TEMP/desktop.json" > "$RUNNER_TEMP/electron.txt"
+          cat "$RUNNER_TEMP/electron.txt"
+          test ! -s "$RUNNER_TEMP/electron.txt"
+
   python-tests:
     name: Unit, quality and route tests
     runs-on: ubuntu-24.04
@@ -163,7 +210,10 @@ jobs:
   accessibility:
     name: Accessibility and Playwright UI suites
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 622 tests take about 30 minutes here, and installing the browser has
+    # taken up to 5 more (2026-12-23). The old limit of 30 cut a run off at
+    # 96%, with nothing failed.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

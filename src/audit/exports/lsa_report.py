@@ -10,17 +10,21 @@ at the developer's request. The format key is still ``xlsx``, so the route,
 the command line and the file name (``scan_<id>.xlsx``) did not change.
 
 **It lists only what a person chose to report** (the developer's decision,
-2026-12-21): the occurrences marked "Checked: a problem to report" in the
+2026-12-21): the occurrences they confirmed as problems in the
 page inspector (:mod:`audit.occurrence_reviews`), as in the ITS technical
 review. An audit report is what a person stands behind; a scan's results are
 leads until someone has looked. What follows from that:
 
-* A **repeat** ("Checked: a repeat of one already reported") is counted, not
-  listed, which is what that choice tells the reviewer. The developer was
-  offered repeats as extra places, after the ones to report, and chose this.
+* A **repeat** is counted, not listed, which is what that answer tells the
+  reviewer. The developer was offered repeats as extra places, after the ones
+  to report, and chose this.
 * An occurrence **nobody has checked** is counted too, in the issue type's
   row and on "About this file", so a review half done cannot pass for one
   that is finished.
+* An occurrence marked **not a problem** is not in the file at all: no row, no
+  notes and no count (the developer's rule, 2026-12-23). An issue type with
+  nothing else in it is not counted, and a check that found nothing else is
+  not named.
 * A person's decision outranks Axcess's own "How sure" value. A "Not sure" or
   "For information" issue type is listed once a person reports an occurrence
   of it, and the file does not say how sure Axcess was.
@@ -332,7 +336,6 @@ from audit.exports.fix_brief import (
 )
 from audit.exports.its_review import (
     _ABILITY_GROUPS,
-    _CHECK_LABEL,
     _CRITERIA_PER_CATEGORY,
     _EN_DASH,
     _EXTRA_CATEGORY,
@@ -351,6 +354,7 @@ from audit.exports.its_review import (
 )
 from audit.exports.pictures import Picture, SavedPictures, add_picture, save_workbook
 from audit.labels import (
+    CHECK_LABEL,
     CLICK_THROUGH,
     CLICK_THROUGH_STATES_LABEL,
     FINDING_TYPE_LABELS,
@@ -364,7 +368,7 @@ from audit.labels import (
     LSA_SHEET_REFERENCE,
     LSA_SHEET_SUMMARY,
     REVIEW_LANE_LABELS,
-    STATUS_LABELS,
+    STATUS_LABEL,
     click_through_states,
     scan_end_text,
     unvisited_pages_text,
@@ -509,7 +513,7 @@ _AGENT_COLUMN_HELP: dict[str, str] = {
     "should_be": "What is true once it is fixed.",
     "fix_options": "Other ways to fix it, and what to watch out for.",
     "axcess_url": "The issue type, in the Axcess that made this file.",
-    "status": "New, Reviewing, In progress, Fixed, Accepted risk or Not a problem.",
+    "status": "New, Reviewing, In progress, Fixed or Accepted risk.",
     "where_it_shows": "At page load, After clicking, or In an image.",
     REVIEWER_NOTES: "A person's issue notes. They can quote the website.",
     SUGGESTED_ALT: "From a local AI model, for a person to check. It can quote the website.",
@@ -870,7 +874,8 @@ class _Contents:
     """What the file lists, and counts of what it leaves out."""
 
     listed: list[_Issue]
-    #: Issue types where no occurrence is checked as a problem to report.
+    #: Issue types with no confirmed problem: only repeats, and occurrences
+    #: nobody has checked yet.
     nothing_to_report: int
     #: Issue types whose occurrences to report are all closed.
     closed: int
@@ -878,6 +883,8 @@ class _Contents:
     #: occurrences nobody has checked yet.
     repeats: int
     not_checked: int
+    #: The checks (pipelines) behind all of these, listed or left out.
+    checks: frozenset[str]
 
     @property
     def has_pictures(self) -> bool:
@@ -931,9 +938,13 @@ def _contents(
     reviews = reviews_for_scan(conn, scan_id)
     suggestions = alt_suggestions(conn, scan_id)
     listed: list[_Issue] = []
+    checks: set[str] = set()
     nothing_to_report = closed = repeats = not_checked = 0
     for row in rows:
         found = reviewed_locations(conn, row, reviews, redact=redact, suggestions=suggestions)
+        if not (found.to_report or found.repeats or found.not_checked):
+            continue  # All "not a problem": the file does not mention it.
+        checks.add(row.pipeline)
         repeats += found.repeats
         not_checked += found.not_checked
         if not found.to_report:
@@ -981,6 +992,7 @@ def _contents(
         closed=closed,
         repeats=repeats,
         not_checked=not_checked,
+        checks=frozenset(checks),
     )
 
 
@@ -1333,18 +1345,35 @@ def _page_locations(issue: _Issue) -> str:
     return _spaced(parts)
 
 
+def _place_notes(issue: _Issue, place: IssueLocation) -> str | None:
+    """A place's issue notes, without a first line that only says the issue's name.
+
+    The notes Axcess suggests start with the problem, because a row of the ITS
+    form says it nowhere else. Here it is the row's first cell, or the title
+    of the issue type's own sheet, so a reader met it again in each note, and
+    a screen reader read it out each time. A line that says anything more is
+    kept, and so are notes with no other line. The agent sheet keeps the notes
+    whole: they are the person's own words.
+    """
+    first, _, rest = str(place.notes or "").partition("\n")
+    if rest.strip() and first.strip().rstrip(".") == issue.name.rstrip("."):
+        return rest.strip()
+    return place.notes
+
+
 def _notes(issue: _Issue) -> str:
     """The Axcess ID, the check and the WCAG level, then the reviewer's issue notes.
 
     The notes are numbered as "Page Link / Locations" numbers the places, so
     a reader can tell which note is about which place.
     """
-    check = _CHECK_LABEL.get(issue.row.pipeline, issue.row.pipeline)
+    check = CHECK_LABEL.get(issue.row.pipeline, issue.row.pipeline)
     level = _level_words(issue)
     parts = [f"{issue.issue_id} · {check} · {level}"]
     for number, place in enumerate(issue.places[:TESTER_PLACES], start=1):
-        if place.notes:
-            parts.append(f"{number}. {place.notes}" if len(issue.places) > 1 else place.notes)
+        notes = _place_notes(issue, place)
+        if notes:
+            parts.append(f"{number}. {notes}" if len(issue.places) > 1 else notes)
     if any(place.notes for place in issue.places[TESTER_PLACES:]):
         parts.append(f"More notes are on “{issue.sheet}”.")
     return _spaced(parts)
@@ -1379,11 +1408,11 @@ def _scan_block(tools: _Tools, contents: _Contents) -> str:
     of long lines it was too much to read (the developer, 2026-12-21).
     """
     if contents.listed:
-        lists = "Lists only problems a person chose to report."
+        lists = "Lists only problems a person confirmed."
     elif contents.closed:
         lists = "No open problem to list. That does not show the site meets WCAG."
     else:
-        lists = "Nobody has chosen a problem to report yet. That does not show the site meets WCAG."
+        lists = "Nobody has confirmed a problem yet. That does not show the site meets WCAG."
     return _spaced(
         (
             tools.scan,
@@ -1406,17 +1435,16 @@ class _Tools:
     checks: str
 
 
-def _tools(scan: ExportScan, rows: list[issues_mod.IssueRow], *, in_browser: bool) -> _Tools:
+def _tools(scan: ExportScan, contents: _Contents, *, in_browser: bool) -> _Tools:
     """The scan and its checks, named from every issue type of the report.
 
     Not only the issue types listed: a check whose results nobody chose to
-    report still found something. A check that ran and found nothing is not
-    named, because nothing in a report says that every check ran; "About this
-    file" says where to see that.
+    report still found something, unless they are all "not a problem". A check
+    that ran and found nothing is not named, because nothing in a report says
+    that every check ran; "About this file" says where to see that.
     """
     how = "Chromium browser" if in_browser else "fast scan without a browser"
-    found = {row.pipeline for row in rows}
-    names = [name for pipeline, name in _CHECK_LABEL.items() if pipeline in found]
+    names = [name for pipeline, name in CHECK_LABEL.items() if pipeline in contents.checks]
     return _Tools(
         scan=f"Axcess scan, WCAG {scan.wcag_version} {scan.axe_level}, {how}",
         checks=", ".join(dict.fromkeys(names)) or "None",
@@ -1928,9 +1956,9 @@ def _narrative(scan: ExportScan, contents: _Contents, pages_visited: int) -> str
         return _spaced(
             (
                 scanned,
-                "No open problem to report. That does not show the site meets WCAG.",
-                "To report one in Axcess: open an issue type, open a page, then choose "
-                "Review this element.",
+                "No open confirmed problem. That does not show the site meets WCAG.",
+                "To confirm one in Axcess: open an issue type, open a page, then choose "
+                "“Yes, confirm it” under Manual review.",
                 _SCAN_LIMIT,
             )
         )
@@ -1939,7 +1967,7 @@ def _narrative(scan: ExportScan, contents: _Contents, pages_visited: int) -> str
     return _spaced(
         (
             scanned,
-            f"A person chose {_plural(places, 'occurrence', 'occurrences')} to report, in "
+            f"A person confirmed {_plural(places, 'occurrence', 'occurrences')}, in "
             f"{_plural(len(contents.listed), 'issue type', 'issue types')}.",
             f"Left out: {left_out}." if left_out else "",
             _SCAN_LIMIT,
@@ -2260,7 +2288,7 @@ def _agent_issue_values(
         "issue": issue.name,
         "category": issue.category,
         "severity": issue.severity,
-        "check": _CHECK_LABEL.get(row.pipeline, row.pipeline),
+        "check": CHECK_LABEL.get(row.pipeline, row.pipeline),
         "wcag_criterion": issue.criterion,
         "wcag_level": issue.level,
         "wcag_url": links.get(row.wcag_sc or "", ""),
@@ -2284,7 +2312,7 @@ def _agent_place_values(issue: _Issue, place: IssueLocation, number: int) -> _Ag
         "occurrence_number": number,
         # An image is reviewed where it is placed on a page, so that is its ID.
         "occurrence_id": place.page_image_id or place.finding_id,
-        "status": STATUS_LABELS.get(status, status),
+        "status": STATUS_LABEL.get(status, status),
         "where_it_shows": _where_it_shows(issue, place),
         REVIEWER_NOTES: place.notes,
         SUGGESTED_ALT: place.suggested_alt,
@@ -2384,9 +2412,9 @@ def _place_values(
         "Place": number,
         "Page title": " ".join(str(place.page_title or "").split()),
         "Page address": place.page_url,
-        "Issue notes": place.notes,
+        "Issue notes": _place_notes(issue, place),
         _SUGGESTED_ALT_HEADER: place.suggested_alt,
-        "Status": STATUS_LABELS.get(status, status),
+        "Status": STATUS_LABEL.get(status, status),
         "Image": _image_words(issue, place, picture),
     }
     if issue.row.pipeline == "image":
@@ -2706,9 +2734,9 @@ def _about_checks(about: _About, scan: ExportScan, tools: _Tools) -> None:
         scan.axe_core_version or "version not recorded"
     )
     for label, pages, ran in (
-        (_CHECK_LABEL["axe"], scan.axe_pages_scanned, axe),
+        (CHECK_LABEL["axe"], scan.axe_pages_scanned, axe),
         (
-            _CHECK_LABEL["alfa"],
+            CHECK_LABEL["alfa"],
             scan.alfa_pages_scanned,
             _plural(scan.alfa_pages_scanned, "page", "pages"),
         ),
@@ -2786,8 +2814,8 @@ def _about_contents(about: _About, contents: _Contents, *, decisions_at: str | N
     places = sum(len(issue.places) for issue in listed)
     about.heading("Listed, and left out")
     for label, count, meaning in (
-        ("Occurrences listed", places, "A person chose each one as a problem to report."),
-        ("Repeats left out", contents.repeats, "Real problems, the same as one already reported."),
+        ("Occurrences listed", places, "A person confirmed each one."),
+        ("Repeats left out", contents.repeats, "Real problems, the same as one already confirmed."),
         (
             "Occurrences not checked yet",
             contents.not_checked,
@@ -2797,12 +2825,12 @@ def _about_contents(about: _About, contents: _Contents, *, decisions_at: str | N
         (
             "Issue types with nothing to report",
             contents.nothing_to_report,
-            "No occurrence was chosen.",
+            "No occurrence was confirmed.",
         ),
         (
             "Closed issue types left out",
             contents.closed,
-            "All Fixed, Accepted risk or Not a problem.",
+            "All Fixed or Accepted risk.",
         ),
     ):
         about.fact(label, _counted(count, meaning))
@@ -2974,8 +3002,7 @@ def _fill_about(
     about.fact(
         "What this file is",
         "The audit report form of the University of Michigan College of Literature, Science, "
-        "and the Arts (LSA), filled in by Axcess. It lists only problems a person chose to "
-        "report.",
+        "and the Arts (LSA), filled in by Axcess. It lists only problems a person confirmed.",
     )
     about.fact("Format version", FORMAT_VERSION)
 
@@ -3004,7 +3031,7 @@ def _fill_about(
         ("REDACTION NOTICE", "First when private details were removed."),
     ):
         about.fact(name, text)
-    interaction = interaction_coverage.load(conn, scan.id)
+    interaction = interaction_coverage.load(conn, scan.id, without_not_a_problem=True)
     _about_scan(about, conn, scan, scan_row, coverage)
     _about_checks(about, scan, tools)
     _about_click_through(about, interaction)
@@ -3075,7 +3102,7 @@ def render_lsa_report(
     scan_row = _scan_row(conn, scan.id)
     pages_visited = _pages_visited(conn, scan)
     coverage = scan_coverage(conn, scan_row, page_count=pages_visited)
-    tools = _tools(scan, rows, in_browser=_opened_in_browser(scan_row))
+    tools = _tools(scan, contents, in_browser=_opened_in_browser(scan_row))
 
     evaluated = evaluation.get_evaluation(conn, scan.id)
     details = _criterion_details(contents.listed, reference)

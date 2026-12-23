@@ -60,10 +60,10 @@ On the **Issues** tab, select the name of a
 | You need | Where it is |
 | --- | --- |
 | The page URL | **Pages with this issue type** lists each page's title and URL. In the inspector, the address after **Page URL**, under the page title, is a link that opens the page on the real site. |
-| The element code | In the inspector, **Scan evidence**, a closed section above the page, lists the first three occurrences with their element code (HTML). **Element information**, another closed section there, gives the element locator (CSS selector) of the element you are on, with **Copy element locator**. A page's **Page details**, linked from its screenshots view, lists every occurrence on that page with its **Element code (HTML)**. Apart from the inspector's **Element information**, the app does not show element locators (CSS selectors); the CSV and JSON exports have them, in `target_selector`, and the LSA audit report (Excel) in its `scanned_element_locator` column and under **Page Link / Locations**. |
+| The element code | In the inspector, **Scan evidence**, a drawer above the page, names the issue type once and lists its first three occurrences, "Occurrence 1 of 4" and on, each with its element code (HTML). **Show all 4 occurrences** under them lists the rest. **Element information**, another drawer there, gives the element locator (CSS selector) of the element you are on, with **Copy element locator**. A page's **Page details**, linked from its screenshots view, lists every occurrence on that page with its **Element code (HTML)**. Apart from the inspector's **Element information**, the app does not show element locators (CSS selectors); the CSV and JSON exports have them, in `target_selector`, and the LSA audit report (Excel) in its `scanned_element_locator` column and under **Page Link / Locations**. |
 | An image with text in it | For an [image of text](glossary.md#image-of-text), the page's **Page details** lists the image under **Images on this page**, with **Open the image** (the image's address, unless the image is a drawing in the page code), any alt text, and the text read from it. Search your code or content system for that image address. |
 | A screenshot | The **Screenshots** column in **Pages with this issue type** links to a screenshot of each occurrence, when the scan took one. An outline marks where the occurrence was found. For the [form error check](glossary.md#form-error-check), it shows the form twice, **Before** and **After** its button was pressed. If the scan let it send empty forms, **After** shows the page the site sent back. For **Focus Visible**, the screenshot is taken with keyboard focus on the element, so you can see whether it shows where focus is; its caption says so. An occurrence found after a click is shown in the page state that click opened. Rule check (Alfa) results in reports made before 23 November 2026 have no screenshots, because Alfa then ran in a separate browser. |
-| The page inspector | Select a page title in **Pages with this issue type**. The inspector opens the page in **Page view**: the copy the scan saved (or the live page, if the scan saved no copy), with scripts off, and red outlines mark the flagged elements. The arrow buttons beside the count, such as "Flagged element 2 of 5", step to the previous or next flagged element; the one you are on has a thicker blue outline on yellow. **HTML view** shows the page code (DOM), with the same buttons. Above the page, closed sections hold **Issue guidance**, **Scan evidence**, **AI analysis assistant**, **Manual review** and **Element information**. |
+| The page inspector | Select a page title in **Pages with this issue type**. The inspector opens the page in **Page view**: the copy the scan saved (or the live page, if the scan saved no copy), with scripts off, and red outlines mark the flagged elements. The arrow buttons beside the count, such as "Flagged element 2 of 5", step to the previous or next flagged element of the page, in all its page states: from the last one in a page state, the next button opens the next page state. A page with only one flagged element has **Scroll to element** instead, which scrolls back to it after you scroll away. To move keyboard focus onto the element you are on, press Tab into the copy; Escape takes you back. The one you are on has a thicker blue outline on yellow. **HTML view** shows the page code (DOM), with the same buttons. Above the page, a row of buttons opens one drawer at a time: **Issue guidance**, **Scan evidence**, **AI analysis assistant**, **Manual review** and **Element information**. Press the open one again to close it. The drawer you leave open is open again on the next page you inspect. To open the same one on every page, choose it in **Settings**, **Workspace**, **Open first in the page inspector**. The bar with **Page view** and **HTML view** has the **Page state** list beside them, and holds the notes about the view: what the copy or the page code is, where the highlight is, how many elements are marked, the window the zoom and layout check used. |
 
 **Issue guidance**, at the top right of the page for an issue type, opens
 its guidance in one dialog, with every section open: **What it is**, **How to fix
@@ -84,53 +84,68 @@ To reproduce a problem that appears only after a click:
 2. Select the page title in **Pages with this issue type** to open the
    inspector. It opens on the page state where the occurrences appear. The
    **Page state** list offers At page load and each state where they appear.
-   An entry such as After clicking “Menu” → “Settings”: 2 occurrences lists every
-   control in order and shows the page code the scan saved.
+   An entry such as After “Settings” says under it "2 occurrences. Click
+   “Menu”, then “Settings”.", every control in order, and shows the page
+   code the scan saved.
 3. On the live page, use each control in that order, then find the element by
    its element locator (CSS selector).
 
 ### Record your review of an element
 
-In **Manual review**, above the page in the inspector, **Checked by a person:** shows what you
-decided about the element the arrow buttons are on, as a badge such as **Not
-checked yet**, and the first two lines of its **Issue notes**. It is there when the inspector was opened for one issue (from **Pages
-with this issue**), in **Page view**.
+In the page inspector, **Manual review** asks one question about the flagged
+element you are on: **Is this a real problem?** It is one of the drawers above
+the page, in **Page view** and **HTML view**, whenever the inspector marks a
+flagged element.
 
-1. Step to the element with the arrow buttons.
-2. Select **Review this element**.
-3. Under **Checked by a person**, choose **Checked: a problem to report**, or
-   **Checked: a repeat of one already reported** if it is the same problem as
-   one you already reported. **Not checked yet** takes a choice back.
-4. Write **Issue notes** for the vendor: where it is, what is wrong, and what
-   to fix. If the element has no saved notes, the box starts with notes
-   suggested from the scan, in the order the ITS team writes them: the page
-   state (After clicking “Menu”), the element's text and what it is, the
-   problem, and any specifics from the check (such as a contrast ratio and
-   its colors). Read and edit them before you save. Saved notes are never
-   replaced by a suggestion.
-5. Select **Save review**. The dialog closes and the panel says **Saved.**
+1. Open **Manual review**. **Settings** can open it for you on every page:
+   **Workspace**, **Open first in the page inspector**.
+2. Look at the element, and read its **Issue notes for the report**.
+3. Choose an answer. One press saves it and shows the next element. After the
+   last one in a page state, that is the first one in the next page state.
 
-What you mark **Checked: a problem to report** is what the
-[exports](#exports) list, with your issue notes. Repeats, and elements not
-checked yet, are left out.
+| Answer | Choose it when | In the Excel files |
+| --- | --- | --- |
+| **Yes, confirm it** | It is a real problem. | Listed, with your issue notes. |
+| **Yes, but a repeat** | It is the same as one you already confirmed, such as the same menu on another page. | Left out, and the files say so. |
+| **No, not a problem** | You looked at it, and it is fine. | Left out. Nothing in the files mentions it. |
 
-When the rest of the elements are repeats, such as the same menu again,
-report the first one, step through the others with the arrow buttons, then
-choose **Mark 9 elements not checked yet as repeats** (the number is how
-many). Every
-flagged element in the page state on screen with no review yet becomes
-**Checked: a repeat of one already reported**, in one press. Elements
-already checked, and every note, are left as they are. It is offered once
-an element of the issue has been reported, since a repeat is a repeat of
-one already reported; until then, the panel says "Report one element first.
-Then you can mark the rest as repeats in one press." **Undo 9 repeats** then takes exactly those back to
-**Not checked yet**.
+Beside the question are two counts for the page: how many elements are
+**checked** and how many are **to check**.
 
-The review covers every occurrence of the issue on that element, in the page
-state on screen. **Close without saving** (or Escape) keeps your choice and
-notes while you stay on the page, and **Checked by a person:** then says **Not saved
-yet** beside the badge. Leaving the page or reloading it discards them. Any report can
-be reviewed, finished or not, except a protected report.
+**To change an answer:**
+
+- **Undo answer** takes back the last one, and returns you to that element.
+- For an older one, step to its element with the arrow buttons. Then choose
+  another answer, or **Clear answer**.
+
+Your notes stay each time.
+
+**Issue notes** save by themselves, a moment after you type. Axcess writes
+the first version from the scan: what is wrong, where it is, what the check
+measured, and what to click to see it. Read it before you confirm, because
+confirming saves it as it stands. Axcess never replaces notes you wrote.
+Email addresses, phone numbers and sign-in tokens are taken out.
+
+If Axcess cannot save your notes, it says why under the box, with **Save
+notes again**, and the **Manual review** button says **Not saved yet**. Axcess
+then asks before you leave the page: **Stay on this page** keeps the notes,
+**Leave without saving** discards them.
+
+**When the rest are repeats**, such as the same menu again, confirm the first
+one. Step through the others to look at them, then choose **Mark all 9 left
+as repeats** (the number is how many). It shows once an element of the issue
+type is confirmed. It changes only elements with no answer, in the page state
+on screen, and keeps every note. **Undo 9 repeats** takes it back.
+
+**"No, not a problem" is also a [status](#recording-decisions).** The answer
+sets the status Not a problem, and that status sets the answer. If you change
+the answer, the status goes back to what it was. An image has one status for
+all its places in the report, so its status changes once you have answered
+"No" for each place.
+
+An answer covers every occurrence of the issue type on that element, in the
+page state on screen. You can review any report, finished or not, except a
+protected report.
 
 ### If you have a ticket or a spreadsheet row, not the app
 
@@ -147,8 +162,8 @@ Reports stay where Axcess ran the scan, so you may get only an export.
   appears). A page that has the image at another address lists that one too.
 - **The "Review locally" link** in a ticket opens only where the Axcess app
   that made the export is running, usually the analyst's computer.
-- **LSA audit report row** (one row for each issue type with a problem to
-  report): **Page Link / Locations** names the first three places, under their
+- **LSA audit report row** (one row for each issue type with a confirmed
+  problem): **Page Link / Locations** names the first three places, under their
   page's address, each with the element's code and element locator (or the
   image address). When there are more, it names the issue type's own sheet,
   which lists them, and the issue type's name links to that sheet. **How to
@@ -231,8 +246,8 @@ summary counts issue types, then occurrences. The table's columns, in order:
 | Check | Which check found it, such as Rule check (axe), Rule check (Alfa), Keyboard check, or Image text check. |
 | WCAG criterion | The [success criterion](glossary.md#success-criterion) number with its [level](glossary.md#conformance-level) badge, or "Best practice" (see [best practice](glossary.md#best-practice)). |
 
-Search with the **Search issues** box (the name of an issue type, or a WCAG
-number such as 1.4.3). The **Filter** menu narrows the table by **Level** (Level A, AA, AAA,
+Search with the **Search issues** box (the name of an issue type, or the number
+or name of a WCAG criterion, such as 1.4.3 or contrast). The **Filter** menu narrows the table by **Level** (Level A, AA, AAA,
 or Best practice), **How sure** (a report group), and **Where it shows**. When you choose
 one **Where it shows** value, a link to its detailed view appears above the table:
 **Rule check issues by WCAG criterion**, or **Images** for In an image.
@@ -399,8 +414,8 @@ The page for an issue type is its full evidence record. It leads with
 **Pages with this issue type**: page title (opens the inspector), Page URL,
 Issue occurrences, Screenshots, Status, and **Checked by a person**: how
 many of the page's occurrences a person has checked in the inspector, as
-**Not checked yet**, **2 of 6 checked** or **All checked**. Both kinds of
-checked count (a problem to report, and a repeat). Sort by it to bring the
+**Not checked yet**, **2 of 6 checked** or **All checked**. Every answer
+counts, also "No, not a problem". Sort by it to bring the
 pages not checked yet to the top. Its header names the WCAG criterion and
 the report group, in the same words as the Issues table's **How sure**
 column.
@@ -432,7 +447,7 @@ problem visible at page load never gets this note.
 | --- | --- |
 | An issue page's **Issue occurrences** | Under the count, `1 at page load, 7 after clicking`. Shown only when something was found after clicking. |
 | A page's **Page details** | Groups `At page load (N occurrences)`, then `After clicking “Menu” (N occurrences)` |
-| Page inspector, **Page state** list | `At page load: N occurrences` and `After clicking “Menu” → “Settings”: N occurrences`. When every occurrence came after a click, At page load shows `Issue not here`. |
+| Page inspector, **Page state** list | `At page load` and `After “Settings”`, each with `N occurrences. Click “Menu”, then “Settings”.` under it in the open list. When every occurrence came after a click, At page load shows `Issue not here`. |
 | LSA audit report, **How to Reproduce** | `Click “Menu”`. The **AI agent data** sheet gives `Menu` in `scanned_click_to_show`. |
 | Written report | `Seen after: activating "Menu" on this page.` |
 | Jira CSV | `To reproduce: Load the page, then activate "Menu".` or `Load the page.` |
@@ -457,6 +472,10 @@ Every occurrence starts with the [status](glossary.md#status) New. Then use:
 The last four need a reason, which the app saves in the occurrence's history
 but does not show again.
 
+**Not a problem** and the answer **No, not a problem** in the page inspector
+are one decision: each sets the other. So you can also
+[answer it there](#record-your-review-of-an-element), with no reason to type.
+
 You cannot change status in the Issues table or on the page for an issue
 type. Instead:
 
@@ -468,19 +487,21 @@ type. Instead:
    issue type at once).
 
 Fixed, Accepted risk, and Not a problem results move to the written report's
-Appendix A and leave the Jira CSV. In a Not sure issue type, the
+Appendix A and leave the Jira CSV. The two [Excel files](#exports) do not
+mention a Not a problem result at all. In a Not sure issue type, the
 occurrences marked In progress become an issue card. Status never changes a result's
 report group.
 
 ## Exports
 
 The **Export report** menu, at the top right of the Issues tab, offers two
-Excel files. Both list only what a person marked **Checked: a problem to
-report** in the page inspector (see
+Excel files. Both list only the problems a person confirmed in the page
+inspector (see
 [Record your review of an element](#record-your-review-of-an-element)).
 Before you download, the menu says how many occurrences that is, and how
-many repeats and unchecked occurrences are left out. If nothing is marked
-yet, both files list no issues.
+many repeats and unchecked occurrences are left out. If nothing is confirmed
+yet, both files list no issues. Nothing marked not a problem is in them, not
+even in a count.
 
 | File | Best for | What it holds |
 | --- | --- | --- |
@@ -494,10 +515,12 @@ College of Literature, Science, and the Arts (LSA), filled in from one
 report. It replaced the **Issue types with fixes** workbook in December
 2026.
 
-It lists only the occurrences a person marked **Checked: a problem to
-report**, whatever **How sure** says about the issue type. An issue type is
+It lists only the occurrences a person confirmed as problems, whatever
+**How sure** says about the issue type. An issue type is
 listed while at least one of those is New, Reviewing or In progress. Repeats,
 occurrences not checked yet, and closed issue types are left out and counted.
+An occurrence that is not a problem is left out, and nothing in the file
+mentions it.
 
 | Sheet, in order | Who it is for | What it holds |
 | --- | --- | --- |
@@ -631,27 +654,28 @@ early.
 The ITS technical review is the ITS Accessibility Team's own form. Its
 sheets, formulas, lists, styles and reference tables are kept as the team
 wrote them. The one change is that rows on Findings Issues fill themselves
-in (described below the table). It lists only what a person reported: the
-elements reviewed in the page inspector as **Checked: a problem to report**
+in (described below the table). It lists only the elements a person confirmed
+as problems in the page inspector
 (see [Record your review of an element](#record-your-review-of-an-element)).
-Elements not checked yet, and repeats of a problem already reported, are left
-out. Axcess fills in:
+Elements not checked yet, and repeats, are left out, and the Summary says so.
+Elements that are not a problem are left out, and nothing in the file
+mentions them. Axcess fills in:
 
 | Sheet | What Axcess fills in |
 | --- | --- |
 | Coversheet | Scan date, site name and main web address, and the checks used. If an expert review records a purpose, it goes in Background. Tester(s), Login info and the other prompts are left for a person to answer. |
-| Test Plan | Each place a reported element is, one row each: a page, or a page state reached by clicking (such as "Home, after clicking “Menu”"). URL or location gives the clicks, then the web address. The Description column is left empty for you. These rows are the choices in the Test column. The links to the team's two tutorials (how to choose sections, how to choose functions) are in their own cells above the instructions, because an Excel cell can hold only one link. |
+| Test Plan | Each place a confirmed problem is, one row each: a page, or a page state reached by clicking (such as "Home, after clicking “Menu”"). URL or location gives the clicks, then the web address. The Description column is left empty for you. These rows are the choices in the Test column. The links to the team's two tutorials (how to choose sections, how to choose functions) are in their own cells above the instructions, because an Excel cell can hold only one link. |
 | Summary | A short summary of the scan, in the Narrative Summary box. The form's own counts are left as they are. |
-| Findings Issues | One row for each reported element. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
+| Findings Issues | One row for each element with a confirmed problem. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
 | Reference, Reference Impact | Nothing. They stay as the team wrote them. |
 | Info links | A sheet Axcess adds at the end: each WCAG criterion's number and its page on the W3C website. The Info column gets its links from here. |
 | Criterion lists | A sheet Axcess adds at the end: for each row of Findings Issues, the criteria in that row's Category. The Criterion drop-down list gets its choices from here. |
 | Verified choices | A sheet Axcess adds at the end: the three choices for Verified by a11y team. That drop-down list gets its choices from here. The team's form wrote them in one line separated by commas, which split "Not fixed, tested by UM A11y team" into two choices. |
 
-If nothing has been reported yet, Findings Issues is empty and the summary
-says how to report elements.
+If nothing has been confirmed yet, Findings Issues is empty and the summary
+says how to confirm a problem.
 
-The form has room for 48 rows. If more elements are reported, Axcess still
+The form has room for 48 rows. If more elements are confirmed, Axcess still
 lists them all, but the rows after row 49 have none of the form's own drop-down lists or
 formatting, and the Summary counts leave them out. The summary text says when this happens.
 Those rows still fill themselves in.
@@ -714,17 +738,18 @@ issue and its severity before you share the form.
 
 These files also hold results nobody has checked, so the **Export report**
 menu does not offer them. (Four of them were in the menu until December
-2026.) Get one with the command line, or by opening its address on the
-computer that runs Axcess, with the report's number in place of `{id}`.
+2026.) Get one with the `axcess` command, with the report's number in place of
+`{id}`. The last one has no command: open its address in the browser you use
+Axcess in.
 
 | File | How to get it | Best for | Main sections or columns |
 | --- | --- | --- | --- |
-| Occurrence list (CSV, `.csv`) | `audit export {id} -f csv` | Filtering in a spreadsheet | One row per occurrence (per page for an image), 25 columns such as `severity`, `status`, `wcag_criterion`, `page_url`, `rule_id`, `target_selector`, `revealed_by`, and `axe_core_version` (the axe-core release behind an axe row, so you can compare it with another tool's report) |
-| All report data (JSON, `.json`) | `audit export {id} -f json` | Scripts and other tools | `scan` (with `axe_core_version`), `findings` (image results), and `a11y_findings` (everything else, each with its `rule_id`) |
-| Jira CSV (`.jira.csv`) | `audit export {id} -f jira` | Importing tickets | Summary, Description, Priority, Issue Type, Labels, Component; one row per occurrence not marked Fixed, Accepted risk, or Not a problem (one row per image for an image of text) |
-| Markdown evidence inventory (`.md`) | `audit export {id} -f markdown` | A raw list of every result | Every result with its status, including Not sure results |
-| Written report (Markdown, `.audit.md`) | `/api/scans/{id}/export/audit?draft=acknowledged` | A narrative report for stakeholders | Sections from an executive summary to the appendices (listed below) |
-| Fix brief for a coding agent (Markdown, `.fix-brief.md`) | `/api/scans/{id}/export/brief?draft=acknowledged` | A coding agent that fixes the code | Open issue types, with where and how to fix them. Always a [redacted copy](glossary.md#redacted-copy). |
+| Occurrence list (CSV, `.csv`) | `axcess report export {id} occurrence-list` | Filtering in a spreadsheet | One row per occurrence (per page for an image), 25 columns such as `severity`, `status`, `wcag_criterion`, `page_url`, `rule_id`, `target_selector`, `revealed_by`, and `axe_core_version` (the axe-core release behind an axe row, so you can compare it with another tool's report) |
+| All report data (JSON, `.json`) | `axcess report export {id} all-data` | Scripts and other tools | `scan` (with `axe_core_version`), `findings` (image results), and `a11y_findings` (everything else, each with its `rule_id`) |
+| Jira CSV (`.jira.csv`) | `axcess report export {id} jira` | Importing tickets | Summary, Description, Priority, Issue Type, Labels, Component; one row per occurrence not marked Fixed, Accepted risk, or Not a problem (one row per image for an image of text) |
+| Written report (Markdown, `.audit.md`) | `axcess report export {id} written-report` | A narrative report for stakeholders | Sections from an executive summary to the appendices (listed below) |
+| Fix brief for a coding agent (Markdown, `.fix-brief.md`) | `axcess report export {id} fix-brief` | A coding agent that fixes the code | Open issue types, with where and how to fix them. Always a [redacted copy](glossary.md#redacted-copy). |
+| Markdown evidence inventory (`.md`) | `/api/scans/{id}/export/markdown?draft=acknowledged` | A raw list of every result | Every result with its status, including Not sure results |
 
 Written report sections:
 
@@ -763,7 +788,7 @@ Not sure occurrence has a status other than New or Reviewing. A draft has `_DRAF
 its file name and a notice inside, such as a "DRAFT NOTICE" sheet or an
 "Axcess export state" CSV column. The app has no screen for completing the
 review yet, so for now every download from the **Export report** menu is a
-draft. The command-line `audit export` adds no draft label.
+draft. `axcess report export` saves the same file, with the same label.
 
 ## Compare reports after a fix
 
@@ -848,9 +873,9 @@ running scan: cancel it first.
   and [manual testing](glossary.md#manual-testing).
 - **Pages and states it never reached** (see
   [pages not reached](glossary.md#pages-not-reached)). A check marked Not
-  selected did not run, with one exception: the image row reads Not selected
-  whenever the vision model is off, although OCR image results can still
-  appear. Click-Through cannot reach hover-only content, gestures,
+  selected did not run. The image row says whether Axcess read the text in
+  images (OCR); it does not say whether the vision model was on.
+  Click-Through cannot reach hover-only content, gestures,
   operating-system menus, closed shadow DOM, cross-origin embeds, or page
   states with no change to the page code (DOM).
 - **What axe-core could not decide.** axe-core marks some results "needs

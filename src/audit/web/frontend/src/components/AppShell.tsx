@@ -220,7 +220,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   if (FRAMED) {
     // A panel: the page alone (see the comment on this component).
     return (
-      <div className="min-h-screen bg-surface-subtle">
+      <div className="ax-page min-h-screen">
         <div className="sr-only" aria-live="polite">
           {routeLabel} page loaded
         </div>
@@ -232,11 +232,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
     );
   }
   return (
-    <div className="min-h-screen bg-surface-subtle">
+    <div className="ax-page min-h-screen">
       <a
         inert={commandOpen}
         href="#main"
-        className="sr-only-focusable fixed left-2 top-2 z-50 rounded-xs bg-umich-blue px-3 py-1.5 text-fg-inverse"
+        className="sr-only-focusable fixed left-2 top-2 z-50 rounded-xs bg-umich-blue px-4 py-1.5 text-fg-inverse"
       >
         Skip to main content
       </a>
@@ -265,7 +265,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <main
             id="main"
             tabIndex={-1}
-            className="min-w-0 flex-1 overflow-auto bg-[radial-gradient(circle_at_top_right,rgba(0,39,76,0.045),transparent_30rem)] px-4 py-6 sm:px-6 sm:py-8 lg:px-10"
+            className="min-w-0 flex-1 overflow-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-10"
           >
             <div className="mx-auto min-w-0 max-w-[1440px]">{children}</div>
           </main>
@@ -294,26 +294,26 @@ const SIDEBAR_TILE = "h-12 w-full px-2";
 
 /** One sidebar row, shared by the nav links and the feedback link. */
 const SIDEBAR_ROW =
-  "group relative flex min-h-target w-full items-center gap-3 rounded-xs py-2.5 text-sm font-semibold no-underline transition-[background-color,color,box-shadow]";
-const SIDEBAR_ROW_IDLE = "text-fg-muted hover:bg-umich-blue/10 hover:text-umich-blue";
+  "group relative flex min-h-target w-full items-center gap-3 rounded-xs border border-transparent py-2.5 text-sm no-underline transition-[background-color,color,box-shadow] duration-150";
+const SIDEBAR_ROW_IDLE = "font-medium text-fg-muted forced-colors:border-[Canvas] hover:bg-umich-blue/[0.07] hover:text-umich-blue";
 /**
  * The current place is a white card, the way Zen marks its selected tab:
  * lighter than the sidebar, no outline. It was filled blue, which is the New
- * scan button's colour, so the place you were in read as another button. No
- * border keeps it apart from the bordered Search button, and the bar on its
- * edge marks it by shape as well as by colour.
+ * scan button's colour, so the place you were in read as another button. It
+ * is a wide row with a bar on its left edge, which no button has, so shape as
+ * well as colour tells the place from a button such as Search.
  *
  * Dark theme: the "white card" is the dark surface there, the same as the
  * sidebar, so the card vanished and its shadow could not show; and the blue
  * text (light blue in this theme) was dimmer than the idle rows' grey, so the
  * current place looked quieter than the rest. In dark it is a light-blue tint,
- * clearly lighter than the sidebar, with the brightest text (16:1 on the
- * sidebar, about 10:1 on the tint) and the same bar. SC 1.4.11 Non-text
+ * clearly lighter than the sidebar, with the brightest text (about 14:1 on
+ * the sidebar, 9:1 on the tint) and the same bar. SC 1.4.11 Non-text
  * Contrast and SC 1.4.6 Contrast (Enhanced); the current place is also
  * aria-current="page", so it never rests on colour alone.
  */
 const SIDEBAR_ROW_ACTIVE =
-  "bg-surface text-umich-blue shadow-nav-current before:absolute before:inset-y-2.5 before:left-0 before:w-1 before:rounded-r-full before:bg-umich-blue dark:bg-umich-blue/20 dark:text-fg dark:shadow-none";
+  "border-edge bg-surface font-semibold text-umich-blue shadow-nav-current before:absolute before:inset-y-2.5 before:left-0 before:w-1 before:rounded-r-full before:bg-umich-blue dark:bg-umich-blue/20 dark:text-fg dark:shadow-none";
 
 /**
  * Search and feedback: reachable from every screen, so they live in the
@@ -341,7 +341,18 @@ const SIDEBAR_ROW_ACTIVE =
  * AA): the same function is identified the same way wherever it appears;
  * and W3C COGA, "Making Content Usable" (https://www.w3.org/TR/coga-usable/):
  * the same control for the same job, everywhere.
+ *
+ * Its colours are the app's blue, not the `action` pair the other main buttons
+ * take: navy with white in light (the same as theirs), light blue with dark
+ * words in dark, where theirs is maize. The plus is the colour of the word. A
+ * maize plus, and a maize button in dark, were tried in December 2026 and the
+ * developer asked for the old colours back (2026-12-16). In dark it has the
+ * fill of the chosen tab, 11:1 with its words (SC 1.4.6 Contrast
+ * (Enhanced), Level AAA).
  */
+const NEW_SCAN_COLOURS =
+  "border-umich-blue bg-umich-blue text-fg-inverse hover:border-umich-blue-600 hover:bg-umich-blue-600";
+
 function NewScanAction({
   iconOnly,
   className,
@@ -359,13 +370,17 @@ function NewScanAction({
       to="/scans/new"
       variant="primary"
       size="md"
-      className={className}
+      className={cn(NEW_SCAN_COLOURS, className)}
       aria-current={onNewScanForm ? "page" : undefined}
       replace={onNewScanForm}
       aria-label="Start a new scan"
       title="Start a new accessibility scan"
     >
-      <Plus className="h-5 w-5 shrink-0" aria-hidden />
+      {/* No colour of its own, so it always has the word's, in Windows High
+          Contrast too, where a navy plus did not show on black. On the
+          collapsed sidebar it is all there is to see (SC 1.4.11 Non-text
+          Contrast, Level AA). */}
+      <Plus className="h-5 w-5 shrink-0 [stroke-width:2.75]" aria-hidden />
       {/* "New scan" fits half the sidebar; the accessible name and tooltip
           keep the full phrase, which contains these words (SC 2.5.3). */}
       {!iconOnly && <span className={labelClassName}>New scan</span>}
@@ -501,9 +516,25 @@ function NavRow({ item, collapsed, active }: { item: NavItem; collapsed: boolean
   );
 }
 
-/** The sidebar's fill, a light neutral ramp; the narrow-screen menu wears it too. */
-const SIDEBAR_FILL =
-  "bg-[linear-gradient(180deg,rgb(var(--c-sidebar-1))_0%,rgb(var(--c-sidebar-2))_52%,rgb(var(--c-sidebar-3))_100%)]";
+/**
+ * The sidebar and the top bar stand over the page: a lighter fill (`ax-bar`)
+ * and a wide, faint shadow, with no line. The sidebar is the higher of the
+ * two (z-[21] over the bar's z-20), so its shadow falls on the top bar as well
+ * as on the page, and each of the three reads as its own layer.
+ *
+ * They were a grey ramp and a white bar, each with an outline. The redesign of
+ * December 2026 first gave them the page's own colour and nothing else, so
+ * that only the cards stood up; the developer asked for the separation back,
+ * from shadow and not from lines (2026-12-16). It also groups what stays the
+ * same on every screen apart from what changes (W3C COGA, "Making Content
+ * Usable", https://www.w3.org/TR/coga-usable/, paraphrased), and it keeps the
+ * top bar's edge clear when cards scroll under it. A shadow is not something
+ * a reader needs in order to find the navigation: it is a landmark, in the
+ * same place, and `border-edge-clear` draws its edge as a line in the contrast
+ * settings and Windows High Contrast, which drops shadows. The narrow-screen
+ * menu wears the same fill.
+ */
+const SHELL_FILL = "ax-bar";
 
 function Sidebar({
   collapsed,
@@ -521,19 +552,18 @@ function Sidebar({
   return (
     <aside
       className={cn(
-        // Light neutral ramp drawn from the surface tokens. Everything on it
-        // uses the standard foreground ramp rather than the inverse one: at the
-        // darkest stop (#E6EBF2) `fg` is 14.8:1 and `fg-muted` 8.6:1, both AAA.
-        // `fg-subtle` would fall to 6.6:1 here, so it is deliberately not used.
-        "sticky top-0 hidden h-screen shrink-0 flex-col overflow-y-auto border-r border-border text-fg shadow-sidebar transition-[width] duration-150 md:flex",
-        SIDEBAR_FILL,
+        // `fg` and `fg-muted` are above 7:1 on the page's colours and on the
+        // card's, and this fill lies between them (`ax-bar`, styles.css), in
+        // every theme (audits/contrast_helper.py checks each pair).
+        "sticky top-0 z-[21] hidden h-screen shrink-0 flex-col overflow-y-auto border-r border-edge-clear text-fg shadow-sidebar transition-[width] duration-150 md:flex",
+        SHELL_FILL,
         collapsed ? "w-16" : "w-64",
       )}
       aria-label="Primary"
     >
       <div
         className={cn(
-          "flex h-[72px] items-center border-b border-border",
+          "flex h-[72px] shrink-0 items-center",
           collapsed ? "justify-center px-2" : "gap-1.5 px-5",
         )}
       >
@@ -560,7 +590,7 @@ function Sidebar({
             </span>
           </>
         )}
-        {/* eslint-disable-next-line react/forbid-elements -- Keep: the sidebar's own control on its dark background */}
+        {/* eslint-disable-next-line react/forbid-elements -- Keep: the sidebar's own icon control, styled with the shell */}
         <button
           type="button"
           aria-label={
@@ -587,7 +617,7 @@ function Sidebar({
           two, so they stack as icon-only tiles. */}
       <div
         className={cn(
-          "grid gap-2 pt-5",
+          "grid gap-2 pt-2",
           collapsed ? "grid-cols-1 px-2" : "grid-cols-2 px-3",
         )}
       >
@@ -603,7 +633,7 @@ function Sidebar({
           ))}
         </ul>
       </nav>
-      <div className={cn("space-y-1 border-t border-border py-3", collapsed ? "px-2" : "px-3")}>
+      <div className={cn("space-y-1 border-t border-edge-clear py-3", collapsed ? "px-2" : "px-3")}>
         <FeedbackAction collapsed={collapsed} />
         {FOOT_PLACES.map((place) => (
           <FootLink key={place.to} place={place} collapsed={collapsed} active={pathname === place.to || pathname.startsWith(`${place.to}/`)} />
@@ -678,7 +708,12 @@ function TopBar({
   return (
     <header
       ref={headerRef}
-      className="sticky top-0 z-20 flex h-[72px] items-center gap-4 border-b border-border bg-surface/95 px-4 shadow-topbar backdrop-blur sm:px-6 lg:px-8"
+      className={cn(
+        "sticky top-0 z-20 flex h-[72px] items-center gap-2 border-b border-edge-clear px-4 shadow-topbar sm:gap-4 sm:px-6 lg:px-8",
+        // The bar ends at the window's right edge, so its part of the light does.
+        "bg-right-top",
+        SHELL_FILL,
+      )}
       role="banner"
     >
       {/* Below md, one line: the menu button, then where you are, then New
@@ -729,11 +764,16 @@ function TopBar({
             </div>
           </div>
         ) : (
-          <>
+          // The same logo as the sidebar's (see there). One line tall, and it
+          // wraps: when a reader's wider text spacing leaves no room for the
+          // word at 320px, the word drops out of sight whole and the mark
+          // stays, as on the collapsed sidebar. It ran on under New scan, which
+          // hid its last letters (SC 1.4.12 Text Spacing, Level AA). Rejected:
+          // New scan without its word, when a word says more than a plus.
+          <span className="flex h-8 min-w-0 flex-wrap items-center gap-x-1.5 overflow-hidden">
             <BrandMark className="h-8 w-8 text-xs" />
-            {/* The same logo as the sidebar's (see there). */}
-            <span className="font-brand font-bold leading-tight text-fg">axcess</span>
-          </>
+            <span className="font-brand font-bold leading-8 text-fg">axcess</span>
+          </span>
         )}
       </div>
       {/* flex-1: the trail's room is the bar's, not its own content's. The
@@ -748,7 +788,7 @@ function TopBar({
           Usable"; repo rule: Interface language rule 8). The trail and the
           logo give up the width it takes. */}
       <div className="ml-auto flex shrink-0 items-center gap-2 md:hidden">
-        <NewScanAction iconOnly={false} />
+        <NewScanAction iconOnly={false} className="gap-1.5 px-3.5" />
       </div>
       {children}
     </header>
@@ -790,8 +830,14 @@ function MobileNav({ pathname, onSearch }: { pathname: string; onSearch: () => v
       id="mobile-primary-nav"
       className={cn(
         "absolute inset-x-0 top-full max-h-[calc(100dvh-72px)] overflow-y-auto overscroll-contain",
-        "border-b border-border px-3 py-3 text-fg shadow-card md:hidden",
-        SIDEBAR_FILL,
+        // It continues the top bar, in the same fill, so its foot needs a line
+        // and a shadow to show where it ends. The clip cuts that shadow (and the
+        // light it has along its top in the dark theme) off above the menu,
+        // where it drew a line between the menu and the bar.
+        "border-b border-border px-3 pb-4 pt-1 text-fg shadow-raised [clip-path:inset(1px_-8rem_-10rem)] md:hidden",
+        // It starts 72px down the window, so its part of the light does too.
+        "bg-[position:0_-72px]",
+        SHELL_FILL,
       )}
     >
       {/* Full width here, so its icon and word start where the rows' do,

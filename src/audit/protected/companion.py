@@ -22,7 +22,6 @@ import contextlib
 import hashlib
 import hmac
 import io
-import ipaddress
 import os
 import stat
 import warnings
@@ -40,8 +39,11 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from selectolax.parser import HTMLParser
 
-from audit.analyzer.alfa import AlfaAnalyzer, AlfaError, AlfaFinding, chromium_executable_path
+from audit.ai.model_client import is_literal_loopback_url
+from audit.analyzer.alfa import AlfaFinding, chromium_executable_path
 from audit.analyzer.alfa import availability as alfa_availability
+from audit.analyzer.alfa_states import settle as settle_alfa
+from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer, AxeViolation
 from audit.analyzer.focus import FocusFinding, FocusProbe
 from audit.analyzer.keyboard import KeyboardProbe, KeyboardTrap
@@ -551,7 +553,16 @@ class _ProtectedBrowserCrawler:
             if _config_bool(self._config, "focus_checks_enabled", True)
             else None
         )
+        # Alfa snapshots the companion's own signed-in tab, like axe, and one
+        # worker process per scan worker checks the snapshots (2026-12-07,
+        # the developer: Alfa uses the scan browser like everything else).
+        # It used to copy the browser session into a second browser of its
+        # own for every page (``session.run_alfa``, removed 2026-12-07).
+        alfa = (
+            await self._build_alfa() if _config_bool(self._config, "alfa_enabled", False) else None
+        )
         fetcher = self._session.create_shared_js_fetcher(
+            alfa_worker=alfa,
             axe_analyzer=axe,
             axe_level=_config_level(self._config),
             wcag_version=stored_wcag_version(self._config),
@@ -560,9 +571,6 @@ class _ProtectedBrowserCrawler:
             focus_probe=focus,
             capture_screenshots=False,
             max_rendered_html_chars=_MAX_RENDERED_HTML_CHARS,
-        )
-        alfa = (
-            await self._build_alfa() if _config_bool(self._config, "alfa_enabled", False) else None
         )
         local_ai = await self._open_local_ai()
         queue: deque[tuple[str, int]] = deque([(self._entry_url, 0)])
@@ -619,40 +627,27 @@ class _ProtectedBrowserCrawler:
                     alfa_failed = 0
                     alfa_cant_tell = 0
                     alfa_evaluated = False
-                    if alfa is not None:
-                        try:
-                            alfa_result = await self._session.run_alfa(
-                                alfa,
-                                result.url,
-                                level=_config_level(self._config),
-                                version=stored_wcag_version(self._config),
-                            )
-                            if alfa_result.authentication_required:
-                                # Alfa has an independent browser context.
-                                # Treat a same-origin sign-in/reverification
-                                # surface there exactly like the primary
-                                # browser: no page index is sent and a human
-                                # must complete a fresh manual handoff.
-                                raise AuthenticationRequiredError(
-                                    "The protected browser session needs re-authentication."
-                                )
-                            alfa_evaluated = True
-                            alfa_failed = alfa_result.failed_total
-                            alfa_cant_tell = alfa_result.cant_tell_total
-                            findings.extend(
-                                _index_findings_from_alfa(
-                                    alfa_result.findings,
-                                    page_url=result.url,
-                                    index_hmac_key=self._index_hmac_key,
-                                )
-                            )
-                        except (AlfaError, ManualAuthenticationError):
-                            # Engine failure is a coverage limitation, not a clean
-                            # page and not a reason to leak runner diagnostics.
+                    if result.alfa_checks is not None:
+                        outcome = await settle_alfa(result.alfa_checks)
+                        if outcome.load is None:
+                            # Engine failure is a coverage limitation, not a
+                            # clean page and not a reason to leak worker
+                            # diagnostics.
                             await self._client.event(
                                 "companion.alfa_unavailable",
                                 details={"page": "omitted"},
                                 run_lease_id=self._work.run_lease_id,
+                            )
+                        else:
+                            alfa_evaluated = True
+                            alfa_failed = outcome.load.failed_total
+                            alfa_cant_tell = outcome.load.cant_tell_total
+                            findings.extend(
+                                _index_findings_from_alfa(
+                                    outcome.load.findings,
+                                    page_url=result.url,
+                                    index_hmac_key=self._index_hmac_key,
+                                )
                             )
 
                     image_findings, images_checked = await self._image_text_leads(
@@ -701,6 +696,8 @@ class _ProtectedBrowserCrawler:
         finally:
             if local_ai is not None:
                 await local_ai.__aexit__(None, None, None)
+            if alfa is not None:
+                await alfa.close()
         return stats
 
     def _validate_page_result(self, *, requested_url: str, result: FetchResult) -> None:
@@ -712,20 +709,21 @@ class _ProtectedBrowserCrawler:
                 "The protected browser attempted to leave the approved target scope."
             ) from exc
 
-    async def _build_alfa(self) -> AlfaAnalyzer:
+    async def _build_alfa(self) -> AlfaWorker:
         availability = alfa_availability()
         if not availability.available:
             raise CompanionError(
                 "The selected local Alfa engine is not available on this companion."
             )
-        return AlfaAnalyzer(
-            user_agent=_config_text(self._config, "user_agent", "axcess-companion/0.1"),
-            timeout_s=float(_config_float(self._config, "alfa_timeout_s", 75.0)),
-            # As many pages at once as the scan has workers: every check but
+        return AlfaWorker(
+            evaluate_timeout_s=float(_config_float(self._config, "alfa_timeout_s", 75.0)),
+            chromium_path=await chromium_executable_path(),
+            # As many processes as the scan has workers: every check but
             # the local AI ones follows Workers (the developer's rule,
             # 2026-11-30; local AI keeps its limit for its memory use).
-            concurrency=max(1, _config_int(self._config, "workers", 1)),
-            chromium_path=await chromium_executable_path(),
+            processes=max(1, _config_int(self._config, "workers", 1)),
+            # Signed-in pages: the worker's error text leaves the page out.
+            private=True,
         )
 
     async def _open_local_ai(self) -> ProtectedLocalOllama | None:
@@ -766,7 +764,7 @@ class _ProtectedBrowserCrawler:
                 if _config_text(self._config, "model_backend", "ollama") == "llama_cpp"
                 else "ollama"
             )
-            if not is_loopback_ollama_url(base_url):
+            if not is_literal_loopback_url(base_url):
                 await self._client.event(
                     "companion.local_ai_disabled",
                     details={"reason": "loopback_required"},
@@ -1296,37 +1294,6 @@ def is_own_unix_socket(value: str) -> bool:
     except OSError:
         return False
     return stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
-
-
-def is_loopback_ollama_url(value: str) -> bool:
-    """Require a literal loopback endpoint for companion-local AI.
-
-    Accepting ``localhost`` after resolving it is not sufficient here: httpx
-    would resolve the hostname again when connecting, which leaves a small
-    DNS-rebinding window. A literal loopback address makes the location check
-    and the actual connection target identical.
-    """
-    try:
-        parsed = urlsplit(value)
-        host = parsed.hostname
-        port = parsed.port
-    except ValueError:
-        return False
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not host
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-        or parsed.path not in {"", "/"}
-    ):
-        return False
-    _ = port
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 async def _wait_for_terminal_confirmation() -> None:

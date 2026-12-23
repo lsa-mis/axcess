@@ -16,6 +16,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 import pytest_asyncio
 import uvicorn
@@ -191,6 +192,28 @@ def client(seeded_db: tuple[Path, Path, int]) -> TestClient:
     return TestClient(create_app(db_path=db_path, blob_dir=blob_dir))
 
 
+def through(client: TestClient) -> httpx.MockTransport:
+    """Send the ``axcess`` command's requests to the app under test.
+
+    The test client may be built on another HTTP library than the command
+    (Starlette uses ``httpx2`` when it is installed), so requests and answers are
+    passed on as plain values.
+    """
+
+    def send(request: httpx.Request) -> httpx.Response:
+        answer = client.request(
+            request.method,
+            str(request.url),
+            headers=dict(request.headers),
+            content=request.content,
+        )
+        return httpx.Response(
+            answer.status_code, headers=dict(answer.headers), content=answer.content
+        )
+
+    return httpx.MockTransport(send)
+
+
 @pytest.fixture
 def live_server(seeded_db: tuple[Path, Path, int]) -> Iterator[tuple[str, int]]:
     """Run the FastAPI app on an ephemeral port in a background thread.
@@ -253,10 +276,15 @@ async def new_page(browser: Browser) -> AsyncIterator[Callable[..., Awaitable[Pa
     viewport never carry from one test, or one page, to the next. A helper
     done with its page may close ``page.context`` itself; closing twice is a
     no-op.
+
+    The page asks for reduced motion unless the test says otherwise: menus and
+    dialogs slide in over 160 ms, and a test that measures one as it opens
+    would otherwise read a position on the way.
     """
     contexts: list[BrowserContext] = []
 
     async def open_page(**options: Any) -> Page:
+        options.setdefault("reduced_motion", "reduce")
         context = await browser.new_context(**options)
         contexts.append(context)
         return await context.new_page()

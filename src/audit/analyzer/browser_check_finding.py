@@ -1,0 +1,68 @@
+"""What the keyboard, zoom and layout, focus, and motion and reading-order
+checks share about one occurrence: its duplicate key and its saved row.
+
+Each of the four had its own identical copy of both (until 2026-12-04). The
+markup and form error checks keep their own: their keys are built
+differently, and changing a key would stop an occurrence matching itself in
+earlier reports (Compare reports, first seen).
+"""
+
+from __future__ import annotations
+
+import hashlib
+from typing import Any, ClassVar
+
+#: Where a criterion's own Understanding page is not listed, the index of
+#: the WCAG 2.2 ones. The zoom and layout check fell back to WCAG 2.1's.
+UNDERSTANDING_INDEX = "https://www.w3.org/WAI/WCAG22/Understanding/"
+
+
+class BrowserCheckFinding:
+    """Mixed into each check's frozen finding dataclass, which supplies the
+    fields these read. ``pipeline`` is the check's stored key."""
+
+    pipeline: ClassVar[str]
+    rule_id: str
+    criterion_sc: str
+    wcag_level: str
+    impact: str
+    help: str
+    target_selector: str
+    failure_summary: str
+    html_snippet: str
+
+    @property
+    def target_hash(self) -> str:
+        """Dedupe key for the (page, rule, target) tuple.
+
+        Same approach as the axe pipeline, a sha256 over the rule id +
+        selector + (a slice of) the HTML snippet. Stable across rescans of
+        the same page; differs from one element to another on the same page
+        (different selectors).
+        """
+        h = hashlib.sha256()
+        h.update(self.rule_id.encode("utf-8", errors="replace"))
+        h.update(b"\x00")
+        h.update(self.target_selector.encode("utf-8", errors="replace"))
+        h.update(b"\x00")
+        h.update(self.html_snippet[:200].encode("utf-8", errors="replace"))
+        return h.hexdigest()
+
+    def to_repo_kwargs(self) -> dict[str, Any]:
+        """The row ``repo.upsert_keyboard_finding`` saves, the format every
+        browser check and axe share (``page_a11y_findings``)."""
+        return {
+            "rule_id": self.rule_id,
+            "wcag_sc": self.criterion_sc,
+            "wcag_scs": self.criterion_sc,
+            "wcag_level": self.wcag_level,
+            "impact": self.impact,
+            "help": self.help,
+            "help_url": self.help_url,  # type: ignore[attr-defined]
+            "target_selector": self.target_selector,
+            "failure_summary": self.failure_summary,
+            "html_snippet": self.html_snippet,
+            "target_hash": self.target_hash,
+            "pipeline": self.pipeline,
+            "criterion_sc": self.criterion_sc,
+        }

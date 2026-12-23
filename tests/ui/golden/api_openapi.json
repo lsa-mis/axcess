@@ -2,6 +2,70 @@
   "openapi": "3.1.0",
   "info": {"title": "Axcess", "version": "0.2.0"},
   "paths": {
+    "/api/program-access": {
+      "get": {
+        "summary": "Api Program Access",
+        "description": "May the command and AI agents use reports made with a sign-in?",
+        "operationId": "api_program_access_api_program_access_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProgramAccess"}}}
+          }
+        }
+      },
+      "put": {
+        "summary": "Api Set Program Access",
+        "description": "The person's choice. A program cannot give itself this.",
+        "operationId": "api_set_program_access_api_program_access_put",
+        "requestBody": {
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProgramAccess"}}},
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProgramAccess"}}}
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
+    "/api/terminal-command": {
+      "get": {
+        "summary": "Api Terminal Command",
+        "description": "Is the axcess command in the person's terminal? Installed app only.",
+        "operationId": "api_terminal_command_api_terminal_command_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TerminalCommand"}}}
+          }
+        }
+      },
+      "put": {
+        "summary": "Api Set Terminal Command",
+        "description": "Add the command to the person's terminal, or take it out. A program\ncannot add itself (``audit.terminal_command``).",
+        "operationId": "api_set_terminal_command_api_terminal_command_put",
+        "requestBody": {
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TerminalCommandChange"}}},
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TerminalCommand"}}}
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
     "/api/protected-scans": {
       "get": {
         "summary": "List Protected Scans",
@@ -1034,7 +1098,7 @@
     "/api/scans/{scan_id}/continue": {
       "post": {
         "summary": "Api Continue Scan",
-        "description": "Continue a report that is not finished (``audit.web.continuing``).\n\nThe same report, with the settings it started with, picks up the\naddresses still waiting. Files an older build closed only because it\ncould not check them yet are checked too. Refused for a report that\nwas stopped, finished or failed: those have nothing waiting, and\n\"Scan again\" makes a new report.",
+        "description": "Continue a report that is not finished (``audit.web.continuing``).\n\nThe same report, with the settings it started with, picks up the\naddresses still waiting. Files an older build closed only because it\ncould not check them yet are checked too. Refused for a report that\nwas stopped, finished or failed: those have nothing waiting, and\n\"Scan again\" makes a new report. A report whose start address had a\n``user:password@`` needs it again in ``body`` (review M5).",
         "operationId": "api_continue_scan_api_scans__scan_id__continue_post",
         "parameters": [
           {
@@ -1044,6 +1108,16 @@
             "schema": {"type": "integer", "title": "Scan Id"}
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [{"$ref": "#/components/schemas/ContinueScanRequest"}, {"type": "null"}],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}},
           "422": {
@@ -2576,6 +2650,7 @@
     "/api/scope-preview": {
       "get": {
         "summary": "Api Scope Preview",
+        "description": "What New scan's address will scan, said under the field as it is typed.",
         "operationId": "api_scope_preview_api_scope_preview_get",
         "parameters": [
           {
@@ -2589,6 +2664,12 @@
             "in": "query",
             "required": false,
             "schema": {"type": "string", "default": "", "title": "Whole Host"}
+          },
+          {
+            "name": "start_at",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "default": "", "title": "Start At"}
           }
         ],
         "responses": {
@@ -2765,6 +2846,27 @@
         ],
         "responses": {
           "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}},
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
+    "/api/open-links": {
+      "post": {
+        "summary": "Create Open Link",
+        "description": "A one-time link. The access gate has already checked the key.",
+        "operationId": "create_open_link_api_open_links_post",
+        "requestBody": {
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OpenLinkRequest"}}},
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OpenLink"}}}
+          },
           "422": {
             "description": "Validation Error",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
@@ -3017,6 +3119,16 @@
           "limitations"
         ],
         "title": "ComparisonRow"
+      },
+      "ContinueScanRequest": {
+        "properties": {
+          "user_name": {"anyOf": [{"type": "string", "maxLength": 1024}, {"type": "null"}], "title": "User Name"},
+          "password": {"anyOf": [{"type": "string", "maxLength": 1024}, {"type": "null"}], "title": "Password"}
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ContinueScanRequest",
+        "description": "``POST /api/scans/{id}/continue``: the start address's sign-in, given\nagain for a report that had one. Empty for every other report."
       },
       "CoverageChecksResponse": {
         "properties": {
@@ -3695,6 +3807,7 @@
       "LocalLoginScanRequest": {
         "properties": {
           "seed_url": {"type": "string", "maxLength": 2048, "minLength": 12, "title": "Seed Url"},
+          "start_at": {"type": "string", "maxLength": 2048, "title": "Start At", "default": ""},
           "approved_auth_origins": {
             "items": {"type": "string"},
             "type": "array",
@@ -3715,6 +3828,7 @@
           "rps": {"type": "number", "maximum": 5.0, "minimum": 0.1, "title": "Rps", "default": 1.0},
           "workers": {"type": "integer", "maximum": 8.0, "minimum": 1.0, "title": "Workers", "default": 4},
           "show_browser": {"type": "boolean", "title": "Show Browser", "default": false},
+          "minimize_browser": {"type": "boolean", "title": "Minimize Browser", "default": false},
           "whole_host": {"type": "boolean", "title": "Whole Host", "default": false},
           "include_subdomain": {"type": "boolean", "title": "Include Subdomain", "default": false},
           "ignore_robots": {"type": "boolean", "title": "Ignore Robots", "default": true},
@@ -3723,6 +3837,14 @@
           "skip_markup": {"type": "boolean", "title": "Skip Markup", "default": false},
           "skip_documents": {"type": "boolean", "title": "Skip Documents", "default": false},
           "google_sign_in": {"type": "boolean", "title": "Google Sign In", "default": false},
+          "max_documents": {
+            "type": "integer",
+            "maximum": 20000.0,
+            "minimum": 1.0,
+            "title": "Max Documents",
+            "default": 200
+          },
+          "all_documents": {"type": "boolean", "title": "All Documents", "default": false},
           "skip_semantic": {"type": "boolean", "title": "Skip Semantic", "default": true},
           "skip_visual": {"type": "boolean", "title": "Skip Visual", "default": true},
           "skip_forms": {"type": "boolean", "title": "Skip Forms", "default": true},
@@ -3857,21 +3979,20 @@
           },
           "page_image_ids": {"items": {"type": "integer"}, "type": "array", "maxItems": 50, "title": "Page Image Ids"},
           "decision": {
-            "anyOf": [{"type": "string", "enum": ["report", "repeat"]}, {"type": "null"}],
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
             "title": "Decision"
           },
           "notes": {"anyOf": [{"type": "string", "maxLength": 2000}, {"type": "null"}], "title": "Notes"}
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["decision"],
         "title": "OccurrenceReviewRequest",
         "description": "A person's review of the occurrences on one circled element."
       },
       "OccurrenceReviewResponse": {
         "properties": {
           "decision": {
-            "anyOf": [{"type": "string", "enum": ["report", "repeat"]}, {"type": "null"}],
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
             "title": "Decision"
           },
           "notes": {"type": "string", "title": "Notes"},
@@ -3881,6 +4002,17 @@
         "required": ["decision", "notes", "updated_at"],
         "title": "OccurrenceReviewResponse",
         "description": "The review as stored: notes are trimmed and redacted."
+      },
+      "OpenLink": {
+        "properties": {"path": {"type": "string", "title": "Path"}},
+        "type": "object",
+        "required": ["path"],
+        "title": "OpenLink"
+      },
+      "OpenLinkRequest": {
+        "properties": {"next": {"type": "string", "maxLength": 2000, "title": "Next", "default": "/app/"}},
+        "type": "object",
+        "title": "OpenLinkRequest"
       },
       "PageHiddenLinksModel": {
         "properties": {
@@ -3905,6 +4037,13 @@
         "required": ["label", "value"],
         "title": "PasteText",
         "description": "Text an editor can paste into a CMS field, with the field's name."
+      },
+      "ProgramAccess": {
+        "properties": {"sign_in_reports": {"type": "boolean", "title": "Sign In Reports", "default": false}},
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ProgramAccess",
+        "description": "``GET`` and ``PUT /api/program-access``, and the saved file."
       },
       "ProtectedEnvironment": {
         "type": "string",
@@ -4154,6 +4293,7 @@
       "ScanFormSettings": {
         "properties": {
           "url": {"type": "string", "title": "Url"},
+          "start_at": {"type": "string", "title": "Start At", "default": ""},
           "search": {"anyOf": [{"$ref": "#/components/schemas/SearchConfig"}, {"type": "null"}]},
           "max_pages": {"type": "integer", "title": "Max Pages"},
           "all_pages": {"type": "boolean", "title": "All Pages", "default": false},
@@ -4167,6 +4307,7 @@
           "skip_vlm": {"type": "boolean", "title": "Skip Vlm"},
           "static_only": {"type": "boolean", "title": "Static Only"},
           "show_browser": {"type": "boolean", "title": "Show Browser"},
+          "minimize_browser": {"type": "boolean", "title": "Minimize Browser", "default": false},
           "scan_engine": {"type": "string", "enum": ["axe", "alfa", "both"], "title": "Scan Engine"},
           "skip_interaction": {"type": "boolean", "title": "Skip Interaction"},
           "skip_keyboard": {"type": "boolean", "title": "Skip Keyboard"},
@@ -4176,6 +4317,8 @@
           "skip_markup": {"type": "boolean", "title": "Skip Markup", "default": false},
           "skip_documents": {"type": "boolean", "title": "Skip Documents", "default": false},
           "google_sign_in": {"type": "boolean", "title": "Google Sign In", "default": false},
+          "max_documents": {"type": "integer", "title": "Max Documents", "default": 200},
+          "all_documents": {"type": "boolean", "title": "All Documents", "default": false},
           "skip_visual": {"type": "boolean", "title": "Skip Visual"},
           "skip_forms": {"type": "boolean", "title": "Skip Forms", "default": true},
           "send_empty_forms": {"type": "boolean", "title": "Send Empty Forms", "default": false},
@@ -4590,6 +4733,26 @@
         ],
         "title": "SuggestionResult",
         "description": "What Axcess stores: the model's answer plus facts Axcess adds itself.\n\n``before_html`` comes from the stored evidence, never from the model, so\nthe \"before\" side of the comparison is always what the scan saw.\n``confidence`` is set by Axcess from the kind of check, not by the model."
+      },
+      "TerminalCommand": {
+        "properties": {
+          "available": {"type": "boolean", "title": "Available"},
+          "added": {"type": "boolean", "title": "Added"},
+          "where": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Where"},
+          "note": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Note"},
+          "does": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Does"}
+        },
+        "type": "object",
+        "required": ["available", "added"],
+        "title": "TerminalCommand",
+        "description": "Whether the command is in the person's terminal."
+      },
+      "TerminalCommandChange": {
+        "properties": {"added": {"type": "boolean", "title": "Added"}},
+        "type": "object",
+        "required": ["added"],
+        "title": "TerminalCommandChange",
+        "description": "The person's choice in Settings."
       },
       "ValidationError": {
         "properties": {

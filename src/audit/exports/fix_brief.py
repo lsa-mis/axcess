@@ -85,7 +85,7 @@ from audit.exports.redaction import (
     redact_text,
     redact_url,
 )
-from audit.labels import REVIEW_LANE_LABELS
+from audit.labels import IMPACT_LABEL, REVIEW_LANE_LABELS
 from audit.web import issues as issues_mod
 from audit.web.screen_reader_checks import check_for, plain_text
 
@@ -116,12 +116,6 @@ _STATUS_LABELS = {
     "new": "New",
     "reviewing": "Reviewing",
     "in_progress": "In progress",
-}
-_IMPACT_LABELS = {
-    "critical": "Critical",
-    "serious": "Serious",
-    "moderate": "Moderate",
-    "minor": "Minor",
 }
 #: Ends a scanned value that was cut to size, so a reader can tell.
 CUT_MARK = " [cut short]"
@@ -291,7 +285,7 @@ def _issue_section(
 
     facts = [f"How sure: {REVIEW_LANE_LABELS.get(row.review_lane, row.review_lane)}"]
     if row.impact:
-        facts.append(f"Impact: {_IMPACT_LABELS.get(row.impact, row.impact)}")
+        facts.append(f"Impact: {IMPACT_LABEL.get(row.impact, row.impact)}")
     if row.wcag_sc:
         criterion = f"WCAG {row.wcag_sc}"
         if row.wcag_name:
@@ -641,11 +635,11 @@ def _check_lines(row: issues_mod.IssueRow, meta: dict[str, Any]) -> list[str]:
 
 def _cut_short_note(open_total: int, shown: int, scan_id: int, *, app_base: str) -> list[str]:
     left = open_total - shown
-    # The JSON download and ``audit export`` are not offered here. A coding agent
-    # would open that file, and it has none of this brief's protection: it keeps
-    # element locators whole, private values included, and does not mark scanned
-    # text as data. For a report this long it is also too big to read (10 million
-    # characters for one real report).
+    # The JSON with every detail (``axcess report export N all-data``) is not
+    # offered here. A coding agent would open it, and it has none of this brief's
+    # protection: it keeps element locators whole, private values included, and
+    # does not mark scanned text as data. For a report this long it is also too
+    # big to read (10 million characters for one real report).
     return [
         "## Not in this brief",
         "",

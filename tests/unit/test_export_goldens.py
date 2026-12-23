@@ -279,8 +279,8 @@ def test_scan_export_matches_golden(
 
 @pytest.fixture
 def rich_scan(tmp_db: sqlite3.Connection) -> int:
-    # With a person's reviews, so the ITS technical review pins real rows.
-    # Only that workbook reads reviews; every other export is unchanged.
+    # With a person's reviews, so the two Excel files pin real rows. The other
+    # exports read statuses, which none of these reviews changes.
     scan_id = seed_rich_scan(tmp_db)
     seed_rich_reviews(tmp_db, scan_id)
     return scan_id
@@ -319,15 +319,14 @@ def test_rich_scan_reaches_the_paths_its_goldens_pin(
     rows = issues.list_issues(tmp_db, rich_scan)
     keys = {row.issue_key for row in rows}
 
-    # The LSA audit report (format xlsx since 2026-12-21) lists only what a
-    # person checked as a problem to report: an issue type with a repeat and
-    # an unchecked occurrence left out and counted, a place with issue notes
-    # and one without, a reported image, a Click-Through page that stopped
-    # early, the expert review's record, and no screenshots, although the
-    # store has the scan's evidence screenshots. It has no file for the
-    # image with a confirmed problem, so there is no picture of that either:
-    # an image library's output can change with its version, so no golden
-    # holds one.
+    # The LSA audit report (format xlsx since 2026-12-21) lists only the
+    # problems a person confirmed: an issue type with a repeat left out and
+    # counted, and one "not a problem" left out and not counted, a place with
+    # issue notes and one without, a confirmed image, a Click-Through page that
+    # stopped early, the expert review's record, and no screenshots, although
+    # the store has the scan's evidence screenshots. It has no file for the
+    # confirmed image, so there is no picture of that either: an image
+    # library's output can change with its version, so no golden holds one.
     # test_exports_lsa_report.py covers the pictures, and the sheets for one
     # issue type, which need more reviews than this fixture has.
     rendered = render_unlabeled(tmp_db, rich_scan, "xlsx", blob_store=rich_blobs)
@@ -353,7 +352,7 @@ def test_rich_scan_reaches_the_paths_its_goldens_pin(
             place["occurrences_not_checked"],
         )
         for place in contrast
-    } == {(2, 1, 1)}
+    } == {(2, 1, 0)}
     assert "In an image" in {place["where_it_shows"] for place in places}
     # Checked by nobody, so not listed, whatever its status or lane.
     assert "axe:label" not in {place["issue_key"] for place in places}

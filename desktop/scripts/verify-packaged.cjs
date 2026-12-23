@@ -80,6 +80,100 @@ try {
     throw new Error("Packaged OCR verification did not report Tesseract.");
   }
   console.log(`Axcess packaged runtime verified: ${JSON.stringify(report)}`);
+  verifyCommand();
 } finally {
   fs.rmSync(dataRoot, { recursive: true, force: true });
+}
+
+// The `axcess` command inside the app (plan steps 10 and 12), as a person runs
+// it with the app closed: in a home folder of its own, so it finds its reports
+// through the app's real rule (command-environment.cjs, audit/installed_app.py)
+// and starts its own server in the background.
+function verifyCommand() {
+  const command = path.join(
+    resources,
+    "backend-dist",
+    "axcess-server",
+    process.platform === "win32" ? "axcess.exe" : "axcess",
+  );
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "axcess-command-check-"));
+  const appData = {
+    win32: path.join(home, "AppData", "Roaming"),
+    darwin: path.join(home, "Library", "Application Support"),
+    linux: path.join(home, ".config"),
+  }[process.platform];
+  const data = path.join(appData, "Axcess", "data");
+  const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: appData };
+  for (const name of ["XDG_CONFIG_HOME", "AUDIT_DATA_DIR", "AUDIT_DB_PATH", "AUDIT_BLOB_DIR", "AUDIT_LOG_DIR"]) {
+    delete env[name];
+  }
+  const run = (args, options = {}) => {
+    const result = spawnSync(command, args, {
+      cwd: home,
+      env,
+      encoding: "utf8",
+      timeout: verificationTimeoutMs,
+      ...options,
+    });
+    if (result.error) throw new Error(`The axcess command could not run: ${result.error.message}`);
+    return result;
+  };
+  try {
+    const help = run(["--help"]);
+    if (help.status !== 0 || !help.stdout.includes("report")) {
+      throw new Error(`axcess --help failed (${help.status}).\n${help.stderr || help.stdout}`);
+    }
+    const listed = run(["report", "list", "--json"]);
+    if (listed.status !== 0) {
+      const log = path.join(data, "logs", "background-server.log");
+      const said = fs.existsSync(log) ? fs.readFileSync(log, "utf8").slice(-4000) : "(no log)";
+      throw new Error(
+        `axcess report list failed (${listed.status}).\n${listed.stderr}\n${listed.stdout}\n${said}`,
+      );
+    }
+    JSON.parse(listed.stdout);
+    if (!fs.existsSync(path.join(data, "server.json"))) {
+      throw new Error(`The command's server did not use the app's data folder, ${data}.`);
+    }
+    const initialize = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "verify-packaged", version: "1" },
+      },
+    });
+    const mcp = run(["mcp"], { input: `${initialize}\n`, timeout: 60_000 });
+    if (!mcp.stdout.includes('"serverInfo"')) {
+      throw new Error(`axcess mcp did not answer.\n${mcp.stderr || mcp.stdout}`);
+    }
+    console.log("Axcess packaged command verified: help, a report list through a background server, MCP.");
+  } finally {
+    stopBackgroundServer(data);
+    for (let attempt = 0; attempt < 20; attempt++) {
+      try {
+        fs.rmSync(home, { recursive: true, force: true });
+        break;
+      } catch {
+        // Windows: the stopped server's files are let go a moment later.
+        spawnSync(process.execPath, ["-e", "setTimeout(() => {}, 500)"]);
+      }
+    }
+  }
+}
+
+function stopBackgroundServer(data) {
+  let running = null;
+  try {
+    running = JSON.parse(fs.readFileSync(path.join(data, "server.json"), "utf8"));
+  } catch {
+    return;
+  }
+  try {
+    process.kill(running.pid);
+  } catch {
+    // Already gone.
+  }
 }

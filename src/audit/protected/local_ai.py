@@ -54,7 +54,7 @@ class ProtectedLocalOllama:
     """A narrow, loopback-only local image assessment client.
 
     Construction does not perform DNS resolution by design: the companion
-    invokes ``is_loopback_ollama_url`` immediately before construction and
+    invokes ``is_literal_loopback_url`` immediately before construction and
     again before each page's analysis setup.  Keeping the location check in
     the companion makes it specific to the auditor's computer rather than the
     Axcess LAN host.

@@ -108,7 +108,7 @@ function Checks({
     <div className="flex flex-col gap-6">
       <section aria-labelledby="checks-summary-h" className="flex flex-wrap items-end justify-between gap-4">
         <div className="max-w-measure">
-          <h2 id="checks-summary-h" className="text-lg font-semibold text-fg">
+          <h2 id="checks-summary-h" className="section-title text-xl">
             What Axcess checks
           </h2>
           <p className="mt-1 text-base leading-7 text-fg">
@@ -134,7 +134,7 @@ function Checks({
       <Card className="p-5">
         <section aria-labelledby="map-h" className="flex flex-col gap-4">
           <div>
-            <h2 id="map-h" className="text-base font-semibold text-fg">
+            <h2 id="map-h" className="section-title">
               Every criterion at a glance
             </h2>
             <p className="mt-1 text-sm text-fg-muted">Filter by type of check. Choose a square for details.</p>
@@ -169,9 +169,9 @@ function Checks({
                   <span className="text-xs text-fg-subtle" data-official-title={m === "not_needed" ? "" : undefined}>
                     {CHECK_METHOD_TECH[m]}
                   </span>
-                  <span className="text-2xl font-semibold text-fg">
+                  <span className="big-number text-fg">
                     {tileCount(m)}
-                    <span className="text-sm font-normal text-fg-muted">{tileCount(m) === 1 ? " criterion" : " criteria"}</span>
+                    <span className="text-sm font-normal tracking-normal text-fg-muted">{tileCount(m) === 1 ? " criterion" : " criteria"}</span>
                   </span>
                   <span className="text-xs leading-5 text-fg-muted">{CHECK_METHOD_BLURB[m]}</span>
                   {on && <span className="text-xs font-semibold text-fg">✓ Showing only these</span>}
@@ -309,7 +309,7 @@ function CriterionPanel({
       <StatusMessage className="sr-only">
         Showing {c.sc} {c.name}
       </StatusMessage>
-      <h3 className="text-lg font-semibold text-fg">
+      <h3 className="section-title">
         {c.sc} {c.name}
       </h3>
       <p className="text-sm">
@@ -331,7 +331,10 @@ function CriterionPanel({
         </p>
       ) : (
         <>
-          <dl className="grid grid-cols-[minmax(0,10.5rem)_minmax(0,1fr)] gap-x-5 gap-y-3 text-base leading-7">
+          {/* Each answer under its question on a phone: side by side, the
+              answers had 58px at 320px, a word a line, and a link ran out of
+              the card with wider text spacing (SC 1.4.12, Level AA). */}
+          <dl className="grid gap-x-5 text-base leading-7 sm:grid-cols-[minmax(0,10.5rem)_minmax(0,1fr)] sm:gap-y-3 [&>dd]:mb-3 sm:[&>dd]:mb-0">
             <dt className="text-fg-subtle">What Axcess does</dt>
             <dd>{c.does || "Nothing. Axcess can't test this one."}</dd>
             <dt className="text-fg-subtle">What you still check</dt>
@@ -355,7 +358,12 @@ function CriterionPanel({
                   {found === null ? (
                     "Not counted yet"
                   ) : n > 0 ? (
-                    <Link to="/coverage/found" className="text-umich-blue underline underline-offset-2">
+                    <Link
+                      to="/coverage/found"
+                      // 44px tall (SC 2.5.5 Target Size (Enhanced), Level AAA),
+                      // in the line it is on: the margin takes the rest back.
+                      className="-my-2 inline-flex min-h-target items-center text-umich-blue underline underline-offset-2"
+                    >
                       {formatCount(n)} {n === 1 ? "occurrence" : "occurrences"}
                     </Link>
                   ) : (
@@ -377,7 +385,7 @@ function CriterionPanel({
 function DeveloperDetails({ criterion: c }: { criterion: CheckCriterion }) {
   return (
     <div className="flex flex-col gap-4 text-sm leading-6 text-fg-muted">
-      <dl className="grid grid-cols-[minmax(0,10.5rem)_minmax(0,1fr)] gap-x-5 gap-y-2">
+      <dl className="grid gap-x-5 sm:grid-cols-[minmax(0,10.5rem)_minmax(0,1fr)] sm:gap-y-2 [&>dd]:mb-2 sm:[&>dd]:mb-0">
         <dt>Guideline</dt>
         <dd className="text-fg">{c.guideline}</dd>
         <dt>How sure (confidence)</dt>
@@ -474,10 +482,10 @@ function StudyCard({
     <Card className="p-5">
       <section aria-labelledby="study-h" className="flex flex-col gap-3.5">
         <div className="flex flex-wrap items-center gap-3">
-          <h2 id="study-h" className="text-base font-semibold text-fg">
+          <h2 id="study-h" className="section-title">
             Share of real problems Axcess finds
           </h2>
-          <span className="rounded-2xs bg-sev-major-bg px-2 py-0.5 text-xs font-bold text-sev-major">Estimate</span>
+          <span className="rounded-2xs bg-sev-major-bg px-2.5 py-0.5 text-xs font-bold text-sev-major">Estimate</span>
           <span
             className={cn(
               "rounded-full px-2.5 py-0.5 text-xs font-bold",
@@ -505,9 +513,9 @@ function StudyCard({
                 [percent(ruleCheck + other), "Axcess in total"],
                 [percent(1 - ruleCheck - other), "left for you"],
               ].map(([value, label]) => (
-                <div key={label} className="flex flex-col-reverse rounded-xs border border-border bg-surface-subtle px-4 py-3">
+                <div key={label} className="ax-panel flex flex-col-reverse px-4 py-3">
                   <dt className="text-sm text-fg-muted">{label}</dt>
-                  <dd className="text-3xl font-semibold text-fg">{value}</dd>
+                  <dd className="big-number mb-1 text-fg">{value}</dd>
                 </div>
               ))}
             </dl>
@@ -573,7 +581,7 @@ function CommonProblems({ data }: { data: CoverageChecks }) {
   return (
     <Card className="p-5">
       <section aria-labelledby="common-h" className="flex flex-col gap-3">
-        <h2 id="common-h" className="text-base font-semibold text-fg">
+        <h2 id="common-h" className="section-title">
           Most common website problems
         </h2>
         <p className="max-w-measure text-base">
@@ -697,7 +705,7 @@ function HowAxcessTests() {
   return (
     <Card className="p-5">
       <section aria-labelledby="how-h" className="flex flex-col gap-3">
-        <h2 id="how-h" className="text-base font-semibold text-fg">
+        <h2 id="how-h" className="section-title">
           How Axcess tests a page
         </h2>
         <p className="max-w-measure text-base">
@@ -715,7 +723,7 @@ function HowAxcessTests() {
               title={check.name}
               headingLevel={3}
               meta={
-                <span className="flex flex-wrap items-center justify-end gap-2">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span
                     className={cn(
                       "rounded-full px-2 py-0.5 font-bold",

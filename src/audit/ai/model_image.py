@@ -29,7 +29,9 @@ from __future__ import annotations
 
 import io
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
+
+from audit.image_decode import IMAGE_DECODE_ERRORS, open_web_image
 
 MAX_SIDE = 1024
 #: The only file types sent as they are: the ones the model services here
@@ -65,7 +67,7 @@ def as_jpeg_or_png(data: bytes) -> tuple[bytes, str | None]:
 
 def _jpeg_or_png(data: bytes, max_side: int | None) -> tuple[bytes, str | None]:
     try:
-        with Image.open(io.BytesIO(data)) as im:
+        with open_web_image(data) as im:
             fmt = (im.format or "").upper()
             fits = max_side is None or max(im.size) <= max_side
             if fmt in SENT_AS_IS and fits:
@@ -79,5 +81,5 @@ def _jpeg_or_png(data: bytes, max_side: int | None) -> tuple[bytes, str | None]:
                 return out.getvalue(), "image/png"
             im.convert("RGB").save(out, format="JPEG", quality=90)
             return out.getvalue(), "image/jpeg"
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+    except IMAGE_DECODE_ERRORS:
         return data, None

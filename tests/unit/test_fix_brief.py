@@ -172,7 +172,7 @@ def test_the_cut_short_notice_offers_no_other_file(
 
     assert "**Cut short:** this brief shows 1 of 2 open issue types." in brief
     assert "owner@example.org" not in brief
-    assert "/export/" not in brief and "audit export" not in brief
+    assert "/export/" not in brief and "report export" not in brief
 
 
 def test_total_size_cap_stops_adding_issue_types(
