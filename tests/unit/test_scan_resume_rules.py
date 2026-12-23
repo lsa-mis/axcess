@@ -4,7 +4,7 @@ Resuming is the point of the SQLite-backed queue: a crawl killed mid-flight
 leaves its work in ``jobs``, and the next run of the same seed picks it up
 rather than starting the site again. A scan the operator *stopped* is a
 different thing wearing the same status, and taking that one over silently
-folds a finished-with reportinto whatever runs next.
+folds a finished-with report into whatever runs next.
 
 A signed-in scan is a third case. Its browser context lives in one process's
 memory, so there is no session for a later crawl to resume with -- only the row
