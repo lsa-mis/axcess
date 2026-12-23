@@ -751,9 +751,9 @@ def _redact_formula(formula: str, redactor: _Redactor) -> str:
 def _redact_workbook(rendered: bytes, redactor: _Redactor) -> bytes:
     """Redact every text cell and link, remove pictures, add a notice sheet.
 
-    Pictures are screenshots of the page as the scanner saw it, and text in
-    an image cannot be redacted, so they are removed rather than shipped.
-    The route also renders a redacted workbook without them; this removal
+    A picture shows what the site showed, and text in an image cannot be
+    redacted, so pictures are removed rather than shipped. The LSA audit
+    report is also rendered without them for a redacted copy; this removal
     is the second line of defence.
     """
 

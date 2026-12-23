@@ -10,10 +10,8 @@ checks first, but the check only reads the evaluation. Only the inputs that
 would otherwise vary between runs are pinned: the UI base URL (the request's
 base URL in the route) and the Markdown generation time. ``AUDIT_DATE`` was the
 old issue workbook's audit date; ``scripts/export_diff.py`` still records it.
-``blob_store`` is accepted and passed to no renderer: it fed the old issue
-workbook's screenshots, which the LSA audit report (format ``xlsx`` since
-December 2026) does not have. ``scripts/export_diff.py --blob-dir`` still
-passes one.
+``blob_store`` holds the images the scan saved, for the LSA audit report's
+pictures (format ``xlsx``). Without one the report has none.
 
 The draft/final disposition is forced rather than derived. The route only
 emits a draft when an expert evaluation is incomplete and a final artifact
@@ -32,6 +30,8 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, datetime
+from inspect import signature
+from typing import Any
 
 from audit.blob_store import BlobStore
 from audit.exports.audit_report import render_audit_report
@@ -95,10 +95,14 @@ def render_unlabeled(
         # Imported here: scripts/export_diff.py renders with another
         # checkout's ``audit`` package, and one from before December 2026
         # has no ``lsa_report``. Its other formats still render, and this
-        # one is recorded as a failed render.
+        # one is recorded as a failed render. One from before the pictures
+        # takes no ``blob_store``, and is rendered without it.
         from audit.exports.lsa_report import render_lsa_report
 
-        return render_lsa_report(scan, conn=conn, ui_base_url=UI_BASE)
+        pictures: dict[str, Any] = {}
+        if "blob_store" in signature(render_lsa_report).parameters:
+            pictures["blob_store"] = blob_store
+        return render_lsa_report(scan, conn=conn, ui_base_url=UI_BASE, **pictures)
     if export_format == "its":
         return render_its_review(scan, conn=conn)
     if export_format == "markdown":

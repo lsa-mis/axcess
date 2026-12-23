@@ -12,6 +12,7 @@ from rich.console import Console
 from rich.table import Table
 
 from audit.ai.model_client import endpoint_from_settings
+from audit.blob_store import BlobStore
 from audit.config import get_settings
 from audit.crawler import url_policy
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, run_crawl
@@ -787,8 +788,10 @@ def export(
         if fmt_lower == "xlsx":
             # The LSA audit report: what a person checked as a problem to
             # report, with each issue type's link back to the Axcess at
-            # --ui-base.
-            rendered = render_lsa_report(scan, conn=conn, ui_base_url=ui_base)
+            # --ui-base, and small copies of the images the scan saved.
+            rendered = render_lsa_report(
+                scan, conn=conn, ui_base_url=ui_base, blob_store=BlobStore(settings.blob_dir)
+            )
         elif fmt_lower == "its":
             # The U-M ITS Accessibility Team's template, filled in.
             rendered = render_its_review(scan, conn=conn)

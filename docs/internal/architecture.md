@@ -414,7 +414,7 @@ serves them to scripts and to the skill that reads the fix brief.
 
 | Format | Built from | In the app's Export menu | On the command line |
 | --- | --- | --- | --- |
-| `xlsx` (LSA audit report: the College of LSA's form, filled in) | `issues.list_issues` and the reviews, on a live connection; the Reference sheet from `exports/templates/its_technical_review.xlsx` | Yes | Yes |
+| `xlsx` (LSA audit report: the College of LSA's form, filled in) | `issues.list_issues` and the reviews, on a live connection; the Reference sheet from `exports/templates/its_technical_review.xlsx`; small copies of the images with a confirmed problem, from the blob store (none in a redacted copy) | Yes | Yes |
 | `its` (U-M ITS Technical Review template, filled in) | `issues.list_issues` and the reviews, on a live connection, into `exports/templates/its_technical_review.xlsx` | Yes | Yes |
 | `audit` (audit report, Markdown) | `issues.list_issues` on a live connection | No | No |
 | `brief` (fix brief for a coding agent, Markdown) | `issues.list_issues` on a live connection; always redacted | No | No |

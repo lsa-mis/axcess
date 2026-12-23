@@ -12,8 +12,9 @@ agent sheet's contract and its rules (page text only in ``scanned_`` columns,
 the reviewer's notes and a suggested alt text, scanned text never a formula);
 the sheet an issue type gets when it has more places than its row shows; what
 is a link, and the empty line between the parts of a cell; suggested alt text;
-and what "About this file" says. ``test_lsa_report_texts.py`` covers the
-rules' short texts.
+the picture of each image listed, and its link; and what "About this file"
+says. ``test_lsa_report_texts.py`` covers the rules' short texts, and
+``test_export_pictures.py`` how a picture is made and saved.
 """
 
 from __future__ import annotations
@@ -23,20 +24,27 @@ import json
 import re
 import sqlite3
 import zipfile
+from pathlib import Path
 from typing import Any
 
 import pytest
 from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 from openpyxl.workbook.workbook import Workbook
+from PIL import Image
 from support.rich_scan import dom_finding, seed_rich_reviews, seed_rich_scan
 from support.sheet_calc import Calculator
+from support.xlsx_pictures import PlacedPicture, pictures_in
 from test_export_locations import (  # tests/unit on sys.path
     seed_form_error,
     seed_scan_with_shared_image,
 )
 from test_issue_labels import TERMS, _ts_record
+from typer.testing import CliRunner
 
-from audit import labels
+from audit import cli, labels
+from audit.blob_store import BlobStore
+from audit.config import Settings
 from audit.db import repo
 from audit.exports import interaction_coverage, its_review
 from audit.exports.audit_report import render_audit_report
@@ -97,9 +105,17 @@ _EMAIL = "jane.doe@example.com"
 # --- Helpers -----------------------------------------------------------------
 
 
-def _render(conn: sqlite3.Connection, scan_id: int, *, redact: bool = False) -> bytes:
+def _render(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    *,
+    redact: bool = False,
+    blob_store: BlobStore | None = None,
+) -> bytes:
     scan = collect_scan(conn, scan_id, ui_base_url=UI_BASE)
-    return render_lsa_report(scan, conn=conn, redact=redact, ui_base_url=UI_BASE)
+    return render_lsa_report(
+        scan, conn=conn, redact=redact, ui_base_url=UI_BASE, blob_store=blob_store
+    )
 
 
 def _book(data: bytes) -> Workbook:
@@ -1227,7 +1243,8 @@ def test_an_issue_type_with_more_places_than_its_row_shows_has_its_own_sheet(
     assert len(expected) >= 2
     assert book.sheetnames == [*_FIRST_SHEETS, *expected, *_LAST_SHEETS]
     assert dict(_about(book))["Sheets for one issue type"] == (
-        f"Every occurrence. Only for more than {TESTER_PLACES} to report."
+        f"Every occurrence. Only for more than {TESTER_PLACES} confirmed problems, "
+        "or to show pictures."
     )
 
 
@@ -1248,9 +1265,10 @@ def test_an_issue_types_sheet_lists_every_place_open_ones_first(
     assert ws["A2"].value == "4 occurrences on 3 pages, 2 open"
     assert ws["A3"].value == "Go to Issues Overview"
     assert ws["A3"].hyperlink.location == "'Issues Overview'!A1"
-    # No alt text was suggested for these, so the column for it is left out.
+    # No alt text was suggested for these, and none is an image, so the
+    # columns for those are left out.
     assert [cell.value for cell in ws[_HEADER_ROW]] == [
-        name for name in PLACE_HEADERS if name != _SUGGESTED_COLUMN
+        name for name in PLACE_HEADERS if name not in {_SUGGESTED_COLUMN, "Image"}
     ]
     assert ws.freeze_panes == f"A{_HEADER_ROW + 1}"
     assert not ws.merged_cells.ranges
@@ -1395,10 +1413,15 @@ def test_an_image_issue_types_sheet_has_image_columns(tmp_db: sqlite3.Connection
     assert [place["Page address"] for place in places] == [
         f"https://example.org/p{number}" for number in (0, 0, 1, 2)
     ]
-    image_address = headers.index("Image address") + 1
+    words, address = (headers.index(name) + 1 for name in ("Image", "Image address"))
     for r, place in enumerate(places, start=_HEADER_ROW + 1):
-        assert str(place["Image address"]).startswith("https://example.org/")
-        assert ws.cell(row=r, column=image_address).hyperlink.target == place["Image address"]
+        assert place["Image address"] == "https://example.org/sale.png"
+        # The image's words are the link, in the link blue that reaches 7:1.
+        # Its address is text to read or copy: a second link beside the first
+        # would open the same image.
+        assert ws.cell(row=r, column=words).hyperlink.target == place["Image address"]
+        assert ws.cell(row=r, column=words).font.color.rgb == "FF0B4AA8"
+        assert ws.cell(row=r, column=address).hyperlink is None
     [row] = _overview(book)
     # Each page's address is said once, above its places.
     assert row["Page Link / Locations"] == (
@@ -1581,6 +1604,308 @@ def test_suggestions_stay_in_their_own_report(tmp_db: sqlite3.Connection) -> Non
         book = _book(_render(tmp_db, scan_id))
         assert {place[SUGGESTED_ALT] for place in _agent(book)} == {expected}
         assert ("Suggested alt text" in dict(_about(book))) == (expected is not None)
+
+
+# --- Pictures ------------------------------------------------------------------
+
+
+def _saved(folder: Path, *letters: str) -> BlobStore:
+    """A blob store with a picture where the fixtures say each of these images is saved."""
+    for letter in letters:
+        file = folder / (letter * 2) / f"{letter * 64}.png"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (600, 100), (0, 39, 76)).save(file)
+    return BlobStore(folder)
+
+
+def _pictures(data: bytes, sheet: str) -> list[PlacedPicture]:
+    return [picture for picture in pictures_in(data) if picture.sheet == sheet]
+
+
+def _add_lost_image(conn: sqlite3.Connection, scan_id: int) -> None:
+    """One more image of the same issue type, on the first page, whose file is gone."""
+    [page_id] = conn.execute("SELECT MIN(id) FROM pages WHERE scan_id = ?", (scan_id,)).fetchone()
+    image_id = repo.upsert_image(
+        conn,
+        content_hash="f" * 64,
+        src_url="https://example.org/gone.png",
+        mime="image/png",
+        bytes_len=512,
+        width=600,
+        height=100,
+        blob_path=f"ff/{'f' * 64}.png",
+        has_svg_text=False,
+        scan_id=scan_id,
+    )
+    repo.upsert_page_image(
+        conn,
+        page_id=int(page_id),
+        image_id=image_id,
+        alt_text=None,
+        role=None,
+        context_snippet="Gone",
+        position=7,
+    )
+    repo.upsert_analysis(
+        conn,
+        image_id=image_id,
+        ocr_text="THIS FILE IS GONE",
+        ocr_confidence=90.0,
+        vlm_classification="essential",
+        vlm_rationale="Banner with text as image.",
+        has_text=True,
+        model_versions=_MODELS,
+    )
+    synthesize_findings(conn, scan_id=scan_id)
+
+
+def test_issues_overview_shows_the_images_of_the_places_a_row_lists(
+    tmp_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """They were only on the issue type's own sheet, and the developer missed them."""
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 3)
+    _review_images(tmp_db, scan_id)
+    # An issue type with no picture, whose row fits its text as before.
+    [page_id] = tmp_db.execute("SELECT MIN(id) FROM pages").fetchone()
+    dom_finding(
+        tmp_db,
+        scan_id=scan_id,
+        page_id=page_id,
+        rule_id="color-contrast",
+        help_text="Contrast",
+        target="p",
+        impact="serious",
+        wcag_sc="1.4.3",
+        wcag_level="AA",
+    )
+    _review(tmp_db, scan_id)
+    data = _render(tmp_db, scan_id, blob_store=_saved(tmp_path, "e"))
+    book = _book(data)
+    ws = book[labels.LSA_SHEET_ISSUES]
+    names = {ws[f"A{r}"].value: r for r in (_HEADER_ROW + 1, _HEADER_ROW + 2)}
+    r = names.pop("Images with important text have no alt text")
+    [other] = names.values()
+    # Four places, of which the row lists three.
+    pictures = _pictures(data, labels.LSA_SHEET_ISSUES)
+    assert [picture.cell for picture in pictures] == [f"A{r}"] * TESTER_PLACES
+    assert [picture.alt for picture in pictures] == [
+        f"The image at place {number}." for number in (1, 2, 3)
+    ]
+    assert {picture.link for picture in pictures} == {"https://example.org/sale.png"}
+    # Under the name, none over another, and all inside the row.
+    below = 30.0
+    for picture in pictures:
+        assert picture.width <= 210 and picture.height <= 140
+        assert picture.top >= below
+        below = picture.top + picture.height
+        # The rows above fit their text, so a Mac's preview cannot place it.
+        assert picture.preview_place is None
+    assert below <= ws.row_dimensions[r].height / 0.75
+    assert ws.row_dimensions[other].height is None
+    # The name still opens the issue type's own sheet.
+    [sheet] = _issue_sheets(book)
+    assert ws[f"A{r}"].hyperlink.location == f"'{sheet}'!A1"
+    assert "In Google Sheets, pictures do not follow their rows" in ws["A1"].value
+
+
+def test_each_image_is_shown_in_its_row_and_opens_the_original(
+    tmp_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """The developer's request (2026-12-22): the images themselves, each with its link."""
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 3)
+    _review_images(tmp_db, scan_id)
+    plain = _render(tmp_db, scan_id, blob_store=_saved(tmp_path, "e"))
+    draft = label_draft_export(
+        plain,
+        export_format="xlsx",
+        readiness=PublicExportReadiness(evaluation_status="draft", is_draft=True),
+    )
+    assert isinstance(draft, bytes)
+    # The draft notice saves the workbook again, which on its own drops links.
+    for data in (plain, draft):
+        book = _book(data)
+        [sheet] = _issue_sheets(book)
+        ws = book[sheet]
+        letter = get_column_letter([cell.value for cell in ws[_HEADER_ROW]].index("Image") + 1)
+        rows = range(_HEADER_ROW + 1, _HEADER_ROW + 5)
+        pictures = _pictures(data, sheet)
+        assert [picture.cell for picture in pictures] == [f"{letter}{r}" for r in rows]
+        for number, (r, picture) in enumerate(zip(rows, pictures, strict=True), start=1):
+            words = ws[picture.cell]
+            assert re.fullmatch(r"Image \d, farther down the page", words.value)
+            assert picture.link == words.hyperlink.target == "https://example.org/sale.png"
+            # Not "Opens the original": Google Sheets keeps this and drops the link.
+            assert picture.alt == f"The image at place {number}."
+            assert (picture.width, picture.height) == (240, 40)
+            # Under the words, a line of about 17 pixels, and inside its row.
+            assert picture.top >= 20
+            assert picture.top + picture.height <= ws.row_dimensions[r].height / 0.75
+        assert ws["A4"].value == (
+            "In Google Sheets, pictures do not follow their rows when you sort or filter."
+        )
+        [row] = _overview(book)
+        assert row["Page Link / Locations"].startswith(
+            f"4 occurrences on 3 pages\nAll are on “{sheet}”, with pictures. First 3:\n\n"
+        )
+        facts = dict(_about(book))
+        assert facts["Pictures"].startswith("Small copies the scan saved. The issue type's own")
+        assert facts["Pictures"].endswith("The site may have changed since.")
+        assert facts["This copy"].endswith(" So can its pictures.")
+
+
+def test_an_image_issue_type_has_a_sheet_for_its_picture_however_few_places(
+    tmp_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 1)  # twice on its one page
+    _review_images(tmp_db, scan_id)
+    store = _saved(tmp_path, "e")
+    book = _book(_render(tmp_db, scan_id, blob_store=store))
+    [sheet] = _issue_sheets(book)
+    [row] = _overview(book)
+    assert _linked_sheets(book) == {row["Accessibility Issues identified"]: sheet}
+    # Both places are in the row as well, so it says only what the sheet adds.
+    assert row["Page Link / Locations"].startswith(
+        f"2 occurrences on 1 page\nLarger pictures are on “{sheet}”.\n\n"
+    )
+    # With no saved file there is nothing to show, and so no sheet.
+    (tmp_path / "ee" / f"{'e' * 64}.png").unlink()
+    book = _book(_render(tmp_db, scan_id, blob_store=store))
+    assert _issue_sheets(book) == []
+    assert "Pictures" not in dict(_about(book))
+
+
+def test_a_row_with_no_picture_says_so_beside_rows_that_have_one(
+    tmp_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 1)  # twice on its one page
+    _add_lost_image(tmp_db, scan_id)
+    _review_images(tmp_db, scan_id)
+    data = _render(tmp_db, scan_id, blob_store=_saved(tmp_path, "e"))
+    book = _book(data)
+    [sheet] = _issue_sheets(book)
+    ws = book[sheet]
+    places = _places(book, sheet)
+    lost = [place for place in places if place["Image address"].endswith("gone.png")]
+    assert [place["Image"] for place in lost] == ["Image 8, farther down the page (no preview)"]
+    assert all("no preview" not in place["Image"] for place in places if place not in lost)
+    pictures = _pictures(data, sheet)
+    assert len(pictures) == len(places) - 1 == 2
+    # Issues Overview lists all three places, and shows the two that have one.
+    overview = _pictures(data, labels.LSA_SHEET_ISSUES)
+    assert [picture.alt for picture in overview] == [picture.alt for picture in pictures]
+    # A Mac's preview adds up the rows' heights to place a picture, so every
+    # row has one, and each picture lands in its own row there too.
+    heights = {r: ws.row_dimensions[r].height for r in range(1, _HEADER_ROW + len(places) + 1)}
+    assert all(heights.values()), heights
+    for picture in pictures:
+        row = int(picture.cell[1:])
+        above = (8 + sum(heights[r] for r in range(1, row))) / 0.75
+        assert picture.preview_place is not None
+        assert picture.preview_place[1] == pytest.approx(above + picture.top, abs=1)
+
+
+def test_a_row_is_tall_enough_for_the_longest_text_beside_its_picture(
+    tmp_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """A row with a set height does not grow, so long issue notes would be cut off."""
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 1)
+    _review_images(tmp_db, scan_id, notes="A long note about this image. " * 20)
+    book = _book(_render(tmp_db, scan_id, blob_store=_saved(tmp_path, "e")))
+    [sheet] = _issue_sheets(book)
+    ws = book[sheet]
+    [notes, *_rest] = [place["Issue notes"] for place in _places(book, sheet)]
+    lines = len(notes) / ws.column_dimensions["E"].width / 1.1
+    assert lines > 8
+    assert ws.row_dimensions[_HEADER_ROW + 1].height >= lines * 12
+    # On Issues Overview the notes of both places share a cell.
+    ws = book[labels.LSA_SHEET_ISSUES]
+    lines = 2 * len(notes) / ws.column_dimensions[_COLUMN["Notes"]].width / 1.1
+    assert ws.row_dimensions[_HEADER_ROW + 1].height >= lines * 12
+
+
+def test_a_rule_checks_image_is_shown_when_its_address_matches(
+    tmp_db: sqlite3.Connection, rich: int, tmp_path: Path
+) -> None:
+    """axe points at the page's code, so its image is found by its exact address."""
+    store = _saved(tmp_path, "b")  # https://example.org/banner.png
+    data = _render(tmp_db, rich, blob_store=store)
+    book = _book(data)
+
+    def sheets(issue_key: str) -> list[str]:
+        issue_id = _issue_id_for(book, issue_key)
+        return [name for name in _issue_sheets(book) if name.startswith(f"{issue_id} ")]
+
+    [sheet] = sheets("axe:image-alt")
+    assert [cell.value for cell in book[sheet][_HEADER_ROW]] == [
+        name for name in PLACE_HEADERS if name != _SUGGESTED_COLUMN
+    ]
+    assert [place["Image"] for place in _places(book, sheet)] == ["Open the image"]
+    [picture] = _pictures(data, sheet)
+    assert picture.link == "https://example.org/banner.png"
+    places = {place["issue_key"]: place for place in _agent(book)}
+    assert places["axe:image-alt"]["scanned_image_url"] == "https://example.org/banner.png"
+    # Not about alt text: no picture, and no column for one.
+    [contrast] = sheets("axe:color-contrast")
+    assert "Image" not in [cell.value for cell in book[contrast][_HEADER_ROW]]
+    assert places["axe:color-contrast"]["scanned_image_url"] is None
+
+    # Another address is another image, and nothing is guessed.
+    tmp_db.execute(
+        "UPDATE page_a11y_findings SET html_snippet = '<img src=\"other.png\">' "
+        "WHERE scan_id = ? AND rule_id = 'image-alt'",
+        (rich,),
+    )
+    book = _book(_render(tmp_db, rich, blob_store=store))
+    assert sheets("axe:image-alt") == []
+    places = {place["issue_key"]: place for place in _agent(book)}
+    assert places["axe:image-alt"]["scanned_image_url"] is None
+
+
+def test_a_redacted_copy_has_no_pictures_and_says_so(
+    tmp_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """Private details in a picture cannot be found and taken out."""
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 3)
+    _review_images(tmp_db, scan_id)
+    store = _saved(tmp_path, "e")
+    data = _render(tmp_db, scan_id, redact=True, blob_store=store)
+    assert pictures_in(data) == []
+    book = _book(data)
+    assert dict(_about(book))["Pictures"] == (
+        "Left out. Private details in a picture cannot be removed."
+    )
+    [sheet] = _issue_sheets(book)
+    assert book[sheet]["A4"].value is None
+    assert {place["Image"] for place in _places(book, sheet)} == {
+        "Image 1, farther down the page",
+        "Image 2, farther down the page",
+    }
+    # The redaction pass takes them out of any workbook it is given, too.
+    full = _render(tmp_db, scan_id, blob_store=store)
+    assert len(pictures_in(full)) == 3 + 4
+    redacted = redact_export(full, export_format="xlsx")
+    assert isinstance(redacted, bytes) and pictures_in(redacted) == []
+
+
+def test_the_command_line_writes_the_pictures_too(
+    tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 1)
+    _review_images(tmp_db, scan_id)
+    tmp_db.commit()
+    data_dir = tmp_path / "data"
+    _saved(data_dir / "blobs", "e")
+    settings = Settings(
+        data_dir=data_dir,
+        db_path=Path(str(tmp_db.execute("PRAGMA database_list").fetchone()[2])),
+        blob_dir=data_dir / "blobs",
+        log_dir=data_dir / "logs",
+    )
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    result = CliRunner().invoke(cli.app, ["export", str(scan_id), "--format", "xlsx"])
+    assert result.exit_code == 0, result.output
+    written = data_dir / "exports" / f"scan_{scan_id}.xlsx"
+    assert len(pictures_in(written.read_bytes())) == 2 + 2
 
 
 # --- Redaction and draft copies ----------------------------------------------

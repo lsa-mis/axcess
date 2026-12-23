@@ -76,6 +76,7 @@ src/audit/
     markdown_report.py        evidence inventory
     lsa_report.py             LSA audit report (format xlsx): the College of LSA's form, filled in
                               (its formulas: tests/support/sheet_calc.py)
+    pictures.py               small copies of saved images, for a row of an Excel export
     its_review.py             U-M ITS Technical Review template, filled in
     templates/                the ITS template, kept as the team supplied it
     audit_report.py           audit report (Markdown)

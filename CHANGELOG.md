@@ -104,8 +104,10 @@ merge.
   Literature, Science, and the Arts (LSA), filled in: a cover sheet, a
   summary, one row for each issue type with its category, WCAG criterion,
   severity and fix, and a sheet for an AI agent. An issue type with more
-  than three occurrences to report gets a sheet of its own. It shows the alt
-  text the local AI model suggested for an image, when there is one. For a
+  than three confirmed problems, or with pictures to show, gets a sheet of
+  its own. It shows each image with a confirmed problem, when the scan saved
+  it, with a link to the original and the alt text the local AI model
+  suggested, when there is one. A redacted copy has no pictures. For a
   problem with no WCAG criterion, it names the best practice and links W3C's
   page about ARIA (its rules for names and roles in page code) or another page
   about it. Its **Reference** sheet lists every best practice with its links.

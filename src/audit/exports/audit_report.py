@@ -64,7 +64,7 @@ from audit.labels import (
 )
 from audit.occurrence_reviews import ScanReviews
 from audit.web import issues as issues_mod
-from audit.web.image_inventory import AltSuggestions
+from audit.web.image_inventory import AltSuggestions, image_at
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
 from audit.web.screen_reader_checks import plain_text as sr_plain_text
 
@@ -310,6 +310,10 @@ class IssueLocation:
     # asked for one on the Images tab. A lead to check, and it can repeat
     # words from the image or the page.
     suggested_alt: str = ""
+    # The image's own file in the blob store (``images.blob_path``), for an
+    # export that shows the picture. None when the scan saved none. Never an
+    # evidence screenshot, which shows the page around the element.
+    image_file: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1618,7 +1622,8 @@ def _locations_for_ids(
     ``page_images`` ids instead, and each gives its own location: that is
     the unit a person reviews (:func:`reviewed_locations`).
 
-    ``suggestions`` adds the alt text suggested for each image.
+    ``suggestions`` adds the alt text suggested for each image. A rule
+    check's place then also gets its image's address and file.
     """
     placeholders = ",".join("?" for _ in sample)
     locations: list[IssueLocation] = []
@@ -1649,12 +1654,15 @@ def _locations_for_ids(
         for_alt_text = suggestions if rule in _ALT_TEXT_RULES else None
         for raw in db_rows:
             r = normalize_finding(redact_evidence(dict(raw)) if redact else dict(raw))
-            suggested = ""
+            suggested, image = "", None
             if for_alt_text is not None:
                 # The saved code, not the redacted copy: an address with a
                 # part taken out would match no image.
                 address = _image_address(str(raw["html_snippet"] or ""), str(raw["page_url"]))
-                suggested = for_alt_text.by_address.get((int(raw["page_id"]), address or ""), "")
+                if address is not None:
+                    page_id = int(raw["page_id"])
+                    suggested = for_alt_text.by_address.get((page_id, address), "")
+                    image = image_at(conn, page_id, address)
             detail = r["failure_summary"] or ""
             report = " ".join(str(detail).split())
             if redact and report:
@@ -1674,7 +1682,7 @@ def _locations_for_ids(
                         str(r["target_selector"]) if target == STRUCTURED_TARGET_LABEL else target
                     )
                     or None,
-                    image_url=None,
+                    image_url=image.address if image is not None else None,
                     detail=(
                         bounded_summary(detail, r.get("engine_evidence_status"), maximum=240)
                         if r["pipeline"] == "alfa"
@@ -1693,6 +1701,7 @@ def _locations_for_ids(
                     report=report or None,
                     messages=messages,
                     suggested_alt=suggested,
+                    image_file=image.file if image is not None else None,
                 )
             )
     else:  # image pipeline
@@ -1708,6 +1717,7 @@ def _locations_for_ids(
             f"""
             SELECT p.url_normalized AS page_url, p.title AS page_title,
                    i.id AS image_id, i.src_url_canonical AS image_url,
+                   i.blob_path AS image_file,
                    pi.above_fold AS above_fold, pi.position AS position,
                    pi.id AS page_image_id,
                    f.id AS finding_id, f.status AS status
@@ -1739,6 +1749,7 @@ def _locations_for_ids(
                     suggested_alt=(
                         suggestions.by_image.get(int(r["image_id"]), "") if suggestions else ""
                     ),
+                    image_file=r["image_file"] or None,
                 )
             )
     return locations
