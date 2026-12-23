@@ -159,43 +159,44 @@ def pick(checks: dict[str, Any], wanted: str) -> list[dict[str, Any]]:
     return chosen
 
 
-def route(fragment: str) -> str:
-    """The part after ``#`` when it names a page (``#/checkout``), else nothing."""
-
-    return fragment if fragment.startswith(("/", "!/")) else ""
-
-
 def with_origin(url: str, origin: str | None) -> str:
     """``url`` on ``origin`` (for example your local copy of the site)."""
 
     if not origin:
         return url
     new, old = urlsplit(origin), urlsplit(url)
-    return urlunsplit((new.scheme, new.netloc, old.path, old.query, route(old.fragment)))
+    return urlunsplit((new.scheme, new.netloc, old.path, old.query, old.fragment))
 
 
-def same_page(one: str, other: str) -> bool:
-    """Whether two addresses are one page: http or https, with or without a final slash."""
+def same_page(opened: str, wanted: str) -> bool:
+    """Whether the browser is at the address that was asked for.
+
+    http or https, a final slash, the order of the names in the query, and a
+    place within the page (``#main``) that the page added itself make no other
+    page. A part after ``#`` that was asked for has to be there: on some sites
+    it is the page.
+    """
+
+    def steps(path: str) -> list[str]:
+        return [unquote(step) for step in path.rstrip("/").split("/")]
 
     def parts(address: str) -> tuple[Any, ...]:
         at = urlsplit(address)
-        return (
-            at.hostname,
-            None if at.port in (80, 443) else at.port,
-            unquote(at.path).rstrip("/"),
-            sorted(parse_qsl(at.query, keep_blank_values=True)),
-            unquote(route(at.fragment)).rstrip("/"),
-        )
+        port = None if at.port == {"http": 80, "https": 443}.get(at.scheme) else at.port
+        query = sorted(parse_qsl(at.query, keep_blank_values=True), key=lambda pair: pair[0])
+        return at.hostname, port, steps(at.path), query
 
-    return parts(one) == parts(other)
+    there, asked = urlsplit(opened).fragment, urlsplit(wanted).fragment
+    if not asked and not there.rstrip("/").startswith(("/", "!/")):
+        there = ""  # a place within the page
+    return steps(there) == steps(asked) and parts(opened) == parts(wanted)
 
 
-def without_values(url: str) -> str:
-    """``url`` to print, without its query: a sign-in address can hold a code there."""
+def site_of(url: str) -> str:
+    """The site of ``url``, to print. The rest of an address can hold private details."""
 
     at = urlsplit(url)
-    query = "..." if at.query else ""
-    return urlunsplit((at.scheme, at.netloc, at.path, query, route(at.fragment).split("?")[0]))
+    return f"{at.scheme}://{at.netloc.rsplit('@', 1)[-1]}"
 
 
 def target_text(target: list[Any]) -> str:
@@ -280,11 +281,6 @@ def run(args: argparse.Namespace) -> int:
                 worst = max(worst, NOT_CHECKED)
                 continue
             url = with_origin(place["page"], args.origin)
-            # The scan's browser may have been sent on too. It is the same page
-            # only where the scan was sent.
-            expected = [url]
-            if place.get("landed"):
-                expected.append(with_origin(place["landed"], args.origin))
             whole_page = bool(args.whole_page or not place["locator_exact"])
             try:
                 # A blank page first: between two "#/" routes on one address the
@@ -302,10 +298,11 @@ def run(args: argparse.Namespace) -> int:
                     _RUN_RULE, [place["rule"], None if whole_page else place["locator"]]
                 )
                 opened = page.url
-                if not any(same_page(opened, address) for address in expected):
+                if not same_page(opened, url):
                     print(
-                        f"NOT CHECKED {label}: {url} sent the browser to another "
-                        f"address: {without_values(opened)}"
+                        f"NOT CHECKED {label}: {url} sent the browser to another page, "
+                        f"on {site_of(opened)}. Its full address is left out, because it "
+                        "can hold private details."
                     )
                     worst = max(worst, NOT_CHECKED)
                     continue

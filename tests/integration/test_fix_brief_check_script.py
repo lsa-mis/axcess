@@ -371,7 +371,9 @@ def test_a_sign_in_page_is_not_checked_in_place_of_the_page(
     code, out = _run(work, origin, fine_print)
 
     assert code == axcess_check.NOT_CHECKED, out
-    assert f"another address: {origin}/sign-in.html?..." in out
+    # Only the site: the rest of an address can hold private details.
+    assert f"sent the browser to another page, on {origin}. " in out
+    assert "sign-in.html" not in out
 
 
 def test_a_page_is_checked_where_the_scan_was_sent(
@@ -386,12 +388,21 @@ def test_a_page_is_checked_where_the_scan_was_sent(
     monkeypatch.setattr(_QuietHandler, "moved", {"/about.html": "/our-story.html"})
     brief = _brief(tmp_db, landed={"about.html": "our-story.html"})
     work = _agent(tmp_path, brief)
-    fine_print = _place(axcess_check.load_checks(brief), "color-contrast", "about.html")
+    fine_print = _place(axcess_check.load_checks(brief), "color-contrast", "our-story.html")
 
     code, out = _run(work, origin, fine_print)
 
     assert code == axcess_check.FAILED, out
     assert "still failing: .fine-print" in out
+
+    # The first address shows a page of its own by now, with nothing wrong. The
+    # problem is still where the scan found it (PR #99 review).
+    monkeypatch.setattr(_QuietHandler, "moved", {})
+    (root / "about.html").write_text(_SIGN_IN, encoding="utf-8")
+
+    code, out = _run(work, origin, fine_print)
+
+    assert code == axcess_check.FAILED, out
 
 
 # One file, whose script shows the page that the route after the "#" names.
@@ -427,3 +438,34 @@ def test_a_route_after_the_hash_is_the_page_that_is_checked(
     assert code == axcess_check.FAILED, out
     assert f"FAILED check {cart} (image-alt)" in out
     assert f"PASSED check {help_page} (image-alt)" in out
+
+
+# The same without a slash after the "#", as on the page where a sign-in ends.
+_COURSES = """<!doctype html><html lang="en"><title>Courses</title><main></main><script>
+const pages = {
+    "#my-courses": '<h1>My courses</h1><img src="assets/cover.png">',
+    "#sign-in": '<h1>Sign in</h1><img src="assets/cover.png" alt="The school">',
+};
+if (!signedIn) location.replace("#sign-in");
+document.querySelector("main").innerHTML = pages[location.hash] ?? "<h1>Home</h1>";
+</script></html>"""
+
+
+def test_a_name_after_the_hash_is_the_page_that_is_checked(
+    tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str]
+) -> None:
+    """PR #99 review: the name was dropped, and any other one was taken for it."""
+    root, origin = site
+    app = root / "app.html"
+    app.write_text(_COURSES.replace("!signedIn", "false"), encoding="utf-8")
+    brief = _brief(tmp_db, [("app.html#my-courses", "image-alt", "img", "critical", None)])
+    work = _agent(tmp_path, brief)
+
+    code, out = _run(work, origin, "1")
+    assert code == axcess_check.FAILED, out
+
+    # Signed out, the site shows its sign-in page, where the rule passes.
+    app.write_text(_COURSES.replace("!signedIn", "true"), encoding="utf-8")
+
+    code, out = _run(work, origin, "1")
+    assert code == axcess_check.NOT_CHECKED, out

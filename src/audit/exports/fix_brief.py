@@ -61,10 +61,10 @@ Rules it keeps, as decided on the task board (Asana 1220313732698508):
   other scanned value, and the script reads them from there. Scanned text
   therefore never reaches a shell command. Added at Regan's request on the
   task board (rework round 1, Asana 1220313732698508).
-  A page that sent the scan's browser on carries the address it ended at
-  (``landed``). The script accepts the page's own address and that one, and
-  answers "not checked" for any other, so a sign-in page is never judged in
-  the page's place (PR #58 review).
+  For a page that sent the scan's browser on, the block gives the address it
+  ended at, where the problem was found. The script opens the address it is
+  given and answers "not checked" when the browser ends at another one, so a
+  sign-in page is never judged in the page's place (PR #58 review).
 """
 
 from __future__ import annotations
@@ -468,23 +468,24 @@ def _script_check(
     lines.append(f"- Every place shown: `{command} {index}`")
     for number, location in enumerate(row.locations, start=1):
         check_id = f"{index}.{number}"
-        page = _scanned(location.page_url, MAX_VALUE_CHARS, url=True)
+        # Where the problem was found: the page the scan's browser ended at.
+        requested = str(location.page_url or "")
+        address = landed.get(location.page_id, requested)
+        page = _scanned(address, MAX_VALUE_CHARS, url=True)
         locator = _scanned(location.target, MAX_LOCATOR_CHARS)
         place = {
             "id": check_id,
             "rule": rule,
             "page": page,
-            "page_exact": page == str(location.page_url or ""),
+            "page_exact": page == address,
             "locator": locator,
             "locator_exact": _locator_is_exact(locator, location.target),
             "after_click": bool(location.revealed_by),
         }
-        # Only when it is whole: the script compares it with where it lands.
-        ended_at = _scanned(landed.get(location.page_id), MAX_VALUE_CHARS, url=True)
-        if ended_at and ended_at == landed[location.page_id]:
-            place["landed"] = ended_at
         places[check_id] = place
         line = f"- Place {number}: `{command} {check_id}`"
+        if place["page_exact"] and not axcess_check.same_page(address, requested):
+            line += " (the page sent the scan to another address, and the script opens that one)"
         if place["after_click"]:
             line += (
                 ". This place appears only after a click, and the script checks the "
