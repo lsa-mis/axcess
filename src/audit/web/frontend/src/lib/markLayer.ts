@@ -1,0 +1,328 @@
+/**
+ * The marks on every flagged element in the saved copy but the one the reader
+ * is on: the check mark on a checked one, and the yellow ring round a group
+ * (``markLook`` says what each means). And which element a press is for.
+ *
+ * Drawn over the page, in one layer, not on the elements. A part of the page
+ * that cuts off what does not fit (``overflow: hidden``) would cut the ring off
+ * too, an image cannot hold a check mark, and the page is dimmed round the
+ * element the reader is on. The line itself stays on the element, in the saved
+ * copy's own page code, so it shows even when this cannot run.
+ *
+ * The rings are under all the lines: in a menu, one element's ring reaches over
+ * the next one's edge, and would hide its line.
+ *
+ * It is hidden from screen readers, as the numbered box is: what the look says,
+ * Manual review says in words for the element the reader is on.
+ */
+
+import { drawLine, HIGHLIGHT_CLASS, onPage, shownParts, type Shown, type ShownPart } from "./highlightTargets";
+import {
+  CHECKED,
+  CHECKED_LINE,
+  checkMark,
+  CHECK_SIZE,
+  CURRENT,
+  CURRENT_LINE,
+  FLAGGED_LINE,
+  LAYER,
+  type MarkLook,
+  POINTED,
+  RING,
+  setStyles,
+} from "./markLook";
+
+/** What is drawn for one element, and where the element was then. */
+type Drawn = { look: string; at: ShownPart; shown: Shown; rings: HTMLElement[]; lines: HTMLElement[]; check?: HTMLElement };
+
+type Layer = {
+  marks: HTMLElement[];
+  looks: MarkLook[];
+  drawn: Map<HTMLElement, Drawn>;
+  /** The inspector's next look at it, or 0 when there is nothing to follow. */
+  frame: number;
+  follow: () => void;
+};
+
+const layers = new WeakMap<Document, Layer>();
+/** Each element is measured in full once in so many frames, about a second,
+ *  even when it has not moved: what cuts it off can have. */
+const FULL_LOOK = 60;
+/** How wide the line is, inside the element's edge, and the ring outside it. */
+const LINE = 2;
+const RING_OUT = 3;
+
+/** The flagged elements in the saved copy, in its order: the stepper's. */
+export function flaggedIn(doc: Document): HTMLElement[] {
+  return layers.get(doc)?.marks ?? Array.from(doc.querySelectorAll<HTMLElement>(`.${HIGHLIGHT_CLASS}`));
+}
+
+/**
+ * Give every flagged element in the saved copy its look, in its order, and keep
+ * what is drawn over them with them as the page moves.
+ */
+export function showLooks(doc: Document, looks: MarkLook[]): void {
+  if (!doc.defaultView) return;
+  const layer = layers.get(doc) ?? startLayer(doc);
+  layer.looks = looks;
+  layer.marks.forEach((mark, i) => {
+    const checked = looks[i]?.checked ?? false;
+    if (mark.hasAttribute(CHECKED) === checked) return;
+    mark.toggleAttribute(CHECKED, checked);
+    drawLine(mark);
+  });
+  if (layer.frame === 0) layer.follow();
+}
+
+function startLayer(doc: Document): Layer {
+  const root = doc.createElement("div");
+  root.id = "axcess-marks";
+  root.setAttribute("aria-hidden", "true");
+  setStyles(root, {
+    display: "block",
+    position: "absolute",
+    left: "0",
+    top: "0",
+    width: "0",
+    height: "0",
+    margin: "0",
+    padding: "0",
+    border: "0",
+    overflow: "visible",
+    "pointer-events": "none",
+    "z-index": LAYER.marks,
+  });
+  const rings = root.appendChild(doc.createElement("div"));
+  const lines = root.appendChild(doc.createElement("div"));
+  doc.documentElement.appendChild(root);
+
+  const layer: Layer = { marks: flaggedIn(doc), looks: [], drawn: new Map(), frame: 0, follow: () => undefined };
+  let turn = 0;
+  // Every frame, not on events, as the numbered box does, and for its reasons
+  // (``spotlight``). The frames are the inspector's own, and stop with the
+  // saved copy: one that was replaced or closed has no window. An element that
+  // has not moved costs one measurement.
+  layer.follow = () => {
+    layer.frame = 0;
+    const view = doc.defaultView;
+    if (!view || !root.isConnected) return;
+    turn += 1;
+    let following = false;
+    layer.marks.forEach((mark, i) => {
+      const look = layer.looks[i];
+      const was = layer.drawn.get(mark);
+      if (mark.hasAttribute(CURRENT) || !(look?.checked || look?.grouped)) {
+        if (was) erase(was);
+        layer.drawn.delete(mark);
+        return;
+      }
+      following = true;
+      const now = `${look.checked} ${look.grouped} ${mark.hasAttribute(POINTED)}`;
+      const at = place((was?.shown.on ?? mark).getBoundingClientRect(), view);
+      if (was?.look === now && samePlace(was.at, at) && (turn + i) % FULL_LOOK !== 0) return;
+      const shown = shownParts(mark, was?.shown);
+      const next: Drawn = was ?? { look: now, at, shown, rings: [], lines: [] };
+      layer.drawn.set(mark, Object.assign(next, { look: now, at, shown }));
+      draw(next, look, mark.hasAttribute(POINTED), view);
+    });
+    if (following) layer.frame = requestAnimationFrame(layer.follow);
+  };
+
+  const erase = (one: Drawn) => {
+    for (const el of [...one.rings, ...one.lines, one.check]) el?.remove();
+  };
+
+  const draw = (one: Drawn, look: MarkLook, pointed: boolean, view: Window) => {
+    const parts = one.shown.parts.map((part) => onPage(part, view));
+    const pieces = (list: HTMLElement[], into: HTMLElement, wanted: number) => {
+      while (list.length > wanted) list.pop()?.remove();
+      while (list.length < wanted) list.push(into.appendChild(doc.createElement("div")));
+      return list;
+    };
+    const fixed = { display: "block", position: "absolute", "box-sizing": "border-box", margin: "0", padding: "0" };
+    // The ring covers the element's own line, which the page's dimming dims,
+    // so the line is drawn again over it.
+    pieces(one.rings, rings, look.grouped ? parts.length : 0).forEach((ring, i) =>
+      setStyles(ring, {
+        ...fixed,
+        ...box(parts[i], RING_OUT),
+        border: `${RING_OUT + LINE}px solid ${RING}`,
+        "border-radius": "4px",
+        outline: `1px solid ${CURRENT_LINE}`,
+      }),
+    );
+    pieces(one.lines, lines, look.grouped ? parts.length : 0).forEach((line, i) =>
+      setStyles(line, {
+        ...fixed,
+        // Thicker under the pointer: over the ring, not into the element.
+        ...box(parts[i], pointed ? LINE : 0),
+        border: `${pointed ? LINE * 2 : LINE}px ${look.checked ? `solid ${CHECKED_LINE}` : `dashed ${FLAGGED_LINE}`}`,
+      }),
+    );
+    if (!look.checked || parts.length === 0) {
+      one.check?.remove();
+      one.check = undefined;
+      return;
+    }
+    one.check ??= lines.appendChild(checkMark(doc));
+    const [first] = parts;
+    const edge = view.scrollX + doc.documentElement.clientWidth - CHECK_SIZE - 2;
+    setStyles(one.check, {
+      left: `${Math.min(first.left + first.width - 4, edge)}px`,
+      top: `${Math.max(first.top - CHECK_SIZE + 4, 2)}px`,
+    });
+  };
+
+  layers.set(doc, layer);
+  return layer;
+}
+
+/** ``part`` with ``out`` pixels more on every side, as styles. */
+function box(part: ShownPart, out: number): Record<string, string> {
+  return {
+    left: `${part.left - out}px`,
+    top: `${part.top - out}px`,
+    width: `${part.width + out * 2}px`,
+    height: `${part.height + out * 2}px`,
+  };
+}
+
+function place(rect: DOMRect, view: Window): ShownPart {
+  return { left: rect.left + view.scrollX, top: rect.top + view.scrollY, width: rect.width, height: rect.height };
+}
+
+function samePlace(a: ShownPart, b: ShownPart): boolean {
+  return (
+    Math.abs(a.left - b.left) < 0.5 &&
+    Math.abs(a.top - b.top) < 0.5 &&
+    Math.abs(a.width - b.width) < 0.5 &&
+    Math.abs(a.height - b.height) < 0.5
+  );
+}
+
+/** The smallest a press can hit, in pixels: SC 2.5.5 Target Size (Enhanced), Level AAA. */
+const TARGET = 44;
+
+/**
+ * Which flagged element a press at this point of the frame's view is for, by
+ * its place among them, or null for none. A small one takes presses round it
+ * too, up to 44px across. Where several could take it, the one it is on wins,
+ * then the nearest, then the smallest: the inner one of two that are nested.
+ */
+export function flaggedAt(doc: Document, x: number, y: number): number | null {
+  let best: { index: number; away: number; size: number } | null = null;
+  flaggedIn(doc).forEach((mark, index) => {
+    // Most are nowhere near, and one measurement says so. One without a box of
+    // its own is marked somewhere else (``boxPlace``).
+    const own = mark.getBoundingClientRect();
+    if (own.width > 0 && own.height > 0 && mark.tagName.toLowerCase() !== "area" && reach(own, x, y) === null) return;
+    for (const part of shownParts(mark).parts) {
+      const away = reach(part, x, y);
+      if (away === null) continue;
+      const size = part.width * part.height;
+      if (!best || away < best.away || (away === best.away && size < best.size)) best = { index, away, size };
+    }
+  });
+  return (best as { index: number } | null)?.index ?? null;
+}
+
+/** How far the point is from ``part``, or null when it is too far for a press. */
+function reach(part: ShownPart, x: number, y: number): number | null {
+  const beside = Math.max(part.left - x, x - part.left - part.width, 0);
+  const above = Math.max(part.top - y, y - part.top - part.height, 0);
+  if (beside > Math.max(0, TARGET - part.width) / 2 || above > Math.max(0, TARGET - part.height) / 2) return null;
+  return Math.hypot(beside, above);
+}
+
+/** The flagged element that ``target`` is, or is in: for a press by keyboard. */
+export function flaggedAround(doc: Document, target: EventTarget | null): number | null {
+  // Checked by its method: the element is the frame's, whose Element is not this one.
+  const mark = (target as Element | null)?.closest?.<HTMLElement>(`.${HIGHLIGHT_CLASS}`);
+  const index = mark ? flaggedIn(doc).indexOf(mark) : -1;
+  return index === -1 ? null : index;
+}
+
+/**
+ * Let the outlines in the saved copy be pressed: ``press.current`` gets the
+ * element's place among them. It is null while a press would do nothing.
+ *
+ * - A click, not the press down, so moving away before letting go takes it back
+ *   (SC 2.5.2 Pointer Cancellation, Level A). Text can still be selected: the
+ *   click at the end of that goes nowhere, nor does one with a modifier key.
+ * - Enter works on a flagged element with focus, also on one that is no link or
+ *   button: focus comes to it from the app (``focusInCopy``). A click made by
+ *   keyboard or by a screen reader has no place, so the element it is on counts.
+ * - What the page itself would do with the press is left out: following a link
+ *   would replace the saved copy with the live site.
+ * - The line under the pointer is thicker and the pointer is a hand, over all
+ *   that a press takes, so it shows which one that is. Not on a touch screen.
+ *
+ * The listeners are the inspector's. The saved copy runs no scripts of its own,
+ * and its own tab order and names stay as they are: it is evidence, so nothing
+ * in it is made a button.
+ */
+export function letPress(doc: Document, press: { readonly current: ((index: number) => void) | null }): void {
+  const plain = (event: MouseEvent | KeyboardEvent) =>
+    !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+
+  doc.addEventListener(
+    "click",
+    (event) => {
+      if (!press.current || !plain(event)) return;
+      const index = event.detail === 0 ? flaggedAround(doc, event.target) : flaggedAt(doc, event.clientX, event.clientY);
+      if (index === null) return;
+      event.preventDefault();
+      // The second of a double press, or the end of selecting text.
+      if (event.detail > 1 || doc.getSelection()?.toString()) return;
+      press.current(index);
+    },
+    true,
+  );
+  doc.addEventListener("keydown", (event) => {
+    if (!press.current || event.key !== "Enter" || event.repeat || event.isComposing || !plain(event)) return;
+    const index = flaggedAround(doc, event.target);
+    if (index === null) return;
+    event.preventDefault();
+    press.current(index);
+  });
+  // A list box (``<select>``) opens on the press down, before the click.
+  doc.addEventListener(
+    "mousedown",
+    (event) => {
+      const onList = (event.target as Element | null)?.closest?.("select");
+      if (press.current && onList && flaggedAt(doc, event.clientX, event.clientY) !== null) event.preventDefault();
+    },
+    true,
+  );
+
+  let pointed: HTMLElement | null = null;
+  let hand: { on: HTMLElement; value: string; priority: string } | null = null;
+  const point = (mark: HTMLElement | null, under: HTMLElement | null) => {
+    if (mark !== pointed) {
+      for (const one of [pointed, mark]) {
+        one?.toggleAttribute(POINTED, one === mark);
+        if (one) drawLine(one);
+      }
+      pointed = mark;
+    }
+    const on = mark && under?.style ? under : null;
+    if (on === (hand?.on ?? null)) return;
+    hand?.on.style.setProperty("cursor", hand.value, hand.priority);
+    hand = on && { on, value: on.style.getPropertyValue("cursor"), priority: on.style.getPropertyPriority("cursor") };
+    on?.style.setProperty("cursor", "pointer", "important");
+  };
+  // Once a frame: the pointer moves more often than the screen shows it.
+  let frame = 0;
+  doc.addEventListener("pointermove", (event) => {
+    cancelAnimationFrame(frame);
+    if (event.pointerType === "touch") return;
+    frame = requestAnimationFrame(() => {
+      const index = press.current && doc.defaultView ? flaggedAt(doc, event.clientX, event.clientY) : null;
+      point(index === null ? null : (flaggedIn(doc)[index] ?? null), event.target as HTMLElement | null);
+    });
+  });
+  doc.documentElement.addEventListener("pointerleave", () => {
+    cancelAnimationFrame(frame);
+    point(null, null);
+  });
+}

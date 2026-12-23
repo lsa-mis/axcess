@@ -8,18 +8,20 @@ import { Button } from "./ui";
 const SLOW_MS = 1500;
 
 /**
- * Asks before the page inspector is left while issue notes on it are not
- * saved, so what a person wrote is not lost without a word.
+ * Asks before the page inspector is left while issue notes or the title of a
+ * confirmed problem on it are not saved, so what a person wrote is not lost
+ * without a word.
  *
  * What it does. A review saves by itself (ElementReview), so ``elements``,
- * the ones with notes not stored yet, is empty but for a moment after a key,
- * and for as long as a save fails (``failed``). Meanwhile:
+ * the ones with notes not stored yet, and ``titles`` are empty but for a
+ * moment after a key, and for as long as a save fails (``failed``). Meanwhile:
  * - a link or Back that leaves the inspector (another address, not a new
  *   page state or view of this page) waits for the save and then goes on by
- *   itself, too soon to notice. Only when Axcess could not save the notes, or
- *   needs long, does a dialog ask "Leave without saving your notes?" with
- *   "Stay on this page" and "Leave without saving" (a Compare reports panel's
- *   "Go back" excepted; the blocker below says why);
+ *   itself, too soon to notice. Only when Axcess could not save them, or
+ *   needs long, does a dialog ask "Leave without saving your notes?" (or
+ *   "your title", or both) with "Stay on this page" and "Leave without
+ *   saving" (a Compare reports panel's "Go back" excepted; the blocker below
+ *   says why);
  * - a reload, a closed tab or a link to another site gets the browser's own
  *   "Leave site?" question (``beforeunload``), since those stop a save. Its
  *   words are the browser's; a page cannot set them. In the desktop app,
@@ -55,14 +57,26 @@ const SLOW_MS = 1500;
  */
 export default function UnsavedReviewsGuard({
   elements,
+  titles,
   failed,
 }: {
   /** The elements with notes not stored yet, by their number on the page. */
   elements: number[];
+  /** The titles not stored yet, in quotation marks. */
+  titles: string[];
   /** Axcess tried to save some of them and could not. */
   failed: boolean;
 }) {
-  const count = elements.length;
+  const count = elements.length + titles.length;
+  const what = [
+    elements.length > 0 && "notes",
+    titles.length > 0 && (titles.length === 1 ? "title" : "titles"),
+  ].filter(Boolean);
+  const which = [
+    elements.length > 0 && `issue notes for ${elements.length === 1 ? "element" : "elements"} ${listed(elements)}`,
+    titles.length > 0 && `${titles.length === 1 ? "title" : "titles"} ${listed(titles)}`,
+  ].filter(Boolean);
+  const one = count === 1 && titles.length === 1;
   const titleId = useId();
   const textId = useId();
   // Only a move to another address: a new page state or view of this page
@@ -115,11 +129,11 @@ export default function UnsavedReviewsGuard({
     >
       <div className="flex flex-col gap-4 px-5 py-4">
         <h2 id={titleId} className="section-title">
-          Leave without saving your notes?
+          Leave without saving your {what.join(" and ")}?
         </h2>
         <p id={textId} className="text-sm">
-          Your issue notes for {count === 1 ? "element" : "elements"} {listed(elements)} are not saved yet. If you
-          leave, they are lost. To keep them, stay on this page.
+          Your {which.join(" and your ")} {one ? "is" : "are"} not saved yet. If you
+          leave, {one ? "it is" : "they are"} lost. To keep {one ? "it" : "them"}, stay on this page.
         </p>
         <div className="flex flex-wrap gap-3">
           <Button type="button" variant="primary" onClick={stay}>
@@ -135,6 +149,6 @@ export default function UnsavedReviewsGuard({
 }
 
 /** "3", "3 and 5", "3, 5 and 8". */
-function listed(numbers: number[]): string {
-  return numbers.length < 2 ? numbers.join() : `${numbers.slice(0, -1).join(", ")} and ${numbers[numbers.length - 1]}`;
+function listed(items: (number | string)[]): string {
+  return items.length < 2 ? items.join() : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }

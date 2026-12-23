@@ -105,6 +105,11 @@ import { cn } from "../lib/cn";
  *   element so far still gets Previous and Next. "Scroll to element" would be
  *   replaced under the reader a moment later, and their focus lost with it.
  *
+ * The outlines in the saved copy can be pressed too, and go straight to the
+ * element a person sees, which overlaps with these buttons. The developer was
+ * told and chose to keep both (2026-12-23; ``pressOutline`` in
+ * routes/Inspector.tsx says why).
+ *
  * ``noun`` names the steps when they are not flagged elements: opened from
  * the Documents tab, the inspector marks the links to one document, which
  * flag nothing ("Link to this document 1 of 2"). Same control, other words,

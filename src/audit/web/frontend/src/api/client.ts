@@ -26,8 +26,8 @@ import type {
   PageInspection,
   DiffReport,
   ExportFormat,
-  OccurrenceReview,
   OccurrenceReviewRequest,
+  SavedOccurrenceReview,
   ExportOptions,
   FindingDetail,
   AltCheckAllStatus,
@@ -350,7 +350,7 @@ export const api = {
     }),
   /** Save a person's review of the occurrences on one element of a page. */
   saveOccurrenceReview: (scanId: number, pageId: number, payload: OccurrenceReviewRequest) =>
-    request<OccurrenceReview>(`/api/scans/${scanId}/pages/${pageId}/review`, {
+    request<SavedOccurrenceReview>(`/api/scans/${scanId}/pages/${pageId}/review`, {
       method: "PUT",
       body: JSON.stringify(payload),
     }),

@@ -1175,6 +1175,32 @@ export interface IssueDetail {
   help_url: string | null;
   /** Numbered screen reader steps for each computer, when the issue type has them. */
   screen_reader_check: ScreenReaderCheck | null;
+  /** What a person confirmed so far, on every page, oldest first: what others
+   *  can be a repeat of. */
+  confirmed: ConfirmedProblem[];
+}
+
+/** A text color and the background color behind it, as "#rrggbb". */
+export type MeasuredColors = [text: string, background: string];
+
+/** One element a person confirmed as a problem (`src/audit/repeat_groups.py`). */
+export interface ConfirmedProblem {
+  /** What a repeat of it names: the first of `review_ids`. */
+  review_id: number;
+  review_ids: number[];
+  page_id: number;
+  page_url: string;
+  page_title: string | null;
+  /** What a person called it; "" when nobody has. */
+  title: string;
+  /** The element's own words, which stand in for a missing title. */
+  words: string;
+  kind: string;
+  colors: MeasuredColors | null;
+  a11y_finding_ids: number[];
+  page_image_ids: number[];
+  /** How many occurrences are marked as its repeats, by the ID of their page. */
+  repeats: Record<string, number>;
 }
 
 /** The steps for one computer. A key to press is written `{Command}`. */
@@ -1826,22 +1852,64 @@ export interface ScanDocumentsResponse {
  *  "not_a_problem" is also its status "Not a problem": each sets the other.
  *  Null means not checked yet. */
 export type ReviewDecision = "report" | "repeat" | "not_a_problem";
-/** A person's review of one occurrence, made in the page inspector. */
-export interface OccurrenceReview {
+/** What a review says, but for its notes. */
+export interface ReviewState {
   decision: ReviewDecision | null;
+  /** What a person calls a confirmed problem; "" when nobody has. */
+  title: string;
+  /** For a repeat: the review of the confirmed problem it is the same as.
+   *  Null when nobody said which. */
+  repeat_of: number | null;
+}
+/** A person's review of one occurrence, made in the page inspector. */
+export interface OccurrenceReview extends ReviewState {
+  id: number;
   /** Issue notes, as stored: trimmed, with email addresses, phone numbers
    *  and sign-in tokens removed. */
   notes: string;
   updated_at: string;
 }
+/** What one save did to one occurrence's review, on this page or another. */
+export interface ReviewChange {
+  review_id: number;
+  page_id: number;
+  /** The occurrence: one of the two, the other is null. */
+  a11y_finding_id: number | null;
+  page_image_id: number | null;
+  before: ReviewState;
+  after: ReviewState;
+}
 /** ``PUT /api/scans/{id}/pages/{page}/review``: every occurrence on one element. */
 export interface OccurrenceReviewRequest {
   a11y_finding_ids: number[];
   page_image_ids: number[];
-  /** Left out, each occurrence keeps its answer: only the notes are saved. */
+  /** Left out, each occurrence keeps its answer. */
   decision?: ReviewDecision | null;
-  /** Null sets the decision only, keeping each occurrence's notes. */
-  notes: string | null;
+  /** Left out or null, each occurrence keeps its notes. */
+  notes?: string | null;
+  /** What to call a confirmed problem. "" goes back to the element's own words. */
+  title?: string;
+  /** With "repeat": the confirmed problem it is the same as. */
+  repeat_of?: number | null;
+  /** Others on the page that a "yes" includes as repeats, at most 500 of each. */
+  repeat_a11y_finding_ids?: number[];
+  repeat_page_image_ids?: number[];
+}
+/** The review as stored, and every review in the report that the save changed. */
+export interface SavedOccurrenceReview extends OccurrenceReview {
+  changed: ReviewChange[];
+}
+
+/** What an occurrence is, for finding others of its kind and for naming it. */
+export interface OccurrenceFacts {
+  /** Its issue type; null for an image the scan found nothing wrong with. */
+  issue_key: string | null;
+  /** The same for two occurrences of one kind, such as text in the same two colors. */
+  kind: string;
+  /** The two colors, when the problem is their contrast. */
+  colors: MeasuredColors | null;
+  /** What the element says, or what it is when it says nothing. */
+  words: string;
 }
 
 export interface PageEvidence {
@@ -1854,7 +1922,7 @@ export interface PageEvidence {
     render_mode: string;
     fetched_at: string | null;
   };
-  a11y_findings: Array<{
+  a11y_findings: Array<OccurrenceFacts & {
     id: number;
     /** A fix suggestion can be asked for: false for an issue marked "for
      *  information", which the suggestion service refuses. */
@@ -1896,7 +1964,7 @@ export interface PageEvidence {
     /** A person's review of this occurrence; null until one is saved. */
     review: OccurrenceReview | null;
   }>;
-  image_occurrences: Array<{
+  image_occurrences: Array<OccurrenceFacts & {
     occurrence_id: number;
     alt_text: string | null;
     context_snippet: string | null;
@@ -1908,9 +1976,6 @@ export interface PageEvidence {
     ocr_text: string | null;
     vlm_classification: Classification | null;
     vlm_rationale: string | null;
-    /** The Images with text issue this image is in; null when the scan made
-     *  no finding for it. */
-    issue_key: string | null;
     /** A fix suggestion can be asked for: an image in an issue that is not
      *  marked "for information" (an alt text that already matches is not). */
     can_suggest: boolean;

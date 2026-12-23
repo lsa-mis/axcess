@@ -14,7 +14,7 @@ const SHOWS_DECISIONS = [
   "finding",
   "findings",
   "grouped-findings",
-  "issue-detail", // also says whether "Mark all … left as repeats" is offered
+  "issue-detail", // also holds the confirmed problems that others can repeat
   "issues",
 ];
 

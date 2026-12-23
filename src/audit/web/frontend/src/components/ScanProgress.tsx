@@ -31,6 +31,7 @@ import { Button, Card, relativeTime, StatusMessage } from "./ui";
 import { useAddressFlag } from "../hooks/useAddressFlag";
 import { cn } from "../lib/cn";
 import { CLICK_THROUGH } from "../lib/labels";
+import { pagePath } from "../lib/pagePath";
 import { checkedCountText, checkedShare, formatScanEta, type CheckedShare } from "../lib/scanProgress";
 import { CHECK_LABEL } from "../lib/terms";
 
@@ -518,22 +519,6 @@ function pageRows(progress: ScanProgress | null): ScanPageChecks[] {
     ...progress.in_flight_pages.map((page) => ({ url: page.url, state: "checking" as const, checks: {} })),
     ...progress.recent_pages.map((page) => ({ url: page.url_normalized, state: "checked" as const, checks: {} })),
   ];
-}
-
-/**
- * The address without the site, which the header already names. The part
- * after "#" stays: a single-page app's pages differ only there
- * ("/#/about", "/#/projects"), and without it every row read "/". A page
- * on another host (a subdomain) keeps its host.
- */
-function pagePath(url: string, seedUrl: string): string {
-  try {
-    const parsed = new URL(url);
-    const path = `${parsed.pathname}${parsed.search}${parsed.hash}` || "/";
-    return parsed.host === new URL(seedUrl).host ? path : `${parsed.host}${path}`;
-  } catch {
-    return url;
-  }
 }
 
 function PagesTable({
