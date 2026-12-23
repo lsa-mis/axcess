@@ -1205,10 +1205,9 @@ export default function InspectorRoute() {
   // The confirmed problems of the issue type, which others can be repeats of.
   // Opened for one element (``?selector=``), the issue type is that element's.
   const reviewedType = issueKey ?? currentFindings[0]?.issue_key ?? null;
-  const reviewedTypeQuery = ["issue-detail", scan, reviewedType, "occurrences_desc"];
+  const reviewedTypeQuery = issueDetailQuery(scan, reviewedType ?? "");
   const confirmed = useQuery({
-    queryKey: reviewedTypeQuery,
-    queryFn: () => api.getIssueDetail(scan, reviewedType ?? "", "occurrences_desc"),
+    ...reviewedTypeQuery,
     enabled: reviewing && reviewedType !== null,
     staleTime: 60_000,
     select: confirmedIn,
@@ -1320,7 +1319,7 @@ export default function InspectorRoute() {
     if (sent.title === undefined) return;
     // A title of a problem on another page is not among this page's reviews.
     const titles = new Map(stored.changed.map(({ review_id, after }) => [review_id, after.title]));
-    queryClient.setQueryData<IssueDetail>(reviewedTypeQuery, (was) =>
+    queryClient.setQueryData<IssueDetail>(reviewedTypeQuery.queryKey, (was) =>
       was && {
         ...was,
         confirmed: was.confirmed.map((one) => ({ ...one, title: titles.get(one.review_id) ?? one.title })),
