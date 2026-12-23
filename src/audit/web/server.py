@@ -3693,8 +3693,11 @@ def create_app(
         access-token gate.
 
         ``?state=`` asks for one of the DOM states the interaction probe
-        captured rather than the page as it loaded. It is bounded to the
-        probe's own label cap, since anything longer cannot be a key it wrote.
+        captured rather than the page as it loaded. The key is compared whole:
+        it holds the page's address, the control's element locator and its
+        label, so it has no fixed length. Cut at 700 characters, as it was, a
+        longer one matched nothing, and the inspector said the report had no
+        copy of a page state it had (4 of 1,848 in real reports, 2026-12-23).
         """
         from audit.web.page_inspector import InspectionUnavailableError, inspect_page
 
@@ -3705,7 +3708,7 @@ def create_app(
                     scan_id=scan_id,
                     page_id=page_id,
                     user_agent=settings.user_agent,
-                    state_key=(state or "")[:700] or None,
+                    state_key=state or None,
                 )
             except InspectionUnavailableError as exc:
                 raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -3738,7 +3741,7 @@ def create_app(
                     blob_store,
                     scan_id=scan_id,
                     page_id=page_id,
-                    state_key=(state or "")[:700],
+                    state_key=state or "",
                 )
             except InspectionUnavailableError as exc:
                 raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc

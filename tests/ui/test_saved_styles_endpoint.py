@@ -9,6 +9,7 @@ from __future__ import annotations
 import gzip
 import sqlite3
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -141,18 +142,21 @@ def test_the_inspect_payload_points_at_it_and_the_etag_holds(
     assert plain.headers["etag"] == etag
 
 
+# The second key is longer than 700 characters: a key holds an address, an
+# element locator and a label, and none of them has a fixed length.
+@pytest.mark.parametrize("state_key", ["menu|#m|Menu", f"menu|#m{' > li' * 150}|Menu"])
 def test_page_states_have_their_own_styles(
-    client: TestClient, seeded_db: tuple[Path, Path, int]
+    client: TestClient, seeded_db: tuple[Path, Path, int], state_key: str
 ) -> None:
     db_path, blob_dir, scan_id = seeded_db
     page_id = _seed_styles(
-        db_path, blob_dir, scan_id, sheets=[("dialog{color:green}", "")], state_key="menu|#m|Menu"
+        db_path, blob_dir, scan_id, sheets=[("dialog{color:green}", "")], state_key=state_key
     )
 
     payload = client.get(f"/api/scans/{scan_id}/pages/{page_id}/inspect").json()
     assert payload["saved_styles"] is None
     (state,) = payload["states"]
-    assert "state=menu%7C%23m%7CMenu" in state["saved_styles"]["url"]
+    assert f"state={quote(state_key, safe='')}" in state["saved_styles"]["url"]
 
     css = client.get(state["saved_styles"]["url"])
     assert css.status_code == 200
