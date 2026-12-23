@@ -345,6 +345,13 @@ button.sl-menu-button {
  * selected and copied by hand. Hide the controls that would do
  * nothing and show their plain-HTML stand-ins (class ax-nojs). See
  * src/overrides/Search.astro.
+ *
+ * ax-script-failed means that scripts run but a file did not load. Only
+ * search and the copy button have a file of their own. The scripts of the
+ * other controls are written into the page, so they cannot fail to load, and
+ * those controls stay. A test holds that (tests/public_site). Search is hidden
+ * only if its box was never drawn. Nothing says which file the copy button
+ * lost, so any failed file hides it.
  * ------------------------------------------------------------------- */
 .ax-nojs {
   display: none;
@@ -354,7 +361,9 @@ button.sl-menu-button {
 }
 :root:not(.ax-js) site-search > button[data-open-modal],
 :root:not(.ax-js) ax-theme-toggle,
-:root:not(.ax-js) .expressive-code .copy {
+:root:not(.ax-js) .expressive-code .copy,
+.ax-script-failed site-search:not(:has(.pagefind-ui)) > button[data-open-modal],
+.ax-script-failed .expressive-code .copy {
   display: none;
 }
 
