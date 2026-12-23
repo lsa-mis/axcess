@@ -438,6 +438,29 @@ def test_images_are_listed_shown_and_changed_together(
     assert caught.value.problem == Problem.NOT_FOUND
 
 
+def test_an_image_without_an_address_is_said_to_have_none(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """The address is empty where the page's saved code does not have the image."""
+    db_path, _, scan_id = seeded_db
+    listed, _ = _do(client, "image list", report=scan_id, alt_text="needs-alt-text")
+    (banner,) = listed["images"]
+    of_banner = (banner["image_id"],)
+    with connect(db_path) as conn:
+        conn.execute("UPDATE page_images SET src_url = '' WHERE image_id = ?", of_banner)
+        page = conn.execute("SELECT page_id FROM page_images WHERE image_id = ?", of_banner)
+        page_id = page.fetchone()["page_id"]
+    for name, given in (
+        ("image list", {"report": scan_id, "alt_text": "needs-alt-text"}),
+        ("image show", {"report": scan_id, "image_id": banner["image_id"]}),
+        ("image statuses", {"report": scan_id, "status": "new"}),
+        ("image show-text", {"image": banner["image"]}),
+        ("page show", {"report": scan_id, "page": page_id}),
+    ):
+        _, lines = _do(client, name, **given)
+        assert any("address not saved" in line for line in lines), name
+
+
 def test_alt_text_is_checked_by_the_model_on_this_computer(
     client: TestClient, seeded_db: tuple[Path, Path, int]
 ) -> None:

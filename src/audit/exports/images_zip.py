@@ -47,6 +47,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from audit.blob_store import BlobStore
+from audit.image_addresses import fill_report
 from audit.web.image_inventory import GROUPS, ReportImage, all_report_images
 
 GROUP_FOLDER = {
@@ -254,6 +255,7 @@ def write_images_zip(
     out: Any,
 ) -> None:
     """Write the ZIP to ``out``, a binary file object."""
+    fill_report(conn, scan_id)
     rows = all_report_images(conn, scan_id)
     blob_paths = {
         int(r["id"]): r["blob_path"]

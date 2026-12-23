@@ -678,7 +678,8 @@ def page(given: catalogue.PageShow, result: Any) -> Iterator[str]:
     for image in result["images"]:
         inside = f", text in the image “{text(image['ocr_text'])}”" if image["ocr_text"] else ""
         yield (
-            f"Image on page #{image['image_on_page']}: {text(image['src_url_canonical'])} "
+            f"Image on page #{image['image_on_page']}: "
+            f"{_image_address(image['src_url_canonical'])} "
             f"({_alt(image['alt_text'])}{inside}){_decided(image['review'])}"
         )
     yield from _shown(len(result["images"]), result["total_images"], "images")
@@ -917,6 +918,15 @@ def _alt(value: str | None) -> str:
     return f"alt text “{text(value)}”" if value else "empty alt text (marked decorative)"
 
 
+def _image_address(url: str) -> str:
+    """An image's address, or that there is none, in the exports' words.
+
+    It is empty where the page's saved code does not have the image
+    (``audit.image_addresses``).
+    """
+    return text(url) or "address not saved"
+
+
 def image_list(given: catalogue.ImageList, result: Any) -> Iterator[str]:
     for word, label in zip(result["counts"], IMAGE_GROUP_LABEL.values(), strict=True):
         counted = result["counts"][word]
@@ -929,7 +939,7 @@ def image_list(given: catalogue.ImageList, result: Any) -> Iterator[str]:
         return
     for row in result["images"]:
         yield (
-            f"Image with image_id {row['image_id']}: {text(row['image_url'])} "
+            f"Image with image_id {row['image_id']}: {_image_address(row['image_url'])} "
             f"({_alt(row['alt_text'])}{_inside(row)}, on {_count(row['page_count'], 'page')}). "
             f"{_alt_verdict(row)} {row['app_address']}"
         )
@@ -972,7 +982,7 @@ def image(given: catalogue.ImageShow, result: Any) -> Iterator[str]:
 
 
 def _one_image(result: Any) -> Iterator[str]:
-    yield f"Image with image_id {result['image_id']}: {text(result['image_url'])}"
+    yield f"Image with image_id {result['image_id']}: {_image_address(result['image_url'])}"
     alt = _alt(result["alt_text"])
     yield f"{alt[0].upper()}{alt[1:]}"
     if result["alt_text_variants"] > 1:
@@ -1054,7 +1064,7 @@ def image_statuses(_given: catalogue.ImageStatuses, result: Any) -> Iterator[str
         return
     for row in result["images"]:
         yield (
-            f"Image #{row['image']}: {text(row['image_url'])} "
+            f"Image #{row['image']}: {_image_address(row['image_url'])} "
             f"({STATUS_LABEL[row['status']]}, {_alt(row['alt_text'])}{_inside(row)}) "
             f"{row['app_address']}"
         )
@@ -1064,7 +1074,8 @@ def image_statuses(_given: catalogue.ImageStatuses, result: Any) -> Iterator[str
 
 
 def image_text(_given: catalogue.ImageShowText, result: Any) -> Iterator[str]:
-    yield f"Image #{result['image']} in report #{result['report']}: {text(result['image_url'])}"
+    address = _image_address(result["image_url"])
+    yield f"Image #{result['image']} in report #{result['report']}: {address}"
     yield f"Status: {STATUS_LABEL[result['status']]}"
     yield f"WCAG criterion: {result['wcag_sc']}"
     if result["image_text"]:

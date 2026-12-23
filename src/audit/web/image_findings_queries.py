@@ -32,7 +32,8 @@ The shape returned by :func:`grouped_by_remediation`:
                     "content_hash": "...",
                     "has_svg_text": False,
                     "occurrences": [
-                        {"page_id": ..., "page_url": "...", "alt_text": None, ...},
+                        {"page_id": ..., "page_url": "...", "alt_text": None,
+                         "image_url": "...", ...},
                         ...
                     ],
                     "ui_url": "/findings/123",
@@ -57,6 +58,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from audit.image_addresses import address_sql
 from audit.synthesizer.alt_compare import AltAdequacy, compare, worst
 
 _SEVERITY_RANK = {"critical": 0, "major": 1, "minor": 2, "info": 3}
@@ -326,7 +328,11 @@ def _load_findings_by_image(
                         float(r["ocr_confidence"]) if r["ocr_confidence"] is not None else None
                     ),
                     "vlm_rationale": r["vlm_rationale"],
-                    "image_url": str(r["src_url_canonical"]),
+                    # The address at the first occurrence. Others can have
+                    # their own (audit/image_addresses.py).
+                    "image_url": (
+                        occurrences[0]["image_url"] if occurrences else str(r["src_url_canonical"])
+                    ),
                     "content_hash": str(r["content_hash"]),
                     "mime": r["mime"],
                     "has_svg_text": bool(r["has_svg_text"]),
@@ -359,12 +365,13 @@ def _load_occurrences_for_images(
         rows = conn.execute(
             f"""
             SELECT pi.image_id, pi.page_id, pi.alt_text, pi.above_fold, pi.position,
-                   pi.context_snippet,
+                   pi.context_snippet, {address_sql(conn)} AS image_url,
                    p.url_normalized AS page_url, p.title AS page_title
               FROM page_images pi
               JOIN pages p ON p.id = pi.page_id
+              JOIN images i ON i.id = pi.image_id
              WHERE pi.image_id IN ({placeholders}) AND p.scan_id = ?
-             ORDER BY pi.image_id, pi.position
+             ORDER BY pi.image_id, pi.position, pi.id
             """,  # noqa: S608, placeholders are bound parameters, not values
             (*chunk, scan_id),
         ).fetchall()
@@ -378,6 +385,7 @@ def _load_occurrences_for_images(
                     "above_fold": bool(r["above_fold"]),
                     "position": int(r["position"]),
                     "context_snippet": r["context_snippet"],
+                    "image_url": str(r["image_url"]),
                 }
             )
     return by_image

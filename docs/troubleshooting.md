@@ -261,12 +261,15 @@ Handy queries:
 SELECT id, seed_url, status, page_count, finding_count, started_at
 FROM scans ORDER BY id DESC LIMIT 5;
 
--- Image findings for one scan, highest priority first
-SELECT f.severity, f.priority_score, f.status,
-       substr(i.src_url_canonical, 1, 60) AS image,
+-- Image findings for one scan, highest priority first. An image that the scan's
+-- pages have at two addresses has a row for each.
+SELECT DISTINCT f.severity, f.priority_score, f.status,
+       substr(COALESCE(pi.src_url, i.src_url_canonical), 1, 60) AS image,
        substr(a.ocr_text, 1, 40) AS ocr
 FROM findings f
 JOIN images i ON i.id = f.image_id
+JOIN page_images pi ON pi.image_id = i.id
+JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
 LEFT JOIN analyses a ON a.image_id = i.id
 WHERE f.scan_id = <id>
 ORDER BY f.priority_score DESC

@@ -434,6 +434,17 @@ merge.
 
 ### Fixed
 
+- The address of an image is now the one its own page has for it, on every
+  screen and in every export. Axcess keeps a file that several sites share
+  once, so it used to give the address where a scan first found it, often on
+  another site. Older reports get the right addresses the next time Axcess
+  starts, from the copy a scan saves of each page. A report whose scan saved
+  no copies keeps the addresses it had.
+- Page details: a drawing in the page code (SVG) no longer has **Open the
+  image**, because it has no file to open.
+- Searching a report's images with text now looks only at that report's own
+  pages. It also matched the alt text and the address the same file has in
+  other reports.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it
   as a formula.

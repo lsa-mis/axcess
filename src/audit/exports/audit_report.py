@@ -38,6 +38,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from html import unescape
@@ -55,6 +56,7 @@ from audit.exports import interaction_coverage
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import InteractionCoverage
 from audit.exports.redaction import redact_evidence, redact_field
+from audit.image_addresses import address_sql, file_address
 from audit.labels import (
     CHECK_LABEL,
     CHECK_TYPES,
@@ -67,7 +69,7 @@ from audit.labels import (
 )
 from audit.occurrence_reviews import ScanReviews
 from audit.web import issues as issues_mod
-from audit.web.image_inventory import AltSuggestions, image_at
+from audit.web.image_inventory import SavedImage, images_on_page
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
 from audit.web.screen_reader_checks import plain_text as sr_plain_text
 
@@ -1571,6 +1573,9 @@ def _report_messages(text: str) -> tuple[str, ...]:
 _ALT_TEXT_RULES = frozenset(
     {"image-alt", "image-redundant-alt", "input-image-alt", "sia-r2", "sia-r28", "sia-r39"}
 )
+# And those whose occurrences are images, which a report can show. The other one
+# is about an image used as a map (``<img ismap>``), not about its alt text.
+_IMAGE_RULES = _ALT_TEXT_RULES | {"server-side-image-map"}
 _SRC = re.compile(r"""<\w+\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
 
 
@@ -1578,7 +1583,8 @@ def _image_address(html_snippet: str, page_url: str) -> str | None:
     """The address of the image an occurrence points at, from its saved code.
 
     The rule check (Alfa) saves an element as JSON, the others as HTML. The
-    address is joined to the page's, as the scan did when it saved the image.
+    address is joined to ``page_url``, where the page was read, as the scan did
+    when it saved the image.
     None when the code has none: an occurrence is never matched on a guess.
     """
     src = ""
@@ -1596,7 +1602,7 @@ def _image_address(html_snippet: str, page_url: str) -> str | None:
     if not src.strip():
         return None
     try:
-        return urljoin(page_url, src.strip())
+        return file_address(urljoin(page_url, src.strip()))
     except ValueError:
         return None
 
@@ -1608,25 +1614,36 @@ def _locations_for_ids(
     *,
     redact: bool = False,
     placements: bool = False,
-    suggestions: AltSuggestions | None = None,
+    suggestions: Mapping[int, str] | None = None,
 ) -> list[IssueLocation]:
     """Load the locations of one batch of a row's finding ids (redacted when
     asked; see ``_locations_for_row``).
 
     With ``placements``, for an image issue type, ``sample`` holds
     ``page_images`` ids instead, and each gives its own location: that is
-    the unit a person reviews (:func:`reviewed_locations`).
+    the unit a person reviews (:func:`reviewed_locations`). Either way an
+    image's address is the one at the place located
+    (:mod:`audit.image_addresses`).
 
-    ``suggestions`` adds the alt text suggested for each image. A rule
-    check's place then also gets its image's address and file.
+    ``suggestions`` adds the alt text suggested for each image, by
+    ``images.id``. A rule check's place then also gets its image's address and
+    file.
     """
     placeholders = ",".join("?" for _ in sample)
     locations: list[IssueLocation] = []
+    read: dict[int, dict[str, SavedImage]] = {}
+
+    def images_on(page_id: int) -> dict[str, SavedImage]:
+        """A page's saved images, by address. Read once, however many places are on it."""
+        if page_id not in read:
+            read[page_id] = images_on_page(conn, page_id)
+        return read[page_id]
 
     if row.pipeline in PAGE_CHECK_TYPES:
         db_rows = conn.execute(
             f"""
             SELECT p.url_normalized AS page_url, p.title AS page_title,
+                   COALESCE(NULLIF(p.final_url, ''), p.url_normalized) AS read_at,
                    a.target_selector, a.html_snippet, a.failure_summary, a.revealed_by,
                    a.pipeline, a.engine_outcome, a.engine_evidence_json,
                    a.page_id AS page_id, a.id AS finding_id, a.status AS status
@@ -1638,18 +1655,17 @@ def _locations_for_ids(
         ).fetchall()
         # "axe:image-alt", with or without an outcome after it.
         rule = row.issue_key.partition(":")[2].partition(":")[0]
-        for_alt_text = suggestions if rule in _ALT_TEXT_RULES else None
         for raw in db_rows:
             r = normalize_finding(redact_evidence(dict(raw)) if redact else dict(raw))
-            suggested, image = "", None
-            if for_alt_text is not None:
+            suggested, address, image = "", None, None
+            if suggestions is not None and rule in _IMAGE_RULES:
                 # The saved code, not the redacted copy: an address with a
                 # part taken out would match no image.
-                address = _image_address(str(raw["html_snippet"] or ""), str(raw["page_url"]))
+                address = _image_address(str(raw["html_snippet"] or ""), str(raw["read_at"]))
                 if address is not None:
-                    page_id = int(raw["page_id"])
-                    suggested = for_alt_text.by_address.get((page_id, address), "")
-                    image = image_at(conn, page_id, address)
+                    image = images_on(int(raw["page_id"])).get(address)
+                if image is not None and rule in _ALT_TEXT_RULES:
+                    suggested = suggestions.get(image.id, "")
             detail = r["failure_summary"] or ""
             report = " ".join(str(detail).split())
             if redact and report:
@@ -1669,7 +1685,7 @@ def _locations_for_ids(
                         str(r["target_selector"]) if target == STRUCTURED_TARGET_LABEL else target
                     )
                     or None,
-                    image_url=image.address if image is not None else None,
+                    image_url=address if image is not None else None,
                     detail=(
                         bounded_summary(detail, r.get("engine_evidence_status"), maximum=240)
                         if r["pipeline"] == "alfa"
@@ -1703,7 +1719,8 @@ def _locations_for_ids(
         db_rows = conn.execute(
             f"""
             SELECT p.url_normalized AS page_url, p.title AS page_title,
-                   i.id AS image_id, i.src_url_canonical AS image_url,
+                   p.id AS page_id,
+                   i.id AS image_id, {address_sql(conn)} AS image_url,
                    i.blob_path AS image_file,
                    pi.above_fold AS above_fold, pi.position AS position,
                    pi.id AS page_image_id,
@@ -1733,9 +1750,7 @@ def _locations_for_ids(
                     finding_id=int(r["finding_id"]),
                     status=str(r["status"] or "new"),
                     page_image_id=int(r["page_image_id"]) if placements else None,
-                    suggested_alt=(
-                        suggestions.by_image.get(int(r["image_id"]), "") if suggestions else ""
-                    ),
+                    suggested_alt=(suggestions.get(int(r["image_id"]), "") if suggestions else ""),
                     image_file=r["image_file"] or None,
                 )
             )
@@ -1769,7 +1784,7 @@ def reviewed_locations(
     reviews: ScanReviews,
     *,
     redact: bool = False,
-    suggestions: AltSuggestions | None = None,
+    suggestions: Mapping[int, str] | None = None,
 ) -> ReviewedLocations:
     """Split a row's occurrences by a person's review, and locate the ones to report.
 

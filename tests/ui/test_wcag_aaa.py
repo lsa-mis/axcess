@@ -91,12 +91,13 @@ def report(seeded_db: tuple[Path, Path, int]) -> tuple[int, int]:
         # Two images with one file name in two folders, on the first page.
         store = BlobStore(blob_dir)
         for n, folder in enumerate(("news", "events")):
+            address = f"http://example.com/{folder}/banner.png"
             data = b"\x89PNG\r\n\x1a\n" + bytes([n]) * 16
             content_hash, blob_path = store.store(data, "image/png")
             image_id = repo.upsert_image(
                 conn,
                 content_hash=content_hash,
-                src_url=f"http://example.com/{folder}/banner.png",
+                src_url=address,
                 mime="image/png",
                 bytes_len=len(data),
                 width=40,
@@ -114,6 +115,9 @@ def report(seeded_db: tuple[Path, Path, int]) -> tuple[int, int]:
                 context_snippet="Banner",
                 position=10 + n,
                 above_fold=False,
+                # As a scan saves it. The code kept of this page has no images, so
+                # the server could not work the address out from it.
+                src_url=address,
             )
         conn.commit()
     finally:

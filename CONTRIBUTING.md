@@ -104,6 +104,9 @@ Other workflows:
 - CI runs Python 3.13, and ruff and mypy target 3.11 (the minimum version).
 - `pages.yml` publishes the public site, and [Releases](docs/internal/releases.md)
   covers the desktop build.
+- `security-review-reminder.yml` opens an issue on the 1st of each month, to
+  update the packages Axcess uses and run the
+  [security review](docs/internal/security-review.md).
 - The desktop app has two workflows. See
   [Desktop builds and releases](#desktop-builds-and-releases).
 
