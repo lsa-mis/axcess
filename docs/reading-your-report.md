@@ -578,13 +578,17 @@ such as 1.1.1 for an image with no alt text.
 
 **Pictures.** When a confirmed problem is an image, you see the image itself, as
 a small copy the scan saved. On **Issues Overview**, the images of the places a
-row lists are under the issue type's name. The sheet for that issue type has all
-of them, larger, in its **Image** column. There, the words above each one open
-the original on the site. A picture is a link too, except in Google Sheets,
-which drops links on pictures.
+row lists are under the issue type's name, each with its place's number. The
+sheet for that issue type has all of them, larger, in its **Image** column.
+There, the words above each one open the original on the site. A picture is a
+link too, except in Google Sheets, which drops links on pictures.
 
 - "No preview" means that there is no picture to show. The image is a drawing
-  (SVG), its file was not saved, or Axcess could not match it to its file.
+  (SVG) or very large (over 24 million pixels), its file was not saved, or
+  Axcess could not match it to its file.
+- A link opens the address the page has for the image. If the scan did not save
+  a copy of the page, it opens the address where Axcess first found the same
+  image, which can be on another page or site.
 - A white image with a see-through background is shown on dark gray, so that
   you can see it.
 - In Google Sheets, pictures do not follow their rows when you sort or filter.

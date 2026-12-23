@@ -44,6 +44,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from audit.evaluation import saved_copy
+from audit.extractor.html_images import extract_image_refs
 from audit.synthesizer.alt_compare import AltAdequacy, compare, worst
 
 ImageGroup = Literal["with_text", "missing_alt", "with_alt"]
@@ -256,74 +258,89 @@ def _scan_checks(conn: sqlite3.Connection, scan_id: int) -> dict[int, sqlite3.Ro
     return {int(r["image_id"]): r for r in rows}
 
 
-@dataclass(frozen=True)
-class AltSuggestions:
-    """One report's suggested alt texts, by image and by where each image is."""
-
-    #: By ``images.id``.
-    by_image: Mapping[int, str]
-    #: By page (``pages.id``) and the image's address, for a result that points
-    #: at the page's code and not at an image.
-    by_address: Mapping[tuple[int, str], str]
-
-
-def alt_suggestions(conn: sqlite3.Connection, scan_id: int) -> AltSuggestions:
-    """Every alt text the local AI model suggested for one report's images.
+def alt_suggestions(conn: sqlite3.Connection, scan_id: int) -> dict[int, str]:
+    """Every alt text the local AI model suggested for one report's images, by ``images.id``.
 
     For an export: the Images tab reads its rows with :func:`_scan_checks`. A
     database whose table is missing (migrations not yet applied) has none.
     """
-    by_image: dict[int, str] = {}
-    by_address: dict[tuple[int, str], str] = {}
     try:
         rows = conn.execute(
-            """
-            SELECT c.image_id, c.suggestion, pi.page_id, i.src_url_canonical
-              FROM alt_text_checks c
-              JOIN images i ON i.id = c.image_id
-              JOIN page_images pi ON pi.image_id = c.image_id
-              JOIN pages p ON p.id = pi.page_id AND p.scan_id = c.scan_id
-             WHERE c.scan_id = ? AND c.suggestion != ''
-            """,
+            "SELECT image_id, suggestion FROM alt_text_checks"
+            " WHERE scan_id = ? AND suggestion != ''",
             (scan_id,),
         ).fetchall()
     except sqlite3.OperationalError:
-        rows = []
-    for image_id, suggestion, page_id, address in rows:
-        by_image[int(image_id)] = str(suggestion)
-        by_address[(int(page_id), str(address))] = str(suggestion)
-    return AltSuggestions(by_image=by_image, by_address=by_address)
+        return {}
+    return {int(image_id): str(suggestion) for image_id, suggestion in rows}
+
+
+#: What ``images`` has for a drawing in the page's code, which has no address.
+_DRAWING = "inline-svg://"
 
 
 @dataclass(frozen=True)
 class SavedImage:
-    """An image a scan saved from one page."""
+    """An image a scan saved from a page."""
 
-    address: str
+    #: ``images.id``.
+    id: int
     #: Its file in the blob store. None for one that has none, such as a
     #: drawing in the page's code.
     file: str | None
 
 
-def image_at(conn: sqlite3.Connection, page_id: int, address: str) -> SavedImage | None:
-    """The image saved from ``address`` on one page, or None when there is none.
+@dataclass(frozen=True)
+class ImagesOnPage:
+    """One page's saved images, by the address the page itself has for each."""
 
-    For a result that points at the page's code and not at an image, as
-    ``AltSuggestions.by_address`` is: the address is the page's own, whole, so
-    an image is never matched on a guess.
+    by_address: Mapping[str, SavedImage]
+    #: The address at each place, by ``page_images.position``. A place it does
+    #: not have is one whose address is not known.
+    addresses: Mapping[int, str]
+
+
+def images_on_page(conn: sqlite3.Connection, page_id: int) -> ImagesOnPage:
+    """Which image a scan saved from each address on one page.
+
+    ``images`` keeps a file once, with the first address any scan found it at.
+    That can be another page's, or another site's: 5,150 of 11,655 places with
+    text in an image had an address on another site (counted 2026-12-23, on the
+    pages whose code was kept). So the address comes from the page's own saved
+    code. Its place there is the place saved with the image, because the scan
+    found both with the same walk
+    (:func:`audit.extractor.html_images.extract_image_refs`).
+
+    Nothing is matched on a guess. A place whose alt text is not the saved one is
+    left out, and so is an address that gave two different files. A drawing keeps
+    its marker. A scan that kept no copy of the page has only the addresses in
+    ``images`` to go by.
     """
-    row = conn.execute(
+    rows = conn.execute(
         """
-        SELECT i.src_url_canonical, i.blob_path
+        SELECT pi.position, pi.alt_text, i.src_url_canonical, i.id, i.blob_path
           FROM page_images pi
           JOIN images i ON i.id = pi.image_id
-         WHERE pi.page_id = ? AND i.src_url_canonical = ?
-         ORDER BY pi.position
-         LIMIT 1
+         WHERE pi.page_id = ?
         """,
-        (page_id, address),
-    ).fetchone()
-    return SavedImage(address=str(row[0]), file=row[1] or None) if row is not None else None
+        (page_id,),
+    ).fetchall()
+    copy = saved_copy(conn, page_id) if rows else None
+    in_code = {ref.position: ref for ref in extract_image_refs(*copy)} if copy else {}
+    found: dict[str, set[SavedImage]] = {}
+    addresses: dict[int, str] = {}
+    for position, alt, first_address, image_id, file in rows:
+        address = str(first_address)
+        if copy is not None and not address.startswith(_DRAWING):
+            ref = in_code.get(position)
+            if ref is None or ref.alt != alt:
+                continue
+            address = ref.url
+        addresses[int(position)] = address
+        found.setdefault(address, set()).add(SavedImage(id=int(image_id), file=file or None))
+    # Two files at one address: which of them an element shows is not known.
+    certain = {address: images.pop() for address, images in found.items() if len(images) == 1}
+    return ImagesOnPage(by_address=certain, addresses=addresses)
 
 
 def _scan_finding_ids(conn: sqlite3.Connection, scan_id: int) -> dict[int, int]:

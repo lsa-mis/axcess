@@ -19,16 +19,17 @@ the copy, puts it in a cell, and saves the workbook with the pictures' links.
   would look like an empty cell.
 * It is drawn afresh, so nothing else in the image's file comes along, such as
   where a photo was taken.
+* An image over 24 million pixels gets none (:data:`_MOST_PIXELS`).
 
-**The link** (:func:`save_workbook`). A picture opens the original image. Two
-things decide how:
+**The file** (:func:`save_workbook`). A picture opens the original image. Three
+things decide how it is saved:
 
-* openpyxl writes the number of a picture's link and leaves out the link
-  itself, so it would lead nowhere. The links are added to the saved file. A
-  pass that opens the workbook and saves it again, such as the draft notice,
-  has to save it here too, or the pictures lose their links. openpyxl does keep
-  a link's screen tip, so the address is kept there: it is what Excel shows
-  over a linked picture anyway.
+* openpyxl writes the number of a picture's link and not where it leads, so the
+  link would open nothing. :class:`_Writer` writes both. A pass that adds to a
+  finished workbook, such as the draft notice, has to open it with
+  :func:`open_workbook` and save it here, or the pictures lose their links.
+* openpyxl writes a file for every picture. A logo reported in 3,000 places
+  made a 55 MB workbook. Here one file serves every picture of the same image.
 * Google Sheets keeps a picture's place, size and alt text, and drops its link
   (tried 2026-12-23). So an image also needs a link in a cell.
 """
@@ -36,25 +37,31 @@ things decide how:
 from __future__ import annotations
 
 import io
-import re
+import math
 import zipfile
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from itertools import accumulate
 
+from openpyxl import load_workbook
 from openpyxl.drawing.fill import Blip
 from openpyxl.drawing.geometry import Point2D, PositiveSize2D, PresetGeometry2D, Transform2D
 from openpyxl.drawing.image import Image as SheetImage
 from openpyxl.drawing.picture import PictureFrame, PictureLocking
-from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, TwoCellAnchor
+from openpyxl.drawing.spreadsheet_drawing import (
+    AnchorMarker,
+    SpreadsheetDrawing,
+    TwoCellAnchor,
+)
 from openpyxl.drawing.text import Hyperlink
-from openpyxl.packaging.relationship import Relationship, RelationshipList
+from openpyxl.packaging.relationship import Relationship, get_dependents, get_rels_path
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 from openpyxl.utils.units import pixels_to_EMU
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
-from openpyxl.xml.constants import DRAWING_NS, REL_NS
-from openpyxl.xml.functions import fromstring, tostring
-from PIL import Image, ImageOps, ImageStat
+from openpyxl.writer.excel import ExcelWriter
+from openpyxl.xml.functions import tostring
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageStat
 
 from audit.blob_store import BlobStore
 
@@ -64,10 +71,15 @@ SHOWN_BOX = (240, 160)
 #: How many times that size the copy is saved at.
 _SHARPNESS = 2
 _JPEG_QUALITY = 85
+#: The most pixels an image can have and get a copy: a photo of 6,000 by 4,000,
+#: the largest of 9,550 images that scans had saved (2026-12-23). An image is
+#: drawn whole before it is made small, and its file does not say how much that
+#: takes: a PNG of 118 KB, 10,000 pixels a side, took 880 MB of memory.
+_MOST_PIXELS = 24_000_000
 #: From the left edge of the cell, in pixels.
 _LEFT = 6
-#: Excel's limit for a screen tip. A picture with a longer address has no link.
-_SCREEN_TIP_LIMIT = 255
+#: The size of a number beside a picture (:meth:`Picture.numbered`), in pixels.
+_NUMBER_SIZE = 13
 #: A row's height is in points, 72 to an inch.
 _POINTS_PER_PIXEL = 0.75
 # What :func:`_place_on_sheet` counts with, in points.
@@ -75,6 +87,10 @@ _PREVIEW_MARGIN = 8
 _PREVIEW_CHARACTER = 6
 _DEFAULT_ROW = 15
 
+#: The kinds of pixel that blend when an image is made small. The numbers in a
+#: palette do not, for one: they stand for colors.
+_SHRINKS_WELL = frozenset({"L", "LA", "RGB", "RGBA"})
+_BLACK = (0, 0, 0)
 _WHITE = (255, 255, 255)
 _DARK_GRAY = (51, 51, 51)
 #: Gray from 0 (black) to 255 (white). What is lighter than this on average is
@@ -104,41 +120,81 @@ class Picture:
             height=max(1, round(self.height * scale)),
         )
 
+    def numbered(self, number: int, box: tuple[int, int]) -> Picture:
+        """The copy with a number at its left, as a list has one ("1."), within ``box``.
+
+        For a cell with more than one picture, whose text is about each by
+        number. The number is drawn, because a cell's text cannot stand beside
+        a picture in it. So the picture's alt text has to say it as well.
+        """
+        words = f"{number}."
+        font = ImageFont.load_default(_NUMBER_SIZE * _SHARPNESS)
+        room = math.ceil(font.getlength(words) / _SHARPNESS) + _LEFT
+        small = self.within((box[0] - room, box[1]))
+        shown = (small.width * _SHARPNESS, small.height * _SHARPNESS)
+        # An icon can be less tall than its number.
+        height = max(small.height, _NUMBER_SIZE + 2)
+        card = Image.new("RGB", (room * _SHARPNESS + shown[0], height * _SHARPNESS), _WHITE)
+        with Image.open(io.BytesIO(self.jpeg)) as image:
+            card.paste(image.resize(shown, Image.Resampling.LANCZOS), (room * _SHARPNESS, 0))
+        # The stroke makes it bold: the library's own font has no bold. It goes
+        # outside the letters, so they start one pixel in, or it is cut off.
+        ImageDraw.Draw(card).text((_SHARPNESS, 0), words, _BLACK, font, stroke_width=1)
+        return Picture(jpeg=_as_jpeg(card), width=room + small.width, height=height)
+
+
+def _as_jpeg(image: Image.Image) -> bytes:
+    """An image as a JPEG that keeps small words sharp.
+
+    subsampling=0 keeps every pixel's color. Without it, small colored words
+    blur into what is behind them. Not optimize=True: it saves 3%, and the
+    library then fails on an image that is as detailed as noise.
+    """
+    out = io.BytesIO()
+    image.save(out, format="JPEG", quality=_JPEG_QUALITY, subsampling=0)
+    return out.getvalue()
+
 
 def small_copy(data: bytes) -> Picture | None:
     """A small copy of an image file, or None when it cannot be drawn.
 
-    None for an SVG drawing, which the image library does not draw, and for a
-    damaged file. An animation gives its first frame.
+    None for an SVG drawing, which the image library does not draw, for a
+    damaged file, and for a very large image (:data:`_MOST_PIXELS`). An
+    animation gives its first frame.
     """
     width, height = SHOWN_BOX
     saved_box = (width * _SHARPNESS, height * _SHARPNESS)
     try:
         with Image.open(io.BytesIO(data)) as source:
+            # Only the size has been read so far.
+            if source.width * source.height > _MOST_PIXELS:
+                return None
             source.seek(0)
             # A large JPEG is then read at a fraction of its size, still at
             # least twice the copy's. Other kinds of file ignore it.
             source.draft(None, (saved_box[0] * 2, saved_box[1] * 2))
             # Turned the way a browser shows it.
-            image = ImageOps.exif_transpose(source)
+            ImageOps.exif_transpose(source, in_place=True)
+            image: Image.Image = source
             if image.mode.startswith("I"):
                 # Gray in 16 bits, which would come out white.
                 image = image.point(lambda gray: gray / 256).convert("L")
+            elif image.mode not in _SHRINKS_WELL or "transparency" in image.info:
+                image = image.convert("RGBA")
+            # Made small before anything else, so that the rest needs little
+            # memory. No reducing_gap: that shortcut can blur small words.
+            image.thumbnail(saved_box, Image.Resampling.LANCZOS, reducing_gap=None)
             image = image.convert("RGBA")
-        image.thumbnail(saved_box, Image.Resampling.LANCZOS)
         flat = Image.new("RGB", image.size, _backing(image))
         flat.paste(image, mask=image.getchannel("A"))
-        out = io.BytesIO()
-        # subsampling=0 keeps every pixel's color. Without it, small colored
-        # words blur into what is behind them.
-        flat.save(out, format="JPEG", quality=_JPEG_QUALITY, subsampling=0, optimize=True)
+        jpeg = _as_jpeg(flat)
     except Exception:
         # A file from any website, and the library has an error of its own for
         # each way one can be broken. None of them may stop the report.
         return None
     scale = min(1.0, width / image.width, height / image.height)
     return Picture(
-        jpeg=out.getvalue(),
+        jpeg=jpeg,
         width=max(1, round(image.width * scale)),
         height=max(1, round(image.height * scale)),
     )
@@ -201,8 +257,9 @@ def add_picture(
 
     ``in_mac_preview`` is for the preview a Mac shows in Finder and Mail
     (:func:`_place_on_sheet`), and asks that every row above the picture has a
-    set height. Turn it off where they fit their text: the preview then leaves
-    the picture out, where it would show it beside another row.
+    set height by the time the workbook is saved. Turn it off where they fit
+    their text: the preview then leaves the picture out, where it would show it
+    beside another row.
     """
     row, column = coordinate_to_tuple(coordinate)
     top = round(below / _POINTS_PER_PIXEL)
@@ -226,13 +283,13 @@ def add_picture(
     frame.blipFill.blip = Blip()
     frame.spPr.prstGeom = PresetGeometry2D(prst="rect")
     frame.spPr.ln = None  # no outline
-    if link and len(link) <= _SCREEN_TIP_LIMIT:
-        frame.nvPicPr.cNvPr.hlinkClick = Hyperlink(tooltip=link)
+    if link:
+        # The address itself. A file has a number here, which _Writer gives it.
+        frame.nvPicPr.cNvPr.hlinkClick = Hyperlink(id=link)
     if in_mac_preview:
-        left_of_cell, top_of_cell = _place_on_sheet(ws, row, column)
+        # _place_on_sheet adds where it is.
         frame.spPr.xfrm = Transform2D(
-            off=Point2D(pixels_to_EMU(left_of_cell + _LEFT), pixels_to_EMU(top_of_cell + top)),
-            ext=PositiveSize2D(pixels_to_EMU(picture.width), pixels_to_EMU(picture.height)),
+            ext=PositiveSize2D(pixels_to_EMU(picture.width), pixels_to_EMU(picture.height))
         )
 
     image = SheetImage(io.BytesIO(picture.jpeg))
@@ -245,80 +302,132 @@ def add_picture(
     ws.add_image(image)
 
 
-def _place_on_sheet(ws: Worksheet, row: int, column: int) -> tuple[int, int]:
-    """How far a cell is from the sheet's left and top edges, in pixels.
+def open_workbook(data: bytes) -> Workbook:
+    """An .xlsx file as a workbook, for a pass that adds to it and saves it again.
 
-    A spreadsheet app goes by the cell a picture is in. The preview a Mac shows
-    in Finder and Mail (Quick Look) does not: it reads the place and the size
-    written inside the picture, which Excel also writes and openpyxl leaves
-    out, and without them it shows no picture at all. So this counts as that
-    preview does (measured on 2026-12-22): a margin around the sheet, then 8
-    pixels for each character of a column's width, where Excel has 7. Excel
-    takes no notice of it. A row's height is counted only when it is set.
+    openpyxl reads the number of a picture's link and not where it leads, so
+    each number is replaced with its address, as :func:`add_picture` has it.
     """
-    widths = sum(ws.column_dimensions[get_column_letter(n)].width for n in range(1, column))
-    heights = sum(ws.row_dimensions[n].height or _DEFAULT_ROW for n in range(1, row))
-    return (
-        round((_PREVIEW_MARGIN + widths * _PREVIEW_CHARACTER) / _POINTS_PER_PIXEL),
-        round((_PREVIEW_MARGIN + heights) / _POINTS_PER_PIXEL),
-    )
+    workbook = load_workbook(io.BytesIO(data))
+    with zipfile.ZipFile(io.BytesIO(data)) as file:
+        for ws in workbook.worksheets:
+            for drawing in ws._rels.find(SpreadsheetDrawing._rel_type):
+                listed = get_dependents(file, get_rels_path(drawing.target)).to_dict()
+                for link in filter(None, map(_link_of, ws._images)):
+                    link.id = listed[link.id].target
+    return workbook
 
 
 def save_workbook(workbook: Workbook) -> bytes:
-    """The workbook as an .xlsx file, with the links of its pictures in it.
+    """The workbook as an .xlsx file, with where its pictures' links lead in it.
 
     Use it in place of ``workbook.save`` wherever a workbook that can hold
-    pictures is saved, also when it was read from a file: openpyxl keeps a
-    picture's alt text and place, and drops its link (see the module's notes).
-    A workbook with no linked picture comes out as ``workbook.save`` writes it.
+    pictures is saved (see the module's notes). As with openpyxl's own, a
+    workbook that has pictures can be saved once: saving closes their files.
     """
-    links: dict[str, str] = {}  # each linked picture's address, by a key of our own
     for ws in workbook.worksheets:
-        for image in ws._images:
-            # None for one that openpyxl placed itself, which gives it no link.
-            frame = getattr(image.anchor, "pic", None)
-            click = frame.nvPicPr.cNvPr.hlinkClick if frame is not None else None
-            if click is not None and click.tooltip:
-                click.id = f"link{len(links) + 1}"
-                links[click.id] = click.tooltip
+        _place_on_sheet(ws)
+    workbook.properties.modified = datetime.now(UTC).replace(tzinfo=None)
     out = io.BytesIO()
-    workbook.save(out)
-    return _add_links(out.getvalue(), links) if links else out.getvalue()
-
-
-#: A sheet's list of what its pictures point at, beside the pictures' own part.
-_PICTURE_LINKS = re.compile(r"(xl/drawings)/_rels/(drawing\d+\.xml)\.rels")
-
-
-def _add_links(data: bytes, links: Mapping[str, str]) -> bytes:
-    """Add to each sheet's pictures the links that :func:`save_workbook` keyed.
-
-    A link's key becomes the next free number after the pictures' own files
-    (``rId8`` after seven), which is how Excel numbers one.
-    """
-    with zipfile.ZipFile(io.BytesIO(data)) as saved:
-        parts = {name: saved.read(name) for name in saved.namelist()}
-    number = f"{{{REL_NS}}}id"
-    for name in list(parts):
-        found = _PICTURE_LINKS.fullmatch(name)
-        if found is None:
-            continue
-        drawing = f"{found[1]}/{found[2]}"
-        pictures = fromstring(parts[drawing])
-        targets = RelationshipList.from_tree(fromstring(parts[name]))
-        for click in pictures.iter(f"{{{DRAWING_NS}}}hlinkClick"):
-            link = Relationship(
-                type="hyperlink", Target=links[click.get(number)], TargetMode="External"
-            )
-            targets.append(link)  # which numbers it
-            click.set(number, link.Id)
-        parts[name] = tostring(targets.to_tree())
-        parts[drawing] = tostring(pictures)
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as linked:
-        for name, body in parts.items():
-            linked.writestr(name, body)
+    _Writer(workbook, zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED)).save()
     return out.getvalue()
 
 
-__all__ = ["SHOWN_BOX", "Picture", "SavedPictures", "add_picture", "save_workbook", "small_copy"]
+def _link_of(image: SheetImage) -> Hyperlink | None:
+    """What a picture opens, or None. One that openpyxl placed itself has no link."""
+    frame = getattr(image.anchor, "pic", None)
+    return frame.nvPicPr.cNvPr.hlinkClick if frame is not None else None
+
+
+def _place_on_sheet(ws: Worksheet) -> None:
+    """Write where the pictures are, for the preview a Mac shows in Finder and Mail.
+
+    A spreadsheet app goes by the cell a picture is in. That preview (Quick
+    Look) does not: it reads the place and the size written inside the picture,
+    which Excel also writes and openpyxl leaves out, and without them it shows
+    no picture at all. So this counts as that preview does (measured on
+    2026-12-22): a margin around the sheet, then 8 pixels for each character of
+    a column's width, where Excel has 7. Excel takes no notice of it. A row's
+    height is counted only when it is set.
+
+    The rows are added up once for the sheet. Done again for each picture, that
+    took longer than saving the workbook when there were 3,000.
+    """
+    waiting = []
+    for image in ws._images:
+        frame = getattr(image.anchor, "pic", None)
+        if frame is not None and frame.spPr.xfrm is not None and frame.spPr.xfrm.off is None:
+            waiting.append((frame.spPr.xfrm, image.anchor._from))
+    if not waiting:
+        return
+    # How far in each column starts, and how far down each row does, in points.
+    # A corner's column and row are counted from 0.
+    columns = range(1, max(corner.col for _, corner in waiting) + 1)
+    rows = range(1, max(corner.row for _, corner in waiting) + 1)
+    widths = (ws.column_dimensions[get_column_letter(n)].width for n in columns)
+    heights = (ws.row_dimensions[n].height or _DEFAULT_ROW for n in rows)
+    left = list(accumulate((w * _PREVIEW_CHARACTER for w in widths), initial=_PREVIEW_MARGIN))
+    top = list(accumulate(heights, initial=_PREVIEW_MARGIN))
+    for place, corner in waiting:
+        place.off = Point2D(
+            pixels_to_EMU(round(left[corner.col] / _POINTS_PER_PIXEL)) + corner.colOff,
+            pixels_to_EMU(round(top[corner.row] / _POINTS_PER_PIXEL)) + corner.rowOff,
+        )
+
+
+class _Writer(ExcelWriter):  # type: ignore[misc]  # openpyxl has no types
+    """openpyxl's writer, with where a picture's link leads, and each image file once.
+
+    It replaces the two steps of openpyxl's that write pictures. They are not
+    part of its public interface, so an update of openpyxl can break this:
+    ``test_export_pictures.py`` then fails. Rejected: writing the file with
+    openpyxl and changing it afterwards, as this module did for a day. That
+    writes every copy of an image and reads them all again to leave them out.
+    """
+
+    def __init__(self, workbook: Workbook, archive: zipfile.ZipFile) -> None:
+        super().__init__(workbook, archive)
+        #: Each image file, with the first picture that shows it.
+        self._shown_by: dict[bytes, SheetImage] = {}
+
+    def _write_drawing(self, drawing: SpreadsheetDrawing) -> None:
+        """One sheet's pictures and charts, then the links of the pictures."""
+        self._drawings.append(drawing)
+        drawing._id = len(self._drawings)
+        for chart in drawing.charts:
+            self._charts.append(chart)
+            chart._id = len(self._charts)
+        links: list[Relationship] = []
+        for image in drawing.images:
+            first = self._shown_by.setdefault(image._data(), image)
+            image._id = len(self._shown_by) if first is image else first._id
+            link = _link_of(image)
+            if link is not None:
+                # openpyxl numbers a sheet's charts and pictures from 1.
+                number = len(drawing.charts) + len(drawing.images) + len(links) + 1
+                links.append(
+                    Relationship(
+                        Id=f"rId{number}", type="hyperlink", Target=link.id, TargetMode="External"
+                    )
+                )
+                link.id = f"rId{number}"
+        pictures = tostring(drawing._write())
+        drawing._rels.extend(links)
+        self._archive.writestr(drawing.path[1:], pictures)
+        self._archive.writestr(get_rels_path(drawing.path)[1:], tostring(drawing._write_rels()))
+        self.manifest.append(drawing)
+
+    def _write_images(self) -> None:
+        for data, image in self._shown_by.items():
+            self._archive.writestr(image.path[1:], data)
+
+
+__all__ = [
+    "SHOWN_BOX",
+    "Picture",
+    "SavedPictures",
+    "add_picture",
+    "open_workbook",
+    "save_workbook",
+    "small_copy",
+]

@@ -12,13 +12,14 @@ agent sheet's contract and its rules (page text only in ``scanned_`` columns,
 the reviewer's notes and a suggested alt text, scanned text never a formula);
 the sheet an issue type gets when it has more places than its row shows; what
 is a link, and the empty line between the parts of a cell; suggested alt text;
-the picture of each image listed, and its link; and what "About this file"
-says. ``test_lsa_report_texts.py`` covers the rules' short texts, and
+the picture of each image listed, its number and its link; and what "About this
+file" says. ``test_lsa_report_texts.py`` covers the rules' short texts, and
 ``test_export_pictures.py`` how a picture is made and saved.
 """
 
 from __future__ import annotations
 
+import gzip
 import io
 import json
 import re
@@ -73,6 +74,7 @@ from audit.exports.lsa_report import (
     _sheet_name,
     render_lsa_report,
 )
+from audit.exports.pictures import small_copy
 from audit.exports.redaction import redact_export, scan_locators
 from audit.occurrence_reviews import save_review
 from audit.synthesizer.findings import synthesize_findings
@@ -1622,8 +1624,31 @@ def _pictures(data: bytes, sheet: str) -> list[PlacedPicture]:
     return [picture for picture in pictures_in(data) if picture.sheet == sheet]
 
 
+def _drawn_number(picture: PlacedPicture, file: Path) -> int | None:
+    """The number drawn on a picture of ``file``, or None when it has none."""
+    copy = small_copy(file.read_bytes())
+    assert copy is not None
+    for number in (None, 1, 2, 3):
+        drawn = copy if number is None else copy.numbered(number, (210, 140))
+        if Image.open(io.BytesIO(drawn.jpeg)).tobytes() == picture.image.tobytes():
+            return number
+    raise AssertionError("not a picture of this file")
+
+
+def _keep_code(conn: sqlite3.Connection, page_address: str, code: str) -> None:
+    """The page's code, as the scan keeps it."""
+    kept = conn.execute(
+        "UPDATE pages SET rendered_html = ? WHERE url_normalized = ?",
+        (gzip.compress(code.encode()), page_address),
+    )
+    assert kept.rowcount == 1
+
+
 def _add_lost_image(conn: sqlite3.Connection, scan_id: int) -> None:
-    """One more image of the same issue type, on the first page, whose file is gone."""
+    """One more image of the same issue type, on the first page, whose file is gone.
+
+    It is the page's eighth image, so the last one listed there.
+    """
     [page_id] = conn.execute("SELECT MIN(id) FROM pages WHERE scan_id = ?", (scan_id,)).fetchone()
     image_id = repo.upsert_image(
         conn,
@@ -1692,6 +1717,8 @@ def test_issues_overview_shows_the_images_of_the_places_a_row_lists(
         f"The image at place {number}." for number in (1, 2, 3)
     ]
     assert {picture.link for picture in pictures} == {"https://example.org/sale.png"}
+    file = tmp_path / "ee" / f"{'e' * 64}.png"
+    assert [_drawn_number(picture, file) for picture in pictures] == [1, 2, 3]
     # Under the name, none over another, and all inside the row.
     below = 30.0
     for picture in pictures:
@@ -1804,6 +1831,38 @@ def test_a_row_with_no_picture_says_so_beside_rows_that_have_one(
         assert picture.preview_place[1] == pytest.approx(above + picture.top, abs=1)
 
 
+def test_a_picture_on_issues_overview_has_its_places_number(
+    tmp_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """With no number, the picture under the first was taken for the second place's."""
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 1)  # twice on its one page
+    _add_lost_image(tmp_db, scan_id)
+    # Places are listed as they were saved, so the lost one is now the second.
+    tmp_db.execute("UPDATE page_images SET id = id + 10 WHERE position = 1")
+    _review_images(tmp_db, scan_id)
+    data = _render(tmp_db, scan_id, blob_store=_saved(tmp_path, "e"))
+    [row] = _overview(_book(data))
+    listed = row["Page Link / Locations"]
+    assert "2. Image 8, farther down the page\nhttps://example.org/gone.png" in listed
+    assert "3. Image 2, farther down the page\nhttps://example.org/sale.png" in listed
+    first, second = _pictures(data, labels.LSA_SHEET_ISSUES)
+    file = tmp_path / "ee" / f"{'e' * 64}.png"
+    assert (_drawn_number(first, file), first.alt) == (1, "The image at place 1.")
+    assert (_drawn_number(second, file), second.alt) == (3, "The image at place 3.")
+
+
+def test_a_rows_only_picture_has_no_number(tmp_db: sqlite3.Connection, tmp_path: Path) -> None:
+    """Its place has none either: there is nothing to tell apart."""
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 1)
+    tmp_db.execute("DELETE FROM page_images WHERE position = 1")
+    _review_images(tmp_db, scan_id)
+    data = _render(tmp_db, scan_id, blob_store=_saved(tmp_path, "e"))
+    [row] = _overview(_book(data))
+    assert "\n\nImage 1, farther down the page\n" in row["Page Link / Locations"]
+    [picture] = _pictures(data, labels.LSA_SHEET_ISSUES)
+    assert _drawn_number(picture, tmp_path / "ee" / f"{'e' * 64}.png") is None
+
+
 def test_a_row_is_tall_enough_for_the_longest_text_beside_its_picture(
     tmp_db: sqlite3.Connection, tmp_path: Path
 ) -> None:
@@ -1859,6 +1918,104 @@ def test_a_rule_checks_image_is_shown_when_its_address_matches(
     assert sheets("axe:image-alt") == []
     places = {place["issue_key"]: place for place in _agent(book)}
     assert places["axe:image-alt"]["scanned_image_url"] is None
+
+
+def test_an_image_opens_at_the_address_its_own_page_has_for_it(
+    tmp_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """A file is stored once, with the first address any scan found it at.
+
+    In real reports that was another site's for 5,150 of the 11,655 places that
+    could be checked.
+    """
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 2)
+    elsewhere = "https://another-site.example/copied.png"
+    tmp_db.execute("UPDATE images SET src_url_canonical = ?", (elsewhere,))
+    _keep_code(
+        tmp_db,
+        "https://example.org/p0",
+        '<img src="/files/sale.png"><img src="//cdn.example/2.png">',
+    )
+    _review_images(tmp_db, scan_id)
+    data = _render(tmp_db, scan_id, blob_store=_saved(tmp_path, "e"))
+    own = [
+        "https://example.org/files/sale.png",
+        "https://cdn.example/2.png",
+        # The scan kept no copy of this page's code, so the stored one is all
+        # there is.
+        elsewhere,
+    ]
+    book = _book(data)
+    [sheet] = _issue_sheets(book)
+    assert [place["Image address"] for place in _places(book, sheet)] == own
+    for shown_on in (sheet, labels.LSA_SHEET_ISSUES):
+        assert [picture.link for picture in _pictures(data, shown_on)] == own
+    assert [place["scanned_image_url"] for place in _agent(book)] == own
+
+
+def test_an_image_its_saved_page_does_not_have_there_has_no_address(
+    tmp_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """The stored one can be another site's. The picture itself is certain."""
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 1)  # twice on its one page
+    tmp_db.execute(
+        "UPDATE images SET src_url_canonical = 'https://another-site.example/copied.png'"
+    )
+    _keep_code(tmp_db, "https://example.org/p0", '<img src="/sale.png">')  # and once in its code
+    _review_images(tmp_db, scan_id)
+    data = _render(tmp_db, scan_id, blob_store=_saved(tmp_path, "e"))
+    own = ["https://example.org/sale.png", None]
+    book = _book(data)
+    [sheet] = _issue_sheets(book)
+    assert [place["Image address"] for place in _places(book, sheet)] == own
+    for shown_on in (sheet, labels.LSA_SHEET_ISSUES):
+        assert [picture.link for picture in _pictures(data, shown_on)] == own
+    assert [place["scanned_image_url"] for place in _agent(book)] == own
+    [row] = _overview(book)
+    assert "\nImage address not saved" in row["Page Link / Locations"]
+
+
+def test_a_rule_checks_image_is_found_whoever_had_it_first(
+    tmp_db: sqlite3.Connection, rich: int, tmp_path: Path
+) -> None:
+    """Its page has the address in its code. The stored one is another site's."""
+    tmp_db.execute(
+        "UPDATE images SET src_url_canonical = 'https://another-site.example/copied.png' "
+        "WHERE src_url_canonical = 'https://example.org/banner.png'"
+    )
+    _keep_code(tmp_db, "https://example.org/", '<img class="banner" src="banner.png">')
+    _suggest_alt(tmp_db, rich, "A blue banner")
+    data = _render(tmp_db, rich, blob_store=_saved(tmp_path, "b"))
+    [place] = [place for place in _agent(_book(data)) if place["issue_key"] == "axe:image-alt"]
+    assert place["scanned_image_url"] == "https://example.org/banner.png"
+    assert place[SUGGESTED_ALT] == "A blue banner"
+    links = {picture.link for picture in pictures_in(data)}
+    assert "https://example.org/banner.png" in links
+
+
+def test_an_image_used_as_a_map_is_shown_and_gets_no_suggestion(
+    tmp_db: sqlite3.Connection, rich: int, tmp_path: Path
+) -> None:
+    """Its problem is that only a mouse can use it. A new alt text would not fix that."""
+    tmp_db.execute(
+        "UPDATE page_a11y_findings SET rule_id = 'server-side-image-map', "
+        "html_snippet = '<img src=\"banner.png\" ismap>' "
+        "WHERE scan_id = ? AND rule_id = 'image-alt'",
+        (rich,),
+    )
+    _suggest_alt(tmp_db, rich, "A blue banner")
+    data = _render(tmp_db, rich, blob_store=_saved(tmp_path, "b"))
+    book = _book(data)
+    key = "axe:server-side-image-map"
+    [place] = [place for place in _agent(book) if place["issue_key"] == key]
+    assert place["scanned_image_url"] == "https://example.org/banner.png"
+    assert place[SUGGESTED_ALT] is None
+    [sheet] = [
+        name for name in _issue_sheets(book) if name.startswith(f"{_issue_id_for(book, key)} ")
+    ]
+    assert [picture.link for picture in _pictures(data, sheet)] == [
+        "https://example.org/banner.png"
+    ]
 
 
 def test_a_redacted_copy_has_no_pictures_and_says_so(
