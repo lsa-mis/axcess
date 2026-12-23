@@ -36,13 +36,15 @@ CAPTURE = (
     + "</body></html>"
 )
 
-# Nothing in the saved copy draws the box or the dimming.
+# Nothing in the saved copy draws the box or the dimming. The dimming is an
+# element of its own, beside the body.
 _NO_BOX = f"""() => {{
   const doc = {DOC};
   if (({BOX_RECT})() !== null) return false;
-  const all = [doc.documentElement, doc.body, ...doc.body.querySelectorAll('*')];
-  return !all.some((el) => getComputedStyle(el).boxShadow.includes('100vmax')
-    || getComputedStyle(el).boxShadow.includes('rgba(0, 39, 76, 0.3)'));
+  const shown = [...doc.querySelectorAll('*')].map((el) => getComputedStyle(el))
+    .filter((look) => look.display !== 'none');
+  return !shown.some((look) => look.boxShadow.includes('100vmax')
+    || look.boxShadow.includes('rgba(0, 39, 76, 0.3)'));
 }}"""
 
 

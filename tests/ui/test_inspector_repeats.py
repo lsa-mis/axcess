@@ -1,0 +1,747 @@
+"""Repeats in the page inspector: which confirmed problem each one is the same as.
+
+One issue type can hold several different problems (the developer's question,
+2026-12-23). Here they are grey links and yellow ones, both hard to read. "If
+yes, include 2 more with the same colors" takes the rest of one kind with the
+first "yes", and rings them in the saved copy before anything is pressed. "Yes,
+but a repeat of…" lists the confirmed problems, the likeliest first, also those
+on other pages. Each has a title for the report. When a problem is taken back,
+its repeats follow, and "Undo answer" puts back all that one press changed.
+
+What the server decides (what is one kind, where repeats go) is in
+tests/unit/test_repeat_groups.py. What the outlines look like, and pressing
+them, is in test_inspector_outlines.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import pytest
+
+from audit.db.schema import connect
+from audit.occurrence_reviews import Decision, save_review, set_status
+
+from ._inspector_case import (
+    CONTRAST,
+    GREY,
+    element_status,
+    open_inspector,
+    open_manual_review,
+    rings_round,
+    seed_links,
+)
+from .test_accessibility_axe import _render_violations
+from .test_inspector_needs_review_highlight import _seed as seed_images
+from .test_inspector_review import (
+    NO,
+    NO_SERVER,
+    NOT_SAVED,
+    YES,
+    _answer,
+    _axe,
+    _drawer_button,
+    _mark_as_repeat,
+    _notes,
+    _panel,
+    _press,
+    _problem,
+    _question,
+    _repeat,
+    _reviews,
+    _said,
+    _step,
+)
+
+pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
+
+playwright_async = pytest.importorskip("playwright.async_api")
+expect = playwright_async.expect
+
+# The same page's links on a second page of the report.
+MORE_LINKS = (("team", "Team", GREY), ("jobs", "Jobs", GREY))
+
+
+async def _open(new_page: Any, live_server: tuple[str, int], page_id: int) -> Any:
+    base, scan_id = live_server
+    page = await open_inspector(new_page, base, scan_id, page_id, CONTRAST)
+    await open_manual_review(page)
+    return page
+
+
+def _finding(conn: sqlite3.Connection, link: str) -> tuple[int, int]:
+    """A link's page and occurrence."""
+    row = conn.execute(
+        "SELECT page_id, id FROM page_a11y_findings WHERE target_selector = ?", (f"#{link}",)
+    ).fetchone()
+    return int(row[0]), int(row[1])
+
+
+def _save(
+    db_path: Path, link: str, decision: Decision, *, of: str = "", title: str | None = None
+) -> None:
+    """An answer from before the page is opened, for the link with this id."""
+    conn = connect(db_path)
+    try:
+        page_id, finding_id = _finding(conn, link)
+        [scan_id] = conn.execute("SELECT scan_id FROM pages WHERE id = ?", (page_id,)).fetchone()
+        problem = conn.execute(
+            "SELECT r.id FROM occurrence_reviews r JOIN page_a11y_findings f "
+            "ON f.id = r.a11y_finding_id WHERE f.target_selector = ?",
+            (f"#{of}",),
+        ).fetchone()
+        save_review(
+            conn,
+            scan_id=scan_id,
+            page_id=page_id,
+            a11y_finding_ids=[finding_id],
+            page_image_ids=[],
+            decision=decision,
+            notes="",
+            title=title,
+            repeat_of=problem[0] if problem else None,
+        )
+    finally:
+        conn.close()
+
+
+def _stored(db_path: Path) -> dict[str, str]:
+    """What is stored for each link with an answer, by its id.
+
+    A title stays with a problem that is taken back, for when it is confirmed
+    again, and means nothing until then.
+    """
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT substr(f.target_selector, 2), r.decision,
+                   CASE r.decision WHEN 'report' THEN r.title ELSE '' END,
+                   substr(problem.target_selector, 2)
+              FROM occurrence_reviews r
+              JOIN page_a11y_findings f ON f.id = r.a11y_finding_id
+              LEFT JOIN occurrence_reviews p ON p.id = r.repeat_of
+              LEFT JOIN page_a11y_findings problem ON problem.id = p.a11y_finding_id
+             WHERE r.decision IS NOT NULL
+             ORDER BY f.id
+            """
+        ).fetchall()
+    finally:
+        conn.close()
+    said = {"report": "confirmed", "repeat": "a repeat", "not_a_problem": "not a problem"}
+    return {
+        link: (f"repeats {of}" if of else said[decision]) + (f" as “{title}”" if title else "")
+        for link, decision, title, of in rows
+    }
+
+
+def _undo(page: Any) -> Any:
+    return _panel(page).get_by_role("button", name="Undo answer", exact=True)
+
+
+def _rename(page: Any) -> Any:
+    return _panel(page).get_by_role("button", name="Change title", exact=True)
+
+
+def _title(page: Any) -> Any:
+    return _panel(page).get_by_role("textbox", name="Title for the report")
+
+
+def _title_said(page: Any) -> Any:
+    """For a screen reader: that a title was saved, or why it was not."""
+    return _panel(page).get_by_role("status").nth(2)
+
+
+async def test_a_yes_includes_the_others_of_its_kind(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """One "yes" often settles the rest of a menu. What it will include is said
+    and ringed before the press, one press takes it back, and it can be left out."""
+    db_path = seeded_db[0]
+    page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
+    include = _question(page).get_by_role("checkbox")
+    said, place = _said(page), element_status(page)
+
+    # Of the four others, the two in the same grey.
+    await expect(include).to_have_accessible_name("If yes, include 2 more with the same colors")
+    await expect(include).to_be_checked()
+    await rings_round(page, "news", "contact")
+    await _press(page, _answer(page, YES))
+    await expect(said).to_have_text("Saved 3 elements as “Partners”. 3 checked, 2 to check.")
+    assert _stored(db_path) == {
+        "partners": "confirmed",
+        "news": "repeats partners",
+        "contact": "repeats partners",
+    }
+    # On to the next one to check, past the one that was included. A screen
+    # reader hears what a "yes" would include there, in a status of its own.
+    await expect(place).to_contain_text("Flagged element 3 of 5")
+    await expect(include).to_have_accessible_name("If yes, include 1 more with the same colors")
+    await expect(_panel(page).get_by_role("status").nth(1)).to_have_text(
+        "Element 3, not checked yet. If yes, include 1 more with the same colors, ticked."
+    )
+
+    await _press(page, _undo(page))
+    await expect(said).to_have_text("Answer undone. 5 to check.")
+    await expect(place).to_contain_text("Flagged element 1 of 5")
+    assert _stored(db_path) == {}
+
+    # Unticked, an answer is about one element. It stays as the reader left it.
+    await include.uncheck()
+    await rings_round(page)
+    await _press(page, _answer(page, YES))
+    await expect(said).to_have_text("Saved element 1 as “Partners”. 1 checked, 4 to check.")
+    await expect(place).to_contain_text("Flagged element 2 of 5")
+    await expect(include).to_have_accessible_name("If yes, include 1 more with the same colors")
+    await expect(include).not_to_be_checked()
+    assert _stored(db_path) == {"partners": "confirmed"}
+
+
+async def test_no_is_about_one_element(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """That one is fine says nothing about the others, ticked or not."""
+    db_path = seeded_db[0]
+    page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
+    await expect(_question(page).get_by_role("checkbox")).to_be_checked()
+    await _press(page, _answer(page, NO))
+    await expect(_said(page)).to_have_text(
+        "Saved element 1 as not a problem. 1 checked, 4 to check."
+    )
+    await expect(element_status(page)).to_contain_text("Flagged element 2 of 5")
+    assert _stored(db_path) == {"partners": "not a problem"}
+
+
+async def test_an_included_element_keeps_its_notes_and_its_own_answer(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """One of the two others has notes, and the other got an answer from a list
+    while this page was open. Neither is written over, and only what the press
+    changed is counted, and undone."""
+    db_path = seeded_db[0]
+    page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
+    notes = _notes(page)
+    await _step(page, "Next element").click()
+    await notes.fill("Written before anyone answered.")
+    await expect(notes).to_have_accessible_description("Saved.")
+    await _step(page, "Previous element").click()
+    conn = connect(db_path)
+    try:
+        set_status(
+            conn,
+            table="page_a11y_findings",
+            finding_ids=[_finding(conn, "contact")[1]],
+            status="false_positive",
+            rationale="It is on a dark picture.",
+        )
+    finally:
+        conn.close()
+
+    await _press(page, _answer(page, YES))
+    await expect(_said(page)).to_contain_text("Saved 2 elements as “Partners”.")
+    assert _stored(db_path) == {
+        "partners": "confirmed",
+        "news": "repeats partners",
+        "contact": "not a problem",
+    }
+    assert ("#news", "repeat", "Written before anyone answered.") in _reviews(db_path)
+    await _press(page, _undo(page))
+    await expect(_said(page)).to_contain_text("Answer undone.")
+    assert _stored(db_path) == {"contact": "not a problem"}
+    assert ("#news", None, "Written before anyone answered.") in _reviews(db_path)
+
+
+async def test_the_list_saves_nothing_until_one_is_pressed(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """A press saves and moves on, so looking must be safe (SC 3.2.2 On Input,
+    Level A): a ``<select>`` changes with every arrow key."""
+    db_path = seeded_db[0]
+    page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
+    question, repeat, place = _question(page), _repeat(page), element_status(page)
+
+    # There before there is anything to choose, and it says what to do first.
+    await repeat.focus()
+    await page.keyboard.press("Enter")
+    await expect(repeat).to_have_attribute("aria-expanded", "true")
+    first = question.get_by_text("Confirm a problem first. Then you can choose it here.")
+    await expect(first).to_be_visible()
+    await page.keyboard.press("Escape")
+    await expect(first).to_be_hidden()
+    await expect(repeat).to_be_focused()
+
+    # Two problems: the grey links and the yellow ones.
+    await _press(page, _answer(page, YES))
+    await expect(place).to_contain_text("Flagged element 3 of 5")
+    await question.get_by_role("checkbox").uncheck()
+    await _press(page, _answer(page, YES))
+    await expect(place).to_contain_text("Flagged element 5 of 5")
+    before = {
+        "partners": "confirmed",
+        "news": "repeats partners",
+        "map": "confirmed",
+        "contact": "repeats partners",
+    }
+    assert _stored(db_path) == before
+
+    # On the last yellow link the yellow problem is first. The one that the
+    # keyboard is on is ringed with its repeats, so a person sees what they add to.
+    await page.wait_for_timeout(300)
+    await repeat.focus()
+    await page.keyboard.press("ArrowDown")
+    items = question.get_by_role("listitem").get_by_role("button")
+    await expect(items).to_have_text(["“Map”", "“Partners”"])
+    for key, link, ringed in (
+        (None, "“Map”", ["map"]),
+        ("ArrowDown", "“Partners”", ["partners", "news", "contact"]),
+        ("ArrowDown", "“Partners”", ["partners", "news", "contact"]),
+        ("Home", "“Map”", ["map"]),
+        ("End", "“Partners”", ["partners", "news", "contact"]),
+        ("ArrowUp", "“Map”", ["map"]),
+    ):
+        if key:
+            await page.keyboard.press(key)
+        await expect(_problem(page, link)).to_be_focused()
+        await rings_round(page, *ringed)
+    await page.keyboard.press("Escape")
+    await expect(repeat).to_be_focused()
+    await expect(repeat).to_have_attribute("aria-expanded", "false")
+    await rings_round(page)
+    # Tab goes through it in order, and out of it closes it.
+    await page.keyboard.press("Enter")
+    for link in ("“Map”", "“Partners”"):
+        await page.keyboard.press("Tab")
+        await expect(_problem(page, link)).to_be_focused()
+    await page.keyboard.press("Tab")
+    await expect(repeat).to_have_attribute("aria-expanded", "false")
+    await expect(place).to_contain_text("Flagged element 5 of 5")
+    assert _stored(db_path) == before
+
+    await _mark_as_repeat(page, "“Map”")
+    await expect(_said(page)).to_have_text("Saved element 5 as a repeat of “Map”. All 5 checked.")
+    await expect(repeat).to_be_focused()
+    await expect(repeat).to_have_attribute("aria-current", "true")
+    assert _stored(db_path) == {**before, "hours": "repeats map"}
+    # What it repeats is on the button once the message about it is gone.
+    await _step(page, "Previous element").click()
+    await _step(page, "Next element").click()
+    await expect(repeat).to_have_accessible_name("Yes, but a repeat of “Map”")
+    await expect(_said(page)).to_have_text(
+        "Element 5, checked: a repeat of “Map”. Its only repeat."
+    )
+    await rings_round(page, "map")
+    # The only problem of its kind cannot repeat itself.
+    await _step(page, "Previous element").click()
+    await _step(page, "Previous element").click()
+    await _press(page, repeat)
+    await expect(items).to_have_text(["“Partners”"])
+
+
+async def test_a_repeat_of_a_problem_on_another_page(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The same menu is on every page. A problem confirmed on one is in the list
+    on the others, with that page's address, and its repeats count from all."""
+    db_path, _, scan_id = seeded_db
+    here = seed_links(db_path, scan_id)
+    there = seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
+    _save(db_path, "team", "report", title="Grey links in the menu")
+    page = await _open(new_page, live_server, here)
+    question = _question(page)
+
+    await _press(page, _repeat(page))
+    elsewhere = question.get_by_role("list", name="On other pages")
+    await expect(elsewhere.get_by_role("listitem")).to_have_text(
+        ["“Grey links in the menu”, on /about"]
+    )
+    await _problem(page, "“Grey links in the menu”").click()
+    # A repeat takes the others of its kind with it too.
+    await expect(_said(page)).to_have_text(
+        "Saved 3 elements as repeats of “Grey links in the menu”. 3 checked, 2 to check."
+    )
+    assert _stored(db_path) == {
+        "partners": "repeats team",
+        "news": "repeats team",
+        "contact": "repeats team",
+        "team": "confirmed as “Grey links in the menu”",
+    }
+
+    # With problems on both pages, each list has its heading.
+    await expect(element_status(page)).to_contain_text("Flagged element 3 of 5")
+    await question.get_by_role("checkbox").uncheck()
+    await _press(page, _answer(page, YES))
+    await expect(element_status(page)).to_contain_text("Flagged element 5 of 5")
+    await _press(page, _repeat(page))
+    on_this_page = question.get_by_role("list", name="On this page")
+    await expect(on_this_page.get_by_role("listitem")).to_have_text(["“Map”"])
+    await expect(elsewhere.get_by_role("listitem")).to_have_count(1)
+
+    base, _ = live_server
+    await page.goto(
+        f"{base}/app/scans/{scan_id}/pages/{there}/inspect?issue=axe:{CONTRAST}",
+        wait_until="networkidle",
+    )
+    await open_manual_review(page)
+    await expect(_said(page)).to_have_text(
+        "Element 1, checked: “Grey links in the menu” and 3 repeats."
+    )
+
+
+async def test_a_title_is_used_everywhere_and_saves_by_itself(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The element's own words stand in until a person names the problem."""
+    db_path = seeded_db[0]
+    page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
+    said, title, rename = _said(page), _title(page), _rename(page)
+    await expect(rename).to_have_count(0)
+    await _press(page, _answer(page, YES))
+    await expect(element_status(page)).to_contain_text("Flagged element 3 of 5")
+
+    # Right after the answer, about the problem that it was about. The words are
+    # selected, so typing replaces them.
+    await _press(page, rename)
+    await expect(title).to_be_focused()
+    await expect(title).to_have_value("Partners")
+    await expect(title).to_have_accessible_description("It saves by itself.")
+    await rings_round(page, "partners", "news", "contact")
+    await page.keyboard.type("Grey links")
+    for _ in range(60):
+        if _stored(db_path)["partners"] == "confirmed as “Grey links”":
+            break
+        await page.wait_for_timeout(50)
+    assert _stored(db_path)["partners"] == "confirmed as “Grey links”"
+    # Enter closes it and keeps what was typed since.
+    await page.keyboard.type(" in the menu")
+    await page.keyboard.press("Enter")
+    await expect(rename).to_be_focused()
+    await expect(title).to_have_count(0)
+    await expect(said).to_have_text(
+        "Saved 3 elements as “Grey links in the menu”. 3 checked, 2 to check."
+    )
+    await expect(_title_said(page)).to_have_text("Title saved.")
+    assert _stored(db_path)["partners"] == "confirmed as “Grey links in the menu”"
+
+    # In the list, on a repeat's button, and in what is said about a repeat.
+    await _press(page, _repeat(page))
+    await expect(_problem(page, "“Grey links in the menu”")).to_be_visible()
+    await page.keyboard.press("Escape")
+    await _step(page, "Previous element").click()
+    await expect(_repeat(page)).to_have_accessible_name(
+        "Yes, but a repeat of “Grey links in the menu”"
+    )
+    await expect(said).to_have_text(
+        "Element 2, checked: a repeat of “Grey links in the menu”. One of its 2 repeats."
+    )
+
+    # From a repeat it is the same title. Emptied, the element's words are back,
+    # and they are not stored as a person's. Escape keeps what was typed too.
+    await _press(page, rename)
+    await expect(title).to_have_value("Grey links in the menu")
+    await page.keyboard.press("Backspace")
+    await expect(title).to_have_attribute("placeholder", "Partners")
+    await page.keyboard.press("Escape")
+    await expect(rename).to_be_focused()
+    await expect(said).to_have_text(
+        "Element 2, checked: a repeat of “Partners”. One of its 2 repeats."
+    )
+    await expect(_title_said(page)).to_have_text("Title saved.")
+    assert _stored(db_path)["partners"] == "confirmed"
+
+    # What may not be in a report is taken out, and that is said.
+    await _press(page, rename)
+    await page.keyboard.type("Ask pat@example.org")
+    await page.keyboard.press("Enter")
+    await expect(_title_said(page)).to_have_text(
+        "Title saved. An email address, phone number or sign-in token was taken out."
+    )
+    assert "example.org" not in _stored(db_path)["partners"]
+
+
+async def test_a_title_that_could_not_be_saved_is_kept_and_asked_about(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    db_path, _, scan_id = seeded_db
+    page = await _open(new_page, live_server, seed_links(db_path, scan_id))
+    await _press(page, _answer(page, YES))
+    await expect(element_status(page)).to_contain_text("Flagged element 3 of 5")
+
+    await page.route("**/review", lambda route: route.abort())
+    await _press(page, _rename(page))
+    await page.keyboard.type("Grey links")
+    await page.keyboard.press("Enter")
+    failed = f"Axcess could not save the title “Grey links”. {NO_SERVER}"
+    again = _panel(page).get_by_role("button", name="Save title again", exact=True)
+    await expect(_panel(page).get_by_text(failed).first).to_be_visible()
+    await expect(_title_said(page)).to_have_text(failed)
+    await expect(again).to_be_visible()
+    drawer = _drawer_button(page, "Manual review")
+    await expect(drawer).to_have_accessible_name(NOT_SAVED)
+    violations = await _axe(page, "#inspect-review-panel")
+    assert not violations, _render_violations(violations)
+
+    # Leaving asks first, in the words for a title.
+    reports = page.get_by_role("navigation", name="Breadcrumb").get_by_role(
+        "link", name="Reports", exact=True
+    )
+    await reports.click()
+    dialog = page.get_by_role("dialog", name="Leave without saving your title?")
+    await expect(dialog).to_be_visible()
+    await expect(dialog).to_have_accessible_description(
+        "Your title “Grey links” is not saved yet. If you leave, it is lost. "
+        "To keep it, stay on this page."
+    )
+    await page.keyboard.press("Escape")
+    await expect(dialog).to_be_hidden()
+    assert _stored(db_path)["partners"] == "confirmed"
+
+    await page.unroute("**/review")
+    await again.click()
+    await expect(again).to_have_count(0)
+    await expect(drawer).to_have_accessible_name("Manual review")
+    assert _stored(db_path)["partners"] == "confirmed as “Grey links”"
+
+
+async def test_repeats_follow_their_problem_and_undo_puts_all_of_it_back(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """A repeat of what is no problem would be counted with nothing. They go to
+    another problem of the same kind, or are to check again."""
+    db_path = seeded_db[0]
+    page_id = seed_links(db_path, seeded_db[2])
+    _save(db_path, "partners", "report", title="Grey links")
+    _save(db_path, "news", "repeat", of="partners")
+    _save(db_path, "contact", "report")
+    before = {
+        "partners": "confirmed as “Grey links”",
+        "news": "repeats partners",
+        "contact": "confirmed",
+    }
+    assert _stored(db_path) == before
+    page = await _open(new_page, live_server, page_id)
+    said, place = _said(page), element_status(page)
+    await expect(said).to_have_text("Element 1, checked: “Grey links” and 1 repeat.")
+
+    async def undo() -> None:
+        await _press(page, _undo(page))
+        await expect(said).to_have_text("Answer undone. 3 checked, 2 to check.")
+        await expect(place).to_contain_text("Flagged element 1 of 5")
+        assert _stored(db_path) == before
+
+    # Not a problem: its repeat goes to the other one in the same grey.
+    await _press(page, _answer(page, NO))
+    await expect(said).to_have_text(
+        "Saved element 1 as not a problem. Its 1 repeat went to “Contact”. 3 checked, 2 to check."
+    )
+    assert _stored(db_path) == {
+        "partners": "not a problem",
+        "news": "repeats contact",
+        "contact": "confirmed",
+    }
+    await undo()
+
+    # A repeat itself: its repeat comes along.
+    await _mark_as_repeat(page, "“Contact”")
+    await expect(said).to_have_text(
+        "Saved element 1 as a repeat of “Contact”. Its 1 repeat went with it. "
+        "3 checked, 2 to check."
+    )
+    assert _stored(db_path) == {
+        "partners": "repeats contact",
+        "news": "repeats contact",
+        "contact": "confirmed",
+    }
+    await undo()
+
+    # The only one left in its grey, taken away: its repeat is to check again.
+    _save(db_path, "contact", "not_a_problem")
+    before["contact"] = "not a problem"
+    await page.reload(wait_until="networkidle")
+    await open_manual_review(page)
+    await _press(page, _panel(page).get_by_role("button", name="Clear answer", exact=True))
+    await expect(said).to_have_text(
+        "Answer cleared. Its 1 repeat is back to check. 1 checked, 4 to check."
+    )
+    assert _stored(db_path) == {"contact": "not a problem"}
+    await undo()
+
+
+async def test_a_repeat_from_before_says_nothing_of_what_until_someone_does(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Until 2026-12-23 a repeat named no problem, and those are still stored."""
+    db_path = seeded_db[0]
+    page_id = seed_links(db_path, seeded_db[2])
+    _save(db_path, "partners", "report")
+    _save(db_path, "news", "repeat")
+    assert _stored(db_path) == {"partners": "confirmed", "news": "a repeat"}
+    page = await _open(new_page, live_server, page_id)
+
+    await _step(page, "Next element").click()
+    repeat = _repeat(page)
+    await expect(repeat).to_have_accessible_name("Yes, but a repeat")
+    await expect(repeat).to_have_attribute("aria-current", "true")
+    await expect(_panel(page).get_by_role("status").nth(1)).to_have_text(
+        "Element 2, checked: a repeat."
+    )
+    await expect(_rename(page)).to_have_count(0)
+
+    await _mark_as_repeat(page, "“Partners”")
+    await expect(_said(page)).to_contain_text("Saved element 2 as a repeat of “Partners”.")
+    assert _stored(db_path) == {"partners": "confirmed", "news": "repeats partners"}
+
+
+async def test_the_same_image_placed_twice_is_one_kind(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """An image has no words of its own: its alternative text names the problem."""
+    base, scan_id = live_server
+    page_id = seed_images(seeded_db[0], scan_id)
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(
+        f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect"
+        f"?issue={quote('image:informational_adequate')}",
+        wait_until="networkidle",
+    )
+    await open_manual_review(page)
+    await expect(_question(page).get_by_role("checkbox")).to_have_accessible_name(
+        "If yes, include 1 more with the same image"
+    )
+    await _press(page, _answer(page, YES))
+    await expect(_said(page)).to_have_text("Saved 2 elements as “Sale ends Friday”. All 2 checked.")
+
+
+async def test_the_section_keeps_its_height_with_the_longest_title(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The saved page is right under it. A title takes a second line in two
+    places, never in both at once, and its field takes the place of two lines."""
+    db_path = seeded_db[0]
+    longest = "The grey words of every link in the menu at the top of pages"
+    assert len(longest) == 60
+    page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
+    await _panel(page).evaluate(
+        """panel => {
+            window.__heights = [panel.offsetHeight];
+            new ResizeObserver(() => {
+                if (window.__heights.at(-1) !== panel.offsetHeight) {
+                    window.__heights.push(panel.offsetHeight);
+                }
+            }).observe(panel);
+        }"""
+    )
+    await _press(page, _answer(page, YES))
+    await expect(element_status(page)).to_contain_text("Flagged element 3 of 5")
+    await _press(page, _rename(page))
+    # The field takes no more than a title can hold.
+    await page.keyboard.type(f"{longest} and more")
+    await expect(_title(page)).to_have_value(longest)
+    await page.keyboard.press("Enter")
+    await expect(_said(page)).to_contain_text(f"Saved 3 elements as “{longest}”.")
+    await _step(page, "Previous element").click()
+    named = _repeat(page)
+    await expect(named).to_have_accessible_name(f"Yes, but a repeat of “{longest}”")
+    # All of it shows, on two lines (SC 1.4.10 Reflow, Level AA).
+    assert await named.evaluate(
+        "el => el.scrollWidth <= el.clientWidth && el.offsetHeight > 48 && el.offsetHeight < 72"
+    )
+    await _step(page, "Previous element").click()
+    await expect(_said(page)).to_contain_text(f"“{longest}” and 2 repeats.")
+    heights = await page.evaluate("window.__heights")
+    assert max(heights) - min(heights) <= 2, heights
+
+
+@pytest.mark.parametrize("width", [1280, 320])
+async def test_every_part_passes_axe_and_is_easy_to_press(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any, width: int
+) -> None:
+    """With the tick box, with the list open, and with the title's field."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
+    _save(db_path, "map", "report")
+    _save(db_path, "team", "report", title="Grey links in the menu of every page of the site")
+    page = await _open(new_page, live_server, page_id)
+    await page.set_viewport_size({"width": width, "height": 800})
+
+    async def check(what: str) -> None:
+        violations = await _axe(page, "#inspect-review-panel")
+        assert not violations, f"{what}\n{_render_violations(violations)}"
+        assert await page.evaluate("document.documentElement.scrollWidth") <= width, what
+        # Each is a 44 px target, and none is over another, but for the list,
+        # which floats (SC 2.5.5 Target Size (Enhanced), Level AAA).
+        problems = await _panel(page).evaluate(
+            """group => {
+                const list = group.querySelector('[popover]:popover-open');
+                const all = [...(list ?? group).querySelectorAll('button, input, textarea')]
+                    .filter(el => el.checkVisibility({ visibilityProperty: true }))
+                    .map(el => el.type === 'checkbox' ? el.closest('label') : el);
+                const at = el => el.getBoundingClientRect();
+                const name = el => el.textContent.trim().slice(0, 30) || el.tagName;
+                const small = all.filter(el => at(el).width < 43.5 || at(el).height < 43.5);
+                const over = all.flatMap((one, i) => all.slice(i + 1).filter(two => {
+                    const [a, b] = [at(one), at(two)];
+                    return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5
+                        && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+                }).map(two => `${name(one)} / ${name(two)}`));
+                return [...small.map(name), ...over];
+            }"""
+        )
+        assert problems == [], what
+
+    await expect(_question(page).get_by_role("checkbox")).to_be_visible()
+    await check("the tick box")
+    await _press(page, _repeat(page))
+    await expect(_question(page).get_by_role("listitem")).to_have_count(2)
+    # All of the list is in the window, below the app's own bar.
+    inside = await page.evaluate(
+        """() => {
+            const at = document.querySelector('[popover]:popover-open').getBoundingClientRect();
+            return at.left >= 0 && at.right <= innerWidth
+                && at.top >= 72 && at.bottom <= innerHeight;
+        }"""
+    )
+    assert inside
+    await check("the open list")
+    await page.keyboard.press("Escape")
+    await _press(page, _answer(page, YES))
+    await expect(element_status(page)).to_contain_text("Flagged element 5 of 5")
+    await _press(page, _rename(page))
+    await expect(_title(page)).to_be_focused()
+    await check("the title's field")
+
+
+async def test_a_list_that_could_not_load_other_pages_says_so(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The problems on other pages come with the issue type. Without them the
+    list still works for this page, says what is missing, and tries again."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
+    _save(db_path, "team", "report")
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    details = re.compile(rf"/api/scans/{scan_id}/issues/axe")
+    await page.route(details, lambda route: route.abort())
+    await page.goto(
+        f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:{CONTRAST}",
+        wait_until="networkidle",
+    )
+    await open_manual_review(page)
+    question, repeat = _question(page), _repeat(page)
+    await _press(page, repeat)
+    failed = question.get_by_text(
+        "Axcess could not load the problems confirmed on other pages. "
+        "To try again, close this list and open it again."
+    )
+    await expect(failed).to_be_visible(timeout=15000)
+    await page.keyboard.press("Escape")
+    await page.unroute(details)
+    await _press(page, repeat)
+    await expect(_problem(page, "“Team”")).to_be_visible()
+    await expect(failed).to_have_count(0)

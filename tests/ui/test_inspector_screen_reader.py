@@ -6,9 +6,10 @@ in. After each step, the stepper's status says what the element is.
 Keyboard focus coming into the saved copy goes on to the element itself,
 which then has "Flagged element N of M" as its description; Tab goes on from
 it in the page's order, and Escape goes back to where the reader was. The
-frame's name says both. A click in the copy is left where it landed. The
-label also stays inside the frame for an element at the very top or side of
-the page, where it used to be cut off.
+frame's name says both, and that Enter there opens the element's review
+(2026-12-23). A click in the copy that is on nothing flagged is left where it
+landed. The label also stays inside the frame for an element at the very top or
+side of the page, where it used to be cut off.
 """
 
 from __future__ import annotations
@@ -26,14 +27,16 @@ pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 playwright_async = pytest.importorskip("playwright.async_api")
 
 # A one-pixel heading at the top right corner, as on the page the developer
-# found the cut-off label on, then a link at the top left.
+# found the cut-off label on, then a link at the top left. The link in the text
+# is not flagged.
 CAPTURE = (
     "<!doctype html><html><head><title>Reader fixture</title></head>"
     "<body style='margin:0;font:16px/24px sans-serif'>"
     "<h5 id='status' style='position:absolute;top:0;right:0;width:1px;height:24px;"
     "overflow:hidden;margin:0'>Status messages</h5>"
     "<a id='skip' href='#main' style='position:absolute;top:0;left:0'>Skip to main content</a>"
-    "<main id='main' style='padding-top:80px'><p>Some text.</p></main></body></html>"
+    "<main id='main' style='padding-top:80px'><p>Some text with "
+    "<a id='plain' href='#main'>a link nobody flagged</a>.</p></main></body></html>"
 )
 RULE = "aria-valid-attr"
 FINDINGS = [
@@ -122,6 +125,7 @@ async def test_tab_into_the_copy_goes_to_the_element_and_escape_goes_back(
         "title",
         re.compile(
             r"^Saved copy: .+\. Tab into it goes to the flagged element\. "
+            r"Press Enter there to review it\. "
             r"Press Escape to go back to where you were\.$"
         ),
     )
@@ -196,13 +200,13 @@ async def test_tab_and_shift_tab_go_on_from_the_element_in_page_order(
 async def test_a_click_in_the_copy_stays_where_it_landed(
     live_server: tuple[str, int], new_page: Any, seeded_db: tuple[Path, Path, int], page_id: int
 ) -> None:
-    """A click on another link in the copy keeps focus on that link: only
+    """A click on a link that is not flagged keeps focus on that link: only
     keyboard focus coming in is moved to the flagged element."""
     base, _ = live_server
     page = await _inspector(new_page, base, seeded_db[2], page_id)
     copy = page.frame_locator('iframe[title^="Saved copy"]')
-    await copy.locator("#skip").click()
-    await playwright_async.expect(copy.locator("#skip")).to_be_focused()
+    await copy.locator("#plain").click()
+    await playwright_async.expect(copy.locator("#plain")).to_be_focused()
     await page.context.close()
 
 

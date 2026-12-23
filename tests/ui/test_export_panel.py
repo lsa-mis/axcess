@@ -218,8 +218,10 @@ async def test_the_count_follows_a_review_without_a_reload(
     await open_manual_review(page)
     review = page.get_by_role("group", name="The flagged element you are on")
     await review.get_by_role("button", name="Yes, confirm it").click()
-    # The first of the section's two status messages; the other is the notes'.
-    await expect(review.get_by_role("status").first).to_contain_text("as confirmed.")
+    # The first of the section's status messages, the one that shows. The two
+    # buttons are alike, so the answer includes the second as a repeat.
+    said = review.get_by_role("status").first
+    await expect(said).to_contain_text("Saved 2 elements as “Button”.")
 
     await page.go_back()
     await page.wait_for_url("**/issues/axe*")
@@ -227,7 +229,8 @@ async def test_the_count_follows_a_review_without_a_reload(
     await page.wait_for_url("**/issues")
     await _open_by_keyboard(page)
     await expect(panel).to_contain_text(
-        "A person confirmed 1 occurrence as a problem. Both files list nothing else."
+        "A person confirmed 1 occurrence as a problem. Both files list nothing else. "
+        f"Left out: 1 repeat and {counts['not_checked'] - 2} not checked yet."
     )
     assert await page.evaluate("window.__sameDocument") is True
 
