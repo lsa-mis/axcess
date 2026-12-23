@@ -729,7 +729,12 @@ def test_a_page_that_sent_the_scan_on_is_checked_where_it_ended(
         "https://shop.example/cart",
         final_url="https://shop.example/sign-in?token=abc123secretvalue",
     )
-    stayed = _page(tmp_db, scan_id, "https://shop.example/about")
+    stayed = _page(
+        tmp_db,
+        scan_id,
+        "http://shop.example/about",
+        final_url="https://shop.example/about/#main",
+    )
     _finding(tmp_db, scan_id, moved, "label", impact="critical")
     _finding(tmp_db, scan_id, private, "image-alt", impact="serious")
     _finding(tmp_db, scan_id, stayed, "region", impact="minor")
@@ -744,7 +749,8 @@ def test_a_page_that_sent_the_scan_on_is_checked_where_it_ended(
     # now, so the script does not check that one in its place (PR #99 review).
     assert places["2.1"]["page_exact"] is False
     assert "abc123secretvalue" not in brief
-    assert places["3.1"]["page"] == "https://shop.example/about"
+    # Still the page that was asked for, so its address stays as it was.
+    assert places["3.1"]["page"] == "http://shop.example/about"
     assert places["3.1"]["page_exact"] is True
     assert brief.count("the page sent the scan to another address") == 1
 
