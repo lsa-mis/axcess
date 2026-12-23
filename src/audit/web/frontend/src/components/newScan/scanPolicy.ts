@@ -1,4 +1,5 @@
 import type { LocalLoginScanPayload, NewScanPayload, ScanSettingsSnapshot } from "../../api/types";
+import scanDefaults from "../../../../../rules/scan_defaults.json";
 import { withScheme } from "../../lib/webAddress";
 import { ERRORS, NUMBERS, SUBMIT, URL_COPY } from "./copy";
 import {
@@ -26,9 +27,10 @@ export type ScanMode = "public" | "login";
 /** "form" is a problem with no single field behind it: the server said no. */
 export type FieldKey =
   | "url"
+  | "start_at"
   | "max_pages"
   | "max_depth"
-  | "static_only"
+  | "max_documents"
   | "user_agent"
   | "authorized"
   | "image_ack"
@@ -37,7 +39,7 @@ export type FieldError = { field: FieldKey; message: string };
 
 export type ScanPolicy = {
   mode: ScanMode;
-  caps: { max_pages: number; max_depth: number; rps: number; workers: number };
+  caps: { max_pages: number; max_depth: number; max_documents: number; rps: number; workers: number };
   /** The scan that runs when nothing is touched; what the default card lists. */
   defaults: ScanSettings;
   /** Settings this mode pins; the form neither shows nor sends a control for them. */
@@ -67,6 +69,7 @@ const SETTING_KEYS = [
   "skip_vlm",
   "static_only",
   "show_browser",
+  "minimize_browser",
   "scan_engine",
   "skip_interaction",
   "skip_keyboard",
@@ -76,6 +79,8 @@ const SETTING_KEYS = [
   "skip_markup",
   "skip_documents",
   "google_sign_in",
+  "max_documents",
+  "all_documents",
   "skip_visual",
   "skip_forms",
   "send_empty_forms",
@@ -87,91 +92,86 @@ const SETTING_KEYS = [
   "user_agent_choice",
 ] as const satisfies ReadonlyArray<keyof ScanSettings>;
 
+/**
+ * The scan that runs when nothing is touched. The server owns these values
+ * (`audit/rules/scan_defaults.json`; the reasons are beside
+ * `SCAN_DEFAULTS` in `src/audit/scan_defaults.py`) and this form reads
+ * the same file, so a scan started here, with `axcess scan start` or through
+ * the API is the same scan. Until 2026-12-07 the form kept its own copy, and
+ * four checks differed. Read when the app is built, not from a request, so
+ * New scan never waits for its own defaults.
+ */
 export const PUBLIC_DEFAULTS: ScanSettings = {
+  ...(scanDefaults.public as Omit<ScanSettings, "url" | "start_at" | "user_agent" | "search">),
   url: "",
-  // 2,500 pages unless the person chooses otherwise (2026-12-03, the
-  // developer's decision: keeps a scan's saved data from growing too big).
-  // It was 10,000 from 2026-11-16, 5,000 from 2026-11-14, and 2,500 before
-  // that. A scan that reaches the limit says so in its report, with the
-  // pages it found, so the limit is never hidden.
-  max_pages: 2500,
-  all_pages: false,
-  max_depth: 10,
-  rps: 2.0,
-  workers: 8,
-  include_subdomain: false,
-  whole_host: false,
-  ignore_robots: false,
-  skip_ocr: false,
-  // Deterministic OCR stays on; repeated model calls stay off. They are
-  // expert-review leads, not prerequisites for the report, and can dominate
-  // scan time.
-  skip_vlm: true,
-  static_only: false,
-  show_browser: false,
-  scan_engine: "axe",
-  skip_interaction: false,
-  skip_keyboard: false,
-  skip_responsive: false,
-  skip_semantic: true,
-  skip_focus: false,
-  // On by default: it only reads the page code, after the rule check.
-  skip_markup: false,
-  // On by default (the developer's request, 2026-11-14): it lists the files
-  // the pages link to and checks each PDF, downloading it once to this
-  // computer and keeping the result, not the file.
-  skip_documents: false,
-  // Off by default (the developer's request, 2026-11-26): it opens a Google
-  // window before the scan. Public scans only; in a sign-in scan the switch
-  // is shown but cannot be turned on (ChecksGroup).
-  google_sign_in: false,
-  skip_visual: true,
-  // On for public websites (2026-11-02, the developer's decision, after the
-  // safety review): it presses submit buttons, with nothing typed, and
-  // nothing leaves the page meanwhile (the guard's strict mode and the socket
-  // hold, docs/internal/form-error-check.md). A clear failure is Mostly
-  // sure and an unclear one Not sure (2026-11-05, the developer's decision);
-  // it is not yet validated on real forms. Off by default in a sign-in scan
-  // (LOGIN_DEFAULTS below).
-  skip_forms: false,
-  // Sending an empty form to the site is never a default: the site may act
-  // on it (a blank message emailed to someone). Chosen per scan, on a site
-  // the person owns or a test site.
-  send_empty_forms: false,
-  skip_rendered_storage: false,
-  axe_level: "AA",
-  // The current U-M standard. 2.2 is a deliberate choice, and marks the
-  // settings Customized.
-  wcag_version: "2.1",
-  // Chrome's name, as the Chromium Axcess runs, unless the person chooses
-  // otherwise (2026-11-16; userAgents.ts). Axcess's own name is a choice.
-  user_agent_choice: DEFAULT_USER_AGENT_CHOICE,
+  start_at: "",
   user_agent: "",
 };
 
-/** The login form's own defaults, on the shared shape. */
-export const LOGIN_DEFAULTS: ScanSettings = {
-  ...PUBLIC_DEFAULTS,
-  // 2,500 pages, the same default as a public scan (2026-12-03, the
-  // developer's decision; it was 10,000 from 2026-11-16). The sign-in
-  // scan's maximum (LOGIN_POLICY.caps below) stays at 10,000.
-  max_pages: 2500,
-  rps: 1,
-  // One signed-in tab per worker; a tab the site signs out sends the scan
-  // back to one tab (audit.crawler.tab_pool), so 4 costs speed at worst.
-  workers: 4,
-  // A signed-in session is the only way to reach these pages; robots.txt is
-  // written for anonymous crawlers, and the authorization checkbox is the
-  // consent that replaces it.
-  ignore_robots: true,
-  // Protected images are only read after the reviewer acknowledges where
-  // the evidence is stored, so image text reading starts off.
-  skip_ocr: true,
-  // Offered since 2026-11-16 (every setting the public form has), but off by
-  // default here: pressing a form's submit button while signed in acts as
-  // the person signed in. The public default checks forms.
-  skip_forms: true,
-};
+/**
+ * The login form's own defaults: the public ones, and only what differs.
+ * From the same file, which the server reads too (`SIGN_IN_DEFAULTS` in
+ * `src/audit/scan_defaults.py`, with the reason for each).
+ */
+export const LOGIN_DEFAULTS: ScanSettings = { ...PUBLIC_DEFAULTS, ...scanDefaults.sign_in };
+
+// The site name part of an address: after any scheme, up to the first "/"
+// or "#". A "?" stays in, since a pattern may use it (bus?.umich.edu).
+function siteName(raw: string): string {
+  return raw.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[/#]/, 1)[0] ?? "";
+}
+
+/**
+ * True when the address may name several sites with wildcards
+ * (*.bus.umich.edu, bus*.umich.edu, bus?.umich.edu, bus[12].umich.edu).
+ *
+ * Only "may": the server decides what is a pattern and whether it can be
+ * scanned (`url_policy.parse_address_pattern`), and the scope line under the
+ * field says its answer while the person types. The browser cannot read a
+ * pattern as an address (it takes "?" as the start of a query), so for one
+ * the form leaves its own address checks to the server rather than keep a
+ * second copy of the rules here (AGENTS.md, "Remove or reuse code").
+ */
+export function mayBePattern(raw: string): boolean {
+  const site = siteName(raw);
+  const ipv6 = site.startsWith("[") && site.slice(0, site.indexOf("]") + 1).includes(":");
+  return !ipv6 && /[*?[]/.test(site);
+}
+
+/** True when the address starts with "*.", which means "and its subdomains". */
+export function startsWithAnySubdomain(raw: string): boolean {
+  return siteName(raw).startsWith("*.");
+}
+
+/**
+ * The address and "Follow links to subdomains" kept in step (the developer's
+ * decision, 2026-12-10). An address that starts with "*." turns the switch
+ * on; turning the switch off takes the "*." away, so the address and the
+ * switch never say two different things. Turning the switch on leaves the
+ * address alone: a plain address with the switch on is the same scan, and
+ * adding "*." to "www.bus.umich.edu" would change which site it starts at.
+ *
+ * This is two controls for one setting, which the repo's rule on one
+ * control per job warns about (W3C COGA, "Making Content Usable",
+ * https://www.w3.org/TR/coga-usable/: one way to do one thing). The
+ * developer chose it so that a typed pattern works as people expect from
+ * file names; keeping the two in step is what stops them from disagreeing
+ * (WCAG 2.2 SC 3.2.4 Consistent Identification, Level AA).
+ *
+ * Start at is cleared when the address can no longer be a pattern, so a
+ * hidden value is never sent.
+ */
+export function withAddressRules(previous: ScanSettings, patch: Partial<ScanSettings>): ScanSettings {
+  const next = { ...previous, ...patch };
+  if (patch.url !== undefined) {
+    if (startsWithAnySubdomain(patch.url)) next.include_subdomain = true;
+    if (!mayBePattern(patch.url)) next.start_at = "";
+  }
+  if (patch.include_subdomain === false && startsWithAnySubdomain(next.url)) {
+    next.url = next.url.replace(/^(\s*(?:[a-z][a-z0-9+.-]*:\/\/)?)\*\./i, "$1");
+  }
+  return next;
+}
 
 // The address as it will be scanned: a scheme typed or not, it is completed
 // first (lib/webAddress.ts), so validation, the summary and the payloads all
@@ -188,7 +188,9 @@ export const PUBLIC_POLICY: ScanPolicy = {
   mode: "public",
   // 20,000 pages at most (2026-11-16, the developer's decision; it was
   // 10,000). Mirrors PUBLIC_MAX_PAGES in src/audit/web/scan_settings.py.
-  caps: { max_pages: 20000, max_depth: 20, rps: 50, workers: 32 },
+  // Maximum documents to download: 20,000 in both modes, as the page
+  // limit's public cap. Mirrors MAX_DOCUMENTS in scan_settings.py.
+  caps: { max_pages: 20000, max_depth: 20, max_documents: 20000, rps: 50, workers: 32 },
   defaults: PUBLIC_DEFAULTS,
   fixed: {},
   fixedNote: null,
@@ -200,6 +202,8 @@ export const PUBLIC_POLICY: ScanPolicy = {
   submitNote: SUBMIT.public.note,
   validateUrl: (raw) => {
     if (!raw.trim()) return ERRORS.urlEmpty;
+    // The server checks a pattern; see mayBePattern.
+    if (mayBePattern(raw)) return null;
     const url = parseUrl(raw);
     if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) {
       return ERRORS.urlNotHttp;
@@ -215,7 +219,7 @@ export const LOGIN_POLICY: ScanPolicy = {
   // under the public 20,000: it mirrors LocalLoginScanRequest in
   // src/audit/web/server.py and the sign-in index's own 10,000-page limit
   // (src/audit/protected/companion.py, repository.py).
-  caps: { max_pages: 10000, max_depth: 20, rps: 5, workers: 8 },
+  caps: { max_pages: 10000, max_depth: 20, max_documents: 20000, rps: 5, workers: 8 },
   defaults: LOGIN_DEFAULTS,
   // Nothing is fixed (2026-11-16, the developer's decision): the sign-in
   // form offers every setting the public form does, 1:1, and
@@ -239,6 +243,8 @@ export const LOGIN_POLICY: ScanPolicy = {
   submitNote: SUBMIT.login.note,
   validateUrl: (raw) => {
     if (!raw.trim()) return ERRORS.urlEmpty;
+    // The server checks a pattern; see mayBePattern.
+    if (mayBePattern(raw)) return null;
     const url = parseUrl(raw);
     if (!url) return ERRORS.urlNotHttp;
     if (url.protocol !== "https:") return ERRORS.urlNotHttps;
@@ -276,14 +282,15 @@ export function limitText(value: number): string {
 }
 
 /**
- * A message for Max pages or Max link depth, or null when the value is
+ * A message for one of the limits (Maximum pages, Maximum link depth,
+ * Maximum documents to download), or null when the value is
  * usable. The number field hands over `NaN` for an empty box, so "empty"
  * is its own message rather than a silent 0 or a silent default. Nothing is
  * clamped: a value outside the range is named, with the range, so the
  * reader decides what they meant.
  */
 export function limitError(
-  key: "max_pages" | "max_depth",
+  key: "max_pages" | "max_depth" | "max_documents",
   value: number,
   policy: ScanPolicy,
 ): string | null {
@@ -311,8 +318,10 @@ export function validateScan(
     const message = limitError(key, settings[key], policy);
     if (message) errors.push({ field: key, message });
   }
-  if (settings.static_only && settings.scan_engine !== "alfa") {
-    errors.push({ field: "static_only", message: ERRORS.staticWithAxe });
+  // Only while its box is on: the document check on, with a limit.
+  if (!settings.skip_documents && !settings.all_documents) {
+    const message = limitError("max_documents", settings.max_documents, policy);
+    if (message) errors.push({ field: "max_documents", message });
   }
   if (settings.user_agent_choice === CUSTOM_USER_AGENT_CHOICE) {
     const message = userAgentError(settings.user_agent);
@@ -359,10 +368,12 @@ export function toLocalLoginPayload(
   settings: ScanSettings,
   extras: { imageAck: boolean },
 ): LocalLoginScanPayload {
-  const seed = parseUrl(settings.url);
+  // A pattern goes as typed: the browser would read its "?" as a query.
+  const seed = mayBePattern(settings.url) ? null : parseUrl(settings.url);
   return {
     search: settings.search ?? null,
-    seed_url: seed ? seed.toString() : settings.url.trim(),
+    seed_url: seed ? seed.toString() : withScheme(settings.url),
+    start_at: settings.start_at,
     approved_auth_origins: [],
     authorization_acknowledged: true,
     max_pages: settings.max_pages,
@@ -375,6 +386,7 @@ export function toLocalLoginPayload(
     ignore_robots: settings.ignore_robots,
     static_only: settings.static_only,
     show_browser: settings.show_browser,
+    minimize_browser: settings.show_browser && settings.minimize_browser,
     scan_engine: settings.scan_engine,
     axe_level: settings.axe_level,
     wcag_version: settings.wcag_version,
@@ -388,6 +400,8 @@ export function toLocalLoginPayload(
     // hidden while the check is off, so a hidden "on" is never sent (the
     // server refuses the pair).
     google_sign_in: !settings.skip_documents && settings.google_sign_in,
+    max_documents: settings.max_documents,
+    all_documents: settings.all_documents,
     skip_semantic: settings.skip_semantic,
     skip_visual: settings.skip_visual,
     skip_forms: settings.skip_forms,
@@ -424,8 +438,7 @@ export type SwitchKey =
   | "vision"
   | "semantic"
   | "motion"
-  | "static_only"
-  | "show_browser";
+  | "static_only";
 
 const SWITCH_FIELDS: Record<SwitchKey, { field: keyof ScanSettings; inverted: boolean }> = {
   whole_host: { field: "whole_host", inverted: false },
@@ -445,8 +458,24 @@ const SWITCH_FIELDS: Record<SwitchKey, { field: keyof ScanSettings; inverted: bo
   semantic: { field: "skip_semantic", inverted: true },
   motion: { field: "skip_visual", inverted: true },
   static_only: { field: "static_only", inverted: false },
-  show_browser: { field: "show_browser", inverted: false },
 };
+
+/**
+ * Where the scanning browser is ("Scanning browser window", SpeedGroup):
+ * one choice, sent as two fields the API already had or extends
+ * compatibly. `show_browser` alone is "Shown"; with `minimize_browser`,
+ * "Open but minimized"; neither is "Hidden" (headless).
+ */
+export type BrowserWindow = "hidden" | "shown" | "minimized";
+
+export function browserWindow(settings: ScanSettings): BrowserWindow {
+  if (!settings.show_browser) return "hidden";
+  return settings.minimize_browser ? "minimized" : "shown";
+}
+
+export function browserWindowPatch(choice: BrowserWindow): Partial<ScanSettings> {
+  return { show_browser: choice !== "hidden", minimize_browser: choice === "minimized" };
+}
 
 export function switchField(key: SwitchKey): keyof ScanSettings {
   return SWITCH_FIELDS[key].field;
@@ -488,12 +517,12 @@ export function switchPatch(
 export type CheckGroup = "checks" | "localAi";
 export type CheckItem = { key: SwitchKey; group: CheckGroup; label: string; on: boolean };
 
-const CHECKS: ReadonlyArray<{ key: SwitchKey; group: CheckGroup; label: string; needsBrowser?: true }> = [
-  { key: "keyboard", group: "checks", label: "Keyboard traps", needsBrowser: true },
-  { key: "focus", group: "checks", label: "Focus visibility", needsBrowser: true },
-  { key: "markup", group: "checks", label: "Page code", needsBrowser: true },
-  { key: "forms", group: "checks", label: "Form errors", needsBrowser: true },
-  { key: "responsive", group: "checks", label: "Responsive & zoom", needsBrowser: true },
+const CHECKS: ReadonlyArray<{ key: SwitchKey; group: CheckGroup; label: string }> = [
+  { key: "keyboard", group: "checks", label: "Keyboard traps" },
+  { key: "focus", group: "checks", label: "Focus visibility" },
+  { key: "markup", group: "checks", label: "Page code" },
+  { key: "forms", group: "checks", label: "Form errors" },
+  { key: "responsive", group: "checks", label: "Responsive & zoom" },
   // Last of the checks, as its switch is; it needs no browser (finding a
   // page's links works in Fast scan too).
   { key: "documents", group: "checks", label: "Documents" },
@@ -510,7 +539,6 @@ export function checkInventory(settings: ScanSettings, policy: ScanPolicy): Chec
     label: check.label,
     on:
       switchOn(settings, check.key) &&
-      !(check.needsBrowser && settings.static_only) &&
       // The vision model only reviews images OCR found text in.
       !(check.key === "vision" && !switchOn(settings, "ocr")),
   }));

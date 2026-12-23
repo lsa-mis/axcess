@@ -17,23 +17,10 @@ from datetime import UTC, datetime
 
 from audit.analyzer.alfa_evidence import evidence_notice
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
-from audit.labels import REVIEW_LANE_LABELS
+from audit.labels import CHECK_LABEL, REVIEW_LANE_LABELS
 
 TOP_N = 20
 TOP_A11Y_N = 30
-
-_SOURCE_LABELS = {
-    "axe": "axe-core",
-    "alfa": "Siteimprove Alfa",
-    "semantic": "Semantic analyzer",
-    "keyboard": "Keyboard probe",
-    "responsive": "Reflow and zoom probe",
-    "focus": "Focus visibility probe",
-    "visual": "Visual analysis",
-    "protected_image": "Protected image analysis",
-    "forms": "Form error check",
-    "markup": "Page code check",
-}
 
 
 def render_markdown(scan: ExportScan, *, generated_at: datetime | None = None) -> str:
@@ -225,7 +212,7 @@ def _format_axe_block(af: ExportA11yFinding) -> list[str]:
 
 
 def _source_label(af: ExportA11yFinding) -> str:
-    return _SOURCE_LABELS.get(af.pipeline, af.pipeline or "Unknown detector")
+    return CHECK_LABEL.get(af.pipeline, af.pipeline or "Unknown check")
 
 
 def _outcome_label(af: ExportA11yFinding) -> str:

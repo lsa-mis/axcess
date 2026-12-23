@@ -2,13 +2,19 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {
+  appCommand,
+  appDataDir,
   contentSecurityPolicy,
   desktopEnvironment,
+  desktopPaths,
+  serverEnvironment,
   historyStepFor,
   isAxcessUrl,
   isSafeExternalUrl,
   nextZoomLevel,
   portableDataDir,
+  requestedScreen,
+  windowAddress,
   windowsUpdateMethod,
   zoomActionFor,
   MAX_ZOOM_LEVEL,
@@ -206,6 +212,74 @@ test("a Windows copy with an Axcess data folder beside it is portable", () => {
   assert.equal(portableDataDir({ execPath: exe, platform: "darwin", exists: has(folder) }), null);
 });
 
+test("appData is where Electron puts it on each system", () => {
+  const home = "/home/a";
+  assert.equal(appDataDir({ platform: "linux", env: {}, home }), path.join(home, ".config"));
+  assert.equal(appDataDir({ platform: "linux", env: { XDG_CONFIG_HOME: "/cfg" }, home }), "/cfg");
+  // A relative XDG_CONFIG_HOME is not one, by the XDG rule Electron follows.
+  assert.equal(
+    appDataDir({ platform: "linux", env: { XDG_CONFIG_HOME: "cfg" }, home }),
+    path.join(home, ".config"),
+  );
+  assert.equal(
+    appDataDir({ platform: "darwin", env: {}, home }),
+    path.join(home, "Library", "Application Support"),
+  );
+  assert.equal(appDataDir({ platform: "win32", env: { APPDATA: "C:/Users/a/AppData/Roaming" }, home }), "C:/Users/a/AppData/Roaming");
+});
+
+test("the window, its server and the command share one data folder", () => {
+  const given = {
+    platform: "win32",
+    env: { APPDATA: "/Roaming" },
+    home: "/Users/a",
+    execPath: path.join("/portable", "Axcess", "Axcess.exe"),
+    exists: () => false,
+  };
+  assert.deepEqual(desktopPaths({ ...given, packaged: true }), {
+    userData: path.join("/Roaming", "Axcess"),
+    portable: null,
+  });
+  const portable = path.join("/portable", "Axcess", "Axcess data");
+  const withFolder = { ...given, exists: (candidate) => candidate === portable };
+  assert.equal(desktopPaths({ ...withFolder, packaged: true }).userData, portable);
+  // A copy run from source is never portable.
+  assert.equal(desktopPaths({ ...withFolder, packaged: false }).portable, null);
+});
+
+test("a server the command starts gets the window's own environment", () => {
+  const portable = path.join("/portable", "Axcess", "Axcess data");
+  const made = serverEnvironment({
+    platform: "win32",
+    env: { APPDATA: "/Roaming", PATH: "/bin" },
+    home: "/Users/a",
+    execPath: path.join("/portable", "Axcess", "Axcess.exe"),
+    resourcesPath: path.join("/portable", "Axcess", "resources"),
+    packaged: true,
+    exists: (candidate) => candidate === portable,
+  });
+  assert.equal(made.environment.AUDIT_DATA_DIR, path.join(portable, "data"));
+  assert.equal(made.environment.AUDIT_NODE_EXECUTABLE, path.join("/portable", "Axcess", "Axcess.exe"));
+  assert.deepEqual(JSON.parse(made.environment.AUDIT_APP_COMMAND), [
+    path.join("/portable", "Axcess", "Axcess.exe"),
+  ]);
+  // A portable copy's temporary files stay in its folder, for its server too.
+  assert.equal(made.environment.TEMP, path.join(portable, "temporary files"));
+  const appImage = serverEnvironment({
+    platform: "linux",
+    env: {},
+    home: "/home/a",
+    execPath: "/tmp/.mount_x/Axcess",
+    resourcesPath: "/tmp/.mount_x/resources",
+    packaged: true,
+    appImage: "/home/a/Axcess.AppImage",
+    exists: () => false,
+  });
+  assert.equal(appImage.environment.AUDIT_DATA_DIR, path.join("/home/a", ".config", "Axcess", "data"));
+  assert.deepEqual(JSON.parse(appImage.environment.AUDIT_APP_COMMAND), ["/home/a/Axcess.AppImage"]);
+  assert.equal(appImage.environment.TEMP, undefined);
+});
+
 test("only a copy Setup installed updates in place", () => {
   const exe = path.join("/Programs", "Axcess", "Axcess.exe");
   const uninstaller = path.join("/Programs", "Axcess", "Uninstall Axcess.exe");
@@ -213,6 +287,33 @@ test("only a copy Setup installed updates in place", () => {
   assert.equal(windowsUpdateMethod({ execPath: exe, exists: () => false }), "download");
 });
 
+
+test("--open= names the screen to show", () => {
+  assert.equal(requestedScreen(["Axcess", "--open=/scans/12?a=b=c"]), "/scans/12?a=b=c");
+  assert.equal(requestedScreen(["Axcess", "--open=/a", "--open=/b"]), "/b");
+  assert.equal(requestedScreen(["Axcess", "--open="]), null);
+  assert.equal(requestedScreen(["Axcess", "--open", "/scans/12"]), null);
+  assert.equal(requestedScreen(["Axcess"]), null);
+});
+
+test("the app says how to call it again", () => {
+  const given = { execPath: "/x/axcess", appPath: "/repo/desktop", appImage: undefined };
+  assert.deepEqual(appCommand({ ...given, packaged: false }), ["/x/axcess", "/repo/desktop"]);
+  assert.deepEqual(appCommand({ ...given, packaged: true }), ["/x/axcess"]);
+  // Its contents are mounted only while it runs, so the file itself.
+  assert.deepEqual(appCommand({ ...given, packaged: true, appImage: "/home/a/Axcess.AppImage" }), [
+    "/home/a/Axcess.AppImage",
+  ]);
+  const env = desktopEnvironment({
+    userDataPath: "u",
+    electronExecutable: "e",
+    resourcesPath: "r",
+    packaged: false,
+    command: ["/x/axcess", "/repo/desktop"],
+    inherited: {},
+  });
+  assert.deepEqual(JSON.parse(env.AUDIT_APP_COMMAND), ["/x/axcess", "/repo/desktop"]);
+});
 
 test("a person can turn AI suggestions off before starting the app", () => {
   const env = desktopEnvironment({
@@ -223,4 +324,48 @@ test("a person can turn AI suggestions off before starting the app", () => {
     inherited: { AUDIT_SUGGESTIONS_ENABLED: "false" },
   });
   assert.equal(env.AUDIT_SUGGESTIONS_ENABLED, "false");
+});
+
+const ORIGIN = "http://127.0.0.1:43125";
+const serverFile = (address = ORIGIN) => () => JSON.stringify({ address, pid: 1, key: "k3y" });
+const answer = (body, ok = true, status = 200) => async () => ({ ok, status, json: async () => body });
+
+test("the window opens through a one-time link, not with the key", async () => {
+  const asked = [];
+  const address = await windowAddress({
+    origin: ORIGIN,
+    dataRoot: "/data",
+    next: "/scans/12",
+    readFile: (file) => {
+      assert.equal(file, path.join("/data", "server.json"));
+      return serverFile()();
+    },
+    request: async (url, options) => {
+      asked.push([url, options.headers["X-Access-Token"], options.body]);
+      return answer({ path: "/open?code=abc&next=%2Fapp%2F" })();
+    },
+  });
+  assert.deepEqual(asked, [[`${ORIGIN}/api/open-links`, "k3y", '{"next":"/scans/12"}']]);
+  assert.equal(address, `${ORIGIN}/open?code=abc&next=%2Fapp%2F`);
+});
+
+test("the window does not open with another backend's key or address", async () => {
+  const options = { origin: ORIGIN, dataRoot: "/data" };
+  const never = () => assert.fail("the key must not be sent");
+  await assert.rejects(
+    windowAddress({ ...options, readFile: serverFile("http://127.0.0.1:1"), request: never }),
+    /another address/,
+  );
+  await assert.rejects(
+    windowAddress({ ...options, readFile: serverFile(), request: answer({}, false, 401) }),
+    /error 401/,
+  );
+  await assert.rejects(
+    windowAddress({
+      ...options,
+      readFile: serverFile(),
+      request: answer({ path: "https://evil.example/" }),
+    }),
+    /not its own/,
+  );
 });

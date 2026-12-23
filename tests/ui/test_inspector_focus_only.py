@@ -88,7 +88,7 @@ async def test_a_skip_link_is_shown_where_it_appears_with_focus(
 
         # Asked for from the keyboard, the element is shown again and the
         # reader's focus stays on the button they used.
-        jump = page.get_by_role("button", name="Show element")
+        jump = page.get_by_role("button", name="Scroll to element")
         await jump.focus()
         # From here on, nothing may move focus: count every focus change.
         await page.evaluate(
@@ -208,20 +208,20 @@ async def test_a_link_whose_focused_look_cannot_be_read_is_said_to_be_off_screen
             "there and show it only when it has keyboard focus."
         )
         # Not highlighted, so the words are orange and stand out, and they
-        # come right after the line on what the copy is, before the copy
-        # itself (the developer's request, 2026-12-03).
+        # come right under the View bar's controls, before the copy itself
+        # (the developer's request, 2026-12-03).
         await playwright_async.expect(
             box_note(page).locator(".text-sev-major", has_text="Not highlighted.")
         ).to_be_visible()
         assert await page.evaluate(
             """() => {
                 const note = document.getElementById('inspect-box-note');
-                const saved = [...document.querySelectorAll('#inspect-panel-page p')]
-                    .find((p) => p.textContent.startsWith('A copy the scan saved.'));
+                const controls = document.querySelector('[data-view-controls]');
                 const frame = document.querySelector('#inspect-panel-page iframe');
-                return saved.nextElementSibling === note
-                    && Boolean(note.compareDocumentPosition(frame)
-                        & Node.DOCUMENT_POSITION_FOLLOWING);
+                const after = (a, b) => Boolean(
+                    a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+                return note.previousElementSibling === null
+                    && after(controls, note) && after(note, frame);
             }"""
         )
         await settled(page)

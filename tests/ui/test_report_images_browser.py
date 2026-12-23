@@ -28,9 +28,11 @@ from audit.analyzer.vlm import alt_check
 from audit.analyzer.vlm.alt_check import AltCheckInput, AltCheckResult
 from audit.web import alt_check_all
 
+from ._dialogs import escape_then_press_at_once
 from .test_accessibility_axe import _render_violations, _run_axe
 from .test_control_text_purpose import _vague_controls
 from .test_report_images import _Gate, _other_report, _photo, _set_scan_status
+from .test_table_scrollbar import _SCROLLBAR_HEIGHT
 
 pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 
@@ -209,6 +211,15 @@ async def test_the_images_table_counts_pages_and_links_each_image(
         await playwright_async.expect(row.get_by_role("cell").last).to_have_text("1")
         headers = await table.get_by_role("columnheader").all_inner_texts()
         assert headers[-1].strip() == "Pages it appears on", headers
+        # Most of the room goes to the text in the image (2026-12-08), and the
+        # alt text it is compared with is as wide (2026-12-18).
+        widths = {}
+        for name in ("Text in the image", "Current alt text", "Suggested alt text"):
+            box = await table.get_by_role("columnheader", name=name).bounding_box()
+            assert box
+            widths[name] = box["width"]
+        assert widths["Text in the image"] > widths["Suggested alt text"], widths
+        assert abs(widths["Text in the image"] - widths["Current alt text"]) <= 1, widths
         await _photo_page(page, base, scan_id)
         await playwright_async.expect(
             page.get_by_text("Text in the image", exact=True)
@@ -260,6 +271,37 @@ async def test_image_viewer_opens_and_closes(images_server: tuple[str, int], new
         await page.context.close()
 
 
+async def test_the_image_page_keeps_what_it_shows_in_its_address(
+    images_server: tuple[str, int], new_page: Any
+) -> None:
+    """Plan step 11: the larger image and the pages table's sort and search
+    are in the address, so a link (``axcess open``, a shared one) opens the
+    page as it was shown, and closing or changing them updates the address."""
+    base, scan_id = images_server
+    page = await new_page()
+    try:
+        await _photo_page(page, base, scan_id)
+        address = re.sub(r"\?.*$", "", page.url)
+
+        await page.get_by_role("button", name=re.compile(r"^View larger image")).click()
+        await page.wait_for_url(re.compile(r"[?&]view=larger(&|$)"))
+        await page.get_by_role("dialog").get_by_role("button", name="Close image viewer").click()
+        await playwright_async.expect(page.get_by_role("dialog")).to_be_hidden()
+        assert "view=larger" not in page.url
+
+        await page.goto(f"{address}?view=larger&sort=title_desc&q=nothing-matches")
+        viewer = page.get_by_role("dialog")
+        await playwright_async.expect(viewer).to_be_visible()
+        await viewer.get_by_role("button", name="Close image viewer").click()
+        expect = playwright_async.expect
+        search = page.get_by_role("searchbox", name="Search pages")
+        await expect(search).to_have_value("nothing-matches")
+        await expect(page.get_by_text("No pages match that search.")).to_be_visible()
+        await expect(page.get_by_text("Sorted by Page title, Z to A.")).to_be_visible()
+    finally:
+        await page.context.close()
+
+
 async def test_image_viewer_reopens_when_pressed_right_after_escape(
     images_server: tuple[str, int], new_page: Any
 ) -> None:
@@ -285,6 +327,30 @@ async def test_image_viewer_reopens_when_pressed_right_after_escape(
         )
         await page.wait_for_timeout(500)
         await playwright_async.expect(viewer).to_be_visible()
+    finally:
+        await page.context.close()
+
+
+async def test_image_viewer_stays_open_when_the_browser_reports_the_last_close_late(
+    images_server: tuple[str, int], new_page: Any
+) -> None:
+    """The browser says "closed" up to 70 ms after the viewer shut. A press on
+    "View larger image" in between opened it, and that report then shut it
+    (2026-12-17). Here the press always comes in between."""
+    base, scan_id = images_server
+    page = await new_page()
+    try:
+        await _photo_page(page, base, scan_id)
+        await page.get_by_role("button", name=re.compile(r"^View larger image")).click()
+        viewer = page.get_by_role("dialog")
+        await playwright_async.expect(viewer).to_be_visible()
+        await escape_then_press_at_once(page, button="View larger image")
+        await playwright_async.expect(viewer).to_be_visible()
+        # It still shuts, and stays shut, when nothing is pressed.
+        await viewer.get_by_role("button", name="Close image viewer").click()
+        await page.wait_for_timeout(500)
+        await playwright_async.expect(viewer).to_be_hidden()
+        assert "view=larger" not in page.url
     finally:
         await page.context.close()
 
@@ -336,7 +402,8 @@ async def test_image_viewer_zooms_and_scrolls_by_keyboard(
 
         # Zoomed: the region scrolls both ways and takes a Tab stop.
         await playwright_async.expect(region).to_have_attribute("tabindex", "0")
-        assert "ax-scrollbar" in (await region.get_attribute("class") or "")
+        # With the app's scroll bars: every scroll area has them (styles.css).
+        assert await page.evaluate(_SCROLLBAR_HEIGHT) == "24px"
         sizes = await region.evaluate(
             "el => [el.scrollWidth > el.clientWidth, el.scrollHeight > el.clientHeight]"
         )

@@ -206,7 +206,8 @@ class _Response:
         self.status = status
         self.ok = 200 <= status < 300
         self._body = body.encode()
-        self.headers: dict[str, str] = {}
+        # A redirect's body is where it leads.
+        self.headers: dict[str, str] = {"location": body} if 300 <= status < 400 else {}
 
     async def body(self) -> bytes:
         return self._body
@@ -269,6 +270,35 @@ def test_the_cache_remembers_http_failures_and_refuses_other_schemes() -> None:
 
     assert asyncio.run(run()) == (None, None, None)
     assert request.calls == ["https://cdn.test/missing.css"]
+
+
+def test_a_sheet_is_not_fetched_from_an_address_the_scan_may_not_load() -> None:
+    """Directly or through a redirect; a redirect elsewhere still works."""
+    from audit.protected.egress import ScanAddressRule
+
+    request = _Request(
+        {
+            "https://cdn.test/moved.css": (302, "/site.css"),
+            "https://cdn.test/site.css": (200, "a{color:red}"),
+            "https://cdn.test/private.css": (302, "http://10.0.0.1/secret.css"),
+            "http://10.0.0.1/secret.css": (200, "b{color:blue}"),
+        }
+    )
+    rule = ScanAddressRule("https://www.test/", resolver=lambda _host: ("8.8.8.8",))
+    cache = ss.SheetCache(address_rule=rule)
+
+    async def run() -> list[str | None]:
+        return [
+            await cache.get(request, url)  # type: ignore[arg-type]
+            for url in (
+                "https://cdn.test/moved.css",
+                "https://cdn.test/private.css",
+                "http://10.0.0.1/secret.css",
+            )
+        ]
+
+    assert asyncio.run(run()) == ["a{color:red}", None, None]
+    assert "http://10.0.0.1/secret.css" not in request.calls
 
 
 def test_an_oversized_fetched_sheet_is_refused() -> None:

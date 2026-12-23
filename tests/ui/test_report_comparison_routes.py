@@ -99,6 +99,7 @@ def test_comparison_api_does_not_read_protected_baseline(
 def test_comparison_api_requires_configured_ingress_token(
     seeded_db: tuple[Path, Path, int],
     monkeypatch: pytest.MonkeyPatch,
+    access_checks_on: None,
 ) -> None:
     _, current = _pair(seeded_db)
     monkeypatch.setenv("AUDIT_ACCESS_TOKEN", "comparison-test-token")

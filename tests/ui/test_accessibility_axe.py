@@ -1055,17 +1055,129 @@ async def test_running_scan_shows_factual_pipeline_progress(
                 exact=True,
             )
         ).to_be_visible()
+        # Both are in the address (plan step 11), so a reload or a link
+        # keeps the details open and the updates paused.
+        assert re.search(r"[?&]details=shown(&|$)", page.url), page.url
+        assert re.search(r"[?&]updates=paused(&|$)", page.url), page.url
 
         # A page limit smaller than the pages found is the total: 7 of a
         # 10-page limit is 70%, not 7 of 12 found (58%) (2026-11-25).
         payload["coverage"]["page_limit"] = 10
         await page.reload(wait_until="networkidle")
+        await playwright_async.expect(
+            page.get_by_role("button", name="Hide details", exact=True)
+        ).to_be_visible()
+        await playwright_async.expect(
+            page.get_by_text(
+                "Live updates paused. The scan continues in the background.",
+                exact=True,
+            )
+        ).to_be_visible()
         await playwright_async.expect(page.get_by_text("70%", exact=True)).to_be_visible()
         await playwright_async.expect(
             page.get_by_text(
                 "checked · 7 of 10 pages (the page limit), 12 found so far", exact=True
             )
         ).to_be_visible()
+    finally:
+        await page.context.close()
+
+
+async def test_a_scan_waiting_for_its_connection_says_why_and_what_next(
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """A scan held because its site stopped answering says so, not "Scanning".
+
+    The heading, a note with the site, how often it is checked and that no
+    page is lost, the time left, and both steps "Paused" (report 25,
+    2026-12-10, lost its Wi-Fi and failed 508 pages before this existed).
+    """
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    response = await page.request.get(f"{base}/api/scans/{scan_id}")
+    assert response.ok
+    payload = await response.json()
+    payload.update(
+        {
+            "seed_url": "https://bus.umich.edu/",
+            "status": "running",
+            "waiting_for_connection": True,
+            "coverage": {**payload["coverage"], "page_limit": None},
+            "progress": {
+                "stage": "waiting_for_connection",
+                "discovered": 40,
+                "completed": 10,
+                "pending": 30,
+                "leased": 0,
+                "failed": 0,
+                "images_seen": 0,
+                "rendered_pages": 10,
+                "static_pages": 0,
+                "eta": {
+                    "state": "waiting",
+                    "min_seconds": None,
+                    "max_seconds": None,
+                    "based_on_pages": 10,
+                },
+                "connection": {
+                    "host": "bus.umich.edu",
+                    "since": "2026-12-10T21:00:58+00:00",
+                    "check_every_seconds": 10,
+                },
+                "in_flight_pages": [],
+                "recent_pages": [],
+                "page_checks": [],
+            },
+        }
+    )
+
+    async def serve_waiting_scan(route: Any) -> None:
+        await route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
+
+    await page.route(f"**/api/scans/{scan_id}", serve_waiting_scan)
+    try:
+        await page.goto(f"{base}/app/scans/{scan_id}", wait_until="networkidle")
+        await playwright_async.expect(
+            page.get_by_role("heading", name="Waiting for the connection", level=2)
+        ).to_be_visible()
+        await playwright_async.expect(
+            page.get_by_text(
+                "Axcess cannot reach bus.umich.edu, so the scan is paused. "
+                "The internet connection may be lost.",
+                exact=True,
+            )
+        ).to_be_visible()
+        await playwright_async.expect(
+            page.get_by_text(re.compile(r"^Axcess checks every 10 seconds and goes on by itself"))
+        ).to_contain_text("Pages, images and documents that did not load will be tried again.")
+        await playwright_async.expect(
+            page.get_by_text(re.compile(r"^Time left: Not"))
+        ).to_have_text("Time left: Not known while the scan waits for the connection")
+        steps = page.get_by_role("list", name="Scan steps").get_by_role("listitem")
+        await playwright_async.expect(steps.nth(0)).to_contain_text("Find pages: Paused")
+        current = page.locator('[aria-current="step"]')
+        await playwright_async.expect(current).to_have_count(1)
+        await playwright_async.expect(current).to_contain_text("Check pages: Paused")
+        await playwright_async.expect(current).to_contain_text(
+            "10 checked · paused until the connection is back"
+        )
+        # Stop scan stays the one way to end it.
+        await playwright_async.expect(
+            page.get_by_role("button", name="Stop scan", exact=True)
+        ).to_be_visible()
+        # The visually hidden status says it once, in the same words.
+        await playwright_async.expect(
+            page.locator('[role="status"][aria-atomic="true"]')
+        ).to_contain_text("Scan paused: Axcess cannot reach bus.umich.edu.")
+        violations = await _run_axe(page)
+        assert not violations, _render_violations(violations)
+        # No sideways scrolling on a phone (SC 1.4.10 Reflow, Level AA).
+        await page.set_viewport_size({"width": 320, "height": 900})
+        overflow = await page.evaluate(
+            "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+        )
+        assert overflow <= 0, overflow
     finally:
         await page.context.close()
 
@@ -1872,8 +1984,19 @@ async def test_landmark_guidance_gives_mac_and_windows_steps(
             "s => s.scrollWidth > s.clientWidth + 1).length"
         )
         assert overflow == 0
+    # The open guidance is in the address (plan step 11): that address
+    # opens it, and closing it takes it out.
+    assert re.search(r"[?&]guidance=open(&|$)", page.url), page.url
     await page.keyboard.press("Escape")
     await playwright_async.expect(guidance).to_be_focused()
+    assert "guidance=open" not in page.url
+    if width == 1280:
+        await page.goto(
+            f"{base}/app/scans/{scan_id}/issues/"
+            f"{LANDMARK_ISSUE_KEY.replace(':', '%3A')}?guidance=open",
+            wait_until="networkidle",
+        )
+        await playwright_async.expect(dialog).to_be_visible()
 
 
 async def test_pages_visited_list_says_which_pages_failed_and_passes_axe(

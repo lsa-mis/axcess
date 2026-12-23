@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import dataclass, field
+from typing import Any
 
 import httpx
 import pytest
 
-from audit.analyzer.alfa import AlfaAvailability, AlfaResult
+from audit.analyzer.alfa import AlfaAvailability
 from audit.analyzer.axe import tags_for_level
 from audit.crawler import orchestrator
 from audit.crawler.orchestrator import CrawlConfig, _ensure_scan, config_json_for_scan, run_crawl
@@ -164,22 +164,6 @@ def test_an_owned_old_row_keeps_22(tmp_db: sqlite3.Connection) -> None:
     assert _stored_version(tmp_db, scan_id) == "2.2"
 
 
-@dataclass
-class _RecordingAlfa:
-    versions: list[str] = field(default_factory=list)
-
-    async def run(self, url: str, *, level: str, version: str) -> AlfaResult:
-        self.versions.append(version)
-        return AlfaResult(
-            url=url,
-            status=200,
-            findings=(),
-            failed_total=0,
-            cant_tell_total=0,
-            truncated=False,
-        )
-
-
 def _site(request: httpx.Request) -> httpx.Response:
     if request.url.path == "/robots.txt":
         return httpx.Response(404)
@@ -235,15 +219,24 @@ async def test_the_engines_run_the_scan_version(
     monkeypatch.setattr(orchestrator, "alfa_availability", lambda: AlfaAvailability(True))
     if existing_config is not None:
         _interrupted_scan(tmp_db, existing_config)
-    alfa = _RecordingAlfa()
+    # Every rule engine (axe, and Alfa's worker in the scan browser's tab)
+    # is built from the config ``build_page_checks`` gets, so recording
+    # its version records the version they run.
+    seen: list[str] = []
+    real_build = orchestrator.build_page_checks
+
+    async def recording_build(config: CrawlConfig, *args: Any, **kwargs: Any) -> Any:
+        seen.append(config.wcag_version)
+        return await real_build(config, *args, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "build_page_checks", recording_build)
     async with httpx.AsyncClient(transport=httpx.MockTransport(_site)) as client:
         summary = await run_crawl(
             tmp_db,
             _static_alfa_config(wcag_version=requested),
             http_client=client,
-            alfa_analyzer=alfa,
         )
-    assert alfa.versions and set(alfa.versions) == {expected}
+    assert seen == [expected]
     assert _stored_version(tmp_db, summary.scan_id) == expected
 
 

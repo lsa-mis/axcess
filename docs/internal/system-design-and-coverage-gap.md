@@ -384,9 +384,8 @@ the Issues view unifies them at read time via
 ### 5.1 Crawl
 
 ```
-  $ uv run audit crawl https://example.com/section/ \
-      --max-pages 500 --use-js \
-      --semantic-criteria 2.4.4
+  $ uv run axcess scan start https://example.com/section/ \
+      --max-pages 500
 ```
 
 Or via the UI: **Scans → New scan**. The orchestrator persists the

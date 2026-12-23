@@ -97,9 +97,10 @@ server, you run Ollama or a llama.cpp server yourself.
   the desktop app's private AI service. If you run your own Ollama, install a
   model with `ollama pull <model>`. `AUDIT_VLM_MODEL` picks a different image
   model.
-- **Want the AI checks off?** Leave the switches off. On the command line they
-  are on by default, so pass `--skip-vlm --skip-semantic --skip-visual`. Image
-  findings are still created from OCR text and the alt text comparison.
+- **Want the AI checks off?** Leave the switches off. They are off by default
+  on the command line too; `--check-vlm --check-semantic --check-visual` turns
+  them on. Image findings are still created from OCR text and the alt text
+  comparison.
 
 If the AI service can't be reached when a scan starts, Axcess logs a warning
 and continues without those checks.
@@ -192,10 +193,8 @@ changed between these reports** on Compare reports.
   and share a start address. Old `/diff` links open What changed.
 - **A panel of Compare reports is blank.** Behind a reverse proxy, the
   proxy may block frames. See [Hosting](./hosting.md#framing-headers-behind-a-proxy).
-- **The command-line image diff.** `audit crawl` picks the earlier scan for
-  its image findings by itself, and ignores the port on `localhost` addresses.
-  To choose it yourself, pass `--compare-to <id>` to `audit crawl` or
-  `audit synthesize`.
+- **Comparing from a terminal.** `axcess report compare <new id>` compares
+  with the report before it; add `--earlier <id>` to choose the earlier one.
 
 ## Old "running" scans clutter the list
 
@@ -222,6 +221,17 @@ The review app is a React build that Axcess serves from `/app/`. Run
 `make frontend-build` again after changing frontend code, then hard refresh
 the browser. For quicker iteration, `make frontend-dev` runs the Vite
 development server on port 5173 and passes API calls to Axcess on port 8765.
+Open it with `uv run axcess open --dev`.
+
+### The browser says "Axcess did not open"
+
+This browser has not used a one-time link since Axcess last started. Run
+`uv run axcess open` in the Axcess folder. For a browser other than your usual
+one, add `--link` and open the link it prints. A link works once, for 10
+minutes. The browser then stays let in until Axcess stops.
+
+The same page appears if you start the server with `uvicorn` directly. Start it
+with `make run` or `uv run audit serve`, which make the key it needs.
 
 ### The axe-core UI tests fail after my change
 

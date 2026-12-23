@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import ipaddress
 import json
 import re
 import secrets
@@ -26,7 +25,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from audit import evaluation
-from audit.ai.model_client import endpoint_from_settings
+from audit.ai.model_client import endpoint_from_settings, loopback_url
 from audit.ai.state import ai_enabled
 from audit.config import Settings
 from audit.crawler import url_policy
@@ -269,7 +268,7 @@ def build_protected_router(
                     "irreversibly revoke each report's evidence key."
                 ),
             )
-        if body.allow_local_ai and not _is_loopback_ollama_url(settings.ollama_base_url):
+        if body.allow_local_ai and loopback_url(settings.ollama_base_url) is None:
             raise HTTPException(
                 status_code=422,
                 detail="Protected local AI requires a loopback-only Ollama endpoint.",
@@ -1273,7 +1272,15 @@ def _protected_work_config(config: CrawlConfig, *, allow_local_ai: bool) -> dict
     # configure one today; removing it explicitly keeps that true if they do.
     work_config.pop("search", None)
     if allow_local_ai:
-        work_config["vlm_base_url"] = config.vlm_base_url
+        # Pinned to a literal loopback address (``loopback_url``): the
+        # companion connects to the address it is sent, as sent, and accepts
+        # only a literal one, so ``localhost`` is never looked up again. Not
+        # with a socket, where the address is only the request's Host header.
+        work_config["vlm_base_url"] = (
+            config.vlm_base_url
+            if config.model_socket
+            else loopback_url(config.vlm_base_url) or config.vlm_base_url
+        )
         work_config["vlm_model"] = config.vlm_model
         # Which request format the service speaks ("ollama" or "llama_cpp").
         work_config["model_backend"] = config.model_backend
@@ -1352,32 +1359,3 @@ def _companion_public_origin(settings: Settings) -> str:
             status_code=503,
             detail="Protected scans require a configured public HTTPS companion origin.",
         ) from exc
-
-
-def _is_loopback_ollama_url(value: str) -> bool:
-    """Accept only a literal loopback Ollama endpoint.
-
-    The companion uses the same literal address when it opens httpx.
-    Rejecting hostnames avoids a validate-then-re-resolve DNS-rebinding gap
-    for protected page image bytes.
-    """
-    try:
-        parsed = urlsplit(value)
-        host = parsed.hostname
-        _ = parsed.port
-    except ValueError:
-        return False
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not host
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-        or parsed.path not in {"", "/"}
-    ):
-        return False
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False

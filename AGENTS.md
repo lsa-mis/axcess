@@ -130,6 +130,17 @@ other Asana project on behalf of this repo.
 - `src/audit/db/` owns SQLite migrations, transactions, repositories, and the
   resumable queue.
 - `src/audit/web/server.py` is the FastAPI app and existing `/api/*` surface.
+- `src/audit/actions/` is the action catalogue (`catalogue.py`), the client
+  that runs an action on the server (`client.py`), the plain output
+  (`plain.py`) and the `axcess` command generated from them (`command.py`).
+  `window.py` is `axcess open`, and `mcp_tools.py` is `axcess mcp`: the same
+  actions as tools for an outside AI agent.
+  Add an action to the catalogue only; the command follows. Routes that are
+  not actions are listed in `other_routes.py`, with the reason.
+  `background.py` starts a server without a window when none runs.
+- `src/audit/installed_app.py` finds the desktop app around the packaged
+  `axcess` and asks it for its data folder; `src/audit/terminal_command.py`
+  adds the command to the person's terminal. See `docs/desktop-app.md`.
 - `src/audit/web/issues.py` is the canonical unified-issue projection.
 - `src/audit/web/frontend/` is the Vite/React UI; keep its types synchronized
   with API responses.
@@ -156,7 +167,39 @@ Existing product constraints are load-bearing:
 - Hosted/LAN use must remain private-network or access-gated. This crawler
   must never be exposed as an unrestricted public URL.
 
-## Per-report MCP conversation: target design
+## The `axcess` command and the agent (MCP) server
+
+Decided by the developer on 2026-12-04; the plan and its progress are in
+`docs/internal/command-line-and-agents-plan.md`.
+
+1. A person at a terminal and an outside AI agent can do **everything the
+   app window can do**, through the `axcess` command and the `axcess mcp`
+   server. That includes starting and stopping scans, changing statuses,
+   manual checks, deleting reports and exports.
+2. Both reach the app's server (`/api/*`) through the action catalogue in
+   `src/audit/actions/`. They never read or write the database themselves,
+   and neither copies the other: each action is described once and both
+   are generated from it. A new server route goes in the catalogue, or in
+   its list of routes left out with a reason, in the same change.
+3. The outside agent's MCP tools are **not** limited to read-only. The
+   person confirms tool calls in their own agent client, not in Axcess.
+   Do not put the in-app chat's limits below back on them.
+4. Reports made with a sign-in reach the command and MCP **only after the
+   person turns that on**. The server enforces it, not the client.
+5. Text from scanned pages in any result (page text, OCR text, page code,
+   selectors, addresses) is untrusted data and is marked as such, because
+   an agent may act on what it reads.
+6. `axcess open` opens the app window at Axcess's own addresses only,
+   never an outside URL, and there is no `axcess://` link scheme.
+7. The command and MCP prove their right to the server with its
+   per-launch key, never by being on the same computer (security review
+   2026-12-03, H1). Record what they change in the security event log.
+
+## Per-report chat inside the app: target design
+
+The in-app chat is a different feature from the outside agent's MCP server
+above. It keeps the read-only, report-scoped design below unless the person
+approves more (developer, 2026-12-04).
 
 The desired feature is a brief, evidence-grounded conversation attached to a
 single accessibility report. It is **not implemented yet**. Build it
@@ -185,9 +228,9 @@ an external model.
 ### MCP server boundary
 
 Add a dedicated transport/service (for example `src/audit/mcp_server.py`),
-not MCP endpoints scattered through `server.py`. Its default capability set
-is read-only and every tool takes a `scan_id` or receives one from a
-server-side session scope:
+not MCP endpoints scattered through `server.py`. The in-app chat's
+capability set is read-only and every tool takes a `scan_id` or receives
+one from a server-side session scope:
 
 | Tool | Purpose | Required guard |
 | --- | --- | --- |
@@ -198,12 +241,14 @@ server-side session scope:
 | `get_coverage_and_limitations` | Enabled/skipped methods and manual-review caveats. | Always include when discussing report completeness. |
 | `compare_reports` | Explicit opt-in diff between two reports of the same normalized scope. | Exact two IDs, no implicit comparison. |
 
-Do not expose raw SQL, arbitrary filesystem paths, arbitrary URLs, the
-access-token value, or a general HTTP-fetch tool through MCP. Do not make
-`set_status`, `create_scan`, deletion, or export MCP tools in the first
-release. If write tools are later added, require a dedicated authenticated
-application endpoint, an explicit confirmation token bound to the exact
-record IDs and requested transition, and an audit record with actor identity.
+Do not expose raw SQL, arbitrary filesystem paths, the access-token value,
+or a general HTTP-fetch tool through any MCP server; the only outside
+address an agent may give is a scan's starting address, as in New scan. Do
+not give the in-app chat `set_status`, `create_scan`, deletion, or export
+tools in its first release. If write tools are later added to it, require a
+dedicated authenticated application endpoint, an explicit confirmation
+token bound to the exact record IDs and requested transition, and an audit
+record with actor identity.
 
 The MCP layer must reuse repository/query functions rather than duplicate SQL
 where possible: `issues.list_issues`, `issues.get_issue_detail`,
@@ -346,6 +391,19 @@ version an install downloads.
 8. Include failure behavior for no configured chat provider, unavailable MCP
    server, model timeout, malformed tool output, and deleted scan. Existing
    report browsing must remain usable in every one of these cases.
+9. Remove or reuse code before you add it. When two paths should behave
+   the same (a sign-in scan and a public scan, two screens), make them
+   share one piece of code, and delete the copy. Do not add a special case
+   that keeps two copies in step: the copy is the bug, and the next change
+   will miss it again. Example: the sign-in scan builds its page checks by
+   hand in `server.py`, apart from the orchestrator's. Once that copy left
+   out Click-Through, so sign-in scans recorded every page as checked and
+   reached no page states (see `create_shared_js_fetcher`). On 2026-12-01
+   the start-up log still described the orchestrator's unused copy and
+   said Alfa checked page loads only, while it checked page states too.
+   If sharing the code is a large change, say so and propose it; do not
+   patch around it. This holds for the frontend as well (see "Reuse before
+   you build").
 
 ## Interface language
 
@@ -550,13 +608,26 @@ The agent skills are not part of these gates. They have their own check,
 Use `make test` when the change crosses crawler, storage, or UI boundaries.
 Do not run external crawls, pull models, or expose a network listener without
 the user's approval. For local development, `make run` serves the existing UI
-at `http://127.0.0.1:8765/app/`; production/LAN hosting must follow
+at `http://127.0.0.1:8765/app/`, to a browser that has opened its one-time
+link (`uv run axcess open` opens it again; `--link` only prints the link);
+production/LAN hosting must follow
 `docs/hosting.md` and use `AUDIT_ACCESS_TOKEN`.
 
 ## Permissions
 
 Do without asking: read anything; create/edit files in this repo; delete
 **tracked, committed** files (recoverable from git history).
+
+**Never overload the developer's computer.** It is their working machine,
+often running a real scan at the same time. Before any local run that
+opens browser windows or starts many browsers, scans, workers or servers
+(load tests, worker-count checks, repeated end-to-end scans, Shown or
+minimized browser runs), ask first: say what will run, how many windows
+and processes, and for how long. Run one at a time, the smallest size
+that answers the question, never a batch in a loop. Stop everything you
+started as soon as it has answered. (The developer's rule, 2026-12-15,
+after a worker-count test opened dozens of browser windows and slowed
+their computer during their own scan.)
 
 Ask first: `rm` or edits outside this repo; discarding uncommitted work
 (`git checkout .`, `git clean -fd`, `git reset --hard`, `stash drop`) - note
@@ -572,6 +643,35 @@ report that instead of working around it.** State what you **verified** (ran it,
 saw the output) separately from what you **assumed**. Do not report a task
 complete on the basis of code you did not run. Until the tests run before a
 merge (see Verification), report a change as built but not yet tested.
+
+## Finish the task
+
+Decided by the developer on 2026-12-10, after agents more than once did
+half of a task, reported what they had done, and stopped without saying
+whether the task was finished.
+
+1. **Finish by default.** Carry every task through to the result the
+   developer asked for: build what is missing, wire it in, update the
+   docs and the plan's status table, commit, and take the step the
+   request names (for example, trigger the build). Do not stop at a
+   report of what is left, a list of options, or "shall I continue?".
+2. **A large task is not a reason to stop.** Split it into commits and
+   keep going. Keep the plan file current as you go, so that if the
+   session runs out, the next one resumes from the file.
+3. **Stop early only for these**, and then keep working on every part
+   the stop does not block:
+   - a decision that is really the developer's (see "Ask when unclear":
+     ask it, cleanest option first);
+   - an action under "Ask first" in Permissions that the request did not
+     already approve;
+   - a premise that is wrong or impossible (above).
+4. **End every report with its status, in one plain line first:**
+   "Finished." or "Not finished." When it is not finished, list exactly
+   what is left, why it stopped (one of the three reasons above), and
+   what the developer must do or decide for it to go on. Never leave
+   the developer to work out from a summary whether the task is done.
+5. "Finished" still follows Verification: say what you ran and saw,
+   and what has not been tested yet.
 
 ## Session hygiene
 

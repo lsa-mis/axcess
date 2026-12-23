@@ -1,4 +1,5 @@
 import type {
+  ContinueScanSignIn,
   DocumentHiddenLinksResponse,
   DocumentLinkStates,
   DocumentOnPage,
@@ -48,6 +49,8 @@ import type {
   LocalSignInState,
   LocalAnalysisCapability,
   NewScanPayload,
+  ProgramAccess,
+  TerminalCommand,
   ProtectedAgentEnrollmentResponse,
   ProtectedCompanionStartResponse,
   ProtectedCompanionStatusResponse,
@@ -402,6 +405,21 @@ export const api = {
     ),
   getPageEvidence: (scanId: number, pageId: number) =>
     request<PageEvidence>(`/api/scans/${scanId}/pages/${pageId}`),
+  getProgramAccess: () => request<ProgramAccess>("/api/program-access", { cache: "no-store" }),
+  /** Only the app may: the server refuses this from the command or an agent. */
+  setProgramAccess: (access: ProgramAccess) =>
+    request<ProgramAccess>("/api/program-access", {
+      method: "PUT",
+      body: JSON.stringify(access),
+    }),
+  getTerminalCommand: () =>
+    request<TerminalCommand>("/api/terminal-command", { cache: "no-store" }),
+  /** Only the app may. On macOS the server's change can ask for the person's password. */
+  setTerminalCommand: (added: boolean) =>
+    request<TerminalCommand>("/api/terminal-command", {
+      method: "PUT",
+      body: JSON.stringify({ added }),
+    }),
   /** Desktop only: this computer, the AI sizes it can run, and the current setup. 404 elsewhere. */
   startAiRuntime,
   getAiRuntime,
@@ -483,9 +501,10 @@ export const api = {
       }`,
       { cache: "no-store" },
     ),
-  scopePreview: (url: string, wholeHost: boolean) => {
+  scopePreview: (url: string, wholeHost: boolean, startAt = "") => {
     const params = new URLSearchParams({ url });
     if (wholeHost) params.set("whole_host", "1");
+    if (startAt.trim()) params.set("start_at", startAt.trim());
     return request<ScopePreview>(`/api/scope-preview?${params}`);
   },
   createScan: (payload: NewScanPayload) =>
@@ -572,12 +591,17 @@ export const api = {
   downloadExport,
   /**
    * Continue a report that is not finished, with its own settings (409 when
-   * it has nothing left to scan, or another scan is running).
+   * it has nothing left to scan, or another scan is running). A report whose
+   * start address had a user name and password needs them again in
+   * `signIn` (422 without them).
    */
-  continueScan: (id: number) =>
-    request<{ scan_id: number }>(`/api/scans/${id}/continue`, { method: "POST" }),
+  continueScan: (id: number, signIn?: ContinueScanSignIn) =>
+    request<{ scan_id: number }>(`/api/scans/${id}/continue`, {
+      method: "POST",
+      ...(signIn ? { body: JSON.stringify(signIn) } : {}),
+    }),
   cancelScan: (id: number) =>
-    request<{ ok: boolean }>(`/api/scans/${id}/cancel`, { method: "POST" }),
+    request<{ ok: boolean; stopped: boolean }>(`/api/scans/${id}/cancel`, { method: "POST" }),
   /**
    * Permanently delete a scan and its findings/pages/jobs. Backend refuses
    * (409) if the scan is currently running, caller must `cancelScan` first.
@@ -727,7 +751,7 @@ export const api = {
    * image-of-text findings; same status enum, separate table.
    */
   setA11yStatus: (id: number, status: FindingStatus, rationale?: string) =>
-    request<{ status: FindingStatus }>(
+    request<{ status: FindingStatus; updated: number; scan_id: number; page_id: number }>(
       `/api/a11y-findings/${id}/status`,
       {
         method: "POST",

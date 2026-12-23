@@ -12,6 +12,46 @@
       {"type": "Route", "path": "/redoc", "methods": ["GET", "HEAD"], "name": "redoc_html"},
       {
         "type": "APIRoute",
+        "path": "/api/program-access",
+        "methods": ["GET"],
+        "name": "api_program_access",
+        "async": false,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/program-access",
+        "methods": ["PUT"],
+        "name": "api_set_program_access",
+        "async": false,
+        "params": {"body": ["body"]},
+        "request_param": "request",
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["GET"],
+        "name": "api_terminal_command",
+        "async": false,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["PUT"],
+        "name": "api_set_terminal_command",
+        "async": false,
+        "params": {"body": ["body"]},
+        "request_param": "request",
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/protected-scans",
         "methods": ["POST"],
         "name": "create_scan",
@@ -456,7 +496,7 @@
         "methods": ["POST"],
         "name": "api_continue_scan",
         "async": true,
-        "params": {"path": ["scan_id"]},
+        "params": {"path": ["scan_id"], "body": ["body"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -951,7 +991,7 @@
         "methods": ["GET"],
         "name": "api_scope_preview",
         "async": false,
-        "params": {"query": ["url", "whole_host"]},
+        "params": {"query": ["url", "whole_host", "start_at"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -1054,14 +1094,34 @@
         "params": {"path": ["content_hash"]},
         "request_param": null,
         "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/open-links",
+        "methods": ["POST"],
+        "name": "create_open_link",
+        "async": true,
+        "params": {"body": ["body"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/open",
+        "methods": ["GET"],
+        "name": "open_link",
+        "async": true,
+        "params": {"query": ["code", "next"]},
+        "request_param": "request",
+        "background_tasks_param": null
       }
     ],
     "middleware": [
+      ["AccessGate", null, ["events", "policy"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],
-      ["BaseHTTPMiddleware", "_require_protected_scan_access", []],
-      ["BaseHTTPMiddleware", "_require_token", []]
+      ["BaseHTTPMiddleware", "_require_protected_scan_access", []]
     ],
     "exception_handlers": {
       "fastapi.exceptions.RequestValidationError": "_protected_validation_error",
@@ -1104,6 +1164,46 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/program-access",
+        "methods": ["GET"],
+        "name": "api_program_access",
+        "async": false,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/program-access",
+        "methods": ["PUT"],
+        "name": "api_set_program_access",
+        "async": false,
+        "params": {"body": ["body"]},
+        "request_param": "request",
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["GET"],
+        "name": "api_terminal_command",
+        "async": false,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["PUT"],
+        "name": "api_set_terminal_command",
+        "async": false,
+        "params": {"body": ["body"]},
+        "request_param": "request",
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/protected-scans",
         "methods": ["POST"],
         "name": "create_scan",
@@ -1548,7 +1648,7 @@
         "methods": ["POST"],
         "name": "api_continue_scan",
         "async": true,
-        "params": {"path": ["scan_id"]},
+        "params": {"path": ["scan_id"], "body": ["body"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -2043,7 +2143,7 @@
         "methods": ["GET"],
         "name": "api_scope_preview",
         "async": false,
-        "params": {"query": ["url", "whole_host"]},
+        "params": {"query": ["url", "whole_host", "start_at"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -2146,14 +2246,34 @@
         "params": {"path": ["content_hash"]},
         "request_param": null,
         "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/open-links",
+        "methods": ["POST"],
+        "name": "create_open_link",
+        "async": true,
+        "params": {"body": ["body"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/open",
+        "methods": ["GET"],
+        "name": "open_link",
+        "async": true,
+        "params": {"query": ["code", "next"]},
+        "request_param": "request",
+        "background_tasks_param": null
       }
     ],
     "middleware": [
+      ["AccessGate", null, ["events", "policy"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],
-      ["BaseHTTPMiddleware", "_require_protected_scan_access", []],
-      ["BaseHTTPMiddleware", "_require_token", []]
+      ["BaseHTTPMiddleware", "_require_protected_scan_access", []]
     ],
     "exception_handlers": {
       "fastapi.exceptions.RequestValidationError": "_protected_validation_error",
@@ -2182,6 +2302,46 @@
       {"type": "Route", "path": "/redoc", "methods": ["GET", "HEAD"], "name": "redoc_html"},
       {
         "type": "APIRoute",
+        "path": "/api/program-access",
+        "methods": ["GET"],
+        "name": "api_program_access",
+        "async": false,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/program-access",
+        "methods": ["PUT"],
+        "name": "api_set_program_access",
+        "async": false,
+        "params": {"body": ["body"]},
+        "request_param": "request",
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["GET"],
+        "name": "api_terminal_command",
+        "async": false,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["PUT"],
+        "name": "api_set_terminal_command",
+        "async": false,
+        "params": {"body": ["body"]},
+        "request_param": "request",
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/protected-scans",
         "methods": ["POST"],
         "name": "create_scan",
@@ -2626,7 +2786,7 @@
         "methods": ["POST"],
         "name": "api_continue_scan",
         "async": true,
-        "params": {"path": ["scan_id"]},
+        "params": {"path": ["scan_id"], "body": ["body"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -3121,7 +3281,7 @@
         "methods": ["GET"],
         "name": "api_scope_preview",
         "async": false,
-        "params": {"query": ["url", "whole_host"]},
+        "params": {"query": ["url", "whole_host", "start_at"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -3224,9 +3384,30 @@
         "params": {"path": ["content_hash"]},
         "request_param": null,
         "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/open-links",
+        "methods": ["POST"],
+        "name": "create_open_link",
+        "async": true,
+        "params": {"body": ["body"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/open",
+        "methods": ["GET"],
+        "name": "open_link",
+        "async": true,
+        "params": {"query": ["code", "next"]},
+        "request_param": "request",
+        "background_tasks_param": null
       }
     ],
     "middleware": [
+      ["AccessGate", null, ["events", "policy"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],
@@ -3273,6 +3454,46 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/program-access",
+        "methods": ["GET"],
+        "name": "api_program_access",
+        "async": false,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/program-access",
+        "methods": ["PUT"],
+        "name": "api_set_program_access",
+        "async": false,
+        "params": {"body": ["body"]},
+        "request_param": "request",
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["GET"],
+        "name": "api_terminal_command",
+        "async": false,
+        "params": {},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/terminal-command",
+        "methods": ["PUT"],
+        "name": "api_set_terminal_command",
+        "async": false,
+        "params": {"body": ["body"]},
+        "request_param": "request",
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/protected-scans",
         "methods": ["POST"],
         "name": "create_scan",
@@ -3717,7 +3938,7 @@
         "methods": ["POST"],
         "name": "api_continue_scan",
         "async": true,
-        "params": {"path": ["scan_id"]},
+        "params": {"path": ["scan_id"], "body": ["body"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -4212,7 +4433,7 @@
         "methods": ["GET"],
         "name": "api_scope_preview",
         "async": false,
-        "params": {"query": ["url", "whole_host"]},
+        "params": {"query": ["url", "whole_host", "start_at"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -4315,9 +4536,30 @@
         "params": {"path": ["content_hash"]},
         "request_param": null,
         "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/open-links",
+        "methods": ["POST"],
+        "name": "create_open_link",
+        "async": true,
+        "params": {"body": ["body"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/open",
+        "methods": ["GET"],
+        "name": "open_link",
+        "async": true,
+        "params": {"query": ["code", "next"]},
+        "request_param": "request",
+        "background_tasks_param": null
       }
     ],
     "middleware": [
+      ["AccessGate", null, ["events", "policy"]],
       ["_ProtectedRequestBodyLimitMiddleware", null, ["db_path", "max_body_bytes"]],
       ["BaseHTTPMiddleware", "_log_slow_requests", []],
       ["BaseHTTPMiddleware", "_prevent_protected_response_caching", []],

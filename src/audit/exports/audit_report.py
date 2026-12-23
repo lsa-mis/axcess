@@ -56,10 +56,13 @@ from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import InteractionCoverage
 from audit.exports.redaction import redact_evidence, redact_field
 from audit.labels import (
+    CHECK_LABEL,
+    CHECK_TYPES,
     CLICK_THROUGH,
     CLICK_THROUGH_STATES_LABEL,
     LSA_REPORT,
     LSA_SHEET_ABOUT,
+    PAGE_CHECK_TYPES,
     REVIEW_LANE_LABELS,
 )
 from audit.occurrence_reviews import ScanReviews
@@ -125,17 +128,8 @@ _PRINCIPLE = {
 
 # Human-readable label for the pipeline that produced an issue. Drives the
 # coverage section and the per-card method note.
-_PIPELINE_LABEL = {
-    "axe": "axe-core (deterministic DOM rules)",
-    "alfa": "Siteimprove Alfa (ACT rules)",
-    "image": "image-of-text VLM",
-    "semantic": "per-criterion LLM analyzer",
-    "keyboard": "dynamic keyboard-trap probe",
-    "responsive": "responsive & zoom probe",
-    "focus": "live-page focus probe",
-    "visual": "visual order and media playback probe",
-    "markup": "page code check (deterministic DOM questions axe-core does not ask)",
-}
+# Each check by its interface name, from the one table (``audit.labels``).
+_PIPELINE_LABEL: dict[str, str] = dict(CHECK_LABEL)
 
 # Static description of each detection pipeline for the coverage section.
 # Editorial, not derived, what each method can and can't see. The
@@ -1525,7 +1519,8 @@ def _locations_for_row(
 ) -> tuple[list[IssueLocation], int]:
     """Pull element-level "exactly where" pointers for a row's findings.
 
-    DOM pipelines (axe/semantic/keyboard) live in ``page_a11y_findings``;
+    Every check but the image text check lives in ``page_a11y_findings``
+    (``PAGE_CHECK_TYPES``);
     image findings live in ``findings`` joined out to their pages. Capped
     at ``limit`` (``MAX_LOCATIONS_PER_CARD`` by default) with the remainder
     reported as overflow; ``limit=None`` loads every occurrence.
@@ -1628,15 +1623,7 @@ def _locations_for_ids(
     placeholders = ",".join("?" for _ in sample)
     locations: list[IssueLocation] = []
 
-    # Every check but the image text check saves its occurrences in
-    # ``page_a11y_findings`` (``issues._axe_issue_rows`` builds those rows;
-    # ``issues._image_issue_rows`` builds the ``image`` ones from
-    # ``findings``). This test used to name the page-code checks one by one,
-    # and the form error check (``forms``), added later, was not on the list.
-    # Its occurrence ids were then looked up in ``findings``, where the same
-    # numbers belong to other records, so its places came back wrong or
-    # missing. Asking "is it the image check?" cannot leave a new check out.
-    if row.pipeline != "image":
+    if row.pipeline in PAGE_CHECK_TYPES:
         db_rows = conn.execute(
             f"""
             SELECT p.url_normalized AS page_url, p.title AS page_title,
@@ -1867,21 +1854,7 @@ def _status_phrase(summary: dict[str, int]) -> str:
 def _methods_line(rows: list[Any]) -> str:
     """Comma-joined human labels for the pipelines that produced findings."""
     present = {r.pipeline for r in rows}
-    labels = [
-        _PIPELINE_LABEL[p]
-        for p in (
-            "axe",
-            "alfa",
-            "markup",
-            "image",
-            "semantic",
-            "keyboard",
-            "responsive",
-            "focus",
-            "visual",
-        )
-        if p in present
-    ]
+    labels = [_PIPELINE_LABEL[p] for p in CHECK_TYPES if p in present and p in _PIPELINE_LABEL]
     return ", ".join(labels) if labels else "none (no findings produced)"
 
 

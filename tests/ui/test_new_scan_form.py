@@ -12,6 +12,8 @@ from typing import Any
 
 import pytest
 
+from audit.scan_defaults import SCAN_DEFAULTS
+
 from .test_accessibility_axe import _AXE_TEXT, _render_violations
 from .test_accessibility_axe import _SCAN_GROUPS as _GROUPS
 from .test_accessibility_axe import _open_scan_groups as _open_groups
@@ -63,7 +65,9 @@ _RAIL_NAME = {
 # Switches in the Checks group that are not checks, so not on the rail's
 # lists: "Sign in to Google for Google files" (2026-11-26) changes how the
 # document check downloads Google files, and the rail lists that check.
-_NOT_A_CHECK = {"Sign in to Google for Google files"}
+# Switches in the Checks group that change how a check works, not whether
+# one runs, so the rail does not list them.
+_NOT_A_CHECK = {"Sign in to Google for Google files", "Download every document it finds"}
 
 
 # Interactive elements in the form that are shorter than 44 px. Native
@@ -173,9 +177,37 @@ async def test_enter_in_the_address_field_starts_the_scan(
     await playwright_async.expect(alert).to_contain_text("Enter a website address to start from.")
 
 
-async def test_fast_crawl_with_axe_blocks_start_with_an_inline_alert(
+async def test_fast_scan_starts_with_any_rule_check_tool(
     live_server: tuple[str, int],
     new_page: Any,
+) -> None:
+    """Since 2026-12-07 axe and Alfa behave alike in a Fast scan (each checks
+    the pages it opens in the browser), so Fast scan no longer refuses axe,
+    and choosing axe no longer turns Fast scan off."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await page.get_by_role("textbox", name="Website address", exact=True).fill(
+        "https://example.com/"
+    )
+    await _open_groups(page)
+    fast = page.get_by_role("switch", name=re.compile(r"^Fast scan"))
+    await fast.check()
+    # The browser checks stay switchable: Fast scan still opens a page that
+    # needs scripts in the browser, and runs them there (2026-12-07).
+    keyboard = page.get_by_role("switch", name=re.compile(r"^Check for keyboard traps"))
+    await playwright_async.expect(keyboard).to_be_enabled()
+    await playwright_async.expect(keyboard).to_be_checked()
+    await page.get_by_role("radio", name=re.compile(r"^axe")).check()
+    await playwright_async.expect(fast).to_be_checked()
+    assert await fast.get_attribute("aria-invalid") != "true"
+    await playwright_async.expect(page.locator("#scan-static-only-error")).to_have_count(0)
+
+
+async def test_a_failed_start_reopens_the_folded_group_with_the_error(
+    live_server: tuple[str, int],
+    new_page: Any,
+    choose_option: Any,
 ) -> None:
     base, _ = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
@@ -184,22 +216,20 @@ async def test_fast_crawl_with_axe_blocks_start_with_an_inline_alert(
         "https://example.com/"
     )
     await _open_groups(page)
-    fast = page.get_by_role("switch", name=re.compile(r"^Fast scan without a browser"))
-    await fast.check()
-    # Rendered-page checks switch themselves off and say why.
-    keyboard = page.get_by_role("switch", name=re.compile(r"^Check for keyboard traps"))
-    await playwright_async.expect(keyboard).to_be_disabled()
+    await choose_option(page, "Browser the site sees (user agent)", "custom")
+    custom = page.get_by_role("textbox", name=re.compile(r"^Browser name to send"))
+    await custom.fill("")
     # Folded again: a failed submit must reopen it so the alert's link
-    # lands on a visible switch.
+    # lands on a visible field.
     speed = page.get_by_role("button", name="Speed and browser window", exact=True)
     start = page.get_by_role("button", name="Start scan")
     await speed.click()
     await playwright_async.expect(speed).to_have_attribute("aria-expanded", "false")
     await start.click()
     await playwright_async.expect(speed).to_have_attribute("aria-expanded", "true")
-    inline = page.locator("#scan-static-only-error")
-    await playwright_async.expect(inline).to_contain_text("cannot run Rule check (axe)")
-    assert await fast.get_attribute("aria-invalid") == "true"
+    inline = page.locator("#scan-user-agent-error")
+    await playwright_async.expect(inline).to_contain_text("Type the browser name (user agent)")
+    assert await custom.get_attribute("aria-invalid") == "true"
     await playwright_async.expect(page.get_by_role("alert").first).to_be_focused()
     # And again on a second try with the same error.
     await speed.click()
@@ -253,8 +283,7 @@ async def test_summary_rail_follows_the_switches_and_resets(
     await playwright_async.expect(
         summary.get_by_role("heading", name="What this scan will do")
     ).to_be_focused()
-    # The default page limit: PUBLIC_DEFAULTS.max_pages in scanPolicy.ts.
-    await playwright_async.expect(pages).to_have_value("2500")
+    await playwright_async.expect(pages).to_have_value(str(SCAN_DEFAULTS["max_pages"]))
     await playwright_async.expect(keyboard).to_be_checked()
 
 
@@ -575,6 +604,81 @@ async def test_scan_every_page_it_finds(live_server: tuple[str, int], new_page: 
     ).not_to_be_checked()
 
 
+async def test_download_every_document_it_finds(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The document check's limit (2026-12-18): "Maximum documents to
+    download" (200 unless changed) and "Download every document it finds",
+    the same pair as the page limit. Both show only while the document check
+    is on, the rail says what the scan will download, an out-of-range number
+    is named in the alert, and the sign-in form offers them too."""
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    posted: list[dict[str, Any]] = []
+
+    async def capture(route: Any) -> None:
+        posted.append(route.request.post_data_json)
+        await route.fulfill(status=409, json={"error": "A crawl is already running."})
+
+    await page.route("**/api/scans", capture)
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    await _open_groups(page)
+    expect = playwright_async.expect
+    summary = page.get_by_role("complementary", name="What this scan will do")
+    check = page.get_by_role("switch", name=re.compile(r"^Check the documents the pages link to"))
+    every = page.get_by_role("switch", name=re.compile(r"^Download every document it finds"))
+    box = page.get_by_role("spinbutton", name="Maximum documents to download")
+    await expect(check).to_be_checked()
+    await expect(every).not_to_be_checked()
+    await expect(box).to_have_value("200")
+    await expect(summary).to_contain_text("Downloads up to 200 documents")
+
+    await every.check()
+    await expect(box).to_be_disabled()
+    hint_id = (await box.get_attribute("aria-describedby") or "").split()[0]
+    await expect(page.locator(f"#{hint_id}")).to_have_text(
+        "Off while the scan downloads every document it finds."
+    )
+    await expect(summary).to_contain_text("Downloads every document it finds")
+
+    # Without the document check nothing is downloaded, so neither shows.
+    await check.uncheck()
+    await expect(every).to_have_count(0)
+    await expect(box).to_have_count(0)
+    await expect(summary).not_to_contain_text("Downloads")
+    await check.check()
+
+    # A number out of range is named, and nothing is posted.
+    await every.uncheck()
+    await box.fill("0")
+    await page.get_by_role("textbox", name="Website address", exact=True).fill(
+        "https://example.com/"
+    )
+    await page.get_by_role("button", name="Start scan").click()
+    alert = page.get_by_role("alert").first
+    await expect(alert).to_be_focused()
+    await expect(
+        alert.get_by_role("link", name="Maximum documents to download must be at least 1.")
+    ).to_be_visible()
+    assert await box.get_attribute("aria-invalid") == "true"
+    assert not posted
+
+    await box.fill("50")
+    await expect(summary).to_contain_text("Downloads up to 50 documents")
+    await page.get_by_role("button", name="Start scan").click()
+    await expect(page.get_by_role("alert").first).to_be_visible()
+    assert posted and (posted[-1]["max_documents"], posted[-1]["all_documents"]) == (50, False)
+
+    await page.goto(f"{base}/app/scans/new?mode=login", wait_until="networkidle")
+    await _open_groups(page)
+    await expect(
+        page.get_by_role("spinbutton", name="Maximum documents to download")
+    ).to_have_value("200")
+    await expect(
+        page.get_by_role("switch", name=re.compile(r"^Download every document it finds"))
+    ).not_to_be_checked()
+
+
 async def test_depth_dots_are_gone(live_server: tuple[str, int], new_page: Any) -> None:
     base, _ = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
@@ -692,12 +796,15 @@ async def test_rail_names_every_switch_on_the_side_its_state_says(
 
     await agrees()
     if mode == "public":
-        # Fast scan makes the browser checks impossible: they move to Not
-        # included even though their switches still read on.
+        # Fast scan keeps the browser checks: it still opens a page that
+        # needs scripts in the browser and runs them there (2026-12-07).
+        # Only Click-Through is really off.
         await _open_groups(page)
-        await page.get_by_role("switch", name=re.compile(r"^Fast scan without a browser")).check()
-        await playwright_async.expect(summary).to_contain_text("Page code (HTML) only, no browser")
-        assert "Keyboard check" in await _rail_items(summary, "Not included")
+        await page.get_by_role("switch", name=re.compile(r"^Fast scan")).check()
+        await playwright_async.expect(summary).to_contain_text(
+            "Fast scan: the browser opens only pages that need scripts"
+        )
+        assert "Keyboard check" not in await _rail_items(summary, "Not included")
         await agrees()
 
 
@@ -1270,3 +1377,64 @@ async def test_workers_hint_warns_about_alfa_memory_only_with_alfa(
         pytest.skip("Alfa is not installed here")
     await alfa.check()
     await playwright_async.expect(workers).to_have_accessible_description(note)
+
+
+async def test_an_address_with_wildcards_says_what_it_scans_and_where_it_starts(
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """*.bus.umich.edu, bus*.umich.edu and *.bus.umich.* (2026-12-10).
+
+    The scope line names the pattern and the start; a leading "*." turns
+    "Follow links to subdomains" on, and turning it off takes the "*."
+    away; a pattern that names no one site asks for a site to start at,
+    with an example that fits; a ".*" ending carries a warning in words.
+    """
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
+    url = page.get_by_role("textbox", name="Website address", exact=True)
+    scope = page.locator("#scan-url-scope")
+    summary = page.get_by_role("complementary", name="What this scan will do")
+
+    await url.fill("*.bus.umich.edu")
+    await playwright_async.expect(scope).to_contain_text("every site that matches *.bus.umich.edu")
+    await playwright_async.expect(scope).to_contain_text(
+        "It starts at bus.umich.edu, or at www.bus.umich.edu if bus.umich.edu has no website."
+    )
+    await playwright_async.expect(summary).to_contain_text(
+        "Every site that matches *.bus.umich.edu"
+    )
+    await _open_groups(page)
+    subdomains = page.get_by_role("switch", name=re.compile(r"^Follow links to subdomains"))
+    await playwright_async.expect(subdomains).to_be_checked()
+    start_at = page.get_by_role("textbox", name="Site to start at")
+    await playwright_async.expect(start_at).to_have_count(0)
+    await subdomains.uncheck()
+    # Leaving the box completed the address (https://) before the switch.
+    await playwright_async.expect(url).to_have_value("https://bus.umich.edu")
+
+    await url.fill("bus*.umich.edu")
+    await playwright_async.expect(scope).to_contain_text("It starts at the site you enter below.")
+    await playwright_async.expect(start_at).to_be_visible()
+    await playwright_async.expect(page.locator("form")).to_contain_text(
+        "It must match bus*.umich.edu, such as busweb.umich.edu."
+    )
+    await start_at.fill("lsa.umich.edu")
+    await playwright_async.expect(start_at).to_have_attribute("aria-invalid", "true")
+    await playwright_async.expect(page.locator("form")).to_contain_text(
+        "lsa.umich.edu does not match bus*.umich.edu."
+    )
+    await start_at.fill("")
+    await page.get_by_role("button", name="Start scan").click()
+    alert = page.get_by_role("alert")
+    await playwright_async.expect(alert).to_be_focused()
+    await alert.get_by_role("link", name=re.compile("^Enter a site to start at")).click()
+    await playwright_async.expect(start_at).to_be_focused()
+
+    await url.fill("*.bus.umich.*")
+    await playwright_async.expect(scope).to_contain_text(
+        "Warning: .* at the end matches every ending"
+    )
+    await url.fill("*.edu")
+    await playwright_async.expect(scope).to_contain_text("Write out the organization's name")

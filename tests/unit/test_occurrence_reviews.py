@@ -651,7 +651,7 @@ def test_a_status_no_one_may_set_changes_no_answer(tmp_db: sqlite3.Connection) -
     scan_id = seed_rich_scan(tmp_db)
     page_id, [finding_id] = _links(tmp_db, scan_id, 1)
     _answer(tmp_db, scan_id, page_id, findings=[finding_id], decision="report")
-    with pytest.raises(ValueError, match="rationale is required"):
+    with pytest.raises(ValueError, match="Give a reason"):
         set_status(
             tmp_db,
             table=_FINDINGS,
@@ -691,7 +691,7 @@ def test_a_protected_reports_status_leaves_no_review(tmp_db: sqlite3.Connection)
     assert _answers(tmp_db, protected) == {}
 
 
-@pytest.mark.parametrize("state", ["missing", "before 0052"])
+@pytest.mark.parametrize("state", ["missing", "before 0053"])
 def test_a_status_is_saved_when_reviews_cannot_be(tmp_db: sqlite3.Connection, state: str) -> None:
     """Reviews are extra to a status, on a database whose migrations have not all run."""
     scan_id = seed_rich_scan(tmp_db)
@@ -700,7 +700,7 @@ def test_a_status_is_saved_when_reviews_cannot_be(tmp_db: sqlite3.Connection, st
     if state == "missing":
         tmp_db.execute("DROP TABLE occurrence_reviews")
     else:
-        tmp_db.executescript((MIGRATIONS / "0052_not_a_problem.rollback.sql").read_text())
+        tmp_db.executescript((MIGRATIONS / "0053_not_a_problem.rollback.sql").read_text())
 
     changed = set_status(
         tmp_db,
@@ -713,10 +713,10 @@ def test_a_status_is_saved_when_reviews_cannot_be(tmp_db: sqlite3.Connection, st
     assert _status(tmp_db, _FINDINGS, finding_id) == "false_positive"
 
 
-def test_0052_answers_what_a_list_already_said(tmp_db: sqlite3.Connection) -> None:
+def test_0053_answers_what_a_list_already_said(tmp_db: sqlite3.Connection) -> None:
     """Occurrences marked "Not a problem" before the inspector could say it."""
     scan_id, protected = seed_rich_scan(tmp_db), seed_rich_scan(tmp_db)
-    tmp_db.executescript((MIGRATIONS / "0052_not_a_problem.rollback.sql").read_text())
+    tmp_db.executescript((MIGRATIONS / "0053_not_a_problem.rollback.sql").read_text())
     _protect(tmp_db, protected)
     page_id, [rejected, confirmed, repeat] = _links(tmp_db, scan_id, 3)
     for finding_id, decision, notes in (
@@ -737,7 +737,7 @@ def test_0052_answers_what_a_list_already_said(tmp_db: sqlite3.Connection) -> No
     tmp_db.execute("UPDATE findings SET status = 'false_positive' WHERE scan_id = ?", (protected,))
     ids_before = [row[0] for row in tmp_db.execute("SELECT id FROM occurrence_reviews ORDER BY id")]
 
-    tmp_db.executescript((MIGRATIONS / "0052_not_a_problem.sql").read_text())
+    tmp_db.executescript((MIGRATIONS / "0053_not_a_problem.sql").read_text())
 
     hint = tmp_db.execute(
         "SELECT id FROM page_a11y_findings WHERE scan_id = ? AND target_selector = 'label.hint'",
@@ -768,18 +768,18 @@ def test_0052_answers_what_a_list_already_said(tmp_db: sqlite3.Connection) -> No
             )
 
 
-def test_rolling_back_0052_keeps_the_notes_and_the_status(tmp_db: sqlite3.Connection) -> None:
+def test_rolling_back_0053_keeps_the_notes_and_the_status(tmp_db: sqlite3.Connection) -> None:
     scan_id = seed_rich_scan(tmp_db)
     page_id, [no, yes] = _links(tmp_db, scan_id, 2)
     _answer(tmp_db, scan_id, page_id, findings=[no], decision="not_a_problem", notes="It is named.")
     _answer(tmp_db, scan_id, page_id, findings=[yes], decision="report", notes="No name.")
 
-    tmp_db.executescript((MIGRATIONS / "0052_not_a_problem.rollback.sql").read_text())
+    tmp_db.executescript((MIGRATIONS / "0053_not_a_problem.rollback.sql").read_text())
 
     reviews = reviews_for_scan(tmp_db, scan_id).findings
     assert (reviews[no].decision, reviews[no].notes) == (None, "It is named.")
     assert (reviews[yes].decision, reviews[yes].notes) == ("report", "No name.")
     assert _status(tmp_db, _FINDINGS, no) == "false_positive"
     # Forward again, and the status gives the answer back.
-    tmp_db.executescript((MIGRATIONS / "0052_not_a_problem.sql").read_text())
+    tmp_db.executescript((MIGRATIONS / "0053_not_a_problem.sql").read_text())
     assert reviews_for_scan(tmp_db, scan_id).findings[no].decision == "not_a_problem"

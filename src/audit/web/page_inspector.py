@@ -22,8 +22,9 @@ This module is deliberately narrow and defensive:
 * It refuses anything that would not be a faithful, safe re-render: records
   that belong to a login-protected report (whose session cannot be re-created
   here), and any target URL that falls outside the scan's recorded scope
-  (host + registrable domain, honoring the scan's ``allow_subdomains``
-  setting).
+  (the seed's host, or with the scan's ``allow_subdomains`` setting the
+  hosts its stored ``subdomain_rule`` reached, and the hosts its stored
+  ``host_pattern`` matches).
 * It bounds the work: a navigation/idle timeout and a cap on the serialized
   DOM length (truncated with an honest flag).
 
@@ -48,10 +49,12 @@ from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict
 
 from audit.crawler import url_policy
+from audit.crawler.scan_browser import guard_page, launch_scan_browser
 from audit.crawler.style_snapshot import StoredStyles, concatenate
 from audit.crawler.user_agent import chosen_user_agent
 from audit.db import repo
 from audit.labels import CLICK_THROUGH_STATE
+from audit.protected.egress import ScanAddressRule
 
 if TYPE_CHECKING:
     from playwright.async_api import ViewportSize
@@ -312,7 +315,13 @@ def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
     )
 
 
-def _assert_in_scope(target_url: str, seed_url: str, allow_subdomains: bool) -> None:
+def _assert_in_scope(
+    target_url: str,
+    seed_url: str,
+    allow_subdomains: bool,
+    subdomain_rule: url_policy.SubdomainRule,
+    host_pattern: str | None = None,
+) -> None:
     """Refuse a target URL that is not within the scan's recorded scope.
 
     Reconstructs the scope from the scan's own ``seed_url`` and uses the
@@ -327,7 +336,9 @@ def _assert_in_scope(target_url: str, seed_url: str, allow_subdomains: bool) -> 
             "This scan has no seed URL to verify scope against.", status_code=409
         )
     try:
-        scope = url_policy.build_scope(seed_url, whole_host=True)
+        scope = url_policy.build_scope(
+            seed_url, whole_host=True, subdomain_rule=subdomain_rule, host_pattern=host_pattern
+        )
     except ValueError:
         raise InspectionUnavailableError(
             "This scan has an invalid seed URL.", status_code=409
@@ -378,28 +389,51 @@ def _validate(conn: sqlite3.Connection, scan_id: int, page_id: int) -> dict[str,
     store_rendered_html = bool(config.get("store_rendered_html", True))
     seed_url = scan["seed_url"] or config.get("start_url") or ""
     target_url = page["url_normalized"]
-    _assert_in_scope(target_url, seed_url, allow_subdomains)
+    _assert_in_scope(
+        target_url,
+        seed_url,
+        allow_subdomains,
+        url_policy.stored_subdomain_rule(config),
+        url_policy.stored_host_pattern(config),
+    )
 
     return {
         "scan": scan,
         "page": page,
         "target_url": target_url,
+        "seed_url": seed_url,
         # The browser name the scan sent, when New scan chose one. A live
         # render under a different name can be served a different page.
         "user_agent": chosen_user_agent(config),
         "store_rendered_html": store_rendered_html,
+        # The start address had a user:password@, which Axcess does not keep
+        # after a scan (review M5), so the site cannot be loaded again here.
+        "start_address_sign_in": config.get("start_address_sign_in") is True,
     }
+
+
+#: Why a page of a report whose start address had a sign-in cannot be loaded
+#: again when it has no saved copy.
+SIGN_IN_NOT_KEPT = (
+    "This report has no saved copy of this page, and Axcess cannot load it "
+    "again: the site needs the user name and password from the report's start "
+    "address, and Axcess does not keep them after a scan."
+)
 
 
 async def _render_page(
     url: str,
     *,
+    start_url: str,
     user_agent: str,
     viewport: ViewportSize,
     nav_timeout_ms: int,
     idle_timeout_ms: int,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Load ``url`` once in a throwaway headless Chromium.
+
+    It may go only where the scan could: ``start_url`` is the report's start
+    address, which decides that (``ScanAddressRule``).
 
     Returns ``(outcome, error)``. ``outcome`` is ``None`` when navigation or
     content-type makes a faithful capture impossible; the ``error`` string
@@ -411,7 +445,7 @@ async def _render_page(
 
     try:
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True)
+            browser = await launch_scan_browser(pw)
             try:
                 ctx = await browser.new_context(
                     user_agent=user_agent,
@@ -420,10 +454,11 @@ async def _render_page(
                     accept_downloads=False,
                 )
                 page = await ctx.new_page()
+                guard = await guard_page(page, ScanAddressRule(start_url))
                 try:
                     resp = await page.goto(url, timeout=nav_timeout_ms, wait_until="load")
                 except Exception as exc:
-                    return None, f"Could not load the page: {exc}"
+                    return None, guard.refused or f"Could not load the page: {exc}"
                 if resp is None:
                     return None, "Browser navigation returned no document response."
                 with contextlib.suppress(Exception):
@@ -453,7 +488,9 @@ async def _render_page(
         return None, f"Inspection failed: {exc}"
 
 
-def _page_payload(page: dict[str, Any], *, captured_at: str | None) -> dict[str, Any]:
+def _page_payload(
+    page: dict[str, Any], *, captured_at: str | None, saved_copy: bool
+) -> dict[str, Any]:
     return {
         "id": page["id"],
         "url": page["url_normalized"],
@@ -463,6 +500,10 @@ def _page_payload(page: dict[str, Any], *, captured_at: str | None) -> dict[str,
         "status_code": page["status_code"],
         "render_mode": page["render_mode"],
         "captured_at": captured_at,
+        # Whether the page as it loaded can be shown from the report. Without
+        # a saved copy, asking for it loads the live site, so the inspector
+        # asks for it only when the reader does, never to count what it holds.
+        "saved_copy": saved_copy,
     }
 
 
@@ -520,6 +561,7 @@ async def inspect_page(
     """
     validated = _validate(conn, scan_id, page_id)
     page = validated["page"]
+    stored = _decode_stored_html(page["rendered_html"])
     saved = _saved_styles(conn, scan_id, page_id)
     states = [
         state
@@ -540,7 +582,11 @@ async def inspect_page(
     if state_key:
         captured = _decode_state_html(conn, page_id, state_key)
         return {
-            "page": _page_payload(page, captured_at=_iso_timestamp(page["fetched_at"])),
+            "page": _page_payload(
+                page,
+                captured_at=_iso_timestamp(page["fetched_at"]),
+                saved_copy=stored is not None,
+            ),
             "store_rendered_html": validated["store_rendered_html"],
             "states": states,
             "saved_styles": page_styles,
@@ -579,10 +625,13 @@ async def inspect_page(
             ),
         }
 
-    stored = _decode_stored_html(page["rendered_html"])
     if stored is not None:
         return {
-            "page": _page_payload(page, captured_at=_iso_timestamp(page["fetched_at"])),
+            "page": _page_payload(
+                page,
+                captured_at=_iso_timestamp(page["fetched_at"]),
+                saved_copy=stored is not None,
+            ),
             "store_rendered_html": validated["store_rendered_html"],
             "states": states,
             "saved_styles": page_styles,
@@ -603,8 +652,28 @@ async def inspect_page(
     # bundled 3.11 typeshed here does not expose the alias yet.
     captured_at = datetime.now(timezone.utc).isoformat()  # noqa: UP017
 
+    if validated["start_address_sign_in"]:
+        # Everything the scan saved (page code, styles, screenshots, page
+        # states) was captured with the site's password and still shows. Only
+        # this live load cannot happen: the site would answer with its
+        # password prompt, and Axcess keeps no password after a scan
+        # (review M5, 2026-12-04). Say why instead of showing that prompt as
+        # if it were the page.
+        return {
+            "page": _page_payload(page, captured_at=captured_at, saved_copy=False),
+            "store_rendered_html": validated["store_rendered_html"],
+            "states": states,
+            "saved_styles": None,
+            "render": {
+                "ok": False,
+                "source": "live",
+                "error": SIGN_IN_NOT_KEPT,
+            },
+        }
+
     outcome, error = await _render_page(
         validated["target_url"],
+        start_url=validated["seed_url"],
         user_agent=validated["user_agent"] or user_agent,
         viewport=viewport or _DEFAULT_VIEWPORT,
         nav_timeout_ms=nav_timeout_ms,
@@ -613,7 +682,7 @@ async def inspect_page(
 
     if outcome is None:
         return {
-            "page": _page_payload(page, captured_at=captured_at),
+            "page": _page_payload(page, captured_at=captured_at, saved_copy=False),
             "store_rendered_html": validated["store_rendered_html"],
             "states": states,
             "saved_styles": None,
@@ -625,7 +694,7 @@ async def inspect_page(
         }
 
     return {
-        "page": _page_payload(page, captured_at=captured_at),
+        "page": _page_payload(page, captured_at=captured_at, saved_copy=False),
         "store_rendered_html": validated["store_rendered_html"],
         "states": states,
         "saved_styles": None,

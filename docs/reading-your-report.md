@@ -60,10 +60,10 @@ On the **Issues** tab, select the name of a
 | You need | Where it is |
 | --- | --- |
 | The page URL | **Pages with this issue type** lists each page's title and URL. In the inspector, the address after **Page URL**, under the page title, is a link that opens the page on the real site. |
-| The element code | In the inspector, **Scan evidence**, a closed section above the page, lists the first three occurrences with their element code (HTML). **Element information**, another closed section there, gives the element locator (CSS selector) of the element you are on, with **Copy element locator**. A page's **Page details**, linked from its screenshots view, lists every occurrence on that page with its **Element code (HTML)**. Apart from the inspector's **Element information**, the app does not show element locators (CSS selectors); the CSV and JSON exports have them, in `target_selector`, and the LSA audit report (Excel) in its `scanned_element_locator` column and under **Page Link / Locations**. |
+| The element code | In the inspector, **Scan evidence**, a drawer above the page, names the issue type once and lists its first three occurrences, "Occurrence 1 of 4" and on, each with its element code (HTML). **Show all 4 occurrences** under them lists the rest. **Element information**, another drawer there, gives the element locator (CSS selector) of the element you are on, with **Copy element locator**. A page's **Page details**, linked from its screenshots view, lists every occurrence on that page with its **Element code (HTML)**. Apart from the inspector's **Element information**, the app does not show element locators (CSS selectors); the CSV and JSON exports have them, in `target_selector`, and the LSA audit report (Excel) in its `scanned_element_locator` column and under **Page Link / Locations**. |
 | An image with text in it | For an [image of text](glossary.md#image-of-text), the page's **Page details** lists the image under **Images on this page**, with **Open the image** (the image's address), any alt text, and the text read from it. Search your code or content system for that image address. |
 | A screenshot | The **Screenshots** column in **Pages with this issue type** links to a screenshot of each occurrence, when the scan took one. An outline marks where the occurrence was found. For the [form error check](glossary.md#form-error-check), it shows the form twice, **Before** and **After** its button was pressed. If the scan let it send empty forms, **After** shows the page the site sent back. For **Focus Visible**, the screenshot is taken with keyboard focus on the element, so you can see whether it shows where focus is; its caption says so. An occurrence found after a click is shown in the page state that click opened. Rule check (Alfa) results in reports made before 23 November 2026 have no screenshots, because Alfa then ran in a separate browser. |
-| The page inspector | Select a page title in **Pages with this issue type**. The inspector opens the page in **Page view**: the copy the scan saved (or the live page, if the scan saved no copy), with scripts off, and red outlines mark the flagged elements. The arrow buttons beside the count, such as "Flagged element 2 of 5", step to the previous or next flagged element; the one you are on has a thicker blue outline on yellow. **HTML view** shows the page code (DOM), with the same buttons. Above the page, closed sections hold **Issue guidance**, **Scan evidence**, **AI analysis assistant**, **Manual review** and **Element information**. |
+| The page inspector | Select a page title in **Pages with this issue type**. The inspector opens the page in **Page view**: the copy the scan saved (or the live page, if the scan saved no copy), with scripts off, and red outlines mark the flagged elements. The arrow buttons beside the count, such as "Flagged element 2 of 5", step to the previous or next flagged element of the page, in all its page states: from the last one in a page state, the next button opens the next page state. A page with only one flagged element has **Scroll to element** instead, which scrolls back to it after you scroll away. To move keyboard focus onto the element you are on, press Tab into the copy; Escape takes you back. The one you are on has a thicker blue outline on yellow. **HTML view** shows the page code (DOM), with the same buttons. Above the page, a row of buttons opens one drawer at a time: **Issue guidance**, **Scan evidence**, **AI analysis assistant**, **Manual review** and **Element information**. Press the open one again to close it. The drawer you leave open is open again on the next page you inspect. The bar with **Page view** and **HTML view** has the **Page state** list beside them, and holds the notes about the view: what the copy or the page code is, where the highlight is, how many elements are marked, the window the zoom and layout check used. |
 
 **Issue guidance**, at the top right of the page for an issue type, opens
 its guidance in one dialog, with every section open: **What it is**, **How to fix
@@ -84,20 +84,23 @@ To reproduce a problem that appears only after a click:
 2. Select the page title in **Pages with this issue type** to open the
    inspector. It opens on the page state where the occurrences appear. The
    **Page state** list offers At page load and each state where they appear.
-   An entry such as After clicking “Menu” → “Settings”: 2 occurrences lists every
-   control in order and shows the page code the scan saved.
+   An entry such as After “Settings” says under it "2 occurrences. Click
+   “Menu”, then “Settings”.", every control in order, and shows the page
+   code the scan saved.
 3. On the live page, use each control in that order, then find the element by
    its element locator (CSS selector).
 
 ### Record your review of an element
 
 In the page inspector, **Manual review** asks one question about the flagged
-element you are on: **Is this a real problem?** It is above the page, in
-**Page view**, whenever the inspector marks a flagged element.
+element you are on: **Is this a real problem?** It is one of the drawers above
+the page, in **Page view** and **HTML view**, whenever the inspector marks a
+flagged element.
 
 1. Open **Manual review**.
 2. Look at the element, and read its **Issue notes for the report**.
-3. Choose an answer. One press saves it and shows the next element.
+3. Choose an answer. One press saves it and shows the next element. After the
+   last one in a page state, that is the first one in the next page state.
 
 | Answer | Choose it when | In the Excel files |
 | --- | --- | --- |
@@ -105,8 +108,8 @@ element you are on: **Is this a real problem?** It is above the page, in
 | **Yes, but a repeat** | It is the same as one you already confirmed, such as the same menu on another page. | Left out, and the files say so. |
 | **No, not a problem** | You looked at it, and it is fine. | Left out. Nothing in the files mentions it. |
 
-The heading counts the elements you step through: how many are **checked**
-and how many are **to check**. It does so even while the section is closed.
+Beside the question are two counts for the page: how many elements are
+**checked** and how many are **to check**.
 
 **To change an answer:**
 
@@ -121,6 +124,11 @@ the first version from the scan: what is wrong, where it is, what the check
 measured, and what to click to see it. Read it before you confirm, because
 confirming saves it as it stands. Axcess never replaces notes you wrote.
 Email addresses, phone numbers and sign-in tokens are taken out.
+
+If Axcess cannot save your notes, it says why under the box, with **Save
+notes again**, and the **Manual review** button says **Not saved yet**. Axcess
+then asks before you leave the page: **Stay on this page** keeps the notes,
+**Leave without saving** discards them.
 
 **When the rest are repeats**, such as the same menu again, confirm the first
 one. Step through the others to look at them, then choose **Mark all 9 left
@@ -237,8 +245,8 @@ summary counts issue types, then occurrences. The table's columns, in order:
 | Check | Which check found it, such as Rule check (axe), Rule check (Alfa), Keyboard check, or Image text check. |
 | WCAG criterion | The [success criterion](glossary.md#success-criterion) number with its [level](glossary.md#conformance-level) badge, or "Best practice" (see [best practice](glossary.md#best-practice)). |
 
-Search with the **Search issues** box (the name of an issue type, or a WCAG
-number such as 1.4.3). The **Filter** menu narrows the table by **Level** (Level A, AA, AAA,
+Search with the **Search issues** box (the name of an issue type, or the number
+or name of a WCAG criterion, such as 1.4.3 or contrast). The **Filter** menu narrows the table by **Level** (Level A, AA, AAA,
 or Best practice), **How sure** (a report group), and **Where it shows**. When you choose
 one **Where it shows** value, a link to its detailed view appears above the table:
 **Rule check issues by WCAG criterion**, or **Images** for In an image.
@@ -438,7 +446,7 @@ problem visible at page load never gets this note.
 | --- | --- |
 | An issue page's **Issue occurrences** | Under the count, `1 at page load, 7 after clicking`. Shown only when something was found after clicking. |
 | A page's **Page details** | Groups `At page load (N occurrences)`, then `After clicking “Menu” (N occurrences)` |
-| Page inspector, **Page state** list | `At page load: N occurrences` and `After clicking “Menu” → “Settings”: N occurrences`. When every occurrence came after a click, At page load shows `Issue not here`. |
+| Page inspector, **Page state** list | `At page load` and `After “Settings”`, each with `N occurrences. Click “Menu”, then “Settings”.` under it in the open list. When every occurrence came after a click, At page load shows `Issue not here`. |
 | LSA audit report, **How to Reproduce** | `Click “Menu”`. The **AI agent data** sheet gives `Menu` in `scanned_click_to_show`. |
 | Written report | `Seen after: activating "Menu" on this page.` |
 | Jira CSV | `To reproduce: Load the page, then activate "Menu".` or `Load the page.` |
@@ -720,17 +728,18 @@ issue and its severity before you share the form.
 
 These files also hold results nobody has checked, so the **Export report**
 menu does not offer them. (Four of them were in the menu until December
-2026.) Get one with the command line, or by opening its address on the
-computer that runs Axcess, with the report's number in place of `{id}`.
+2026.) Get one with the `axcess` command, with the report's number in place of
+`{id}`. The last one has no command: open its address in the browser you use
+Axcess in.
 
 | File | How to get it | Best for | Main sections or columns |
 | --- | --- | --- | --- |
-| Occurrence list (CSV, `.csv`) | `audit export {id} -f csv` | Filtering in a spreadsheet | One row per occurrence (per page for an image), 25 columns such as `severity`, `status`, `wcag_criterion`, `page_url`, `rule_id`, `target_selector`, `revealed_by`, and `axe_core_version` (the axe-core release behind an axe row, so you can compare it with another tool's report) |
-| All report data (JSON, `.json`) | `audit export {id} -f json` | Scripts and other tools | `scan` (with `axe_core_version`), `findings` (image results), and `a11y_findings` (everything else, each with its `rule_id`) |
-| Jira CSV (`.jira.csv`) | `audit export {id} -f jira` | Importing tickets | Summary, Description, Priority, Issue Type, Labels, Component; one row per occurrence not marked Fixed, Accepted risk, or Not a problem (one row per image for an image of text) |
-| Markdown evidence inventory (`.md`) | `audit export {id} -f markdown` | A raw list of every result | Every result with its status, including Not sure results |
-| Written report (Markdown, `.audit.md`) | `/api/scans/{id}/export/audit?draft=acknowledged` | A narrative report for stakeholders | Sections from an executive summary to the appendices (listed below) |
-| Fix brief for a coding agent (Markdown, `.fix-brief.md`) | `/api/scans/{id}/export/brief?draft=acknowledged` | A coding agent that fixes the code | Open issue types, with where and how to fix them. Always a [redacted copy](glossary.md#redacted-copy). |
+| Occurrence list (CSV, `.csv`) | `axcess report export {id} occurrence-list` | Filtering in a spreadsheet | One row per occurrence (per page for an image), 25 columns such as `severity`, `status`, `wcag_criterion`, `page_url`, `rule_id`, `target_selector`, `revealed_by`, and `axe_core_version` (the axe-core release behind an axe row, so you can compare it with another tool's report) |
+| All report data (JSON, `.json`) | `axcess report export {id} all-data` | Scripts and other tools | `scan` (with `axe_core_version`), `findings` (image results), and `a11y_findings` (everything else, each with its `rule_id`) |
+| Jira CSV (`.jira.csv`) | `axcess report export {id} jira` | Importing tickets | Summary, Description, Priority, Issue Type, Labels, Component; one row per occurrence not marked Fixed, Accepted risk, or Not a problem (one row per image for an image of text) |
+| Written report (Markdown, `.audit.md`) | `axcess report export {id} written-report` | A narrative report for stakeholders | Sections from an executive summary to the appendices (listed below) |
+| Fix brief for a coding agent (Markdown, `.fix-brief.md`) | `axcess report export {id} fix-brief` | A coding agent that fixes the code | Open issue types, with where and how to fix them. Always a [redacted copy](glossary.md#redacted-copy). |
+| Markdown evidence inventory (`.md`) | `/api/scans/{id}/export/markdown?draft=acknowledged` | A raw list of every result | Every result with its status, including Not sure results |
 
 Written report sections:
 
@@ -769,7 +778,7 @@ Not sure occurrence has a status other than New or Reviewing. A draft has `_DRAF
 its file name and a notice inside, such as a "DRAFT NOTICE" sheet or an
 "Axcess export state" CSV column. The app has no screen for completing the
 review yet, so for now every download from the **Export report** menu is a
-draft. The command-line `audit export` adds no draft label.
+draft. `axcess report export` saves the same file, with the same label.
 
 ## Compare reports after a fix
 
@@ -854,9 +863,9 @@ running scan: cancel it first.
   and [manual testing](glossary.md#manual-testing).
 - **Pages and states it never reached** (see
   [pages not reached](glossary.md#pages-not-reached)). A check marked Not
-  selected did not run, with one exception: the image row reads Not selected
-  whenever the vision model is off, although OCR image results can still
-  appear. Click-Through cannot reach hover-only content, gestures,
+  selected did not run. The image row says whether Axcess read the text in
+  images (OCR); it does not say whether the vision model was on.
+  Click-Through cannot reach hover-only content, gestures,
   operating-system menus, closed shadow DOM, cross-origin embeds, or page
   states with no change to the page code (DOM).
 - **What axe-core could not decide.** axe-core marks some results "needs

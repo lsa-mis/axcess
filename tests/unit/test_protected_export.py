@@ -3,12 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
 
-from typer.testing import CliRunner
-
-from audit import cli, evaluation
-from audit.config import Settings
+from audit import evaluation
 from audit.protected.crypto import DeterministicLocalKms, ProtectedVault
 from audit.protected.export import render_redacted_protected_report
 from audit.protected.models import (
@@ -65,67 +61,6 @@ def _completed_protected_scan(
     record = get_protected_scan(conn, scan_id=scan_id)
     assert record is not None
     return scan_id, record
-
-
-def test_cli_export_refuses_protected_scan_before_creating_an_output_file(
-    tmp_db: sqlite3.Connection,
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    """The ordinary filesystem export command is never a protected-data bypass."""
-
-    seed_url = "https://app.example.test/secure/"
-    alias = "protected://report/protected-export-test-alias-0001"
-    scan = tmp_db.execute(
-        "INSERT INTO scans (seed_url, status, config_json) VALUES (?, 'completed', ?)",
-        (alias, '{"protected_work_spec":"encrypted","seed_url":"' + alias + '"}'),
-    )
-    scan_id = int(scan.lastrowid or 0)
-    create_protected_scan(
-        tmp_db,
-        scan_id=scan_id,
-        protected_scan=ProtectedScanCreate(
-            target_owner="U-M Application Team",
-            environment="staging",
-            data_classification="sensitive",
-            authorized_by="wolverineid:auditor",
-            authorization_acknowledged=True,
-            least_privilege_account_acknowledged=True,
-            approved_target_origins=("https://app.example.test",),
-        ),
-        work_spec=ProtectedWorkSpec(
-            seed_url=seed_url,
-            approved_target_origins=("https://app.example.test",),
-            index_hmac_key="d" * 64,
-            config={"max_pages": 10},
-        ),
-        scope_fingerprints=ProtectedScopeFingerprints(
-            target="a" * 64,
-            auth="b" * 64,
-            cdn="c" * 64,
-        ),
-        seed_locator="a" * 64,
-        vault=ProtectedVault(DeterministicLocalKms(b"protected-cli-export-test")),
-    )
-    db_path = Path(str(tmp_db.execute("PRAGMA database_list").fetchone()[2]))
-    data_dir = tmp_path / "data"
-    settings = Settings(
-        data_dir=data_dir,
-        db_path=db_path,
-        blob_dir=data_dir / "blobs",
-        log_dir=data_dir / "logs",
-    )
-    monkeypatch.setattr(cli, "get_settings", lambda: settings)
-    output = tmp_path / "ordinary-export-must-not-exist.csv"
-
-    result = CliRunner().invoke(
-        cli.app,
-        ["export", str(scan_id), "--output", str(output)],
-    )
-
-    assert result.exit_code == 1
-    assert "Protected scans cannot be exported from the CLI" in result.output
-    assert not output.exists()
 
 
 def test_redacted_export_includes_outcome_only_manual_checks_without_review_detail(

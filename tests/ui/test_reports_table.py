@@ -521,8 +521,7 @@ async def test_compare_with_on_each_completed_scan_row(width: int, new_page: Any
     older_button = earlier.get_by_role(
         "button", name="Compare with another report, for Report #20", exact=True
     )
-    # By keyboard: at 320 pixels a click would land on the sticky Site
-    # column, which the scrolled region slides the Actions cell under.
+    # By keyboard, as the rest of this test is.
     await older_button.focus()
     await page.keyboard.press("Enter")
     older_panel = page.locator(f"[id='{await older_button.get_attribute('aria-controls')}']")
@@ -714,6 +713,43 @@ async def test_reports_page_has_no_last_scanned_card_but_shows_a_running_scan(
     assert not violations, _render_violations(violations)
 
 
+async def test_a_scan_waiting_for_its_connection_says_so_on_reports(new_page: Any) -> None:
+    """The banner and the status badge say it waits, not "Scanning" (2026-12-11).
+
+    A scan whose site stopped answering is held until it answers again
+    (audit/crawler/connection.py). Its progress is not served here, so the
+    banner reads the list's own ``waiting_for_connection``.
+    """
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    held = {**_scan(20, "running", site="https://site3.example/"), "waiting_for_connection": True}
+    sites = [
+        {
+            "site_url": "https://site3.example/",
+            "scan_count": 1,
+            "report_count": 0,
+            "most_recent": held,
+            "most_recent_report": None,
+            "most_recent_report_issue_count": None,
+            "most_recent_report_occurrence_count": None,
+            "scans": [held],
+        },
+    ]
+    page = await _open_reports(new_page, sites)
+    await playwright_async.expect(
+        page.get_by_text(re.compile(r"^Waiting for the connection to site3\.example"))
+    ).to_be_visible()
+    await playwright_async.expect(page.get_by_text(re.compile(r"^Scanning site3"))).to_have_count(0)
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    await table.get_by_role("button", name=re.compile("site3.example")).click()
+    # The row's badge; a second copy, for the other layout, is hidden at 320 px.
+    await playwright_async.expect(
+        table.get_by_text("Scan status: Waiting for connection", exact=True).locator("visible=true")
+    ).to_have_count(1)
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+
 async def test_back_brings_the_table_back_as_it_was(new_page: Any) -> None:
     """Sort, search, open sites and scroll survive going to a report and back.
 
@@ -878,7 +914,7 @@ async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
     await row.get_by_role("button", name=re.compile(r"^Show all 2 scans")).click()
     # One visible badge; the hidden sizing rows (SizerRows) copy its words.
     await playwright_async.expect(
-        table.get_by_text("Not finished", exact=True).locator("visible=true")
+        table.get_by_text("Scan status: Not finished", exact=True).locator("visible=true")
     ).to_have_count(1)
     violations = await _run_axe(page)
     assert not violations, _render_violations(violations)
@@ -891,8 +927,7 @@ async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
         assert "Continue report #71 (unfinished.example)?" in dialog.message
         await dialog.accept()
 
-    # By keyboard, as the Scan again test does: at 320px a pointer's
-    # scroll-into-view leaves the button under the sticky Site column.
+    # By keyboard, as the Scan again test does.
     page.once("dialog", dismiss)
     await button.focus()
     await page.keyboard.press("Enter")
@@ -903,3 +938,112 @@ async def test_an_unfinished_report_offers_continue_scan_in_place_of_scan_again(
     await page.keyboard.press("Enter")
     await page.wait_for_url(re.compile(r"/app/scans/71$"))
     assert continued == ["POST"]
+
+
+async def test_continue_scan_asks_again_for_the_start_address_sign_in(new_page: Any) -> None:
+    """A report whose start address had a user name and password: Axcess
+    keeps neither after a scan (review M5, 2026-12-04), so Continue scan
+    opens a dialog that asks for both, by keyboard alone, and sends them
+    with the request (the developer chose the dialog, 2026-12-04)."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://staging.example/"
+    unfinished = {
+        **_scan(81, "interrupted", site=url),
+        "can_continue": True,
+        "start_address_sign_in": True,
+    }
+    site = {
+        "site_url": url,
+        "scan_count": 1,
+        "report_count": 1,
+        "most_recent": unfinished,
+        "most_recent_report": unfinished,
+        "most_recent_report_issue_count": 0,
+        "most_recent_report_occurrence_count": 0,
+        "scans": [unfinished],
+    }
+    page = await _open_reports(new_page, [site])
+    sent: list[Any] = []
+
+    async def continue_scan(route: Any) -> None:
+        body = route.request.post_data_json
+        sent.append(body)
+        if not body or not body.get("password"):
+            await route.fulfill(
+                status=422,
+                json={"error": "Enter them again to continue the scan."},
+            )
+            return
+        await route.fulfill(status=202, json={"scan_id": 81})
+
+    await page.route("**/api/scans/81/continue", continue_scan)
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    button = table.get_by_role(
+        "button", name=re.compile(r"^Continue scan\W+report #81, staging\.example$")
+    )
+    await button.focus()
+    await page.keyboard.press("Enter")
+    dialog = page.get_by_role("dialog", name="Continue report #81 (staging.example)?")
+    await playwright_async.expect(dialog).to_be_visible()
+    await playwright_async.expect(dialog.get_by_label("User name")).to_be_focused()
+    violations = await _run_axe(page)
+    assert not violations, _render_violations(violations)
+
+    # Escape closes it, sends nothing, and puts focus back on the button.
+    await page.keyboard.press("Escape")
+    await playwright_async.expect(dialog).to_be_hidden()
+    await playwright_async.expect(button).to_be_focused()
+    assert sent == []
+
+    # Without a password the server's refusal shows inside the dialog.
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("auditor")
+    await page.keyboard.press("Enter")
+    await playwright_async.expect(dialog.get_by_role("alert")).to_contain_text("Enter them again")
+
+    await dialog.get_by_label("Password").fill("s3cret")
+    await dialog.get_by_label("Password").press("Enter")
+    await page.wait_for_url(re.compile(r"/app/scans/81$"))
+    assert sent[-1] == {"user_name": "auditor", "password": "s3cret"}
+
+
+async def test_the_columns_keep_their_widths_from_page_to_page(new_page: Any) -> None:
+    """Every page of sites has the same column widths (the developer's
+    request, 2026-12-18), and the table never scrolls up and down.
+
+    The hidden sizing rows hold every site in the list, not only the page's,
+    so a long address or a longer rule check on one page widens its column
+    on every page. Their zero-height boxes are ``relative``, so a status
+    badge's screen-reader-only words stay clipped inside them: before, they
+    sat 14px below the table and gave its region a scroll bar of its own.
+    """
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    sites = [_site(index, 3) for index in reversed(range(1, 24))]
+    # Only the last page has a long address and a lone rule check.
+    long_url = "https://www.engineering-department.example/about/history-and-traditions/"
+    sites[-1] = {**sites[-1], "site_url": long_url}
+    sites[-1]["most_recent_report"] = {**sites[-1]["most_recent_report"], "rule_checks": ["alfa"]}
+    page = await _open_reports(new_page, sites)
+    await page.set_viewport_size({"width": 1600, "height": 900})
+    table = page.get_by_role("table", name="Public reports by site", exact=False)
+    region = page.get_by_role("region", name="Public reports table")
+    pagination = page.get_by_role("navigation", name="Public reports: page controls", exact=True)
+
+    async def widths() -> list[float]:
+        return await table.locator("thead th").evaluate_all(
+            "els => els.map(e => Math.round(e.getBoundingClientRect().width))"
+        )
+
+    first = await widths()
+    assert await region.evaluate("el => el.scrollHeight <= el.clientHeight")
+    pages = ["1"]
+    for number in ("2", "3"):
+        await pagination.get_by_role("button", name=f"Page {number} of public reports").click()
+        await playwright_async.expect(
+            pagination.get_by_role("button", name=f"Page {number} of public reports")
+        ).to_have_attribute("aria-current", "page")
+        pages.append(number)
+        assert await widths() == first, (pages, first, await widths())
+        assert await region.evaluate("el => el.scrollHeight <= el.clientHeight"), pages

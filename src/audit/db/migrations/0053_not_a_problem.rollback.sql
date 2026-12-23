@@ -1,4 +1,4 @@
--- Roll back 0052: back to 0033's two decisions. "Not a problem" becomes not
+-- Roll back 0053: back to 0033's two decisions. "Not a problem" becomes not
 -- checked yet; its notes are kept, and so is the occurrence's status, which
 -- says the same.
 CREATE TABLE occurrence_reviews_0033 (

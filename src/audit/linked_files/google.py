@@ -53,6 +53,7 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 import httpx
 
+from audit.crawler.scan_browser import FULL_CHROMIUM
 from audit.linked_files.fetch import FETCH_TIMEOUT_S, MAX_FILE_BYTES, FetchedFile
 from audit.logging import get_logger
 
@@ -254,7 +255,9 @@ async def download_with_button(
 
     try:
         async with asyncio.timeout(timeout_s), async_playwright() as pw:
-            browser = await pw.chromium.launch()
+            # The full Chromium, not the headless shell: Google's page is a
+            # real website (``FULL_CHROMIUM``).
+            browser = await pw.chromium.launch(channel=FULL_CHROMIUM)
             try:
                 context = await browser.new_context(
                     accept_downloads=True, locale="en-US", user_agent=user_agent

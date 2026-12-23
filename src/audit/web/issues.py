@@ -46,7 +46,7 @@ import yaml
 from audit.analyzer.alfa_evidence import humanize_target
 from audit.analyzer.forms import base as forms_base
 from audit.analyzer.markup import base as markup_base
-from audit.labels import DEFAULT_REVIEW_LANES, FINDING_TYPES, FindingType
+from audit.labels import DEFAULT_REVIEW_LANES, FINDING_TYPES, PAGE_CHECK_TYPES, FindingType
 from audit.logging import get_logger
 from audit.occurrence_reviews import reviews_for_scan
 from audit.wcag_version import WcagVersion, stored_wcag_version
@@ -377,8 +377,8 @@ def list_issues(
         the operator intent of "show me everything affecting Vision").
       * ``status``, single status string; an issue is included if at
         least one of its findings is in that status. Empty/None = all.
-      * ``search``, case-insensitive substring match against title or
-        WCAG SC.
+      * ``search``, case-insensitive substring match against the title, or
+        the number or name of the WCAG criterion the row shows.
       * ``review_lane``, one lane or a list of lanes; an issue passes if
         it is in any of them. Empty/None = all.
       * ``finding_type``, one or a list of ``audit.labels.FINDING_TYPES``;
@@ -429,6 +429,18 @@ def list_issues(
     )
 
 
+def _matches_search(row: IssueRow, needle: str) -> bool:
+    """Whether ``needle`` (lower case) is in the row's title or criterion.
+
+    The criterion's name counts only with its number: a row that shows no
+    criterion can still carry a name (an image result that is not a failure),
+    and a match on words the reader cannot see would look like a mistake.
+    """
+    if needle in row.title.lower():
+        return True
+    return bool(row.wcag_sc) and needle in f"{row.wcag_sc} {row.wcag_name or ''}".lower()
+
+
 def filter_and_sort(
     rows: list[IssueRow],
     *,
@@ -463,7 +475,7 @@ def filter_and_sort(
         rows = [r for r in rows if r.status_summary.get(status, 0) > 0]
     if search:
         needle = search.lower()
-        rows = [r for r in rows if needle in r.title.lower() or (r.wcag_sc and needle in r.wcag_sc)]
+        rows = [r for r in rows if _matches_search(r, needle)]
     if review_lane:
         lanes = {review_lane} if isinstance(review_lane, str) else set(review_lane)
         rows = [r for r in rows if r.review_lane in lanes]
@@ -730,18 +742,7 @@ def _pages_for_issue(
     ``page_images`` joins to ``pages``), so the query is heavier; the
     column shape comes out the same.
     """
-    if row.pipeline in (
-        "axe",
-        "alfa",
-        "semantic",
-        "keyboard",
-        "responsive",
-        "focus",
-        "visual",
-        "forms",
-        "markup",
-        "protected_image",
-    ):
+    if row.pipeline in PAGE_CHECK_TYPES:
         # Every DOM pipeline lives in page_a11y_findings. The row's
         # ``finding_ids`` already name exactly this issue's evidence: one
         # rule, one Alfa outcome subgroup (a failed row never absorbs

@@ -1,6 +1,6 @@
-import { memo, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useParams } from "react-router";
-import { ExternalLink, Maximize2, ScanEye } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
+import { useLocation, useParams } from "react-router";
+import { ExternalLink, Maximize2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, blobUrl } from "../api/client";
 import type { ImagePage, ReportImage, ReportImageDetail } from "../api/types";
@@ -14,32 +14,14 @@ import {
   imageAddress,
   imageName,
 } from "../components/ImageParts";
+import AppearsOnPagesTable from "../components/AppearsOnPagesTable";
 import ReportHeader from "../components/ReportHeader";
-import { PagedTable, usePagedRows } from "../components/TablePagination";
-import {
-  Cell,
-  ColumnHeader,
-  Row,
-  RowHeader,
-  SortHeader,
-  Table,
-  TableBar,
-  TableEmpty,
-  TableHead,
-  TableRegion,
-  TableSearch,
-  TableStatus,
-} from "../components/table/Table";
-import { compareText, sortWords, type Sort, type SortKind } from "../components/table/sort";
 import { AltTag, Button, Card, EmptyState, ExternalLinkButton, LinkButton, StatusMessage } from "../components/ui";
+import { useAddressFlag } from "../hooks/useAddressFlag";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { ALT_VERDICT_LABEL, OPENS_NEW_WINDOW } from "../lib/terms";
 
-type SortColumn = "Page title" | "Page URL";
-type PagesSort = Sort<SortColumn>;
-const SORT_KINDS: Record<SortColumn, SortKind> = { "Page title": "text", "Page URL": "text" };
 /** The server's order: by address, A to Z. */
-const DEFAULT_SORT: PagesSort = { column: "Page URL", direction: "asc" };
 
 /**
  * One image of a report (``/scans/:id/images/:imageId``): the picture, what
@@ -83,7 +65,12 @@ export default function ImageDetailRoute() {
   const location = useLocation();
   const here = `${location.pathname}${location.search}`;
   const queryClient = useQueryClient();
-  const [viewing, setViewing] = useState(false);
+  // Whether the larger image is open is in the address (`?view=larger`), so
+  // a link, reload or `axcess open` shows it as it was (useAddressFlag; plan
+  // step 11). The zoom inside it is not: each step is a multiple of the
+  // picture's width as the reader's window fits it, so the same step in
+  // another window would not show the same view.
+  const [viewing, setViewing] = useAddressFlag("view", "larger");
   const [announcement, setAnnouncement] = useState("");
   const [checkError, setCheckError] = useState("");
   const answerRef = useRef<HTMLDivElement>(null);
@@ -192,7 +179,7 @@ export default function ImageDetailRoute() {
         <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
           <div className="flex flex-col items-start gap-3">
             {row.has_svg_text || !row.content_hash ? (
-              <p className="rounded-xs border border-border bg-surface-muted p-4 text-sm text-fg-muted">
+              <p className="rounded-xs border border-edge bg-surface-muted p-4 text-sm text-fg-muted">
                 Text drawn in the page code (SVG). It has no picture of its own: open a page below to see it.
               </p>
             ) : (
@@ -275,8 +262,8 @@ export default function ImageDetailRoute() {
       </Card>
 
       <Card className="mt-8">
-        <div className="flex flex-wrap items-baseline justify-between gap-3 rounded-t-[7px] border-b border-border bg-surface-muted px-4 py-3">
-          <h2 className="text-base font-semibold">
+        <div className="flex flex-wrap items-baseline justify-between gap-3 rounded-t-[7px] px-5 pb-1 pt-4">
+          <h2 className="section-title">
             {IMAGE_PAGES_COLUMN}
             <span className="ml-2 text-sm font-normal text-fg-muted">
               {row.page_count.toLocaleString()} page{row.page_count === 1 ? "" : "s"}
@@ -298,26 +285,10 @@ export default function ImageDetailRoute() {
   );
 }
 
-function comparePages(a: ImagePage, b: ImagePage, column: SortColumn): number {
-  return column === "Page title"
-    ? compareText(a.page_title ?? "", b.page_title ?? "")
-    : compareText(a.page_url, b.page_url);
-}
-
-/** A stable sort: ties keep the server's order. */
-function sortPages(pages: ImagePage[], sort: PagesSort): ImagePage[] {
-  const sign = sort.direction === "asc" ? 1 : -1;
-  return pages
-    .map((page, index) => ({ page, index }))
-    .sort((a, b) => comparePages(a.page, b.page, sort.column) * sign || a.index - b.index)
-    .map(({ page }) => page);
-}
-
 /**
- * Every page the image appears on: the document page's table
- * (DocumentPagesTable) with this list's own last column, the alt text the
- * image has on that page, since it can differ from page to page. Search,
- * sort and paging work as they do there and on an issue type's pages.
+ * Every page the image appears on (AppearsOnPagesTable), with this list's
+ * own last column: the alt text the image has on that page, since it can
+ * differ from page to page.
  */
 function ImagePagesTable({
   scanId,
@@ -335,83 +306,35 @@ function ImagePagesTable({
   total: number;
   backTo: string;
 }) {
-  const [sort, setSort] = useState<PagesSort>(DEFAULT_SORT);
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const visible = useMemo(
-    () =>
-      sortPages(
-        needle
-          ? pages.filter(
-              (page) =>
-                (page.page_title ?? "").toLowerCase().includes(needle) ||
-                page.page_url.toLowerCase().includes(needle),
-            )
-          : pages,
-        sort,
-      ),
-    [pages, needle, sort],
-  );
-  const paged = usePagedRows(visible, { resetKey: `${needle}|${sort.column}|${sort.direction}` });
-  const offset = (paged.page - 1) * paged.pageSize;
-  const sortProps = { sort, onSort: setSort };
-  const cut = total > pages.length;
-
-  if (pages.length === 0) {
-    return <TableEmpty>No scanned page shows this image.</TableEmpty>;
-  }
   return (
-    <PagedTable
-      pagination={{ label: IMAGE_PAGES_COLUMN, noun: "pages", ...paged }}
-      top={(pager) => (
-        <TableBar pager={pager}>
-          <TableSearch label="Search pages" placeholder="Search by page title or URL" value={query} onChange={setQuery} />
-        </TableBar>
-      )}
-    >
-      <TableStatus>
-        {cut ? `Showing the first ${pages.length.toLocaleString()} of ${total.toLocaleString()} pages. ` : ""}
-        {needle ? `${visible.length} of ${pages.length} page${pages.length === 1 ? "" : "s"} match. ` : ""}
-        Sorted by {sort.column}, {sortWords(SORT_KINDS[sort.column], sort.direction)}.
-      </TableStatus>
-      {visible.length === 0 ? (
-        <TableEmpty>No pages match that search.</TableEmpty>
-      ) : (
-        <TableRegion label="Pages table">
-          <Table className="min-w-[44rem]" caption={`Pages ${name} appears on`}>
-            <TableHead>
-              <tr>
-                <ColumnHeader numeric className="w-10 whitespace-nowrap">
-                  <span aria-hidden="true">#</span>
-                  <span className="sr-only">Row number</span>
-                </ColumnHeader>
-                <SortHeader column="Page title" kind="text" {...sortProps}>
-                  Page title
-                </SortHeader>
-                <SortHeader column="Page URL" kind="text" {...sortProps}>
-                  Page URL
-                </SortHeader>
-                <ColumnHeader>Alt text on this page</ColumnHeader>
-              </tr>
-            </TableHead>
-            <tbody>
-              {paged.pageRows.map((page, rowIndex) => (
-                <ImagePageRow
-                  key={page.page_id}
-                  page={page}
-                  index={offset + rowIndex}
-                  scanId={scanId}
-                  contentHash={contentHash}
-                  name={name}
-                  backTo={backTo}
-                />
-              ))}
-            </tbody>
-          </Table>
-        </TableRegion>
-      )}
-    </PagedTable>
+    <AppearsOnPagesTable
+      name={name}
+      pages={pages}
+      total={total}
+      paginationLabel={IMAGE_PAGES_COLUMN}
+      emptyText="No scanned page shows this image."
+      lastColumnHeader="Alt text on this page"
+      lastColumnWidth="min-w-[12rem]"
+      useLastColumn={useAltTextColumn}
+      inspectorPath={(pageId) => imageInspectorPath(scanId, pageId, contentHash, name, backTo)}
+      linkNote={`, opens the saved copy with ${name} marked`}
+    />
   );
+}
+
+/** The alt text the image has on each page. */
+function useAltTextColumn(): { cell: (page: ImagePage) => ReactNode } {
+  return {
+    cell: (page) => (
+      <ul className="space-y-1">
+        {page.alt_texts.map((alt, i) => (
+          <li key={`${i}-${alt ?? "none"}`}>
+            <AltTag value={alt} wrap />
+          </li>
+        ))}
+      </ul>
+    ),
+  };
 }
 
 /** The page inspector for one page, with every place of this image outlined. */
@@ -422,48 +345,3 @@ function imageInspectorPath(scanId: number, pageId: number, contentHash: string,
   params.set("back", backTo);
   return `/scans/${scanId}/pages/${pageId}/inspect?${params.toString()}`;
 }
-
-/** One page the image appears on. */
-const ImagePageRow = memo(function ImagePageRow({
-  page,
-  index,
-  scanId,
-  contentHash,
-  name,
-  backTo,
-}: {
-  page: ImagePage;
-  index: number;
-  scanId: number;
-  contentHash: string;
-  name: string;
-  backTo: string;
-}) {
-  return (
-    <Row index={index} className="align-top">
-      <RowHeader className="text-right font-normal tabular-nums text-fg-muted">{index + 1}</RowHeader>
-      <Cell className="min-w-[12rem] font-semibold text-fg">
-        {/* Laid out as the document page's title link is: 44 px tall, the
-            negative margin using the cell's own padding. */}
-        <Link
-          to={imageInspectorPath(scanId, page.page_id, contentHash, name, backTo)}
-          className="-my-2.5 inline-flex min-h-target items-start gap-1 py-2.5 text-umich-blue underline underline-offset-2"
-        >
-          <ScanEye className="mt-0.5 h-5 w-5 shrink-0 text-fg-subtle" aria-hidden />
-          <span>{page.page_title?.trim() || <span className="font-normal">Untitled</span>}</span>
-          <span className="sr-only">, opens the saved copy with {name} marked</span>
-        </Link>
-      </Cell>
-      <Cell className="min-w-[14rem] max-w-md break-all text-xs text-fg-muted">{page.page_url}</Cell>
-      <Cell className="min-w-[12rem] max-w-sm text-sm">
-        <ul className="space-y-1">
-          {page.alt_texts.map((alt, i) => (
-            <li key={`${i}-${alt ?? "none"}`}>
-              <AltTag value={alt} wrap />
-            </li>
-          ))}
-        </ul>
-      </Cell>
-    </Row>
-  );
-});

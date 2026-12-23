@@ -25,6 +25,8 @@ data/audit.db-wal
 data/audit.db-shm
 data/blobs/
 data/logs/
+# Holds the running server's key (audit.web.launch)
+data/server.json*
 
 # Playwright
 playwright-report/

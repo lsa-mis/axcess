@@ -18,6 +18,8 @@ from urllib.parse import urljoin
 
 import httpx
 
+from audit.crawler.fetcher import AddressRefusedError
+
 if TYPE_CHECKING:
     from playwright.async_api import APIRequestContext
 
@@ -69,6 +71,9 @@ async def fetch_file(
         return FetchedFile("timed_out")
     except httpx.TimeoutException:
         return FetchedFile("timed_out")
+    except AddressRefusedError:
+        # Not a broken link: a public scan does not load a private address.
+        return FetchedFile("blocked")
     except (httpx.HTTPError, ValueError):
         return FetchedFile("broken_link")
 

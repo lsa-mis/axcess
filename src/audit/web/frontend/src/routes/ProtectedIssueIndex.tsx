@@ -82,7 +82,7 @@ export default function ProtectedIssueIndexRoute() {
   if (protectedIdentity.error || !protectedIdentity.isReady) {
     return (
       <Card
-        className="border-sev-critical/40 bg-sev-critical-bg p-4 text-sm text-sev-critical"
+        className="bg-sev-critical-bg p-4 text-sm text-sev-critical"
         role="alert"
       >
         {protectedIdentity.error instanceof Error
@@ -107,13 +107,13 @@ export default function ProtectedIssueIndexRoute() {
 
       {(index.isLoading || index.isFetching) && <p aria-live="polite" className="text-sm text-fg-muted">Loading sign-in scan issues…</p>}
       {index.error && (
-        <Card className="border-sev-critical/40 bg-sev-critical-bg p-4 text-sm text-sev-critical" role="alert">
+        <Card className="bg-sev-critical-bg p-4 text-sm text-sev-critical" role="alert">
           {index.error instanceof Error ? index.error.message : "Axcess could not load the sign-in scan issues. Try again later."}
         </Card>
       )}
       {!index.isFetching && index.data && (
         <>
-          <Card className="mb-4 border-umich-blue/30 bg-umich-blue/5 p-4 text-sm text-fg">
+          <Card className="mb-4 bg-umich-blue/10 p-4 text-sm text-fg">
             <p>
               Each row is an issue type: possible problems that one automatic check found for one rule. It does not prove
               that the site passes or fails the Web Content Accessibility Guidelines (WCAG).

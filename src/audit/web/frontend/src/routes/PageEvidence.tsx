@@ -123,7 +123,7 @@ export default function PageEvidenceRoute() {
 
       {findings.length > 0 && (
         <Card className="mb-5 p-4">
-          <h2 className="text-sm font-semibold text-fg">What Axcess found on this page</h2>
+          <h2 className="section-title">What Axcess found on this page</h2>
           <ul className="mt-2 flex flex-wrap gap-x-6 gap-y-1.5 text-sm text-fg-muted">
             {failed > 0 && (
               <li>
@@ -151,7 +151,7 @@ export default function PageEvidenceRoute() {
       {suggestionsBlocked && <SuggestionsBlockedNote status={suggestionsBlocked} />}
 
       <section className="mb-6">
-        <h2 className="mb-2.5 text-base font-semibold text-fg">
+        <h2 className="section-title mb-2.5">
           {findings.length === 0 ? "Accessibility checks" : "Issue occurrences"}
         </h2>
         {findings.length === 0 ? (
@@ -201,7 +201,7 @@ export default function PageEvidenceRoute() {
 
       {data.image_occurrences.length > 0 && (
         <section className="mb-6">
-          <h2 className="mb-2.5 text-base font-semibold text-fg">Images on this page</h2>
+          <h2 className="section-title mb-2.5">Images on this page</h2>
           <p className="mb-2.5 text-sm text-fg-muted">
             Alt text is the text a screen reader reads for an image.
           </p>
@@ -277,11 +277,11 @@ export default function PageEvidenceRoute() {
 
       {/* Provenance, not findings. It answers "can I trust the above" and
           belongs after it, this was the first thing on the page before. */}
-      <details className="rounded-xs border border-border bg-surface p-4 shadow-card">
+      <details className="ax-panel p-4">
         <summary className="min-h-target cursor-pointer content-center text-sm font-semibold text-fg">
           How Axcess loaded this page
         </summary>
-        <dl className="mt-2 grid gap-3 border-t border-border pt-3 text-sm sm:grid-cols-3">
+        <dl className="mt-2 grid gap-3 pt-3 text-sm sm:grid-cols-3">
           <div>
             <dt className="font-semibold text-fg-muted">Page load result</dt>
             <dd className="text-fg">{httpStatusLabel(data.page.status_code)}</dd>
@@ -317,6 +317,7 @@ function FindingCard({
 
   return (
     <Card
+      as="article"
       id={`finding-${finding.id}`}
       tabIndex={-1}
       className="p-4"
@@ -425,8 +426,8 @@ function AltChip({ alt }: { alt: string | null }) {
     alt === null
       ? ["No alt text", "bg-sev-major-bg text-sev-major"]
       : alt === ""
-        ? ["Decorative", "border border-border bg-surface-muted text-fg-muted"]
-        : ["Has alt text", "border border-border bg-surface-muted text-fg-muted"];
+        ? ["Decorative", "border border-edge bg-surface-muted text-fg-muted"]
+        : ["Has alt text", "border border-edge bg-surface-muted text-fg-muted"];
   return (
     <span className={`inline-flex shrink-0 items-center rounded-2xs px-2 py-0.5 text-2xs font-semibold ${tone}`}>
       {label}

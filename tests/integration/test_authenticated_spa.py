@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import sqlite3
 import time
@@ -13,9 +14,8 @@ from typing import Any
 import pytest
 from playwright.async_api import Browser, BrowserContext, Playwright, Route, async_playwright
 
-from audit.analyzer.axe import AxeAnalyzer
-from audit.analyzer.interaction import InteractionProbe
-from audit.crawler.orchestrator import CrawlConfig, run_crawl
+from audit.crawler.js_fetcher import JsFetcher
+from audit.crawler.orchestrator import CrawlConfig, PageChecks, run_crawl
 from audit.protected.session import ManualAuthenticationSession, ManualAuthState
 
 pytestmark = pytest.mark.integration
@@ -152,7 +152,8 @@ function render() {
       route === '/projects' ? '/projects/detail' : null;
   document.querySelector('main').innerHTML = '<h1>' + route + '</h1>' +
       (next ? '<a href="' + prefix + next + '">Next page</a>' : '') +
-      '<button id="expand" aria-expanded="false">Show options</button><div id="options"></div>';
+      '<button id="expand" aria-expanded="false">Show options</button><div id="options"></div>' +
+      '<iframe title="Embedded note" srcdoc="<p>Embedded note</p>"></iframe>';
   document.querySelector('#expand').onclick = () => {
     document.querySelector('#expand').setAttribute('aria-expanded', 'true');
     document.querySelector('#options').innerHTML = '<input id="unlabelled">';
@@ -209,12 +210,15 @@ async def test_login_traverses_nested_spa_routes_with_session_intact(
             assert session.context is not context
             assert page.is_closed(), "the original sign-in context was left open"
             assert all(p.viewport_size == {"width": 1440, "height": 900} for p in pages)
-            axe = AxeAnalyzer.from_bundled()
-            fetcher = session.create_shared_js_fetcher(
-                shared_pages=pages,
-                axe_analyzer=axe,
-                interaction_probe=InteractionProbe(axe=axe),
-            )
+
+            # As the sign-in scan does (web/server.py): the crawl builds the
+            # checks, the same ones a public scan gets, and the session
+            # opens pages with them in its signed-in tabs.
+            def signed_in_fetcher(checks: PageChecks) -> JsFetcher:
+                return session.create_shared_js_fetcher(
+                    shared_pages=pages, **checks.fetcher_kwargs()
+                )
+
             summary = await run_crawl(
                 tmp_db,
                 CrawlConfig(
@@ -237,7 +241,7 @@ async def test_login_traverses_nested_spa_routes_with_session_intact(
                     interaction_checks_enabled=True,
                     capture_screenshots=False,
                 ),
-                js_fetcher=fetcher,
+                signed_in_fetcher=signed_in_fetcher,
             )
             rows = tmp_db.execute(
                 "SELECT url_normalized, title, status_code FROM pages WHERE scan_id = ?",
@@ -274,6 +278,13 @@ async def test_login_traverses_nested_spa_routes_with_session_intact(
                     for s in json.loads(row["sheets_json"])
                 )
                 assert "rgb(1, 2, 3)" in css and "rgb(4, 5, 6)" in css, row["state_key"]
+            # And each page's frames, as any other scan does (since
+            # 2026-12-01), so the inspector can show what the frame held.
+            frames = tmp_db.execute(
+                "SELECT html FROM page_frames WHERE scan_id = ?", (summary.scan_id,)
+            ).fetchall()
+            assert len(frames) == 3
+            assert all(b"Embedded note" in gzip.decompress(row["html"]) for row in frames)
             # One tab per worker either way; a sessionStorage sign-in gets a
             # copy in the second tab, and the crawl above was signed in.
             assert len(pages) == 2
@@ -395,21 +406,23 @@ async def test_login_tab_closure_does_not_close_the_authenticated_scan_tab(
 
 
 @pytest.mark.parametrize("tab_session", [False, True])
-@pytest.mark.parametrize("show_browser", [False, True])
+@pytest.mark.parametrize("window", ["hidden", "shown", "minimized"])
 def test_login_scan_starts_from_the_kept_sign_in_after_the_window_closed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     migrate_db: Callable[[sqlite3.Connection], None],
-    show_browser: bool,
+    window: str,
     tab_session: bool,
 ) -> None:
     """Sign in, close the sign-in window, press start: the crawl is signed in.
 
     Through the real server routes and a real Chromium. The sign-in window
     closes before "I'm signed in, start scan", so the only signed-in state
-    left is the copy the session kept in memory. With "Show the scanning
-    browser window" off the headless handoff starts from that copy; with it
-    on, a visible window is reopened from it. Either way the crawl must
+    left is the copy the session kept in memory. With "Scanning browser
+    window" Hidden the headless handoff starts from that copy; Shown or Open
+    but minimized, a visible window is reopened from it, and when minimized
+    it scans with no default viewport, behind a cover tab, with new tabs
+    refused in the page (``crawler.minimized_browser``). Either way the crawl must
     reach the signed-in pages, which a signed-out browser cannot see: the
     fixture shows only a "Sign in" button until its cookie, or its tab's
     sessionStorage, says otherwise.
@@ -496,7 +509,8 @@ def test_login_scan_starts_from_the_kept_sign_in_after_the_window_closed(
             json={
                 "seed_url": f"{origin}/",
                 "authorization_acknowledged": True,
-                "show_browser": show_browser,
+                "show_browser": window != "hidden",
+                "minimize_browser": window == "minimized",
                 "whole_host": True,
                 "max_pages": 10,
                 "max_depth": 5,
@@ -535,7 +549,8 @@ def test_login_scan_starts_from_the_kept_sign_in_after_the_window_closed(
         )
 
     assert finished["status"] == "completed", finished
-    assert finished["browser_backgrounded"] is (not show_browser)
+    assert finished["browser_backgrounded"] is (window == "hidden")
+    assert finished["browser_minimized"] is (window == "minimized")
     conn = connect(db_path)
     try:
         rows = conn.execute(

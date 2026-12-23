@@ -70,7 +70,7 @@ export default function NumberField({
         }}
         className={cn(
           "min-h-target rounded-xs border bg-surface px-3 py-2 text-base font-normal text-fg focus:border-umich-blue focus:outline-none disabled:cursor-not-allowed disabled:opacity-60",
-          error ? "border-sev-critical" : "border-border",
+          error ? "border-sev-critical" : "border-border-strong",
           inputClassName,
         )}
       />

@@ -3,7 +3,7 @@
 Uses FastAPI's TestClient so no browser is needed. The legacy Jinja/HTMX
 server-rendered pages were removed — the UI is now the React SPA under
 ``/app/`` plus this ``/api/*`` surface, blob serving, exports, favicon,
-and the optional shared-token gate.
+and the access gate (its own tests: test_access_gate.py).
 """
 
 from __future__ import annotations
@@ -166,6 +166,8 @@ def test_api_scan_detail(client: TestClient, seeded_db: tuple[object, object, in
     }
     assert body["previous_scan_id"] is None  # only one scan seeded
     assert body["has_other_reports"] is False  # so no Compare reports tab
+    # The site's row in Reports, which the breadcrumb opens.
+    assert body["site_url"] in {site["site_url"] for site in client.get("/api/sites").json()}
     assert body["blocked"] is None
     assert body["progress"] is None  # not running
     methods = {method["key"]: method for method in body["methods_used"]}
@@ -362,6 +364,34 @@ def test_api_scope_preview_invalid(client: TestClient) -> None:
     assert body["error"] is not None
 
 
+def test_api_scope_preview_reads_an_address_with_wildcards(client: TestClient) -> None:
+    star = client.get("/api/scope-preview", params={"url": "*.bus.umich.edu"}).json()
+    assert star["error"] is None
+    assert star["pattern"] == "*.bus.umich.edu"
+    assert star["start_host"] == "bus.umich.edu"
+    assert star["needs_start_at"] is False
+    named = client.get(
+        "/api/scope-preview", params={"url": "bus*.umich.edu", "start_at": "lsa.umich.edu"}
+    ).json()
+    assert named["needs_start_at"] is True
+    assert named["start_example"] == "busweb.umich.edu"
+    assert "does not match bus*.umich.edu" in named["start_at_error"]
+    refused = client.get("/api/scope-preview", params={"url": "*.edu"}).json()
+    assert "organization" in refused["error"]
+
+
+def test_api_create_scan_names_the_start_field_for_a_pattern(client: TestClient) -> None:
+    resp = client.post("/api/scans", json={"url": "https://bus*.umich.edu/"})
+    assert resp.status_code == 422
+    assert resp.json()["fields"] == ["start_at"]
+    resp = client.post("/api/scans", json={"url": "https://bus.umich.edu/", "start_at": "x"})
+    assert resp.status_code == 422
+    assert resp.json()["fields"] == ["start_at"]
+    resp = client.post("/api/scans", json={"url": "https://*.edu/"})
+    assert resp.status_code == 422
+    assert resp.json()["fields"] == ["url"]
+
+
 def test_api_create_scan_rejects_bad_url(client: TestClient) -> None:
     resp = client.post("/api/scans", json={"url": "ftp://nope/"})
     assert resp.status_code == 400
@@ -390,11 +420,21 @@ def test_local_login_scan_rejects_non_loopback_browser(client: TestClient) -> No
     )
 
 
-@pytest.mark.parametrize("show_browser", [False, True])
+@pytest.mark.parametrize(
+    ("show_browser", "minimize_browser"), [(False, False), (True, False), (True, True)]
+)
 def test_local_login_scan_starts_from_same_loopback_origin(
-    seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch, show_browser: bool
+    seeded_db: tuple[Path, Path, int],
+    monkeypatch: pytest.MonkeyPatch,
+    show_browser: bool,
+    minimize_browser: bool,
 ) -> None:
-    """The local UI can create its in-memory headed-browser handoff."""
+    """The local UI can create its in-memory headed-browser handoff.
+
+    For each "Scanning browser window" choice: Hidden, Shown, and Open but
+    minimized, which the sign-in browser is told before it opens (its
+    windows then have no default viewport).
+    """
 
     from audit.web import server
 
@@ -440,6 +480,7 @@ def test_local_login_scan_starts_from_same_loopback_origin(
                 "rps": 0.5,
                 "workers": 4,
                 "show_browser": show_browser,
+                "minimize_browser": minimize_browser,
                 "whole_host": True,
                 "scan_engine": "both",
                 "axe_level": "AAA",
@@ -469,6 +510,8 @@ def test_local_login_scan_starts_from_same_loopback_origin(
     config = captured["config"]
     assert isinstance(config, server.CrawlConfig)
     assert config.browser_headless is (not show_browser)
+    assert config.browser_minimized is minimize_browser
+    assert FakeSignInSession.instances[-1].kwargs["minimize_window"] is minimize_browser
     assert config.max_pages == 10
     assert config.max_depth == 4
     assert config.rps == 0.5
@@ -1411,7 +1454,7 @@ def test_api_delete_scan_409s_when_scan_is_running(
 
     assert resp.status_code == 409
     detail = resp.json().get("detail", "")
-    assert "running" in detail.lower()
+    assert detail == "Stop the scan before you delete this report."
 
     check = _sqlite3.connect(str(db_path))
     try:
@@ -1563,6 +1606,58 @@ def test_blob_rejects_invalid_hash(client: TestClient) -> None:
 def test_blob_returns_404_for_unknown_hash(client: TestClient) -> None:
     resp = client.get("/blobs/" + "f" * 64)
     assert resp.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("mime", "body", "served_as"),
+    [
+        # An SVG keeps its type, so <img> still draws it, but opened directly
+        # it is downloaded, never run on this origin (review H2).
+        (
+            "image/svg+xml",
+            b"<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>",
+            "image/svg+xml",
+        ),
+        # HTML a site sent as an "image" (stored by an older public scan).
+        ("text/html", b"<script>fetch('/api/scans')</script>", "application/octet-stream"),
+    ],
+)
+def test_a_blob_that_is_not_a_raster_image_is_a_sandboxed_download(
+    client: TestClient, seeded_db: tuple[Path, Path, int], mime: str, body: bytes, served_as: str
+) -> None:
+    db_path, blob_dir, _ = seeded_db
+    content_hash = hashlib.sha256(body).hexdigest()
+    rel = f"{content_hash[:2]}/{content_hash}.bin"
+    (blob_dir / content_hash[:2]).mkdir(parents=True, exist_ok=True)
+    (blob_dir / rel).write_bytes(body)
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO images (content_hash, src_url_canonical, mime, blob_path) "
+            "VALUES (?, 'https://example.com/x', ?, ?)",
+            (content_hash, mime, rel),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    resp = client.get(f"/blobs/{content_hash}")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith(served_as)
+    assert resp.headers["content-disposition"].startswith("attachment")
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert resp.headers["content-security-policy"] == "sandbox"
+
+
+def test_a_raster_blob_is_shown_inline_with_nosniff(
+    client: TestClient, seeded_db: tuple[object, object, int]
+) -> None:
+    _, _, scan_id = seeded_db
+    findings = client.get(f"/api/scans/{scan_id}/findings?page_size=10").json()["findings"]
+    content_hash = next(f["content_hash"] for f in findings if f["content_hash"])
+    resp = client.get(f"/blobs/{content_hash}")
+    assert "content-disposition" not in resp.headers
+    assert resp.headers["x-content-type-options"] == "nosniff"
 
 
 # ------------------------------------------------------------------- exports
@@ -1954,69 +2049,6 @@ def test_legacy_jinja_export_alias_is_gone(client: TestClient) -> None:
     assert resp.status_code == 404
 
 
-# --------------------------------------------------------------------
-# Hosting: the optional shared-token gate (docs/hosting.md, Path A).
-# Routes are checked against /api/scans (a real gated route) now that the
-# Jinja /scans page is gone; /health stays open.
-# --------------------------------------------------------------------
-
-
-def test_access_token_unset_is_no_op(
-    seeded_db: tuple[object, object, int],
-    monkeypatch,  # type: ignore[no-untyped-def]
-) -> None:
-    """With no AUDIT_ACCESS_TOKEN, every route is open (the local default)."""
-    from pathlib import Path
-
-    from audit.web.server import create_app
-
-    monkeypatch.delenv("AUDIT_ACCESS_TOKEN", raising=False)
-    db_path, blob_dir, _ = seeded_db
-    app = create_app(db_path=Path(db_path), blob_dir=Path(blob_dir))
-    c = TestClient(app)
-    assert c.get("/api/scans").status_code == 200
-    assert c.get("/health").status_code == 200
-
-
-def test_access_token_gate_blocks_and_admits(
-    seeded_db: tuple[object, object, int],
-    monkeypatch,  # type: ignore[no-untyped-def]
-) -> None:
-    """When the token is set: 401 without it, 200 with it, /health always open."""
-    from pathlib import Path
-
-    from audit.web.server import create_app
-
-    monkeypatch.setenv("AUDIT_ACCESS_TOKEN", "s3cret-token")
-    db_path, blob_dir, _ = seeded_db
-    app = create_app(db_path=Path(db_path), blob_dir=Path(blob_dir))
-    c = TestClient(app)
-
-    # No token → 401.
-    assert c.get("/api/scans").status_code == 401
-
-    # Health stays open (uptime checks don't carry the token).
-    assert c.get("/health").status_code == 200
-
-    # Query-string token → 200, and a cookie is set for next time.
-    ok = c.get("/api/scans?token=s3cret-token")
-    assert ok.status_code == 200
-    assert "aa_access" in ok.cookies
-
-    # Header forms also work (API/CLI clients).
-    fresh = TestClient(app)
-    assert fresh.get("/api/scans", headers={"X-Access-Token": "s3cret-token"}).status_code == 200
-    fresh2 = TestClient(app)
-    assert (
-        fresh2.get("/api/scans", headers={"Authorization": "Bearer s3cret-token"}).status_code
-        == 200
-    )
-
-    # Wrong token → 401.
-    bad = TestClient(app)
-    assert bad.get("/api/scans?token=nope").status_code == 401
-
-
 @pytest.mark.parametrize("headless", [True, False])
 async def test_login_handoff_starts_the_crawl_where_sign_in_landed(
     tmp_path: Path,
@@ -2174,11 +2206,17 @@ async def test_login_handoff_gives_its_fetcher_an_interaction_probe(
     Scan #15 is the symptom this pins: interaction_checks_enabled was true in
     the scan's own config and 358 pages were recorded as probed, yet zero DOM
     states were reached and the log held not one interaction.clicked line.
-    The handoff builds its own fetcher from the signed-in session rather than
+    The handoff built its own fetcher from the signed-in session rather than
     using the orchestrator's, and never passed it a probe — so the flag was
-    on and there was nothing to run.
+    on and there was nothing to run. Since 2026-12-04 the crawl builds the
+    checks for both kinds of scan (``build_page_checks``) and hands them to
+    the sign-in scan's ``signed_in_fetcher``; this fake crawl does the same.
+    That copy had also drifted: it never passed the scan's wait for a page to
+    go quiet, nor the keyboard check's limit.
     """
-    from audit.crawler.orchestrator import CrawlConfig, CrawlSummary
+    import httpx
+
+    from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, build_page_checks
     from audit.db.schema import connect
     from audit.web import server as srv
 
@@ -2190,6 +2228,11 @@ async def test_login_handoff_gives_its_fetcher_an_interaction_probe(
     captured: dict[str, object] = {}
 
     async def _fake_run_crawl(conn, config, **kwargs):  # type: ignore[no-untyped-def]
+        async with httpx.AsyncClient() as client:
+            checks = await build_page_checks(
+                config, client, [], private=True, alfa_in_tab=config.js_enabled
+            )
+        kwargs["signed_in_fetcher"](checks)
         return CrawlSummary(scan_id=1, seed_url=config.seed_url)
 
     class _FakeSession:
@@ -2207,7 +2250,7 @@ async def test_login_handoff_gives_its_fetcher_an_interaction_probe(
 
         def create_shared_js_fetcher(self, **kwargs):  # type: ignore[no-untyped-def]
             captured.update(kwargs)
-            return SimpleNamespace()
+            return SimpleNamespace(tab_pool=None)
 
         async def close(self):  # type: ignore[no-untyped-def]
             return None
@@ -2218,6 +2261,8 @@ async def test_login_handoff_gives_its_fetcher_an_interaction_probe(
         seed_url="https://app.example.edu/",
         axe_enabled=True,
         interaction_checks_enabled=True,
+        # Not this test's subject; its fake session has no file fetcher.
+        linked_files_enabled=False,
         alfa_enabled=False,
         image_extraction_enabled=False,
         vlm_enabled=False,
@@ -2231,6 +2276,13 @@ async def test_login_handoff_gives_its_fetcher_an_interaction_probe(
     assert captured.get("interaction_probe") is not None, (
         "the login scan's fetcher has no interaction probe, so enabling interaction changes nothing"
     )
+    # The same settings a public scan's fetcher gets.
+    assert captured["idle_timeout_ms"] == config.js_idle_timeout_ms
+    keyboard = captured["keyboard_probe"]
+    assert keyboard is not None
+    assert keyboard.max_focusable == config.keyboard_probe_max_focusable  # type: ignore[attr-defined]
+    # Private: page details stay out of the log.
+    assert keyboard.suppress_diagnostics is True  # type: ignore[attr-defined]
 
 
 async def test_login_handoff_says_so_when_interaction_cannot_run(
@@ -2243,9 +2295,13 @@ async def test_login_handoff_says_so_when_interaction_cannot_run(
     The probe re-runs axe on each state a click reveals, so without an axe
     analyzer there is nothing to re-run. Failing silently here would repeat
     the defect this fix addresses: a scan reporting every page as probed
-    while reaching zero states, with nothing to explain why.
+    while reaching zero states, with nothing to explain why. The crawl
+    builds the checks for both kinds of scan since 2026-12-04; this fake
+    crawl does the same.
     """
-    from audit.crawler.orchestrator import CrawlConfig, CrawlSummary
+    import httpx
+
+    from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, build_page_checks
     from audit.db.schema import connect
     from audit.web import server as srv
 
@@ -2257,6 +2313,11 @@ async def test_login_handoff_says_so_when_interaction_cannot_run(
     captured: dict[str, object] = {}
 
     async def _fake_run_crawl(conn, config, **kwargs):  # type: ignore[no-untyped-def]
+        async with httpx.AsyncClient() as client:
+            checks = await build_page_checks(
+                config, client, [], private=True, alfa_in_tab=config.js_enabled
+            )
+        kwargs["signed_in_fetcher"](checks)
         return CrawlSummary(scan_id=1, seed_url=config.seed_url)
 
     class _FakeSession:
@@ -2274,7 +2335,7 @@ async def test_login_handoff_says_so_when_interaction_cannot_run(
 
         def create_shared_js_fetcher(self, **kwargs):  # type: ignore[no-untyped-def]
             captured.update(kwargs)
-            return SimpleNamespace()
+            return SimpleNamespace(tab_pool=None)
 
         async def close(self):  # type: ignore[no-untyped-def]
             return None
@@ -2285,6 +2346,8 @@ async def test_login_handoff_says_so_when_interaction_cannot_run(
         seed_url="https://app.example.edu/",
         axe_enabled=False,  # "Siteimprove Alfa only"
         interaction_checks_enabled=True,
+        # Not this test's subject; its fake session has no file fetcher.
+        linked_files_enabled=False,
         alfa_enabled=False,
         image_extraction_enabled=False,
         vlm_enabled=False,
@@ -2295,7 +2358,9 @@ async def test_login_handoff_says_so_when_interaction_cannot_run(
 
     await srv._run_local_login_background(db_path, tmp_path, config, run)
 
-    # No analyzer, so no probe — and the log carries the reason.
+    # The fetcher was built, with no analyzer, so no probe — and the log
+    # carries the reason (``build_page_checks``).
+    assert "interaction_probe" in captured
     assert captured.get("interaction_probe") is None
     assert captured.get("axe_analyzer") is None
 

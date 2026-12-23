@@ -41,11 +41,13 @@ from __future__ import annotations
 
 import base64
 import enum
+import ipaddress
 import json
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, get_args
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -285,6 +287,58 @@ class ModelRoutingTransport(httpx.AsyncBaseTransport):
 
     async def aclose(self) -> None:
         await self._inner.aclose()
+
+
+def loopback_url(value: str) -> str | None:
+    """``value`` as a literal loopback address on this computer, or None.
+
+    The one check that an AI service address is on this computer, for the
+    sign-in scan, the hosted service and its companion (2026-12-04; each had
+    its own copy). Only a plain ``http``/``https`` address with no user,
+    password, query, fragment or path, whose host is a loopback IP address,
+    or ``localhost``, which is pinned here to ``127.0.0.1``. The returned
+    address is what to connect to: a literal address is not looked up again,
+    so the place checked and the place connected to are the same (no DNS
+    rebinding). The companion's copy refused ``localhost`` for that reason;
+    pinning it gives the same protection without refusing Ollama's usual
+    address.
+    """
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in {"", "/"}
+    ):
+        return None
+    if host.lower() == "localhost":
+        literal_host = "127.0.0.1"
+    else:
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return None
+        if not address.is_loopback:
+            return None
+        literal_host = f"[{address}]" if address.version == 6 else str(address)
+    authority = f"{literal_host}:{port}" if port is not None else literal_host
+    return parsed._replace(netloc=authority, path="").geturl()
+
+
+def is_literal_loopback_url(value: str) -> bool:
+    """Whether ``value`` is already a literal loopback address
+    (``loopback_url``), as the companion requires of the address it is
+    sent: it connects to it as given."""
+    literal = loopback_url(value)
+    return literal is not None and literal == value.rstrip("/")
 
 
 def open_model_http_client(endpoint: ModelEndpoint, **kwargs: Any) -> httpx.AsyncClient:

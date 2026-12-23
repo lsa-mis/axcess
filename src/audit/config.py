@@ -102,14 +102,21 @@ class Settings(BaseSettings):
     # ``data_dir/ai`` after the person asks for it. Its choices are layered
     # over the AI settings above by ``audit.ai.state.effective_settings``.
     desktop: bool = False
+    # How to call the desktop app, set by its shell (``AUDIT_APP_COMMAND``, a
+    # JSON list). Written to server.json for ``axcess open``, which calls the
+    # app with ``--open=…`` instead of opening a browser.
+    app_command: list[str] = Field(default_factory=list)
 
-    # Hosting / access control. Empty by default → the tool stays a
-    # zero-auth local app (binds to 127.0.0.1, no token needed). Set
-    # ``AUDIT_ACCESS_TOKEN`` before binding to a LAN/Tailscale address
-    # so the instance isn't wide open the moment it's reachable beyond
-    # localhost. The middleware that enforces this is a no-op when the
-    # token is empty, so local dev + the test suite are unaffected.
+    # Hosting / access control. Empty by default: the server answers only
+    # requests from this computer that carry the key it made when it started
+    # (``audit.web.access``, ``audit.web.launch``). Set ``AUDIT_ACCESS_TOKEN`` to serve other
+    # devices (docs/hosting.md); every request must then carry it.
+    # ``audit serve`` refuses an address other than loopback without it.
     access_token: str = ""
+    # Turns the access gate off (``audit.web.access``). For the test suite
+    # only: ``tests/conftest.py`` sets it once for every test, and the
+    # gate's own tests turn it back on. Never set it for a real server.
+    test_skip_access_checks: bool = False
 
     # Protected (manually authenticated) scans deliberately sit behind a
     # stronger boundary than the optional shared LAN token above.  They are

@@ -138,7 +138,7 @@ the focus probe is the example instead. Replace `x` with your pipeline name.
    - CLI: a `--skip-<x>` option in `src/audit/cli.py`, passed into
      `CrawlConfig`.
    - Server, in `src/audit/web/server.py`: the raw API body in
-     `api_create_scan`, `_build_crawl_config`, and the login scan request
+     `api_create_scan`, `scan_settings.build_crawl_config`, and the login scan request
      model `LocalLoginScanRequest` with the `CrawlConfig` built in
      `api_create_local_login_scan`.
    - Login scans hand `run_crawl` a ready-made fetcher, and `_LazyJs` uses an
@@ -255,14 +255,13 @@ the focus probe is the example instead. Replace `x` with your pipeline name.
     - A card in `CHECK_CARDS` in `site/build.py`, keyed as in `_methods_used`:
       the "What was checked" table links each row to `coverage/#check-<key>`.
 11. **Exports.**
-    - In `src/audit/exports/audit_report.py`: `_PIPELINE_LABEL`,
-      `_PIPELINE_COVERAGE`, and the hard-coded pipeline tuple in
-      `_methods_line`. The location query needs no change: every check but
-      the image text check is read from `page_a11y_findings`.
-    - `_CHECK_LABEL` in `src/audit/exports/its_review.py`, the check's
-      interface name as `CHECK_LABEL` in `lib/terms.ts` gives it. The ITS
-      technical review and the LSA audit report name checks from it; a
-      missing entry shows the raw pipeline name.
+    - In `src/audit/labels.py`: `CheckType`, `CHECK_TYPES`, and
+      `CHECK_LABEL`, the check's interface name as `CHECK_LABEL` in
+      `lib/terms.ts` gives it (`tests/unit/test_check_types.py` compares
+      them). Every export takes its check names from there, and the audit
+      report, the ITS technical review and the LSA audit report look a
+      check's occurrences up by it.
+    - `_PIPELINE_COVERAGE` in `src/audit/exports/audit_report.py`.
     - The exports find a row's card with `rule_meta_for` in `issues.py`, the
       same lookup the issue page uses (`_meta_for_row` in `audit_report.py`
       calls it), so a card added for step 7 reaches the audit report and the
@@ -270,7 +269,6 @@ the focus probe is the example instead. Replace `x` with your pipeline name.
       `rule_meta_for` is the only step.
     - Alfa rows use the `alfa_rules:` cards, for guidance only: an Alfa issue
       keeps the title and criterion Alfa reported (`_ALFA_OWN_FIELDS`).
-    - `_SOURCE_LABELS` in `jira_export.py` and in `markdown_report.py`.
 12. **Goldens.** `tests/ui/golden/api_openapi.json` pins the pipeline
     enums, and a new probe can also change the export goldens. Regenerate
     them with:

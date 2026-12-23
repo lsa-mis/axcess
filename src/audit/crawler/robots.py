@@ -75,6 +75,17 @@ class RobotsChecker:
         self._cache[origin] = info
         return info
 
+    def forget_failed(self) -> None:
+        """Drop every origin whose robots.txt could not be read, to read it again.
+
+        Called when a scan's lost connection comes back
+        (``audit.crawler.connection``). A robots.txt first asked for while
+        the connection was down fails, and a failure allows everything for
+        an hour: a subdomain first reached then would have been crawled
+        against its rules for the rest of the scan.
+        """
+        self._cache = {origin: info for origin, info in self._cache.items() if not info.failed}
+
     async def allowed(self, url: str) -> bool:
         info = await self.get_info(url)
         return bool(info.parser.can_fetch(self._user_agent, url))

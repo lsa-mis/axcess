@@ -85,7 +85,7 @@ from audit.exports.redaction import (
     redact_text,
     redact_url,
 )
-from audit.labels import REVIEW_LANE_LABELS
+from audit.labels import IMPACT_LABEL, REVIEW_LANE_LABELS
 from audit.web import issues as issues_mod
 from audit.web.screen_reader_checks import check_for, plain_text
 
@@ -116,12 +116,6 @@ _STATUS_LABELS = {
     "new": "New",
     "reviewing": "Reviewing",
     "in_progress": "In progress",
-}
-_IMPACT_LABELS = {
-    "critical": "Critical",
-    "serious": "Serious",
-    "moderate": "Moderate",
-    "minor": "Minor",
 }
 #: Ends a scanned value that was cut to size, so a reader can tell.
 CUT_MARK = " [cut short]"
@@ -291,7 +285,7 @@ def _issue_section(
 
     facts = [f"How sure: {REVIEW_LANE_LABELS.get(row.review_lane, row.review_lane)}"]
     if row.impact:
-        facts.append(f"Impact: {_IMPACT_LABELS.get(row.impact, row.impact)}")
+        facts.append(f"Impact: {IMPACT_LABEL.get(row.impact, row.impact)}")
     if row.wcag_sc:
         criterion = f"WCAG {row.wcag_sc}"
         if row.wcag_name:
@@ -654,7 +648,7 @@ def _cut_short_note(open_total: int, shown: int, scan_id: int, *, app_base: str)
         "leave the next brief, so the next ones move up.",
         f"2. Or filter the Issues table in Axcess ({app_base}/scans/{scan_id}/issues) "
         "by impact, how sure, or WCAG criterion, and open each issue type there.",
-        f"3. Or run `audit export {scan_id} --format json` where Axcess is installed, for a "
+        f"3. Or run `axcess report export {scan_id} all-data` where Axcess is installed, for a "
         "file with every detail.",
         "",
     ]

@@ -157,8 +157,16 @@ export default function ScanSummaryCard({
     settings.all_pages && !isFixed(policy, "all_pages")
       ? `Every page it finds, ${limitText(settings.max_depth)} clicks deep`
       : `Up to ${limitText(settings.max_pages)} pages, ${limitText(settings.max_depth)} clicks deep`;
+  // Only while the document check runs: without it nothing is downloaded.
+  const documentsLine =
+    isFixed(policy, "skip_documents") || !switchOn(settings, "documents")
+      ? null
+      : settings.all_documents
+        ? SUMMARY.documentsAll
+        : SUMMARY.documentsUpTo(limitText(settings.max_documents));
   const coverage = [
     pagesLine,
+    documentsLine,
     // The same lines for a sign-in scan, which has offered robots.txt and
     // subdomains since 2026-11-16; it said "Stays on this website" before.
     settings.ignore_robots ? "Ignores robots.txt" : "Follows robots.txt",
@@ -177,9 +185,13 @@ export default function ScanSummaryCard({
   ].filter((part): part is string => Boolean(part));
 
   const running = checks.filter((line) => line.on).map((line) => line.label);
-  const skipsStorage = settings.skip_rendered_storage && !settings.static_only;
+  const skipsStorage = settings.skip_rendered_storage;
   const notIncluded = [
-    login ? SUMMARY.noOtherSites : SUMMARY.noSignIn,
+    login
+      ? preview.data?.pattern
+        ? SUMMARY.noOtherSitesPattern(preview.data.pattern)
+        : SUMMARY.noOtherSites
+      : SUMMARY.noSignIn,
     ...scope.filter((line) => !line.on).map((line) => line.label),
     ...checks.filter((line) => !line.on).map((line) => line.label),
     ...(skipsStorage ? [SUMMARY.noRenderedCopies] : []),
@@ -204,7 +216,7 @@ export default function ScanSummaryCard({
   }, [digest]);
 
   return (
-    <div className={cn("rounded-xs border border-border bg-surface shadow-card", className)}>
+    <div className={cn("ax-panel", className)}>
       <aside
         ref={scrollRef}
         aria-labelledby="scan-summary-title"
@@ -218,7 +230,7 @@ export default function ScanSummaryCard({
             id="scan-summary-title"
             ref={titleRef}
             tabIndex={-1}
-            className="text-base font-semibold text-fg focus:outline-none"
+            className="section-title focus:outline-none"
           >
             {SUMMARY.title}
           </h2>
@@ -227,8 +239,8 @@ export default function ScanSummaryCard({
               className={cn(
                 "inline-flex min-h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold",
                 unchanged
-                  ? "border-border bg-surface-muted text-fg-muted"
-                  : "border-umich-blue/30 bg-umich-blue/[0.06] text-fg",
+                  ? "border-edge bg-surface-muted text-fg-muted"
+                  : "border-edge bg-umich-blue/[0.06] text-fg",
               )}
             >
               {unchanged ? (
@@ -262,7 +274,22 @@ export default function ScanSummaryCard({
 
         <dl className="mt-3 divide-y divide-border border-t border-border text-sm leading-6">
           <Section term={SUMMARY.site}>
-            {preview.state === "ok" && preview.data ? (
+            {preview.state === "ok" && preview.data?.pattern ? (
+              // An address with wildcards names sites, not one site's
+              // section: say which, in the scope line's words (ScopeLine),
+              // so the card and the line never describe two scans.
+              <>
+                <dd className="mt-1 break-all font-semibold text-fg">
+                  Every site that matches {preview.data.pattern}
+                </dd>
+                <dd className="text-fg-muted">
+                  {preview.data.whole_host || preview.data.path_prefix === "/"
+                    ? "Every page on each site"
+                    : `Pages under ${preview.data.path_prefix} on each site`}
+                  {login ? ", after you sign in" : ", public pages"}
+                </dd>
+              </>
+            ) : preview.state === "ok" && preview.data ? (
               <>
                 <dd className="mt-1 break-all font-semibold text-fg">
                   {preview.data.whole_host
@@ -327,7 +354,7 @@ export default function ScanSummaryCard({
           more underneath. They cover nothing a keyboard can reach: the
           summary above holds no controls. */}
       {children && (
-        <div className="rounded-b-md border-t border-border bg-surface px-5 pb-5 pt-4 lg:sticky lg:bottom-0 lg:shadow-sticky-footer">
+        <div className="rounded-b-[7px] border-t border-border bg-surface px-5 pb-5 pt-4 lg:sticky lg:bottom-0 lg:shadow-sticky-footer">
           {children}
         </div>
       )}

@@ -1,6 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router";
+import { createBrowserRouter, RouterProvider } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
 import { getPreferences } from "./hooks/usePreferences";
@@ -48,12 +48,20 @@ installPaneHistory();
 // Match Vite's `base`, production bundle is served under /app/, dev is /.
 const BASENAME = import.meta.env.PROD ? "/app" : "/";
 
+// A data router with one route that matches every address and draws App,
+// whose own <Routes> do the matching as before. Data mode is what lets a
+// page hold a navigation and ask first (useBlocker): the page inspector asks
+// before it is left with notes not saved yet (UnsavedReviewsGuard). One
+// catch-all route is React Router's way to adopt it without moving the
+// route table (https://reactrouter.com/upgrading/router-provider). It was a
+// <BrowserRouter> until 2026-12-15. Created after installPaneHistory, so a
+// Compare reports panel's router reads the panel's own history.
+const router = createBrowserRouter([{ path: "*", element: <App /> }], { basename: BASENAME });
+
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter basename={BASENAME}>
-        <App />
-      </BrowserRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>
   </React.StrictMode>,
 );

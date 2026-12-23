@@ -10,6 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from audit.ai.model_client import is_literal_loopback_url
 from audit.analyzer.axe import AxeViolation
 from audit.crawler.fetcher import FetchResult
 from audit.protected import companion
@@ -75,10 +76,13 @@ async def test_local_image_assessment_rejects_untrusted_model_shape() -> None:
 
 
 def test_companion_only_accepts_loopback_ollama_and_detects_login_forms() -> None:
-    assert companion.is_loopback_ollama_url("http://127.0.0.1:11434")
-    assert companion.is_loopback_ollama_url("http://[::1]:11434")
-    assert not companion.is_loopback_ollama_url("http://localhost:11434")
-    assert not companion.is_loopback_ollama_url("https://ollama.example.test")
+    # The companion connects to the address it is sent, as sent: only a
+    # literal loopback address, never one looked up again (the hosted service
+    # pins ``localhost`` before sending it, see test_protected_data).
+    assert is_literal_loopback_url("http://127.0.0.1:11434")
+    assert is_literal_loopback_url("http://[::1]:11434")
+    assert not is_literal_loopback_url("http://localhost:11434")
+    assert not is_literal_loopback_url("https://ollama.example.test")
     assert companion.looks_like_authentication_page(
         "https://app.example.test/dashboard", b'<input type="password" name="password">'
     )

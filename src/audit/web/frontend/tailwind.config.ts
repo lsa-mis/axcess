@@ -5,10 +5,12 @@ import type { Config } from "tailwindcss";
  *
  * **Hard rules.**
  * 1. Every text token clears 7:1 contrast (WCAG SC 1.4.6) on every
- *    surface it can land on. Verify with `python audits/contrast_helper.py`.
+ *    surface it can land on. Verify with `python audits/contrast_helper.py`,
+ *    which reads the colours from styles.css.
  * 2. UMich Blue (#00274C) and Maize (#FFCB05) are pinned brand colors.
- *    Maize on white is ~1.7:1 — reserved for non-text accents on dark
- *    surfaces only.
+ *    Maize on white is ~1.5:1, so it is never text or an icon there. It is
+ *    an accent on navy, and in dark mode the fill of the main button
+ *    (`action`, with navy words at 9.9:1).
  * 3. Color is never the only signal. Severity carries a text label;
  *    state carries an icon + label; the focus ring is a 3px outline,
  *    not just a color shift.
@@ -25,6 +27,9 @@ import type { Config } from "tailwindcss";
  */
 /** A colour token backed by a `--c-*` variable of space-separated RGB channels. */
 const v = (name: string) => `rgb(var(--c-${name}) / <alpha-value>)`;
+
+/** Letter spacing for large text, which the spacing settings can undo (styles.css). */
+const tracking = (em: number) => `calc(${em}em * var(--tight) + var(--track))`;
 
 const config: Config = {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
@@ -43,6 +48,13 @@ const config: Config = {
           "blue-soft": v("umich-blue-soft"),
           maize: v("umich-maize"),
           "maize-600": v("umich-maize-600"),
+        },
+        // The primary button, and nothing else: one loud colour a screen
+        // (see --c-action in styles.css).
+        action: {
+          DEFAULT: v("action"),
+          hover: v("action-hover"),
+          fg: v("action-fg"),
         },
         sev: {
           critical: v("sev-critical"),
@@ -65,7 +77,9 @@ const config: Config = {
         surface: {
           DEFAULT: v("surface"),
           subtle: v("surface-subtle"),
+          well: v("surface-well"),
           muted: v("surface-muted"),
+          lifted: v("surface-lifted"),
           raised: v("surface-raised"),
           inverse: v("surface-inverse"),
           "inverse-fg": v("surface-inverse-fg"),
@@ -76,6 +90,15 @@ const config: Config = {
           strong: v("border-strong"),
           focus: v("border-focus"),
         },
+        // The outline of a card, button or chip: clear by default, drawn in
+        // the More and High contrast settings and in Windows High Contrast
+        // (see --edge in styles.css). Use `border border-edge` on anything
+        // whose fill or shadow shows where it ends. A field keeps
+        // `border-border-strong`; a divider is `border-border`.
+        edge: { DEFAULT: "var(--edge)", clear: "var(--edge-clear)" },
+        page: v("page"),
+        // Behind a dialog: navy-black, not grey, so the page keeps its hue.
+        scrim: "rgb(3 14 28 / 0.5)",
         fg: {
           DEFAULT: v("fg"),
           muted: v("fg-muted"),
@@ -170,6 +193,13 @@ const config: Config = {
         // Consistent Identification, Level AA, and the repo's reuse rule).
         measure: "32em",
       },
+      // Two corners. `xs` is for a card, a button, a field and most tags;
+      // `2xs` is for a small part inside another shape: a menu's option, a
+      // tab on its track. Wise's steps (pill buttons, 12px fields, 20px
+      // cards) were tried in December 2026, and the developer found
+      // everything too round and asked for these back (2026-12-16). A part
+      // that fills a card's corner is `rounded-[7px]`: 8px less the card's
+      // 1px edge.
       borderRadius: {
         "2xs": "5px",
         xs: "8px",
@@ -196,6 +226,20 @@ const config: Config = {
         "2xs": ["0.875rem", { lineHeight: "1.3125rem" }], // 14px, was 12px
         xs: ["0.875rem", { lineHeight: "1.3125rem" }], // 14px, was 13px
         sm: ["0.875rem", { lineHeight: "1.3125rem" }], // 14px
+        // Large text is set tighter as it grows, the way Wise (-0.014em at
+        // 18px, -0.021em at 30px) and Cash App (-0.02em and -0.03em) do: a
+        // font's gaps are drawn for reading sizes and look loose enlarged.
+        // Text at 16px and under is left alone, because tight small text is
+        // harder to read. `--tight` and `--track` (styles.css) undo it for a
+        // reader who asks for more space (SC 1.4.12 Text Spacing, Level AA).
+        // Line height stays at 1.1 or more from a title down, not Wise's
+        // 0.85: a long title wraps here, and its lines must not touch.
+        // `lg` keeps 1.5, because paragraphs use it (SC 1.4.8, Level AAA).
+        lg: ["1.125rem", { lineHeight: "1.5", letterSpacing: tracking(-0.012) }],
+        xl: ["1.25rem", { lineHeight: "1.35", letterSpacing: tracking(-0.016) }],
+        "2xl": ["1.5rem", { lineHeight: "1.25", letterSpacing: tracking(-0.022) }],
+        "3xl": ["2rem", { lineHeight: "1.15", letterSpacing: tracking(-0.03) }],
+        "4xl": ["2.5rem", { lineHeight: "1.1", letterSpacing: tracking(-0.035) }],
       },
     },
   },

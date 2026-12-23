@@ -59,10 +59,10 @@ export default function TrendChart({
     <>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 id="trend-heading" className="text-base font-semibold">Trend over time</h2>
+          <h2 id="trend-heading" className="section-title">Trend over time</h2>
           <p className="mt-1 text-sm text-fg-muted">{trendSummary(points, measure, value)}</p>
         </div>
-        <div role="group" aria-label="Chart measure" className="inline-flex rounded-xs border border-border bg-surface-subtle p-1">
+        <div role="group" aria-label="Chart measure" className="segments">
           {(Object.keys(MEASURES) as Measure[]).map((key) => (
             // eslint-disable-next-line react/forbid-elements -- Keep: a segment of the chart's measure switch (aria-pressed)
             <button
@@ -71,8 +71,8 @@ export default function TrendChart({
               aria-pressed={measure === key}
               onClick={() => setMeasure(key)}
               className={cn(
-                "min-h-target rounded-2xs px-3 text-sm font-semibold focus-visible:outline-none focus-visible:shadow-focus",
-                measure === key ? "bg-umich-blue text-fg-inverse" : "text-fg hover:bg-surface-muted",
+                "segment focus-visible:outline-none focus-visible:shadow-focus",
+                measure === key ? "bg-umich-blue text-fg-inverse" : "text-fg hover:bg-surface",
               )}
             >
               {MEASURES[key]}
@@ -103,7 +103,7 @@ export default function TrendChart({
         {selected ? `Report #${selected.id} selected: ${totalsSentence(selected)}` : ""}
       </StatusMessage>
       {selected && (
-        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xs border border-l-4 border-border border-l-umich-blue bg-surface-subtle px-4 py-3">
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xs border border-edge bg-surface-subtle px-4 py-3">
           <div className="min-w-0 flex-1">
             <h3 className="text-sm font-semibold">
               Report #{selected.id} · {agoLong(selected.started_at)}

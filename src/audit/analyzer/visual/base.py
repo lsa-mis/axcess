@@ -6,9 +6,10 @@ same ``upsert_*`` path with a ``pipeline='visual'`` discriminator.
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
-from typing import Any
+from typing import ClassVar
+
+from audit.analyzer.browser_check_finding import UNDERSTANDING_INDEX, BrowserCheckFinding
 
 RULE_MEANINGFUL_SEQUENCE = "visual-meaningful-sequence"  # SC 1.3.2
 RULE_MOTION_NO_PAUSE = "visual-motion-no-pause"  # SC 2.2.2
@@ -22,9 +23,10 @@ HELP_URLS = {
 
 
 @dataclass(frozen=True)
-class VisualFinding:
+class VisualFinding(BrowserCheckFinding):
     """One VLM-detected visual failure on a page."""
 
+    pipeline: ClassVar[str] = "visual"
     rule_id: str
     target_selector: str
     failure_summary: str
@@ -36,31 +38,4 @@ class VisualFinding:
 
     @property
     def help_url(self) -> str:
-        return HELP_URLS.get(self.criterion_sc, "https://www.w3.org/WAI/WCAG22/Understanding/")
-
-    @property
-    def target_hash(self) -> str:
-        h = hashlib.sha256()
-        h.update(self.rule_id.encode("utf-8", errors="replace"))
-        h.update(b"\x00")
-        h.update(self.target_selector.encode("utf-8", errors="replace"))
-        h.update(b"\x00")
-        h.update(self.html_snippet[:200].encode("utf-8", errors="replace"))
-        return h.hexdigest()
-
-    def to_repo_kwargs(self) -> dict[str, Any]:
-        return {
-            "rule_id": self.rule_id,
-            "wcag_sc": self.criterion_sc,
-            "wcag_scs": self.criterion_sc,
-            "wcag_level": self.wcag_level,
-            "impact": self.impact,
-            "help": self.help,
-            "help_url": self.help_url,
-            "target_selector": self.target_selector,
-            "failure_summary": self.failure_summary,
-            "html_snippet": self.html_snippet,
-            "target_hash": self.target_hash,
-            "pipeline": "visual",
-            "criterion_sc": self.criterion_sc,
-        }
+        return HELP_URLS.get(self.criterion_sc, UNDERSTANDING_INDEX)

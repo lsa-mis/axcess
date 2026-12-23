@@ -65,15 +65,23 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
 
 
 @contextmanager
-def write_batch(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+def write_batch(
+    conn: sqlite3.Connection, *, immediate: bool = False
+) -> Iterator[sqlite3.Connection]:
     """Group a run of writes into one commit, joining an open transaction.
+
+    ``immediate`` takes SQLite's writer lock as the transaction starts
+    (``BEGIN IMMEDIATE``), for a block that reads and then writes on what it
+    read: a status change and its history rows, an occurrence review, a
+    hosted scan's work lease. Three modules had their own copy of this block
+    for that (until 2026-12-04).
 
     The connection is opened in autocommit mode, so a loop of inserts is a
     loop of transactions, each with its own WAL commit and fsync. One page
     of crawl evidence is hundreds of such writes. Wrapping the loop makes
     it one commit.
 
-    Re-entrant, like :func:`audit.db.repo._status_transaction`: if a
+    Re-entrant: if a
     transaction is already open this yields without starting a nested one,
     and the outermost block owns the commit. That matters because some
     repository helpers open their own transaction and may be called from
@@ -92,7 +100,7 @@ def write_batch(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     if conn.in_transaction:
         yield conn
         return
-    conn.execute("BEGIN")
+    conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
     try:
         yield conn
     except Exception:

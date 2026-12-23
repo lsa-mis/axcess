@@ -14,15 +14,21 @@ waiting, being checked, and checked.
 The page being worked on is carried in a context variable, so the browser
 fetcher and the analyzers mark their check without being told the scan or
 the URL. Outside a crawl the variable is unset and every call is a no-op.
+
+It also keeps whether the scan is waiting for its site to answer again
+after the connection was lost (``connection_lost``, see
+``audit.crawler.connection``), for the progress page and the status badges.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 CheckState = Literal["waiting", "running", "done", "not_run"]
@@ -35,6 +41,9 @@ _current: ContextVar[tuple[int, str] | None] = ContextVar("live_progress_page", 
 # Written by the crawl's event loop, read by request threads.
 _lock = threading.Lock()
 _scans: dict[int, OrderedDict[str, dict[str, Any]]] = {}
+# Per scan: whether it waits for its site to answer, and the seconds it has
+# waited so far, which the progress page leaves out of its time estimate.
+_connections: dict[int, dict[str, Any]] = {}
 
 
 @contextmanager
@@ -128,6 +137,70 @@ def forget(scan_id: int) -> None:
     """Drop everything tracked for ``scan_id``, once the scan has ended."""
     with _lock:
         _scans.pop(scan_id, None)
+        _connections.pop(scan_id, None)
+
+
+def forget_page(scan_id: int, url: str) -> None:
+    """Drop ``url``'s row: it went back to the queue to be checked again.
+
+    Without this a page put back while the connection is lost kept a
+    finished row with every check "not run" until it was checked again.
+    """
+    with _lock:
+        pages = _scans.get(scan_id)
+        if pages is not None:
+            pages.pop(url, None)
+
+
+def connection_lost(scan_id: int, *, host: str, check_every_seconds: float) -> None:
+    """Mark ``scan_id`` as waiting for ``host`` to answer again."""
+    with _lock:
+        entry = _connections.setdefault(scan_id, {"waited_seconds": 0.0})
+        entry["host"] = host
+        entry["check_every_seconds"] = check_every_seconds
+        entry["since"] = datetime.now(UTC).isoformat()
+        entry["since_monotonic"] = time.monotonic()
+
+
+def connection_back(scan_id: int) -> None:
+    """``scan_id``'s site answers again: the scan goes on."""
+    with _lock:
+        entry = _connections.get(scan_id)
+        if entry is None or "since_monotonic" not in entry:
+            return
+        entry["waited_seconds"] += time.monotonic() - entry.pop("since_monotonic")
+        for key in ("host", "since", "check_every_seconds"):
+            entry.pop(key, None)
+
+
+def connection(scan_id: int) -> dict[str, Any] | None:
+    """Whether ``scan_id`` waits for its site, or None if it never has.
+
+    ``waiting`` with ``host``, ``since`` (an ISO 8601 time) and
+    ``check_every_seconds`` while it waits; ``waited_seconds`` is every wait
+    so far, the current one included.
+    """
+    with _lock:
+        entry = _connections.get(scan_id)
+        if entry is None:
+            return None
+        waited = float(entry["waited_seconds"])
+        if "since_monotonic" not in entry:
+            return {"waiting": False, "waited_seconds": waited}
+        return {
+            "waiting": True,
+            "host": entry["host"],
+            "since": entry["since"],
+            "check_every_seconds": entry["check_every_seconds"],
+            "waited_seconds": waited + time.monotonic() - entry["since_monotonic"],
+        }
+
+
+def waiting_for_connection(scan_id: int) -> bool:
+    """True while ``scan_id`` waits for its site to answer again."""
+    with _lock:
+        entry = _connections.get(scan_id)
+        return entry is not None and "since_monotonic" in entry
 
 
 def _set(key: str, state: CheckState) -> None:

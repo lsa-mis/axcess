@@ -155,6 +155,28 @@ def test_create_scans_every_page_when_asked(
     assert settings["all_pages"] is True
 
 
+def test_create_downloads_every_document_when_asked(
+    client: TestClient, seeded_db: tuple[Path, Path, int], no_crawl: None
+) -> None:
+    """With all_documents the document check has no limit, and the box's
+    value is not checked; a number is stored as it was chosen (2026-12-18)."""
+    import json
+
+    scan_id = _create(client, all_documents=True, max_documents=0)
+    with connect(seeded_db[0]) as conn:
+        row = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    assert json.loads(row[0])["max_documents"] is None
+    _stop(seeded_db[0], scan_id, "failed")
+    settings = client.get(f"/api/scans/{scan_id}/settings").json()["settings"]
+    assert (settings["all_documents"], settings["max_documents"]) == (True, 200)
+
+    scan_id = _create(client, max_documents=40)
+    with connect(seeded_db[0]) as conn:
+        row = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    assert json.loads(row[0])["max_documents"] == 40
+    _stop(seeded_db[0], scan_id, "failed")
+
+
 @pytest.mark.parametrize(
     ("overrides", "field"),
     [
@@ -163,6 +185,8 @@ def test_create_scans_every_page_when_asked(
         ({"max_pages": 2.5}, "max_pages"),
         ({"max_depth": 0}, "max_depth"),
         ({"max_depth": 21}, "max_depth"),
+        ({"max_documents": 0}, "max_documents"),
+        ({"max_documents": 20_001}, "max_documents"),
     ],
 )
 def test_create_refuses_limits_out_of_range(

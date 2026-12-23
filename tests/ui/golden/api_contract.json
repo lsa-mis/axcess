@@ -17,8 +17,10 @@
         "page_count": "integer",
         "rule_checks": ["string"],
         "seed_url": "string",
+        "start_address_sign_in": "boolean",
         "started_at": "string",
-        "status": "string"
+        "status": "string",
+        "waiting_for_connection": "boolean"
       }
     ]
   },
@@ -36,8 +38,10 @@
           "page_count": "integer",
           "rule_checks": [],
           "seed_url": "string",
+          "start_address_sign_in": "boolean",
           "started_at": "string",
-          "status": "string"
+          "status": "string",
+          "waiting_for_connection": "boolean"
         },
         "most_recent_report": {
           "can_continue": "boolean",
@@ -48,8 +52,10 @@
           "page_count": "integer",
           "rule_checks": [],
           "seed_url": "string",
+          "start_address_sign_in": "boolean",
           "started_at": "string",
-          "status": "string"
+          "status": "string",
+          "waiting_for_connection": "boolean"
         },
         "most_recent_report_issue_count": "integer",
         "most_recent_report_occurrence_count": "integer",
@@ -67,8 +73,10 @@
             "page_count": "integer",
             "rule_checks": ["string"],
             "seed_url": "string",
+            "start_address_sign_in": "boolean",
             "started_at": "string",
-            "status": "string"
+            "status": "string",
+            "waiting_for_connection": "boolean"
           }
         ],
         "site_url": "string"
@@ -130,8 +138,11 @@
       "rule_checks": ["string"],
       "scan_note": "string",
       "seed_url": "string",
+      "site_url": "string",
+      "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
   },
@@ -183,6 +194,7 @@
       "previous_scan_id": "null",
       "progress": {
         "completed": "integer",
+        "connection": "null",
         "discovered": "integer",
         "eta": {
           "based_on_pages": "integer",
@@ -217,8 +229,11 @@
       "rule_checks": [],
       "scan_note": "null",
       "seed_url": "string",
+      "site_url": "string",
+      "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
   },
@@ -272,8 +287,11 @@
       "rule_checks": [],
       "scan_note": "null",
       "seed_url": "string",
+      "site_url": "string",
+      "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
   },
@@ -327,8 +345,11 @@
       "rule_checks": [],
       "scan_note": "null",
       "seed_url": "string",
+      "site_url": "string",
+      "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
   },
@@ -1129,6 +1150,7 @@
     "body": {
       "a11y_findings": [
         {
+          "before_screenshot_hash": "null|string",
           "can_suggest": "boolean",
           "criterion_sc": "null|string",
           "element_place": "null",
@@ -1803,11 +1825,18 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "any_ending": "boolean",
       "auto_slash_added": "boolean",
       "error": "null",
       "host": "string",
+      "needs_start_at": "boolean",
       "normalized_url": "string",
       "path_prefix": "string",
+      "pattern": "null",
+      "start_at_error": "null",
+      "start_example": "null",
+      "start_host": "null",
+      "subdomains": "boolean",
       "whole_host": "boolean"
     }
   },
@@ -1815,11 +1844,18 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "any_ending": "boolean",
       "auto_slash_added": "boolean",
       "error": "null",
       "host": "string",
+      "needs_start_at": "boolean",
       "normalized_url": "string",
       "path_prefix": "string",
+      "pattern": "null",
+      "start_at_error": "null",
+      "start_example": "null",
+      "start_host": "null",
+      "subdomains": "boolean",
       "whole_host": "boolean"
     }
   },
@@ -1827,11 +1863,56 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "any_ending": "boolean",
       "auto_slash_added": "boolean",
       "error": "string",
       "host": "string",
+      "needs_start_at": "boolean",
       "normalized_url": "string",
       "path_prefix": "string",
+      "pattern": "null",
+      "start_at_error": "null",
+      "start_example": "null",
+      "start_host": "null",
+      "subdomains": "boolean",
+      "whole_host": "boolean"
+    }
+  },
+  "GET /api/scope-preview (pattern)": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "any_ending": "boolean",
+      "auto_slash_added": "boolean",
+      "error": "null",
+      "host": "string",
+      "needs_start_at": "boolean",
+      "normalized_url": "string",
+      "path_prefix": "string",
+      "pattern": "string",
+      "start_at_error": "null",
+      "start_example": "null",
+      "start_host": "string",
+      "subdomains": "boolean",
+      "whole_host": "boolean"
+    }
+  },
+  "GET /api/scope-preview (pattern, start at)": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "any_ending": "boolean",
+      "auto_slash_added": "boolean",
+      "error": "null",
+      "host": "string",
+      "needs_start_at": "boolean",
+      "normalized_url": "string",
+      "path_prefix": "string",
+      "pattern": "string",
+      "start_at_error": "string",
+      "start_example": "string",
+      "start_host": "null",
+      "subdomains": "boolean",
       "whole_host": "boolean"
     }
   }

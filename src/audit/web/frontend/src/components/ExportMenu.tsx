@@ -10,6 +10,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, Check, ChevronDown, Download, Loader2 } from "lucide-react";
 import { ApiError, api, exportUrl } from "../api/client";
+import { useDismiss } from "../hooks/useDismiss";
 import type { ExportFormat, ReviewCounts } from "../api/types";
 import { cn } from "../lib/cn";
 import {
@@ -233,35 +234,12 @@ export default function ExportMenu({
       focusFirstOnOpen.current = false;
       panelStops()[0]?.focus();
     }
-    const closeOnOutsidePointer = (event: MouseEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const closeOnOutsideFocus = (event: FocusEvent) => {
-      // Re-entering the window refocuses <body> without the user having moved
-      // anywhere; treating that as "focus left the menu" would snap the panel
-      // shut whenever they alt-tabbed back to it.
-      if (event.target === document.body) return;
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // Escape returns focus to the trigger; closing a disclosure must never
-      // drop the user at the top of the document.
-      setOpen(false);
-      buttonRef.current?.focus();
-    };
-    document.addEventListener("mousedown", closeOnOutsidePointer);
-    // `focusin` is the keyboard half of the same rule: tabbing past the last
-    // link dismisses the panel, so focus never lands behind something that is
-    // still covering the page.
-    document.addEventListener("focusin", closeOnOutsideFocus);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", closeOnOutsidePointer);
-      document.removeEventListener("focusin", closeOnOutsideFocus);
-      document.removeEventListener("keydown", onKeyDown);
-    };
   }, [open]);
+
+  // Escape (focus back on the button), a press outside, or focus moving out
+  // (tabbing past the last link, so focus never lands behind the panel)
+  // closes it, as every panel in the app closes (``useDismiss``).
+  useDismiss(open, containerRef, buttonRef, () => setOpen(false));
 
   /** The panel's arrow-key stops, in order: the redaction choice, then the
    *  downloads. */
@@ -381,12 +359,12 @@ export default function ExportMenu({
         aria-labelledby={headingId}
         hidden={!open}
         className={cn(
-          "absolute z-30 mt-1.5 w-[23rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xs border border-border bg-surface-raised shadow-raised",
+          "ax-pop absolute z-30 mt-2 w-[23rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xs border border-edge bg-surface-raised shadow-raised",
           hangLeft ? "left-0" : "right-0",
         )}
       >
         <div className="border-b border-border px-4 pb-3 pt-3.5">
-          <h2 id={headingId} className="text-base font-semibold leading-6 text-fg">
+          <h2 id={headingId} className="section-title">
             Export Report #{scanId}
           </h2>
           {facts && (
@@ -460,9 +438,12 @@ export default function ExportMenu({
                     state?.kind === "preparing" && "cursor-progress",
                   )}
                 >
+                  {/* Decorative: the label names the file. Its words still
+                      clear 7:1 on its tint in every theme, also while the row
+                      is highlighted (blue words did not, in dark). */}
                   <span
                     aria-hidden
-                    className="grid h-9 w-11 shrink-0 place-items-center rounded-2xs bg-umich-blue/10 font-mono text-2xs font-bold tracking-wide text-umich-blue"
+                    className="grid h-9 w-11 shrink-0 place-items-center rounded-2xs bg-umich-blue/10 font-mono text-2xs font-bold tracking-wide text-fg"
                   >
                     XLSX
                   </span>

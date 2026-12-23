@@ -8,12 +8,11 @@ worker. Version detection happens lazily on first call.
 from __future__ import annotations
 
 import functools
-import io
 
 import pytesseract
-from PIL import Image
 
 from audit.analyzer.ocr.base import OcrResult
+from audit.image_decode import open_web_image
 
 # The file types pytesseract hands to tesseract as they are. It refuses any
 # other with "TypeError: Unsupported image format/type", whatever tesseract
@@ -43,7 +42,7 @@ def run_tesseract(image_bytes: bytes, lang: str = "eng") -> OcrResult:
     Uses ``image_to_data`` to get per-word confidences so we can compute a
     meaningful mean; the plain ``image_to_string`` only gives text.
     """
-    with Image.open(io.BytesIO(image_bytes)) as opened:
+    with open_web_image(image_bytes) as opened:
         # Tesseract handles a lot of formats but converting to RGB up front
         # keeps us away from mode-specific surprises (palette GIFs, CMYK JPEGs).
         working = opened if opened.mode in ("RGB", "L") else opened.convert("RGB")

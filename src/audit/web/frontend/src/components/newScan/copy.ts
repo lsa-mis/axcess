@@ -22,15 +22,46 @@ export const URL_COPY = {
   public: {
     label: "Website address",
     help:
-      "For example, example.edu/section/. Axcess adds https:// for you, or http:// for localhost and IP addresses. The scan only visits pages under this address, so an address ending in /section/ scans only that section.",
+      "For example, example.edu/section/. Axcess adds https:// for you, or http:// for localhost and IP addresses. The scan only visits pages under this address, so an address ending in /section/ scans only that section. To scan several sites, use * in the site name, as in a file name: *.bus.umich.edu scans bus.umich.edu and every site under it.",
     placeholder: "example.edu/section/",
   },
   login: {
     label: "Website address to scan after you sign in",
     help:
-      "For example, umich.instructure.com/courses/. Axcess adds https:// for you. Leave out anything after a ? or #. The scan only visits pages under this address and never leaves this website.",
+      "For example, umich.instructure.com/courses/. Axcess adds https:// for you. Leave out anything after a ? or #. The scan only visits pages under this address. To scan several sites, use * in the site name, as in a file name: *.bus.umich.edu scans bus.umich.edu and every site under it.",
     placeholder: "umich.instructure.com/courses/",
   },
+} as const;
+
+/**
+ * An address with wildcards (`scanPolicy.mayBePattern`; the rules are in
+ * `url_policy.AddressPattern`, decided by the developer on 2026-12-10).
+ * Said by the scope line under the address, and by the Start at field.
+ */
+export const PATTERN_COPY = {
+  // The server tries www. only when the named site has no DNS address and
+  // does not already start with www. (start_address.read_start_address).
+  startsAt: (host: string) =>
+    host.startsWith("www.")
+      ? `It starts at ${host}.`
+      : `It starts at ${host}, or at www.${host} if ${host} has no website.`,
+  startsBelow: "It starts at the site you enter below.",
+  // Not color alone: the line starts with the word "Warning" and an icon
+  // (SC 1.4.1 Use of Color, Level A). The developer asked for a warning
+  // rather than a refusal (2026-12-10).
+  anyEnding:
+    "Warning: .* at the end matches every ending, such as .com and .org, and sites with other endings may belong to other organizations. Use it only if your organization runs every site the pattern matches.",
+} as const;
+
+export const START_AT = {
+  label: "Site to start at",
+  missing: "Enter a site to start at. The address names more than one site.",
+  // The example comes from the server, built from the pattern typed
+  // (start_address._example), so it always fits: busweb.umich.edu for
+  // bus*.umich.edu (W3C COGA, "Making Content Usable": concrete examples).
+  hint: (pattern: string, example: string | null) =>
+    `The address names more than one site, so enter the one to start at. It must match ${pattern}` +
+    (example ? `, such as ${example}.` : "."),
 } as const;
 
 export const GROUPS = {
@@ -40,7 +71,7 @@ export const GROUPS = {
   },
   checks: {
     legend: "Checks",
-    description: "What Axcess tests on each page.",
+    description: "What Axcess tests on each web page, and in the documents the pages link to.",
   },
   localAi: {
     // "Local AI checks" (2026-11-02, the developer's name; it was "AI checks on
@@ -70,7 +101,6 @@ export const FORMS_CHOICE = {
     label: "Check forms, and send empty ones to this site",
     hint: "Use only on a site you own or a test site. Axcess sends a form only when every field is empty, then checks the page the site sends back. The site may still act on it, for example by emailing a blank message to someone.",
   },
-  needsBrowser: "Needs a browser. Turn off Fast scan to use it.",
 } as const;
 
 export const SWITCHES = {
@@ -113,7 +143,7 @@ export const SWITCHES = {
     label: "Check the documents the pages link to",
     // Word and PowerPoint files, Google Docs and Slides are checked since
     // 2026-11-17 (linked_files/office_check.py); the picture is a PDF's only.
-    hint: "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file, Google Doc and Google Slides file during the scan. Axcess downloads each of them once to this computer (up to 200, each up to 10 MB), also from other sites. It keeps the result and a picture of a PDF’s first page, not the file.",
+    hint: "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file, Google Doc and Google Slides file during the scan. Axcess downloads each of them once to this computer (each up to 10 MB, and as many as you choose below), also from other sites. It keeps the result and a picture of a PDF’s first page, not the file.",
     // A sign-in scan's own hint, in place of the one above, not added to
     // it: the public hint says files on other sites are downloaded, which
     // is not true behind a sign-in (AGENTS.md, Interface language rule 5).
@@ -123,7 +153,7 @@ export const SWITCHES = {
     driveRobotsNote:
       "While Axcess follows robots.txt, it does not download files kept in Google Drive: Google asks scanners not to.",
     hintSignedIn:
-      "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file during the scan. Axcess downloads each of them once through your signed-in browser, as you, also from other sites (up to 200, each up to 10 MB). Another site you are also signed in to sees the download as you. It keeps the result and a picture of a PDF’s first page, not the file.",
+      "Lists the PDF, Word, Excel and other files the pages link to, in the report’s list of documents. Checks each PDF, Word and PowerPoint file during the scan. Axcess downloads each of them once through your signed-in browser, as you, also from other sites (each up to 10 MB, and as many as you choose below). Another site you are also signed in to sees the download as you. It keeps the result and a picture of a PDF’s first page, not the file.",
   },
   // Under the document check, shown while it is on (the developer's
   // request, 2026-11-26). Every privacy fact stays in the hint (AGENTS.md,
@@ -180,14 +210,37 @@ export const SWITCHES = {
       "Finds flashing, media that plays by itself (autoplay), and layout problems that only a screenshot shows.",
   },
   static_only: {
-    label: "Fast scan without a browser",
+    label: "Fast scan",
     hint:
-      "Reads only the page code (HTML), 5–10 times faster. Skips every check that needs a browser: Rule check (axe), and the keyboard, zoom, and focus checks.",
+      "Reads each page’s code (HTML) without opening it in the browser, 5–10 times faster. A page that needs scripts to show its content still opens in the browser, and only those pages get the checks that need one, such as the rule check and the keyboard, zoom, and focus checks. Click-Through and site search are off.",
   },
-  show_browser: {
-    label: "Show the scanning browser window",
+} as const;
+
+/**
+ * "Scanning browser window" (SpeedGroup): where the browser that loads each
+ * page is. Each choice's hint keeps its limit, never to be dropped for
+ * length: closing a window stops the browser checks, a sign-in is copied to
+ * the hidden browser, and a public scan's windows show for a moment as the
+ * scan starts.
+ */
+export const BROWSER_WINDOW = {
+  label: "Scanning browser window",
+  hidden: {
+    label: "Hidden (headless)",
+    hint: "Scans in the background, with no window, while you use other apps.",
+    loginNote: "Axcess copies your sign-in to this hidden browser, in memory only.",
+  },
+  shown: {
+    label: "Shown",
+    hint: "Opens a window so you can watch each page load. If you close the window, the browser checks stop.",
+  },
+  minimized: {
+    label: "Open but minimized",
     hint:
-      "Leave this off to scan in the background while you use other apps. If you close the window, the browser checks stop.",
+      "Opens a real window and keeps it minimized while Axcess scans. Choose this if a site acts differently when no window is open. If you close the window, the browser checks stop.",
+    publicNote:
+      "A public scan opens one window for each of its Pages at once. The windows show for a moment as the scan starts, then stay minimized.",
+    loginNote: "The scan stays in the window you signed in to, so your sign-in is not copied.",
   },
 } as const;
 
@@ -221,11 +274,30 @@ export const ALL_PAGES = {
   maxPagesOff: "Off while the scan visits every page it finds.",
 } as const;
 
+/**
+ * How many documents the document check downloads (2026-12-18, the
+ * developer's request): a number, or no limit. The same two controls as the
+ * page limit above (ALL_PAGES, "Maximum pages"), worded the same way, so one
+ * kind of choice looks and reads alike (SC 3.2.4 Consistent Identification,
+ * Level AA). Every document found is listed whatever the limit; only the
+ * download and check stop, and the report says why for each one left.
+ */
+export const ALL_DOCUMENTS = {
+  label: "Download every document it finds",
+  hint: "No document limit. The scan downloads and checks every document the pages link to. A site with a large document library can take many hours.",
+  maxDocumentsOff: "Off while the scan downloads every document it finds.",
+} as const;
+
 export const NUMBERS = {
   max_pages: {
     label: "Maximum pages",
     hint: (max: number) =>
       `The scan stops after this many pages, or sooner when it finds no more pages to visit. Enter a whole number from 1 to ${max.toLocaleString()}.`,
+  },
+  max_documents: {
+    label: "Maximum documents to download",
+    hint: (max: number) =>
+      `The scan stops downloading documents after this many. It still lists every document it finds, and the report says which ones it did not check. Enter a whole number from 1 to ${max.toLocaleString()}.`,
   },
   max_depth: {
     label: "Maximum link depth",
@@ -258,6 +330,20 @@ export const NUMBERS = {
     hint:
       "How many pages this computer works on at the same time. Higher is faster but puts more load on the site. Axcess recommends 4. The maximum is 8. If the site signs out part of the scan, Axcess goes back to one page at a time and says so in the report.",
   },
+} as const;
+
+/**
+ * The three parts of the Checks group, each a heading
+ * (SettingsGroup's `section`). "Standard" is the word the summary beside
+ * the form uses for the same settings, and "Documents" the report's tab
+ * for what that part checks (W3C COGA, paraphrased: the same word for the
+ * same thing). "Checks on each web page" is the developer's wording
+ * (2026-12-18).
+ */
+export const CHECK_SECTIONS = {
+  standard: "Standard",
+  pages: "Checks on each web page",
+  documents: "Documents",
 } as const;
 
 export const STANDARD = {
@@ -385,8 +471,6 @@ export const ERRORS = {
   urlNotHttp: "Use a web address, such as example.edu. Axcess only scans web pages.",
   urlNotHttps: "Start the address with https://. Sign-in scans only run over a secure connection.",
   urlHasExtras: "Remove anything after a ? or #, and any user name or password, from the address.",
-  staticWithAxe:
-    "Fast scan without a browser cannot run Rule check (axe). Turn off Fast scan, or choose Alfa as the rule check tool.",
   notAuthorized: "Confirm that the site owner allows this accessibility scan.",
   imageAck:
     "Before you turn on reading text inside images, confirm where Axcess saves the images and their text.",
@@ -545,6 +629,8 @@ export const SUMMARY = {
   noSignIn: "Pages behind a sign-in",
   /** For a sign-in scan: it never leaves the approved website. */
   noOtherSites: "Pages on any other website",
+  /** The same, for an address with wildcards: it visits every site that matches. */
+  noOtherSitesPattern: (pattern: string) => `Sites that do not match ${pattern}`,
   /** A Pages to scan line when the scan sends a browser's name. */
   userAgent: (browser: string) => `Tells the site it is ${browser}`,
   /** The same line for a name the person typed. */
@@ -552,7 +638,11 @@ export const SUMMARY = {
   /** A Pages to scan line when the scan sends Axcess's own name, not the default Chrome. */
   userAgentAxcess: "Tells the site it is Axcess, a scanner",
   /** A Pages to scan line during a Fast scan. */
-  htmlOnly: "Page code (HTML) only, no browser",
+  htmlOnly: "Fast scan: the browser opens only pages that need scripts",
+  // The document check's limit (2026-12-18), as the page limit's line says
+  // its own: what the scan will do, in the form's words.
+  documentsAll: "Downloads every document it finds",
+  documentsUpTo: (count: string) => `Downloads up to ${count} documents`,
   loginPrivacy: "Axcess uploads nothing. It deletes the sign-in cookie (session cookie) when the scan ends.",
   localModels:
     "Uses only AI models already on this computer. Axcess downloads nothing, and no image leaves this computer. The AI service may use several gigabytes (GB) of memory while it runs.",
@@ -593,7 +683,7 @@ export const RAIL_LABELS = {
  */
 export const CLICK_THROUGH_COPY = {
   /** Replaces the switch hint while the switch is disabled. */
-  unavailableStatic: "Not available with Fast scan. Opening controls needs a browser.",
+  unavailableStatic: "Not available with Fast scan. Turn off Fast scan to use it.",
 } as const;
 
 /**

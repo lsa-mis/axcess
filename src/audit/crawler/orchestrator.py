@@ -20,7 +20,7 @@ import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import wraps
-from typing import Any, Concatenate, ParamSpec, Protocol, TypeVar
+from typing import Any, Concatenate, ParamSpec, TypeVar
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -30,10 +30,7 @@ from selectolax.parser import HTMLParser
 from audit import check_log
 from audit.ai.model_client import Backend, ModelEndpoint, open_model_http_client
 from audit.analyzer.alfa import (
-    AlfaAnalyzer,
-    AlfaError,
     AlfaFinding,
-    AlfaResult,
     chromium_executable_path,
 )
 from audit.analyzer.alfa import availability as alfa_availability
@@ -61,6 +58,7 @@ from audit.analyzer.vlm.vision import OllamaVisionProvider
 from audit.blob_store import BlobStore
 from audit.config import get_settings
 from audit.crawler import live_progress, url_policy
+from audit.crawler.connection import ConnectionLostError, ConnectionWatch
 from audit.crawler.fetcher import FetchError, FetchResult, PageFetcher, StaticFetcher
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.links import discover_links
@@ -73,18 +71,30 @@ from audit.crawler.render_detect import (
 from audit.crawler.robots import RobotsChecker
 from audit.crawler.search import SearchConfig, SearchExplorer, search_url_allowed
 from audit.crawler.sitemap import read_site_sitemaps
+from audit.crawler.start_sign_in import StartSignIn, split_start_address, strip_userinfo
 from audit.crawler.style_snapshot import SheetRef, StoredStyles, StyleSnapshot
-from audit.crawler.url_policy import HostScope
+from audit.crawler.url_policy import (
+    HostScope,
+    SubdomainRule,
+    stored_host_pattern,
+    stored_subdomain_rule,
+)
 from audit.db import crawl_coverage, queue, repo
-from audit.db.reports import record_pages_found
+from audit.db.reports import end_scan
 from audit.db.schema import write_batch
-from audit.extractor.downloader import ImageDownloader, ImageDownloaderProtocol
+from audit.extractor.downloader import (
+    ImageDownloader,
+    ImageDownloaderProtocol,
+    RetryingImageDownloader,
+)
 from audit.extractor.pipeline import OcrConfig, VlmConfig, process_page
+from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES
 from audit.linked_files import formats as linked_file_formats
 from audit.linked_files.fetch import FileFetcher
 from audit.linked_files.google import download_with_button
-from audit.linked_files.tracker import GoogleFiles, LinkedFileTracker
+from audit.linked_files.tracker import DEFAULT_MAX_DOWNLOADS, GoogleFiles, LinkedFileTracker
 from audit.logging import get_logger
+from audit.protected.egress import ScanAddressRule
 from audit.synthesizer.findings import synthesize_findings
 from audit.wcag_version import (
     DEFAULT_WCAG_VERSION,
@@ -100,12 +110,6 @@ JOB_KIND = "fetch"
 # Longest a wording-check request to the private llama.cpp service may
 # take: the same 5 minutes as a fix suggestion (Settings.suggestion_timeout_s).
 PRIVATE_AI_TIMEOUT_S = 300.0
-
-
-class AlfaPageAnalyzer(Protocol):
-    """Narrow per-page Alfa contract, including authenticated adapters."""
-
-    async def run(self, url: str, *, level: str, version: str) -> AlfaResult: ...
 
 
 @dataclass(frozen=True)
@@ -142,6 +146,17 @@ class CrawlConfig:
     # browser-only (signed-in) scan, which makes no anonymous HTTP requests.
     read_sitemaps: bool = True
     allow_subdomains: bool = False
+    # Which hosts ``allow_subdomains`` reaches (``url_policy.SubdomainRule``):
+    # the start host and the hosts under it. Stored in ``config_json``; a
+    # stored scan without it followed the whole registrable domain, and a
+    # crawl that takes over an existing row keeps that row's rule, as it
+    # keeps its WCAG version.
+    subdomain_rule: SubdomainRule = "start_host"
+    # A start address with wildcards (``url_policy.AddressPattern``), such as
+    # ``*bus.umich.edu``: every host it matches is in scope too. Fixed when
+    # the scan starts, like the subdomain rule, and stored in
+    # ``config_json``. None for a plain address.
+    host_pattern: str | None = None
     rps: float = 2.0
     ignore_robots: bool = False
     # Never fetch a URL containing one of these, case-insensitively. Ported
@@ -191,8 +206,8 @@ class CrawlConfig:
     model_socket: str | None = None
     # Windows private service: model name -> its own server's URL.
     model_routes: dict[str, str] | None = None
-    # Synthesis, toggle off with ``--skip-synthesize`` if the caller wants
-    # to run ``audit synthesize`` manually against the same scan later.
+    # Synthesis of image findings at the end of the crawl. Off only for a
+    # caller that runs ``synthesize_findings`` itself later.
     synthesize_enabled: bool = True
     # Explicit override for the diff's ``compare_to`` scan id. ``None`` means
     # auto-discover the most-recent completed scan of the same logical site
@@ -249,6 +264,10 @@ class CrawlConfig:
     # Run Axcess' public Playwright browser in the background by default.
     # Local operators can opt into a headed window to watch page navigation.
     browser_headless: bool = True
+    # "Open but minimized" (New scan, 2026-12-14): with the headed window,
+    # keep every window of the scan's browser minimized
+    # (``crawler.minimized_browser``). Ignored without the headed window.
+    browser_minimized: bool = False
     # Authenticated scans must not make an anonymous HTTP request before the
     # shared browser fetch. When true, every document is retrieved directly
     # through the injected Playwright context.
@@ -393,6 +412,11 @@ class CrawlConfig:
     # the scan's settings; the session itself is ``run_crawl``'s
     # ``google_files``, which only the document check uses.
     google_sign_in: bool = False
+    # The most documents the document check downloads in this scan
+    # (2026-12-18, New scan's "Maximum documents to download"); None downloads
+    # every one it finds ("Download every document it finds"). Not a limit
+    # on the files recorded: every file found is listed in the report.
+    max_documents: int | None = DEFAULT_MAX_DOWNLOADS
     # The row this crawl must write into, when the caller already created it.
     # ``_prepare_scan_row`` and ``_ensure_scan`` each work out "which row is
     # this crawl" from the seed URL, and they do not work it out the same way.
@@ -408,13 +432,44 @@ class CrawlConfig:
     # one, leaving nothing in the record to show the two had been mixed.
     resumable: bool = True
     search: SearchConfig | None = None
+    # The start address's ``user:password@``, in memory only
+    # (``audit.crawler.start_sign_in``, review M5). Never written to
+    # ``config_json`` or any address, and hidden from ``repr``. Set from a
+    # ``seed_url`` that carries one (below), or given again by Continue scan.
+    start_sign_in: StartSignIn | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
+        # Every way a scan is made (the app, a sign-in scan, Continue scan,
+        # the ``axcess`` command, a test) passes through here, so the sign-in is
+        # taken out of the address once, before anything stores or logs it.
+        # The config is frozen; ``object.__setattr__`` is the dataclass way
+        # to settle a field while it is being made.
+        seed_url, sign_in = split_start_address(self.seed_url)
+        if sign_in is not None:
+            object.__setattr__(self, "seed_url", seed_url)
+            if self.start_sign_in is None:
+                object.__setattr__(self, "start_sign_in", sign_in)
+        if self.start_url is not None:
+            object.__setattr__(self, "start_url", strip_userinfo(self.start_url))
+        if self.search is not None and self.search.page_url:
+            page_url = strip_userinfo(self.search.page_url)
+            if page_url != self.search.page_url:
+                object.__setattr__(
+                    self, "search", self.search.model_copy(update={"page_url": page_url})
+                )
         # Every entry point validates its own input first; this is the
         # backstop that keeps an unknown version out of the engines and out
         # of the stored config.
         if not is_wcag_version(self.wcag_version):
             raise ValueError(f"wcag_version must be one of {', '.join(WCAG_VERSIONS)}")
+        if self.subdomain_rule not in ("start_host", "registrable_domain"):
+            raise ValueError("subdomain_rule must be start_host or registrable_domain")
+        if self.host_pattern is not None:
+            # The same reader New scan's address goes through, so a pattern
+            # that names anyone's sites (``bus*``) cannot reach a crawl.
+            pattern = url_policy.parse_address_pattern(f"https://{self.host_pattern}/")
+            if pattern is None or pattern.host_pattern != self.host_pattern:
+                raise ValueError("host_pattern must be a site name with a wildcard")
 
 
 @dataclass
@@ -499,12 +554,17 @@ async def run_crawl(
     js_fetcher: JsFetcher | None = None,
     vlm_provider: VlmProvider | None = None,
     image_downloader: ImageDownloaderProtocol | None = None,
-    alfa_analyzer: AlfaPageAnalyzer | None = None,
     static_fetcher: PageFetcher | None = None,
     file_fetcher: FileFetcher | None = None,
     google_files: GoogleFiles | None = None,
+    signed_in_fetcher: Callable[[PageChecks], JsFetcher] | None = None,
 ) -> CrawlSummary:
     """Execute (or resume) a crawl for ``config.seed_url``.
+
+    ``signed_in_fetcher`` is how a sign-in scan opens pages: it builds the
+    page fetcher in the signed-in browser from the checks this crawl built
+    (``build_page_checks``), so a sign-in scan and a public scan run the
+    same checks, built the same way.
 
     ``static_fetcher`` replaces the anonymous static fetch: a sign-in scan
     that loads pages without running scripts passes one that goes through
@@ -532,13 +592,19 @@ async def run_crawl(
     # the canonical normalize pass. Scope then reads the normalized path.
     seed_with_slash = url_policy.normalize_seed_url(config.seed_url)
     normalized_seed = url_policy.normalize(seed_with_slash)
-    scope = url_policy.build_scope(normalized_seed, whole_host=config.whole_host)
 
     scan_id = _ensure_scan(conn, normalized_seed, config)
-    # A crawl that took over an existing row runs the WCAG version that row
-    # started with; ``_ensure_scan`` kept it in the stored config. Read it
-    # back so every engine below uses the version the report will claim.
-    config = replace(config, wcag_version=_stored_scan_wcag_version(conn, scan_id))
+    # A crawl that took over an existing row runs the WCAG version and the
+    # subdomain rule that row started with; ``_ensure_scan`` kept them in the
+    # stored config. Read them back so every engine below uses the version
+    # the report will claim, and the scope covers what the report covered.
+    config = _keep_stored_fixed_settings(conn, scan_id, config)
+    scope = url_policy.build_scope(
+        normalized_seed,
+        whole_host=config.whole_host,
+        subdomain_rule=config.subdomain_rule,
+        host_pattern=config.host_pattern,
+    )
     queue.reclaim_expired(conn)
     # Continuing a scan that was cut off mid-run gives its failed pages
     # another go. A failed job keeps its dedupe key, so nothing else ever
@@ -605,8 +671,11 @@ async def run_crawl(
     summary = CrawlSummary(scan_id=scan_id, seed_url=normalized_seed)
     limiter = HostLimiter(rps=config.rps, concurrency_per_host=config.concurrency_per_host)
 
+    # Keeps a scan of a public site off the private network: the HTTP client
+    # below and the scan browser both ask it (review H3).
+    address_rule = ScanAddressRule(normalized_seed)
     owned_client = http_client is None
-    client = http_client or _default_client(config)
+    client = http_client or _default_client(config, address_rule)
     robots = RobotsChecker(client, user_agent=config.robots_user_agent or config.user_agent)
     fetcher: PageFetcher = static_fetcher or StaticFetcher(client)
     blob_store = BlobStore(get_settings().blob_dir)
@@ -624,150 +693,35 @@ async def run_crawl(
             min_confidence=config.ocr_min_confidence,
             min_word_count=config.ocr_min_word_count,
         )
-    # The AI checks share the crawl's client, as before, unless the model
-    # service is behind a UNIX socket, which needs its own transport.
-    model_client = model_http_client(config, client)
+    model_client = model_http_client(config)
     vlm_config = await _build_vlm(config, model_client, vlm_provider)
-    # Build the axe analyzer once for the whole crawl. Reads the bundled
-    # axe.min.js off disk; reuses the same JS source across every page so
-    # we pay the 553 KB I/O cost once. A missing bundle is loud, not
-    # silent, the crawl fails fast rather than silently producing
-    # zero axe findings.
-    axe_analyzer: AxeAnalyzer | None = None
-    axe_level: AxeLevel = "AA"
-    wcag_version: WcagVersion = config.wcag_version
-    if config.axe_enabled:
-        try:
-            axe_analyzer = AxeAnalyzer.from_bundled()
-            if config.axe_level in ("A", "AA", "AAA"):
-                axe_level = config.axe_level  # type: ignore[assignment]
-            else:
-                log.warning(
-                    "crawl.axe_level_invalid",
-                    requested=config.axe_level,
-                    used="AA",
-                )
-        except FileNotFoundError as exc:
-            log.warning("crawl.axe_disabled_missing_bundle", error=str(exc))
-            summary.notes.append("Axe scan disabled: bundle missing.")
-            axe_analyzer = None
-    alfa_worker: AlfaWorker | None = None
-    if config.alfa_enabled:
-        state = alfa_availability()
-        if not state.available:
-            # A selected engine must never quietly become a clean result.
-            raise RuntimeError(state.reason or "Siteimprove Alfa is unavailable.")
-        chromium_path = await chromium_executable_path()
-        # Pages opened in the crawler's browser: Alfa checks the crawler's
-        # own tab, at load and in each state Click-Through opens, like axe
-        # (alfa_worker). A caller that injects its own JsFetcher brings its
-        # own worker (the sign-in scan does, in server.py) or none (a test);
-        # without one its pages keep the separate capture below.
-        if config.js_enabled and js_fetcher is None:
-            # One Alfa process per crawler worker (the developer's choice,
-            # 2026-11-30): each worker's page states are checked as soon as
-            # they are taken instead of queueing behind every other page's.
-            alfa_worker = AlfaWorker(
-                evaluate_timeout_s=config.alfa_timeout_s,
-                chromium_path=chromium_path,
-                processes=config.workers,
-            )
-        # Pages read without a browser (Fast scan, or a page whose browser
-        # load fell back): Alfa still needs one, so it opens its own and
-        # checks the page as it loads.
-        if alfa_analyzer is None:
-            alfa_analyzer = AlfaAnalyzer(
-                user_agent=config.user_agent,
-                timeout_s=config.alfa_timeout_s,
-                # As many pages at once as the scan has workers.
-                concurrency=config.workers,
-                chromium_path=chromium_path,
-            )
-    else:
-        alfa_analyzer = None
-    # SC 2.1.2 keyboard probe, default on. Constructed once per crawl
-    # and reused across all pages; cheap to allocate, no state.
-    keyboard_probe: KeyboardProbe | None = None
-    if config.keyboard_probe_enabled:
-        keyboard_probe = KeyboardProbe(
-            max_focusable=config.keyboard_probe_max_focusable,
-        )
-    # Responsive/zoom/text-spacing probe (SC 1.4.4/1.4.10/1.4.12) —
-    # default on. Stateless like the keyboard probe.
-    responsive_probe: ResponsiveProbe | None = None
-    if config.responsive_checks_enabled:
-        responsive_probe = ResponsiveProbe()
-    # SC 2.4.11 focus-obscured probe, default on. Deterministic, stateless.
-    focus_probe: FocusProbe | None = None
-    if config.focus_checks_enabled:
-        focus_probe = FocusProbe()
-    # Page code check, default on. Read-only and stateless.
-    markup_probe: MarkupProbe | None = None
-    if config.markup_checks_enabled:
-        markup_probe = MarkupProbe()
-    # SC 3.3.1 form error check, off by default. One per crawl, so a form
-    # repeated on every page (a footer sign-up) is checked once.
-    form_error_probe = (
-        ErrorIdentificationProbe(send_empty=config.form_send_empty_forms)
-        if config.form_error_checks_enabled
-        else None
+    # The checks every page gets, built once for the crawl and the same way
+    # for a public scan and a sign-in scan (``build_page_checks``). A
+    # sign-in scan passes ``signed_in_fetcher``; its checks keep page
+    # details out of the log and its Alfa worker is private.
+    checks = await build_page_checks(
+        config,
+        model_client,
+        summary.notes,
+        private=signed_in_fetcher is not None,
+        alfa_in_tab=config.js_enabled and js_fetcher is None,
     )
-    # Visual pipeline probe. SC 2.2.2 (motion) is deterministic and always
-    # runs; SC 1.3.2 (meaningful sequence) needs a vision model, so we attach
-    # the provider only when one is reachable (else that check no-ops).
-    visual_probe: VisualProbe | None = None
-    if config.visual_checks_enabled:
-        vision_provider = None
-        if config.vlm_enabled:
-            vision_provider = await build_vision_provider(config, model_client)
-        visual_probe = VisualProbe(provider=vision_provider)
-    # Interaction probe, opt-in. Shares the crawl's single AxeAnalyzer so
-    # axe is injected once per page whether or not this probe runs.
-    interaction_probe: InteractionProbe | None = None
-    # Runs with axe, with Alfa in the crawler's tab, or both: each state a
-    # click opens is checked by whichever rule check tools the scan runs.
-    if config.interaction_checks_enabled and (axe_analyzer is not None or alfa_worker is not None):
-        interaction_probe = InteractionProbe(
-            axe=axe_analyzer,
-            alfa=alfa_worker,
-            level=axe_level,
-            version=wcag_version,
-            max_clicks=config.interaction_max_clicks,
-            max_repeated=config.interaction_max_repeated,
-            max_depth=config.interaction_max_depth,
-            # A scan that opted out of storing rendered pages has opted out of
-            # storing revealed states too: they are the same documents, from
-            # the same site, and on the protected path they are captured after
-            # authentication. Refusing at the probe means the bytes are never
-            # held either, rather than being gathered and dropped at write.
-            capture_states=config.store_rendered_html,
-            # a11y-crawler matches one list against both URLs and control
-            # labels, so an operator who blocks "Sign out" is protected from
-            # the link and the button alike. The probe's own label list stays
-            # in front: the URL defaults are path fragments ("/logout") and
-            # would never match a rendered label on their own.
-            blocked_labels=DEFAULT_BLOCKED_LABELS + tuple(config.blocked_url_patterns),
-        )
+    axe_analyzer = checks.axe_analyzer
+    alfa_worker = checks.alfa_worker
+    interaction_probe = checks.interaction_probe
+    visual_probe = checks.visual_probe
     js_holder: _LazyJs | None = None
     if js_fetcher is not None or config.js_enabled:
         js_holder = _LazyJs(
             user_agent=config.user_agent,
             injected=js_fetcher,
-            axe_analyzer=axe_analyzer,
-            axe_level=axe_level,
-            wcag_version=wcag_version,
-            keyboard_probe=keyboard_probe,
-            responsive_probe=responsive_probe,
-            focus_probe=focus_probe,
-            markup_probe=markup_probe,
-            visual_probe=visual_probe,
-            interaction_probe=interaction_probe,
-            form_error_probe=form_error_probe,
-            capture_screenshots=config.capture_screenshots,
+            make=signed_in_fetcher,
+            checks=checks,
             headless=config.browser_headless,
-            search_explorer=build_search_explorer(config, axe_analyzer, alfa_worker),
-            idle_timeout_ms=config.js_idle_timeout_ms,
-            alfa_worker=alfa_worker,
+            minimized=config.browser_minimized,
+            minimized_windows=config.workers,
+            sign_in=config.start_sign_in,
+            address_rule=address_rule,
         )
     # Phase 9+: build the semantic analyzer list once per crawl. The
     # provider holds the shared Ollama semaphore so per-page analyzers
@@ -779,6 +733,14 @@ async def run_crawl(
             count=len(semantic_analyzers),
             criteria=[a.criterion_sc for a in semantic_analyzers],
         )
+    connection = ConnectionWatch(
+        normalized_seed,
+        scan_id=scan_id,
+        reached=_has_loaded_page(conn, scan_id),
+        # A robots.txt that failed while the connection was down is read
+        # again once it is back (RobotsChecker.forget_failed).
+        on_back=[robots.forget_failed],
+    )
     ctx = _WorkerContext(
         conn=conn,
         config=config,
@@ -788,11 +750,12 @@ async def run_crawl(
         robots=robots,
         static=fetcher,
         js=js_holder,
-        downloader=downloader,
+        # An image whose download got no answer because the connection was
+        # lost is downloaded again once it is back (audit.crawler.connection).
+        downloader=RetryingImageDownloader(downloader, connection.wait_if_lost),
         blob_store=blob_store,
         ocr=ocr_config,
         vlm=vlm_config,
-        alfa=alfa_analyzer,
         in_flight=0,
         summary=summary,
         semantic_analyzers=semantic_analyzers,
@@ -805,10 +768,12 @@ async def run_crawl(
                 protected=config.browser_only,
                 # As many downloads at once as the scan has workers.
                 concurrency=config.workers,
+                max_downloads=config.max_documents,
             )
             if _linked_files_on(config)
             else None
         ),
+        connection=connection,
     )
     _log_check_plan(
         config,
@@ -843,6 +808,9 @@ async def run_crawl(
             drive_button=functools.partial(download_with_button, user_agent=config.user_agent),
             # The scan's Google sign-in: the document check only.
             google=google_files,
+            # A document whose download got no answer because the connection
+            # was lost is downloaded again once it is back.
+            wait_if_lost=connection.wait_if_lost,
         )
     try:
         try:
@@ -931,9 +899,8 @@ async def run_crawl(
         if owned_client:
             with contextlib.suppress(Exception):
                 await client.aclose()
-        if model_client is not client:
-            with contextlib.suppress(Exception):
-                await model_client.aclose()
+        with contextlib.suppress(Exception):
+            await model_client.aclose()
 
     return summary
 
@@ -961,10 +928,13 @@ def _signed_in_entry_url(start_url: str) -> str:
     return urlunsplit(urlsplit(canonical)._replace(fragment=fragment))
 
 
-def model_http_client(config: CrawlConfig, client: httpx.AsyncClient) -> httpx.AsyncClient:
-    """The HTTP client the AI checks use: the crawl's, or one for a socket."""
-    if not config.model_socket and not config.model_routes:
-        return client
+def model_http_client(config: CrawlConfig) -> httpx.AsyncClient:
+    """The HTTP client the AI checks use, never the crawl's.
+
+    The AI service is on this computer, which is exactly what the crawl's
+    client refuses to a public scan (``ScanAddressRule``). Never through a
+    proxy either: the images and page text must not leave by one.
+    """
     return open_model_http_client(
         ModelEndpoint(
             config.model_backend,
@@ -973,15 +943,23 @@ def model_http_client(config: CrawlConfig, client: httpx.AsyncClient) -> httpx.A
             tuple(sorted((config.model_routes or {}).items())),
         ),
         timeout=config.request_timeout_s,
+        trust_env=False,
     )
 
 
-def _default_client(config: CrawlConfig) -> httpx.AsyncClient:
+def _default_client(config: CrawlConfig, address_rule: ScanAddressRule) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         timeout=config.request_timeout_s,
         headers={"User-Agent": config.user_agent},
         http2=True,
         max_redirects=10,
+        # The start address's sign-in, sent to its own origin only. The
+        # same client reaches other hosts (images on a CDN, linked files),
+        # which never get it.
+        auth=config.start_sign_in.httpx_auth() if config.start_sign_in else None,
+        # Pages, robots.txt, sitemaps, images and linked files, and each
+        # redirect any of them follows.
+        event_hooks={"request": [address_rule.check_request]},
     )
 
 
@@ -1018,10 +996,7 @@ def _ensure_scan(conn: sqlite3.Connection, seed_url: str, config: CrawlConfig) -
         conn.execute(
             "UPDATE scans SET status = 'running', finished_at = NULL, "
             "failure_reason = NULL, config_json = ? WHERE id = ?",
-            (
-                config_json_for_scan(_keep_stored_wcag_version(conn, config.scan_id, config)),
-                config.scan_id,
-            ),
+            (_config_json_taking_over(conn, config.scan_id, config), config.scan_id),
         )
         return config.scan_id
     # ``running`` is always adopted: it is either the row the web layer just
@@ -1056,7 +1031,7 @@ def _ensure_scan(conn: sqlite3.Connection, seed_url: str, config: CrawlConfig) -
         conn.execute(
             "UPDATE scans SET status = 'running', finished_at = NULL, failure_reason = NULL, "
             "config_json = ? WHERE id = ?",
-            (config_json_for_scan(_keep_stored_wcag_version(conn, scan_id, config)), scan_id),
+            (_config_json_taking_over(conn, scan_id, config), scan_id),
         )
         return scan_id
 
@@ -1070,22 +1045,49 @@ def _ensure_scan(conn: sqlite3.Connection, seed_url: str, config: CrawlConfig) -
     return int(cur.lastrowid or 0)
 
 
-def _stored_scan_wcag_version(conn: sqlite3.Connection, scan_id: int) -> WcagVersion:
-    """The WCAG version recorded on ``scans.config_json`` for ``scan_id``."""
+def _config_json_taking_over(conn: sqlite3.Connection, scan_id: int, config: CrawlConfig) -> str:
+    """What to store on a row that ``config`` takes over.
+
+    A report made with a sign-in stays one when it is continued without it: its
+    first pages and files came through the sign-in, and that decides whether
+    programs may use it (``audit.web.program_access``). Continue scan always
+    goes on without the Google sign-in, which ended with the first run.
+    """
+    new = json.loads(config_json_for_scan(_keep_stored_fixed_settings(conn, scan_id, config)))
     row = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
-    return stored_wcag_version(row["config_json"] if row is not None else None)
+    try:
+        stored = json.loads(row["config_json"] or "{}") if row is not None else {}
+    except (TypeError, ValueError):
+        stored = {}
+    if isinstance(stored, dict):
+        for used in ("google_sign_in", "start_address_sign_in"):
+            new[used] = new[used] or stored.get(used) is True
+    return json.dumps(new, sort_keys=True)
 
 
-def _keep_stored_wcag_version(
+def _keep_stored_fixed_settings(
     conn: sqlite3.Connection, scan_id: int, config: CrawlConfig
 ) -> CrawlConfig:
-    """``config`` carrying the WCAG version of the row it is taking over.
+    """``config`` carrying the WCAG version, subdomain rule and host pattern
+    of its row.
 
-    A scan's version is fixed when the scan starts: its evidence so far was
-    gathered under that rule set, and a resumed crawl must not continue it
-    under another one. A row stored before the setting existed ran 2.2.
+    All are fixed when the scan starts: its evidence so far was gathered
+    under that rule set and that scope, and a resumed crawl must not
+    continue it under another one. A row stored before a setting existed
+    reads as what it ran: WCAG 2.2, the whole registrable domain, and no
+    pattern.
     """
-    return replace(config, wcag_version=_stored_scan_wcag_version(conn, scan_id))
+    row = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    try:
+        stored = json.loads(row["config_json"] or "{}") if row is not None else {}
+    except (TypeError, ValueError):
+        stored = {}
+    return replace(
+        config,
+        wcag_version=stored_wcag_version(stored),
+        subdomain_rule=stored_subdomain_rule(stored),
+        host_pattern=stored_host_pattern(stored),
+    )
 
 
 def config_json_for_scan(config: CrawlConfig) -> str:
@@ -1103,6 +1105,10 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             "max_depth": config.max_depth,
             "read_sitemaps": config.read_sitemaps,
             "allow_subdomains": config.allow_subdomains,
+            # Readers go through ``url_policy.stored_subdomain_rule``.
+            "subdomain_rule": config.subdomain_rule,
+            # Readers go through ``url_policy.stored_host_pattern``.
+            "host_pattern": config.host_pattern,
             # Scope as chosen, so "Edit settings and retry" can put it back.
             # Older rows omit it and read as False, the form's default.
             "whole_host": config.whole_host,
@@ -1130,6 +1136,7 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             # Pipeline switches, drives the "methods used" UI row.
             "js_eager": config.js_eager,
             "browser_headless": config.browser_headless,
+            "browser_minimized": config.browser_minimized,
             "browser_only": config.browser_only,
             "image_extraction_enabled": config.image_extraction_enabled,
             "ocr_enabled": config.ocr_enabled,
@@ -1148,9 +1155,11 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             # own tab, right after axe, and in the page states Click-Through
             # opened (public scans and sign-in scans alike since 2026-11-23).
             # "separate_browser": its own browser, at page load only (every
-            # scan before then, and any page read without the browser).
+            # scan before then). Until 2026-12-07 a page read without the
+            # browser still got Alfa in its own browser; now Alfa skips it,
+            # as axe does, so a scan with no browser records no capture.
             "alfa_capture": (
-                "crawler_tab" if config.alfa_enabled and config.js_enabled else "separate_browser"
+                ("crawler_tab" if config.js_enabled else None) if config.alfa_enabled else None
             ),
             # Focus Visible screenshots are taken with keyboard focus on the
             # element (since 2026-11-25, js_fetcher._capture_element), and
@@ -1192,8 +1201,16 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             # Whether the document check was signed in to Google (2026-11-26),
             # so "Edit settings and retry" can put the switch back.
             "google_sign_in": config.google_sign_in,
+            # The most documents the scan downloads, null for every one
+            # (2026-12-18). Older reports omit it: they downloaded at most 200.
+            "max_documents": config.max_documents,
             # Read back by the row-discovery predicate, not just by the UI.
             "resumable": config.resumable,
+            # Only that the start address had a ``user:password@``, never the
+            # sign-in itself, so Continue scan knows to ask for it again
+            # (review M5, 2026-12-04). Older reports omit it; migration 0052
+            # sets it on those whose stored address had one.
+            "start_address_sign_in": config.start_sign_in is not None,
             "search": config.search.model_dump(mode="json") if config.search else None,
             # Version 1 means completed-page counters for semantic, keyboard,
             # and responsive checks are persisted on the scan row. Older
@@ -1243,6 +1260,20 @@ def _has_outstanding_work(conn: sqlite3.Connection, scan_id: int) -> bool:
     row = conn.execute(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE state IN ('pending', 'leased') "
         "AND json_extract(payload_json, '$.scan_id') = ?) AS n",
+        (scan_id,),
+    ).fetchone()
+    return bool(row["n"])
+
+
+def _has_loaded_page(conn: sqlite3.Connection, scan_id: int) -> bool:
+    """True when a page of ``scan_id`` has loaded, in this run or an earlier one.
+
+    The connection watch holds a scan only after its site has answered once,
+    so a continued scan that starts with no connection waits for it, while a
+    new scan of an address that never answers fails at once.
+    """
+    row = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM pages WHERE scan_id = ? AND status_code IS NOT NULL) AS n",
         (scan_id,),
     ).fetchone()
     return bool(row["n"])
@@ -1300,74 +1331,250 @@ def _dedupe_key(scan_id: int, url: str) -> str:
     return f"{JOB_KIND}:{scan_id}:{url}"
 
 
+@dataclass(frozen=True)
+class PageChecks:
+    """The checks a crawl runs on each page in its browser, built once.
+
+    The one set for every scan: a public scan's own browser and a sign-in
+    scan's signed-in browser get the same checks, built by
+    ``build_page_checks``. Until 2026-12-04 the sign-in scan built its own
+    copy in ``web/server.py``; it had drifted (no wait limit for a page to
+    go quiet, so 10 seconds instead of the scan's 2.5; no keyboard check
+    limit; a missing axe bundle failed the whole scan).
+    """
+
+    axe_analyzer: AxeAnalyzer | None
+    axe_level: AxeLevel
+    wcag_version: WcagVersion
+    keyboard_probe: KeyboardProbe | None
+    responsive_probe: ResponsiveProbe | None
+    focus_probe: FocusProbe | None
+    markup_probe: MarkupProbe | None
+    form_error_probe: ErrorIdentificationProbe | None
+    visual_probe: VisualProbe | None
+    interaction_probe: InteractionProbe | None
+    search_explorer: SearchExplorer | None
+    alfa_worker: AlfaWorker | None
+    capture_screenshots: bool
+    idle_timeout_ms: int
+
+    def fetcher_kwargs(self) -> dict[str, Any]:
+        """The page fetcher's arguments for these checks: ``JsFetcher``'s,
+        and ``ManualAuthenticationSession.create_shared_js_fetcher``'s."""
+        return {
+            "axe_analyzer": self.axe_analyzer,
+            "axe_level": self.axe_level,
+            "wcag_version": self.wcag_version,
+            "keyboard_probe": self.keyboard_probe,
+            "responsive_probe": self.responsive_probe,
+            "focus_probe": self.focus_probe,
+            "markup_probe": self.markup_probe,
+            "form_error_probe": self.form_error_probe,
+            "visual_probe": self.visual_probe,
+            "interaction_probe": self.interaction_probe,
+            "search_explorer": self.search_explorer,
+            "alfa_worker": self.alfa_worker,
+            "capture_screenshots": self.capture_screenshots,
+            "idle_timeout_ms": self.idle_timeout_ms,
+        }
+
+
+async def build_page_checks(
+    config: CrawlConfig,
+    model_client: httpx.AsyncClient,
+    notes: list[str],
+    *,
+    private: bool,
+    alfa_in_tab: bool,
+) -> PageChecks:
+    """Build the checks every page gets, for a public or a sign-in scan.
+
+    ``private`` is a sign-in scan: each check keeps page details out of the
+    log (``suppress_diagnostics``), the form error check and the Alfa worker
+    run in their private modes. ``alfa_in_tab`` is whether Alfa checks the
+    crawler's own tab (``AlfaWorker``): not when a test injects its own
+    fetcher. A note for the report goes into ``notes``.
+    """
+    # Build the axe analyzer once for the whole crawl. Reads the bundled
+    # axe.min.js off disk; reuses the same JS source across every page so
+    # we pay the 553 KB I/O cost once. A missing bundle is said in the
+    # report's notes, and the crawl goes on with its other checks.
+    axe_analyzer: AxeAnalyzer | None = None
+    axe_level: AxeLevel = "AA"
+    if config.axe_enabled:
+        try:
+            axe_analyzer = AxeAnalyzer.from_bundled(suppress_diagnostics=private)
+            if config.axe_level in ("A", "AA", "AAA"):
+                axe_level = config.axe_level  # type: ignore[assignment]
+            else:
+                log.warning("crawl.axe_level_invalid", requested=config.axe_level, used="AA")
+        except FileNotFoundError as exc:
+            log.warning("crawl.axe_disabled_missing_bundle", error=str(exc))
+            notes.append("Axe scan disabled: bundle missing.")
+    alfa_worker: AlfaWorker | None = None
+    if config.alfa_enabled:
+        state = alfa_availability()
+        if not state.available:
+            # A selected engine must never quietly become a clean result.
+            raise RuntimeError(state.reason or "Siteimprove Alfa is unavailable.")
+        # Pages opened in the crawler's browser: Alfa checks the crawler's
+        # own tab, at load and in each state Click-Through opens, like axe.
+        if alfa_in_tab:
+            # One Alfa process per crawler worker (the developer's choice,
+            # 2026-11-30): each worker's page states are checked as soon as
+            # they are taken instead of queueing behind every other page's.
+            alfa_worker = AlfaWorker(
+                evaluate_timeout_s=config.alfa_timeout_s,
+                chromium_path=await chromium_executable_path(),
+                processes=config.workers,
+                private=private,
+            )
+    # Browser checks, default on unless noted. Each is built once per crawl
+    # and reused across all pages; they hold no state between pages.
+    keyboard_probe = (
+        KeyboardProbe(
+            max_focusable=config.keyboard_probe_max_focusable,
+            suppress_diagnostics=private,
+        )
+        if config.keyboard_probe_enabled
+        else None
+    )
+    # SC 1.4.4/1.4.10/1.4.12 zoom, reflow and text spacing.
+    responsive_probe = (
+        ResponsiveProbe(suppress_diagnostics=private) if config.responsive_checks_enabled else None
+    )
+    # SC 2.4.11 focus not obscured.
+    focus_probe = FocusProbe(suppress_diagnostics=private) if config.focus_checks_enabled else None
+    # Page code check: read-only.
+    markup_probe = (
+        MarkupProbe(suppress_diagnostics=private) if config.markup_checks_enabled else None
+    )
+    # SC 3.3.1 form error check, off by default. One per crawl, so a form
+    # repeated on every page (a footer sign-up) is checked once.
+    form_error_probe = (
+        ErrorIdentificationProbe(send_empty=config.form_send_empty_forms, private=private)
+        if config.form_error_checks_enabled
+        else None
+    )
+    # Visual pipeline probe. SC 2.2.2 (motion) is deterministic and always
+    # runs; SC 1.3.2 (meaningful sequence) needs a vision model, so we attach
+    # the provider only when one is reachable (else that check no-ops).
+    visual_probe: VisualProbe | None = None
+    if config.visual_checks_enabled:
+        vision_provider = None
+        if config.vlm_enabled:
+            vision_provider = await build_vision_provider(config, model_client)
+        visual_probe = VisualProbe(provider=vision_provider)
+    # Click-Through: runs with axe, with Alfa in the crawler's tab, or both;
+    # each state a click opens is checked by whichever rule check tools the
+    # scan runs. Shares the crawl's one AxeAnalyzer.
+    interaction_probe: InteractionProbe | None = None
+    if config.interaction_checks_enabled:
+        if axe_analyzer is None and alfa_worker is None:
+            # Enabled but nothing to re-run in each state: said in the log
+            # rather than leaving every page "probed" with no state reached.
+            log.info(
+                "interaction.unavailable",
+                reason="no_rule_check_tool",
+                hint=(
+                    f"{CLICK_THROUGH} runs the rule check tools on each state a "
+                    f"control reveals. Choose axe, Alfa or both to test "
+                    f"{CLICK_THROUGH_STATES}."
+                ),
+            )
+        else:
+            interaction_probe = InteractionProbe(
+                axe=axe_analyzer,
+                alfa=alfa_worker,
+                level=axe_level,
+                version=config.wcag_version,
+                max_clicks=config.interaction_max_clicks,
+                max_repeated=config.interaction_max_repeated,
+                max_depth=config.interaction_max_depth,
+                # A scan that opted out of storing rendered pages has opted
+                # out of storing revealed states too: they are the same
+                # documents, from the same site, and in a sign-in scan they
+                # are captured after sign-in. Refusing at the probe means the
+                # bytes are never held either, rather than being gathered and
+                # dropped at write.
+                capture_states=config.store_rendered_html,
+                # a11y-crawler matches one list against both URLs and control
+                # labels, so an operator who blocks "Sign out" is protected
+                # from the link and the button alike. The probe's own label
+                # list stays in front: the URL defaults are path fragments
+                # ("/logout") and would never match a rendered label alone.
+                blocked_labels=DEFAULT_BLOCKED_LABELS + tuple(config.blocked_url_patterns),
+            )
+    return PageChecks(
+        axe_analyzer=axe_analyzer,
+        axe_level=axe_level,
+        wcag_version=config.wcag_version,
+        keyboard_probe=keyboard_probe,
+        responsive_probe=responsive_probe,
+        focus_probe=focus_probe,
+        markup_probe=markup_probe,
+        form_error_probe=form_error_probe,
+        visual_probe=visual_probe,
+        interaction_probe=interaction_probe,
+        search_explorer=build_search_explorer(config, axe_analyzer, alfa_worker),
+        alfa_worker=alfa_worker,
+        capture_screenshots=config.capture_screenshots,
+        idle_timeout_ms=config.js_idle_timeout_ms,
+    )
+
+
 class _LazyJs:
     """Start the Playwright JsFetcher on first use, keep it alive for the crawl.
 
     Chromium startup costs ~1-2 seconds, so we don't pay it unless a page
     actually needs JS rendering (SPA bootstrap or a WAF challenge). If a
-    caller injects a ready-made JsFetcher, we use it directly and don't
-    manage its lifecycle.
+    caller injects a ready-made JsFetcher (a test), we use it directly and
+    don't manage its lifecycle. A sign-in scan passes ``make`` instead: it
+    builds the fetcher in the signed-in browser from the crawl's own checks.
     """
 
     def __init__(
         self,
         *,
         user_agent: str,
+        checks: PageChecks | None = None,
         injected: JsFetcher | None = None,
-        axe_analyzer: AxeAnalyzer | None = None,
-        axe_level: AxeLevel = "AA",
-        wcag_version: WcagVersion = DEFAULT_WCAG_VERSION,
-        keyboard_probe: KeyboardProbe | None = None,
-        responsive_probe: ResponsiveProbe | None = None,
-        focus_probe: FocusProbe | None = None,
-        markup_probe: MarkupProbe | None = None,
-        visual_probe: VisualProbe | None = None,
-        interaction_probe: InteractionProbe | None = None,
-        form_error_probe: ErrorIdentificationProbe | None = None,
-        capture_screenshots: bool = False,
+        make: Callable[[PageChecks], JsFetcher] | None = None,
         headless: bool = True,
-        search_explorer: SearchExplorer | None = None,
-        idle_timeout_ms: int | None = None,
-        alfa_worker: AlfaWorker | None = None,
+        minimized: bool = False,
+        minimized_windows: int = 1,
+        sign_in: StartSignIn | None = None,
+        address_rule: ScanAddressRule | None = None,
     ) -> None:
         self._user_agent = user_agent
-        self._alfa_worker = alfa_worker
+        self._sign_in = sign_in
+        self._address_rule = address_rule
+        self._checks = checks
         self._fetcher: JsFetcher | None = injected
         self._owned = injected is None
-        self._axe_analyzer = axe_analyzer
-        self._axe_level: AxeLevel = axe_level
-        self._wcag_version: WcagVersion = wcag_version
-        self._keyboard_probe = keyboard_probe
-        self._responsive_probe = responsive_probe
-        self._focus_probe = focus_probe
-        self._markup_probe = markup_probe
-        self._visual_probe = visual_probe
-        self._interaction_probe = interaction_probe
-        self._form_error_probe = form_error_probe
-        self._capture_screenshots = capture_screenshots
+        self._make = make
         self._headless = headless
-        self._search_explorer = search_explorer
-        self._idle_timeout_ms = idle_timeout_ms
+        self._minimized = minimized
+        self._minimized_windows = minimized_windows
 
     async def get(self) -> JsFetcher:
         if self._fetcher is None:
-            fetcher = JsFetcher(
-                user_agent=self._user_agent,
-                axe_analyzer=self._axe_analyzer,
-                axe_level=self._axe_level,
-                wcag_version=self._wcag_version,
-                keyboard_probe=self._keyboard_probe,
-                responsive_probe=self._responsive_probe,
-                focus_probe=self._focus_probe,
-                markup_probe=self._markup_probe,
-                visual_probe=self._visual_probe,
-                interaction_probe=self._interaction_probe,
-                form_error_probe=self._form_error_probe,
-                capture_screenshots=self._capture_screenshots,
-                headless=self._headless,
-                search_explorer=self._search_explorer,
-                idle_timeout_ms=self._idle_timeout_ms,
-                alfa_worker=self._alfa_worker,
+            if self._checks is None:
+                raise RuntimeError("A crawl that builds its own page fetcher needs its checks")
+            fetcher = (
+                self._make(self._checks)
+                if self._make is not None
+                else JsFetcher(
+                    user_agent=self._user_agent,
+                    headless=self._headless,
+                    minimized=self._minimized,
+                    minimized_windows=self._minimized_windows,
+                    http_credentials=(
+                        self._sign_in.playwright_credentials() if self._sign_in else None
+                    ),
+                    address_rule=self._address_rule,
+                    **self._checks.fetcher_kwargs(),
+                )
             )
             await fetcher.__aenter__()
             self._fetcher = fetcher
@@ -1402,7 +1609,12 @@ def build_search_explorer(
         )
     if not search_url_allowed(config.search, config.seed_url, whole_host=config.whole_host):
         raise ValueError("Search page must be inside the scan scope.")
-    scope = url_policy.build_scope(config.seed_url, whole_host=config.whole_host)
+    scope = url_policy.build_scope(
+        config.seed_url,
+        whole_host=config.whole_host,
+        subdomain_rule=config.subdomain_rule,
+        host_pattern=config.host_pattern,
+    )
 
     def can_visit(url: str) -> bool:
         try:
@@ -1445,7 +1657,6 @@ class _WorkerContext:
     blob_store: BlobStore
     ocr: OcrConfig | None
     vlm: VlmConfig | None
-    alfa: AlfaPageAnalyzer | None
     in_flight: int
     summary: CrawlSummary
     # Jobs a worker has taken whose page is not counted yet: the page limit
@@ -1472,6 +1683,13 @@ class _WorkerContext:
     sitemap_read: asyncio.Event = field(default_factory=lambda: _set_event())
     sitemap_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     sitemap_queued: bool = False
+    # Whether the site can still be reached. A page that fails to load is
+    # checked against it before it is recorded; when the site cannot be
+    # reached the page goes back to the queue and the workers wait
+    # (``audit.crawler.connection``). The default has no site, so it never
+    # holds a worker: a context built without it (as in the worker tests)
+    # records failed pages at once, as before.
+    connection: ConnectionWatch = field(default_factory=ConnectionWatch)
 
 
 async def _build_vlm(
@@ -1606,6 +1824,10 @@ async def _worker(ctx: _WorkerContext) -> None:
     while True:
         if ctx.browser_closed:
             return
+        # No new page while the site cannot be reached: one worker checks
+        # it every few seconds, the rest wait here, and all go on when it
+        # answers (audit.crawler.connection).
+        await ctx.connection.wait_until_back()
         # Pages being loaded count as taken. Counting only loaded pages let
         # each idle worker start another page while the first ones were
         # still loading or in their checks: a 2-page scan saved 7, and a
@@ -1641,6 +1863,15 @@ async def _worker(ctx: _WorkerContext) -> None:
             with live_progress.page(ctx.scan_id, str(job.payload["url"]), _tracked_checks(ctx)):
                 await _process_job(ctx, job)
             queue.complete(ctx.conn, job.id)
+        except ConnectionLostError:
+            # The site could not be reached when this page failed, so the
+            # page is not recorded as one that could not be loaded. It goes
+            # back to the queue without using a try, as with a closed
+            # browser below, and is checked once the connection is back.
+            # Recording it failed every waiting page of report 25 in 7
+            # minutes after the Wi-Fi dropped (2026-12-10).
+            queue.release(ctx.conn, job.id)
+            live_progress.forget_page(ctx.scan_id, str(job.payload["url"]))
         except Exception as exc:  # record and move on
             if ctx.js is not None and ctx.js.browser_closed:
                 # Not the page's fault, so the page keeps its tries and the
@@ -1705,8 +1936,8 @@ def _tracked_checks(ctx: _WorkerContext) -> list[str]:
             checks.append("interaction")
         if config.form_error_checks_enabled:
             checks.append("forms")
-    if ctx.alfa is not None:
-        checks.append("alfa")
+        if config.alfa_enabled:
+            checks.append("alfa")
     # Reading text in images runs with OCR alone; it needed the vision model
     # too to get a cell, so a scan with the model off read images untracked.
     if config.image_extraction_enabled and (ctx.ocr is not None or ctx.vlm is not None):
@@ -1760,17 +1991,20 @@ def _log_check_plan(
         runs.append("axe")
     if not config.alfa_enabled:
         off("alfa", "Not chosen as the rule check tool.")
+    elif not browser:
+        broken("alfa", no_browser)
+    elif not alfa_in_tab:
+        # Only a crawl given a ready-made browser (tests) has no Alfa
+        # snapshot in its tab. Alfa has no other way to check a page.
+        broken("alfa", "This scan's browser was set up without Alfa, so Alfa cannot run.")
     else:
         runs.append("alfa")
         log.info(
             "check.plan_alfa",
-            capture="crawler_tab" if alfa_in_tab else "separate_browser",
+            capture="crawler_tab",
             reason=(
                 "Alfa checks the crawler's own tab, at load and in each page state "
                 "Click-Through or site search opens."
-                if alfa_in_tab
-                else "Alfa opens its own browser and checks each page as it loads only, "
-                "so it checks no page state a click opens."
             ),
         )
     for check, enabled in (
@@ -1847,6 +2081,7 @@ def _log_check_plan(
 # Checks that need the page open in the crawler's browser, by report key.
 _BROWSER_CHECKS = (
     "axe",
+    "alfa",
     "markup",
     "keyboard",
     "focus",
@@ -1862,6 +2097,7 @@ def _browser_checks_on(ctx: _WorkerContext) -> list[str]:
     config = ctx.config
     on = {
         "axe": config.axe_enabled,
+        "alfa": config.alfa_enabled,
         "markup": config.markup_checks_enabled,
         "keyboard": config.keyboard_probe_enabled,
         "focus": config.focus_checks_enabled,
@@ -2027,6 +2263,9 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             # rather than save this one without its browser checks.
             if ctx.js.browser_closed:
                 raise
+            # Nor fall back when the site cannot be reached at all: the
+            # page waits for the connection instead (_worker).
+            await ctx.connection.check_after_failure()
             # Fall back to the plain fetch that was skipped. Escalation
             # always had a static result to keep when the browser failed,
             # and a degraded page beats no page at all.
@@ -2036,6 +2275,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 try:
                     result = await ctx.static.fetch(url)
                 except FetchError as static_exc:
+                    await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(static_exc))
                     ctx.summary.errors += 1
                     _record_page(ctx, url, status_code=None, result=None, render_mode="static")
@@ -2052,9 +2292,11 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                     result = await (await ctx.js.get()).fetch(url)
                     render_mode = "js"
                 except FetchError as exc:
-                    # A closed browser is not this page failing (_worker).
+                    # A closed browser is not this page failing (_worker),
+                    # and neither is a site that cannot be reached at all.
                     if ctx.js.browser_closed:
                         raise
+                    await ctx.connection.check_after_failure()
                     # The class only, never the message or the URL. A protected
                     # target's address and a failure string can both carry session
                     # detail, which is why this branch stays quiet where its public
@@ -2075,6 +2317,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 try:
                     result = await ctx.static.fetch(url)
                 except FetchError as exc:
+                    await ctx.connection.check_after_failure()
                     log.warning("crawl.fetch_failed", url=url, error=str(exc))
                     ctx.summary.errors += 1
                     _record_page(ctx, url, status_code=None, result=None, render_mode="static")
@@ -2089,9 +2332,12 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             result = await js_fetcher.fetch(url)
             render_mode = "js"
         except FetchError as exc:
-            # A closed browser is not this page failing (_worker).
+            # A closed browser is not this page failing (_worker). Nor is a
+            # site that stopped answering between the two loads: the page
+            # is checked again, with its browser checks, once it answers.
             if ctx.js.browser_closed:
                 raise
+            await ctx.connection.check_after_failure()
             log.warning("crawl.js_fetch_failed", url=url, error=str(exc))
             browser_failure = str(exc)
 
@@ -2104,6 +2350,8 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         ctx, url, status_code=result.status_code, result=result, render_mode=render_mode
     )
     ctx.summary.pages_fetched += 1
+    # The site answered, so a later failure may mean the connection is lost.
+    await ctx.connection.page_loaded()
     ctx.unfetched.discard(job.id)
     _log_page_checks_not_run(
         ctx, url, result, render_mode=render_mode, browser_failure=browser_failure
@@ -2211,7 +2459,11 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         # opened in the crawler's browser was snapshotted in that tab, at
         # load and in each state Click-Through opened, like axe
         # (``result.alfa_checks``); those checks finish here. A page read
-        # without a browser gets Alfa's own capture of the URL instead.
+        # without a browser gets no Alfa check, as it gets no axe check
+        # (``_log_page_checks_not_run`` names both). Until 2026-12-07 Alfa
+        # opened its own browser for such a page: a second copy of the page,
+        # checked by one rule tool and not the other (the developer's
+        # choice: Alfa uses the scan browser, like everything else).
         # States Alfa first saw an occurrence in: their tentative captures
         # are kept with the page's states below, so the inspector can show
         # an occurrence only Alfa found in the state it exists in.
@@ -2227,32 +2479,6 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 outcome=alfa_outcome,
                 screenshots=result.screenshots,
             )
-        elif ctx.alfa is not None:
-            try:
-                with live_progress.check("alfa"):
-                    alfa_result = await ctx.alfa.run(
-                        result.url, level=ctx.config.axe_level, version=ctx.config.wcag_version
-                    )
-                _persist_alfa(
-                    ctx,
-                    page_id=page_id,
-                    findings=alfa_result.findings,
-                    failed_total=alfa_result.failed_total,
-                    cant_tell_total=alfa_result.cant_tell_total,
-                )
-                if alfa_result.truncated:
-                    _add_note_once(
-                        ctx.summary,
-                        "Alfa capped page-level evidence at 200 actionable outcomes; "
-                        "see source rule links for follow-up.",
-                    )
-            except AlfaError as exc:
-                log_check_not_run(ctx, "alfa", url=result.url, reason=str(exc), scope="page")
-                _add_note_once(
-                    ctx.summary,
-                    "Alfa could not evaluate one or more pages; its coverage counts "
-                    "show only completed Alfa captures.",
-                )
 
         # SC 2.1.2 keyboard-trap probe. Only runs when the page was
         # JS-rendered (the probe needs a live page; static fetches
@@ -3807,20 +4033,4 @@ def _log_crawl_ended(
 
 
 def _finalize_scan(conn: sqlite3.Connection, scan_id: int, summary: CrawlSummary) -> None:
-    page_count = conn.execute(
-        "SELECT COUNT(*) AS n FROM pages WHERE scan_id = ?",
-        (scan_id,),
-    ).fetchone()["n"]
-    conn.execute(
-        """
-        UPDATE scans
-           SET status = ?,
-               finished_at = CURRENT_TIMESTAMP,
-               failure_reason = NULL,
-               page_count = ?,
-               error_count = ?
-         WHERE id = ?
-        """,
-        (summary.status, int(page_count), summary.errors, scan_id),
-    )
-    record_pages_found(conn, scan_id)
+    end_scan(conn, scan_id, summary.status, reason="", errors=summary.errors)

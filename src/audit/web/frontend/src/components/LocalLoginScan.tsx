@@ -14,7 +14,7 @@ export type SignInEnd = "cancelled" | "expired" | "failed" | "gone";
 const ENDED = new Set<LocalSignInState["status"]>(["cancelled", "expired", "failed"]);
 
 const ERROR_BOX =
-  "mt-4 rounded-xs border border-sev-critical/40 bg-sev-critical-bg p-3 text-sm text-sev-critical";
+  "mt-4 rounded-xs border border-edge bg-sev-critical-bg p-3 text-sm text-sev-critical";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -215,7 +215,7 @@ export function LocalSignInCard({
       <h2
         ref={heading}
         tabIndex={-1}
-        className="mt-1 text-xl font-semibold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue"
+        className="mt-1 text-xl font-bold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue"
       >
         {copy.title}
       </h2>
@@ -247,7 +247,7 @@ export function LocalSignInCard({
       )}
 
       {step === "site" && face === "closed" && (
-        <div className="mt-4 rounded-xs border border-border bg-surface-subtle p-4 text-sm text-fg-muted">
+        <div className="mt-4 rounded-xs border border-edge bg-surface-subtle p-4 text-sm text-fg-muted">
           {/* The limit and the expiry are stated where the choice is made,
               not left for the person to discover after reopening (rule 12
               in docs/plain-language.md: never drop a limit to save space). */}
@@ -263,7 +263,7 @@ export function LocalSignInCard({
             Check that the browser window shows the site you signed in to, not
             the U-M or Duo sign-in screen.
           </p>
-          <div className="mt-4 rounded-xs border border-border bg-surface p-3">
+          <div className="ax-panel mt-4 p-3">
             <h4 className="text-sm font-semibold text-fg">
               {withGoogle ? SIGN_IN.whatHappensNext : "What happens when you start"}
             </h4>
@@ -296,13 +296,13 @@ export function LocalSignInCard({
       )}
 
       {step === "google" && googleFace === "closed" && data?.forget_in_seconds != null && (
-        <p className="mt-4 rounded-xs border border-border bg-surface-subtle p-4 text-sm text-fg-muted">
+        <p className="mt-4 rounded-xs border border-edge bg-surface-subtle p-4 text-sm text-fg-muted">
           {SIGN_IN.google.forget(keepMinutes)}
         </p>
       )}
 
       {step === "google" && googleFace === "open" && (
-        <div className="mt-4 rounded-xs border border-border bg-surface p-3">
+        <div className="ax-panel mt-4 p-3">
           <h3 className="text-sm font-semibold text-fg">What happens when you start</h3>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fg-muted">
             {SIGN_IN.google.steps.map((line) => (
@@ -400,7 +400,10 @@ export function LocalSignInCard({
  * - what to leave alone (this note): the signed-in window, while the scan
  *   runs in it. Not said for a scan in a hidden browser: "Keep Axcess
  *   running" is true of every scan and a public scan's page does not say
- *   it either, so the note added nothing there (the developer, 2026-11-26);
+ *   it either, so the note added nothing there (the developer, 2026-11-26).
+ *   Said for "Open but minimized" too (2026-12-14), and that is where the
+ *   window is: closing it stops the scan just the same, and a minimized
+ *   window is the easiest one to close without thinking of the scan;
  * - why a sign-in scan failed: now saved as the scan's own failure reason
  *   (server ``_finish_local_login_scan``), shown by the scan page's "Why it
  *   failed", and kept after Axcess restarts;
@@ -429,7 +432,9 @@ export function SignInScanNote({ scanId }: { scanId: number }) {
   const text =
     state === "verifying_authentication"
       ? "Axcess is setting up your signed-in session for the scan. Pages appear below once it starts."
-      : "Axcess is scanning in your signed-in browser. Leave the browser window open until the scan finishes.";
+      : status.data?.browser_minimized
+        ? "Axcess is scanning in your signed-in browser, which it keeps minimized. Leave that window open until the scan finishes."
+        : "Axcess is scanning in your signed-in browser. Leave the browser window open until the scan finishes.";
   return (
     <Card className="mb-4 p-4">
       <h2 className="font-semibold text-fg">{SIGN_IN.scanEyebrow(scanId)}</h2>

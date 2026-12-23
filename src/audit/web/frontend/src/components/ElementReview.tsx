@@ -11,17 +11,19 @@ import { ApiError, api } from "../api/client";
 import type { OccurrenceReview, ReviewDecision } from "../api/types";
 import { useHeldInPlace } from "../hooks/useHeldInPlace";
 import { MAX_NOTES } from "../lib/suggestedNotes";
-import { REVIEW_ANSWER_HELP, REVIEW_ANSWER_LABEL, reviewCountWords } from "../lib/terms";
+import { REVIEW_ANSWER_HELP, REVIEW_ANSWER_LABEL, REVIEW_SAVED_AS, reviewCountWords } from "../lib/terms";
 import { cn } from "../lib/cn";
 import { Check, Flag, FlagOff, Repeat2, type LucideIcon } from "lucide-react";
-import { Button, StatusMessage } from "./ui";
+import { Button, ReviewCountPills, StatusMessage } from "./ui";
 
 /** A flagged element, as the occurrences that a review of it is saved for. */
 export type ReviewElement = { key: string; a11yIds: number[]; imageIds: number[] };
 
+/** Issue notes as typed, until they are stored. ``failure``: why the last try did not store them. */
+export type NotesDraft = { text: string; failure?: string };
+
 /** What one press changed, so that it can be put back exactly. */
 type Undo = {
-  index: number;
   element: ReviewElement;
   before: OccurrenceReview | null;
   draft: string | undefined;
@@ -45,26 +47,21 @@ const ANSWER_ICON: Record<ReviewDecision, LucideIcon> = {
   repeat: Repeat2,
   not_a_problem: FlagOff,
 };
-/** "Saved element 3 as confirmed." */
-const SAVED_AS: Record<ReviewDecision, string> = {
-  report: "confirmed",
-  repeat: "a repeat",
-  not_a_problem: "not a problem",
-};
 const NO_ELEMENT: ReviewElement = { key: "|", a11yIds: [], imageIds: [] };
 /** How long the pressed answer shows filled in before the next element opens. */
 const ANSWER_SHOWS_MS = 600;
 /** How soon after that a press is still ignored: the end of a double press. */
 const DOUBLE_PRESS_MS = 250;
-/** A save takes a few milliseconds. A slower one says that it is running. */
-const SLOW_SAVE_MS = 600;
+/** A save, and the next element, take a moment. A slower one says that it is running. */
+const SLOW_MS = 600;
 /** How long after the last key what was typed in the notes is saved. */
 const TYPING_PAUSE_MS = 1000;
 
 /**
  * A person's review of the element the page inspector has circled: one
  * question, "Is this a real problem?", three answers, and the issue notes that
- * go in the Excel files.
+ * go in the Excel files. It fills the inspector's "Manual review" drawer, in
+ * Page view and in HTML view.
  *
  * Why it looks like this. The developer asked for it to be simple (2026-12-23):
  * the version before was "chaotic" and "not clear for any user". It opened
@@ -73,12 +70,12 @@ const TYPING_PAUSE_MS = 1000;
  * in the words of an answer, and one line of help on each side; everything
  * else shows when it is needed. The rule behind it is W3C COGA's, "Making
  * Content Usable" (https://www.w3.org/TR/coga-usable/), paraphrased: make it
- * clear what to do, and leave out what does not help do it. Before that it was
- * a dialog, which took four presses for each element, and before that two
- * forms were rejected because they pushed the saved page away: one made it
- * 22rem narrower, the other moved it off a laptop's screen. This section is
- * about as tall as it was with the dialog, and keeps its height from one
- * element to the next, so the saved page stays where it is.
+ * clear what to do, and leave out what does not help do it. Before that each
+ * element took a choice, "Save review" and Next: first in a dialog, and from
+ * 2026-12-15 in this drawer. Two places for the form were rejected because
+ * they pushed the saved page away: one made it 22rem narrower, the other moved
+ * it off a laptop's screen. The drawer is over the saved page, so it keeps its
+ * height from one element to the next, and the page stays where it is.
  *
  * "No, not a problem" does the job of a status a person can set from the
  * lists of results, "Not a problem" (routes/A11y.tsx, A11yByRule.tsx,
@@ -116,17 +113,28 @@ const TYPING_PAUSE_MS = 1000;
  * - A second press in the moment before the next element opens does nothing,
  *   and neither does Enter held down: nobody has seen the next element yet.
  *
+ * "The next element" is the one Next goes to: after the last one in a page
+ * state, the first in the next page state (``waiting`` while its copy opens).
+ * One way to go through a page, not two that end in different places (SC 3.2.4
+ * Consistent Identification, Level AA).
+ *
  * It has to be easy to repeat. Focus stays on the answer, so a keyboard user
  * reviews a page with Enter (SC 2.4.3 Focus Order, Level A), and the answers
  * stay under the pointer, though some elements have more above them than
  * others (``useHeldInPlace``).
  *
+ * How many are checked and how many are left stand beside the question
+ * (ReviewCountPills), for the whole page, as Next counts it. Not on the
+ * drawer's button, where they would be in view while it is closed: the five
+ * buttons just fit on one line in a 1366px window (Tabs), and counts on one
+ * would send the last to a second line.
+ *
  * The chosen answer is ``aria-current``, not a changed name: a screen reader
  * reads a focused button's new name out, which would talk over the status
  * message ("Saved element 3 as a repeat. 3 checked, 8 to check."; SC 4.1.3
- * Status Messages, Level AA). The counts are for a screen reader only: a
- * sighted reader sees them change on the section's header. Not yet checked
- * with a screen reader. What each answer means for the Excel files is its hint
+ * Status Messages, Level AA). The counts in it are for a screen reader only: a
+ * sighted reader sees them change beside the question. Not yet checked with a
+ * screen reader. What each answer means for the Excel files is its hint
  * (``title``), which follows the app's Hints setting.
  *
  * Issue notes are a plain text box with a label, as tall as its text, so
@@ -136,26 +144,30 @@ const TYPING_PAUSE_MS = 1000;
  * save by themselves: a moment after the last key, and when the reader leaves
  * the box. The developer asked for no "Save notes" and "Close without saving"
  * buttons (2026-12-23), and in their own reports 29 of 30 confirmed problems
- * kept the suggested notes as they were, so buttons served few. A suggestion
- * is not stored until its problem is confirmed: for the other two answers,
- * Axcess's words would pass for a person's. What the box has to say about
- * private details is said when it happens ("an email address … was taken
- * out"), and how much room is left when there is little, instead of both all
- * the time.
+ * kept the suggested notes as they were, so buttons served few. Only when a
+ * save fails does a button show, "Save notes again", beside the reason: a
+ * person cannot be left to guess how to keep what they wrote (SC 3.3.3 Error
+ * Suggestion, Level AA). Leaving the page then asks first
+ * (UnsavedReviewsGuard). A suggestion is not stored until its problem is
+ * confirmed: for the other two answers, Axcess's words would pass for a
+ * person's. What the box has to say about private details is said when it
+ * happens ("an email address … was taken out"), and how much room is left when
+ * there is little, instead of both all the time.
  *
  * "Mark all N left as repeats" gives every element with no answer yet, in the
  * page state on screen, "Yes, but a repeat" in one press, as the developer
  * chose. Once the first element is confirmed, the rest are often the same
- * shared header, menu or footer. It shows only once an element of this issue
- * has been confirmed, anywhere in the report: a repeat is a repeat of one
- * already confirmed, and marking everything first would leave the issue out of
- * the Excel files. It is a different job from the "repeat" answer, which is
- * about one element, and it hides when that one is the only one left. Until
- * 2026-12-23 a line said how to get it before it was there, because the
- * developer had not found it (2026-11-30); it now appears right under the
- * answers, where they are looking, and the line was one hint too many. Only the
- * last thing done can be undone, so an undo never takes back an answer given
- * after it.
+ * shared header, menu or footer. On a page with several page states it says
+ * "in this page state", since the counts beside the question are the page's.
+ * It shows only once an element of this issue has been confirmed, anywhere in
+ * the report: a repeat is a repeat of one already confirmed, and marking
+ * everything first would leave the issue out of the Excel files. It is a
+ * different job from the "repeat" answer, which is about one element, and it
+ * hides when that one is the only one left. Until 2026-12-23 a line said how to
+ * get it before it was there, because the developer had not found it
+ * (2026-11-30); it now appears right under the answers, where they are looking,
+ * and the line was one hint too many. Only the last thing done can be undone,
+ * so an undo never takes back an answer given after it.
  */
 export default function ElementReview({
   scanId,
@@ -163,6 +175,8 @@ export default function ElementReview({
   elements,
   index,
   onGo,
+  waiting,
+  more,
   suggestedNotes,
   counts,
   bulk,
@@ -174,23 +188,30 @@ export default function ElementReview({
 }: {
   scanId: number;
   pageId: number;
-  /** The elements that Previous and Next step through, in order. */
+  /** The elements that Previous and Next step through, in all the page's page
+   *  states, in order. */
   elements: ReviewElement[];
   /** Which one the reader is on, from 0. */
   index: number;
   /** Show another element, as the toolbar's buttons do. */
   onGo: (index: number) => void;
+  /** The element is in a page state whose copy is still opening. */
+  waiting: boolean;
+  /** Other page states may hold elements not counted yet. */
+  more: boolean;
   /** Issue notes built from the scan (``suggestIssueNotes``); "" when none. */
   suggestedNotes: string;
-  /** The header's counts: the elements stepped through, and those answered. */
+  /** How many of ``elements`` have an answer, and how many there are. */
   counts: { checked: number; total: number };
   /**
    * "Mark all … as repeats" for the page state on screen, run by the
    * inspector, which knows every element in it. ``markCount`` is how many
    * have no answer yet (0 hides it, as does no element of the issue being
-   * confirmed yet); ``undoCount`` how many the last press changed.
+   * confirmed yet); ``undoCount`` how many the last press changed;
+   * ``oneOfSeveral`` whether other page states hold elements too.
    */
   bulk?: {
+    oneOfSeveral: boolean;
     markCount: number;
     undoCount: number;
     busy: boolean;
@@ -202,8 +223,11 @@ export default function ElementReview({
   saved: OccurrenceReview | null;
   /** This element's notes as typed, until they are stored, kept by the
    *  inspector while the page is open. */
-  draft: string | undefined;
-  onDraftChange: (key: string, notes: string | undefined) => void;
+  draft: NotesDraft | undefined;
+  onDraftChange: (
+    key: string,
+    draft: NotesDraft | undefined | ((was: NotesDraft | undefined) => NotesDraft | undefined),
+  ) => void;
   /** ``notesOnly``: the answer did not change, so no count did either. */
   onSaved: (key: string, review: OccurrenceReview, notesOnly?: boolean) => void;
   /** An empty element at the top of the page (``useHeldInPlace``). */
@@ -220,38 +244,51 @@ export default function ElementReview({
   const firstAnswer = useRef<HTMLButtonElement>(null);
 
   const element = elements[index] ?? NO_ELEMENT;
-  const next = elements[index + 1];
   const decision = saved?.decision ?? null;
   const storedNotes = saved?.notes ?? "";
   // A person who confirmed a problem with an empty box meant it to be empty,
   // so no suggestion fills it again.
   const suggestion = !storedNotes && decision !== "report" ? suggestedNotes : "";
   const suggesting = draft === undefined && suggestion !== "";
-  const notes = draft ?? (storedNotes || suggestion);
+  const notes = draft?.text ?? (storedNotes || suggestion);
   // The answer just pressed, filled in at once; ``saved`` follows in a moment.
   const [pressed, setPressed] = useState<ReviewDecision | null>(null);
   const answer = pressed ?? decision;
 
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [notesSaid, setNotesSaid] = useState<{ at: string; text: string; error?: boolean } | null>(null);
+  const [notesSaved, setNotesSaved] = useState<{ at: string; text: string } | null>(null);
   const onScreen = useRef(element.key);
   useEffect(() => {
     onScreen.current = element.key;
     // What was said goes when the reader steps away from where it was said.
     setOutcome((last) => (last && last.at !== element.key ? null : last));
-    setNotesSaid(null);
+    setNotesSaved(null);
   }, [element.key]);
 
   // One answer at a time, and none right after another (see the comment above).
   const saving = useRef(false);
   const quietUntil = useRef(0);
-  const ready = () => !saving.current && !bulk?.busy && Date.now() >= quietUntil.current;
+  const ready = () => !saving.current && !waiting && !bulk?.busy && Date.now() >= quietUntil.current;
   const settle = () => {
     quietUntil.current = Date.now() + DOUBLE_PRESS_MS;
   };
+  // The next page state takes a moment to open. The answers wait for it, and
+  // the line above them says so when that is long.
+  const waited = useRef(waiting);
+  const [opening, setOpening] = useState(false);
+  useEffect(() => {
+    if (waited.current && !waiting) settle();
+    waited.current = waiting;
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setOpening(true), SLOW_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setOpening(false);
+    };
+  }, [waiting]);
 
   // The pressed answer stays where it was on screen (see above).
-  const holdInPlace = useHeldInPlace(roomAbove);
+  const holdInPlace = useHeldInPlace(roomAbove, waiting);
 
   // Saves go one after another, so notes sent before an answer never land
   // after it and take the answer away.
@@ -276,7 +313,7 @@ export default function ElementReview({
     const save: typeof put = async (...review) => {
       const slow = window.setTimeout(
         () => setOutcome((last) => ({ at: onScreen.current, text: "Saving…", undo: last?.undo })),
-        SLOW_SAVE_MS,
+        SLOW_MS,
       );
       try {
         return await put(...review);
@@ -300,8 +337,19 @@ export default function ElementReview({
     }
   }
 
+  // What the last render had, for a save or a timer that ends after it.
+  const latest = useRef({ elements, onGo, element, decision, draft, storedNotes });
+  useLayoutEffect(() => {
+    latest.current = { elements, onGo, element, decision, draft, storedNotes };
+  });
+  const placeOf = (one: ReviewElement) => latest.current.elements.findIndex(({ key }) => key === one.key);
+  const go = (one: ReviewElement) => {
+    const place = placeOf(one);
+    if (place >= 0) latest.current.onGo(place);
+  };
+
   const many = elements.length > 1;
-  const undoHere = (): Undo => ({ index, element, before: saved, draft });
+  const undoHere = (): Undo => ({ element, before: saved, draft: draft?.text });
 
   const decide = (value: ReviewDecision, button: HTMLElement) =>
     run("Axcess could not save your answer.", async (save) => {
@@ -309,7 +357,7 @@ export default function ElementReview({
       const text = value !== "report" && suggesting ? null : notes;
       const undo = undoHere();
       const since = Date.now();
-      // From the press on: the header's counts can take a second line.
+      // From the press on: the counts can take a second line.
       holdInPlace(button);
       setPressed(value);
       try {
@@ -318,19 +366,22 @@ export default function ElementReview({
         onDraftChange(element.key, undefined);
         setOutcome({
           at: element.key,
-          text: `Saved ${many ? `element ${index + 1} ` : ""}as ${SAVED_AS[value]}.${takenOut(text, review)}`,
+          text: `Saved ${many ? `element ${index + 1} ` : ""}as ${REVIEW_SAVED_AS[value]}.${takenOut(text, review)}`,
           counted: true,
           undo,
         });
-        if (!next) return;
+        const following = latest.current.elements[placeOf(element) + 1];
+        if (!following) return;
         await new Promise((done) => window.setTimeout(done, ANSWER_SHOWS_MS - (Date.now() - since)));
-        // Not when the reader stepped somewhere else in the meantime.
-        if (onScreen.current !== element.key) return;
+        // Not when the reader stepped somewhere else, or wrote more, in the meantime.
+        if (onScreen.current !== element.key || latest.current.draft) return;
         holdInPlace(button);
-        setOutcome((last) => last && { ...last, at: next.key });
-        onGo(index + 1);
+        setOutcome((last) => last && { ...last, at: following.key });
+        go(following);
       } finally {
         setPressed(null);
+        // The answer took the notes with it, unless it was not saved.
+        saveNotesSoon();
       }
     });
 
@@ -342,9 +393,9 @@ export default function ElementReview({
       const text = undo.draft ?? undo.before?.notes ?? "";
       const review = await save(undo.element, undo.before?.decision ?? null, text);
       onSaved(undo.element.key, review);
-      onDraftChange(undo.element.key, undo.draft === "" ? "" : undefined);
+      onDraftChange(undo.element.key, undo.draft === "" ? { text: "" } : undefined);
       setOutcome({ at: undo.element.key, text: "Answer undone.", counted: true });
-      onGo(undo.index);
+      go(undo.element);
       firstAnswer.current?.focus();
     });
   };
@@ -360,42 +411,39 @@ export default function ElementReview({
   // Notes save by themselves (see the comment above). The timer outlives the
   // section, so what was typed just before the reader left is saved too.
   const typing = useRef(0);
-  const latest = useRef({ element, decision, draft, storedNotes });
-  useLayoutEffect(() => {
-    latest.current = { element, decision, draft, storedNotes };
-  });
   const saveNotes = async (leaving: boolean) => {
     window.clearTimeout(typing.current);
     const now = latest.current;
     if (now.draft === undefined) return;
-    const typed = now.draft;
+    const { key } = now.element;
+    const typed = now.draft.text;
     // Once the reader has left, the box shows what is stored. One they emptied
     // stays empty.
-    const finish = () => {
-      if (leaving && latest.current.draft === typed) {
-        onDraftChange(now.element.key, typed.trim() ? undefined : "");
-      }
-    };
+    const finish = () =>
+      onDraftChange(key, (was) => {
+        if (was?.text !== typed) return was; // They typed on.
+        if (!leaving) return { text: typed };
+        return typed.trim() ? undefined : { text: "" };
+      });
     if (typed.trim() === now.storedNotes) return finish();
     try {
       const review = await put(now.element, now.decision, typed);
-      onSaved(now.element.key, review, true);
-      setNotesSaid({ at: now.element.key, text: `Saved.${leaving ? takenOut(typed, review) : ""}` });
+      onSaved(key, review, true);
+      setNotesSaved({ at: key, text: `Saved.${leaving ? takenOut(typed, review) : ""}` });
       finish();
     } catch (error) {
-      setNotesSaid({
-        at: now.element.key,
-        text: `Axcess could not save your notes. ${failureMessage(error)}`,
-        error: true,
-      });
+      onDraftChange(key, (was) => was && { ...was, failure: failureMessage(error) });
     }
+  };
+  const saveNotesSoon = () => {
+    window.clearTimeout(typing.current);
+    typing.current = window.setTimeout(() => void saveNotes(false), TYPING_PAUSE_MS);
   };
   const type = (text: string) => {
     // Back to what was there is not a change.
-    onDraftChange(element.key, text === (storedNotes || suggestion) ? undefined : text);
-    setNotesSaid(null);
-    window.clearTimeout(typing.current);
-    typing.current = window.setTimeout(() => void saveNotes(false), TYPING_PAUSE_MS);
+    onDraftChange(element.key, text === (storedNotes || suggestion) ? undefined : { text });
+    setNotesSaved(null);
+    saveNotesSoon();
   };
 
   // The bulk action goes when nothing is left for it, so focus moves to its undo.
@@ -422,14 +470,18 @@ export default function ElementReview({
     (bulk?.message ? { ...bulk.message, counted: true } : { text: "" });
   const countWords = reviewCountWords(counts.checked, counts.total);
   const countsText = [countWords.checked, countWords.toCheck].filter(Boolean).join(", ");
-  const how = next
-    ? "Choose an answer to save it and move to the next element."
-    : many
-      ? "Choose an answer to save it. This is the last element."
-      : "Choose an answer to save it.";
+  const how = opening
+    ? "Opening the next element…"
+    : elements[index + 1]
+      ? "Choose an answer to save it and move to the next element."
+      : many && !more
+        ? "Choose an answer to save it. This is the last element."
+        : "Choose an answer to save it.";
   // With only the element on screen left, "Yes, but a repeat" is the same thing.
   const canMarkRest = bulk && bulk.undoCount === 0 && bulk.markCount > (decision === null ? 1 : 0);
   const left = MAX_NOTES - notes.length;
+  const notesFailed = draft?.failure && `Axcess could not save your notes. ${draft.failure}`;
+  const notesSaid = notesSaved?.at === element.key ? notesSaved.text : null;
 
   return (
     <div ref={root} className="min-w-0 text-sm text-fg [container-type:inline-size]">
@@ -440,9 +492,12 @@ export default function ElementReview({
       <div className="grid gap-x-8 gap-y-5 [@container(min-width:52rem)]:grid-cols-[auto_minmax(0,1fr)]">
         <div className="min-w-0">
           <div ref={answers} role="group" aria-labelledby={questionId} aria-describedby={howId}>
-            <p id={questionId} className={HEADING}>
-              Is this a real problem?
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-x-4">
+              <p id={questionId} className={HEADING}>
+                Is this a real problem?
+              </p>
+              <ReviewCountPills {...counts} />
+            </div>
             <p id={howId}>{how}</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {ANSWERS.map((value) => {
@@ -455,6 +510,8 @@ export default function ElementReview({
                     ref={value === "report" ? firstAnswer : undefined}
                     variant={chosen ? "primary" : "secondary"}
                     aria-current={chosen ? "true" : undefined}
+                    // aria-disabled, not disabled: a disabled button drops focus.
+                    aria-disabled={opening || undefined}
                     title={REVIEW_ANSWER_HELP[value]}
                     // No fade: the label changes colour at once, so while the
                     // fill faded in under it nobody could read it.
@@ -472,8 +529,10 @@ export default function ElementReview({
               height when empty, so nothing below it moves. The negative
               margins let each 44px target (SC 2.5.5 Target Size (Enhanced),
               Level AAA) use the space around the line, and the gap between
-              lines keeps two of them apart when they wrap. */}
-          <div className="mt-2 flex min-h-[1.75rem] flex-wrap items-center gap-x-[9px] gap-y-4">
+              lines keeps two of them apart when they wrap. As wide as the
+              answers and no wider (no width of its own), so a long line does
+              not push the notes beside it. */}
+          <div className="mt-2 flex min-h-[1.75rem] w-0 min-w-full flex-wrap items-center gap-x-[9px] gap-y-4">
             <StatusMessage
               className={cn("has-[>:empty]:sr-only", status.error ? "font-semibold text-sev-critical" : "text-fg")}
             >
@@ -516,13 +575,12 @@ export default function ElementReview({
                 variant="ghost"
                 className={TEXT_BUTTON}
                 aria-describedby={bulkHintId}
-                // aria-disabled, not disabled: a disabled button drops focus.
                 aria-disabled={bulk.busy || undefined}
                 onClick={() => void runBulk(bulk.onMark, "undo")}
               >
-                {bulk.markCount === 1
-                  ? "Mark the last one left as a repeat"
-                  : `Mark all ${bulk.markCount} left as repeats`}
+                {bulk.markCount === 1 ? "Mark the last one left" : `Mark all ${bulk.markCount} left`}
+                {bulk.oneOfSeveral && " in this page state"}
+                {bulk.markCount === 1 ? " as a repeat" : " as repeats"}
               </Button>
             )}
             <span id={bulkHintId} hidden>
@@ -545,6 +603,7 @@ export default function ElementReview({
             value={notes}
             maxLength={MAX_NOTES}
             rows={5}
+            readOnly={waiting}
             aria-describedby={notesHintId}
             onChange={(event) => type(event.target.value)}
             onBlur={(event) => {
@@ -559,17 +618,20 @@ export default function ElementReview({
               need to. It saves by itself.") took two lines at 1280px, and the
               page jumped with every answer. That it saves by itself is said
               once a person types, when there is something to save. */}
-          <p id={notesHintId} className={cn("mt-1.5", notesSaid?.error ? "font-semibold text-sev-critical" : "text-fg-muted")}>
-            {notesSaid
-              ? notesSaid.text
-              : suggesting
-                ? "Axcess wrote this. You can change it."
-                : "You can change this. It saves by itself."}
+          <p id={notesHintId} className={cn("mt-1.5", notesFailed ? "font-semibold text-sev-critical" : "text-fg-muted")}>
+            {notesFailed ||
+              notesSaid ||
+              (suggesting ? "Axcess wrote this. You can change it." : "You can change this. It saves by itself.")}
             {left <= 200 && ` ${left.toLocaleString()} characters left.`}
           </p>
+          {notesFailed && (
+            <Button type="button" className="mt-2" onClick={() => void saveNotes(true)}>
+              Save notes again
+            </Button>
+          )}
           {/* Said once, when the reader leaves the box, not at every pause. */}
           <StatusMessage className="sr-only">
-            {notesSaid && draft === undefined ? `Notes: ${notesSaid.text}` : notesSaid?.error ? notesSaid.text : ""}
+            {notesFailed || (notesSaid && draft === undefined ? `Notes: ${notesSaid}` : "")}
           </StatusMessage>
         </div>
       </div>

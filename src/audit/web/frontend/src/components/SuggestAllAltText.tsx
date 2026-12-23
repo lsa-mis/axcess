@@ -52,8 +52,8 @@ import { AI_PANEL, Button, LinkButton } from "./ui";
  * on it; and all of them, over minutes or hours, in the background. Neither
  * holds a setting to reset. The developer asked for the second one by name.
  *
- * **Its look.** The AI suggestion panel's look (AI_PANEL in ui.tsx: tint,
- * thick left border, sparkle icon) on a section named by its heading, so
+ * **Its look.** The AI suggestion panel's look (AI_PANEL in ui.tsx: a blue
+ * tint, with a sparkle icon) on a section named by its heading, so
  * areas the AI writes in are identified the same way everywhere (SC 3.2.4
  * Consistent Identification, Level AA). The start button is the secondary
  * button with the sparkle, as "Suggest a fix (AI)" is. "Stop suggesting alt

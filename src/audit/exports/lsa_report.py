@@ -333,7 +333,6 @@ from audit.exports.fix_brief import (
 )
 from audit.exports.its_review import (
     _ABILITY_GROUPS,
-    _CHECK_LABEL,
     _CRITERIA_PER_CATEGORY,
     _EN_DASH,
     _EXTRA_CATEGORY,
@@ -352,6 +351,7 @@ from audit.exports.its_review import (
 )
 from audit.exports.pictures import Picture, SavedPictures, add_picture, save_workbook
 from audit.labels import (
+    CHECK_LABEL,
     CLICK_THROUGH,
     CLICK_THROUGH_STATES_LABEL,
     FINDING_TYPE_LABELS,
@@ -365,7 +365,7 @@ from audit.labels import (
     LSA_SHEET_REFERENCE,
     LSA_SHEET_SUMMARY,
     REVIEW_LANE_LABELS,
-    STATUS_LABELS,
+    STATUS_LABEL,
     click_through_states,
     scan_end_text,
     unvisited_pages_text,
@@ -1346,7 +1346,7 @@ def _notes(issue: _Issue) -> str:
     The notes are numbered as "Page Link / Locations" numbers the places, so
     a reader can tell which note is about which place.
     """
-    check = _CHECK_LABEL.get(issue.row.pipeline, issue.row.pipeline)
+    check = CHECK_LABEL.get(issue.row.pipeline, issue.row.pipeline)
     level = f"WCAG {issue.level}" if issue.level else "Best practice"
     parts = [f"{issue.issue_id} · {check} · {level}"]
     for number, place in enumerate(issue.places[:TESTER_PLACES], start=1):
@@ -1423,7 +1423,7 @@ def _tools(scan: ExportScan, contents: _Contents, *, in_browser: bool) -> _Tools
     that every check ran; "About this file" says where to see that.
     """
     how = "Chromium browser" if in_browser else "fast scan without a browser"
-    names = [name for pipeline, name in _CHECK_LABEL.items() if pipeline in contents.checks]
+    names = [name for pipeline, name in CHECK_LABEL.items() if pipeline in contents.checks]
     return _Tools(
         scan=f"Axcess scan, WCAG {scan.wcag_version} {scan.axe_level}, {how}",
         checks=", ".join(dict.fromkeys(names)) or "None",
@@ -2243,7 +2243,7 @@ def _agent_issue_values(
         "issue": issue.name,
         "category": issue.category,
         "severity": issue.severity,
-        "check": _CHECK_LABEL.get(row.pipeline, row.pipeline),
+        "check": CHECK_LABEL.get(row.pipeline, row.pipeline),
         "wcag_criterion": issue.criterion,
         "wcag_level": issue.level,
         "wcag_url": links.get(row.wcag_sc or "", ""),
@@ -2267,7 +2267,7 @@ def _agent_place_values(issue: _Issue, place: IssueLocation, number: int) -> _Ag
         "occurrence_number": number,
         # An image is reviewed where it is placed on a page, so that is its ID.
         "occurrence_id": place.page_image_id or place.finding_id,
-        "status": STATUS_LABELS.get(status, status),
+        "status": STATUS_LABEL.get(status, status),
         "where_it_shows": _where_it_shows(issue, place),
         REVIEWER_NOTES: place.notes,
         SUGGESTED_ALT: place.suggested_alt,
@@ -2369,7 +2369,7 @@ def _place_values(
         "Page address": place.page_url,
         "Issue notes": _place_notes(issue, place),
         _SUGGESTED_ALT_HEADER: place.suggested_alt,
-        "Status": STATUS_LABELS.get(status, status),
+        "Status": STATUS_LABEL.get(status, status),
         "Image": _image_words(issue, place, picture),
     }
     if issue.row.pipeline == "image":
@@ -2689,9 +2689,9 @@ def _about_checks(about: _About, scan: ExportScan, tools: _Tools) -> None:
         scan.axe_core_version or "version not recorded"
     )
     for label, pages, ran in (
-        (_CHECK_LABEL["axe"], scan.axe_pages_scanned, axe),
+        (CHECK_LABEL["axe"], scan.axe_pages_scanned, axe),
         (
-            _CHECK_LABEL["alfa"],
+            CHECK_LABEL["alfa"],
             scan.alfa_pages_scanned,
             _plural(scan.alfa_pages_scanned, "page", "pages"),
         ),

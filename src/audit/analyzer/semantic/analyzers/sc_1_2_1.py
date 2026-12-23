@@ -13,20 +13,23 @@ parse JSON to SemanticFinding rows, fail graceful.
 
 from __future__ import annotations
 
-import hashlib
-from importlib import resources
 from typing import Any
 
-from audit.analyzer.ollama_base import OllamaError, prompt_content_version
-from audit.analyzer.semantic.base import AnalysisContext, SemanticFinding
+from audit.analyzer.ollama_base import OllamaError
+from audit.analyzer.semantic.base import (
+    AnalysisContext,
+    PromptedAnalyzer,
+    SemanticFinding,
+    hash_target,
+    normalize_confidence,
+    str_or_default,
+)
 from audit.analyzer.semantic.budget import violations_schema
 from audit.analyzer.semantic.extractor import MediaRecord, extract_media
-from audit.analyzer.semantic.ollama_text import OllamaTextProvider
 from audit.logging import get_logger
 
 log = get_logger(__name__)
 
-_PROMPT_PACKAGE = "audit.analyzer.semantic.prompts"
 PROMPT_NAME = "sc_1_2_1_audio_transcript.txt"
 
 MAX_MEDIA_PER_CALL = 40
@@ -34,26 +37,11 @@ MAX_MEDIA_PER_CALL = 40
 _HELP_URL = "https://www.w3.org/WAI/WCAG22/Understanding/audio-only-and-video-only-prerecorded.html"
 
 
-def _load_prompt() -> str:
-    return (resources.files(_PROMPT_PACKAGE) / PROMPT_NAME).read_text(encoding="utf-8")
-
-
-class AudioTranscriptAnalyzer:
+class AudioTranscriptAnalyzer(PromptedAnalyzer):
     """LLM-driven SC 1.2.1 analyzer (prerecorded audio transcript presence)."""
 
     criterion_sc = "1.2.1"
-
-    def __init__(
-        self,
-        provider: OllamaTextProvider,
-        *,
-        model: str | None = None,
-        prompt_template: str | None = None,
-    ) -> None:
-        self._provider = provider
-        self._model = model
-        self._prompt_template = prompt_template or _load_prompt()
-        self.prompt_version = prompt_content_version(self._prompt_template)
+    prompt_name = PROMPT_NAME
 
     async def analyze(self, ctx: AnalysisContext) -> list[SemanticFinding]:
         # Only audio elements, see module docstring for why video is excluded.
@@ -116,9 +104,9 @@ class AudioTranscriptAnalyzer:
             seen.add(idx)
 
             m = media[idx]
-            reason = _str_or_default(entry.get("reason"), "")
-            recommendation = _str_or_default(entry.get("recommendation"), "")
-            confidence = _normalize_confidence(entry.get("confidence"))
+            reason = str_or_default(entry.get("reason"), "")
+            recommendation = str_or_default(entry.get("recommendation"), "")
+            confidence = normalize_confidence(entry.get("confidence"))
 
             failure_summary = reason
             if recommendation:
@@ -136,7 +124,7 @@ class AudioTranscriptAnalyzer:
                     target_selector=m.selector,
                     failure_summary=failure_summary,
                     html_snippet=m.snippet,
-                    target_hash=_hash_target(
+                    target_hash=hash_target(
                         criterion_sc=self.criterion_sc,
                         selector=m.selector,
                         snippet=m.snippet,
@@ -162,29 +150,6 @@ def _format_media(media: list[MediaRecord]) -> str:
         if m.nearby_text:
             lines.append(f"  nearby_text: {m.nearby_text!r}")
     return "\n".join(lines)
-
-
-def _str_or_default(value: Any, default: str) -> str:
-    if isinstance(value, str):
-        return value.strip()[:500]
-    return default
-
-
-def _normalize_confidence(value: Any) -> str:
-    if not isinstance(value, str):
-        return "medium"
-    lowered = value.strip().lower()
-    return lowered if lowered in ("high", "medium", "low") else "medium"
-
-
-def _hash_target(*, criterion_sc: str, selector: str, snippet: str) -> str:
-    h = hashlib.sha256()
-    h.update(criterion_sc.encode("utf-8"))
-    h.update(b"\x00")
-    h.update(selector.encode("utf-8"))
-    h.update(b"\x00")
-    h.update(snippet.encode("utf-8"))
-    return h.hexdigest()
 
 
 __all__ = ["MAX_MEDIA_PER_CALL", "PROMPT_NAME", "AudioTranscriptAnalyzer"]

@@ -9,7 +9,7 @@ import type { SignInEnd } from "./LocalLoginScan";
 const ENDED = new Set<GoogleSignInState["status"]>(["cancelled", "expired", "failed"]);
 
 const ERROR_BOX =
-  "mt-4 rounded-xs border border-sev-critical/40 bg-sev-critical-bg p-3 text-sm text-sev-critical";
+  "mt-4 rounded-xs border border-edge bg-sev-critical-bg p-3 text-sm text-sev-critical";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -132,7 +132,7 @@ export function GoogleSignInCard({
       <h2
         ref={heading}
         tabIndex={-1}
-        className="mt-1 text-xl font-semibold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue"
+        className="mt-1 text-xl font-bold text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-umich-blue"
       >
         {copy.title}
       </h2>
@@ -148,13 +148,13 @@ export function GoogleSignInCard({
       )}
 
       {face === "closed" && (
-        <p className="mt-4 rounded-xs border border-border bg-surface-subtle p-4 text-sm text-fg-muted">
+        <p className="mt-4 rounded-xs border border-edge bg-surface-subtle p-4 text-sm text-fg-muted">
           {GOOGLE_SIGN_IN.forget(data?.keep_minutes ?? 30)}
         </p>
       )}
 
       {face === "open" && (
-        <div className="mt-4 rounded-xs border border-border bg-surface p-3">
+        <div className="ax-panel mt-4 p-3">
           <h3 className="text-sm font-semibold text-fg">{GOOGLE_SIGN_IN.whatHappens}</h3>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-fg-muted">
             {GOOGLE_SIGN_IN.steps.map((step) => (

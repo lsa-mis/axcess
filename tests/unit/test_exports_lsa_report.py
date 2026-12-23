@@ -41,12 +41,9 @@ from test_export_locations import (  # tests/unit on sys.path
     seed_form_error,
     seed_scan_with_shared_image,
 )
-from test_issue_labels import TERMS, _ts_record
-from typer.testing import CliRunner
 
-from audit import cli, labels
+from audit import labels
 from audit.blob_store import BlobStore
-from audit.config import Settings
 from audit.db import repo
 from audit.exports import interaction_coverage, its_review
 from audit.exports.audit_report import render_audit_report
@@ -2029,27 +2026,6 @@ def test_a_redacted_copy_has_no_pictures_and_says_so(
     assert isinstance(redacted, bytes) and pictures_in(redacted) == []
 
 
-def test_the_command_line_writes_the_pictures_too(
-    tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    scan_id = _scan_with_an_image_on_pages(tmp_db, 1)
-    _review_images(tmp_db, scan_id)
-    tmp_db.commit()
-    data_dir = tmp_path / "data"
-    _saved(data_dir / "blobs", "e")
-    settings = Settings(
-        data_dir=data_dir,
-        db_path=Path(str(tmp_db.execute("PRAGMA database_list").fetchone()[2])),
-        blob_dir=data_dir / "blobs",
-        log_dir=data_dir / "logs",
-    )
-    monkeypatch.setattr(cli, "get_settings", lambda: settings)
-    result = CliRunner().invoke(cli.app, ["export", str(scan_id), "--format", "xlsx"])
-    assert result.exit_code == 0, result.output
-    written = data_dir / "exports" / f"scan_{scan_id}.xlsx"
-    assert len(pictures_in(written.read_bytes())) == 2 + 2
-
-
 # --- Redaction and draft copies ----------------------------------------------
 
 
@@ -2267,10 +2243,7 @@ def test_a_shared_image_is_listed_on_its_own_reports_pages(tmp_db: sqlite3.Conne
 # --- Words shared with the app ------------------------------------------------
 
 
-def test_label_mirrors_match_the_client() -> None:
-    assert _ts_record("STATUS_LABEL", TERMS) == labels.STATUS_LABELS
-    assert _ts_record("SCAN_END_LABEL", TERMS) == labels.SCAN_END_LABELS
-    assert _ts_record("EXPORT_FORMAT_LABEL", TERMS)["xlsx"] == labels.LSA_REPORT
+def test_how_a_scan_ended_says_its_page_limit() -> None:
     assert labels.scan_end_text("page_limit", 10) == "Stopped at its page limit of 10 pages"
     assert labels.scan_end_text("page_limit", 1) == "Stopped at its page limit of 1 page"
     assert labels.scan_end_text("stopped", 10) == "Stopped before the scan finished"

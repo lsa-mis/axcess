@@ -11,20 +11,23 @@ fail graceful on any model/IO problem.
 
 from __future__ import annotations
 
-import hashlib
-from importlib import resources
 from typing import Any
 
-from audit.analyzer.ollama_base import OllamaError, prompt_content_version
-from audit.analyzer.semantic.base import AnalysisContext, SemanticFinding
+from audit.analyzer.ollama_base import OllamaError
+from audit.analyzer.semantic.base import (
+    AnalysisContext,
+    PromptedAnalyzer,
+    SemanticFinding,
+    hash_target,
+    normalize_confidence,
+    str_or_default,
+)
 from audit.analyzer.semantic.budget import violations_schema
 from audit.analyzer.semantic.extractor import FormFieldRecord, extract_form_fields
-from audit.analyzer.semantic.ollama_text import OllamaTextProvider
 from audit.logging import get_logger
 
 log = get_logger(__name__)
 
-_PROMPT_PACKAGE = "audit.analyzer.semantic.prompts"
 PROMPT_NAME = "sc_3_3_2_labels_or_instructions.txt"
 
 MAX_FIELDS_PER_CALL = 50
@@ -32,26 +35,11 @@ MAX_FIELDS_PER_CALL = 50
 _HELP_URL = "https://www.w3.org/WAI/WCAG22/Understanding/labels-or-instructions.html"
 
 
-def _load_prompt() -> str:
-    return (resources.files(_PROMPT_PACKAGE) / PROMPT_NAME).read_text(encoding="utf-8")
-
-
-class LabelsOrInstructionsAnalyzer:
+class LabelsOrInstructionsAnalyzer(PromptedAnalyzer):
     """LLM-driven SC 3.3.2 analyzer (form-control label/instruction sufficiency)."""
 
     criterion_sc = "3.3.2"
-
-    def __init__(
-        self,
-        provider: OllamaTextProvider,
-        *,
-        model: str | None = None,
-        prompt_template: str | None = None,
-    ) -> None:
-        self._provider = provider
-        self._model = model
-        self._prompt_template = prompt_template or _load_prompt()
-        self.prompt_version = prompt_content_version(self._prompt_template)
+    prompt_name = PROMPT_NAME
 
     async def analyze(self, ctx: AnalysisContext) -> list[SemanticFinding]:
         fields = extract_form_fields(ctx.body)
@@ -113,9 +101,9 @@ class LabelsOrInstructionsAnalyzer:
             seen.add(idx)
 
             field = fields[idx]
-            reason = _str_or_default(entry.get("reason"), "")
-            recommendation = _str_or_default(entry.get("recommendation"), "")
-            confidence = _normalize_confidence(entry.get("confidence"))
+            reason = str_or_default(entry.get("reason"), "")
+            recommendation = str_or_default(entry.get("recommendation"), "")
+            confidence = normalize_confidence(entry.get("confidence"))
 
             failure_summary = reason
             if recommendation:
@@ -133,7 +121,7 @@ class LabelsOrInstructionsAnalyzer:
                     target_selector=field.selector,
                     failure_summary=failure_summary,
                     html_snippet=field.snippet,
-                    target_hash=_hash_target(
+                    target_hash=hash_target(
                         criterion_sc=self.criterion_sc,
                         selector=field.selector,
                         snippet=field.snippet,
@@ -159,29 +147,6 @@ def _format_fields(fields: list[FormFieldRecord]) -> str:
             lines.append(f"  instruction (aria-describedby): {f.described_by!r}")
         lines.append(f"  required: {f.required}")
     return "\n".join(lines)
-
-
-def _str_or_default(value: Any, default: str) -> str:
-    if isinstance(value, str):
-        return value.strip()[:500]
-    return default
-
-
-def _normalize_confidence(value: Any) -> str:
-    if not isinstance(value, str):
-        return "medium"
-    lowered = value.strip().lower()
-    return lowered if lowered in ("high", "medium", "low") else "medium"
-
-
-def _hash_target(*, criterion_sc: str, selector: str, snippet: str) -> str:
-    h = hashlib.sha256()
-    h.update(criterion_sc.encode("utf-8"))
-    h.update(b"\x00")
-    h.update(selector.encode("utf-8"))
-    h.update(b"\x00")
-    h.update(snippet.encode("utf-8"))
-    return h.hexdigest()
 
 
 __all__ = ["MAX_FIELDS_PER_CALL", "PROMPT_NAME", "LabelsOrInstructionsAnalyzer"]

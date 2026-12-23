@@ -111,7 +111,8 @@ def test_the_answer_no_and_the_status_not_a_problem_are_one_fact(
         ("/api/a11y-findings/bulk-status", {"finding_ids": [finding_id]}),
     ):
         said_no = {"status": "false_positive", "rationale": "The text is large.", **named}
-        assert client.post(url, json=said_no).json() == {"status": "false_positive", "updated": 1}
+        answer = client.post(url, json=said_no).json()
+        assert (answer["status"], answer["updated"]) == ("false_positive", 1)
         assert stored() == ("false_positive", "not_a_problem")
         assert client.post(url, json={"status": "reviewing", **named}).status_code == 200
         assert stored() == ("reviewing", None)
@@ -161,11 +162,11 @@ def test_an_images_status_is_the_answer_on_each_page_it_is_on(
 def test_a_database_that_is_behind_asks_for_its_migrations(
     client: TestClient, seeded_db: tuple[Path, Path, int]
 ) -> None:
-    """The table from before 0052 refuses "not a problem": say what to do about it."""
+    """The table from before 0053 refuses "not a problem": say what to do about it."""
     db_path, _, scan_id = seeded_db
     page_id, image_id = _page_and_image(db_path, scan_id)
     conn = connect(db_path)
-    conn.executescript((_MIGRATIONS / "0052_not_a_problem.rollback.sql").read_text())
+    conn.executescript((_MIGRATIONS / "0053_not_a_problem.rollback.sql").read_text())
     conn.close()
     url = f"/api/scans/{scan_id}/pages/{page_id}/review"
 

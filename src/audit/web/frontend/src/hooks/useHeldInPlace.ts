@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
-/** How long what is above may still change: part of it waits for the server. */
+/** How long what is above may still change after a press, or after the wait for what it opens. */
 const SETTLES_MS = 1000;
 
 type Hold = { control: HTMLElement; top: number; until: number };
@@ -13,9 +13,10 @@ const movedBy = ({ control, top }: Hold) => control.getBoundingClientRect().top 
  *
  * For a control that is pressed again and again. In the page inspector an
  * answer opens the next element (ElementReview), and what is above the answers
- * is not the same for each element: a "Where the highlight is" note, or a
- * saved AI suggestion. The answers moved from under the pointer, so the next
- * press closed the section, or could have marked all the rest as repeats. W3C
+ * is not the same for each element: a "Where the highlight is" note, or how
+ * many lines the drawer buttons take. The answers moved from under the
+ * pointer, so the next press closed the drawer, or could have marked all the
+ * rest as repeats. W3C
  * COGA asks for this by name: "Ensure Controls and Content Do Not Move
  * Unexpectedly"
  * (https://www.w3.org/TR/coga-usable/#ensure-controls-and-content-do-not-move-unexpectedly-pattern).
@@ -26,20 +27,28 @@ const movedBy = ({ control, top }: Hold) => control.getBoundingClientRect().top 
  * It is only ever what the page cannot scroll, so it goes again when the
  * content above grows.
  *
- * It holds for a second after the press, because a saved suggestion comes a
- * moment later than the element, and lets go as soon as the reader scrolls.
+ * It holds for a second after the press, because the notes about an element
+ * come a moment after it, and while ``waiting`` for what the press opens (the
+ * next page state's copy) and a second after that. It lets go as soon as the
+ * reader scrolls.
  *
  * Rejected: empty room right above the control, which is a hole in the middle
  * of the page; the same sections above for every element, some of them with
  * nothing to say; and scrolling alone, which was here first and could do
  * nothing at the top of the page.
  */
-export function useHeldInPlace(roomAbove: RefObject<HTMLElement | null>): (control: HTMLElement) => void {
+export function useHeldInPlace(
+  roomAbove: RefObject<HTMLElement | null>,
+  waiting: boolean,
+): (control: HTMLElement) => void {
   const held = useRef<Hold | null>(null);
+  const waited = useRef(waiting);
 
   // After every render, before it is painted, so nothing is seen to jump.
   useLayoutEffect(() => {
     const hold = held.current;
+    if (hold && (waiting || waited.current)) hold.until = Date.now() + SETTLES_MS;
+    waited.current = waiting;
     if (!hold || Math.abs(movedBy(hold)) < 1) return;
     if (Date.now() > hold.until) {
       held.current = null;

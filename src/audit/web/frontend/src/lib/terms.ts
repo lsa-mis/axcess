@@ -234,8 +234,14 @@ export const LINKED_FILE_REASON_TEXT: Record<LinkedFileReason, string> = {
   // is the row every Drive file gets in a scan that follows robots.txt.
   robots:
     "Not checked, because the scan followed robots.txt: the file’s site asks scanners not to download it. To check it, scan again with “Ignore the site’s robots.txt rules” turned on.",
-  blocked: "The scan's settings say not to visit this address.",
-  limit: "The scan reached its limit of 200 files to download.",
+  // Two causes share this reason: an address the scan was set to skip, and
+  // one on a private network, which a scan of a public site never loads.
+  blocked:
+    "Not downloaded: the scan's settings say not to visit this address, or the address is on a private network.",
+  // The limit is New scan's "Maximum documents to download" (2026-12-18),
+  // so the way to check the file is named, as robots.txt's is above.
+  limit:
+    "Not downloaded: the scan had already downloaded as many documents as it was set to. To check it, scan again with a higher “Maximum documents to download”, or with “Download every document it finds” turned on.",
   // True however the scan ended (2026-11-17): a file is left "not checked"
   // when the scan stops first, and also when its check fails, which a
   // completed scan's report had wrongly called a stop.
@@ -456,6 +462,15 @@ export const REVIEW_ANSWER_LABEL: Record<ReviewDecision, string> = {
   not_a_problem: "No, not a problem",
 };
 
+/** What an element was answered as, in "Saved element 3 as confirmed." The
+ *  `axcess` command says it with the same words (REVIEW_DECISION_LABEL in
+ *  src/audit/labels.py). */
+export const REVIEW_SAVED_AS: Record<ReviewDecision, string> = {
+  report: "confirmed",
+  repeat: "a repeat",
+  not_a_problem: "not a problem",
+};
+
 /** What each answer means for the Excel files, as its button's hint. */
 export const REVIEW_ANSWER_HELP: Record<ReviewDecision, string> = {
   report: "You looked at it, and it is a real problem. The Excel files list only these, with their issue notes.",
@@ -466,7 +481,7 @@ export const REVIEW_ANSWER_HELP: Record<ReviewDecision, string> = {
 
 /**
  * How many elements a person has answered for, and how many are left, in
- * the words of the pills on the inspector's "Manual review" header and of
+ * the words of the pills in the inspector's "Manual review" drawer and of
  * the message after a save. "Checked" is the word an issue's pages table uses
  * for the same count ("Checked by a person"). A count of nothing is null, not
  * "0 to check": "All 19 checked" says the same and that the page is done.
@@ -638,9 +653,24 @@ export const SCAN_STATUS_LABEL: Record<ScanStatus, string> = {
  */
 export const SCAN_NOT_FINISHED_LABEL = "Not finished";
 
-/** A scan's status in words, telling "Not finished" from "Stopped". */
-export function scanStatusLabel(status: ScanStatus, canContinue?: boolean): string {
+/**
+ * A running scan held because its site stopped answering, which usually
+ * means the internet connection was lost (audit/crawler/connection.py). It
+ * goes on by itself when the site answers again, so it is still running,
+ * but "Scanning" would say it is moving when nothing is. "Connection", not
+ * "internet": the scan checks that the site answers, and a site that is
+ * down looks the same from here. Mirrors `SCAN_WAITING_LABEL` in
+ * src/audit/labels.py (the `axcess` command's words).
+ */
+export const SCAN_WAITING_LABEL = "Waiting for connection";
+
+/**
+ * A scan's status in words, telling "Not finished" from "Stopped", and
+ * "Waiting for connection" from "Scanning".
+ */
+export function scanStatusLabel(status: ScanStatus, canContinue?: boolean, waiting?: boolean): string {
   if (status === "interrupted" && canContinue) return SCAN_NOT_FINISHED_LABEL;
+  if (status === "running" && waiting) return SCAN_WAITING_LABEL;
   return SCAN_STATUS_LABEL[status] ?? status;
 }
 

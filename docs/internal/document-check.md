@@ -59,8 +59,16 @@ file's Content-Type is still fetched by the crawl and recognised then
 arrives at the same time, so the bytes are read once.
 
 All downloads share the crawl's HTTP client, its per-host rate limit and its
-robots.txt rules, and the scan-wide cap (`MAX_DOWNLOADS`, 200; each file at
-most 10 MB). A PDF linked from many pages is downloaded once: a file being
+robots.txt rules, and the scan's own limit: New scan's "Maximum documents to
+download" (`max_documents`, 200 unless changed; "Download every document it
+finds" sends none), each file at most 10 MB. Since 2026-12-18 it is a choice,
+in the form, the sign-in form and `axcess scan start` (`--max-documents`,
+`--every-document`), stored in the scan's settings so a report says what it
+used; it was a fixed 200 (`MAX_DOWNLOADS`). A document past the limit is
+listed, with the reason "limit", but not downloaded. There is no limit on how
+many documents a scan lists: the 2,000-file cap (`MAX_FILES_PER_SCAN`) was
+removed the same day, the developer's decision, since a document library can
+link more and each belongs in the report. A PDF linked from many pages is downloaded once: a file being
 checked for one page is awaited, not downloaded again, by another.
 
 ## Google Drive files
@@ -170,6 +178,10 @@ chose to describe the code rather than change it. The crawl will not start the c
 protected agent pipeline never runs it. Playwright reads a response whole,
 so the 10 MB limit is checked from a HEAD request's declared size first and
 from the body after.
+
+A public scan refuses a private address too, with the same reason
+(`blocked`): its downloads use the crawl's HTTP client, which asks
+`ScanAddressRule` about each address and redirect (2026-12-07).
 
 ## The scanning page
 

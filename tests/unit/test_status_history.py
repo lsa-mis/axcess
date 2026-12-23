@@ -72,7 +72,7 @@ def test_image_status_history_is_atomic_bounded_and_redacted(
 ) -> None:
     scan_id, finding_id, _ = _seed_findings(tmp_db)
 
-    with pytest.raises(ValueError, match="rationale is required"):
+    with pytest.raises(ValueError, match="Give a reason"):
         repo.bulk_set_findings_status(
             tmp_db,
             finding_ids=[finding_id],

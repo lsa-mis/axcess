@@ -39,12 +39,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, get_args
 
 from audit.db import repo
+from audit.db.schema import write_batch
 from audit.logging import get_logger
 from audit.protected.redaction import redact_text
 
@@ -93,22 +93,6 @@ class ScanReviews:
     findings: Mapping[int, OccurrenceReview]
     #: An image placed on a page (``page_images.id``) and its review.
     images: Mapping[int, OccurrenceReview]
-
-
-@contextmanager
-def _write(conn: sqlite3.Connection) -> Iterator[None]:
-    """One atomic write, joining a transaction that is already open."""
-    if conn.in_transaction:
-        yield
-        return
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        yield
-    except Exception:
-        conn.execute("ROLLBACK")
-        raise
-    else:
-        conn.execute("COMMIT")
 
 
 def normalize_notes(notes: str) -> str:
@@ -179,7 +163,7 @@ def save_review(
         raise ReviewError("Unknown decision.")
     safe_notes = normalize_notes(notes) if notes is not None else None
 
-    with _write(conn):
+    with write_batch(conn, immediate=True):
         _check_scope(
             conn,
             scan_id=scan_id,
@@ -316,7 +300,7 @@ def set_status(
     Reviews are extra to a status: on a database whose review table is missing
     or out of date (migrations not yet applied), the status is still saved.
     """
-    with _write(conn):
+    with write_batch(conn, immediate=True):
         if table == "findings":
             changed = repo.bulk_set_findings_status(
                 conn, finding_ids=finding_ids, status=status, rationale=rationale

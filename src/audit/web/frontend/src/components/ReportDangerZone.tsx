@@ -65,7 +65,7 @@ export default function ReportDangerZone({ scan }: { scan: ScanDetail }) {
         type="button"
         variant="ghost"
         disabled={running || mutation.isPending}
-        className="mt-3 border border-sev-critical/40 text-sev-critical hover:bg-sev-critical-bg"
+        className="mt-3 border border-edge bg-sev-critical-bg text-sev-critical hover:bg-sev-critical-bg hover:brightness-95"
         onClick={() => {
           setError(null);
           const ok = confirmDestructive(

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { cn } from "../lib/cn";
 import ReportWorkspaceNav from "./ReportWorkspaceNav";
 
 /**
@@ -32,6 +33,7 @@ export default function ReportHeader({
   below,
   actions,
   tabs = false,
+  factTitle = false,
 }: {
   scanId: number;
   /** Another report of the same site exists, earlier or later, so the tabs
@@ -62,9 +64,36 @@ export default function ReportHeader({
   actions?: ReactNode;
   /** Show the report's view tabs. Only the report's own views (see above). */
   tabs?: boolean;
+  /**
+   * Set the heading as the first of a few labelled lines ("Page title: …",
+   * "Page URL: …", "Issue type: …"): not bold, like them, but a step
+   * larger, with ``meta`` and ``below`` as the lines after it, one line
+   * apart.
+   *
+   * The page inspector. The developer first asked for the title at "the
+   * same font size and no-bolding as the others" (2026-12-15), as the
+   * three lines are facts of one kind, each named by its label. Then, the
+   * same day, chose a larger title: with all three at one size, nothing on
+   * screen said which line names the page. NN/g notes that size signals
+   * importance and that people miss what a layout does not stand out
+   * (paraphrased; "Visual Hierarchy in UX: Definition",
+   * https://www.nngroup.com/articles/visual-hierarchy-ux-definition/).
+   * Larger, not bold, and well under the other report pages' heading size,
+   * so it still reads as the first of the three lines. It stays the page's
+   * h1, so a screen reader's list of headings, and its "go to the main
+   * heading" key, still find the page's name (SC 1.3.1 Info and
+   * Relationships, Level A; SC 2.4.6 Headings and Labels, Level AA).
+   */
+  factTitle?: boolean;
 }) {
   const heading = (
-    <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-fg sm:text-[1.75rem]">
+    <h1
+      className={
+        factTitle
+          ? "text-xl font-normal leading-8 tracking-normal text-fg"
+          : "page-title"
+      }
+    >
       {title}
     </h1>
   );
@@ -88,10 +117,25 @@ export default function ReportHeader({
           ) : (
             heading
           )}
+          {/* A sentence keeps to the app's reading width: the one on Compare
+              reports ran to 142 characters a line (SC 1.4.8 Visual
+              Presentation, Level AAA, asks for 80 or fewer). Facts, such as an
+              address, keep the wider line. */}
           {meta && (
-            <p className="mt-1 max-w-4xl text-sm leading-6 text-fg-muted">{meta}</p>
+            <p
+              className={cn(
+                "mt-1 text-sm leading-6 text-fg-muted",
+                typeof meta === "string" && !factTitle ? "max-w-measure" : "max-w-4xl",
+              )}
+            >
+              {meta}
+            </p>
           )}
-          {below && <div className="mt-2 flex flex-col items-start gap-3">{below}</div>}
+          {below && (
+            <div className={factTitle ? "mt-1 flex flex-col items-start gap-1" : "mt-2 flex flex-col items-start gap-3"}>
+              {below}
+            </div>
+          )}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>

@@ -33,7 +33,9 @@ export const CHANGE_HELP: Record<ComparisonChange, string> = {
  */
 export const CHANGE_TONE: Record<ComparisonChange, string> = {
   new: "bg-sev-critical-bg text-sev-critical",
-  resolved: "bg-umich-blue/10 text-umich-blue",
+  // Plain text, not blue: over a highlighted row in the dark theme the blue
+  // words were 6.4:1, under this app's 7:1 (SC 1.4.6, Level AAA).
+  resolved: "bg-umich-blue/10 text-fg",
   remaining: "bg-surface-muted text-fg-muted",
 };
 
@@ -51,9 +53,8 @@ export default function ChangeTag({
     <span
       title={hint ? CHANGE_HELP[change] : undefined}
       className={cn(
-        "inline-flex items-center rounded-2xs border border-transparent px-2 py-0.5 text-2xs font-semibold",
+        "inline-flex items-center rounded-2xs border border-edge px-2.5 py-0.5 text-2xs font-semibold",
         CHANGE_TONE[change],
-        change === "remaining" && "border-border",
         className,
       )}
     >

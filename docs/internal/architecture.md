@@ -31,7 +31,7 @@ has the file-by-file tree.
 | --- | --- | --- |
 | Crawl and render | `audit.crawler` | `orchestrator.run_crawl`, `js_fetcher.JsFetcher.fetch` |
 | Checks in the browser | `audit.analyzer` (`axe.py`, `keyboard/`, `focus/`, `visual/`, `interaction/`, `responsive/`) | `AxeAnalyzer.run` and each probe's `run` |
-| Second rule engine (optional) | `audit.analyzer.alfa` and the Node runner in `src/audit/alfa_runner/` | `AlfaAnalyzer.run` |
+| Second rule engine (optional) | `audit.analyzer.alfa_worker` and the Node worker in `src/audit/alfa_runner/worker.mjs` | `AlfaWorker.submit` |
 | Image extraction | `audit.extractor` | `pipeline.process_page` |
 | OCR and vision model | `audit.analyzer.ocr`, `audit.analyzer.vlm` | `ocr.pool.OcrPool`, `vlm.ollama.OllamaProvider` |
 | AI language checks | `audit.analyzer.semantic` | `registry.build_analyzers` |
@@ -51,13 +51,11 @@ imports it yet.
 ### Entry points
 
 Every scan goes through `run_crawl` in `src/audit/crawler/orchestrator.py`.
-Three callers build its `CrawlConfig`:
+Two callers build its `CrawlConfig`; the `axcess` command and the MCP server
+send the web form's request (`axcess scan start`, `src/audit/actions/`):
 
-- **Command line.** `audit crawl` in `src/audit/cli.py` maps its flags onto a
-  `CrawlConfig`. The [developer guide](developer-guide.md#running-scans-from-the-command-line)
-  lists the flags.
 - **Web form.** `POST /api/scans` in `src/audit/web/server.py` builds the
-  config in `_build_crawl_config` and runs the crawl as a background task in
+  config in `scan_settings.build_crawl_config` and runs the crawl as a background task in
   the server process.
 - **Login scan.** `POST /api/local-login-scans` builds a browser-only config
   and opens the sign-in browser, and the crawl starts once you confirm you are
@@ -99,6 +97,10 @@ it accepts requests.
    login scan is browser-only, except when it loads pages without running
    scripts: then the plain fetch goes through the signed-in browser's own
    request client (`AuthenticatedStaticFetcher`), never an anonymous one.
+   A page that fails to load is not recorded yet: the connection watch
+   (`src/audit/crawler/connection.py`) first checks that the site still
+   answers. If it does not, the page goes back to the queue without using a
+   try and the workers wait (see "When the connection is lost" below).
 3. **Record the page** with `_record_page`. The rendered HTML is stored
    gzipped, up to 2,000,000 uncompressed bytes, unless rendered storage is off.
 4. **Images.** `process_page` extracts images, stores them, and runs OCR and
@@ -111,8 +113,11 @@ it accepts requests.
    In a sign-in scan the worker runs in private mode (no error text from the
    page in the log) and the snapshot comes from the signed-in tab, so no
    cookie or browser state is handed to Node. A page read without the
-   browser gets Alfa's own browser capture of the URL instead
-   (`AlfaAnalyzer.run`; in a sign-in scan, with the session's state).
+   browser gets no Alfa check, as it gets no axe check (since 2026-12-07;
+   before then Alfa opened its own browser for it). That separate browser
+   (`AlfaAnalyzer`, `alfa_runner/runner.mjs`) was removed the same day: the
+   sign-in companion and the desktop start-up check snapshot their own tab
+   too, so Alfa runs one way everywhere.
 6. **Browser checks.** Keyboard, responsive, focus, visual, and click-through
    results are persisted. These exist only for rendered pages.
 7. **AI language checks** run on the page's HTML, which is the rendered DOM
@@ -271,7 +276,7 @@ on and a 5 second busy timeout. The schema lives in
 | `0025` | `scan_search_runs` | The outcome of each configured search journey |
 | `0026` | `scan_interaction_runs` | A per-page ledger of the click-through check |
 | `0028` | `page_dom_states` | Markup of click-revealed states that held a new finding |
-| `0032` | `occurrence_reviews` | A person's answer about each occurrence in the page inspector, and their issue notes. The answer `not_a_problem` (`0052`) and the status `false_positive` are one fact: `src/audit/occurrence_reviews.py` sets each from the other |
+| `0032` | `occurrence_reviews` | A person's answer about each occurrence in the page inspector, and their issue notes. The answer `not_a_problem` (`0053`) and the status `false_positive` are one fact: `src/audit/occurrence_reviews.py` sets each from the other |
 
 Later migrations also add columns. For example, `scans` gained
 `axe_pages_scanned` and `axe_violations_total` (`0002`), per-method coverage
@@ -326,6 +331,45 @@ nothing.
   by a protected scan.
 - Deleting a report never deletes blob files, because another report may use
   them.
+
+### When the connection is lost
+
+Added 2026-12-11, after report 25 (bus.umich.edu) lost its Wi-Fi mid-scan
+and recorded 508 pages as "could not be loaded" in 7 minutes.
+
+`ConnectionWatch` (`src/audit/crawler/connection.py`), one per crawl on
+`_WorkerContext.connection`:
+
+- After a page fails to load and before it is recorded,
+  `check_after_failure` opens a TCP connection to the start address's host
+  and port. If that fails, it raises `ConnectionLostError`; `_worker` puts the
+  job back with `queue.release` (no try used) and drops its row from
+  `live_progress`.
+- Every worker calls `wait_until_back` before it leases a job. While the
+  scan is held, the site is checked once every `CHECK_EVERY_SECONDS` (10),
+  by whichever waiter's turn comes first; any waiter can make the check, so
+  none depends on another staying alive. When the site answers, the robots.txt reads
+  that failed meanwhile are dropped (`RobotsChecker.forget_failed`) and the
+  scan goes on.
+- It applies only to a public site that has answered once in this scan
+  (`_has_loaded_page` covers a continued scan). A local site (private or
+  loopback address, `localhost`, `.local`, a name that resolves only to
+  private addresses) and a scan whose first page never loaded keep the old
+  behaviour.
+- The wait is in memory (`live_progress.connection`), like the page checks:
+  the progress API's `stage` is `waiting_for_connection` with a
+  `connection` object, and scan summaries carry `waiting_for_connection` for
+  the "Waiting for connection" badge. The time waited is left out of the
+  time estimate.
+
+Downloads a page starts get the same rule through `wait_if_lost`: the
+image downloader is wrapped in `RetryingImageDownloader`
+(`src/audit/extractor/downloader.py`), which checks only an
+`ImageUnreachableError` (no HTTP answer), and the document check
+(`LinkedFileTracker._check_one`) checks a `broken_link` or `timed_out`
+outcome. If the connection is lost, the download waits and is made again,
+robots.txt included. An HTTP error such as 404 is the file's own and is
+recorded at once.
 
 ### Resuming an interrupted crawl
 
@@ -398,39 +442,43 @@ TypeScript). Pages are in `src/routes/`, and the typed API client is in
 `src/api/client.ts` and `src/api/types.ts`. Keep those types in step with the
 API responses.
 
-When `AUDIT_ACCESS_TOKEN` is set, every request except `/health` and the
-protected APIs must carry the token. It is an ingress gate, not user identity;
-the [hosting guide](../hosting.md) covers shared use.
+Every request passes one access gate first (`src/audit/web/access.py`,
+outermost middleware). Without `AUDIT_ACCESS_TOKEN` it answers only this
+computer: a loopback client and a loopback `Host`. With the token set, every
+request must carry it. In both cases a changing request whose browser
+`Origin` is another site is refused. `/health` is always open, and the
+protected APIs keep their own checks. The token is an ingress gate, not user
+identity; the [hosting guide](../hosting.md) covers shared use.
 
 ## Exports
 
 Exports read the database when you ask for one, through
-`GET /api/scans/{id}/export/{fmt}` or `audit export`.
+`GET /api/scans/{id}/export/{fmt}`, which `axcess report export` also asks.
 
 The app's menu offers only the two Excel forms, which list only the
 occurrences a person confirmed as problems
 (`src/audit/occurrence_reviews.py`), and mention nothing marked not a problem.
 The other formats also hold results
 nobody has checked, so they left the menu on 2026-12-21. The route still
-serves them to scripts and to the skill that reads the fix brief.
+serves them to scripts and to the skill that reads the fix brief, and
+`axcess report export` saves them all but `markdown`.
 
 | Format | Built from | In the app's Export menu | On the command line |
 | --- | --- | --- | --- |
-| `xlsx` (LSA audit report: the College of LSA's form, filled in) | `issues.list_issues` and the reviews, on a live connection; the Reference sheet from `exports/templates/its_technical_review.xlsx`; small copies of the images with a confirmed problem, from the blob store (none in a redacted copy) | Yes | Yes |
-| `its` (U-M ITS Technical Review template, filled in) | `issues.list_issues` and the reviews, on a live connection, into `exports/templates/its_technical_review.xlsx` | Yes | Yes |
-| `audit` (audit report, Markdown) | `issues.list_issues` on a live connection | No | No |
-| `brief` (fix brief for a coding agent, Markdown) | `issues.list_issues` on a live connection; always redacted | No | No |
-| `csv` (one row per finding) | `collector.collect_scan` | No | Yes, the default |
-| `json` (full evidence payload) | `collector.collect_scan` | No | Yes |
-| `jira` (Jira CSV) | `collector.collect_scan` | No | Yes |
-| `markdown` (evidence inventory) | `collector.collect_scan` | No | Yes |
+| `xlsx` (LSA audit report: the College of LSA's form, filled in) | `issues.list_issues` and the reviews, on a live connection; the Reference sheet from `exports/templates/its_technical_review.xlsx`; small copies of the images with a confirmed problem, from the blob store (none in a redacted copy) | Yes | `lsa-report` |
+| `its` (U-M ITS Technical Review template, filled in) | `issues.list_issues` and the reviews, on a live connection, into `exports/templates/its_technical_review.xlsx` | Yes | `its-review` |
+| `audit` (audit report, Markdown) | `issues.list_issues` on a live connection | No | `written-report` |
+| `brief` (fix brief for a coding agent, Markdown) | `issues.list_issues` on a live connection; always redacted | No | `fix-brief` |
+| `csv` (one row per finding) | `collector.collect_scan` | No | `occurrence-list` |
+| `json` (full evidence payload) | `collector.collect_scan` | No | `all-data` |
+| `jira` (Jira CSV) | `collector.collect_scan` | No | `jira` |
+| `markdown` (evidence inventory) | `collector.collect_scan` | No | No |
 
 - **Draft gating.** A final export needs a completed expert evaluation. The
   app's menu always asks for a draft, so its downloads are marked
   [DRAFT](../glossary.md#draft-export) until review is complete. The command
-  line does no readiness check and no draft labeling.
-- **Protected reports.** The export route and the command line both refuse
-  them. The protected report page offers a separate redacted summary.
+  asks the same route, so its files are marked the same way.
+- **Protected reports.** The export route refuses them, for the command too. The protected report page offers a separate redacted summary.
 - **Webhook.** `src/audit/exports/webhook.py` can post the JSON payload to
   `AUDIT_WEBHOOK_URL`, but nothing calls it today.
 
@@ -444,16 +492,18 @@ and `data/audit.db` is a single file on local disk.
 
 - **One active crawl per process.** The web server tracks the running crawl in
   `crawl_state`, in memory, inside `create_app`. A second scan request gets
-  HTTP 409, "A crawl is already running." Login scans share the same guard.
+  HTTP 409, "A scan is already running." Login scans share the same guard.
 - **The web server writes too.** Status changes, bulk status updates, manual
   checks and their evidence, expert evaluations, cancels, and deletions all
   write from request handlers. Each request opens its own connection, and
   SQLite serializes the writes, waiting up to the 5 second busy timeout.
 - **The crawl runs inside the server.** A scan started from the app is an
   asyncio task in the web server process.
-- **The command line is separate.** `audit crawl` runs `run_crawl` in its own
-  process and cannot see `crawl_state`. Avoid crawling from the command line
-  while the server is crawling against the same database.
+- **The command line uses the server.** `axcess` and `axcess mcp` send
+  requests to the server, as the window does, so `crawl_state` keeps one scan
+  at a time for all of them. With no server running they start one without a
+  window (`src/audit/actions/background.py`), and one data folder has one
+  server (`server.lock`, `src/audit/web/launch.py`).
 - **Helper processes.** OCR uses a process pool, Alfa runs as a Node child
   process, and Chromium runs as its own processes. They send results back to
   the crawl; only the crawl writes them to the database.
@@ -502,10 +552,21 @@ How it works:
    window, erases the kept copy and records nothing. Quitting Axcess ends a
    waiting sign-in at once.
 5. By default, the session's cookies and storage are copied in memory into a
-   new headless Chromium, and the sign-in window closes; if it was already
-   closed, the kept copy is used. With "Show the scanning browser window",
-   the scan reuses the signed-in tabs instead, or a visible window reopened
-   from the kept copy.
+   new Chromium without a window (the full Chromium, not Playwright's
+   stripped-down headless shell: `FULL_CHROMIUM` in
+   `src/audit/crawler/scan_browser.py`, which public scans use too), and
+   the sign-in window closes; if it was already
+   closed, the kept copy is used. With "Scanning browser window" set to
+   Shown or Open but minimized, the scan reuses the signed-in tabs instead,
+   or a visible window reopened from the kept copy. Open but minimized keeps
+   that window minimized for the whole scan, with no default viewport, a
+   cover tab in front and new tabs refused in the page
+   (`src/audit/crawler/minimized_browser.py`, from Regan Maharjan's
+   commit 21bc0e59). A public scan can be minimized the same way. It opens
+   one window per worker as it starts, minimizes each at once, and reuses
+   them: each page gets a new tab, and the window's cookies, permissions
+   and stored site data are cleared after it (`ReusedWindows`). The windows
+   show for about a second at the start, and not after.
    The scan gets one signed-in tab per worker ("Pages at once (workers)",
    the same field and name as on the public form: 4 by default, at most 8
    here; the interface never says "tabs"). Cookies, local storage and IndexedDB are shared by
@@ -577,8 +638,9 @@ for updates when the app window opens. This is what
 
 | Destination | When | Code |
 | --- | --- | --- |
-| The website you scan | Every scan: the plain HTTP fetch, the Chromium render, and, for a page read without the browser, Alfa's separate capture. A render also loads the page's own subresources from whatever hosts it names, such as CDNs. Only the click-through check's guard blocks cross-origin requests, and only while it operates controls. | `crawler/fetcher.py`, `crawler/js_fetcher.py`, `analyzer/alfa.py`, `analyzer/interaction/safety.py` |
+| The website you scan | Every scan: the plain HTTP fetch, the Chromium render, and, for a page read without the browser, Alfa's separate capture. A render also loads the page's own subresources from whatever hosts it names, such as CDNs. A scan whose start address is public loads no private address: the HTTP client and the browser's pages ask one rule, and Chromium refuses what a page loads. A private start address may load from any private address except link-local ones. Two gaps are listed in `crawler/scan_browser.py`. Only the click-through check's guard blocks cross-origin requests, and only while it operates controls. | `protected/egress.py` (`ScanAddressRule`), `crawler/scan_browser.py`, `crawler/fetcher.py`, `crawler/js_fetcher.py`, `analyzer/alfa.py`, `analyzer/interaction/safety.py` |
 | The website you scan, from the page inspector | Opening a stored page: the capture gets the page's URL as `<base href>`, so the reviewer's browser loads that site's fonts and images live. Its stylesheets load live too, unless the scan saved the copy's CSS (`saved_copy_styles`, served by `/api/scans/{id}/pages/{page}/saved-styles.css`), which newer scans do. Its scripts never run. With no stored capture, the server renders the page again in a throwaway browser. | `frontend/src/routes/Inspector.tsx`, `web/page_inspector.py` |
+| The website you scan, while a scan waits for it | Only after a page, image or document download got no answer, and every 10 seconds while the scan waits: a TCP connection to the start address's host and port, closed at once without sending anything. No other service is asked whether the internet is up. | `crawler/connection.py` |
 | Sign-in and two-factor services | Login scans only, while you sign in | `protected/session.py`, `protected/egress.py` |
 | Ollama, if you use it | The vision model, the visual reading-order check, the AI language checks, and one model-list request when the New scan form opens. The default address is `http://localhost:11434` (`AUDIT_OLLAMA_BASE_URL`). Axcess never pulls a model. | `config.py`, `web/server.py` |
 | `api.github.com`, desktop app only | The update check, each time the app window opens (on macOS, also when the Dock icon reopens a closed window), until a newer release has been offered. It is skipped when the app runs unpackaged in development and when `AXCESS_DISABLE_UPDATE_CHECK=1`, and nothing downloads without a click. | `desktop/src/updates.cjs`, `desktop/src/main.cjs` |

@@ -1,4 +1,4 @@
--- 0052: a review can say "not a problem".
+-- 0053: a review can say "not a problem".
 --
 -- A person's choice about an element in the page inspector was one of three
 -- (0033): not checked yet, 'report' and 'repeat'. A false alarm had no
@@ -17,7 +17,7 @@
 -- SQLite cannot change a column's constraint in place, so the table is
 -- rebuilt and every review kept. Its keys, cascades and indexes are as 0032
 -- made them.
-CREATE TABLE occurrence_reviews_0052 (
+CREATE TABLE occurrence_reviews_0053 (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
     page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
@@ -29,13 +29,13 @@ CREATE TABLE occurrence_reviews_0052 (
     CHECK ((a11y_finding_id IS NULL) != (page_image_id IS NULL))
 );
 
-INSERT INTO occurrence_reviews_0052
+INSERT INTO occurrence_reviews_0053
     (id, scan_id, page_id, a11y_finding_id, page_image_id, decision, notes, updated_at)
 SELECT id, scan_id, page_id, a11y_finding_id, page_image_id, decision, notes, updated_at
   FROM occurrence_reviews;
 
 DROP TABLE occurrence_reviews;
-ALTER TABLE occurrence_reviews_0052 RENAME TO occurrence_reviews;
+ALTER TABLE occurrence_reviews_0053 RENAME TO occurrence_reviews;
 
 CREATE UNIQUE INDEX idx_occurrence_reviews_a11y
     ON occurrence_reviews(a11y_finding_id) WHERE a11y_finding_id IS NOT NULL;

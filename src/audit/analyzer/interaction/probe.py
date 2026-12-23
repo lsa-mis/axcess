@@ -37,6 +37,7 @@ from audit import check_log
 from audit.analyzer.alfa import AlfaError
 from audit.analyzer.alfa_states import AlfaPageChecks, AlfaStateCheck
 from audit.analyzer.axe import AxeAnalyzer, AxeError, AxeViolation, Level
+from audit.analyzer.element_path import ELEMENT_PATH_JS
 from audit.analyzer.interaction.base import (
     InteractionResult,
     RevealedLink,
@@ -170,9 +171,12 @@ nodes => nodes.slice(0, 1000).filter(n => n.href.length <= 2048).map(n => {
 # Keep identity separate from the repeat-sampling shape. A broad selector such
 # as button.card must never be passed to .first(): that re-clicks card one
 # while claiming to have tested every card. Paths also distinguish equal names.
-_DESCRIBE_JS = r"""
+_DESCRIBE_JS = (
+    r"""
 (el) => {
-  const esc = s => CSS.escape(s);
+"""
+    + ELEMENT_PATH_JS
+    + r"""
   const style = getComputedStyle(el);
   if (!el.getClientRects().length || style.visibility !== 'visible' ||
       el.closest('[inert], [aria-hidden="true"]') || el.matches(':disabled') ||
@@ -206,22 +210,11 @@ _DESCRIBE_JS = r"""
       Array.from(el.labels || []).map(l => l.textContent).join(' ') ||
       el.textContent || el.getAttribute('value') || el.getAttribute('title') || '')
     .replace(/\s+/g, ' ').trim();
-  let node = el;
-  const parts = [];
-  while (node && node.nodeType === 1) {
-    if (node.id && document.querySelectorAll('#' + esc(node.id)).length === 1) {
-      parts.unshift('#' + esc(node.id)); break;
-    }
-    let index = 1;
-    for (let prev = node.previousElementSibling; prev; prev = prev.previousElementSibling)
-      if (prev.tagName === node.tagName) index++;
-    parts.unshift(node.tagName.toLowerCase() + ':nth-of-type(' + index + ')');
-    node = node.parentElement;
-  }
   const classes = typeof el.className === 'string' ?
     el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2) : [];
   return {
-    selector: parts.join(' > '), tag, label: label.slice(0, 300),
+    // From the top of the page: it is looked up again after clicks.
+    selector: elementPath(el, false), tag, label: label.slice(0, 300),
     safetyLabel: [label, el.getAttribute('title'), el.getAttribute('name'),
       el.id, el.getAttribute('formaction')].filter(Boolean).join(' ').slice(0, 4000),
     shape: tag + (el.id ? '#' + el.id : '.' + classes.join('.')),
@@ -230,6 +223,7 @@ _DESCRIBE_JS = r"""
   };
 }
 """
+)
 _COLLECT_JS = (
     "(sel) => Array.from(document.querySelectorAll(sel)).slice(0, 2000).map("
     + _DESCRIBE_JS
@@ -255,8 +249,12 @@ _RESET_MARKS_JS = (
 # dialog that behaves modally without declaring it is its own defect, and one
 # this check will not see.) Identity is a JS expando rather than an
 # attribute: attributes serialize into the stored HTML and change its hash.
-_OPEN_DIALOGS_JS = r"""
+_OPEN_DIALOGS_JS = (
+    r"""
 () => {
+"""
+    + ELEMENT_PATH_JS
+    + r"""
   const out = [];
   const nodes = document.querySelectorAll(
     'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
@@ -272,21 +270,9 @@ _OPEN_DIALOGS_JS = r"""
     if (!el.__axcessDialog) {
       el.__axcessDialog = 'dlg' + Math.random().toString(36).slice(2, 10);
     }
-    let node = el;
-    const parts = [];
-    while (node && node.nodeType === 1) {
-      if (node.id && document.querySelectorAll('#' + CSS.escape(node.id)).length === 1) {
-        parts.unshift('#' + CSS.escape(node.id)); break;
-      }
-      let index = 1;
-      for (let prev = node.previousElementSibling; prev; prev = prev.previousElementSibling)
-        if (prev.tagName === node.tagName) index++;
-      parts.unshift(node.tagName.toLowerCase() + ':nth-of-type(' + index + ')');
-      node = node.parentElement;
-    }
     out.push({
       id: el.__axcessDialog,
-      selector: parts.join(' > '),
+      selector: elementPath(el, false),
       label: (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 120),
       snippet: el.outerHTML.slice(0, 400),
     });
@@ -294,6 +280,7 @@ _OPEN_DIALOGS_JS = r"""
   return out;
 }
 """
+)
 
 # Only unambiguously dismissive names. "OK", "Done" and "Continue" are left
 # out on purpose: on a confirmation dialog those are the button that performs

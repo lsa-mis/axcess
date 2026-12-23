@@ -1,11 +1,13 @@
 import { useId, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, RotateCcw } from "lucide-react";
+import { api } from "../api/client";
 import { Button, Card, LinkButton, PageHeader, StatusMessage } from "../components/ui";
 import { AiStatus, aiIsSetUp } from "../components/AiStatus";
 import { useAiSetup } from "../hooks/useAiSetup";
 import { cn } from "../lib/cn";
 import { PRESETS, presetIsOn, presetOffValues, type Preferences } from "../lib/preferences";
-import { SETTING_SECTIONS, type Setting } from "../lib/settingsCatalog";
+import { SETTING_SECTIONS, type Option, type Setting } from "../lib/settingsCatalog";
 import {
   resetPreferences,
   setPreference,
@@ -17,13 +19,17 @@ import {
  * Display and behaviour preferences for this computer.
  *
  * Every change applies the moment it is chosen: there is no Save button to
- * miss, and nothing here is sent to the server. Each setting is a native
+ * miss. The server is told of one setting only, "Command and AI agents", because
+ * it is the server that keeps to it (``audit.web.program_access``); the rest stay
+ * in this browser. Each setting is a native
  * radio group, so arrow keys move between its options and a screen reader
  * hears the group's name and description before the choice.
  */
 export default function SettingsRoute() {
   const prefs = usePreferences();
   const aiSetup = useAiSetup();
+  const programs = useProgramAccess();
+  const terminal = useTerminalCommand();
   const [message, setMessage] = useState("");
 
   return (
@@ -36,6 +42,9 @@ export default function SettingsRoute() {
             type="button"
             onClick={() => {
               resetPreferences();
+              // Off is its default. A reset that left it on would tell
+              // someone their settings are back while agents keep access.
+              if (programs.access?.sign_in_reports) programs.change(false);
               setMessage("Settings reset to defaults.");
             }}
           >
@@ -50,12 +59,12 @@ export default function SettingsRoute() {
       </StatusMessage>
 
       <div className="space-y-5">
-        <Card className="border-l-4 border-l-umich-blue">
+        <Card>
           {/* The explanation above and the presets on a row of their own, so all
               four sit on one line instead of wrapping beside the text. */}
-          <div className="flex flex-col gap-3 px-4 py-4">
+          <div className="flex flex-col gap-3 px-5 py-5">
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-fg">Quick presets</h2>
+              <h2 className="section-title">Quick presets</h2>
               <p className="mt-0.5 max-w-measure text-xs text-fg-muted">
                 Turn on a starting set of options, then fine-tune below. Select an active preset again to turn it off.
               </p>
@@ -84,7 +93,7 @@ export default function SettingsRoute() {
                         "inline-flex min-h-target items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors",
                         on
                           ? "border-umich-blue bg-umich-blue text-fg-inverse hover:bg-umich-blue-600"
-                          : "border-border-strong bg-surface text-fg hover:border-umich-blue hover:bg-surface-muted",
+                          : "btn-quiet border-edge text-fg",
                       )}
                     >
                       {on && <Check className="h-3.5 w-3.5" aria-hidden />}
@@ -109,8 +118,8 @@ export default function SettingsRoute() {
             off and nothing downloaded). WCAG 2.2 SC 3.2.4 Consistent
             Identification, Level AA. */}
         {aiSetup && (
-          <Card className="px-4 py-4">
-            <h2 className="text-sm font-semibold text-fg">AI features</h2>
+          <Card className="px-5 py-5">
+            <h2 className="section-title">AI features</h2>
             <div className="mt-2">
               <AiStatus />
             </div>
@@ -125,7 +134,7 @@ export default function SettingsRoute() {
             <section aria-labelledby={`settings-${section.id}`}>
               <h2
                 id={`settings-${section.id}`}
-                className="border-b border-border bg-surface-muted px-4 py-3 text-sm font-semibold text-fg"
+                className="section-title px-5 pb-1 pt-5"
               >
                 {section.title}
               </h2>
@@ -135,35 +144,179 @@ export default function SettingsRoute() {
                     key={row.key}
                     row={row}
                     value={prefs[row.key]}
-                    onChange={(value) => setPreference(row.key, value)}
+                    onChange={(value) => setPreference(row.key, value as Preferences[typeof row.key])}
                   />
                 ))}
               </div>
             </section>
           </Card>
         ))}
+
+        {/* Last, after how Axcess looks and behaves: most people never use
+            the command. The same row as every other setting, with both
+            answers in view, rather than a switch used only here (SC 3.2.4
+            Consistent Identification, Level AA). The words name what the
+            reports can hold and where an agent may send it before the choice,
+            so the person decides knowing it (W3C COGA, "Making Content
+            Usable", https://www.w3.org/TR/coga-usable/, paraphrased: help
+            people understand the result of a choice before they make it).
+            One choice for every such report, not one for each: the
+            developer's decision, 2026-12-04. */}
+        <Card className="overflow-hidden">
+          <section aria-labelledby="settings-programs">
+            <h2
+              id="settings-programs"
+              className="section-title px-5 pb-1 pt-5"
+            >
+              Command and AI agents
+            </h2>
+            {/* First: the command must be in the terminal before its reports
+                matter. Installed app only (``available``): run from source,
+                the command is already where the developer runs it. The same
+                row and the same "Off"/"On" as the settings above (SC 3.2.4
+                Consistent Identification, Level AA). What the server says
+                after a change (where it went, to open a new terminal) is a
+                polite status under the row, next to the choice it is about,
+                not at the top of the page (SC 4.1.3 Status Messages, Level
+                AA). Turning it off is the way to remove it: one control for
+                one job (W3C COGA, "Making Content Usable",
+                https://www.w3.org/TR/coga-usable/, paraphrased). Plan step
+                12, 2026-12-10. */}
+            {terminal.state?.available && (
+              <>
+                <SettingRow
+                  row={{
+                    ...TERMINAL_COMMAND,
+                    description: [TERMINAL_COMMAND.description, terminal.state.does]
+                      .filter(Boolean)
+                      .join(" "),
+                  }}
+                  value={terminal.state.added ? "on" : "off"}
+                  onChange={(value) => terminal.change(value === "on")}
+                />
+                <StatusMessage className="px-4 pb-3 text-xs text-fg [overflow-wrap:anywhere]">
+                  {terminal.working
+                    ? "Changing it. On a Mac, macOS may ask for your password."
+                    : (terminal.state.note ?? "")}
+                </StatusMessage>
+              </>
+            )}
+            {terminal.problem && (
+              <p role="alert" className="px-4 py-3 text-sm text-sev-critical">
+                {terminal.problem}
+              </p>
+            )}
+            {programs.access && (
+              <SettingRow
+                row={SIGN_IN_REPORTS}
+                value={programs.access.sign_in_reports ? "on" : "off"}
+                onChange={(value) => programs.change(value === "on")}
+              />
+            )}
+            {programs.problem && (
+              <p role="alert" className="px-4 py-3 text-sm text-sev-critical">
+                {programs.problem}
+              </p>
+            )}
+          </section>
+        </Card>
       </div>
     </div>
   );
 }
+
+const SIGN_IN_REPORTS: Row = {
+  label: "Reports made with a sign-in",
+  description:
+    "Choose if the axcess command and AI agents can use these reports. They can hold pages that only you can see, and an AI agent may send what it reads to the company that runs it. It covers scans after you sign in to a site or to Google, and scans of an address with a user name and password. Other programs on this computer that can open your files can still read the reports.",
+  options: [
+    { value: "off", label: "Don’t allow" },
+    { value: "on", label: "Allow" },
+  ],
+};
+
+const TERMINAL_COMMAND: Row = {
+  label: "The axcess command in your terminal",
+  description:
+    "Lets you type axcess in a terminal to scan sites and work on reports, even when this window is closed, or give Axcess to an AI agent with axcess mcp.",
+  options: [
+    { value: "off", label: "Off" },
+    { value: "on", label: "On" },
+  ],
+};
+
+/** The server's answer, changed at once and put back if it fails, as in
+ *  useProgramAccess. A refusal says why in the server's own words (a program
+ *  of that name that Axcess did not make, a password not given). */
+function useTerminalCommand() {
+  const client = useQueryClient();
+  const key = ["terminal-command"];
+  const { data, isError } = useQuery({ queryKey: key, queryFn: api.getTerminalCommand });
+  const mutation = useMutation({
+    mutationFn: api.setTerminalCommand,
+    onSuccess: (saved) => client.setQueryData(key, saved),
+    onError: () => void client.invalidateQueries({ queryKey: key }),
+  });
+  return {
+    state: mutation.isPending && data ? { ...data, added: mutation.variables } : data,
+    working: mutation.isPending,
+    change: mutation.mutate,
+    problem: mutation.isError
+      ? `Nothing was changed. ${mutation.error instanceof Error ? mutation.error.message : ""}`.trim()
+      : isError
+        ? "Axcess could not read this setting. Reload the page to try again."
+        : null,
+  };
+}
+
+/** The server's copy of the choice, changed at once and put back if it fails. */
+function useProgramAccess() {
+  const client = useQueryClient();
+  const key = ["program-access"];
+  const { data, isError } = useQuery({ queryKey: key, queryFn: api.getProgramAccess });
+  const mutation = useMutation({
+    mutationFn: (allowed: boolean) => api.setProgramAccess({ sign_in_reports: allowed }),
+    onSuccess: (saved) => client.setQueryData(key, saved),
+    // What the server really has, after a failure too: never show "Don't
+    // allow" when it was not saved.
+    onError: () => void client.invalidateQueries({ queryKey: key }),
+  });
+  return {
+    access: mutation.isPending ? { sign_in_reports: mutation.variables } : data,
+    change: mutation.mutate,
+    problem: mutation.isError
+      ? "Your choice was not saved. Try again."
+      : isError
+        ? "Axcess could not read this setting. Reload the page to try again."
+        : null,
+  };
+}
+
+/** What a row shows; a setting of this browser also has its key. */
+type Row = Pick<Setting, "label" | "description"> & { options: ReadonlyArray<Option<string>> };
 
 function SettingRow({
   row,
   value,
   onChange,
 }: {
-  row: Setting;
+  row: Row;
   value: string;
-  onChange: (value: Preferences[keyof Preferences]) => void;
+  onChange: (value: string) => void;
 }) {
   const id = useId();
   return (
-    <div className="flex flex-col gap-3 px-4 py-3 xl:flex-row xl:items-center xl:justify-between xl:gap-8">
+    <div className="flex flex-col gap-3 px-5 py-4 xl:flex-row xl:items-center xl:justify-between xl:gap-8">
       <div className="min-w-0">
         <p id={`${id}-label`} className="text-sm font-semibold text-fg">
           {row.label}
         </p>
-        <p id={`${id}-desc`} className="mt-0.5 max-w-measure text-xs text-fg-muted">
+        {/* A word wider than the column, such as the file path in the
+            terminal command's row, breaks to fit: at 320 px that path ran
+            past the card and was cut off (seen 2026-12-10). Ordinary words
+            never break, so the other rows look as before. SC 1.4.10
+            Reflow, Level AA. */}
+        <p id={`${id}-desc`} className="mt-0.5 max-w-measure text-xs text-fg-muted [overflow-wrap:anywhere]">
           {row.description}
         </p>
       </div>
@@ -171,7 +324,7 @@ function SettingRow({
         role="radiogroup"
         aria-labelledby={`${id}-label`}
         aria-describedby={`${id}-desc`}
-        className="inline-flex shrink-0 flex-wrap gap-1 self-start rounded-xs border border-border bg-surface-muted p-1 xl:self-auto"
+        className="segments shrink-0 self-start xl:self-auto"
       >
         {row.options.map((option) => {
           const selected = option.value === value;
@@ -179,11 +332,16 @@ function SettingRow({
             <label
               key={option.value}
               className={cn(
-                "relative inline-flex min-h-target min-w-target cursor-pointer items-center justify-center whitespace-nowrap rounded-2xs border px-3 text-xs font-semibold transition-colors motion-reduce:transition-none",
-                // Chosen is a raised white card with a border: a change of
-                // shape and weight, not only of colour.
+                "segment cursor-pointer gap-0 whitespace-nowrap border px-3.5 text-xs",
+                // Chosen is a raised white card with a border and a tick (the
+                // tick is the shared `segment`'s, styles.css): a change of
+                // shape, not only of colour. Quieter than the filled chip of a
+                // tab, because this page has a dozen of these and each says
+                // only how things are. Dark: lighter than its track, as a
+                // raised thing is in that theme. It was the card's colour,
+                // darker than the track, so the chosen one looked pressed in.
                 selected
-                  ? "border-border-strong bg-surface text-umich-blue shadow-sm"
+                  ? "border-border-strong bg-surface text-umich-blue shadow-sm dark:bg-surface-lifted dark:text-fg"
                   : "border-transparent text-fg-muted hover:bg-surface hover:text-fg",
                 "has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-umich-blue",
               )}

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from audit import check_log
+from audit.analyzer.element_path import ELEMENT_PATH_JS
 from audit.analyzer.markup.base import (
     MAX_SNIPPET_CHARS,
     RULE_LABEL_FOR_MISSING,
@@ -41,8 +42,8 @@ log = get_logger(__name__)
 MAX_ELEMENTS = 5000
 
 # Shared by every rule's script, inside its own function scope.
-#   path(el)     a CSS selector that matches this element alone, as the form
-#                error check builds it (an id, else nth-of-type steps).
+#   path(el)     a CSS selector that matches this element alone
+#                (``audit.analyzer.element_path``).
 #   squash(s)    whitespace collapsed and trimmed.
 #   rendered(el) the element has a box: not display:none, not inside one, and
 #                not visibility:hidden.
@@ -50,20 +51,10 @@ MAX_ELEMENTS = 5000
 #                clipped one-pixel box (the "screen-reader-only" pattern),
 #                and not inside aria-hidden="true".
 #   snippet(el)  the element's code (HTML), cut to the snippet cap.
-_HELPERS = """
-  const path = el => {
-    const parts = [];
-    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
-      if (n.id) { parts.unshift('#' + CSS.escape(n.id)); break; }
-      let i = 1;
-      for (let p = n.previousElementSibling; p; p = p.previousElementSibling) {
-        if (p.tagName === n.tagName) i++;
-      }
-      parts.unshift(n.tagName.toLowerCase() + ':nth-of-type(' + i + ')');
-      if (n !== el && document.querySelectorAll(parts.join(' > ')).length === 1) break;
-    }
-    return parts.join(' > ');
-  };
+_HELPERS = (
+    ELEMENT_PATH_JS
+    + """
+  const path = el => elementPath(el, true);
   const squash = s => (s || '').replace(/\\s+/g, ' ').trim();
   const rendered = el => {
     if (!el || !el.isConnected || !el.getClientRects().length) return false;
@@ -83,6 +74,7 @@ _HELPERS = """
   };
   const snippet = el => (el.outerHTML || '').slice(0, SNIPPET);
 """
+)
 
 # Each rule's script: the body of ``(args) => { ... }``, after the helpers,
 # with ``cap`` (results), ``limit`` (elements read) and ``SNIPPET`` in scope.

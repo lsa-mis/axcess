@@ -192,7 +192,7 @@ export default function TrackingRoute() {
       )}
 
       <section aria-labelledby="roadmap-h" className="mb-8">
-        <h2 id="roadmap-h" className="mb-1 text-base font-semibold text-fg">
+        <h2 id="roadmap-h" className="section-title mb-1">
           What Axcess checks, and what is planned
         </h2>
         <p className="mb-3 max-w-measure text-sm text-fg-muted">
@@ -286,7 +286,7 @@ export default function TrackingRoute() {
       </section>
 
       <section aria-labelledby="shipped-h" className="mb-8">
-        <h2 id="shipped-h" className="mb-1 text-base font-semibold text-fg">
+        <h2 id="shipped-h" className="section-title mb-1">
           Checks that run today
         </h2>
         {/* Counted from the data, not written down: the previous sentence

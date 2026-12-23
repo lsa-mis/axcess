@@ -9,9 +9,10 @@ persistence layer.
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
-from typing import Any
+from typing import ClassVar
+
+from audit.analyzer.browser_check_finding import BrowserCheckFinding
 
 # Rule ids, kept narrow so the audit-report YAML can pin per-rule
 # remediation copy without globbing.
@@ -31,7 +32,7 @@ HELP_URL = "https://www.w3.org/WAI/WCAG22/Understanding/no-keyboard-trap.html"
 
 
 @dataclass(frozen=True)
-class KeyboardTrap:
+class KeyboardTrap(BrowserCheckFinding):
     """One suspected keyboard trap on one page.
 
     Shape mirrors :class:`audit.analyzer.semantic.base.SemanticFinding`
@@ -40,6 +41,7 @@ class KeyboardTrap:
     the same ``page_a11y_findings`` table without branching.
     """
 
+    pipeline: ClassVar[str] = "keyboard"
     rule_id: str
     impact: str  # always 'critical', keyboard traps fully block users
     target_selector: str
@@ -55,43 +57,3 @@ class KeyboardTrap:
         "Keyboard users must be able to move focus away from any element using only the keyboard."
     )
     help_url: str = HELP_URL
-
-    @property
-    def target_hash(self) -> str:
-        """Dedupe key for the (page, rule, target) tuple.
-
-        Same approach as the axe pipeline, a sha256 over the rule
-        id + selector + (a slice of) the HTML snippet. Stable across
-        rescans of the same page; differs from one trap to another on
-        the same page (different selectors).
-        """
-        h = hashlib.sha256()
-        h.update(self.rule_id.encode("utf-8", errors="replace"))
-        h.update(b"\x00")
-        h.update(self.target_selector.encode("utf-8", errors="replace"))
-        h.update(b"\x00")
-        h.update(self.html_snippet[:200].encode("utf-8", errors="replace"))
-        return h.hexdigest()
-
-    def to_repo_kwargs(self) -> dict[str, Any]:
-        """Match the kwargs accepted by ``repo.upsert_axe_violation``.
-
-        Mirrors :meth:`SemanticFinding.to_repo_kwargs`, the orchestrator
-        calls ``upsert_axe_violation(**finding.to_repo_kwargs())`` and
-        the same row format works for axe, semantic, and keyboard.
-        """
-        return {
-            "rule_id": self.rule_id,
-            "wcag_sc": self.criterion_sc,
-            "wcag_scs": self.criterion_sc,
-            "wcag_level": self.wcag_level,
-            "impact": self.impact,
-            "help": self.help,
-            "help_url": self.help_url,
-            "target_selector": self.target_selector,
-            "failure_summary": self.failure_summary,
-            "html_snippet": self.html_snippet,
-            "target_hash": self.target_hash,
-            "pipeline": "keyboard",
-            "criterion_sc": self.criterion_sc,
-        }

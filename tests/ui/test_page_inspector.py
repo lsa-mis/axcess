@@ -107,6 +107,7 @@ def test_inspect_returns_render_payload_without_storing(
     async def fake_render(
         url: str,
         *,
+        start_url: str,
         user_agent: str,
         viewport: dict[str, int],
         nav_timeout_ms: int,
@@ -240,6 +241,7 @@ def test_inspect_reports_render_failure_honestly(
     async def failing_render(
         url: str,
         *,
+        start_url: str,
         user_agent: str,
         viewport: dict[str, int],
         nav_timeout_ms: int,
@@ -277,6 +279,7 @@ def test_inspect_flags_rendered_storage_disabled(
     async def fake_render(
         url: str,
         *,
+        start_url: str,
         user_agent: str,
         viewport: dict[str, int],
         nav_timeout_ms: int,
@@ -300,6 +303,9 @@ def test_inspect_flags_rendered_storage_disabled(
     assert body["render"]["ok"] is True
     assert body["render"]["source"] == "live"
     assert body["render"]["dom_html"].startswith("<!doctype html>")
+    # No saved copy: the inspector must not ask for this page in the
+    # background, or it would load the live site.
+    assert body["page"]["saved_copy"] is False
 
 
 def test_inspect_defaults_to_storing_rendered_pages(
@@ -318,6 +324,7 @@ def test_inspect_defaults_to_storing_rendered_pages(
     async def fake_render(
         url: str,
         *,
+        start_url: str,
         user_agent: str,
         viewport: dict[str, int],
         nav_timeout_ms: int,
@@ -376,6 +383,7 @@ def test_inspect_serves_existing_capture_when_storage_toggled_off(
     assert body["render"]["source"] == "stored"
     assert body["render"]["dom_html"] == html
     assert body["store_rendered_html"] is False
+    assert body["page"]["saved_copy"] is True
 
 
 def test_inspect_large_payload_is_gzipped(
@@ -396,6 +404,7 @@ def test_inspect_large_payload_is_gzipped(
     async def fake_render(
         url: str,
         *,
+        start_url: str,
         user_agent: str,
         viewport: dict[str, int],
         nav_timeout_ms: int,
@@ -430,6 +439,7 @@ def test_inspect_small_payload_is_not_gzipped(
     async def fake_render(
         url: str,
         *,
+        start_url: str,
         user_agent: str,
         viewport: dict[str, int],
         nav_timeout_ms: int,
@@ -604,3 +614,37 @@ def test_state_list_carries_the_whole_reproduction_path(
 
     assert payload["states"][0]["path_labels"] == ["Level one", "Level two"]
     assert payload["states"][0]["revealed_by"] == "Level two"
+
+
+def test_a_page_of_a_report_with_a_start_address_sign_in_is_not_loaded_again(
+    client: TestClient,
+    seeded_db: tuple[Path, Path, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Axcess keeps no start-address password after a scan (review M5), so a
+    page with no saved copy is not loaded live, where the site would answer
+    with its password prompt; the Inspector says why instead."""
+    db, _, scan_id = seeded_db
+    conn = connect(db)
+    try:
+        page_id = _page_id(conn, scan_id, "http://example.com/")
+        conn.execute("UPDATE pages SET rendered_html = NULL WHERE id = ?", (page_id,))
+        conn.execute(
+            "UPDATE scans SET config_json = json_set(COALESCE(config_json, '{}'), "
+            "'$.start_address_sign_in', json('true')) WHERE id = ?",
+            (scan_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    async def boom_render(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the site must not be loaded again")
+
+    monkeypatch.setattr(pi, "_render_page", boom_render)
+
+    resp = client.get(f"/api/scans/{scan_id}/pages/{page_id}/inspect")
+    assert resp.status_code == 200
+    render = resp.json()["render"]
+    assert render["ok"] is False
+    assert render["error"] == pi.SIGN_IN_NOT_KEPT
