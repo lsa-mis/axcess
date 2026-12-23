@@ -1697,8 +1697,10 @@ class _WorkerContext:
     sitemap_read: asyncio.Event = field(default_factory=lambda: _set_event())
     sitemap_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     sitemap_queued: bool = False
-    # Pages visited before the sitemaps had been read (_follow_nearer_pages).
+    # Pages visited before the sitemaps had been read (_follow_nearer_pages),
+    # and the addresses they link to, each once: a menu is on every page.
     before_sitemap: list[_PageLinks] = field(default_factory=list)
+    kept_links: dict[str, str] = field(default_factory=dict)
     # Whether the site can still be reached. A page that fails to load is
     # checked against it before it is recorded; when the site cannot be
     # reached the page goes back to the queue and the workers wait
@@ -2675,7 +2677,10 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         source=result.url,
         links=_links_on(result),
     )
-    if not ctx.sitemap_read.is_set():
+    # The sitemaps put no page nearer than _SITEMAP_DEPTH, so one that near
+    # needs no second look.
+    if depth > _SITEMAP_DEPTH and not ctx.sitemap_read.is_set():
+        page.links = tuple(ctx.kept_links.setdefault(link, link) for link in page.links)
         ctx.before_sitemap.append(page)
     await _enqueue_children(ctx, page)
 
@@ -2997,6 +3002,7 @@ async def _read_sitemap_pages(
         # At once after the last look, so no page visited in between is missed.
         ctx.sitemap_read.set()
         ctx.before_sitemap.clear()
+        ctx.kept_links.clear()
 
 
 def _reads_sitemaps(config: CrawlConfig) -> bool:

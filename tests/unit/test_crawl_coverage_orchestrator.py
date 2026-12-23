@@ -205,6 +205,31 @@ async def test_a_page_the_sitemap_puts_nearer_brings_the_ones_behind_it_nearer(
     assert _queued(ctx) == {"b.html": 2, "c.html": 3, "d.html": 3}
 
 
+async def test_links_are_kept_for_the_sitemap_only_where_it_can_matter(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #99 review: every page's links were kept while a long sitemap is read,
+    with the same menu again for each page."""
+    pages = {"a.html": ("a.html", "menu.html"), "b.html": ("b.html", "menu.html")}
+    ctx = _site(tmp_db, {**pages, "near.html": ("near.html", "menu.html")})
+    ctx.sitemap_read.clear()
+    # One step in, as near as the sitemap puts any page.
+    near = SEED + "near.html"
+    await orchestrator._consider_url(ctx, near, depth=1, via="link", source=SEED)
+    await _learn(ctx, "a.html", via="link")
+    await _learn(ctx, "b.html", via="link")
+    for _ in range(3):
+        await _visit_next(ctx)
+
+    first, second = ctx.before_sitemap
+    assert [first.addresses, second.addresses] == [(SEED + "a.html",), (SEED + "b.html",)]
+    assert first.links[0] is second.links[0]
+
+    await _sitemap_is_read(ctx, monkeypatch, "a.html")
+    assert not ctx.before_sitemap
+    assert not ctx.kept_links
+
+
 async def test_a_redirect_to_a_page_in_the_sitemap_is_as_near_as_that_page(
     tmp_db: sqlite3.Connection,
 ) -> None:
