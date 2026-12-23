@@ -89,8 +89,6 @@ class RefusedRequest:
 # tried, bounded so a page that polls another site cannot grow it for good.
 _MAX_REFUSED = 500
 
-# What a scan that lets presses send (``Sends``) lets through. Deleting never.
-_SEND_METHODS = frozenset({"POST"})
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # How long a press's requests, and then the page they load, may take.
 _SEND_TIMEOUT_S = 10.0
@@ -103,13 +101,13 @@ class Sends:
     A course site opens a homework only after its "Continue" button has sent
     two POST requests, the second one loading the homework in the tab; with
     both refused, the scan never learned the homework's address (seen on a
-    real class, 2026-12-22). The crawl opens that address later, by itself, so
-    it misses what the site shows only in the tab that was pressed: the
-    homework's questions, and on that site every homework but the last one
-    started.
-    Reaching those would mean checking them in the tab where they opened.
+    real class, 2026-12-22). The crawl opens that address later, by itself. On
+    that site only the last homework started still opens then.
 
-    New tabs and every other write stay blocked.
+    No request of the page itself is blocked, whatever its method (PUT and
+    DELETE too) or site: the same homework asks for its question with a PUT
+    (the developer's decision, 2026-12-23). What still does not load here is a
+    page the crawl opens itself: a link's page, a new tab, another site's page.
     """
 
     #: Whether an address is on a site the scan covers.
@@ -120,7 +118,7 @@ class Sends:
     refused_write: bool = False
     #: Addresses the tab has shown since the last press, in order.
     _shown: list[str] = field(default_factory=list, repr=False)
-    #: Sent since the last press and not answered yet.
+    #: Requested since the last press, reads too, and not answered yet.
     _waiting: set[Request] = field(default_factory=set, repr=False)
 
     def new_press(self) -> None:
@@ -130,7 +128,7 @@ class Sends:
         self._waiting.clear()
 
     def let_through(self, request: Request) -> None:
-        if request.is_navigation_request():
+        if request.is_navigation_request() and request.frame.parent_frame is None:
             self.loaded_page = True
         self._waiting.add(request)
 
@@ -250,8 +248,8 @@ async def exploration_guard(
     (see the module docstring). ``submission`` lets one form submission
     through, then the reads of the page the site sends back. ``refused``,
     when given, receives what was stopped, in order (:class:`RefusedRequest`).
-    ``sends``, when given, lets the page itself send to the sites the scan
-    covers (:class:`Sends`).
+    ``sends``, when given, blocks none of the page's own requests
+    (:class:`Sends`).
     """
     blocked = 0
     popups: set[Page] = set()
@@ -323,10 +321,11 @@ async def exploration_guard(
         if (
             sends is not None
             and not popup
-            and request.method in _SEND_METHODS
-            and permitted
-            and sends.to(request.url)
-            and (not is_navigation or request.frame == page.main_frame)
+            and (
+                not is_navigation
+                or request.frame != page.main_frame
+                or (request.method not in _READ_METHODS and sends.to(request.url))
+            )
         ):
             sends.let_through(request)
             await route.fallback()

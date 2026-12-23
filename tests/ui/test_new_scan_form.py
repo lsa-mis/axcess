@@ -996,14 +996,14 @@ async def test_letting_buttons_send_is_off_and_only_offered_with_click_through(
     await page.route("**/api/scans", capture)
     await page.goto(f"{base}/app/scans/new", wait_until="networkidle")
     await _open_groups(page)
-    send = page.get_by_role("switch", name="Let the buttons it presses send to this site")
+    send = page.get_by_role("switch", name="Let the buttons it presses send anything")
     await playwright_async.expect(send).not_to_be_checked()
     await playwright_async.expect(send).to_have_accessible_description(
         re.compile("The site may act on every button Axcess presses")
     )
     await send.click()
     summary = page.get_by_role("complementary", name="What this scan will do")
-    await playwright_async.expect(summary).to_contain_text("lets buttons send to the site")
+    await playwright_async.expect(summary).to_contain_text("lets buttons send anything")
     await page.get_by_role("textbox", name="Website address", exact=True).fill(
         "https://example.com/"
     )

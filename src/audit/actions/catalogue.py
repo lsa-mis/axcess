@@ -1056,8 +1056,8 @@ class ScanChoices(ActionInput):
     )
     let_buttons_send: bool | None = _choice(
         "let_buttons_send",
-        "Let the buttons Click-Through presses send to the site, to reach pages that open only "
-        "that way. The site may act on each press. Only on a site you own or a test site.",
+        "Let the buttons Click-Through presses send anything, to reach pages that open only that "
+        "way. A press can start, change or delete things. Only on a site you own or a test site.",
     )
     keyboard_check: bool | None = _choice("skip_keyboard", "Check for keyboard traps.")
     focus_check: bool | None = _choice("skip_focus", "Check that keyboard focus is never hidden.")
@@ -1286,9 +1286,9 @@ class SignInOpen(ScanChoices):
     )
     let_buttons_send: bool | None = _sign_in_choice(
         "let_buttons_send",
-        "Let the buttons Click-Through presses send to the site, from the account of the person "
-        "signed in, to reach pages that open only that way. Only on a site you own or a test "
-        "account.",
+        "Let the buttons Click-Through presses send anything, from the account of the person "
+        "signed in, to reach pages that open only that way. A press can start, change or delete "
+        "things. Only on a site you own or a test account.",
     )
     image_text_check: bool | None = _sign_in_choice(
         "skip_ocr",

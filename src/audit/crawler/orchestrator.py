@@ -383,8 +383,8 @@ class CrawlConfig:
     interaction_max_clicks: int = 100
     interaction_max_repeated: int = 20
     interaction_max_depth: int = 5
-    # Let a pressed control send (POST) to the sites the scan covers, and load
-    # the page it asks for; that page's address joins the scan
+    # Let a pressed control send anything, and load the page it asks for on a
+    # site the scan covers; that page's address joins the scan
     # (``safety.Sends``). Off unless the person starting the scan chose it.
     interaction_sends: bool = False
     # Per-finding element screenshots. When on (default), the JS fetcher

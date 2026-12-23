@@ -100,7 +100,7 @@ class ScanFormSettings(BaseModel):
     minimize_browser: bool = False
     scan_engine: Literal["axe", "alfa", "both"]
     skip_interaction: bool
-    # Let the buttons Click-Through presses send (POST) to the site. Off
+    # Let the buttons Click-Through presses send anything. Off
     # unless chosen, and only counts when Click-Through runs.
     let_buttons_send: bool = False
     skip_keyboard: bool

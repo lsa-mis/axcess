@@ -435,7 +435,7 @@ async def test_network_writes_and_popups_are_blocked_without_affecting_other_tab
 # Cut down from a real course site (2026-12-22). Each homework has a panel with
 # its own "Continue"; that sends one request, then loads the homework in the tab
 # with a second one. The homework changes its address once it has read it. "Next"
-# there sends a PUT, and the app goes to its error page when that is refused.
+# there sends a PUT and then shows a question, or its error page when that is refused.
 _COURSE = """<!doctype html><title>Class</title><main></main><script>
   const main = document.querySelector('main');
   setTimeout(() => {
@@ -461,11 +461,27 @@ _COURSE = """<!doctype html><title>Class</title><main></main><script>
 _HOMEWORK = """<!doctype html><title>Homework</title>
 <script>
   setTimeout(() => location.replace('#/activity'), 150);
+  const draw = () => document.querySelector('h1').textContent =
+    location.hash === '#/question' ? 'Question 1' : 'Homework';
+  addEventListener('hashchange', draw);
 </script><h1>Homework</h1><button onclick="fetch('/next', {method: 'PUT'})
+  .then(() => fetch('https://elsewhere.test/draft', {method: 'DELETE', mode: 'cors'}))
+  .then(() => { location.hash = '#/question'; })
   .catch(() => { location.hash = '#/error'; })">Next</button>"""
 
 
-async def _course(browser, *, may_send, start="https://class.fixture.test/"):  # type: ignore[no-untyped-def]
+class _TextAxe(_NoopAxe):
+    """Keeps the text of every page it is asked to check."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    async def run(self, page, *args, **kwargs):  # type: ignore[no-untyped-def]
+        self.texts.append(await page.inner_text("body"))
+        return await super().run(page, *args, **kwargs)
+
+
+async def _course(browser, *, may_send, start="https://class.fixture.test/", axe=None):  # type: ignore[no-untyped-def]
     context = await browser.new_context(service_workers="block")
     sent: list[tuple[str, str]] = []
 
@@ -474,7 +490,12 @@ async def _course(browser, *, may_send, start="https://class.fixture.test/"):  #
         if request.method != "GET":
             sent.append((request.method, request.url))
         body = _HOMEWORK if "work." in request.url else _COURSE
-        await route.fulfill(status=200, content_type="text/html", body=body)
+        await route.fulfill(
+            status=200,
+            content_type="text/html",
+            headers={"access-control-allow-origin": "*"},
+            body=body,
+        )
 
     await context.route("**/*", site)
     page = await context.new_page()
@@ -482,8 +503,8 @@ async def _course(browser, *, may_send, start="https://class.fixture.test/"):  #
         await page.goto(start)
         await page.locator("button").first.wait_for()
         await page.wait_for_timeout(400)
-        probe = InteractionProbe(axe=_NoopAxe(), settle_ms=50, may_send=may_send)  # type: ignore[arg-type]
-        return sent, (await probe.run(page)).urls, page.url
+        probe = InteractionProbe(axe=axe or _NoopAxe(), settle_ms=50, may_send=may_send)  # type: ignore[arg-type]
+        return sent, await probe.run(page), page.url
     finally:
         await context.close()
 
@@ -491,8 +512,8 @@ async def _course(browser, *, may_send, start="https://class.fixture.test/"):  #
 async def test_a_button_that_may_send_reaches_the_page_it_loads(browser) -> None:  # type: ignore[no-untyped-def]
     """Both homeworks are found, at the address each opened with, and the
     probe ends on the page it started on."""
-    sent, urls, at = await _course(browser, may_send=lambda url: "fixture.test" in url)
-    works = {url for url in urls if "work." in url}
+    sent, result, at = await _course(browser, may_send=lambda url: "fixture.test" in url)
+    works = {url for url in result.urls if "work." in url}
     assert works == {f"https://work.fixture.test/open?work={work}" for work in ("Graphs", "Costs")}
     assert at == "https://class.fixture.test/"
     # Each homework is started once.
@@ -532,21 +553,31 @@ async def test_a_link_whose_address_is_only_a_script_is_pressed(browser) -> None
 
 
 async def test_nothing_is_sent_unless_it_was_chosen_or_to_another_site(browser) -> None:  # type: ignore[no-untyped-def]
-    sent, urls, _ = await _course(browser, may_send=None)
-    assert sent == [] and not any("work." in url for url in urls)
-    sent, urls, _ = await _course(browser, may_send=lambda url: "class.fixture.test" in url)
+    sent, result, _ = await _course(browser, may_send=None)
+    assert sent == [] and not any("work." in url for url in result.urls)
+    sent, result, _ = await _course(browser, may_send=lambda url: "class.fixture.test" in url)
     assert {url for _, url in sent} == {"https://class.fixture.test/start"}
-    assert not any("work." in url for url in urls)
+    assert not any("work." in url for url in result.urls)
 
 
-async def test_only_post_is_let_through_and_the_error_page_it_causes_is_not_kept(browser) -> None:  # type: ignore[no-untyped-def]
-    sent, urls, _ = await _course(
+async def test_a_question_that_a_put_opens_is_checked_where_it_opened(browser) -> None:  # type: ignore[no-untyped-def]
+    axe = _TextAxe()
+    sent, result, at = await _course(
         browser,
         may_send=lambda url: "fixture.test" in url,
         start="https://work.fixture.test/open?work=Graphs",
+        axe=axe,
     )
-    assert sent == []
-    assert not any(url.endswith("#/error") for url in urls)
+    # A request to another site is not blocked either.
+    assert sent == [
+        ("PUT", "https://work.fixture.test/next"),
+        ("DELETE", "https://elsewhere.test/draft"),
+    ]
+    assert not any(url.endswith("#/error") for url in result.urls)
+    assert any("Question 1" in text for text in axe.texts)
+    # Kept with no issue in it: the report has no other copy of the question.
+    assert [capture.path_labels for capture in result.captures] == [("Next",)]
+    assert at == "https://work.fixture.test/open?work=Graphs#/activity"
 
 
 async def test_a_button_that_opens_a_tab_reports_where_it_pointed(browser) -> None:  # type: ignore[no-untyped-def]

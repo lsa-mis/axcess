@@ -541,7 +541,7 @@ export interface NewScanPayload {
   skip_visual: boolean;
   /** Skip the form error check (WCAG 3.3.1). Off unless chosen. */
   skip_forms: boolean;
-  /** Let the buttons Click-Through presses send to the site. Off unless
+  /** Let the buttons Click-Through presses send anything. Off unless
    *  chosen; counts only when Click-Through is on. */
   let_buttons_send: boolean;
   /** Let that check send a form to the site when every field is empty, and

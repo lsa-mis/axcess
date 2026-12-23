@@ -130,9 +130,9 @@ export const SWITCHES = {
       "Axcess opens controls on each page, then checks the content they show. This makes the scan take longer. It never presses buttons named Submit, Save, Pay, or Subscribe.",
   },
   let_buttons_send: {
-    label: "Let the buttons it presses send to this site",
+    label: "Let the buttons it presses send anything",
     hint:
-      "Reaches pages that open only after a button sends something, such as an online homework after “Launch” and “Continue”. The site may act on every button Axcess presses, for example by starting a test or using up a hint. Use only on a site you own or a test site.",
+      "Reaches what opens only after a button sends something, such as an online homework after “Launch” and “Continue”. Axcess then blocks nothing a button sends, to this site or another: it can start, change, or delete things. Use only on a site you own or a test site.",
   },
   keyboard: {
     label: "Check for keyboard traps",
@@ -673,7 +673,7 @@ export const RAIL_LABELS = {
   whole_host_login: "Whole signed-in website",
   include_subdomain: "Subdomains",
   click_through: `Opens menus and pop-up windows (${CLICK_THROUGH})`,
-  click_through_sends: `Opens menus and pop-up windows, and lets buttons send to the site (${CLICK_THROUGH})`,
+  click_through_sends: `Opens menus and pop-up windows, and lets buttons send anything (${CLICK_THROUGH})`,
   keyboard: CHECK_LABEL.keyboard,
   focus: CHECK_LABEL.focus,
   markup: CHECK_LABEL.markup,

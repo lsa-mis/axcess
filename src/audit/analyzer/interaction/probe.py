@@ -1216,8 +1216,21 @@ class InteractionProbe:
             # A click that navigated is out of this probe's remit: the page
             # it landed on belongs to the crawl frontier, which owns scope,
             # robots, and rate limiting. Undo it and carry on where we were.
-            if page.url != pinned:
+            #
+            # Except a view the same document drew, when presses may send: a
+            # homework's question is blank when its address is opened by
+            # itself (a real class, 2026-12-23), so it is checked here, as a
+            # page state. Its own controls are not pressed.
+            moved = page.url != pinned
+            if moved:
                 self._keep_address(page, budget)
+            drawn_here = (
+                moved
+                and budget.sends is not None
+                and not budget.sends.loaded_page
+                and page.url.split("#")[0] == pinned.split("#")[0]
+            )
+            if moved and not drawn_here:
                 log.info(
                     "interaction.clicked",
                     control=label[:60],
@@ -1236,7 +1249,7 @@ class InteractionProbe:
 
             with _timed(budget, "page_hash"):
                 after_hash = await page.evaluate(_DOM_HASH_JS)
-            if before_hash == after_hash:
+            if before_hash == after_hash and not moved:
                 log.info(
                     "interaction.clicked",
                     control=label[:60],
@@ -1285,8 +1298,9 @@ class InteractionProbe:
                 await self._collect(page, budget, found, label, state_key)
             # Only states that held something new are worth keeping: a state
             # nothing was found in is real coverage, but no finding points at
-            # it, so nothing would ever ask the inspector to show it.
-            if len(found) > before_found:
+            # it, so nothing would ever ask the inspector to show it. A view
+            # that opens nowhere else is kept: a person still has to review it.
+            if len(found) > before_found or drawn_here:
                 # Before the nested sweep and before any dialog is dismissed:
                 # this is the only moment the revealed element is on screen.
                 with _timed(budget, "screenshots"):
@@ -1323,6 +1337,9 @@ class InteractionProbe:
                 new_violations=len(found) - before_found,
                 **tried,
             )
+            if drawn_here:
+                await self._restore(page, budget, pinned)
+                return True
 
             # Whatever this click opened may itself contain controls. Only
             # those: fresh_only keeps the descent inside what appeared.

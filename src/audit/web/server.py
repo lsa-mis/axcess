@@ -6289,7 +6289,7 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
                 "Opens menus, tabs and dialogs, then runs "
                 f"{_state_rule_checks(cfg)} on each {CLICK_THROUGH_STATE}."
                 + (
-                    " This scan let the buttons it pressed send to the site, to reach pages "
+                    " This scan let the buttons it pressed send anything, to reach pages "
                     "that open only that way."
                     if flag("interaction_sends", default=False)
                     else ""
