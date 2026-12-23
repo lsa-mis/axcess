@@ -309,6 +309,7 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
 from audit import coverage_matrix, evaluation
+from audit.analyzer.alfa_evidence import NOT_SAVED
 from audit.blob_store import BlobStore
 from audit.db.reports import ScanCoverage, scan_coverage
 from audit.exports import interaction_coverage
@@ -515,7 +516,9 @@ _AGENT_COLUMN_HELP: dict[str, str] = {
     "scanned_click_to_show": "The control clicked to show the element.",
     "scanned_element": "The element in words. For an image: where it is on the page.",
     "scanned_element_locator": "A CSS selector, or an XPath for the rule check (Alfa).",
-    "scanned_element_code": f"HTML, up to {MAX_SNIPPET_CHARS} characters.",
+    # "three dots", because a screen reader can skip the sign itself.
+    "scanned_element_code": f"HTML, up to {MAX_SNIPPET_CHARS} characters. For the rule check "
+    f"(Alfa), three dots ({NOT_SAVED}) stand for code the scan did not save.",
     "scanned_detail": f"What the check reported, up to {MAX_REPORT_CHARS} characters.",
     "scanned_image_url": "inline-svg:// means a drawing in the page code, with no file.",
 }
@@ -1081,6 +1084,20 @@ def _help_url(issue: _Issue) -> str:
     return str(issue.meta.get("help_url") or issue.row.help_url or "")
 
 
+def _level_words(issue: _Issue) -> str:
+    """The WCAG level, or "Best practice", with why when the row names a criterion.
+
+    A WCAG 2.1 scan can find a problem with a criterion that is new in WCAG
+    2.2. Its row names the criterion and can say Critical, so without the
+    reason it reads as a failure of the version the scan checked.
+    """
+    if issue.level:
+        return f"WCAG {issue.level}"
+    if issues_mod.wcag21_note(issue.row):
+        return f"Best practice: WCAG 2.1 does not require {issue.row.wcag_sc}"
+    return "Best practice"
+
+
 def _what_is_wrong(issue: _Issue) -> str:
     """The card's description, or the rule's own, never text a page wrote.
 
@@ -1091,7 +1108,9 @@ def _what_is_wrong(issue: _Issue) -> str:
     """
     authored = issue.meta.get("what_happening")
     if authored:
-        return _own(authored)
+        # The card is the same in every report. Whether the scan's WCAG
+        # version has the criterion is not, so the note is added here.
+        return " ".join(filter(None, (_own(authored), issues_mod.wcag21_note(issue.row))))
     return "" if issue.row.pipeline == "alfa" else _own(issue.row.description)
 
 
@@ -1319,7 +1338,7 @@ def _notes(issue: _Issue) -> str:
     a reader can tell which note is about which place.
     """
     check = _CHECK_LABEL.get(issue.row.pipeline, issue.row.pipeline)
-    level = f"WCAG {issue.level}" if issue.level else "Best practice"
+    level = _level_words(issue)
     parts = [f"{issue.issue_id} · {check} · {level}"]
     for number, place in enumerate(issue.places[:TESTER_PLACES], start=1):
         if place.notes:
@@ -1989,9 +2008,20 @@ def _fill_summary(
         letter = _COL[name]
         return f"'{LSA_SHEET_ISSUES}'!${letter}${_FIRST_ROW}:${letter}${_LAST_COUNTED_ROW}"
 
+    names = rows_of("Accessibility Issues identified")
+
+    def named(column: str, wanted: str) -> str:
+        """The rows that say ``wanted`` in ``column``, of those with a name.
+
+        "All issues" counts names. A tester can fill in an empty row in any
+        order, and a severity chosen before the name counted with no issue to
+        count it for: 0 issues, 1 Blocker and -1 not chosen yet.
+        """
+        return f'=COUNTIFS({rows_of(column)},"{wanted}",{names},"<>")'
+
     texts = {cell.coordinate: cell.text for cell in reference.cells}
     heading(5, "Severity")
-    count(6, "All issues", f"=COUNTA({rows_of('Accessibility Issues identified')})", total=None)
+    count(6, "All issues", f"=COUNTA({names})", total=None)
     for r, (source, fill) in enumerate(
         zip(_SEVERITY_ROWS, (_PINK, _PINK, _YELLOW, _YELLOW, _PALE_GREEN), strict=True), start=7
     ):
@@ -2000,20 +2030,20 @@ def _fill_summary(
         count(
             r,
             level.split(maxsplit=1)[1],
-            f'=COUNTIF({rows_of("Severity")},"{level}")',
+            named("Severity", level),
             total=6,
             fill=fill,
         )
     count(12, "Not chosen yet", "=$B$6-SUM(B7:B11)", total=6)
 
     heading(13, "Category")
-    count(14, "Issues with a category", f"=COUNTA({rows_of('Category')})", total=None)
+    count(14, "Issues with a category", named("Category", "<>"), total=None)
     categories = [texts[f"{get_column_letter(column)}4"] for column in range(2, 12)]
     for r, category in enumerate(categories, start=15):
         count(
             r,
             category,
-            f'=COUNTIF({rows_of("Category")},"{category}")',
+            named("Category", category),
             total=14,
             fill=_PALE_GREEN,
         )

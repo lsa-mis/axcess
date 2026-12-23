@@ -252,9 +252,29 @@ def test_element_html_is_what_the_page_wrote() -> None:
     # Not such JSON: another check's HTML, or a record cut short.
     assert element_html("<p>Hello</p>") == "<p>Hello</p>"
     assert element_html(link[:-5]) == link[:-5]
-    assert element_html('{"type":"element","name":"button","attributes":{"invalid":true}}') == (
-        "<button></button>"
+
+
+def test_element_html_marks_what_the_record_does_not_hold() -> None:
+    """A record is a summary: a link with words must not read as an empty one."""
+    # The runner keeps at most two attributes, and nothing inside the element.
+    link = (
+        '{"type":"element","path":"/html[1]/body[1]/a[1]","name":"a","attributes":'
+        '[{"name":"class","value":"nav"},{"name":"href","value":"/about"}]}'
     )
+    assert element_html(link) == '<a class="nav" href="/about" …>…</a>'
+    # An image holds nothing, so only its attributes can be missing.
+    image = '{"type":"element","name":"img","attributes":[{"name":"src","value":"a.png"}]}'
+    assert element_html(image) == '<img src="a.png" …>'
+    assert element_html(f"[{link},{image}]") == (
+        '<a class="nav" href="/about" …>…</a> <img src="a.png" …>'
+    )
+    assert element_html('{"type":"element","name":"button","attributes":{"invalid":true}}') == (
+        "<button …>…</button>"
+    )
+    # An older record has every attribute and the element's own words. It says
+    # nothing of the elements inside it: this link can hold an image.
+    logo = '{"type":"element","name":"a","attributes":[{"name":"href","value":"/"}],"text":""}'
+    assert element_html(logo) == '<a href="/">…</a>'
 
 
 def test_unknown_structured_target_is_compact_and_known_text_stays_readable() -> None:
