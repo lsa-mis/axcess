@@ -85,6 +85,10 @@ async def test_back_returns_to_the_form_as_it_was_left(
     await page.get_by_role("link", name="Start a new scan").first.click()
     await expect(_address(page)).to_have_value("")
     await expect(checks).to_have_attribute("aria-expanded", "false")
+    # Back to it, with no group open: in a small window the box is out of sight here too.
+    await _leave(page)
+    await _back(page)
+    await expect(page.locator("#main")).to_be_focused()
 
 
 async def test_back_from_the_scan_it_started_returns_to_the_form(
@@ -181,6 +185,7 @@ async def test_back_between_the_tabs_returns_to_what_was_entered_in_each(
     await expect(public).to_be_focused()
     await page.go_forward()
     await expect(_depth(page)).to_have_value("4")
+    await expect(sign_in).to_be_focused()
 
     # Left for another page: the confirmation has to be given again.
     await _leave(page)

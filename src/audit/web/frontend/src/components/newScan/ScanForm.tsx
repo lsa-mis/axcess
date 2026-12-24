@@ -181,10 +181,12 @@ export default function ScanForm({
             preview={preview}
             error={urlError}
             afterSignIn={policy.mode === "login"}
-            // Not after Back to open groups. The reader is further down then, and
-            // the box, out of sight, would take what they type next (SC 2.4.7
-            // Focus Visible, Level AA). Focus stays on the main content.
-            autoFocus={open.size === 0}
+            // Not after Back. The form is as it was left, and so is the place on
+            // the page: the box can be out of sight further up, and would take
+            // what the reader types next (SC 2.4.7 Focus Visible, Level AA).
+            // Focus goes to the main content, as after Back to any page
+            // (AppShell), and between the tabs to the tab (NewScan.tsx).
+            autoFocus={!groupsLeftOpen.has(entry)}
             inputRef={urlInputRef}
           >
             {showStartAt && (

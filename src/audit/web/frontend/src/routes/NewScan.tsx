@@ -201,9 +201,10 @@ export default function NewScanRoute() {
     );
     setErrors([]);
     // Focus goes to the tab when nothing has it (SC 2.4.3 Focus Order, Level A):
-    // the box that had it went with the other tab's form, and with a group left
-    // open this form's box does not take it (ScanForm).
-    if (document.activeElement === document.body) {
+    // the box that had it went with the other tab's form, and after Back this
+    // form's box does not take it (ScanForm). It does not stay on the tab left.
+    const at = document.activeElement;
+    if (at === document.body || at?.getAttribute("role") === "tab") {
       document.getElementById(scanTabId(mode))?.focus({ preventScroll: true });
     }
   }, [mode, location.key]);
