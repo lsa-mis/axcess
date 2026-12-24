@@ -445,7 +445,9 @@ merge.
 - Searching a report's images with text now looks only at that report's own
   pages. It also matched the alt text and the address the same file has in
   other reports.
-- Screenshots appear faster when Axcess keeps many reports.
+- **Pages visited** sorts a large report by **Issue occurrences** at once. It
+  took ten seconds for 2,520 pages. Screenshots also appear faster when Axcess
+  keeps many reports.
 - Page inspector: a page state whose name is very long opens. Axcess said that
   the report had no saved copy of it.
 - Rule check (axe): a page that loads axe itself is checked with Axcess's own

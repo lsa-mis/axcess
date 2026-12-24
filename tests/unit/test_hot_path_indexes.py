@@ -19,6 +19,7 @@ from collections.abc import Callable
 import pytest
 
 from audit.db import queue
+from audit.web.pages_queries import list_scan_pages
 from audit.web.program_access import picture_is_shown
 from audit.web.server import _public_report_has_screenshot
 
@@ -81,6 +82,14 @@ def test_screenshot_hash_lookup_is_indexed(
     plan = _plan_of(tmp_db, lambda: lookup(tmp_db, "0" * 64))
     assert "idx_a11y_screenshot (screenshot_hash=?)" in plan
     assert "idx_a11y_before_screenshot (before_screenshot_hash=?)" in plan
+
+
+def test_pages_list_counts_by_page(tmp_db: sqlite3.Connection) -> None:
+    """By report, the count of each page would read the rows of all the others."""
+    plan = _plan_of(tmp_db, lambda: list_scan_pages(tmp_db, 1, sort="occurrences_desc"))
+    counts = [step for step in plan.split(" | ") if step.startswith(("search a ", "search d "))]
+    assert len(counts) == 2
+    assert all(step.endswith("(page_id=?)") for step in counts), counts
 
 
 def test_findings_grouped_by_rule_is_covered(tmp_db: sqlite3.Connection) -> None:
