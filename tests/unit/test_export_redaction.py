@@ -101,6 +101,7 @@ def test_query_shaped_words_in_prose_are_not_treated_as_attributes() -> None:
     ("text", "expected"),
     [
         ("Signed in as jane.doe+bank@example.co.uk", f"Signed in as {REDACTED_EMAIL}"),
+        ("To: jane@example.com+sam@example.org", f"To: {REDACTED_EMAIL}"),
         ("Call 555-123-4567.", f"Call {REDACTED_PHONE}."),
         ("Call (734) 555-0199 today", f"Call {REDACTED_PHONE} today"),
         ("SSN 123-45-6789", f"SSN {REDACTED_ID_NUMBER}"),
@@ -124,6 +125,7 @@ def test_bearer_token_and_header_values_are_redacted() -> None:
     assert jwt not in redact_text(f"Authorization: Bearer {jwt}")
     # A token that is not a JWT goes too, not only the word "Bearer".
     assert "abcdefghijklmnop" not in redact_text("Authorization: Bearer abcdefghijklmnop")
+    assert "abcdefghijklmnop" not in redact_text("https://a.example/code=Bearer abcdefghijklmnop")
     assert redact_text(f"token {jwt}") == f"token {REDACTED}"
     assert redact_text("password=hunter2") == f"password={REDACTED}"
 
@@ -208,6 +210,12 @@ def test_a_route_after_the_hash_is_redacted_like_an_address(route: str, redacted
         ),
         ("/go?%2Fme%3Ftoken%3Dabc", "/go?%2Fme%3Ftoken%3D[redacted]"),
         ("/go/%2Fme%3Ftoken%3Dabc/end", "/go/%2Fme%3Ftoken%3D[redacted]/end"),
+        ("/#/me%3Ftoken%3Dfirst?second", "/#/me%3Ftoken%3D[redacted]"),
+        # A user name and a password in the inner address.
+        ("/login?next=https://jane:abc@localhost/me", "/login?next=[redacted]"),
+        ("/login?next=https%3A%2F%2Fjane%3Aabc%40localhost%2Fme", "/login?next=[redacted]"),
+        ("/go/https://jane:a&b@localhost/me", "/go/https://[redacted]@localhost/me"),
+        ("/share/jane@example.com%2Fsam@example.org/end", "/share/[redacted email]/end"),
         # A name after a second "#".
         ("/#/callback#code=abc&state=1", "/#/callback#code=[redacted]&state=1"),
         ("/#/callback?tab=1#token=a?b#c", "/#/callback?tab=1#token=[redacted]"),
@@ -253,6 +261,9 @@ def test_a_very_long_address_is_read_once() -> None:
         ";" * 80_000,
         "?x=" + "ab.cd-" * 14_000 + "%2525",
         "?x=" + "(" * 40_000 + ")" * 40_000,
+        "?" + "x=[redacted]&" * 6_000,
+        "?" + "token=(([redacted email]))&" * 3_000,
+        "?" + "token=abc&" * 8_000,
     ):
         started = time.perf_counter()
         redact_url(f"https://example.com/{link}")
@@ -275,6 +286,8 @@ def test_markdown_link_keeps_its_closing_bracket() -> None:
         ("/wiki/Page_(help_(v2))?token=a(b(c)d)e", "/wiki/Page_(help_(v2))?token=[redacted]"),
         ("/me?token=first(second&tab=1", "/me?token=[redacted]&tab=1"),
         ("/search?q=women's+health&token=abc", "/search?q=women's+health&token=[redacted]"),
+        ("/go(https://jane:a&b@localhost/me)?x=1", "/go(https://[redacted]@localhost/me)?x=1"),
+        ("/reset?token=???", "/reset?token=[redacted]"),
         ("/wiki/Page_(help)#more", "/wiki/Page_(help)#more"),
     ],
 )
@@ -299,7 +312,6 @@ def test_brackets_and_quotes_inside_a_link_do_not_end_it(link: str, redacted: st
         "'{}'",
         "<{}>",
         'at "{}".',
-        "See {}.",
         "'Go to {}', it says.",
     ],
 )

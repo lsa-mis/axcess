@@ -105,17 +105,29 @@ REDACTION_CSV_VALUE = "Redacted (best effort)"
 
 # --- Text patterns ---------------------------------------------------------
 
-_LINK_START = re.compile(r"https?://", re.IGNORECASE)
-# What can end a link in a text. :func:`_link_end` tells when a bracket or a
-# single quote does.
-_LINK_STOP = re.compile(r"[\s\"'<>()\[\]]")
+# A URL ends at whitespace, a quote, an angle bracket, or the brackets that
+# close a Markdown link, so "[text](https://x/?a=1)" keeps its ")". A bracket or
+# a quote can be a part of a URL too: :func:`_redact_whole_links` reads on.
+_URL = re.compile(r"https?://[^\s\"'<>()\[\]]+", re.IGNORECASE)
+_URL_START = re.compile(r"https?://", re.IGNORECASE)
+# A marker is one piece here, although it has brackets and may have spaces.
+_MARKER = r"\[redacted[A-Za-z ]*\]"
+_URL_STOP = re.compile(rf"{_MARKER}|[\s\"'<>()\[\]]")
+# A text that is a URL and nothing else, such as a cell of a table. The second
+# "+" keeps this to one read: a "[" can match both ways.
+_ONLY_A_URL = re.compile(rf"https?://(?:{_MARKER}|[^\s\"<>])++", re.IGNORECASE)
 _BRACKET = re.compile(r"[()\[\]]")
 _OPENS = {")": "(", "]": "["}  # A closing bracket, and the one that opens it.
-# A text that is a link and nothing else, such as a cell of a table.
-_ONLY_A_LINK = re.compile(r"https?://[^\s\"<>]+", re.IGNORECASE)
-# From the first character an address can have, not from each "." or "-" in
-# it, so a long value without an "@" is read once.
-_EMAIL = re.compile(r"(?i)(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
+# What is left of a value once its secret is gone: the marker, and the brackets
+# or quotes around it.
+_NOTHING_LEFT = re.compile(rf"(?:{_MARKER}|[()\[\]'])*+")
+# A user name or a password in a URL that is a part of another one.
+_USER_INFO = re.compile(r"://[^\s\"'<>()\[\]/?#]+@")
+# From the first character an email address can have, not again from each "."
+# or "-" in it, so a long value without an "@" is read once. Addresses joined
+# by such a character ("a@x.org+b@x.org") are one match. A sign before the first
+# one is not a part of it.
+_EMAIL = re.compile(r"(?i)(?<![A-Z0-9._%+-])([.%+-]*+)(?:[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b)+")
 _SSN = re.compile(r"(?<![\d-])\d{3}-\d{2}-\d{4}(?![\d-])")
 _PHONE = re.compile(
     r"(?<![\d.-])(?:\+?1[ .-]?)?(?:\(\d{3}\)\s?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\d|[.-]\d)"
@@ -272,25 +284,12 @@ def _redact_patterns(text: str) -> str:
     result = _BEARER.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
     result = _HEADER.sub(lambda m: f"{m.group(1)}{REDACTED}", result)
     result = _JWT.sub(REDACTED, result)
-    result = _EMAIL.sub(REDACTED_EMAIL, result)
+    result = _EMAIL.sub(rf"\1{REDACTED_EMAIL}", result)
     result = _UUID.sub(REDACTED_ID, result)
     result = _SSN.sub(REDACTED_ID_NUMBER, result)
     result = _CARD_CANDIDATE.sub(_redact_card, result)
     result = _PHONE.sub(REDACTED_PHONE, result)
     return _TOKEN_CANDIDATE.sub(_redact_token, result)
-
-
-def _cut_named_secret(part: str) -> str:
-    """One part of an address, up to its first secret: "token=..." to "token=[redacted]".
-
-    The secret goes on to the end of the part, because a "?" or a "#" can be a
-    character of it.
-    """
-
-    for name in _NAME_IN_ADDRESS.finditer(part):
-        if name.end() < len(part) and is_sensitive_key(_NESTED_PERCENT.sub("%", name[1])):
-            return part[: name.end()] + REDACTED
-    return part
 
 
 def _redact_query(query: str) -> str:
@@ -304,27 +303,22 @@ def _redact_query(query: str) -> str:
     parts = []
     for part in query.split("&"):
         name, sep, value = part.partition("=")
-        # As it reads when decoded, also when it was encoded more than once.
-        readings = {unquote_plus(value), unquote_plus(_NESTED_PERCENT.sub("%", value))}
         if not sep:
-            part = _redact_patterns(part)
-        elif value and (
-            is_sensitive_key(name) or any(_redact_patterns(text) != text for text in readings)
-        ):
-            part = f"{name}={REDACTED}"
-        parts.append(_cut_named_secret(part))
+            parts.append(_redact_patterns(part))
+            continue
+        decoded = unquote_plus(value)
+        # A link copied out of element code separates its parts with
+        # "&amp;", which leaves "amp;" on the front of the next name.
+        key = name[4:] if name[:4].lower() == "amp;" else name
+        if value and (is_sensitive_key(key) or _redact_patterns(decoded) != decoded):
+            parts.append(f"{name}={REDACTED}")
+        else:
+            parts.append(part)
     return "&".join(parts)
 
 
-def redact_url(url: str) -> str:
-    """Keep a link usable for finding the page, without its secrets.
-
-    The scheme, host and path stay, so the developer can open the page
-    template. Removed: a user name or password before the host, secret or
-    identifying query values, a fragment that carries values (a sign-in
-    callback's ``#access_token=``), and identifiers inside the path, such as
-    an email address or a record's UUID (``/orders/[redacted ID]/edit``).
-    """
+def _redact_url_values(url: str) -> str:
+    """The first step of :func:`redact_url`: the host, and each value by itself."""
 
     match = re.match(r"(?i)^(https?://)([^/?#]*)(.*)$", url)
     if match is None:
@@ -336,15 +330,65 @@ def redact_url(url: str) -> str:
         authority = f"{REDACTED}@{authority.rsplit('@', 1)[1]}"
     path, hash_sep, fragment = rest.partition("#")
     path, query_sep, query = path.partition("?")
-    path = _PATH_PART.sub(lambda part: _cut_named_secret(part[0]), _redact_patterns(path))
+    path = _redact_patterns(path)
     if query_sep:
         query = _redact_query(query)
     if hash_sep:
         fragment = _redact_query(fragment) if "=" in fragment else _redact_patterns(fragment)
-        # "#/me/jane@example.com?tab=2" is an address too, on a site that keeps
-        # its pages there, so each side of the "?" is read again by itself.
+        # "#/me?token=..." is an address too, on a site that keeps its pages
+        # there, so each side of the "?" is read again by itself. Second,
+        # because a "?" can also be a part of a secret, which is gone by now.
         fragment = "?".join(_redact_query(part) for part in fragment.split("?"))
     return f"{scheme}{authority}{path}{query_sep}{query}{hash_sep}{fragment}"
+
+
+def _redact_part(part: str) -> str:
+    """One part of a URL, such as "next=/me?token=abc", without the secrets inside it.
+
+    A secret goes on to the end of the part, because a "?" or a "#" can be a
+    character of it.
+    """
+
+    name, sep, value = part.partition("=")
+    # As it reads when decoded, also when it was encoded more than once.
+    text = unquote_plus(_NESTED_PERCENT.sub("%", value))
+    if _USER_INFO.search(text) or ("%" in value and _redact_patterns(text) != text):
+        return f"{name}{sep}{REDACTED}"
+    for inner in _NAME_IN_ADDRESS.finditer(part):
+        if is_sensitive_key(_NESTED_PERCENT.sub("%", inner[1])) and not _NOTHING_LEFT.fullmatch(
+            part, inner.end()
+        ):
+            return part[: inner.end()] + REDACTED
+    return part
+
+
+def _redact_inner_secrets(url: str) -> str:
+    """The second step of :func:`redact_url`: what a path, a value or a fragment holds."""
+
+    link, hash_sep, fragment = url.partition("#")
+    path, query_sep, query = link.partition("?")
+    path = _USER_INFO.sub(f"://{REDACTED}@", path)
+    path = _PATH_PART.sub(lambda part: _redact_part(part[0]), path)
+    query, fragment = ("&".join(map(_redact_part, text.split("&"))) for text in (query, fragment))
+    return f"{path}{query_sep}{query}{hash_sep}{fragment}"
+
+
+def redact_url(url: str) -> str:
+    """Keep a link usable for finding the page, without its secrets.
+
+    The scheme, host and path stay, so the developer can open the page
+    template. Removed: a user name or password before the host, secret or
+    identifying query values, a fragment that carries values (a sign-in
+    callback's ``#access_token=``), and identifiers inside the path, such as
+    an email address or a record's UUID (``/orders/[redacted ID]/edit``).
+
+    Then the same inside a part of the link: a secret with a name in the path
+    (``;jsessionid=``) or after a second "#", and what a link has that is a
+    value of this one (``?next=%2Fme%3Ftoken%3Dabc``). This comes second, so it
+    can only hide more.
+    """
+
+    return _redact_inner_secrets(_redact_url_values(url))
 
 
 def _count_bracket(bracket: str, opened: Counter[str]) -> bool:
@@ -359,22 +403,23 @@ def _count_bracket(bracket: str, opened: Counter[str]) -> bool:
     return True
 
 
-def _link_end(text: str, start: int, around: Counter[str]) -> int:
-    """Where the link that starts at ``start`` ends in a text.
+def _url_end(text: str, start: int, around: Counter[str]) -> int:
+    """Where the URL that starts at ``start`` ends in a text.
 
     Whitespace, a double quote or an angle bracket ends it. So does the mark
-    that closes one from before the link: the ")" of "[text](https://x/?a=1)",
+    that closes one from before the URL: the ")" of "[text](https://x/?a=1)",
     where ``around`` counts the brackets that are open, or a single quote when
-    one stands right before the link. Any other bracket or single quote is a
-    part of it: "?ids[]=1&token=a(b)c", "?q=women's+health". The punctuation of
-    a sentence at its end is not.
+    one stands right before the URL. Any other bracket or single quote is a
+    part of it: "?ids[]=1&token=a(b)c", "?q=women's+health".
     """
 
     in_quotes = text[max(start - 1, 0) : start] == "'"
     inside: Counter[str] = Counter()
     end = len(text)
-    for stop in _LINK_STOP.finditer(text, start):
+    for stop in _URL_STOP.finditer(text, start):
         mark = stop[0]
+        if len(mark) > 1:
+            continue
         if _BRACKET.match(mark):
             ends = not _count_bracket(mark, inside) and around[_OPENS[mark]] > 0
         else:
@@ -382,25 +427,40 @@ def _link_end(text: str, start: int, around: Counter[str]) -> int:
         if ends:
             end = stop.start()
             break
-    return start + len(text[start:end].rstrip("'.,;:!?"))
+    # A single quote at the end closes one from earlier in the sentence.
+    url = text[start:end].rstrip(".,;:!?")
+    return start + len(url.rstrip("'")) if url.endswith("'") else end
 
 
-def _redact_links(text: str) -> str:
-    """Redact every link in a text."""
+def _redact_whole_links(text: str) -> str:
+    """Take the second step of :func:`redact_url` for every link in a text."""
 
-    if _ONLY_A_LINK.fullmatch(text):
-        return redact_url(text)
+    if _ONLY_A_URL.fullmatch(text):
+        return _redact_inner_secrets(text)
     done: list[str] = []
     around: Counter[str] = Counter()
     position = 0
-    while (link := _LINK_START.search(text, position)) is not None:
+    while (link := _URL_START.search(text, position)) is not None:
         before = text[position : link.start()]
         for bracket in _BRACKET.findall(before):
             _count_bracket(bracket, around)
-        end = _link_end(text, link.start(), around)
-        done += [before, redact_url(text[link.start() : end])]
+        end = _url_end(text, link.start(), around)
+        done += [before, _redact_inner_secrets(text[link.start() : end])]
         position = end
     return "".join([*done, text[position:]])
+
+
+def _redact_plain(text: str) -> str:
+    """Redact links, then identifiers and secrets, in text that is not code.
+
+    The first step of :func:`redact_url` stops at a bracket or a quote, because
+    a URL in brackets inside another one, "https://a/x(https://me:pw@b/)", has
+    a user name of its own. The second step reads the whole link, and comes
+    last, so it can only hide more.
+    """
+
+    result = _URL.sub(lambda url: _redact_url_values(url[0]), text)
+    return _redact_whole_links(_redact_patterns(result))
 
 
 def _redact_attribute(match: re.Match[str]) -> str:
@@ -501,7 +561,7 @@ def redact_text(text: str) -> str:
         result = _BRACKET_ATTRIBUTE.sub(_redact_bracket_attribute, result)
     if '"name' in result and '"value' in result:
         result = _JSON_ATTRIBUTE.sub(_redact_json_attribute, result)
-    return _redact_patterns(_redact_links(result))
+    return _redact_plain(result)
 
 
 def _is_structured(value: str) -> bool:
@@ -828,17 +888,14 @@ def _redact_formula(formula: str, redactor: _Redactor) -> str:
     nothing a working formula holds.
     """
 
-    def outside(part: str) -> str:
-        return _redact_patterns(_redact_links(part))
-
     out: list[str] = []
     position = 0
     for match in _FORMULA_STRING.finditer(formula):
-        out.append(outside(formula[position : match.start()]))
+        out.append(_redact_plain(formula[position : match.start()]))
         literal = redactor.text(match.group(1).replace('""', '"'))
         out.append('"' + literal.replace('"', '""') + '"')
         position = match.end()
-    out.append(outside(formula[position:]))
+    out.append(_redact_plain(formula[position:]))
     return "".join(out)
 
 
