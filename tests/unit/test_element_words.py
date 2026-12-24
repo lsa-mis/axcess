@@ -41,6 +41,9 @@ from audit.element_words import (
         ("<p>Comments <textarea>My loan was declined</textarea> Optional</p>", "Comments Optional"),
         ("<div role='textbox'><p>My loan was declined</p></div>", "Text field"),
         ('<div contenteditable=""><p>My loan was declined</p></div>', "Text field"),
+        # A role can be a list, for browsers that do not know the first one.
+        ('<div role="searchbox textbox"><p>My loan was declined</p></div>', "Text field"),
+        ('<div role="group TextBox" aria-label="Your comments">My loan</div>', "Your comments"),
         ('<p contenteditable="false">Partners</p>', "Partners"),
         # Nor for what the field is in. An editor holds tags like its own.
         (
@@ -53,6 +56,7 @@ from audit.element_words import (
             "Write to us",
         ),
         ('<form><p contenteditable="true"><img alt="My loan"></p></form>', "Form"),
+        ('<div>Notes <p role="textbox searchbox">My loan</p> <b>Send</b></div>', "Notes Send"),
         ('<p>Find <input role="searchbox"> a person</p>', "Find a person"),
         ('<div><script>write("<textarea>")</script>Hi</div>', "Hi"),
         # With no words, what it is. Never its class, ID or address.
@@ -193,7 +197,7 @@ def test_a_long_title_ends_after_a_whole_word() -> None:
             {
                 "type": "element",
                 "name": "div",
-                "attributes": [{"name": "role", "value": "textbox"}],
+                "attributes": [{"name": "role", "value": "searchbox textbox"}],
                 "text": "My loan",
             },
             "Text field",
@@ -203,6 +207,23 @@ def test_a_long_title_ends_after_a_whole_word() -> None:
 def test_an_elements_title_from_what_alfa_recorded(recorded: object, title: str) -> None:
     """Alfa saves no code, so its JSON is all there is to read."""
     assert element_title(json.dumps(recorded), "") == title
+
+
+@pytest.mark.parametrize(
+    ("selector", "code", "title"),
+    [
+        ("p", "<p>My loan</p>", "Paragraph"),
+        ("h2", '<h2 aria-label="My loan" title="My loan">My loan</h2>', "Heading level 2"),
+        ("div", "<div>My loan</div>", "Part of the page"),
+        ("img", '<img src="loan.png" alt="My loan">', "Image"),
+        ('{"type": "text", "data": "My loan"}', "", "Text"),
+        ('{"type": "element", "name": "h3", "text": "My loan"}', "", "Heading level 3"),
+        ('{"type": "document"}', "", "The whole page"),
+    ],
+)
+def test_an_element_in_a_field_is_named_by_what_it_is(selector: str, code: str, title: str) -> None:
+    """All its words may be somebody's. The saved page says when (``test_typed_text.py``)."""
+    assert element_title(selector, code, typed=True) == title
 
 
 def test_a_locator_that_starts_with_a_bracket_is_not_alfas_json() -> None:

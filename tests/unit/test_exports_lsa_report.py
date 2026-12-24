@@ -1358,6 +1358,24 @@ def test_an_elements_words_are_redacted_where_they_name_its_problem(
     assert not [cell.coordinate for _sheet, cell in _cells(book) if _EMAIL in str(cell.value)]
 
 
+def test_a_problem_is_not_named_by_what_somebody_typed(tmp_db: sqlite3.Connection) -> None:
+    """A link in an editor does not say in its own code that it is in one. The saved
+    page does. Its words stood over its code as the problem's name (2026-12-24)."""
+    scan_id, _numbers = _links_with_problems(tmp_db)
+    editor = f'<div role="textbox"><a class="ask" href="/">Ask {_EMAIL}</a></div>'
+    tmp_db.execute(
+        "UPDATE pages SET rendered_html = ? WHERE scan_id = ?",
+        (gzip.compress(editor.encode()), scan_id),
+    )
+    book = _book(_render(tmp_db, scan_id))
+    [sheet] = _issue_sheets(book)
+    assert [(place["Title"], place["Repeats"]) for place in _places(book, sheet)][:2] == [
+        ("Links in the menu", 2),
+        ("Link", 1),
+    ]
+    assert "\n2. “Link”, 1 repeat\n" in _overview(book)[0]["Page Link / Locations"]
+
+
 # --- AI agent data -----------------------------------------------------------
 
 

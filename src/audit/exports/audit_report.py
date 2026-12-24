@@ -72,6 +72,7 @@ from audit.labels import (
 )
 from audit.occurrence_reviews import ScanReviews
 from audit.repeat_groups import TEXT_IN_IMAGE
+from audit.typed_text import typed_findings
 from audit.web import issues as issues_mod
 from audit.web.image_inventory import SavedImage, images_on_page
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
@@ -288,7 +289,8 @@ class IssueLocation:
     html_snippet: str | None = None
     # What the element says, or the image: a name for the place where no person
     # gave it a title. The page's own text, and in a redacted export read from
-    # the redacted copy. See ``audit.element_words``.
+    # the redacted copy. See ``audit.element_words``, and ``audit.typed_text`` for
+    # what it leaves out.
     words: str = ""
     # What the check reported about this place, whole and on one line.
     # ``detail`` is the same text cut to fit a sentence of the written report
@@ -1665,6 +1667,7 @@ def _locations_for_ids(
             """,  # noqa: S608, placeholders are int-only
             tuple(sample),
         ).fetchall()
+        typed = typed_findings(conn, sample)
         # "axe:image-alt", with or without an outcome after it.
         rule = row.issue_key.partition(":")[2].partition(":")[0]
         for raw in db_rows:
@@ -1715,7 +1718,9 @@ def _locations_for_ids(
                     )
                     or None,
                     words=element_title(
-                        str(saved["target_selector"] or ""), str(saved["html_snippet"] or "")
+                        str(saved["target_selector"] or ""),
+                        str(saved["html_snippet"] or ""),
+                        typed=r["finding_id"] in typed,
                     ),
                     report=report or None,
                     messages=messages,

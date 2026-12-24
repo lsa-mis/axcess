@@ -573,19 +573,31 @@ def get_page_evidence(
     return {"page": dict(page), "a11y_findings": findings, "image_occurrences": images}
 
 
-def saved_copy(conn: sqlite3.Connection, page_id: int) -> tuple[bytes, str] | None:
+def saved_copy(
+    conn: sqlite3.Connection, page_id: int, state_key: str = ""
+) -> tuple[bytes, str] | None:
     """The page as the scan read it, and the address it was read at.
+
+    With ``state_key``, as it was in that page state.
 
     None if it was not kept, or is damaged. ``gzip`` raises any of the three
     below, by where the damage is.
     """
     row = conn.execute(
-        "SELECT rendered_html, final_url, url_normalized FROM pages WHERE id = ?", (page_id,)
+        """
+        SELECT p.final_url, p.url_normalized,
+               CASE WHEN :state_key = '' THEN p.rendered_html
+                    ELSE (SELECT d.dom FROM page_dom_states d
+                           WHERE d.page_id = p.id AND d.state_key = :state_key) END AS copy
+          FROM pages p
+         WHERE p.id = :page_id
+        """,
+        {"page_id": page_id, "state_key": state_key},
     ).fetchone()
-    if row is None or row["rendered_html"] is None:
+    if row is None or row["copy"] is None:
         return None
     try:
-        body = gzip.decompress(row["rendered_html"])
+        body = gzip.decompress(row["copy"])
     except (OSError, EOFError, zlib.error):
         return None
     return body, str(row["final_url"] or row["url_normalized"])

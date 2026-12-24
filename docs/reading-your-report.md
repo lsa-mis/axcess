@@ -143,10 +143,13 @@ Your notes on them stay.
 
 **Give a problem a title**, so that you can tell several apart. Until you do,
 Axcess uses the element's own words, such as “Partners”. For a field, that is
-its label, not what someone typed in it. **Change title**, under the answer,
-renames the problem for all its repeats. The list and the LSA audit report show
-it. A title has up to 60 characters. Email addresses, phone numbers and sign-in
-tokens are taken out.
+its label, not what someone typed in it. Someone may have typed the words of an
+element inside an editor, so it is called what it is, such as “Link”. If the scan
+saved no copy of the page, Axcess cannot tell that it is in an editor.
+
+**Change title**, under the answer, renames the problem for all its repeats. The
+list and the LSA audit report show it. A title has up to 60 characters. Email
+addresses, phone numbers and sign-in tokens are taken out.
 
 **To change an answer:**
 

@@ -233,12 +233,16 @@ def image_title(alt_text: str | None, text_in_image: str | None) -> str:
     return title_from(alt_text, text_in_image) or _NAMELESS["img"]
 
 
-def _is_typed_in(tag: str, attrs: dict[str, str]) -> bool:
+def is_typed_in(tag: str, attrs: dict[str, str]) -> bool:
     """A text area, or an editor. Recorded code gives every attribute a value, so
-    one that is only there, as ``contenteditable`` can be, has an empty one."""
+    one that is only there, as ``contenteditable`` can be, has an empty one.
+
+    A role can be a list, for browsers that do not know the first one in it. One
+    of these in any place is enough.
+    """
     return (
         tag == "textarea"
-        or attrs.get("role", "").lower() in {"textbox", "searchbox"}
+        or not {"textbox", "searchbox"}.isdisjoint(attrs.get("role", "").lower().split())
         or attrs.get("contenteditable", "false").lower() != "false"
     )
 
@@ -263,13 +267,13 @@ def _without_typed_text(code: str) -> str:
                 depth += -1 if closes else 1
             if depth == 0:
                 start, editor = tag.start(), ""
-        elif not (closes or _NO_END.fullmatch(name)) and _is_typed_in(*opening_tag(tag[0])):
+        elif not (closes or _NO_END.fullmatch(name)) and is_typed_in(*opening_tag(tag[0])):
             kept.append(code[start : tag.end()])
             editor, depth = name, 1
     return "".join(kept) + ("" if editor else code[start:])
 
 
-def element_title(selector: str, html_snippet: str) -> str:
+def element_title(selector: str, html_snippet: str, *, typed: bool = False) -> str:
     """What the element says, or what it is when it says nothing. Never empty.
 
     In the order a browser would name it by, as far as the recorded code
@@ -278,6 +282,10 @@ def element_title(selector: str, html_snippet: str) -> str:
     code, not words. Not what is typed in it, or in a field inside it: that is
     a person's own, and says nothing about the element. Words that were cut
     off end in "…".
+
+    ``typed``: it is in a field itself, or may be, so somebody may have typed what
+    it says. It then counts as saying nothing. Its own code does not tell
+    (:mod:`audit.typed_text`).
     """
     target = recorded_target(selector)
     if target is not None:
@@ -288,7 +296,7 @@ def element_title(selector: str, html_snippet: str) -> str:
             # Alfa names what is typed in a text area on its own. Its path says so.
             if "/textarea[" in str(target.get("path") or ""):
                 return _TYPED_IN
-            return title_from(str(target.get("data") or "")) or "Text"
+            return title_from("" if typed else str(target.get("data") or "")) or "Text"
         tag, attrs = str(target.get("name") or "").lower(), recorded_attributes(target)
         text, inner = _recorded_text(target), ""
     else:
@@ -304,16 +312,16 @@ def element_title(selector: str, html_snippet: str) -> str:
     label = attrs.get("aria-label") or attrs.get("alt")
     if tag == "input":
         kind = attrs.get("type", "text").lower()
-        says = attrs.get("value", "") if kind in {"button", "submit", "reset"} else ""
-        words, nameless = says, _NAMELESS_INPUT.get(kind, _TYPED_IN)
-    elif _is_typed_in(tag, attrs):
+        words = attrs.get("value", "") if kind in {"button", "submit", "reset"} else ""
+        nameless = _NAMELESS_INPUT.get(kind, _TYPED_IN)
+    elif is_typed_in(tag, attrs):
         words, nameless = "", _TYPED_IN
     else:
         heading = re.fullmatch(r"h([1-6])", tag)
         words = text or inner
         nameless = f"Heading level {heading[1]}" if heading else _NAMELESS.get(tag, "")
-    hints = attrs.get("title"), attrs.get("placeholder")
-    return title_from(label, words, *hints) or nameless or "Part of the page"
+    says = () if typed else (label, words, attrs.get("title"), attrs.get("placeholder"))
+    return title_from(*says) or nameless or "Part of the page"
 
 
 def describe_element(selector: str, html_snippet: str) -> str:
