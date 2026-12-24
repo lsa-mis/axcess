@@ -470,13 +470,6 @@ merge.
   you typed is there when you choose the same status again.
 - After you change a status, keyboard focus stays on its menu or button. It was
   lost while the status was saved.
-- **Change status of all** works for more than 500 occurrences or images at once,
-  up to 100,000. Before, a larger rule could not be changed there at all. It also
-  says how many it is changing. The commands `axcess occurrence set-status-many`
-  and `axcess image set-status-many` take as many.
-- **Rule check issues by rule** opens faster for a large report. It loads the
-  occurrences on screen, not every one: with 145,258 of them, you can use it
-  after 0.9 seconds instead of 3.6.
 - Public site: when search does not load, a link to all pages takes its place.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it
@@ -546,6 +539,13 @@ merge.
 - Form error check: the scan's log now has one line per form with its
   result, its reason, and, for a form sent empty, the reply's status and
   title.
+- **Change status of all** works for more than 500 occurrences or images at once,
+  up to 100,000. Before, a larger rule could not be changed there at all. It also
+  says how many it is changing. The commands `axcess occurrence set-status-many`
+  and `axcess image set-status-many` take as many.
+- **Rule check issues by rule** opens faster for a large report. It loads the
+  occurrences on screen, not every one: with 145,258 of them, you can use it
+  after 0.9 seconds instead of 3.6.
 - About: the desktop app now shows the version you are running, such as
   "Desktop preview 0.2.3". It always said 0.2.0, because the page took the
   number from the web part of the app, which each release does not change.
@@ -572,6 +572,9 @@ merge.
   copy. Now an element styled `display: contents` is marked around what it
   holds, an option on its list box, and an image map area on the part of its
   image it covers. The table under the toolbar says where the box is.
+- A scan that runs while you change statuses, or save an answer in the page
+  inspector, keeps every result of the page it is saving. It could lose what a
+  click had shown on that page, or the page's documents.
 - Inspector: an occurrence on the whole page (`<html>` or `<body>`, as for
   a missing page language) no longer draws a box around the whole saved
   copy, with its label off the top and the view scrolled to the middle.

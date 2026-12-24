@@ -317,11 +317,13 @@ function BulkStatusBar({
 }) {
   const qc = useQueryClient();
   const [target, setTarget] = useState<FindingStatus>("reviewing");
+  // The ids go with the change: these are the ones the dialog named, and the
+  // list can be another by the time it is answered (a new filter, a reload).
   const mutation = useMutation({
-    mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
+    mutationFn: ({ ids, next, rationale }: { ids: number[]; next: FindingStatus; rationale: string }) =>
       kind === "image"
-        ? api.bulkSetStatus(findingIds, next, rationale || undefined)
-        : api.bulkSetA11yStatus(findingIds, next, rationale || undefined),
+        ? api.bulkSetStatus(ids, next, rationale || undefined)
+        : api.bulkSetA11yStatus(ids, next, rationale || undefined),
     onSuccess: () => {
       // The grouped view's counts and status breakdowns, and the per-finding
       // detail page and the flat table, which share state with this view.
@@ -337,7 +339,7 @@ function BulkStatusBar({
       findingIds,
     );
     if (rationale === null) return;
-    mutation.mutate({ next: target, rationale });
+    mutation.mutate({ ids: findingIds, next: target, rationale });
   };
 
   return (
@@ -363,7 +365,7 @@ function BulkStatusBar({
           : `Change status of all ${findingIds.length.toLocaleString()}`}
       </Button>
       <StatusChangeMessage
-        count={findingIds.length}
+        count={mutation.variables?.ids.length ?? 0}
         noun="image"
         changing={mutation.isPending}
         changed={mutation.data?.updated}
