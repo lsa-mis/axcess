@@ -105,6 +105,7 @@ it accepts requests.
    try and the workers wait (see "When the connection is lost" below).
 3. **Record the page** with `_record_page`. The rendered HTML is stored
    gzipped, up to 2,000,000 uncompressed bytes, unless rendered storage is off.
+   For a page put into UTF-8, the bytes that its server sent count.
 4. **Images.** `process_page` extracts images, stores them, and runs OCR and
    the vision model.
 5. **Rule engines.** axe-core results are persisted, then Alfa's. On a page

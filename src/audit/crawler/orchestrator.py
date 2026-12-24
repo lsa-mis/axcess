@@ -2438,11 +2438,10 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             url=url,
             status_code=result.status_code,
             content_type=result.content_type,
-            body=result.body,
+            body=result.sent or result.body,
             # Only a plain HTTP response carries the file's own bytes; a
-            # browser's is the page it rendered around them, and one sent as
-            # a page is kept in UTF-8.
-            complete=render_mode == "static" and not result.is_html,
+            # browser's is the page it rendered around them.
+            complete=render_mode == "static",
         )
     redirected = bool(result.url and result.url != url)
     landing: str | None = None
@@ -2739,14 +2738,15 @@ def _shortest_depth(ctx: _WorkerContext, page: _PageLinks) -> int:
     return min([page.depth, *(state.min_depth for state in known if state is not None)])
 
 
-# Upper bound on the rendered HTML retained per page (uncompressed bytes).
+# Upper bound on the rendered HTML retained per page (uncompressed bytes, as
+# the server sent them: a page can get longer when it is put into UTF-8).
 # Pages above this are dropped (``rendered_html`` = NULL) and the inspector
 # falls back to an on-demand render. Bounds storage without changing crawl
 # behavior or the reproduction of findings.
 _MAX_STORED_HTML_BYTES = 2_000_000
 
 
-def _compress_html(body: bytes) -> bytes | None:
+def _compress_html(body: bytes, sent: bytes | None = None) -> bytes | None:
     """Gzip the rendered document for storage, or None if too large to keep.
 
     ``compresslevel=1`` is deliberate: HTML is highly redundant, so level 1
@@ -2755,7 +2755,7 @@ def _compress_html(body: bytes) -> bytes | None:
     may visit thousands of pages. ``mtime=0`` keeps the bytes deterministic
     so identical documents always compress identically.
     """
-    if not body or len(body) > _MAX_STORED_HTML_BYTES:
+    if not body or len(sent or body) > _MAX_STORED_HTML_BYTES:
         return None
     return gzip.compress(body, compresslevel=1, mtime=0)
 
@@ -2777,7 +2777,7 @@ def _record_page(
     # A scan configured with ``store_rendered_html=False`` never compresses or
     # writes the document at all.
     rendered_html = (
-        _compress_html(result.body)
+        _compress_html(result.body, result.sent)
         if result and result.is_html and ctx.config.store_rendered_html
         else None
     )

@@ -83,8 +83,8 @@ class FetchResult:
     content_type: str
     body: bytes
     retry_after: float | None
-    # Set by ``in_utf_8``, for ``html_hash``: SHA-256 of what the server sent.
-    sent_hash: str | None = None
+    # Set by ``in_utf_8``: the page's bytes as the server sent them.
+    sent: bytes | None = None
     axe_violations: tuple[AxeViolation, ...] = field(default=())
     # Whether axe checked this page: True, False when it was asked and failed
     # (the log says why), None when the fetcher does not say (older fakes and
@@ -204,7 +204,7 @@ class FetchResult:
         two servers of one site can name different encodings for the same file,
         which is still one page.
         """
-        return self.sent_hash or hashlib.sha256(self.body).hexdigest()
+        return hashlib.sha256(self.sent or self.body).hexdigest()
 
     def in_utf_8(self) -> FetchResult:
         """This answer as a scan keeps it: a page in UTF-8, like the copy a browser gives.
@@ -215,8 +215,7 @@ class FetchResult:
         """
         if not self.is_html:
             return self
-        body = as_utf_8(self.body, self.content_type)
-        return replace(self, body=body, sent_hash=self.html_hash)
+        return replace(self, body=as_utf_8(self.body, self.content_type), sent=self.body)
 
 
 class StaticFetcher:

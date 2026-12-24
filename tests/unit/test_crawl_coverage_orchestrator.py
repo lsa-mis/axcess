@@ -8,11 +8,13 @@ retried page that had been redirected was skipped as a duplicate of itself.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -22,6 +24,7 @@ from audit.crawler import orchestrator, url_policy
 from audit.crawler.fetcher import FetchResult
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, _LazyJs, _WorkerContext
 from audit.db import crawl_coverage, queue
+from audit.suggest import context
 
 SEED = "https://x.test/docs/"
 
@@ -296,3 +299,48 @@ def test_a_page_that_an_older_version_stored_is_known_again(tmp_db: sqlite3.Conn
     again = _html(SEED + "about", sent).in_utf_8()
     assert again.body == "<p>caf\u00e9</p>".encode()
     assert orchestrator._fetched_duplicate(ctx, SEED + "about", again) == SEED + "About"
+
+
+def test_a_long_page_in_another_encoding_keeps_its_copy(tmp_db: sqlite3.Connection) -> None:
+    """The limit is 2 MB as the server sent it. In UTF-8 this page of 1 MB has 3."""
+    ctx = _context(tmp_db, _scan(tmp_db))
+    sent = replace(
+        _html(SEED + "a", b"\x80" * 1_000_000), content_type="text/html; charset=windows-1252"
+    )
+    page = sent.in_utf_8()
+    assert page.body == "\u20ac".encode() * 1_000_000
+    page_id = orchestrator._record_page(
+        ctx, page.url, status_code=200, result=page, render_mode="static", depth=0
+    )
+    row = tmp_db.execute("SELECT rendered_html FROM pages WHERE id = ?", (page_id,)).fetchone()
+    assert gzip.decompress(row["rendered_html"]) == page.body
+    # A fix suggestion reads the copy too, with a limit of its own.
+    assert context._saved_html(row["rendered_html"]) == page.body
+
+
+async def test_a_file_that_its_server_calls_a_page_is_checked_as_it_was_sent(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """In UTF-8 a PDF is damaged, so the document check gets the bytes from before."""
+    sent = b"%PDF-1.7 \xe9\xff %%EOF"
+    given: list[tuple[bytes, bool]] = []
+
+    async def fetch(url: str) -> FetchResult:
+        return _html(url, sent).in_utf_8()
+
+    async def record_response(*, body: bytes, complete: bool, **_more: Any) -> None:
+        given.append((body, complete))
+
+    ctx = _site(tmp_db, {})
+    ctx.static = cast(Any, SimpleNamespace(fetch=fetch))
+    ctx.linked_files = cast(
+        Any,
+        SimpleNamespace(
+            record_response=record_response,
+            record_page=lambda *_args, **_kwargs: None,
+            queue_page=lambda _page_id, done: done(True),
+        ),
+    )
+    await _learn(ctx, "report", via="link")
+    await _visit_next(ctx)
+    assert given == [(sent, True)]

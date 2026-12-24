@@ -31,7 +31,9 @@ from audit.suggest.models import (
 from audit.web import image_findings_queries, issues
 
 MAX_NEARBY_CHARS = 1500
-MAX_SAVED_HTML_BYTES = 2 * 1024 * 1024
+# A scan keeps a page that had up to 2 MB when its server sent it. In UTF-8 the
+# same page can have three times as many bytes.
+MAX_SAVED_HTML_BYTES = 6 * 1024 * 1024
 MAX_FIX_STEPS = 6
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
