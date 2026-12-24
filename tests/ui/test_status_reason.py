@@ -112,7 +112,8 @@ async def test_a_status_is_saved_by_keyboard_alone(
     choose_with: str,
 ) -> None:
     """Tab chooses an option and moves focus on. It must not carry focus past
-    the box, as it did while the dialog opened before Tab was done."""
+    the box, as it did while the dialog opened before Tab was done, and focus
+    must come back to the menu that asked, not to the control after it."""
     base, scan_id = live_server
     one, _ = occurrences
     page = await _open(new_page, _one_occurrence(base, scan_id))
@@ -135,6 +136,7 @@ async def test_a_status_is_saved_by_keyboard_alone(
 
     await expect(page.get_by_text("Status saved", exact=True)).to_be_visible()
     await expect(dialog).to_be_hidden()
+    await expect(_menu(page, one)).to_be_focused()
     await expect(_menu(page, one)).to_have_attribute("data-value", "remediated")
     assert _saved(seeded_db[0], one) == [("remediated", REASON)]
     assert errors == []
@@ -381,6 +383,41 @@ async def test_a_whole_rule_names_how_many_and_is_sent_once(
         assert _saved(seeded_db[0], finding) == [("remediated", REASON)]
 
 
+async def test_two_groups_of_one_rule_keep_their_own_words(
+    live_server: tuple[str, int],
+    seeded_db: tuple[Path, Path, int],
+    occurrences: tuple[int, int],
+    new_page: Any,
+) -> None:
+    """What a rule flagged and what it could not decide are two groups. With
+    as many occurrences in each, both ask the same question, word for word.
+    What was typed for one came up for the other, to be saved there."""
+    base, scan_id = live_server
+    conn = sqlite3.connect(seeded_db[0])
+    try:
+        undecided = "UPDATE page_a11y_findings SET engine_outcome = 'cant_tell' WHERE id = ?"
+        conn.execute(undecided, (occurrences[1],))
+        conn.commit()
+    finally:
+        conn.close()
+    page = await _open(new_page, f"{base}/app/scans/{scan_id}/a11y/by-rule")
+    openers = page.get_by_role("button", name="Change status of all 1", exact=True)
+    await expect(openers).to_have_count(2)
+    for menu in await page.get_by_role("combobox", name="New status for all:", exact=True).all():
+        await menu.focus()
+        await page.keyboard.press("f")  # finds Fixed
+        await page.keyboard.press("Enter")
+
+    await openers.first.click()
+    await _box(page).fill(REASON)
+    await page.keyboard.press("Escape")
+    await openers.last.click()
+    await expect(_box(page)).to_have_value("")
+    await page.keyboard.press("Escape")
+    await openers.first.click()
+    await expect(_box(page)).to_have_value(REASON)
+
+
 async def test_a_group_of_one_image_is_named_as_one(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
@@ -430,6 +467,26 @@ async def test_number_keys_ask_and_wait_behind_the_dialog(
     await give_a_reason(page, REASON)
     await expect(page.get_by_text("Status changed to Fixed", exact=True)).to_be_visible()
     assert _saved(seeded_db[0], 1, "finding_history") == [("remediated", REASON)]
+
+
+async def test_an_images_last_message_goes_when_the_dialog_opens(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """A reader can keep messages until they dismiss them. "Status not
+    changed" then stood behind the next question, and after a second Cancel
+    nothing new was there to be said (SC 4.1.3 Status Messages, Level AA)."""
+    base, _ = live_server
+    page = await _open(new_page, f"{base}/app/about")
+    keep = "localStorage.setItem('axcess.preferences', JSON.stringify({messageTiming: 'never'}))"
+    await page.evaluate(keep)
+    await page.goto(f"{base}/app/findings/1", wait_until="networkidle")
+    said = page.get_by_text("Status not changed", exact=True)
+    for _ in range(2):
+        await page.keyboard.press("3")
+        await expect(_box(page)).to_be_focused()
+        await expect(said).to_have_count(0)
+        await page.keyboard.press("Escape")
+        await expect(said).to_be_visible()
 
 
 async def test_leaving_the_screen_closes_the_question(

@@ -432,6 +432,7 @@ function RuleBulkBar({
     const rationale = await requestStatusRationale(
       target,
       `${findingIds.length === 1 ? "1 occurrence" : `all ${findingIds.length} occurrences`} of “${ruleId}”`,
+      findingIds,
     );
     if (rationale === null) return;
     mutation.mutate({ next: target, rationale });

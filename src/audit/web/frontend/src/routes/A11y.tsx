@@ -535,6 +535,7 @@ function StatusCell({
           const rationale = await requestStatusRationale(
             next as FindingStatus,
             `occurrence #${findingId}`,
+            [findingId],
           );
           // Declining the rationale leaves the value where it was. The select
           // is controlled, so React restores it on the next render without the

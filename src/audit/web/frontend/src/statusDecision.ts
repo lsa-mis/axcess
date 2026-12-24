@@ -98,6 +98,10 @@ export function answerStatusQuestion(reason: string | null): void {
  * change before (``mutation.reset()``), or after Cancel "Status changed for
  * 4" would read as this change's (SC 4.1.3 Status Messages, Level AA).
  *
+ * ``ids`` are the occurrences or images that would change. What was typed is
+ * kept for exactly those: two groups can have the same subject, such as the
+ * failures of a rule and what it could not decide, with 4 occurrences each.
+ *
  * Until 2026-12-23 it was ``window.prompt``. Electron has no ``prompt()``, the
  * call throws, so in the desktop app these four statuses were never saved,
  * and nothing said so. ESLint refuses ``prompt`` now (eslint.config.js).
@@ -105,16 +109,21 @@ export function answerStatusQuestion(reason: string | null): void {
 export async function requestStatusRationale(
   status: FindingStatus,
   subject: string,
+  ids: number[],
 ): Promise<string | null> {
   if (!RATIONALE_REQUIRED_STATUSES.has(status)) return "";
+  const asked = document.activeElement;
   // After the key or press that chose the status is done. Tab chooses an
   // option of `Select` and then moves focus on: on from the dialog's text
   // box, when the dialog is open by then.
   await new Promise((resolve) => setTimeout(resolve));
   // One at a time: the question on screen keeps its place and its words.
   if (question) return null;
+  // The dialog gives focus back to what had it, which after Tab is the
+  // control after the one that asked (SC 2.4.3 Focus Order, Level A).
+  if (asked instanceof HTMLElement && asked !== document.activeElement) asked.focus();
   return new Promise((resolve) => {
     giveAnswer = resolve;
-    show({ status, subject, id: `${window.location.pathname} ${status} ${subject}` });
+    show({ status, subject, id: `${window.location.pathname} ${status} ${ids.join()}` });
   });
 }

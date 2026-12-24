@@ -89,7 +89,8 @@ export default function FindingDetailRoute() {
   });
 
   const attemptSave = useCallback(async (next: FindingStatus) => {
-    const rationale = await requestStatusRationale(next, `image #${id}`);
+    setToast(null);
+    const rationale = await requestStatusRationale(next, `image #${id}`, [id]);
     if (rationale === null) {
       setStatus(data?.status ?? null);
       showToast("Status not changed");
