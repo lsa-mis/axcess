@@ -822,6 +822,13 @@ merge.
   it, is different.
 - New scan: on a narrow screen, the Scan type tabs' highlight covered half of
   the second tab's name. It now fits the selected tab.
+- New scan: after Back, the form is as you left it. It was empty, with every
+  setting at its default. Axcess keeps it until you reload or close the window.
+  It does not keep an address with a password in it, or a browser name you typed.
+  After "Scan again", the form no longer stays on "Loading the settings…". It did
+  when you chose the other tab, when you cancelled a sign-in that was waiting,
+  and, for a report made with a sign-in, when you went Back. Back now returns to
+  the page you came from.
 
 ## 0.60 - 2026-09-26
 
