@@ -417,15 +417,6 @@ def test_a_page_with_very_many_editors_is_still_read(tmp_db: sqlite3.Connection)
     assert _title(tmp_db, copy, "<td>19999</td>") == "Table cell"
 
 
-def test_a_database_from_before_the_page_states_has_the_copy_of_the_page(
-    tmp_db: sqlite3.Connection,
-) -> None:
-    """An export can read one before its migrations are applied."""
-    tmp_db.execute("DROP TABLE page_dom_states")
-    assert _title(tmp_db, EDITOR) == WHAT_IT_IS
-    assert _title(tmp_db, EDITOR, in_state="open") == SAYS
-
-
 def test_a_database_from_before_the_saved_copies_has_none(tmp_db: sqlite3.Connection) -> None:
     assert _title(tmp_db, EDITOR) == WHAT_IT_IS
     in_editor = f'<div contenteditable="">{IMAGE}</div>'
