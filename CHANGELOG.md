@@ -195,7 +195,9 @@ merge.
   menu, are now cut out of one screenshot instead of one each. In the report,
   each still has a screenshot of its own. For an element taller than the
   window, it now shows where the element begins, unless the scan has just
-  clicked something: then it shows the part in view.
+  clicked something: then it shows the part in view. A page with a stuck
+  frame (an iframe whose script never ends) no longer holds up the scan 30
+  seconds for each screenshot.
 - Page inspector: Issue guidance, Scan evidence, AI analysis assistant,
   Manual review and Element information are a row of buttons, each opening
   its drawer under the row, one at a time, instead of a stack of closed

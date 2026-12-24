@@ -25,6 +25,7 @@ import pytest_asyncio
 from PIL import Image
 
 from audit.analyzer.axe import AxeAnalyzer
+from audit.analyzer.responsive import ResponsiveProbe
 from audit.crawler import js_fetcher
 from audit.crawler.js_fetcher import JsFetcher
 
@@ -538,6 +539,50 @@ async def test_a_low_window_shows_as_much_of_a_tall_element_as_it_can(page) -> N
     assert png is not None
     assert Image.open(io.BytesIO(png)).size == (232, 450)
     assert _inside(png) == (0, 0, 255)
+
+
+async def test_a_page_that_gives_no_screenshot_is_not_asked_for_each_one(  # type: ignore[no-untyped-def]
+    page, monkeypatch
+) -> None:
+    """A frame whose script never ends holds each one for 30 seconds."""
+    html = "<!doctype html><html lang='en'><title>Images</title><main><h1>Images</h1>"
+    html += "<div id='wide' style='width:900px'>Wider than the zoom check's window</div>"
+    html += "<p style='height:900px'><img src='/none.png' width='60' height='40'></p>" * 3
+
+    async def site(route):  # type: ignore[no-untyped-def]
+        await route.fulfill(status=200, content_type="text/html", body=html)
+
+    await page.context.route("https://site.test/**", site)
+    fetcher = JsFetcher(
+        user_agent="test",
+        axe_analyzer=AxeAnalyzer.from_bundled(),
+        responsive_probe=ResponsiveProbe(),
+        capture_screenshots=True,
+        shared_context=page.context,
+        shared_pages=(page,),
+    )
+    take = page.screenshot
+    asked, stuck = 0, True
+
+    async def screenshot(**kwargs):  # type: ignore[no-untyped-def]
+        nonlocal asked
+        asked += 1
+        if stuck:
+            raise playwright.TimeoutError("Timeout 30000ms exceeded.")
+        return await take(**kwargs)
+
+    monkeypatch.setattr(page, "screenshot", screenshot)
+
+    assert not (await fetcher.fetch("https://site.test/stuck")).screenshots
+    assert asked == 1  # For the zoom check, and none for the three images after it.
+
+    # The same tab's next page starts anew.
+    stuck = False
+    after = await fetcher.fetch("https://site.test/after")
+    images = [v.target_hash for v in after.axe_violations if v.rule_id == "image-alt"]
+    assert len(images) == 3
+    assert after.screenshots.keys() >= set(images)
+    assert [f.target_selector for f in after.responsive_findings if f.screenshot] == ["div#wide"]
 
 
 async def test_the_limit_keeps_the_first_elements_that_give_a_picture(page, monkeypatch) -> None:  # type: ignore[no-untyped-def]

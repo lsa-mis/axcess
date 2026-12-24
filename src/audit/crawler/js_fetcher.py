@@ -25,8 +25,10 @@ from collections.abc import Mapping, Sequence
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self, cast
 from urllib.parse import urlsplit
+from weakref import WeakSet
 
 from PIL import Image, ImageDraw
+from playwright.async_api import TimeoutError as BrowserTimeout
 
 from audit import check_log
 from audit.analyzer.alfa import AlfaError
@@ -546,6 +548,8 @@ class JsFetcher:
         # When set, capture an outlined screenshot of each live-page
         # finding's element before the context closes (see ``_capture_element``).
         self._capture_screenshots = capture_screenshots
+        # The pages whose last screenshot had no answer in time (``_screenshot``).
+        self._no_screenshots: WeakSet[Page] = WeakSet()
         # Protected scans own one manually-authenticated BrowserContext in the
         # local companion.  Reusing it here keeps cookies/session state in
         # memory without serialising them or creating a fresh anonymous
@@ -905,6 +909,10 @@ class JsFetcher:
             ):
                 with live_progress.check("visual"):
                     visual_findings = await self._visual_probe.run(page)
+
+            if self._capture_screenshots:
+                # A sign-in scan's tab may have had such a page before this one.
+                self._no_screenshots.discard(page)
 
             # Interaction probe, clicks controls and re-runs axe on each
             # state a click reveals. Given the load-state violations as a
@@ -1327,6 +1335,27 @@ class JsFetcher:
             log.info("styles.not_saved", url=page.url)
         return snapshot
 
+    async def _screenshot(self, page: Page, **options: Any) -> bytes:
+        """A screenshot of ``page``, unless the last one had no answer in time.
+
+        It waits for every frame, so a frame whose script never ends holds each
+        one for Playwright's full 30 seconds, and then there is no picture: 11
+        minutes for a page with 23 occurrences. So after the first such wait no
+        other is tried on that page. The 30 seconds stay: a page that works can
+        need long on a busy computer.
+        """
+        if page in self._no_screenshots:
+            raise BrowserTimeout("The page's last screenshot had no answer in time.")
+        try:
+            return await page.screenshot(**options)
+        except BrowserTimeout:
+            self._no_screenshots.add(page)
+            log.info(
+                "screenshots.no_answer",
+                **({"protected_context": True} if self._private_context else {"url": page.url}),
+            )
+            raise
+
     async def _capture_elements(self, page: Page, selectors: list[str]) -> dict[str, bytes]:
         """Pictures of many elements, each as ``_capture_element`` would take it.
 
@@ -1349,7 +1378,7 @@ class JsFetcher:
                 shown = {s: place for s, place in zip(waiting, places, strict=True) if place}
                 if not shown:
                     break
-                with Image.open(io.BytesIO(await page.screenshot())) as image:
+                with Image.open(io.BytesIO(await self._screenshot(page))) as image:
                     if image.size != (view["width"], view["height"]):
                         break  # Not one image pixel for each page pixel.
                     for selector, place in shown.items():
@@ -1455,7 +1484,7 @@ class JsFetcher:
             clip = _clip_around(box, vp)
             if clip is None:
                 return None
-            png = await page.screenshot(clip=clip)
+            png = await self._screenshot(page, clip=clip)
             return _draw_issue_outline(
                 png,
                 left=mark["x"] - clip["x"],
