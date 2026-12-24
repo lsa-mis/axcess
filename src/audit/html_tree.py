@@ -84,9 +84,13 @@ def _open_templates(tree: LexborHTMLParser) -> None:
     Open every one. The parser writes out a closed template inside another by
     calling itself, and thousands of them would end the whole program.
     """
-    contents = tree.template_fragments()
-    for content in contents:  # The list grows: a template can hold another.
-        contents += content.template_fragments()
+    contents = [(1, content) for content in tree.template_fragments()]
+    for depth, content in contents:  # The list grows: a template can hold another.
+        contents += [(depth + 1, inner) for inner in content.template_fragments()]
+    # A move steps through all that is around the template and all that it moves. So
+    # those inside each other are joined by twos, then by fours, and so on. In turn,
+    # 1 MB of them would hold up the whole app for most of a minute.
+    for _, content in sorted(contents, key=lambda one: one[0] & -one[0]):
         if (template := content.parent) is not None:
             for child in content.iter(include_text=True):
                 template.insert_child(child, move=True)
@@ -332,12 +336,16 @@ def _codec_in_page(page: bytes, xhtml: bool = False) -> str | None:
     In its ``<meta>`` tags, then in its XML declaration. In XHTML, the
     declaration comes first.
 
-    The parser finds the tags, so one in a comment or a script does not count.
+    The parser finds the tags, so one in a comment or a script does not count. One in
+    a ``<template>`` or a ``<frameset>`` does: browsers look for it before they build
+    the page, and read it as one piece after the other. So does this.
     They have the same bytes in all of these but UTF-16, so any of them will do.
     """
     code = page.decode("latin-1")
+    tree = LexborHTMLParser(code, is_fragment=True)
+    _open_templates(tree)
     names = []
-    for meta in LexborHTMLParser(code).css("meta"):
+    for meta in tree.css("meta"):
         says = meta.attributes
         names.append(says.get("charset") or "")
         older = (says.get("http-equiv") or "").strip().lower() == "content-type"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -84,6 +85,22 @@ def test_each_name_stands_for_one_encoding_that_python_reads() -> None:
 def test_only_a_tag_that_names_a_known_encoding_counts(head: str) -> None:
     page = f'{head}<meta charset="windows-1252"><p>caf\u00e9</p>'.encode("cp1252")
     assert _texts(HTMLParser(page), "p") == ["caf\u00e9"]
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        "<template>{}</template>",
+        "<template><template>{}</template></template>",
+        "<table><template>{}</template></table>",
+        "<frameset>{}<frame></frameset>",
+        "<frameset><frame></frameset>{}",
+    ],
+)
+def test_a_tag_counts_where_the_page_itself_does_not_show_it(place: str) -> None:
+    """A browser looks for the tag before it builds the page."""
+    page = place.format('<meta charset="iso-8859-2">') + '<a href="/\u0141\u00f3d\u017a">x</a>'
+    assert as_utf_8(page.encode("iso8859-2")).decode() == page
 
 
 _XML = '<?xml version="1.0" encoding="windows-1251"?>'
@@ -310,6 +327,15 @@ def test_what_a_template_holds_is_searched_in_its_place() -> None:
 def test_every_template_inside_another_is_searched() -> None:
     tree = HTMLParser("<template><i>x</i>" * 40)
     assert len(tree.css("i")) == 40
+
+
+def test_nested_templates_take_no_time() -> None:
+    """Opened one after the other, these would hold up the whole app for most of a minute."""
+    started = time.perf_counter()
+    tree = HTMLParser("<template>" * 100_000 + "<b>x")
+    assert time.perf_counter() - started < 5
+    assert len(tree.css("template")) == 100_000
+    assert _texts(tree, "b") == ["x"]
 
 
 def test_nested_templates_cannot_end_the_program() -> None:
