@@ -510,6 +510,9 @@ merge.
   Windows High Contrast. They were never drawn.
 - The chosen report tab and the current page number now show in Windows High
   Contrast.
+- When a page of Axcess cannot open, for example right after an update, a message
+  stands in its place, with **Reload this page**. The menu stays. Before, the
+  whole window turned into an error text for developers.
 - Form error check: it now judges forms built from web components, whose
   fields and messages sit inside the component (shadow DOM). Before, such
   forms were not found at all. It also hears the browser's own message for

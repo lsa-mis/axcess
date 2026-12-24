@@ -21,7 +21,7 @@
  * cheap to keep and the alternative is a 404 on a bookmark.
  */
 import { lazy, Suspense } from "react";
-import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
+import { Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router";
 import AppShell from "./components/AppShell";
 import ProtectedReportGate from "./components/ProtectedReportGate";
 import AiWelcomeGate from "./components/AiWelcomeGate";
@@ -64,11 +64,9 @@ const AiSetupRoute = lazy(() => import("./routes/AiSetup"));
 const AiWelcomeRoute = lazy(() => import("./routes/AiWelcome"));
 const NotFoundRoute = lazy(() => import("./routes/NotFound"));
 
-export default function App() {
+/** Every screen, by address. A child route of App (main.tsx says why). */
+export function Screens() {
   return (
-    <AppShell>
-      <AiWelcomeGate>
-      <Suspense fallback={<StatusMessage className="py-8 text-sm text-fg-muted">Loading page…</StatusMessage>}>
         <Routes>
         {/* The Dashboard (routes/Dashboard.tsx) is hidden for now: Reports
             is the landing page and leads with the most recent scan. */}
@@ -135,6 +133,15 @@ export default function App() {
         <Route path="/welcome/ai" element={<AiWelcomeRoute />} />
         <Route path="*" element={<NotFoundRoute />} />
         </Routes>
+  );
+}
+
+export default function App() {
+  return (
+    <AppShell>
+      <AiWelcomeGate>
+      <Suspense fallback={<StatusMessage className="py-8 text-sm text-fg-muted">Loading page…</StatusMessage>}>
+        <Outlet />
       </Suspense>
       </AiWelcomeGate>
     </AppShell>
