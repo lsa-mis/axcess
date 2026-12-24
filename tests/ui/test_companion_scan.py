@@ -127,6 +127,9 @@ async def _scan(
     signed_in = MagicMock(spec=companion.ManualAuthenticationSession)
     signed_in.enter_scan_mode.return_value = "https://app.example.test/secure/"
     signed_in.create_shared_js_fetcher.return_value.fetch = page_loader or fetch
+    signed_in.context.new_page = AsyncMock()  # Every picture is read in a tab of its own.
+    picture = {"kind": "ok", "status": 200, "contentType": "image/png", "bodyBase64": "AAAA"}
+    signed_in.context.new_page.return_value.evaluate.return_value = picture
     monkeypatch.setattr(companion, "ManualAuthenticationSession", lambda **_: signed_in)
     # The fixture has given the service a policy that asks no DNS server.
     monkeypatch.setattr(companion, "ProtectedEgressPolicy", protected_api.ProtectedEgressPolicy)
@@ -277,23 +280,29 @@ async def test_a_scan_goes_on_when_a_page_changes_its_own_address(
         "signed-in": "welcome#access_token=secret",
         "filters": "filters?state=MI",
         "routes": "routes#/courses?state=MI",
+        "michigan": "courses?state=MI",
+        "ohio": "courses?state=OH",
     }
     links = b'<a href="help#contact">1</a> <a href="tabs">2</a> <a href="old">3</a>'
     links += b'<a href="signed-in">4</a> <a href="#top">5</a> <a href="tabs#details">6</a>'
     links += b'<a href="filters">7</a> <a href="routes">8</a> <a href="courses?state=OH">9</a>'
+    links += b'<a href="michigan">10</a> <a href="ohio">11</a> <img src="logo.png">'
     opened: list[str] = []
 
     async def load(url: str) -> FetchResult:
         page = url.removeprefix(site)
         opened.append(page)
-        return FetchResult(site + ends_on.get(page, page), 200, "text/html", links, None)
+        more = b'<a href="courses">All</a>' if page == "ohio" else b""
+        return FetchResult(site + ends_on.get(page, page), 200, "text/html", links + more, None)
 
     stats, scan_id = await _scan(protected_client, monkeypatch, page_loader=load)
 
     # Each page once: "#top" on "new" does not open it again after the redirect.
-    # The link to "courses" stays closed: a secret could be in its address.
-    assert opened == ["", "help", "tabs", "old", "signed-in", "filters", "routes"]
-    assert stats.pages_indexed == len(opened)
+    # The link to "courses?state=OH" stays closed: a secret could be in its address.
+    assert opened[:7] == ["", "help", "tabs", "old", "signed-in", "filters", "routes"]
+    # Michigan, Ohio and all courses are three pages. They counted as one.
+    assert opened[7:] == ["michigan", "ohio", "courses"]
+    assert stats.pages_indexed == stats.images_checked == len(opened)
     assert _noted(protected_client, scan_id)[-1] == ("companion.completed", None)
 
 

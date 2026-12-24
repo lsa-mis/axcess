@@ -584,7 +584,7 @@ def _parse_approved_origin(value: str) -> ApprovedOrigin:
 
 
 def split_safe_page_url(value: str) -> tuple[str, str]:
-    """Separate a hash-router path only after checking its query for secrets."""
+    """Separate a hash-router path only after checking it for secrets."""
     if value != value.strip() or _contains_control_characters(value):
         raise EgressViolation("invalid_url")
     document, separator, fragment = value.partition("#")
@@ -595,38 +595,62 @@ def split_safe_page_url(value: str) -> tuple[str, str]:
         raise EgressViolation("fragment_not_allowed")
     _reject_decoded_control_characters(route, "")
     _reject_unsafe_query(route.partition("?")[2])
+    if may_hold_secret(f"#{route}"):  # In its path, as in "#/confirm;token=...".
+        raise EgressViolation("sensitive_query_parameter")
     return document, fragment
+
+
+def may_hold_secret(url: str) -> bool:
+    """Whether ``url`` has a parameter that this policy takes for a secret.
+
+    A sign-in scan opens no such address, because a token in a link can change
+    something, as in ``/confirm?token=...``. After a "#" the path counts as well, as in
+    ``#/confirm;token=...``: the page's own script reads it, and can send the token on.
+    """
+    return without_secrets(url) != url
 
 
 def without_secrets(url: str) -> str:
     """The address without the parameters that this policy takes for secrets.
 
     ``state`` can belong to a sign-in, and just as well to a filter, as in
-    ``/courses?state=MI``. A scan whose browser is on such a page keeps the rest
-    of the address, and goes on. The policy still has to check that rest.
+    ``/courses?state=MI``. A scan that starts on such a page keeps the rest of the
+    address. The policy still has to check that rest.
 
-    A sign-in can also leave its whole answer after the "#", as in
-    ``#access_token=...&expires_in=3600``. Then nothing after the "#" is kept.
+    A sign-in can also leave its whole answer after a "#", as in
+    ``#access_token=...&expires_in=3600`` or ``#/dashboard#access_token=...``. Then
+    nothing from that "#" on is kept.
 
     Not for a link: what is left of it can be another page, one that the site
     itself does not link to.
     """
-    document, hash_mark, after = url.partition("#")
-    document = _without_secrets(document)
-    if not after.startswith(("/", "!/")) and any(
-        "=" in part and _names_a_secret(part) for part in _PARAMETER_SEPARATOR.split(after)
-    ):
-        return document
-    return document + hash_mark + _without_secrets(after)
+    document, *after = url.split("#")
+    kept = [_without_secret_parameters(document)]
+    for part in after:
+        path = part.partition("?")[0]
+        if any("=" in piece and _names_a_secret(piece) for piece in re.split("[/&;]", path)):
+            break
+        kept.append(_without_secret_parameters(part))
+    return "#".join(kept)
 
 
-def _without_secrets(address: str) -> str:
+def _without_secret_parameters(address: str) -> str:
     path, _, query = address.partition("?")
-    parameters = _PARAMETER_SEPARATOR.split(query)
-    kept = [parameter for parameter in parameters if not _names_a_secret(parameter)]
-    if len(kept) == len(parameters):
-        return address
+    kept = []
+    for part in query.split("&"):
+        # A ";" can stand between two parameters, or inside a value, as in
+        # "filter=faculty;staff". What has no name after a secret belongs to the secret.
+        pieces = []
+        secret = False
+        for piece in part.split(";"):
+            secret = _names_a_secret(piece) or (secret and "=" not in piece)
+            if not secret:
+                pieces.append(piece)
+        if pieces:
+            kept.append(";".join(pieces))
     rest = "&".join(kept)
+    if rest == query:
+        return address
     return f"{path}?{rest}" if rest else path
 
 
@@ -704,14 +728,11 @@ def _valid_dns_name(host: str) -> bool:
     )
 
 
-# Treat both '&' and legacy ';' separators as parameters.  ``parse_qsl``
-# no longer recognizes ';' by default, which could otherwise hide a token
-# key in a URL accepted by older target infrastructure.
-_PARAMETER_SEPARATOR = re.compile(r"[&;]")
-
-
 def _reject_unsafe_query(query: str) -> None:
-    for parameter in _PARAMETER_SEPARATOR.split(query):
+    # Treat both '&' and legacy ';' separators as parameters.  ``parse_qsl``
+    # no longer recognizes ';' by default, which could otherwise hide a token
+    # key in a URL accepted by older target infrastructure.
+    for parameter in re.split(r"[&;]", query):
         if _contains_control_characters(_parameter_name(parameter)):
             raise EgressViolation("invalid_url")
         if _names_a_secret(parameter):

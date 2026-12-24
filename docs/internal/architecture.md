@@ -631,9 +631,13 @@ Rules that are fixed for login scans:
   `localhost`, or `.local`, and every request must resolve to a public
   address. Private or loopback hosts are refused.
 - The scan opens no link whose address has a parameter that can hold a secret,
-  such as `token`, `state` or `key`: a token in a link can change something. A
-  page may load such an address by itself, as in any browser, except while
-  Axcess clicks something on it.
+  such as `token`, `state` or `key`, before or after a `#`: a token in a link can
+  change something. The report counts such a link as blocked.
+- A page may load such an address by itself, as in any browser. Once Axcess has
+  clicked or typed something on the page, it may not, until the browser has gone
+  on to another page: what a click sets off can come much later (`mark_operated`
+  in `analyzer/interaction/safety.py`). One gap is left: Chromium does not always
+  ask Axcess about a request that a page sends while the browser leaves it.
 - The scan cannot be resumed.
 - The AI checks, when chosen, run only on a model service on this computer
   (`_local_login_model_endpoint` in `src/audit/web/server.py`).

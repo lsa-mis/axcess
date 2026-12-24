@@ -115,6 +115,7 @@ def test_browser_routes_preserve_hash_identity(fragment: str) -> None:
         "#!/callback?code=secret",
         "#/callback?access%255Ftoken=secret",
         "#/path%00",
+        "#/path?page%2500=1",
         "#/path#access_token=secret",
         "#//other.example/path",
         "?token=secret#/projects",
@@ -134,8 +135,11 @@ def test_browser_routes_do_not_relax_secret_checks(suffix: str) -> None:
         ("home?ticket=ST-1&", "home"),
         ("?continue=/;SAMLResponse=secret", "?continue=/"),
         ("?access%255Ftoken=secret&tab=1", "?tab=1"),
+        ("?state=MI;OH&show=staff;faculty", "?show=staff;faculty"),
         ("#/courses?state=MI", "#/courses"),
         ("?key=1#!/courses?session=fall&page=2", "#!/courses?page=2"),
+        ("#/callback;token=secret", ""),
+        ("#!/access_token=secret&expires_in=3600", ""),
     ],
 )
 def test_the_rest_of_an_address_with_a_secret_can_be_kept(address: str, kept: str) -> None:

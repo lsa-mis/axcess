@@ -752,8 +752,11 @@ merge.
   parameter by itself, as in any browser. Many sites check that way whether you are
   signed in. Axcess blocked it, so their pages could look signed out. A page that moves
   itself to such an address was reported with the issues of the browser's own error
-  page. Axcess still opens no links to such addresses, because a token in a link can
-  change something.
+  page.
+- Sign-in scans in the app: a link to an address with such a parameter counts as
+  blocked under "How this scan ran". It counted as a page that could not be loaded.
+  Axcess does not open these links, because a token in a link can change something.
+  Now that includes links with the parameter after a `#`, as in `#/confirm?token=1`.
 - Sign-in scans in the app: if the sign-in ended on an address with a ticket, such as
   `home?ticket=...`, the report had no pages, and its settings kept the ticket. The
   scan now starts on that page without the ticket. It also no longer keeps a token that

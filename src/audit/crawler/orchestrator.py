@@ -94,7 +94,7 @@ from audit.linked_files.fetch import FileFetcher
 from audit.linked_files.google import download_with_button
 from audit.linked_files.tracker import DEFAULT_MAX_DOWNLOADS, GoogleFiles, LinkedFileTracker
 from audit.logging import get_logger
-from audit.protected.egress import ScanAddressRule
+from audit.protected.egress import ScanAddressRule, may_hold_secret
 from audit.synthesizer.findings import synthesize_findings
 from audit.wcag_version import (
     DEFAULT_WCAG_VERSION,
@@ -762,6 +762,7 @@ async def run_crawl(
         vlm=vlm_config,
         in_flight=0,
         summary=summary,
+        signed_in=signed_in_fetcher is not None,
         semantic_analyzers=semantic_analyzers,
         linked_files=(
             LinkedFileTracker(
@@ -1689,6 +1690,8 @@ class _WorkerContext:
     vlm: VlmConfig | None
     in_flight: int
     summary: CrawlSummary
+    # Whether the pages are behind a sign-in (_consider_url).
+    signed_in: bool = False
     # Jobs a worker has taken whose page is not counted yet: the page limit
     # counts them as taken, so workers never start more pages than it
     # allows (see _worker).
@@ -2925,13 +2928,15 @@ async def _consider_url(
     # a11y-crawler filters at link discovery and again at enqueue; those
     # are one step here, so the check sits at the single point where a
     # discovered link becomes a queued job.
-    refused = url_policy.link_refusal(
+    refused: str | None = url_policy.link_refusal(
         normalized,
         ctx.scope,
         allow_subdomains=ctx.config.allow_subdomains,
         blocked_patterns=ctx.config.blocked_url_patterns,
         excluded_scopes=ctx.config.excluded_scopes,
     )
+    if refused is None and ctx.signed_in and may_hold_secret(normalized):
+        refused = "may_hold_secret"
     # A link whose address names a document (a .pdf, .docx, a Google
     # file) is not a page: the crawl does not fetch it. The document
     # check (when on) downloads and checks it in the background, and it

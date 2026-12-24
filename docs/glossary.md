@@ -366,8 +366,10 @@ by reason: over the page limit, beyond the link depth (more clicks from the
 start page than the scan was set to follow), blocked (the site's robots.txt
 asked scanners to stay out, or it is a link a scan never follows, such as
 Sign out), or not reached before the scan ended (it was stopped or failed).
-It gives counts only, not a list. Reports from before these pages were
-counted say "Not recorded".
+A scan that signs in also never follows a link whose address can hold a
+secret, such as `?token=` or `?state=`, because such a link can change
+something. "How this scan ran" gives counts only, not a list. Reports from
+before these pages were counted say "Not recorded".
 
 ### When a scan does not complete
 

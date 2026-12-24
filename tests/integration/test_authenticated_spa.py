@@ -17,6 +17,7 @@ from playwright.async_api import Browser, BrowserContext, Playwright, Route, asy
 from audit.crawler import connection
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.orchestrator import CrawlConfig, PageChecks, run_crawl
+from audit.crawler.search import SearchConfig, SearchField, SearchTarget
 from audit.protected.session import ManualAuthenticationSession, ManualAuthState, _KeptSignIn
 
 pytestmark = pytest.mark.integration
@@ -305,14 +306,24 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_the_scan_may_not(
     """
     origin = "https://app.example.test"
     monkeypatch.setenv("AUDIT_BLOB_DIR", str(tmp_path / "blobs"))
+    # What Axcess presses asks for two addresses, one of them with a token.
+    ask = """<script>ask = name => ['/' + name, '/accept?token=' + name].forEach(
+        address => fetch(address).catch(() => {}))</script>"""
     site = {
-        "/": "<a href='/moves'>1</a> <a href='/session'>2</a> <a href='/buttons'>3</a>"
-        "<a href='/accept?token=1'>4</a> <a href='/#/courses?state=OH'>5</a>",
+        "/": "<a href='/moves'>1</a> <a href='/buttons'>2</a> <a href='/session'>3</a>"
+        "<a href='/form'>4</a> <a href='/accept?token=1'>5</a> <a href='/#/accept?token=1'>6</a>",
         "/moves": "<script>location.replace('/courses?state=MI')</script>",
+        "/buttons": ask
+        + """<button onclick="setInterval(ask, 50, 'later'); document.body.append('More')">
+        Show more</button>""",
         "/session": "<script>fetch('/me?key=1').then("
         "() => { document.title = 'Signed in' }, () => { document.title = 'Signed out' })</script>",
-        "/buttons": """<button onclick="fetch('/accept?token=2')">Accept</button>
-        <button onclick="fetch('/menu').then(() => document.body.append('Menu'))">Menu</button>""",
+        "/search": ask
+        + """<label>Words <input></label> <button onclick="ask('find')">Find</button>
+        <p role="option" onclick="ask('result'); this.append('Shown')">Result</p>""",
+        # The form check loads the page again before it presses the button.
+        "/form": "<script>history.replaceState(null, '', '/form?state=MI')</script>"
+        "<form action='/send'><label>Name <input required></label><button>Send</button></form>",
     }
     asked: list[str] = []
 
@@ -348,7 +359,7 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_the_scan_may_not(
         try:
             landed = session.enter_scan_mode()
             tabs = await session.switch_to_headless(1)
-            await run_crawl(
+            summary = await run_crawl(
                 tmp_db,
                 CrawlConfig(
                     seed_url=origin,
@@ -367,6 +378,14 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_the_scan_may_not(
                     focus_checks_enabled=False,
                     visual_checks_enabled=False,
                     interaction_checks_enabled=True,
+                    form_error_checks_enabled=True,
+                    search=SearchConfig(
+                        confirmed=True,
+                        page_url=f"{origin}/search",
+                        fields=(SearchField(target="Words", value="a"),),
+                        submit=SearchTarget(target="Find"),
+                        results_selector="[role=option]",
+                    ),
                     capture_screenshots=False,
                 ),
                 signed_in_fetcher=lambda checks: session.create_shared_js_fetcher(
@@ -379,14 +398,16 @@ async def test_a_page_may_ask_for_an_address_with_a_secret_and_the_scan_may_not(
     rows = tmp_db.execute("SELECT url_normalized, title FROM pages").fetchall()
     assert {row["url_normalized"].removeprefix(origin): row["title"] for row in rows} == {
         "/": "/",  # Where the sign-in ended, without its ticket.
+        "/search": "/search",
         "/moves": "/courses?state=MI",
-        "/session": "Signed in",
         "/buttons": "/buttons",
-        "/accept?token=1": None,
-        "/#/courses?state=OH": "/",
+        "/session": "Signed in",  # In the same tab, right after "Show more".
+        "/form": "/form",
     }
-    assert "/menu" in asked
+    assert (summary.unvisited_blocked, summary.errors) == (2, 0)  # The links with a token.
+    assert {"/later", "/find", "/result"} <= set(asked)
     assert not [address for address in asked if "token" in address or "ticket" in address]
+    assert "/form?state=MI" not in asked
 
 
 @pytest.mark.asyncio

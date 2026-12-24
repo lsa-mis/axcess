@@ -29,12 +29,13 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urldefrag, urlsplit
+from weakref import WeakSet
 
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
-    from playwright.async_api import Dialog, Page, Request, Route
+    from playwright.async_api import Dialog, Frame, Page, Request, Response, Route
 
 log = get_logger(__name__)
 
@@ -86,11 +87,51 @@ def report_refused_popup(page: Page, url: str) -> None:
         sink(url)
 
 
-def operated_by_axcess(request: Request) -> bool:
-    """Whether ``request`` is from a page whose controls Axcess is using right now."""
-    # A new window's first request has no page yet. The guard below refuses it.
+# Pages that Axcess has operated since their document loaded (``mark_operated``).
+_OPERATED: WeakSet[Page] = WeakSet()
+
+
+def mark_operated(page: Page) -> None:
+    """Note that Axcess is about to click, type or load something on ``page``.
+
+    From then on Axcess can be the cause of whatever the page asks for. What a click
+    sets off can come much later, even while the browser leaves the page. So the page
+    stays noted until the browser has gone on to another document.
+    """
+    if page in _OPERATED:
+        return
+    _OPERATED.add(page)
+    answered = ""
+
+    def on_response(response: Response) -> None:
+        nonlocal answered
+        if (
+            response.request.is_navigation_request()
+            and response.frame == page.main_frame
+            and response.status not in {204, 205}  # These leave the page as it is.
+        ):
+            answered = urldefrag(response.url).url
+
+    def on_navigated(frame: Frame) -> None:
+        # A page can also change its own address, and is still the same document.
+        if frame == page.main_frame and urldefrag(frame.url).url == answered:
+            _OPERATED.discard(page)
+            page.remove_listener("response", on_response)
+            page.remove_listener("framenavigated", on_navigated)
+
+    page.on("response", on_response)
+    page.on("framenavigated", on_navigated)
+
+
+async def asks_by_itself(request: Request) -> bool:
+    """Whether a page asks for this with no part of Axcess in it.
+
+    No for a page that Axcess has operated, and for a window that a page opened: a
+    scan closes those, and the first request of one has no page yet.
+    """
     with suppress(Exception):
-        return request.frame.page in _REFUSED_POPUP_SINKS
+        page = request.frame.page
+        return page not in _OPERATED and await page.opener() is None
     return False
 
 
@@ -251,6 +292,7 @@ async def exploration_guard(
         # context (seen with the form error check on a real page).
         await page.context.route("**/*", guard)
         _REFUSED_POPUP_SINKS[page] = remember_url
+        mark_operated(page)
         yield
     finally:
         # Finish lifting the guard even when a time limit cancels the caller

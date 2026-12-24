@@ -449,12 +449,15 @@ checks it, and never keeps it, because a sign-in can leave a token there. A rout
 such as `#/projects` stays: it is a page of its own.
 
 A parameter such as `state`, `code`, `session`, `key` or `ticket` can hold a secret
-too, or just a filter, as in `/courses?state=MI`. The companion cannot tell. A page
-may load such an address, or move to one, by itself, as in any browser: applications
-check their session that way. The companion keeps the address of such a page without
-the parameter. If the sign-in ended on such a page, the crawl starts there, also
-without it. A link to such an address is not followed, because a token in a link can
-change something, and the report does not say so.
+too, or just a filter, as in `/courses?state=MI`. The companion cannot tell. So it
+follows no link to such an address, because a token in a link can change something.
+The report does not say so. A page may load such an address, or move to one, by
+itself, as in any browser: applications check their session that way. If the sign-in
+ended on such an address, the crawl starts there without the parameter.
+
+The companion tells pages apart by their whole address, so `?state=MI` and
+`?state=OH` are two pages. That address stays in its memory. Axcess gets only a
+keyed hash of it.
 
 Downloads, service workers, and WebSockets are blocked in both phases. Popups
 are kept during sign-in, because single sign-on often opens one, and closed

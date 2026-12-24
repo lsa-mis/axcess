@@ -56,7 +56,12 @@ from audit.crawler.render_detect import looks_like_authentication_page
 from audit.crawler.stuck_page import PageGivenUpError
 from audit.extractor.html_images import extract_image_refs
 from audit.extractor.svg_text import find_inline_svg_text
-from audit.protected.egress import EgressViolation, ProtectedEgressPolicy, without_secrets
+from audit.protected.egress import (
+    EgressViolation,
+    ProtectedEgressPolicy,
+    may_hold_secret,
+    without_secrets,
+)
 from audit.protected.local_ai import ProtectedLocalOllama
 from audit.protected.models import (
     COMPANION_VERSION,
@@ -732,13 +737,17 @@ class _ProtectedBrowserCrawler:
         return self._target_policy.validate_page_url(url_policy.without_anchor(url)).url
 
     def _validate_page_result(self, *, requested_url: str, result: FetchResult) -> FetchResult:
+        landed = url_policy.without_anchor(result.url)
         try:
             self._target_policy.validate_page_url(requested_url)
-            return replace(result, url=self._page_address(without_secrets(result.url)))
+            checked = self._page_address(without_secrets(landed))
         except EgressViolation as exc:
             raise UnsafeProtectedNavigationError(
                 "The protected browser attempted to leave the approved target scope."
             ) from exc
+        # A page can move by itself to an address that the scan would not open. That stays
+        # whole, in memory only: /courses?state=MI and /courses?state=OH are two pages.
+        return replace(result, url=landed if may_hold_secret(landed) else checked)
 
     async def _build_alfa(self) -> AlfaWorker:
         availability = alfa_availability()
@@ -913,7 +922,7 @@ class _ProtectedBrowserCrawler:
         """
         try:
             current = self._target_policy.validate_url(url).url
-            source_page = self._target_policy.validate_page_url(page_url).url
+            source_page = self._target_policy.validate_page_url(without_secrets(page_url)).url
         except EgressViolation as exc:
             raise CompanionError(
                 "Protected image URL is outside the approved target scope."

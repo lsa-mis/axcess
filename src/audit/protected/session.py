@@ -42,7 +42,7 @@ from audit.analyzer.axe import Level as AxeLevel
 from audit.analyzer.focus import FocusProbe
 from audit.analyzer.forms import ErrorIdentificationProbe
 from audit.analyzer.interaction import InteractionProbe
-from audit.analyzer.interaction.safety import operated_by_axcess
+from audit.analyzer.interaction.safety import asks_by_itself
 from audit.analyzer.keyboard import KeyboardProbe
 from audit.analyzer.markup import MarkupProbe
 from audit.analyzer.responsive import ResponsiveProbe
@@ -68,6 +68,7 @@ from audit.protected.egress import (
     ProtectedEgressPolicy,
     PublicHttpsManualAuthPolicy,
     ValidatedUrl,
+    may_hold_secret,
     without_secrets,
 )
 from audit.protected.handoff import (
@@ -388,10 +389,10 @@ class _SessionRouteGuard:
         state = self._state
         if state is not ManualAuthState.AUTHENTICATED:
             validate = self._validate_setup_request
-        elif operated_by_axcess(request):
-            validate = self._validate_operated_request
-        else:
+        elif await asks_by_itself(request):
             validate = self._validate_scan_request
+        else:
+            validate = self._validate_operated_request
         try:
             # Off the event loop: the check includes a blocking DNS lookup and
             # runs for every request the page makes. On the loop, one slow
@@ -482,8 +483,8 @@ class _SessionRouteGuard:
         self._policies.scan.validate_transient_auth_url(url)
 
     def _validate_operated_request(self, *, method: str, url: str, resource_type: str) -> None:
-        # Here the page asks because Axcess clicked something. A token in an
-        # address often means that it changes something, as in
+        # Here the page can be asking because Axcess clicked something. A token
+        # in an address often means that it changes something, as in
         # ``/confirm?token=...``, so it stays refused, like a link to one
         # (``create_shared_js_fetcher``).
         self._policies.scan.validate_url(url)
@@ -991,7 +992,10 @@ class ManualAuthenticationSession:
             )
 
         def validate_page_url(url: str) -> str:
-            # As the browser asks the site for it: without the part after "#".
+            # The browser asks the site for the part before the "#". A token after it
+            # counts too: the page's own script reads it, and can send it on.
+            if may_hold_secret(url):
+                raise EgressViolation("sensitive_query_parameter")
             return self._policies.scan.validate_url(urldefrag(url).url).url
 
         return JsFetcher(
