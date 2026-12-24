@@ -106,9 +106,10 @@ async def _scan(
 ) -> tuple[companion.CompanionCrawlStats, int]:
     """A whole scan of six pages. Only the first and the last can be checked.
 
-    ``found`` is what the zoom and layout check finds on each of those two.
+    The last one has two addresses: "moved" leads to it too. ``found`` is what
+    the zoom and layout check finds on each of those two pages.
     """
-    pages = (b"too-large", b"stuck", b"missing", b"file", b"last")
+    pages = (b"too-large", b"stuck", b"missing", b"file", b"moved", b"last")
     links = b"".join(b'<a href="%b">Go</a>' % page for page in pages)
 
     async def fetch(url: str) -> FetchResult:
@@ -117,6 +118,8 @@ async def _scan(
             raise RenderedPageTooLargeError
         if page == "stuck":
             raise PageGivenUpError
+        if page == "moved":
+            url = url.replace(page, "last")
         status = 404 if page == "missing" else 200
         kind = "application/pdf" if page == "file" else "text/html"
         return FetchResult(url, status, kind, links, None, responsive_findings=found)

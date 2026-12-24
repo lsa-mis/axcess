@@ -579,6 +579,7 @@ class _ProtectedBrowserCrawler:
         local_ai = await self._open_local_ai()
         queue: deque[tuple[str, int]] = deque([(self._entry_url, 0)])
         seen: set[str] = {self._entry_url}
+        checked: set[str] = set()
         stats = CompanionCrawlStats()
 
         try:
@@ -621,6 +622,13 @@ class _ProtectedBrowserCrawler:
                         raise AuthenticationRequiredError(
                             "The protected browser session needs re-authentication."
                         )
+                    if result.url in checked:
+                        # Another address of a page that this run has checked, such
+                        # as one that redirects to it. The service keeps the first
+                        # result, so this one would count here and not in the report.
+                        if result.alfa_checks is not None:
+                            result.alfa_checks.cancel()
+                        continue
                     if not result.is_ok:
                         await self._tell(CompanionEvent.PAGE_ERROR)
                         continue
@@ -674,6 +682,7 @@ class _ProtectedBrowserCrawler:
                         findings=kept,
                     )
                     await self._tell(CompanionEvent.PAGE_INDEXED, page_index)
+                    checked.add(result.url)
                     stats = replace(
                         stats,
                         pages_indexed=stats.pages_indexed + 1,
