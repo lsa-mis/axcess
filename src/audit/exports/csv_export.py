@@ -120,7 +120,8 @@ def add_column(
     # Python stops at a field over 131,072 characters, a guard for files from
     # elsewhere. Axcess reads no CSV but the one it has just written, and a Jira
     # ticket lists every page an image is on: 373,612 characters in one report.
-    # This is the highest limit that Python takes on every system.
+    # This is the highest limit that Python takes on every system. It stays set:
+    # it holds for every thread, and another export may be reading at this moment.
     csv.field_size_limit(2**31 - 1)
     # An empty file gets a header and one row as well.
     rows = list(csv.reader(io.StringIO(rendered, newline=""))) or [[], []]
