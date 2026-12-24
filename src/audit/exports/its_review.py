@@ -761,7 +761,9 @@ def _how_opened(conn: sqlite3.Connection, scan: ExportScan, *, browser: str) -> 
     if not read:
         return ""
     # Until 2026-12-07, Alfa opened the pages that a scan read without a
-    # browser in a Chromium of its own, and only its page count shows it.
+    # browser in a Chromium of its own, and only its page count shows it. That
+    # count has the pages the scan's browser opened too, so the two are not
+    # added. If Alfa failed on one of those, this says too few, never too many.
     opened = max(opened, scan.alfa_pages_scanned)
     if not opened:
         return "without a browser"
