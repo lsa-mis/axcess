@@ -1,6 +1,7 @@
 {
   "a11y_findings": [
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -27,6 +28,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -53,6 +55,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -79,6 +82,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -105,6 +109,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -131,6 +136,7 @@
       "wcag_scs": "1.1.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -157,6 +163,7 @@
       "wcag_scs": "2.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -183,6 +190,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -209,6 +217,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -235,6 +244,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -261,6 +271,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -287,6 +298,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -313,6 +325,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -339,6 +352,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -365,6 +379,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -391,6 +406,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -417,6 +433,7 @@
       "wcag_scs": "1.4.3"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -443,6 +460,7 @@
       "wcag_scs": "1.4.3"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -469,6 +487,7 @@
       "wcag_scs": "2.4.7"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -495,6 +514,7 @@
       "wcag_scs": "2.4.7"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -521,6 +541,7 @@
       "wcag_scs": "2.4.7"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -547,6 +568,7 @@
       "wcag_scs": "2.4.7"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -573,6 +595,7 @@
       "wcag_scs": "2.4.7"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -599,6 +622,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -625,6 +649,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -651,6 +676,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -677,6 +703,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -703,6 +730,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -729,6 +757,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -755,6 +784,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -781,6 +811,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -807,6 +838,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -833,6 +865,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -859,6 +892,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -885,6 +919,7 @@
       "wcag_scs": "4.1.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -911,6 +946,7 @@
       "wcag_scs": "1.4.3"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -937,6 +973,7 @@
       "wcag_scs": "1.4.6"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -963,6 +1000,7 @@
       "wcag_scs": "2.4.7"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -989,6 +1027,7 @@
       "wcag_scs": "2.4.7"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1015,6 +1054,7 @@
       "wcag_scs": "2.4.7"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1041,6 +1081,7 @@
       "wcag_scs": "2.4.7"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1067,6 +1108,7 @@
       "wcag_scs": "2.4.7"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1093,6 +1135,7 @@
       "wcag_scs": "1.4.3"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1119,6 +1162,7 @@
       "wcag_scs": "2.4.7"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1145,6 +1189,7 @@
       "wcag_scs": "2.4.7"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1171,6 +1216,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1197,6 +1243,7 @@
       "wcag_scs": "3.3.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1223,6 +1270,7 @@
       "wcag_scs": "3.3.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1249,6 +1297,7 @@
       "wcag_scs": "3.3.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1275,6 +1324,7 @@
       "wcag_scs": "3.3.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1301,6 +1351,7 @@
       "wcag_scs": null
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1327,6 +1378,7 @@
       "wcag_scs": "2.4.4"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1353,6 +1405,7 @@
       "wcag_scs": "3.3.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1379,6 +1432,7 @@
       "wcag_scs": "3.3.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1405,6 +1459,7 @@
       "wcag_scs": "3.3.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1431,6 +1486,7 @@
       "wcag_scs": "3.3.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1457,6 +1513,7 @@
       "wcag_scs": null
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1483,6 +1540,7 @@
       "wcag_scs": "2.4.4"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1509,6 +1567,7 @@
       "wcag_scs": "1.3.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1535,6 +1594,7 @@
       "wcag_scs": "3.3.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1561,6 +1621,7 @@
       "wcag_scs": "3.3.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1587,6 +1648,7 @@
       "wcag_scs": null
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1613,6 +1675,7 @@
       "wcag_scs": "3.3.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1639,6 +1702,7 @@
       "wcag_scs": "3.3.2"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1665,6 +1729,7 @@
       "wcag_scs": "2.4.4"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1691,6 +1756,7 @@
       "wcag_scs": null
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1717,6 +1783,7 @@
       "wcag_scs": null
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1743,6 +1810,7 @@
       "wcag_scs": "2.5.8"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1769,6 +1837,7 @@
       "wcag_scs": "2.5.8"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1795,6 +1864,7 @@
       "wcag_scs": "2.5.8"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1821,6 +1891,7 @@
       "wcag_scs": "2.5.8"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1847,6 +1918,7 @@
       "wcag_scs": "2.5.8"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1873,6 +1945,7 @@
       "wcag_scs": "2.5.8"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1899,6 +1972,7 @@
       "wcag_scs": "2.5.8"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1925,6 +1999,7 @@
       "wcag_scs": "2.5.8"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1951,6 +2026,7 @@
       "wcag_scs": "2.5.8"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -1977,6 +2053,7 @@
       "wcag_scs": "2.5.8"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -2003,6 +2080,7 @@
       "wcag_scs": "2.5.8"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": null,
       "engine_outcome": "failed",
@@ -2029,6 +2107,7 @@
       "wcag_scs": "2.5.8"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": "unavailable",
       "engine_outcome": "failed",
@@ -2055,6 +2134,7 @@
       "wcag_scs": "1.1.1"
     },
     {
+      "click_path": null,
       "engine_evidence_json": null,
       "engine_evidence_status": "unavailable",
       "engine_outcome": "cant_tell",
@@ -2243,5 +2323,5 @@
     "started_at": "2026-04-22T12:00:00",
     "status": "completed"
   },
-  "schema_version": 5
+  "schema_version": 6
 }

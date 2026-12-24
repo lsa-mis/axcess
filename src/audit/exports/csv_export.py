@@ -22,6 +22,7 @@ from __future__ import annotations
 import csv
 import io
 
+from audit import click_paths
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 
 CSV_COLUMNS = (
@@ -61,6 +62,10 @@ CSV_COLUMNS = (
     # for other checks and for reports made before Axcess recorded it.
     # Appended last, like revealed_by, so column positions stay stable.
     "axe_core_version",
+    # Every control to operate, in order, ending with revealed_by:
+    # “Menu” → “Help”. Without the ones before it, revealed_by is not on the
+    # page yet. Blank when the scan did not save them. Appended last too.
+    "click_path",
 )
 
 
@@ -101,7 +106,11 @@ def render_csv(scan: ExportScan) -> str:
 
     for af in scan.a11y_findings:
         writer.writerow(
-            [*_axe_row(af), (scan.axe_core_version or "") if af.pipeline == "axe" else ""]
+            [
+                *_axe_row(af),
+                (scan.axe_core_version or "") if af.pipeline == "axe" else "",
+                click_paths.chain(af.click_path or (), limit=None),
+            ]
         )
 
     return buf.getvalue()
@@ -143,6 +152,7 @@ def _image_row(
         "",
         "",
         "",  # axe_core_version
+        "",  # click_path
     ]
 
 

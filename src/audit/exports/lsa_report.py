@@ -181,9 +181,10 @@ Two more decisions of the developer's (asked 2026-12-21):
   list of pages that finished. "About this file" holds the coverage facts,
   and every page where Click-Through stopped early.
 * **Redaction follows the "Remove private details" tick box.** ``redact``
-  here only makes the element descriptions and code come from a redacted copy
-  of the evidence; the caller still runs
-  :func:`audit.exports.redaction.redact_export` over the finished file.
+  here only makes the element descriptions and code, and the names of the
+  clicked controls, come from a redacted copy of the evidence; the caller
+  still runs :func:`audit.exports.redaction.redact_export` over the finished
+  file.
 
 Rules the file keeps, each pinned by ``tests/unit/test_exports_lsa_report.py``:
 
@@ -314,7 +315,7 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.table import Table, TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
-from audit import coverage_matrix, evaluation
+from audit import click_paths, coverage_matrix, evaluation
 from audit.analyzer.alfa_evidence import NOT_SAVED
 from audit.blob_store import BlobStore
 from audit.db.reports import ScanCoverage, scan_coverage
@@ -340,7 +341,6 @@ from audit.exports.its_review import (
     _EN_DASH,
     _EXTRA_CATEGORY,
     ReferenceSheet,
-    _click_chain,
     _criterion_text,
     _human_date,
     _issue_type,
@@ -476,6 +476,7 @@ AGENT_COLUMNS = (
     "scanned_page_url",
     "scanned_page_title",
     "scanned_click_to_show",
+    "scanned_click_path",
     "scanned_element",
     "scanned_element_locator",
     "scanned_element_code",
@@ -519,7 +520,8 @@ _AGENT_COLUMN_HELP: dict[str, str] = {
     SUGGESTED_ALT: "From a local AI model, for a person to check. It can quote the website.",
     "scanned_page_url": "The page's address.",
     "scanned_page_title": "The page's title.",
-    "scanned_click_to_show": "The control clicked to show the element.",
+    "scanned_click_to_show": "The last control clicked to show the element.",
+    "scanned_click_path": "Every control to click, in order, if the scan saved them.",
     "scanned_element": "The element in words. For an image: where it is on the page.",
     "scanned_element_locator": "A CSS selector, or an XPath for the rule check (Alfa).",
     # "three dots", because a screen reader can skip the sign itself.
@@ -1237,11 +1239,11 @@ def _how_to_reproduce(issue: _Issue) -> str:
     them, and "AI agent data" and Axcess have them.
     """
     place = issue.places[0]
-    steps = [f"Open {place.page_url}"]
-    if place.revealed_by:
-        # Without this a tester loads the page, does not see the element,
-        # and reports that the problem cannot be found.
-        steps.append(f"Click {_click_chain(None, place.revealed_by)}")
+    # One step for each click. Without them a tester loads the page, does not
+    # see the element, and reports that the problem cannot be found. With only
+    # the last one, that control is not on the page either (2026-12-23).
+    clicks = [f"Click “{click_paths.short_name(name)}”" for name in place.clicks]
+    steps = [f"Open {place.page_url}", *clicks]
     if place.selector not in _WHOLE_PAGE:
         steps.append(f"Find: {_which_element(place)}")
     check = str(issue.short.get("check") or "") or _own(issue.meta.get("verify_manual"))
@@ -1298,7 +1300,7 @@ def _image_address(image_url: str | None) -> str:
 
 def _place_lines(place: IssueLocation, *, image: bool) -> list[str]:
     """One place under its page's address: its code, then its element locator."""
-    lines = [f"After clicking {_click_chain(None, place.revealed_by)}"] if place.revealed_by else []
+    lines = [f"After clicking {click_paths.chain(place.clicks)}"] if place.clicks else []
     suggested = [f"{_SUGGESTED_ALT_HEADER}: {place.suggested_alt}"] if place.suggested_alt else []
     if image:
         # An image place is a description Axcess wrote ("Image 2, near the
@@ -2246,6 +2248,7 @@ _AGENT_WIDE = frozenset(
         SUGGESTED_ALT,
         "scanned_page_url",
         "scanned_page_title",
+        "scanned_click_path",
         "scanned_element",
         "scanned_element_locator",
         "scanned_element_code",
@@ -2319,6 +2322,10 @@ def _agent_place_values(issue: _Issue, place: IssueLocation, number: int) -> _Ag
         "scanned_page_url": place.page_url,
         "scanned_page_title": place.page_title,
         "scanned_click_to_show": place.revealed_by,
+        # Each name on one line, so that a line is a click.
+        "scanned_click_path": "\n".join(
+            _numbered([click_paths.short_name(name, None) for name in place.click_path or ()])
+        ),
         "scanned_element": place.description,
         "scanned_element_locator": place.selector,
         "scanned_element_code": _code(place.html_snippet),
@@ -2422,8 +2429,8 @@ def _place_values(
         values["Image address"] = _INLINE_SVG_TEXT if raw.startswith(_INLINE_SVG) else raw
         return values
     values["Where it shows"] = (
-        f"{FINDING_TYPE_LABELS['click_through']} {_click_chain(None, place.revealed_by)}"
-        if place.revealed_by
+        f"{FINDING_TYPE_LABELS['click_through']} {click_paths.chain(place.clicks)}"
+        if place.clicks
         else FINDING_TYPE_LABELS["wcag"]
     )
     values["Element"] = _element_words(place)
@@ -3071,11 +3078,11 @@ def render_lsa_report(
     this scan only, with the occurrences a person checked as a problem to
     report.
 
-    ``redact`` is for a redacted download: the element descriptions and the
-    element code are then written from a redacted copy of the evidence (see
-    ``audit_report._locations_for_row``). The caller still runs
-    ``redaction.redact_export`` over the finished file; this flag alone does
-    not make the file redacted.
+    ``redact`` is for a redacted download: the element descriptions, the
+    element code and the names of the clicked controls are then written from a
+    redacted copy of the evidence (see ``audit_report._locations_for_row``).
+    The caller still runs ``redaction.redact_export`` over the finished file;
+    this flag alone does not make the file redacted.
 
     ``ui_base_url`` is where this Axcess is served, for each issue type's
     link back to it.

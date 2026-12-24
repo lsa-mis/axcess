@@ -152,8 +152,8 @@ protected report.
 Reports stay where Axcess ran the scan, so you may get only an export.
 
 - **Jira ticket**: **Page** is the page address. **Target selector** and
-  **Failing HTML** locate the element, **To reproduce** names any control to
-  use first, and **Rule docs**, when present, links to the rule's
+  **Failing HTML** locate the element, **To reproduce** names each control to
+  use first, in order, and **Rule docs**, when present, links to the rule's
   documentation. These tickets have no fix steps, so ask for the
   **Issue guidance** for that issue type from the app, or use the LSA audit
   report.
@@ -167,15 +167,15 @@ Reports stay where Axcess ran the scan, so you may get only an export.
   page's address, each with the element's code and element locator (or the
   image address). When there are more, it names the issue type's own sheet,
   which lists them, and the issue type's name links to that sheet. **How to
-  Reproduce** says what to open, what to click first, if anything, what to
+  Reproduce** says what to open, each control to click, in order, what to
   find, and how to see the problem. **Notes** gives the row's Axcess ID, such
   as I01, and the reviewer's issue notes; the **AI agent data** sheet lists up
   to ten places for that ID, one on each row. See
   [LSA audit report](#lsa-audit-report).
 
-For a nested state, **To reproduce** and **How to Reproduce** name only the
-last control, like the note in the app. Ask the analyst for the full chain,
-which the inspector's **Page state** list shows.
+Sometimes the scan saved only the last control, as in older reports. If the
+one control named is not on the page when it loads, look for it in a menu, a
+tab, or a dialog.
 
 ## The report summary
 
@@ -440,19 +440,25 @@ Escape or the close button returns you to the page.
 By default, Axcess opens menus, tabs, dialogs, and other controls (the
 [Click-Through](glossary.md#click-through) check), then runs axe-core on each
 new [page state](glossary.md#page-state). When a problem was first flagged
-after a control was used, the report names that control (here, "Menu"). A
-problem visible at page load never gets this note.
+after a control was used, the report names that control (here, "Menu"). When it
+took more than one, the inspector and the files below name each, in order
+(here, "Menu", then "Settings"). A problem visible at page load never gets
+this note.
 
 | Where | What it says |
 | --- | --- |
 | An issue page's **Issue occurrences** | Under the count, `1 at page load, 7 after clicking`. Shown only when something was found after clicking. |
 | A page's **Page details** | Groups `At page load (N occurrences)`, then `After clicking “Menu” (N occurrences)` |
 | Page inspector, **Page state** list | `At page load` and `After “Settings”`, each with `N occurrences. Click “Menu”, then “Settings”.` under it in the open list. When every occurrence came after a click, At page load shows `Issue not here`. |
-| LSA audit report, **How to Reproduce** | `Click “Menu”`. The **AI agent data** sheet gives `Menu` in `scanned_click_to_show`. |
-| Written report | `Seen after: activating "Menu" on this page.` |
-| Jira CSV | `To reproduce: Load the page, then activate "Menu".` or `Load the page.` |
-| Occurrence list (CSV) | `revealed_by`, empty for page-load results |
-| All report data (JSON) | `a11y_findings[].revealed_by`, `null` for page-load results |
+| LSA audit report, **How to Reproduce** | A step for each control: `Click “Menu”`, then `Click “Settings”`. The **AI agent data** sheet gives the last one in `scanned_click_to_show` and all of them in `scanned_click_path`. |
+| Written report | `Seen after: activating "Menu", then "Settings" on this page.` |
+| Jira CSV | `To reproduce: Load the page, then activate "Menu", then "Settings".` or `Load the page.` |
+| Occurrence list (CSV) | The last one in `revealed_by` and all of them in `click_path` (`“Menu” → “Settings”`). Both are empty for page-load results. |
+| All report data (JSON) | The last one in `a11y_findings[].revealed_by` and all of them in `click_path`. Both are `null` for page-load results. |
+
+The scan does not save every page state. When it did not save this one, only
+the last control is known: `scanned_click_path` and `click_path` are empty,
+and the rest name that control alone.
 
 Image text check results and the Markdown evidence inventory never show it.
 Results from a [configured search](spa-search-scans.md) name “Configured
@@ -556,8 +562,8 @@ On Issues Overview:
   [ITS technical review](#its-technical-review) explains each level.
 - **What to Fix** gives the fix in one to three short steps.
 - **How to Reproduce** gives the steps to the first place listed: open the
-  page, click anything that shows the element, find it, and how to see the
-  problem. It adds what the check found when that says more, such as the
+  page, click each control that leads to the element, find it, and how to see
+  the problem. It adds what the check found when that says more, such as the
   measured contrast.
 - **Page Link / Locations** counts the occurrences to report and their
   pages, and says how many repeats and unchecked occurrences are left out.
@@ -744,7 +750,7 @@ Axcess in.
 
 | File | How to get it | Best for | Main sections or columns |
 | --- | --- | --- | --- |
-| Occurrence list (CSV, `.csv`) | `axcess report export {id} occurrence-list` | Filtering in a spreadsheet | One row per occurrence (per page for an image), 25 columns such as `severity`, `status`, `wcag_criterion`, `page_url`, `rule_id`, `target_selector`, `revealed_by`, and `axe_core_version` (the axe-core release behind an axe row, so you can compare it with another tool's report) |
+| Occurrence list (CSV, `.csv`) | `axcess report export {id} occurrence-list` | Filtering in a spreadsheet | One row per occurrence (per page for an image), 26 columns such as `severity`, `status`, `wcag_criterion`, `page_url`, `rule_id`, `target_selector`, `click_path`, and `axe_core_version` (the axe-core release behind an axe row, so you can compare it with another tool's report) |
 | All report data (JSON, `.json`) | `axcess report export {id} all-data` | Scripts and other tools | `scan` (with `axe_core_version`), `findings` (image results), and `a11y_findings` (everything else, each with its `rule_id`) |
 | Jira CSV (`.jira.csv`) | `axcess report export {id} jira` | Importing tickets | Summary, Description, Priority, Issue Type, Labels, Component; one row per occurrence not marked Fixed, Accepted risk, or Not a problem (one row per image for an image of text) |
 | Written report (Markdown, `.audit.md`) | `axcess report export {id} written-report` | A narrative report for stakeholders | Sections from an executive summary to the appendices (listed below) |

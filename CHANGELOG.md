@@ -157,6 +157,11 @@ merge.
   menu, because they also hold results nobody has checked. You can still
   get them: see "Other files, for scripts and other tools" in the report
   guide.
+- A problem that shows only after two clicks or more: the LSA audit report,
+  Jira tickets, the written report, the CSV, the JSON and the `axcess` command
+  now name every control to click, in order. They named only the last one,
+  which is not on the page when it loads. When the scan saved only the last
+  one, they still do.
 - A new look for the whole app. Cards float on a softly tinted page with wide,
   faint shadows instead of grey outlines. Page titles are larger and bolder,
   and report numbers are bolder. Buttons have a quiet fill and no outline, and

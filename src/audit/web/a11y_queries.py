@@ -23,6 +23,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from audit import click_paths
 from audit.analyzer.alfa_evidence import normalize_finding
 
 # Impact ordering, for sorting "worst first", axe doesn't always set
@@ -269,14 +270,15 @@ def findings_for_sc(
         params.append(status)
     where = " AND ".join(clauses)
     params.extend([limit, offset])
-    # The f-string only interpolates `where`, which is itself built from
-    # a fixed set of string literals defined above, never from caller
-    # input. Caller-supplied values (`scan_id`, `wcag_sc`, `status`,
+    # The f-string only interpolates `where` and the clicks' subquery, which
+    # are themselves built from a fixed set of string literals, never from
+    # caller input. Caller-supplied values (`scan_id`, `wcag_sc`, `status`,
     # `limit`, `offset`) all flow through parameter binding.
     sql = f"""
         SELECT a.id, a.pipeline, a.engine_outcome, a.rule_id, a.impact, a.help, a.help_url,
                a.target_selector, a.failure_summary, a.html_snippet, a.engine_evidence_json,
                a.status, a.wcag_sc, a.wcag_level, a.revealed_by,
+               {click_paths.saved_sql(conn)} AS click_path,
                p.id AS page_id, p.url_normalized AS page_url,
                p.title AS page_title
           FROM page_a11y_findings a
@@ -293,8 +295,10 @@ def findings_for_sc(
             p.url_normalized
          LIMIT ? OFFSET ?
         """  # noqa: S608
-    rows = conn.execute(sql, tuple(params)).fetchall()
-    return [normalize_finding(dict(r)) for r in rows]
+    findings = [normalize_finding(dict(r)) for r in conn.execute(sql, tuple(params))]
+    for finding in findings:
+        finding["click_path"] = click_paths.read(finding["click_path"])
+    return findings
 
 
 def grouped_by_rule(

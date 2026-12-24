@@ -667,6 +667,8 @@ def redact_evidence(finding: dict[str, Any]) -> dict[str, Any]:
     containing ...", and once that is a sentence nothing marks the words as
     a form value, so the pass over the finished file cannot find them. Here
     the element code and the structured evidence still have their context.
+    The names of the clicked controls are whole here too: a report cuts them,
+    and half an address no longer looks like one.
 
     The stored row is not changed; a new dict is returned. An element locator
     (a ``target_selector`` that is text, not JSON) is left as it is, because a
@@ -675,7 +677,7 @@ def redact_evidence(finding: dict[str, Any]) -> dict[str, Any]:
     """
 
     copy = dict(finding)
-    for key in ("html_snippet", "engine_evidence_json"):
+    for key in ("html_snippet", "engine_evidence_json", "revealed_by", "click_path"):
         if copy.get(key):
             copy[key] = redact_field(str(copy[key]))
     selector = str(copy.get("target_selector") or "")

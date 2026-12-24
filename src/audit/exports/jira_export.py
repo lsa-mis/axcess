@@ -135,7 +135,7 @@ def _a11y_description(af: ExportA11yFinding) -> str:
     # A click-revealed barrier is invisible on load. Without this step the
     # assignee looks at the page, sees nothing, and closes the ticket as
     # "cannot reproduce", so it sits directly above the selector.
-    lines.append(f"**To reproduce:** {reproduction_step(af.revealed_by)}")
+    lines.append(f"**To reproduce:** {reproduction_step(af.revealed_by, af.click_path)}")
     lines.append(f"**Target selector:** `{af.target_display or af.target_selector}`")
     if af.failure_summary:
         label = "Diagnostic" if af.pipeline == "alfa" else "Why it failed"

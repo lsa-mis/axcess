@@ -44,6 +44,7 @@ from test_export_locations import (  # tests/unit on sys.path
 )
 
 from audit import labels
+from audit.analyzer.interaction.base import StateCapture
 from audit.blob_store import BlobStore
 from audit.db import repo
 from audit.exports import interaction_coverage, its_review
@@ -1203,6 +1204,7 @@ def test_agent_columns_are_a_contract() -> None:
         "scanned_page_url",
         "scanned_page_title",
         "scanned_click_to_show",
+        "scanned_click_path",
         "scanned_element",
         "scanned_element_locator",
         "scanned_element_code",
@@ -1246,9 +1248,11 @@ def test_agent_sheet_has_one_row_per_listed_place(tmp_db: sqlite3.Connection, ri
     assert {(place["occurrences_listed"], place["occurrences_to_report"]) for place in links} == {
         (MAX_PLACES, 12)
     }
-    # A place shown by a click names the control.
+    # A place shown by a click names the control. The scan kept no page state
+    # for it, so the clicks before that one, if any, are not known.
     clicked = [place for place in places if place["scanned_click_to_show"] == "Show more"]
     assert [place["where_it_shows"] for place in clicked] == ["After clicking"]
+    assert [place["scanned_click_path"] for place in clicked] == [None]
 
 
 def test_open_places_come_first(tmp_db: sqlite3.Connection, rich: int) -> None:
@@ -1275,6 +1279,57 @@ def test_open_places_come_first(tmp_db: sqlite3.Connection, rich: int) -> None:
     assert reproduce.startswith(
         "1. Open https://example.org/about\n\n2. Click “Show more”\n\n3. Find: "
     )
+
+
+def _first_place_after(conn: sqlite3.Connection, scan_id: int, clicks: tuple[str, ...]) -> None:
+    """Make contrast's place behind "Show more" its first, in a page state after ``clicks``."""
+    conn.execute(
+        "UPDATE page_a11y_findings SET status = 'remediated' WHERE scan_id = ? "
+        "AND rule_id = 'color-contrast' AND revealed_by IS NULL",
+        (scan_id,),
+    )
+    conn.execute(
+        "UPDATE page_a11y_findings SET revealed_by = ?, revealed_state_key = 'opened' "
+        "WHERE scan_id = ? AND rule_id = 'color-contrast' AND revealed_by IS NOT NULL",
+        (clicks[-1], scan_id),
+    )
+    [page_id] = conn.execute(
+        "SELECT page_id FROM page_a11y_findings WHERE revealed_state_key = 'opened'"
+    ).fetchone()
+    opened = StateCapture("opened", clicks[-1], clicks, gzip.compress(b"<html></html>"))
+    repo.replace_page_dom_states(conn, scan_id=scan_id, page_id=page_id, states=[opened])
+
+
+def test_every_click_to_a_place_is_a_step(tmp_db: sqlite3.Connection, rich: int) -> None:
+    """The last control is not on the page yet, so its name alone cannot be followed."""
+    menu = "Every course in the department, by name and by term"
+    _first_place_after(tmp_db, rich, ("Account", menu, _HOSTILE_TITLE))
+    book = _book(_render(tmp_db, rich))
+    issue_id = _issue_id_for(book, "axe:color-contrast")
+    row = next(row for row in _overview(book) if row["Notes"].startswith(f"{issue_id} "))
+    # About 40 letters of each name, on one line; the agent's sheet has it whole.
+    cut, formula = "Every course in the department, by name…", f"{_HOSTILE_TITLE[:40]}…"
+    assert row["How to Reproduce"].startswith(
+        f"1. Open https://example.org/about\n\n2. Click “Account”\n\n3. Click “{cut}”\n\n"
+        f"4. Click “{formula}”\n\n5. Find: "
+    )
+    said = f"After clicking “Account” → “{cut}” → “{formula}”"
+    assert f"\n1. {said}\n" in row["Page Link / Locations"]
+    [sheet] = [name for name in book.sheetnames if name.startswith(f"{issue_id} ")]
+    assert _places(book, sheet)[0]["Where it shows"] == said
+    [place] = [place for place in _agent(book) if place["scanned_click_to_show"] == _HOSTILE_TITLE]
+    assert place["scanned_click_path"] == f"1. Account\n2. {menu}\n3. {_HOSTILE_TITLE}"
+
+
+def test_a_name_is_redacted_before_it_is_cut(tmp_db: sqlite3.Connection, rich: int) -> None:
+    """Half an address no longer looks like one to the pass over the finished file."""
+    name = "Email jane.doe@literature-science-and-arts.example.com"
+    _first_place_after(tmp_db, rich, ("Contacts", name, "Send"))
+    redacted = redact_export(_render(tmp_db, rich, redact=True), export_format="xlsx")
+    assert isinstance(redacted, bytes)
+    everything = " ".join(str(cell.value) for _, cell in _cells(_book(redacted)))
+    assert "Click “Email [redacted email]”" in everything
+    assert "jane.doe" not in everything
 
 
 def test_page_text_sits_only_in_scanned_columns(tmp_db: sqlite3.Connection, rich: int) -> None:
