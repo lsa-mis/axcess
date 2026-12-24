@@ -3,9 +3,10 @@
 What Axcess is built from, what in it has a known security problem, and what
 to upgrade next.
 
-**Last checked:** 23 December 2026. The scan browser and the Python packages
-again on 24 December, after their upgrade (d7197a38). **Next check:** January
-2027. A GitHub issue opens each month as the reminder.
+**Last checked:** 23 December 2026. Everything in the app's lock files, and the
+scan browser, again on 24 December, after their upgrades (d7197a38 and
+4d8a2c7f). **Next check:** January 2027. A GitHub issue opens each month as the
+reminder.
 
 The lock files decide which versions Axcess uses. The versions below are a
 copy from those dates, made again at each review.
@@ -47,11 +48,11 @@ Node.js too.
 
 | # | What | Why it matters | What fixes it |
 | --- | --- | --- | --- |
-| 8 | Vite 5.4.21, the review app's development server | One problem rated critical: anyone who can reach the server can run code on the computer. It listens only on this computer, but `vite.config.ts` also lets a Cloudflare tunnel through. Two packages behind the build tools have problems too: `cross-spawn` (critical, on Windows) and `source-map-js` (high). | Vite 8.4.2. Until then, open no tunnel to `make frontend-dev`. `npm audit fix` for the other two. |
+| 8 | Vite 5.4.21, the review app's development server | One problem rated critical: anyone who can reach the server can run code on the computer. It listens only on this computer, but `vite.config.ts` also lets a Cloudflare tunnel through. `cross-spawn`, a package behind the build tools, has one rated critical too, on Windows. | Vite 8.4.2. Until then, open no tunnel to `make frontend-dev`. `npm audit fix` for `cross-spawn`. |
 | 9 | Desktop build tools | They unpack downloads on the computers that make the installers. `tar` has 22 problems rated high, and `overrides` in `desktop/package.json` holds it at 7.5.22. `extract-zip` has two rated high. `cross-spawn` has one rated critical, on Windows. `setuptools` 84.0.0 has one rated low. | Set `tar` to 8.1.6 and check that the Mac, Windows and Linux installers still build, because electron-builder asks for version 7. Electron Forge 8.0.1 for `extract-zip`. `npm audit fix` for `cross-spawn`. `uv lock --upgrade-package setuptools`. |
 | 10 | Public site tools (`site/`) | One package rated critical (Vite 8.3.2) and five rated high. They run while the site is built. The site itself is plain files. | Upgrade Astro and Starlight, then `npm audit fix`. npm names Astro 7.5.3 as the version that clears the rest. |
 | 11 | `tracker/` | Three packages rated critical and nine rated high. No guide or build step uses this folder, and it last changed in June 2026. | Decide: delete the folder, or upgrade it. |
-| 12 | GitHub Actions | All are behind. They are named by tag, and a tag can be moved to other code. The release workflow can publish installers. | Upgrade them, and name each by its commit. |
+| 12 | GitHub Actions | They are named by tag, and a tag can be moved to other code. The release workflow can publish installers. One is behind: `astral-sh/setup-uv`. | Name each by its commit, and upgrade that one. |
 | 13 | `jinja2` and `aiofiles` | No code uses them. Each package is one more to keep safe. | Remove both from `pyproject.toml`, with `types-aiofiles`. |
 | 14 | Dependabot's security alerts | They are turned off, so GitHub tells no one when a package Axcess uses gets a known problem. Only people who can change the repository would see them. | A repository admin turns on "Dependabot alerts" in the repository's settings. |
 
@@ -150,7 +151,7 @@ them.
 | Package | Used for | Version | Upgrade to |
 | --- | --- | --- | --- |
 | `playwright` | Drives the scan browser, and decides its Chromium version | 1.66.1 | Up to date |
-| `httpx` | Downloads pages, images and documents | 0.28.1 | 0.29.0 |
+| `httpx` | Downloads pages, images and documents | 0.29.0 | Up to date |
 | `selectolax` | Reads page code (HTML) | 0.4.7 | 1.0.2 (major) |
 | `beautifulsoup4` | Reads the page code of one occurrence, for AI suggestions | 4.15.0 | Up to date |
 | `pillow` | Opens images | 13.0.0 | Up to date |
@@ -168,7 +169,7 @@ them.
 | Package | Used for | Version | Upgrade to |
 | --- | --- | --- | --- |
 | `fastapi` | The app's server | 0.168.3 | Up to date |
-| `uvicorn` | Runs the server | 0.45.0 | 0.56.0 |
+| `uvicorn` | Runs the server | 0.58.0 | Up to date |
 | `pydantic` | Checks the data the server takes in and sends out | 2.14.4 | Up to date |
 | `pydantic-settings` | Reads Axcess's settings | 2.16.4 | Up to date |
 | `mcp` | `axcess mcp`, the server for AI agents | 2.4.0 | Up to date |
@@ -189,11 +190,11 @@ In `src/audit/web/frontend/`.
 
 | Package | Used for | Version | Upgrade to |
 | --- | --- | --- | --- |
-| `react` | The interface | 19.2.8 | 19.3.1 |
-| `react-dom` | The interface | 19.2.8 | 19.3.1 |
-| `react-router` | Moves between screens | 8.5.3 | 8.5.4 |
-| `@tanstack/react-query` | Loads data from the server | 5.100.1 | 5.108.7 |
-| `@tanstack/react-virtual` | Shows long lists | 3.13.24 | 3.14.33 |
+| `react` | The interface | 19.3.1 | Up to date |
+| `react-dom` | The interface | 19.3.1 | Up to date |
+| `react-router` | Moves between screens | 8.5.5 | Up to date |
+| `@tanstack/react-query` | Loads data from the server | 5.108.9 | Up to date |
+| `@tanstack/react-virtual` | Shows long lists | 3.15.4 | Up to date |
 | `lucide-react` | Icons | 0.468.0 | 1.89.0 (major) |
 | `clsx` | Combines style names | 2.1.1 | Up to date |
 | `tailwind-merge` | Combines style names | 2.6.1 | 3.7.3 (major) |
@@ -205,7 +206,7 @@ In `desktop/`.
 | Package | Used for | Version | Upgrade to |
 | --- | --- | --- | --- |
 | `electron` | The app window. Alfa runs in its Node.js (item 3) | 43.9.2 | 45.7.0 (major) |
-| `electron-updater` | Updates the Windows app | 6.8.9 | 6.8.12 |
+| `electron-updater` | Updates the Windows app | 6.8.11 | 6.8.12 |
 
 ### Alfa
 
@@ -213,9 +214,9 @@ In `src/audit/alfa_runner/`.
 
 | Package | Used for | Version | Upgrade to |
 | --- | --- | --- | --- |
-| `@siteimprove/alfa-act`, `-json`, `-refinement`, `-rules`, `-wcag` | The Alfa checks | 0.118.0 | 0.121.0 |
-| `@siteimprove/alfa-playwright` | Gives Alfa the page from the scan browser | 0.84.1 | 0.84.5 |
-| `playwright` | Connects Alfa to the scan browser | 1.61.1 | 1.65.2 |
+| `@siteimprove/alfa-act`, `-json`, `-refinement`, `-rules`, `-wcag` | The Alfa checks | 0.121.0 | Up to date |
+| `@siteimprove/alfa-playwright` | Gives Alfa the page from the scan browser | 0.84.5 | Up to date |
+| `playwright` | Connects Alfa to the scan browser | 1.66.1 | Up to date |
 
 ### Programs and files outside the lock files
 
@@ -258,23 +259,23 @@ people who install Axcess.
 | Python build | `hatchling` | None set: the newest on the day | Set a version in `pyproject.toml` |
 | CI | `pip-audit` | 2.9.0 | 2.10.1 |
 | Review app | `@eslint/js` | 9.39.4 | 10.0.1 (major) |
-| Review app | `@types/react` | 19.2.18 | 19.3.3 |
-| Review app | `@types/react-dom` | 19.2.4 | 19.3.0 |
+| Review app | `@types/react` | 19.3.4 | Up to date |
+| Review app | `@types/react-dom` | 19.3.0 | Up to date |
 | Review app | `@vitejs/plugin-react` | 4.7.0 | 6.3.1 (major) |
-| Review app | `autoprefixer` | 10.5.0 | 10.7.1 |
+| Review app | `autoprefixer` | 10.7.1 | Up to date |
 | Review app | `eslint` | 9.39.4 | 10.16.0 (major) |
 | Review app | `eslint-plugin-jsx-a11y` | 6.10.2 | Up to date |
 | Review app | `eslint-plugin-react` | 7.37.5 | Up to date |
 | Review app | `eslint-plugin-react-hooks` | 5.2.0 | 7.1.1 (major) |
 | Review app | `globals` | 15.15.0 | 17.15.0 (major) |
-| Review app | `postcss` | 8.5.28 | 8.5.34 |
+| Review app | `postcss` | 8.5.35 | Up to date |
 | Review app | `tailwindcss` | 3.4.19 | 4.3.5 (major) |
 | Review app | `typescript` | 5.9.3 | 7.0.2 (major) |
-| Review app | `typescript-eslint` | 8.59.1 | 8.75.0 |
+| Review app | `typescript-eslint` | 8.76.0 | Up to date |
 | Review app | `vite` | 5.4.21 | 8.4.2 (major) |
 | Desktop build | `@electron-forge/cli`, `maker-deb`, `maker-rpm`, `maker-zip`, `plugin-fuses` | 7.11.2 | 8.0.1 (major) |
 | Desktop build | `@electron/fuses` | 1.8.0 | 2.1.3 (major) |
-| Desktop build | `electron-builder` | 26.15.3 | 26.18.1 |
+| Desktop build | `electron-builder` | 26.18.0 | 26.18.1 |
 | Desktop build, set in `overrides` | `tar` | 7.5.22 | 8.1.6 (major) |
 | Desktop build, set in `overrides` | `tmp` | 0.2.7 | Up to date |
 | Desktop build, set in `overrides` | `yauzl` | 3.4.0 | Up to date |
@@ -304,14 +305,14 @@ people who install Axcess.
 
 | Action | In use | Newest |
 | --- | --- | --- |
-| `actions/checkout` | v4 | v7 |
-| `actions/setup-node` | v4 | v7 |
-| `actions/upload-artifact` | v4 | v7 |
-| `actions/download-artifact` | v4 | v8 |
-| `actions/configure-pages` | v5 | v6 |
-| `actions/upload-pages-artifact` | v3 | v5 |
-| `actions/deploy-pages` | v4 | v5 |
-| `astral-sh/setup-uv` | v6 | v10 |
+| `actions/checkout` | v7 | v7 |
+| `actions/setup-node` | v7 | v7 |
+| `actions/upload-artifact` | v7 | v7 |
+| `actions/download-artifact` | v8 | v8 |
+| `actions/configure-pages` | v6 | v6 |
+| `actions/upload-pages-artifact` | v5 | v5 |
+| `actions/deploy-pages` | v5 | v5 |
+| `astral-sh/setup-uv` | v7 | v10 |
 
 ## Packages that other packages bring in
 
@@ -319,12 +320,12 @@ Every one in the app is named here, and every Python one. The npm build tools,
 `site/` and `tracker/` bring in about 1,700 more.
 `npm ls --all --package-lock-only` lists them in each folder.
 
-**Review app (5):** `@remix-run/route-pattern` 0.22.1, `@tanstack/query-core` 5.100.1, `@tanstack/virtual-core` 3.14.0, `cookie-es` 3.1.1, `scheduler` 0.27.0
+**Review app (5):** `@remix-run/route-pattern` 0.22.1, `@tanstack/query-core` 5.108.9, `@tanstack/virtual-core` 3.22.2, `cookie-es` 3.1.1, `scheduler` 0.28.0
 
 **Desktop app (15):** `argparse` 2.0.1, `builder-util-runtime` 9.7.0, `debug` 4.4.3, `fs-extra` 10.1.0, `graceful-fs` 4.2.11, `js-yaml` 4.3.2, `jsonfile` 6.2.1, `lazy-val` 1.0.5, `lodash.escaperegexp` 4.1.2, `lodash.isequal` 4.5.0, `ms` 2.1.3, `sax` 1.6.1, `semver` 7.7.4, `tiny-typed-emitter` 2.1.0, `universalify` 2.0.1
 
-**Alfa (69):** 65 more `@siteimprove/alfa-` packages, all 0.118.0,
-and `@types/sarif` 2.1.7, `colorjs.io` 0.6.1, `fsevents` 2.3.2, `playwright-core` 1.61.1
+**Alfa (68):** 65 more `@siteimprove/alfa-` packages, all 0.121.0,
+and `@types/sarif` 2.1.7, `colorjs.io` 0.7.1, `playwright-core` 1.66.1
 
 **Python (57):** some are installed on one system only.
 
@@ -338,7 +339,7 @@ and `@types/sarif` 2.1.7, `colorjs.io` 0.6.1, `fsevents` 2.3.2, `playwright-core
 | `cffi` | 2.1.1 | `cryptography` |
 | `charset-normalizer` | 3.4.7 | `requests` |
 | `click` | 8.3.2 | `uvicorn` |
-| `colorama` | 0.4.6 | `click`, `typer`, `uvicorn` |
+| `colorama` | 0.4.6 | `click`, `typer` |
 | `et-xmlfile` | 2.0.0 | `openpyxl` |
 | `filelock` | 4.3.3 | `tldextract` |
 | `greenlet` | 3.4.0 | `playwright` |
@@ -347,7 +348,7 @@ and `@types/sarif` 2.1.7, `colorjs.io` 0.6.1, `fsevents` 2.3.2, `playwright-core
 | `hpack` | 4.2.0 | `h2` |
 | `httpcore` | 1.0.9 | `httpx` |
 | `httpcore2` | 2.18.1 | `httpx2` |
-| `httptools` | 0.7.1 | `uvicorn` |
+| `httptools` | 0.9.0 | `uvicorn` |
 | `httpx2` | 2.18.1 | `mcp` |
 | `httpx2-jsfetch` | 1.0 | `httpx2` |
 | `hyperframe` | 6.1.0 | `h2` |
@@ -394,6 +395,6 @@ and `@types/sarif` 2.1.7, `colorjs.io` 0.6.1, `fsevents` 2.3.2, `playwright-core
 
 | Date | What was checked | What changed |
 | --- | --- | --- |
-| 24 December 2026 | The scan browser, the Node.js inside Playwright, and every Python package | The old Chromium of item 1 is gone from `main`: Playwright 1.66.1 brings Chromium 161 and Node.js 26.15.1. The missing sandbox stays open as finding H4. 13 other Python packages were upgraded with Playwright (d7197a38). Eight of the 14 versions had been out for less than two weeks. The developer chose not to wait. The check of 23 December had missed a flaw used in attacks, CVE-2026-111497 in Brotli. It is now in item 2. |
+| 24 December 2026 | The scan browser, the Node.js inside Playwright, every Python package, and every npm package in the app | The old Chromium of item 1 is gone from `main`: Playwright 1.66.1 brings Chromium 161 and Node.js 26.15.1. The missing sandbox stays open as finding H4. 13 other Python packages were upgraded with Playwright (d7197a38). Eight of the 14 versions had been out for less than two weeks. The developer chose not to wait. Then the npm packages and the GitHub Actions of the weekly updates, `httpx` and `uvicorn` (4d8a2c7f). Among those, `react-router`, the two `@tanstack` packages, `uvicorn` and Alfa's `playwright` had been out for less than two weeks. The check of 23 December had missed a flaw used in attacks, CVE-2026-111497 in Brotli. It is now in item 2. |
 | 23 December 2026 | Every package in the six lock files, against the OSV and npm advisory lists. The programs outside them, by hand. | This file started. The same day, on `manual-review-pills`: seven packages upgraded (f2bbc8a9), and Electron (baf73b86). |
 | 4 December 2026 | Finding H5 of the OWASP review | Seven packages upgraded, among them Pillow and Starlette. The CI check and Dependabot's settings added (da7c1130). |
