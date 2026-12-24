@@ -32,8 +32,8 @@ merge.
   data from the page before. On the command line and for AI agents it
   is `minimize_browser`.
 - New scan: **Check that forms describe their errors** (WCAG 3.3.1 Error
-  Identification), on by default for public websites and never in sign-in
-  scans. It presses
+  Identification), on by default for public websites and off in sign-in scans
+  unless you turn it on. It presses
   each form's submit button once, with nothing typed, stops the form from
   being sent, and reports a form that marks fields in error without saying
   in words what is wrong, or shows a general error that names no field.
@@ -588,6 +588,10 @@ merge.
   was not open, gets no box, the view stays where it was, and the table
   says it was hidden. The box used to land at the top left, or somewhere
   near the section.
+- Guides and public site: the check that forms describe their errors can run in
+  a sign-in scan, where it is off unless you turn it on. They said it never
+  does. The README's picture and the site also show **Measured**, the fourth
+  answer in the **How sure** column.
 - Inspector: an occurrence inside a component's own page code (shadow DOM)
   or inside another page shown within this one (an iframe) is no longer
   pinned on a different element that looks the same. The saved copy keeps

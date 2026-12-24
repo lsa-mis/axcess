@@ -609,7 +609,8 @@ as "Form may show an error without describing it in text": for example a
 "Required" hint that only turns red, or a message only screen readers get.
 Reports made before 5 November 2026 mark every result Not sure. In the app it is on by
 default for public websites (**Check that forms describe their errors**,
-under **Checks** on New scan) and never runs in a sign-in scan.
+under **Checks** on New scan). In a [sign-in scan](#sign-in-scan) it is off unless
+you turn it on, because there it presses each form as the person who signed in.
 
 ### Page code check
 
