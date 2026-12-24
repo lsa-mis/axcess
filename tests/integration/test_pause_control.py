@@ -461,6 +461,9 @@ WRITTEN = [
         _hero(_button("&#9208;", 'class="btn-pause"')), ["name"], id="only its code says it"
     ),
     pytest.param(_hero(_button("Play/Pause")), ["clear"], id="Play or pause"),
+    pytest.param(_hero(_button("Pause/Resume")), ["clear"], id="Pause or resume"),
+    pytest.param(_hero(_button("Un-pause video")), ["name"], id="Un-pause"),
+    pytest.param(_hero(_button("&#10074;&#10074;")), ["name"], id="the name is two bars"),
     pytest.param(_hero(_button("Pausar vídeo")), ["clear"], id="Portuguese"),
     pytest.param(_hero(_button("Hintergrundvideo anhalten")), ["clear"], id="German"),
     pytest.param(
@@ -479,6 +482,10 @@ WRITTEN = [
     # --- it stops something else
     pytest.param(_hero(_button("Pause announcements")), ["subject"], id="Pause announcements"),
     pytest.param(
+        _hero(_button("How to pause the video")), ["subject"], id="a button that opens help text"
+    ),
+    pytest.param(_hero(_button("Stop 5")), ["subject"], id="the fifth stop of a tour"),
+    pytest.param(
         _hero(f'<div class="swiper">{_button("Pause")}</div>'),
         ["subject"],
         id="a slideshow's Pause",
@@ -487,6 +494,22 @@ WRITTEN = [
         _hero(f'<div class="swiper">{_button("Pause background video")}</div>'),
         ["clear"],
         id="a slideshow's button that says video",
+    ),
+    # --- the title can add a doubt, and never take one away
+    pytest.param(
+        _hero(_button("Play video", 'title="Pause video"')),
+        ["name"],
+        id="only the title says pause",
+    ),
+    pytest.param(
+        _hero(_button("Pause", 'title="Pause slideshow"')),
+        ["subject"],
+        id="the title is about a slideshow",
+    ),
+    pytest.param(
+        _hero(_button("&#10074;&#10074;", 'title="Pause video"')),
+        ["clear"],
+        id="the name is two bars, and the title says pause",
     ),
     # --- it may only show another part of the page
     pytest.param(
@@ -498,6 +521,12 @@ WRITTEN = [
         _hero(f'<a href="#help" role="button" style="{_ON_IT}">Pause video</a>') + _HELP,
         ["shows"],
         id="a link to help text that says it is a button",
+    ),
+    pytest.param(
+        _hero("", video='id="v" autoplay muted')
+        + f'{_FAR}<a href="#help" aria-controls="v">Pause video</a>{_HELP}',
+        ["shows"],
+        id="a link to help text that points to the video",
     ),
     pytest.param(
         _hero(f'<details style="{_ON_IT}"><summary>How to pause the video</summary></details>'),
@@ -560,6 +589,23 @@ WRITTEN = [
         id="sound with a button that says Un-mute",
     ),
     pytest.param(
+        '<audio id="a" autoplay></audio>'
+        '<button aria-controls="a" aria-label="Unmute" title="Mute">M</button>',
+        ["name"],
+        id="sound with a button named Unmute, and Mute in its title",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio><button aria-controls="a">Volume up</button>',
+        ["name"],
+        id="sound with a button that turns it up",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio>'
+        '<details><summary aria-controls="a">Stop the music</summary>Press M.</details>',
+        ["shows"],
+        id="sound with help text that folds out",
+    ),
+    pytest.param(
         '<audio id="a" autoplay></audio><button aria-controls="a">Play audio</button>',
         ["name"],
         id="sound with a button that says Play audio",
@@ -580,6 +626,12 @@ WRITTEN = [
         '<audio autoplay></audio><input type="range" aria-label="Volume">',
         ["elsewhere"],
         id="sound with a volume slider nobody linked",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio><label>&#128266; <input type="range" aria-controls="a">'
+        "</label>",
+        ["name"],
+        id="sound with a slider named by a sign",
     ),
     pytest.param(
         '<audio id="a" autoplay></audio><input type="range" aria-controls="a" aria-label="Seek">',
@@ -634,11 +686,12 @@ async def test_the_page_gets_nothing_of_ours(page: Page) -> None:
 async def test_the_words_for_every_reason() -> None:
     """Every reason has a sentence that names the control and says what to do."""
     for why in ("keyboard", "hidden", "shows", "subject", "other", "name", "elsewhere"):
-        text = what_was_found("video", {"why": why, "name": "Pause clip"})
+        text = what_was_found("video", {"why": why, "name": "Pause clip", "beside": True})
         assert text.startswith("A control named \u201cPause clip\u201d ")
         assert text.endswith("see whether the video stops.")
-    assert "with no name is on or beside the video." in what_was_found("video", {"why": "name"})
+    no_name = what_was_found("video", {"why": "name", "beside": True})
+    assert "with no name is on or beside the video." in no_name
     # A sound has no place on the page, and turning it down is enough.
     unmute = what_was_found("audio", {"why": "name", "name": "Unmute"})
-    assert "\u201cUnmute\u201d points to the sound, but its name does not say" in unmute
+    assert "\u201cUnmute\u201d is linked to the sound in the page code, but its name" in unmute
     assert unmute.endswith("see whether the sound stops or gets quieter.")
