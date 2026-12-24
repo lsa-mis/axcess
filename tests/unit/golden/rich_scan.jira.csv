@@ -29,7 +29,7 @@ Review locally: http://127.0.0.1:8765/findings/3",Medium,Bug,wcag-1-4-5 accessib
 WCAG 1.4.5: inline SVG with visible text (minor),"**Outcome:** Not sure: a person must decide; not a WCAG failure until then
 **Severity:** minor  (priority score 3.10)
 **Criterion:** WCAG 1.4.5
-**Alt adequacy:** adequate
+**Alt adequacy:** inadequate
 **Image URL:** inline-svg://https://example.org/blog#0
 **Suggested fix:** Alt is missing or doesn't match the image's visible text. Update it to reflect the text in the image.
 

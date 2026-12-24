@@ -57,7 +57,7 @@ Retained 1 critical, 2 minor, 1 informational image-analysis evidence record(s) 
 ### [minor] Finding #4, priority 3.10
 - **Outcome:** Not sure: a person must decide; not a WCAG failure until then
 - **Review status:** new
-- **Alt adequacy:** adequate
+- **Alt adequacy:** inadequate
 - **Image:** inline-svg://https://example.org/blog#0
 - **Detector suggestion (verify before action):** Alt is missing or doesn't match the image's visible text. Update it to reflect the text in the image.
 - **Occurrences:** 2
@@ -84,7 +84,7 @@ Retained 1 critical, 2 minor, 1 informational image-analysis evidence record(s) 
 | ---: | --- | --- | --- | ---: | --- | --- | --- |
 | 1 | new | Not sure: a person must decide; not a WCAG failure until then | critical | 9.10 | essential | missing | https://example.org/banner.png |
 | 3 | new | Not sure: a person must decide; not a WCAG failure until then | minor | 3.69 | n/a | missing | https://example.org/hours.png |
-| 4 | new | Not sure: a person must decide; not a WCAG failure until then | minor | 3.10 | n/a | adequate | inline-svg://https://example.org/blog#0 |
+| 4 | new | Not sure: a person must decide; not a WCAG failure until then | minor | 3.10 | n/a | inadequate | inline-svg://https://example.org/blog#0 |
 | 2 | new | For information: not a problem to fix | info | 1.69 | logo | adequate | https://example.org/logo.png |
 
 ## WCAG DOM-engine findings

@@ -21,7 +21,7 @@ from audit import click_paths
 from audit.analyzer.alfa_evidence import normalize_finding
 from audit.image_addresses import address_sql, fill_report
 from audit.labels import ReviewLane
-from audit.synthesizer.alt_compare import AltAdequacy, compare, worst
+from audit.synthesizer.alt_compare import AltAdequacy, compare, text_shown, worst
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion, stored_wcag_version
 from audit.web import issues
 
@@ -348,6 +348,12 @@ def _collect_findings(
                f.wcag_criterion, f.remediation_hint,
                i.id AS image_id, i.content_hash, i.mime, i.src_url_canonical,
                i.has_svg_text,
+               CASE WHEN i.has_svg_text = 1 THEN (
+                   SELECT pi.context_snippet
+                     FROM page_images pi
+                     JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
+                    WHERE pi.image_id = i.id ORDER BY pi.position, pi.id LIMIT 1
+               ) END AS snippet,
                b.ocr_text, b.ocr_confidence, b.vlm_classification, b.vlm_rationale
           FROM findings f
           JOIN images i ON i.id = f.image_id
@@ -369,9 +375,10 @@ def _collect_findings(
     for row in rows:
         issue_type = types.get(int(row["id"]), issues.IssueType())
         occurrences = occurrences_by_image.get(int(row["image_id"]), [])
-        ocr_text = row["ocr_text"] or ""
+        drawing = bool(row["has_svg_text"])
+        shown = text_shown(row["ocr_text"], row["snippet"], drawing=drawing)
         adequacy = (
-            worst([compare(occ.alt_text, ocr_text) for occ in occurrences])
+            worst([compare(occ.alt_text, shown) for occ in occurrences])
             if occurrences
             else AltAdequacy.MISSING
         )

@@ -40,6 +40,17 @@ def normalize(text: str) -> str:
     return " ".join(cleaned.split())
 
 
+def text_shown(ocr_text: str | None, snippet: str | None, *, drawing: bool) -> str:
+    """The text an image shows: what OCR read in it.
+
+    OCR does not read a drawing in the page's code (inline SVG). Its text is the
+    snippet that the scan saved with it. The findings, Issues and the exports all
+    ask here. The exports did not until 2026-12-24, so they called every alt text
+    of a drawing adequate, also one that Issues says misses the text.
+    """
+    return ocr_text or (snippet or "" if drawing else "")
+
+
 def compare(alt: str | None, visible_text: str) -> AltAdequacy:
     """Return the adequacy bucket for ``alt`` vs ``visible_text``."""
     if alt is None:

@@ -2486,7 +2486,7 @@
       "wcag_criterion": "1.4.5"
     },
     {
-      "alt_adequacy": "adequate",
+      "alt_adequacy": "inadequate",
       "content_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
       "has_svg_text": true,
       "how_to_fix": [

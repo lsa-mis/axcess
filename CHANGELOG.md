@@ -171,6 +171,9 @@ merge.
   `review_lane` and `how_to_fix`.
 - The Jira ticket for an image on hundreds of pages was longer than Jira takes.
   It now lists the pages that fit, and says how many more there are.
+- The CSV, the JSON, Jira tickets and the Markdown inventory now judge the alt
+  text of a drawing in the page code (SVG) as the Issues page does. They called
+  it adequate, whatever it said.
 - A new look for the whole app. Cards float on a softly tinted page with wide,
   faint shadows instead of grey outlines. Page titles are larger and bolder,
   and report numbers are bolder. Buttons have a quiet fill and no outline, and

@@ -300,6 +300,22 @@ def test_an_image_in_very_many_places_still_has_a_ticket_jira_takes(
         assert (empty, link) == ("", f"Review locally: {image.ui_url}")
 
 
+def test_an_images_alt_text_is_judged_as_issues_judges_it(tmp_db: sqlite3.Connection) -> None:
+    """A drawing (inline SVG) has no OCR text, so the exports compared its alt text
+    with nothing and called it adequate, whatever it said, until 2026-12-24."""
+    scan_id = seed_rich_scan(tmp_db)
+    # The group's name ends with it: "logo_adequate".
+    judged = {
+        finding_id: row.issue_key.rsplit("_", 1)[-1]
+        for row in issues.list_issues(tmp_db, scan_id)
+        if row.pipeline == "image"
+        for finding_id in row.finding_ids
+    }
+    findings = collect_scan(tmp_db, scan_id).findings
+    assert any(finding.has_svg_text for finding in findings)
+    assert {finding.id: finding.alt_adequacy for finding in findings} == judged
+
+
 def test_an_images_ticket_says_how_sure_and_keeps_its_own_fix(tmp_db: sqlite3.Connection) -> None:
     """An image has its own suggested fix, so a second set of steps would only repeat it."""
     scan = collect_scan(tmp_db, seed_rich_scan(tmp_db))
