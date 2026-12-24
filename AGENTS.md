@@ -605,6 +605,55 @@ make frontend-build
 The agent skills are not part of these gates. They have their own check,
 `make skills-check` ("Agent skills", rule 7).
 
+### Use the real app, and try to break it
+
+**Before you report a change to how Axcess behaves as finished, run the
+real Axcess with it yourself and try to break it.** (The developer's rule,
+2026-12-24.) Lint, type checks, scripts that call one function, and a screen
+fed made-up data do not count. They had all passed on the bot-check pause.
+The real app then showed a scan that hung for ever after a tab crashed, and
+another page's content saved as the page being checked.
+
+1. **Run the whole path.** Start the real server from your branch, and use
+   the change as a person does: the app's own screens, and the `axcess`
+   command where it has one. Look at what the person sees (screenshots) and
+   at what was saved (the report), not only at whether it ended.
+2. **Then attack it.** Think of what people, websites and computers really
+   do, and do it at the worst moment: close the tab or the window, press
+   twice, type another address, stop and continue, wait far longer than
+   expected, kill the browser or a tab's process, serve a page that never
+   stops, prints, opens windows or sends itself elsewhere. Use one worker
+   and many. Try each mode the change touches (Hidden, Shown, Open but
+   minimized, sign-in).
+3. **Fix what breaks, then attack again.** Fix the cause, not the one case.
+   Rerun the cases that failed **and** those that passed, because a fix can
+   break them. Go on until a full round finds nothing new. A bug that was
+   there before your change counts too: fix it when it is in the code you
+   are changing, and report it when it is not.
+4. **Check the attack itself.** A case that passes because the script killed
+   the wrong process or never reached the moment it aims at proves nothing.
+   Confirm that the thing you did really happened.
+5. **Keep each bug as a test.** Add a regression test for it (not run until
+   the merge, as above).
+6. **Report it plainly:** what you ran, what broke, what you fixed, and what
+   you could not try (another operating system, a real sign-in, a real bot
+   check).
+
+How to run it without getting in the developer's way:
+
+- On Linux, use a virtual display, so no window opens on their screen:
+  `Xvfb` with a window manager such as `openbox`, `DISPLAY` set to it, and
+  `WAYLAND_DISPLAY` removed. `xdotool` clicks and types as a person would.
+- Use an empty temporary data folder (`AUDIT_DATA_DIR`, `AUDIT_DB_PATH`,
+  `AUDIT_BLOB_DIR`, `AUDIT_LOG_DIR`) and a free port. Never use the
+  developer's own reports or their running Axcess.
+- Scan only a small site you serve on this computer. An outside website
+  still needs their approval.
+- One server and one scan at a time, on a site of a few pages, and stop
+  everything you started when you are done. That much needs no asking.
+  Anything larger, or a window on their screen, still does ("Never overload
+  the developer's computer", below).
+
 Use `make test` when the change crosses crawler, storage, or UI boundaries.
 Do not run external crawls, pull models, or expose a network listener without
 the user's approval. For local development, `make run` serves the existing UI
@@ -671,7 +720,8 @@ whether the task was finished.
    what the developer must do or decide for it to go on. Never leave
    the developer to work out from a summary whether the task is done.
 5. "Finished" still follows Verification: say what you ran and saw,
-   and what has not been tested yet.
+   and what has not been tested yet. A change to how Axcess behaves is not
+   finished until you have used the real app with it and tried to break it.
 
 ## Session hygiene
 
