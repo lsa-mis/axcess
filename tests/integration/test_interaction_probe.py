@@ -436,7 +436,8 @@ async def test_network_writes_and_popups_are_blocked_without_affecting_other_tab
 # its own "Continue"; that sends one request, then loads the homework in the tab
 # with a second one. The homework changes its address once it has read it. "Next"
 # there sends a PUT and then shows a question, or its error page when that is refused.
-_COURSE = """<!doctype html><title>Class</title><main></main><script>
+_COURSE = """<!doctype html><title>Class</title><main></main>
+<button onclick="history.pushState(0, '', '/results')">Results</button><script>
   const main = document.querySelector('main');
   setTimeout(() => {
     main.innerHTML = '<button>Launch Graphs</button><button>Launch Costs</button>';
@@ -517,6 +518,8 @@ async def test_a_button_that_may_send_reaches_the_page_it_loads(browser) -> None
     probe ends on the page it started on."""
     axe = _TextAxe()
     sent, result, at = await _course(browser, may_send=lambda url: "fixture.test" in url, axe=axe)
+    # A page the app opens at its own address is the crawl's, as always.
+    assert "https://class.fixture.test/results" in result.urls
     works = {url for url in result.urls if "work." in url}
     # Not the questions' addresses: those were gone through where they opened.
     assert works == {f"https://work.fixture.test/open?work={work}" for work in ("Graphs", "Costs")}

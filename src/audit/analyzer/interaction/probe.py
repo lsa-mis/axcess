@@ -1281,7 +1281,6 @@ class InteractionProbe:
             # it landed on belongs to the crawl frontier, which owns scope,
             # robots, and rate limiting. Undo it and carry on where we were.
             #
-            #
             # Except, when presses may send, a page that opens only in this
             # tab: one the press loaded by sending something, or drew without
             # leaving the document (``_explore_view``).
@@ -1298,7 +1297,10 @@ class InteractionProbe:
                 opened_view = view not in budget.views and (
                     loaded or page.url.split("#")[0] == pinned.split("#")[0]
                 )
-                budget.views.update((pinned, view))
+                if opened_view:
+                    # Only a page gone through here: any other stays with the
+                    # crawl, which ``_keep_address`` gives its address to.
+                    budget.views.update((pinned, view))
             if moved:
                 self._keep_address(page, budget)
             if opened_view:
