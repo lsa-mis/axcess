@@ -341,14 +341,17 @@ async def test_a_failed_check_of_who_is_asking_keeps_a_public_report(
     await person.is_checked("a")
     await expect(report.table).to_have_js_property("mine", True)
 
-    # Never for another person, whom the server refuses.
+    # Never for another person, also when nobody is known after them.
+    report.says = NO_ANSWER
+    await person.is_checked("b")
+    await report.shows_only_the_error(NO_ANSWER)
+    await person.is_checked(None)
+    await report.shows_only_the_error(NO_ANSWER)
+    # And once the server refuses it to one, the first one's copy is gone too.
     report.says = 403
     await person.is_checked("b")
     await report.shows_only_the_error(403)
     report.says = NO_ANSWER
-    await person.is_checked(None)
-    await report.shows_only_the_error(NO_ANSWER)
-    # Nor for the first one: a no is for every copy of the report.
     await person.is_checked("a")
     await report.shows_only_the_error(NO_ANSWER)
 
