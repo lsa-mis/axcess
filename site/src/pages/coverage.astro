@@ -295,7 +295,7 @@ const planned = coverage.roadmap.filter((r) => r.status === "planned");
 const headings = [
   { depth: 2, slug: "version", text: "Which version of WCAG?" },
   { depth: 2, slug: "checks", text: "What each check does, and its limit" },
-  { depth: 2, slug: "groups", text: "Every issue gets one of three types" },
+  { depth: 2, slug: "groups", text: "How sure Axcess is about each issue" },
   { depth: 2, slug: "compare", text: "Where Axcess fits next to Siteimprove and axe DevTools" },
   { depth: 2, slug: "by-hand", text: "What you still need to test by hand" },
   { depth: 2, slug: "at-a-glance", text: `${covered} of ${total} criteria get help from Axcess` },
@@ -362,11 +362,11 @@ const headings = [
 
   <h2 id="groups">How sure Axcess is about each issue</h2>
   <p>
-    Every issue is marked Mostly sure, Not sure, or For information, in the How sure column of the Issues table. It
-    tells you how sure Axcess is that the issue is a real problem, and what to do next.
+    Every issue is marked Mostly sure, Measured, Not sure, or For information, in the How sure column of the Issues
+    table. It tells you how sure Axcess is that the issue is a real problem, and what to do next.
     <a href={url("/docs/glossary/#mostly-sure")}>The glossary explains each one.</a>
   </p>
-  <!-- No picture of the report groups here, only the three cards: the
+  <!-- No picture of the report groups here, only the four cards: the
        diagram (diagrams/report-groups.png) is an image of text, and the
        cards already say everything in it as real text. SC 1.4.9 Images of
        Text (No Exception), Level AAA, allows images of text only for
@@ -382,12 +382,20 @@ const headings = [
         scan again.
       </p>
     </Card>
+    <Card heading="Measured: check it on the page" level={3}>
+      <p>
+        Comes from what the browser measured, with no AI: the Keyboard check, sideways scrolling at phone width, a
+        changed Tab order, and video, moving text, or sound with no way to stop it. A measurement can still miss how a
+        person uses the page, so check it on the page before you report it.
+      </p>
+    </Card>
     <Card heading="Not sure: a person decides" level={3}>
       <p>
-        Comes from the Zoom and layout, Focus, Keyboard, and Motion and reading-order checks, from the Form error check
-        when its result is unclear, from the Image text check when alt text is missing or does not match, from the AI
-        review, from Rule check (Alfa) "cannot tell" results, and from the Page code check's guess about text that looks
-        like a heading. Test it on the page and record your decision.
+        Comes from the Zoom and layout check when text is cut off, from the Focus check when a bar hides the focused
+        control, from the reading-order check, from the Form error check when its result is unclear, from the Image text
+        check when alt text is missing or does not match, from the AI review, from Rule check (axe) and Rule check
+        (Alfa) "cannot tell" results, and from the Page code check's guess about text that looks like a heading. Test
+        it on the page and record your decision.
       </p>
     </Card>
     <Card heading="For information: nothing to fix" level={3}>
