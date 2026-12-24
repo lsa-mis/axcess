@@ -49,7 +49,16 @@ both_redactors = pytest.mark.parametrize(
         ("/go/https:%2F/jane:abc@localhost/me", "/go/https:%2F/{}@localhost/me"),
         # An address without "https:".
         ("/login?next=//jane:abc@localhost/me", "/login?next=//{}@localhost/me"),
-        ("/login?next=%2F%2Fjane%3Aabc%40localhost%2Fme", "/login?next={}"),
+        ("/login?next=//jane:a&b@localhost/me", "/login?next=//{}@localhost/me"),
+        (
+            "/login?next=%2F%2Fjane%3Aa%26b%40localhost%2Fme",
+            "/login?next=%2F%2F{}%40localhost%2Fme",
+        ),
+        (
+            "/login?next=%252F%252Fjane%253Aabc%2540localhost",
+            "/login?next=%252F%252F{}%2540localhost",
+        ),
+        ("/login?next=//https%3A%2F%2F%2540jane%3Aabc%40localhost", "/login?next={}"),
         # In a path, where it has no name. Its site stays. The third and the
         # fourth are encoded only in part.
         ("/go/https://jane:a&b$c@localhost/me", "/go/https://{}@localhost/me"),
@@ -105,6 +114,9 @@ def test_both_redactors_hide_the_same_in_a_link(
         "/share?text=https%3A%2F%2Fexample.org%0A%40name",
         "/share?text=See%20https%3A%2F%2Fexample%2Eorg%20by%20%40name",
         "/share?url=https://intranet&via=@name",
+        # Without its "https:", and what is no address: an element locator (XPath).
+        "/share?url=//example.org:8080&via=@name",
+        "/check?at=//svg:a[@id]&or=%2F%2Fsvg%3Aa%5B%40id%5D",
         "/login?next=https%3A%2F%2Fexample.org%2Fme%3Ftab%3D2",
         "/go/https://example.org:8080/@name/post",
         "/search?q=women%27s+health&page=2",
@@ -132,6 +144,7 @@ def test_an_at_sign_in_the_next_value_is_not_a_password(redactor: ModuleType, ma
     [
         "Open /reset?token={}, then ../me?tab=1&code={} or reset?token={} to go on.",
         "Open [the report](#token={}) or report.html#token={} to go on.",
+        "Open report.html;jsessionid={} to go on.",
         # Not the start of an attribute, as "[@" is in an element locator.
         "Open https://example.com/?q=[@jane]&token={} or /list?q=[@jane]&token={} to go on.",
         # Element locators, with spaces or cut short.
@@ -184,7 +197,7 @@ def test_an_attribute_of_an_element_locator_is_no_value_of_a_link() -> None:
 def test_a_password_in_a_link_without_its_https_is_hidden(
     redactor: ModuleType, marker: str
 ) -> None:
-    link, safe = "//jane:abc@localhost/files", f"//{marker}@localhost/files"
+    link, safe = "//jane:a&b@localhost/files", f"//{marker}@localhost/files"
     assert redactor.redact_url(link) == safe
     for text in ("See {} now.", '<a href="{}">Files</a>', '{{"href":"{}"}}'):
         assert redactor.redact_text(text.format(link)) == text.format(safe)
@@ -436,6 +449,7 @@ def test_a_long_text_that_never_closes_takes_no_time(redactor: ModuleType, marke
         *('[a="', "[a='", '{"name":"a","value":"', '{"value":"a","name":"', "<a b='", "\n"),
         # Addresses in a link. Each ends where the next one starts.
         *("/a?u=:%2F%252Fa", "/a?u=:%252F%2Fa", "/a[@b='", "#a[b=", "//a:b", "=//a:b", "&a&"),
+        *("%3D%2F%2Fa%3A", "=//a&b", "a;", ";" + "sess" * 19_000),
     ):
         started = time.perf_counter()
         redactor.redact_text(piece * (80_000 // len(piece)))

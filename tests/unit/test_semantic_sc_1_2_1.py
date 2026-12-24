@@ -78,6 +78,15 @@ def test_format_media_has_no_secret_from_an_address() -> None:
     assert "src: 'https://media.example.com/ep1.mp3?signature=%3Credacted%3E&t=5'" in rendered
 
 
+def test_format_media_cuts_an_address_after_its_password_is_hidden() -> None:
+    """Only the "@" behind it tells that it is a password, and that can come late."""
+    html = f"<audio src='/ep1.mp3?from=https://jane:abc{'x' * 200}@localhost/me&amp;t=5'></audio>"
+    rendered = _format_media(extract_media(html.encode()))
+    assert "src: '/ep1.mp3?from=%3Credacted%3E&t=5'" in rendered
+    long = _format_media(extract_media(f"<audio src='/{'x' * 300}.mp3'></audio>".encode()))
+    assert f"src: '/{'x' * 199}'" in long
+
+
 # ---- analyze (stubbed provider) ------------------------------------------
 
 

@@ -43,12 +43,14 @@ _LISTED_LINK = re.compile(r"[^\s,\"<>\\]++(?:,++[^\s,\"<>\\]++)*+")
 #: can have brackets and spaces.
 MARKER = r"(?:\[redacted[A-Za-z ]*\]|(?:<|%3C)redacted[a-z-]*(?:>|%3E))"
 # Where a link starts in a text: at "https://", or, for a link of the same site, at
-# a "/" or at a word with a "?" or a "#" behind it: "reset?token=...", "#token=...".
-# That finds one in quotes, in a sentence or in element code that was cut short. A
-# "/" inside a word, as in "and/or", starts none, nor does the one in "</a>".
+# a "/" or at a word with a "?" or a "#" behind it: "reset?token=...", "#token=...",
+# or with a session: "me.html;jsessionid=...". That finds one in quotes, in a sentence
+# or in element code that was cut short. A "/" inside a word, as in "and/or", starts
+# none, nor does the one in "</a>".
 _WORD = r"[\w%./~+-]*+"
 _URL_START = re.compile(
-    rf"https?://|(?<![\w%./<~@+-])(?:{_WORD}(?:\?|(?<!&)#)|\.{{0,2}}/)", re.IGNORECASE
+    rf"https?://|(?<![\w%./<~@+-])(?:{_WORD}(?:\?|(?<!&)#|;(?=\w{{0,20}}sess\w{{0,20}}=))|\.{{0,2}}/)",
+    re.IGNORECASE,
 )
 # What can end it. An "attribute" is one of an element locator, which can start like a
 # link: "//li[@id='menu']/a", "#menu[data-tab='1']".
@@ -66,9 +68,13 @@ _OPENS = {")": "(", "]": "["}  # A closing bracket, and the one that opens it.
 # An address in a link, up to its "//". Each sign of it can be encoded, once or
 # more often: "https%3A%2F%2F", "https%253A%252F%252F". "deep" is what the first
 # encoded slash starts with: "%" or "%25". Most often every sign starts with it.
+# A "bare" one has no "https:". It starts a link, or a value of one ("%3D" is "=").
 _COLON = "(?::|%(?:25)*3A)"
 _AT = "(?:@|%(?:25)*40)"
-_ADDRESS = rf"(?P<start>{_COLON}(?://|(?=/?(?P<deep>%(?:25)*)2F)(?:/|%(?:25)*2F){{2}}))"
+_ADDRESS = (
+    rf"(?P<start>(?:{_COLON}|(?P<bare>(?<![^=?#])|(?<=3D)))"
+    rf"(?://|(?=/?(?P<deep>%(?:25)*)2F)(?:/|%(?:25)*2F){{2}}))"
+)
 _END = "(?:2F|3F|23)"  # "/", "?" and "#", encoded.
 # A character of a user name or a password. A "/", "?" or "#" ends them, but not
 # one that is encoded more often than the address: that is a character of the
@@ -101,11 +107,15 @@ def _user_pattern(and_sign: str, site_end: str) -> re.Pattern[str]:
     host = rf"(?:localhost|{until(dot, _COLON, site_end)}*{dot}{until(_COLON, site_end)}*)"
     # A port, and what can be left of a sentence: "localhost:8080, by @me".
     port = rf"{_COLON}\d*(?!\w){until(site_end)}*"
-    site = rf"(?:{host}(?:{port})?|(?:\[|%(?:25)*5B){until(site_end)}*)"
+    bracket = r"(?:\[|%(?:25)*5B)"
+    site = rf"(?:{host}(?:{port})?|{bracket}{until(site_end)}*)"
     # "+", because "https://@example.org" has no user name. One can start with an "@". With
     # a space or an "&" in it, only one with a password counts: "https://intranet by @me".
+    # So it does in a bare address. An element locator is none, "//svg:a[@id]", nor is
+    # what stands in front of a whole address: "//https:".
     with_password = rf"{_AT}?(?={until(_AT, _COLON)}*{_COLON}){until(_AT)}+"
-    user = rf"(?:{until(site_end)}+|(?!{site}{site_end}){with_password})"
+    is_bare = rf"(?(bare)(?!https?{_COLON}|{until(_AT, bracket)}*{bracket})|)"
+    user = rf"(?:(?(bare)(?!)|{until(site_end)}+)|(?!{site}{site_end}){is_bare}{with_password})"
     return re.compile(rf"{_ADDRESS}{user}(?P<at>{_AT})", re.IGNORECASE)
 
 
@@ -116,9 +126,6 @@ _USER_IN_PATH = _user_pattern("&", rf"(?(deep)(?:{_SPACE}|{_OUTER_AND})|(?!))")
 # and always does so after an address that is encoded. The value has a name.
 _NEXT_VALUE = "&(?=[^=&@/?#]*+[=&])"
 _USER_IN_QUERY = _user_pattern("(?(deep)(?!)|&)", rf"(?:{_NEXT_VALUE}|{_SPACE}|{_OUTER_AND})")
-# A password in an address without "https:", "//me:secret@example.org". An element
-# locator (XPath) has a "[" first: "//svg:a[@id]".
-_USER_WITHOUT_SCHEME = re.compile(r"(?<![^=?#])//[^\s/?#&@:\[]++:[^\s/?#&@\[]++(?=@)")
 # The path of a link, its query or its fragment, with the sign that starts it.
 _PIECE = re.compile(r"[?#]?[^?#]*")
 # A value's name in one part of an address. It stands at the start of the part,
@@ -317,8 +324,7 @@ class SecretsInLinks:
             # After "#/" or "#!/" comes a path, on a site that keeps its pages there.
             is_path = piece[0][:1] not in ("?", "#") or piece[0][:2] in ("#/", "#!")
             users = _USER_IN_PATH if is_path else _USER_IN_QUERY
-            text = _USER_WITHOUT_SCHEME.sub(f"//{self.marker}", piece[0])
-            return users.sub(rf"\g<start>{self.marker}\g<at>", text)
+            return users.sub(rf"\g<start>{self.marker}\g<at>", piece[0])
 
         return _PIECE.sub(in_piece, url)
 
@@ -362,7 +368,7 @@ class SecretsInLinks:
 def has_user(value: str) -> bool:
     """Whether a value of a link, as it is written there, has an address with a user name."""
 
-    return bool(_USER_IN_QUERY.search(value) or _USER_WITHOUT_SCHEME.search(_decoded(value)))
+    return _USER_IN_QUERY.search(value) is not None
 
 
 def has_link(name: str) -> bool:
