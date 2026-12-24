@@ -141,6 +141,11 @@ def test_a_sent_page_that_would_pass_as_utf_8_is_read_as_it_says() -> None:
         ("euc-jp", b"\xa9\xa1\xc6\xfc\x8f\xf4\xf4\xcb\xdc", "\ufffd\u65e5\ufffd\u672c"),
         ("euc-jp", b"\x93\xc6\xfc\xcb\xdc\x94", "\ufffd\u65e5\u672c\ufffd"),
         ("shift_jis", b"\x85\xa0\x93\xfa", "\ufffd\u65e5"),
+        ("iso-2022-jp", b"\x1b$B\x21\x80\x46\x7c\x1b(B", "\ufffd\u65e5"),
+        # In ISO-2022-JP, bytes are Japanese only after an escape that says so.
+        ("iso-2022-jp", b"caf\xc6\xfc", "caf\ufffd\ufffd"),
+        ("iso-2022-jp", b"\x1b(I1z2\x1b(B", "\uff71\ufffd\uff72"),
+        ("iso-2022-jp", b"a\x1bb \x1b$B\x46\x7c\x1b(B", "a\ufffdb \u65e5"),
         # A byte that stands for no letter.
         ("windows-1252", b"\xe2\x80\x9d", "\u00e2\u20ac\x9d"),
         ("windows-1253", b"\xaa\xe1", "\ufffd\u03b1"),

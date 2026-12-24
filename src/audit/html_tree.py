@@ -162,12 +162,22 @@ _SWAPS = {
     "koi8-u": ("\u255d\u256c", "\u045e\u040e"),
 }
 
-# The two bytes of a Japanese letter, in EUC-JP and in ISO-2022-JP.
-_JAPANESE_PAIR = re.compile(rb"[\xa1-\xfe]{2}|[\x21-\x7e]{2}")
+# The two bytes of a Japanese letter.
+_JAPANESE_PAIR = {
+    "euc_jp": re.compile(rb"[\xa1-\xfe]{2}"),
+    "iso2022_jp_ext": re.compile(rb"[\x21-\x7e]{2}"),
+}
 
 # All the bytes that browsers step over when they do not know a letter.
 _LETTER = re.compile(rb"[\x81-\xfe][\x80-\xff]")
-_EUC_JP_LETTER = re.compile(rb"\x8f[\xa1-\xfe][\x80-\xff]|[\x8e\x8f\xa1-\xfe][\x80-\xff]")
+_JAPANESE_LETTER = {
+    "euc_jp": re.compile(rb"\x8f[\xa1-\xfe][\x80-\xff]|[\x8e\x8f\xa1-\xfe][\x80-\xff]"),
+    "iso2022_jp_ext": re.compile(rb"[\x21-\x7e][^\x1b]"),
+}
+
+# In ISO-2022-JP, what no browser knows. After such an escape, Python would read
+# the Japanese that follows as plain text.
+_STRAY_ESCAPE = re.compile(rb"\x1b(?!\([BIJ]|\$[@B])|[\x0e\x0f]")
 
 # One parameter of a server's ``Content-Type``. A value in quotes can hold a ``;``.
 _PARAMETER = re.compile(r""";\s*([^\s;=]*)=\s*("(?:\\.|[^"\\])*"?|[^;]*)""")
@@ -225,6 +235,8 @@ def _read(page: bytes, codec: str) -> str:
     """A page's text in one encoding, letter for letter as a browser reads it."""
     if codec.startswith("utf"):
         return page.decode(codec, "replace")
+    if codec == "iso2022_jp_ext":
+        page = _STRAY_ESCAPE.sub(b"\xff", page)  # A byte that nobody can read.
     text = page.decode(codec, _READ_ON)
     for ours, theirs in zip(*_SWAPS.get(codec, ("", "")), strict=True):
         text = text.replace(ours, theirs)
@@ -240,22 +252,25 @@ def _read_on(error: UnicodeError) -> tuple[str, int]:
     """
     if not isinstance(error, UnicodeDecodeError):
         raise error
-    codec, page, at = error.encoding, error.object, error.start
-    lead, pair = page[at], page[at : at + 2]
+    codec, at = error.encoding, error.start
+    # The bytes it stopped at. In ISO-2022-JP Python says how many: it has read the
+    # escapes. In the others it names one, and the patterns above need up to three.
+    sent = error.object[at : error.end if codec == "iso2022_jp_ext" else at + 3]
+    lead, pair = sent[0], sent[:2]
     if codec == "charmap":  # One byte for each letter. Browsers keep the unused ones.
         return chr(lead) if lead < 0xA0 else "\N{REPLACEMENT CHARACTER}", at + 1
     if codec == "gb18030" and lead == 0x80:
         return "\N{EURO SIGN}", at + 1
     if codec == "big5hkscs" and pair == b"\xa3\xe1":
         return "\N{EURO SIGN}", at + 2
-    if codec in ("euc_jp", "iso2022_jp_ext") and _JAPANESE_PAIR.fullmatch(pair):
+    if codec in _JAPANESE_PAIR and _JAPANESE_PAIR[codec].fullmatch(pair):
         # The same place in Shift_JIS, for which Python does know what Windows added.
         row, cell = (byte % 0x80 - 0x21 for byte in pair)
         lead, trail = divmod(row * 94 + cell, 188)
         pair = bytes((lead + (0x81 if lead < 31 else 0xC1), trail + (0x40 if trail < 63 else 0x41)))
         return pair.decode("cp932", "replace")[0], at + 2
-    letter = (_EUC_JP_LETTER if codec == "euc_jp" else _LETTER).match(page, at)
-    return "\N{REPLACEMENT CHARACTER}", letter.end() if letter else at + 1
+    letter = _JAPANESE_LETTER.get(codec, _LETTER).match(sent)
+    return "\N{REPLACEMENT CHARACTER}", at + (letter.end() if letter else 1)
 
 
 _READ_ON = "audit.html_tree.read_on"
