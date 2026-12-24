@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from collections.abc import Iterator
 from datetime import datetime
@@ -9,7 +10,7 @@ from datetime import datetime
 import pytest
 
 from audit.actions import plain
-from audit.exports.collector import ExportScan
+from audit.exports.collector import collect_scan
 from audit.exports.its_review import _scan_date
 from audit.local_time import local_time
 
@@ -40,22 +41,15 @@ def zone(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Ite
 )
 @pytest.mark.usefixtures("zone")
 def test_a_scan_has_the_date_of_the_day_it_ended_here(
-    stored: str, day: datetime, said: str
+    tmp_db: sqlite3.Connection, stored: str, day: datetime, said: str
 ) -> None:
-    scan = ExportScan(
-        id=1,
-        seed_url="https://example.org/",
-        status="completed",
-        started_at="2026-12-20 12:00:00",
-        finished_at=stored,
-        page_count=1,
-        finding_count=0,
-        error_count=0,
-        findings=[],
-        by_severity={},
+    tmp_db.execute(
+        "INSERT INTO scans (id, seed_url, status, config_json, started_at, finished_at) "
+        "VALUES (1, 'https://example.org/', 'completed', '{}', '2026-12-20 12:00:00', ?)",
+        (stored,),
     )
 
-    assert _scan_date(scan) == day
+    assert _scan_date(collect_scan(tmp_db, 1)) == day
     # The axcess command reads the same stored time, in the same zone.
     assert plain._when(stored) == said
 
