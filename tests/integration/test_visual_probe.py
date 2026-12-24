@@ -7,6 +7,8 @@ extraction path uses Playwright with a fake provider returning canned JSON.
 
 from __future__ import annotations
 
+import base64
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -169,6 +171,42 @@ async def test_motion_flags_autoplay_and_marquee(page) -> None:  # type: ignore[
     assert motion[0].target_selector == "marquee"
     assert all(f.criterion_sc == "2.2.2" for f in motion)
     assert all(f.to_repo_kwargs()["pipeline"] == "visual" for f in motion)
+
+
+# A real video and a real sound, over the five and the three seconds from which
+# WCAG 2.2.2 and 1.4.2 apply, so the check measures playback as on a site.
+_ASSETS = Path(__file__).parents[1] / "fixtures" / "tool_comparison" / "assets"
+
+
+@pytest.mark.parametrize(
+    ("tag", "clip", "button", "rule_id"),
+    [
+        ("video", "tide-gauge.webm", "Pause video", RULE_MOTION_NO_PAUSE),
+        ("audio", "harbor-chime.wav", "Stop sound", RULE_AUTOPLAY_AUDIO_NO_CONTROL),
+    ],
+    ids=["video", "audio"],
+)
+@pytest.mark.asyncio(loop_scope="module")
+async def test_media_whose_button_points_to_it_is_left_out(  # type: ignore[no-untyped-def]
+    page, tag: str, clip: str, button: str, rule_id: str
+) -> None:
+    """It was reported like media with no control: Python made a backspace
+    character of each ``\\b`` in the script, so no button's name matched."""
+    data = base64.b64encode((_ASSETS / clip).read_bytes()).decode()
+    source = f"data:{tag}/{Path(clip).suffix[1:]};base64,{data}"
+    media = f'{tag} autoplay {"muted" if tag == "video" else ""} src="{source}"'
+    await page.set_content(
+        f"""<!doctype html><html lang=en><body>
+        <{media} id="has-button"></{tag}>
+        <button type="button" aria-controls="has-button">{button}</button>
+        <{media} id="has-none"></{tag}>
+        </body></html>"""
+    )
+    await page.wait_for_function(
+        "tag => [...document.querySelectorAll(tag)].every(m => m.currentTime > 0)", arg=tag
+    )
+    found = (await VisualProbe(provider=None).run(page)).findings
+    assert [(f.rule_id, f.target_selector) for f in found] == [(rule_id, f"{tag}#has-none")]
 
 
 class _RuntimeMediaPage:

@@ -658,6 +658,9 @@ merge.
   checked. Before, a check that failed on every page looked like one that found
   nothing. In reports you already have, the first two say Not recorded, beside
   what they found. **Compare reports** uses these counts.
+- Motion check: a video or sound that plays by itself is no longer reported when
+  it has a button such as **Pause** whose code says which video or sound it is
+  for (`aria-controls`). Axcess never recognized such a button before.
 - Inspector: a form the form error check flagged is now outlined in the
   page copy. For a form with long code, it said the form "may not appear
   here", though the form is on the page from the start.

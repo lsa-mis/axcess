@@ -75,7 +75,7 @@ async () => {
     return Array.from(controls).some((control) => {
       const label = [control.getAttribute('aria-label'), control.getAttribute('title'),
         control.textContent].filter(Boolean).join(' ').toLowerCase();
-      return /\b(pause|stop|mute|audio|video|playback)\b/.test(label);
+      return /\\b(pause|stop|mute|audio|video|playback)\\b/.test(label);
     });
   };
   const candidates = Array.from(
