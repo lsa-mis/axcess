@@ -194,7 +194,8 @@ merge.
   pages of 11 websites. Occurrences that show together, such as the links of a
   menu, are now cut out of one screenshot instead of one each. In the report,
   each still has a screenshot of its own. For an element taller than the
-  window, it now shows where the element begins.
+  window, it now shows where the element begins, unless the scan has just
+  clicked something: then it shows the part in view.
 - Page inspector: Issue guidance, Scan evidence, AI analysis assistant,
   Manual review and Element information are a row of buttons, each opening
   its drawer under the row, one at a time, instead of a stack of closed

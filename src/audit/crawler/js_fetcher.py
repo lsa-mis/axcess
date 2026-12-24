@@ -169,11 +169,14 @@ _MARKER_RED = (190, 0, 30, 255)
 _MARKER_WHITE = (255, 255, 255, 255)
 
 # True when the element is the topmost thing at the centre of its box: not
-# clipped away by a closed menu, nor covered by another element.
+# clipped away by a closed menu, nor covered by another element. One taller
+# than the view is looked for at the middle of the view: its own centre is
+# below it, since it shows from its beginning (``_BRING_JS``).
 _ON_TOP_JS = """
 el => {
   const r = el.getBoundingClientRect();
-  const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  const middle = r.height > innerHeight ? innerHeight / 2 : r.top + r.height / 2;
+  const top = document.elementFromPoint(r.left + r.width / 2, middle);
   return top !== null && (top === el || el.contains(top));
 }
 """
@@ -202,8 +205,31 @@ _CONTENT_BOX_JS = """
 }
 """
 
-# Page shown on every side of an element in its picture.
+# Page shown on every side of an element in its picture, and the most the
+# picture is high.
 _PICTURE_PAD_PX = 56
+_PICTURE_HEIGHT_PX = 700
+
+# Scrolls the page to an element for its picture: to the middle of the view.
+# One too tall for that begins below most headers instead, as in the page
+# inspector (toCentre() in Inspector.tsx): its picture shows its beginning,
+# not whichever part the page was at. A low window has no room for the header:
+# the picture needs all of it. With ``stay``, a view that stands further on in
+# an element larger than itself stays there.
+_BRING_JS = (
+    f"(el, stay, pad = {_PICTURE_PAD_PX}, picture = {_PICTURE_HEIGHT_PX})"
+    """ => {
+  const box = el.getBoundingClientRect(), tall = box.height + 2 * pad > innerHeight;
+  if (stay && box.height > innerHeight && box.top < 0 && box.bottom > 0) return;
+  // "instant" overrides a page's smooth-scroll CSS, which would otherwise
+  // leave the box measured mid-animation.
+  el.scrollIntoView(
+    {block: tall ? "start" : "center", inline: "nearest", behavior: "instant"});
+  const header = Math.max(0, Math.min(130, innerHeight - picture));
+  if (tall) scrollBy({top: el.getBoundingClientRect().top - pad - header, behavior: "instant"});
+}
+"""
+)
 
 
 def _clip_around(box: FloatRect, view: ViewportSize) -> FloatRect | None:
@@ -211,7 +237,7 @@ def _clip_around(box: FloatRect, view: ViewportSize) -> FloatRect | None:
     x = max(0, box["x"] - _PICTURE_PAD_PX)
     y = max(0, box["y"] - _PICTURE_PAD_PX)
     width = min(box["width"] + 2 * _PICTURE_PAD_PX, view["width"] - x)
-    height = min(box["height"] + 2 * _PICTURE_PAD_PX, 700.0, view["height"] - y)
+    height = min(box["height"] + 2 * _PICTURE_PAD_PX, _PICTURE_HEIGHT_PX, view["height"] - y)
     if width < 2 or height < 2:
         return None
     return {"x": x, "y": y, "width": width, "height": height}
@@ -237,6 +263,9 @@ async ({selectors, pad}) => {
   const contentBox = """
     + _CONTENT_BOX_JS
     + """;
+  const bring = """
+    + _BRING_JS
+    + """;
   const box = (el) => el.getBoundingClientRect();
   const hasSize = (el) => box(el).width >= 2 && box(el).height >= 2;
   const elements = selectors.map((selector) => {
@@ -251,15 +280,6 @@ async ({selectors, pad}) => {
     const line = [];
     for (let n = el; n; n = n.assignedSlot || n.parentElement || n.getRootNode().host) line.push(n);
     return line;
-  };
-  // To the middle of the view. An element too tall for that begins below most
-  // headers instead, as in the page inspector (toCentre() in Inspector.tsx):
-  // its picture shows its beginning, not whichever part the page was at.
-  const bring = (el) => {
-    const tall = box(el).height + 2 * pad > innerHeight;
-    el.scrollIntoView(
-      {block: tall ? "start" : "center", inline: "nearest", behavior: "instant"});
-    if (tall) scrollBy({top: box(el).top - pad - 130, behavior: "instant"});
   };
   // Tries it, then puts everything back: with scroll(), because old libraries
   // (MooTools, Prototype.js) put a scrollTo() of their own on every element.
@@ -1063,7 +1083,11 @@ class JsFetcher:
                     form_results = await self._form_error_probe.run(
                         page,
                         capture=(
-                            (lambda p, selector: self._capture_element(p, selector, center=True))
+                            (
+                                lambda p, selector: self._capture_element(
+                                    p, selector, center=True, stay=True
+                                )
+                            )
                             if self._capture_screenshots
                             else None
                         ),
@@ -1346,6 +1370,7 @@ class JsFetcher:
         selector: str,
         *,
         center: bool = False,
+        stay: bool = False,
         must_be_seen: bool = False,
         focus: bool = False,
     ) -> bytes | None:
@@ -1360,9 +1385,15 @@ class JsFetcher:
 
         ``center`` scrolls the element to the middle of the viewport first,
         so the capture has context on every side even when the element sat
-        at a viewport edge. Only the final capture pass asks for it: the
-        interaction probe photographs revealed states, and a scroll there
-        could close a menu that dismisses itself on scroll.
+        at a viewport edge. One too tall for that shows from its beginning
+        (``_BRING_JS``). The interaction probe does not ask for it: it
+        photographs revealed states, and a scroll there could close a menu
+        that dismisses itself on scroll.
+
+        ``stay``, with ``center``, does not go back to the beginning of an
+        element larger than the viewport when the page stands further on in
+        it. The form check asks for it: after its press the page stands at the
+        button, or at the error it went to, and the picture has to show that.
 
         ``must_be_seen`` photographs the element only when it is the topmost
         thing at its own centre (``_ON_TOP_JS``). An element inside a menu
@@ -1393,13 +1424,8 @@ class JsFetcher:
             # Annotation happens on the PNG, never in the audited page DOM.
             vp = page.viewport_size or _DEFAULT_VIEWPORT
             with contextlib.suppress(Exception):
-                if center and box["height"] + 2 * _PICTURE_PAD_PX <= vp["height"]:
-                    # "instant" overrides a page's smooth-scroll CSS, which
-                    # would otherwise leave the box measured mid-animation.
-                    await loc.evaluate(
-                        "el => el.scrollIntoView("
-                        "{block: 'center', inline: 'nearest', behavior: 'instant'})"
-                    )
+                if center:
+                    await loc.evaluate(_BRING_JS, stay)
                 else:
                     await loc.scroll_into_view_if_needed(timeout=1500)
             box = await loc.bounding_box()

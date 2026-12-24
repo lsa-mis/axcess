@@ -257,9 +257,13 @@ def _pixels(pictures: dict[str, bytes]) -> dict[str, tuple[tuple[int, int], byte
     return {name: (image.size, image.convert("RGB").tobytes()) for name, image in images.items()}
 
 
+def _color(png: bytes, x: int, y: int) -> object:
+    return Image.open(io.BytesIO(png)).convert("RGB").getpixel((x, y))
+
+
 def _inside(png: bytes) -> object:
     """The colour just inside a box: its picture has 56 px of the page around it."""
-    return Image.open(io.BytesIO(png)).convert("RGB").getpixel((66, 66))
+    return _color(png, 66, 66)
 
 
 # Without a doctype, and with this common line of CSS, neither <html> nor <body>
@@ -484,15 +488,56 @@ async def test_an_element_that_goes_when_the_page_scrolls_gets_no_picture(  # ty
     assert list(shared) == ["#stays"]
 
 
-async def test_an_element_taller_than_the_view_shows_its_beginning(page, monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    """Not the part of it that the page stands at, which here is its end."""
-    tall = _box("tall", 80, 400, "linear-gradient(blue 100px, teal 0)", height=3000)
+_TALL = "linear-gradient(blue 100px, teal 0, teal calc(100% - 100px), maroon 0)"
 
-    _, shared, _ = await _alone_and_shared(
-        page, monkeypatch, _page(tall, _box("low", 400, 3300, "olive")), ["#low", "#tall"]
+
+@pytest.mark.parametrize("view_screenshot", [None, _fails])
+async def test_an_element_taller_than_the_view_shows_its_beginning(  # type: ignore[no-untyped-def]
+    page, monkeypatch, view_screenshot
+) -> None:
+    """Shared and alone, below a header. Not the part the page stands at, which here is its end."""
+    await page.set_viewport_size({"width": 1440, "height": 900})
+    html = _page(
+        _box("header", 0, 0, "black", 1440, 130, "position:fixed;z-index:1"),
+        _box("tall", 80, 400, _TALL, height=3000),
+        _box("low", 400, 3300, "olive"),
     )
 
+    alone, shared, _ = await _alone_and_shared(
+        page, monkeypatch, html, ["#low", "#tall"], view_screenshot
+    )
+
+    assert _pixels(shared) == _pixels(alone)
     assert _inside(shared["#tall"]) == (0, 0, 255)
+
+
+async def test_an_element_taller_than_the_view_is_seen_and_stays_where_a_press_left_it(
+    page,
+) -> None:  # type: ignore[no-untyped-def]
+    fetcher = _fetcher()
+    await page.set_content(_page(_box("tall", 80, 400, _TALL, height=3000)))
+
+    # Its own middle is below the view, which must not make it one that is hidden.
+    seen = await fetcher._capture_element(page, "#tall", center=True, must_be_seen=True)
+    assert seen is not None
+    assert _inside(seen) == (0, 0, 255)
+
+    await page.evaluate("scroll(0, 3000)")
+    left = await fetcher._capture_element(page, "#tall", center=True, stay=True)
+    assert left is not None
+    assert _color(left, 66, 390) == (128, 0, 0)  # maroon, its end
+
+
+async def test_a_low_window_shows_as_much_of_a_tall_element_as_it_can(page) -> None:  # type: ignore[no-untyped-def]
+    """The window of the zoom check. Room for a header would leave out a third of the picture."""
+    await page.set_viewport_size({"width": 640, "height": 450})
+    await page.set_content(_page(_box("tall", 80, 400, _TALL, height=3000)))
+
+    png = await _fetcher()._capture_element(page, "#tall", center=True)
+
+    assert png is not None
+    assert Image.open(io.BytesIO(png)).size == (232, 450)
+    assert _inside(png) == (0, 0, 255)
 
 
 async def test_the_limit_keeps_the_first_elements_that_give_a_picture(page, monkeypatch) -> None:  # type: ignore[no-untyped-def]
