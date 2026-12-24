@@ -54,7 +54,8 @@ async def test_one_message_stays_while_the_code_is_slow(
     main = page.get_by_role("main")
     try:
         await page.goto(f"{base}/app/about", wait_until="domcontentloaded")
-        message = main.get_by_role("status")
+        # By its words: a screen can hold another message area that is empty.
+        message = main.get_by_role("status").filter(has_text="Loading")
         await playwright_async.expect(message).to_have_text("Loading page…")
         first = await message.element_handle()
         await asyncio.wait_for(asked_for_code.wait(), timeout=30)
