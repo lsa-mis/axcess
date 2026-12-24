@@ -175,7 +175,7 @@ const TYPING_PAUSE_MS = 1000;
  * the count beside the question says so. While other page states are still being
  * read (``counting``), one of them can have more, so an answer waits for them,
  * and the count does not say "All". Until 2026-12-23 it stayed there for good.
- * Nor does it say "All" when Axcess has no copy of a page state to show
+ * Nor does it say "All" when nobody has seen what a page state holds
  * (``uncounted``): Next passes over it, so a line above the answers says that its
  * elements are not counted (2026-12-24).
  *
@@ -331,8 +331,8 @@ export default function ElementReview({
   waiting: boolean;
   /** Other page states are still being read, and can hold more elements. */
   counting: boolean;
-  /** How many page states have elements that are not among ``elements``, because
-   *  Axcess has no copy of them to show. */
+  /** How many page states have elements that are not among ``elements``: the scan
+   *  saved no copy of them, or it did not load. */
   uncounted: number;
   /** Issue notes built from the scan (``suggestIssueNotes``); "" when none. */
   suggestedNotes: string;
@@ -824,6 +824,8 @@ export default function ElementReview({
   }, [shown, joining, onShowProblem]);
 
   const itself = problem && named(problem.id, "", decision === "report");
+  // Without a number while it is not known (``Problem``).
+  const howMany = problem?.repeats ? counted(problem.repeats, "repeat") : null;
   const status = outcome
     ? outcome.text(named)
     : !problem
@@ -831,8 +833,8 @@ export default function ElementReview({
       : decision === "repeat"
         ? problem.repeats === 1
           ? "Its only repeat."
-          : `One of its ${counted(problem.repeats, "repeat")}.`
-        : `${itself}${problem.repeats > 0 ? ` and ${counted(problem.repeats, "repeat")}` : ""}.`;
+          : `One of its ${howMany ?? "repeats"}.`
+        : `${itself}${howMany ? ` and ${howMany}` : ""}.`;
   // Said by that line, so the drop-down's button does not say it too.
   const saidOfWhat = pressed !== null || (!beingTitled && repeats !== null && repeats.ids.includes(outcome?.about ?? -1));
   const more = counting || uncounted > 0;
@@ -881,10 +883,7 @@ export default function ElementReview({
             <div id={howId}>
               <p>{how}</p>
               {uncounted > 0 && !counting && (
-                <p>
-                  Axcess cannot show {counted(uncounted, "page state")}, so {uncounted === 1 ? "its" : "their"}{" "}
-                  elements are not counted.
-                </p>
+                <p>The elements in {counted(uncounted, "page state")} are not counted.</p>
               )}
             </div>
             {/* A target of at least 44px, so it takes the room around its two

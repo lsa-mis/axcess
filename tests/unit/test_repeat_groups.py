@@ -509,6 +509,49 @@ def test_two_results_are_of_one_element_unless_this_differs(
     assert reviews_for_scan(report.conn, report.scan_id).doubles == {}
 
 
+def test_two_forms_recorded_alike_are_two(report: _Report) -> None:
+    """Each is in a frame of its own, which only the form check's key for it says. The
+    second was taken for the first again, so the reports left it out (2026-12-24)."""
+    home = report.page("Home")
+    form = report.flag(home, "Send", rule=RULE_CLEAR, pipeline="forms")
+    forms = [form, second_result(report.conn, form)]
+    for one in forms:
+        report.save(home, [one], "report")
+    problems = _listed(report, f"forms:{RULE_CLEAR}")
+    assert [one.a11y_finding_ids for one in problems] == [(one,) for one in forms]
+    assert reviews_for_scan(report.conn, report.scan_id).doubles == {}
+    rows = issues.list_issues(report.conn, report.scan_id)
+    counts = issues.review_counts(report.conn, report.scan_id, rows)
+    assert counts == {"to_report": 2, "repeats": 0, "not_checked": 0}
+
+
+def _reading(report: _Report, ask: Callable[..., Any], *of: Any) -> tuple[Any, int]:
+    """What this says of the report, and how many rows it read for that."""
+    read: list[Any] = []
+
+    def noting(cursor: sqlite3.Cursor, row: Any) -> sqlite3.Row:
+        read.append(row)
+        return sqlite3.Row(cursor, row)
+
+    usual, report.conn.row_factory = report.conn.row_factory, noting
+    try:
+        return ask(report.conn, report.scan_id, *of), len(read)
+    finally:
+        report.conn.row_factory = usual
+
+
+def test_an_elements_code_is_read_only_where_two_have_one_locator(report: _Report) -> None:
+    """Each load of the Issues page asks which answers say the same. It read the code of
+    every element with an answer: 0.7 seconds with 145,000 of them (2026-12-24)."""
+    home = report.page("Home")
+    flagged = [report.flag(home, words) for words in "ABC"]
+    without_answers = _reading(report, repeat_groups.doubles)
+    first, *_ = (report.save(home, [one], "report").id for one in flagged)
+    assert _reading(report, repeat_groups.doubles) == without_answers
+    again = report.save(home, [second_result(report.conn, flagged[0])], "report").id
+    assert _reading(report, repeat_groups.doubles) == ({again: first}, without_answers[1] + 2)
+
+
 def test_the_list_reads_only_the_answers_about_its_issue_type(report: _Report) -> None:
     """The inspector asks for it again after each answer. It read every answer of
     the report, which took 48 ms with 10,000 of them (2026-12-24)."""
@@ -517,19 +560,9 @@ def test_the_list_reads_only_the_answers_about_its_issue_type(report: _Report) -
     report.save(home, [first], "report", include=[second])
 
     def rows_read() -> int:
-        read: list[Any] = []
-
-        def noting(cursor: sqlite3.Cursor, row: Any) -> sqlite3.Row:
-            read.append(row)
-            return sqlite3.Row(cursor, row)
-
-        usual, report.conn.row_factory = report.conn.row_factory, noting
-        try:
-            [problem] = confirmed_problems(report.conn, report.scan_id, CONTRAST)
-        finally:
-            report.conn.row_factory = usual
+        [problem], rows = _reading(report, confirmed_problems, CONTRAST)
         assert problem.repeats == {home: 1}
-        return len(read)
+        return rows
 
     few = rows_read()
     for decision in ("report", "repeat", "not_a_problem"):
@@ -1011,6 +1044,42 @@ def test_a_title_is_redacted_as_notes_are(report: _Report) -> None:
     assert "4567" not in report.save(home, [first], KEEP, title="Call 555 123\n4567").title
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Authorization: Basic ",
+        "proxy-authorization: Digest ",
+        "Cookie: sid=",
+        "Set-Cookie: sid=",
+        "X-Api-Key: ",
+        "x-auth-token=",
+        "X-CSRF-Token : ",
+    ],
+)
+def test_a_header_inside_a_title_is_redacted_too(report: _Report, header: str) -> None:
+    """The field for a title is one line: a browser puts the lines of pasted text
+    together, so a header among them was no longer at a line's start (2026-12-24)."""
+    home = report.page("Home")
+    saved = report.save(home, [report.flag(home, "A")], "report", title=f"Menu {header}c2VjcmV0")
+    assert saved.title.startswith("Menu ")
+    assert "c2VjcmV0" not in saved.title
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Sign-in form, password: no label",
+        "Search token: grey text",
+        "Cookie notice: grey text",
+        "Accept cookies: button has no name",
+        "Authorization form, 2 fields",
+    ],
+)
+def test_a_title_can_name_what_is_not_a_header(report: _Report, title: str) -> None:
+    home = report.page("Home")
+    assert report.save(home, [report.flag(home, "A")], "report", title=title).title == title
+
+
 def test_a_title_waits_for_the_problem_to_be_confirmed_again(report: _Report) -> None:
     """A person who takes an answer back and gives it again typed the title once."""
     home = report.page("Home")
@@ -1028,8 +1097,8 @@ def test_notes_alone_change_no_answer(report: _Report) -> None:
     saved = report.save(home, [first], KEEP, notes="Paler still.")
     assert (saved.title, saved.notes) == ("Names", "Paler still.")
     [changed] = saved.changed
-    assert (changed.before.notes, changed.after.notes) == ("", "Paler still.")
-    assert changed.before.answer == changed.after.answer
+    assert changed.before.notes == ""
+    assert changed.after == replace(changed.before, notes="Paler still.")
     assert report.answers() == before
 
 

@@ -883,6 +883,44 @@ async def test_a_very_long_list_starts_with_what_this_page_repeats(
     await expect(left_out).to_be_visible()
 
 
+async def test_a_problem_that_is_not_listed_has_no_number(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The server says how many repeats a problem has on other pages, and a very long
+    list leaves some out, here all but one. Of a problem on this page, "Its only
+    repeat" was said then, while there was another one (2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
+    for problem, its_repeats in (("partners", ("news", "team")), ("map", ("jobs",))):
+        _save(db_path, problem, "report")
+        for link in its_repeats:
+            _save(db_path, link, "repeat", of=problem)
+    page = await _open(new_page, live_server, page_id)
+
+    async def it_says(*lines: str) -> None:
+        for place, line in enumerate(lines, start=1):
+            await expect(_said(page)).to_have_text(f"Element {place}, checked: {line}")
+            await _step(page, "Next element").click()
+
+    await it_says(
+        "“Partners” and 2 repeats.",
+        "a repeat of “Partners”. One of its 2 repeats.",
+        "“Map” and 1 repeat.",
+    )
+    await page.route(
+        re.compile("/confirmed-problems"),
+        lambda route: route.continue_(url=f"{route.request.url}&limit=1"),
+    )
+    await page.reload(wait_until="networkidle")
+    await open_manual_review(page)
+    await it_says(
+        "“Partners”.",
+        "a repeat of “Partners”. One of its repeats.",
+        "“Map” and 1 repeat.",
+    )
+
+
 async def test_the_next_page_keeps_the_list_when_it_cannot_load_its_own(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:

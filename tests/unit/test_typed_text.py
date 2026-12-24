@@ -61,6 +61,21 @@ def _read(conn: sqlite3.Connection, scan_id: int, copy: str | bytes | None) -> i
     )
 
 
+def _flag(conn: sqlite3.Connection, scan_id: int, page_id: int, code: str, target: str) -> int:
+    """Flag an element with this code and locator. Gives its occurrence's number."""
+    dom_finding(
+        conn,
+        scan_id=scan_id,
+        page_id=page_id,
+        rule_id="color-contrast",
+        help_text="Text must be easy to read",
+        target=target,
+        impact="serious",
+        html_snippet=code,
+    )
+    return int(conn.execute("SELECT MAX(id) FROM page_a11y_findings").fetchone()[0])
+
+
 def _title(
     conn: sqlite3.Connection,
     copy: str | bytes | None,
@@ -95,17 +110,7 @@ def _title(
             html=gzip.compress(state_copy.encode()),
         )
         repo.replace_page_dom_states(conn, scan_id=scan_id, page_id=page_id, states=[opened])
-    dom_finding(
-        conn,
-        scan_id=scan_id,
-        page_id=page_id,
-        rule_id="color-contrast",
-        help_text="Text must be easy to read",
-        target=target,
-        impact="serious",
-        html_snippet=code,
-    )
-    [number] = conn.execute("SELECT MAX(id) FROM page_a11y_findings").fetchone()
+    number = _flag(conn, scan_id, page_id, code, target)
     conn.execute(
         "UPDATE page_a11y_findings SET revealed_state_key = ? WHERE id = ?", (in_state, number)
     )
@@ -318,12 +323,14 @@ def test_words_from_before_the_page_was_read_again_may_have_been_typed(
 def test_a_second_reading_in_the_same_second_is_a_later_one(
     tmp_db: sqlite3.Connection, found: str
 ) -> None:
-    """Times are whole seconds, and a page that failed half-way is read again at once. A
-    title could have the words again then (2026-12-24)."""
+    """Times are whole seconds, and a page that failed half-way is read again at once.
+    Only what the first reading found is from before then, and that was taken for new
+    (2026-12-24)."""
     assert _title(tmp_db, HEADING) == SAYS
     tmp_db.execute("UPDATE page_a11y_findings SET created_at = datetime('now', ?)", (found,))
-    _read(tmp_db, 1, HEADING)
-    assert typed_findings(tmp_db, [1]) == {1}
+    page_id = _read(tmp_db, 1, HEADING)
+    before, now = 1, _flag(tmp_db, 1, page_id, HEADING, "main > h2")
+    assert typed_findings(tmp_db, [before, now]) == {before}
 
 
 @pytest.mark.parametrize("in_state", [None, "open"], ids=["the page", "a page state"])

@@ -360,10 +360,18 @@ def upsert_page(
     the crawl (NULL when unavailable or too large). The inspector loads it
     straight from storage instead of re-rendering the live page.
 
-    A page that is read again is dated after every occurrence found on it before,
-    even in the same second: ``audit.typed_text`` tells by these times what an
-    older reading found, and they are whole seconds (2026-12-24).
+    What was found on the page in an earlier reading is dated before this one, even in
+    the same second: ``audit.typed_text`` tells by these times which reading found it,
+    and they are whole seconds (2026-12-24).
     """
+    conn.execute(
+        """
+        UPDATE page_a11y_findings SET created_at = datetime('now', '-1 second')
+         WHERE created_at >= CURRENT_TIMESTAMP
+           AND page_id = (SELECT id FROM pages WHERE scan_id = ? AND url_normalized = ?)
+        """,
+        (scan_id, url_normalized),
+    )
     cur = conn.execute(
         """
         INSERT INTO pages (
@@ -378,9 +386,7 @@ def upsert_page(
             html_hash = excluded.html_hash,
             final_url = excluded.final_url,
             rendered_html = excluded.rendered_html,
-            fetched_at = MAX(CURRENT_TIMESTAMP, COALESCE(
-                (SELECT datetime(MAX(created_at), '+1 second')
-                   FROM page_a11y_findings WHERE page_id = pages.id), ''))
+            fetched_at = CURRENT_TIMESTAMP
         RETURNING id
         """,
         (

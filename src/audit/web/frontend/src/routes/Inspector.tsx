@@ -88,6 +88,7 @@ import {
   pageOccurrences,
   problemName,
   problemOf,
+  type Elsewhere,
   type ReviewedOccurrence,
   type ReviewElement,
   type StoredReview,
@@ -1180,9 +1181,13 @@ export default function InspectorRoute() {
     [reviewing, issueAtLoad, offeredStates, findingStateKeys],
   );
   // Page load without a saved copy is counted only once the reader has seen
-  // it: counting it would load the live site (``loadCheck``).
+  // it: counting it would load the live site (``loadCheck``). Until then it is one
+  // of the page states that are not counted. Manual review said "All 2 checked"
+  // though nobody had looked at page load (2026-12-24).
   const countable = (key: string) => key !== "" || key === activeKey || loadCheck;
-  const counting = walkKeys.some((key) => countable(key) && !elementsByState.has(key));
+  const notRead = walkKeys.filter((key) => !elementsByState.has(key));
+  const counting = notRead.some(countable);
+  const uncounted = checked.uncounted + notRead.filter((key) => !countable(key)).length;
   const groups = (walkKeys.length > 0 ? walkKeys : [activeKey])
     .map((key) => ({ key, count: elementsByState.get(key)?.length ?? 0 }))
     .filter((group) => group.count > 0 || group.key === activeKey);
@@ -1267,6 +1272,13 @@ export default function InspectorRoute() {
     enabled: reviewing && reviewedType !== null,
     select: confirmedIn,
   });
+  const otherPages: Elsewhere =
+    // First whether the last try failed: the list from before it is still here.
+    confirmed.isError
+      ? confirmed.isFetching
+        ? "loading"
+        : "failed"
+      : (confirmed.data?.which ?? (reviewedType === null ? "all" : "loading"));
   const facts = useMemo(() => pageOccurrences(pageEvidence), [pageEvidence]);
   /** The kinds of all the results on an element. It can have several: two pieces
    *  of text in one paragraph, or the files of one image. */
@@ -1281,6 +1293,7 @@ export default function InspectorRoute() {
     reviewOf,
     elements: pageElements,
     reported: confirmed.data?.problems ?? [],
+    elsewhere: otherPages,
     seedUrl: scanData?.seed_url ?? "",
     drafts: titleDrafts,
   }).sort((a, b) => Number(b.kind === currentFacts?.kind) - Number(a.kind === currentFacts?.kind));
@@ -1913,7 +1926,7 @@ export default function InspectorRoute() {
             onGo={goToElement}
             waiting={arriving}
             counting={counting}
-            uncounted={checked.uncounted}
+            uncounted={uncounted}
             suggestedNotes={suggestedNotes}
             counts={reviewCounts}
             saved={storedReview(currentReviewElement)}
@@ -1921,14 +1934,7 @@ export default function InspectorRoute() {
             answered={answered}
             facts={currentFacts}
             problems={problems}
-            elsewhere={
-              // First whether the last try failed: the list from before it is still here.
-              confirmed.isError
-                ? confirmed.isFetching
-                  ? "loading"
-                  : "failed"
-                : (confirmed.data?.which ?? (reviewedType === null ? "all" : "loading"))
-            }
+            elsewhere={otherPages}
             onListOpen={() => {
               void readReviews();
               void confirmed.refetch();

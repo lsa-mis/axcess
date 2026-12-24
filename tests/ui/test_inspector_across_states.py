@@ -19,6 +19,7 @@ import re
 import sqlite3
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 
@@ -397,8 +398,7 @@ async def test_an_answer_waits_for_page_states_that_are_still_being_read(
             # Nobody has seen what they hold, so it does not say "All" (2026-12-24).
             await expect(_counts(page)).to_have_text("2 checked")
             await expect(_question(page)).to_have_accessible_description(
-                "Choose an answer to save it. Axcess cannot show 2 page states, "
-                "so their elements are not counted."
+                "Choose an answer to save it. The elements in 2 page states are not counted."
             )
             await expect(_place(page)).to_contain_text("Flagged element 2 of 2")
             await expect(yes).to_have_attribute("aria-current", "true")
@@ -408,6 +408,35 @@ async def test_an_answer_waits_for_page_states_that_are_still_being_read(
             "Saved element 2 as “Text field”. 2 checked, 2 to check."
         )
         await expect(yes).not_to_have_attribute("aria-current", "true")
+    finally:
+        await page.context.close()
+
+
+async def test_page_load_without_a_copy_is_not_counted(
+    seeded_db: tuple[Path, Path, int],
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """Only the live site can show it then, so the page is loaded only when a reader
+    asks for it. "All 2 checked" was said without a word of it (2026-12-24)."""
+    db_path, _, _ = seeded_db
+    base, scan_id = live_server
+    page_id = _seed(db_path, scan_id)
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE pages SET rendered_html = NULL WHERE id = ?", (page_id,))
+    conn.commit()
+    conn.close()
+    page = await _open(new_page, base, scan_id, page_id, f"&state={quote(CHAT, safe='')}")
+    expect = playwright_async.expect
+    try:
+        await open_manual_review(page)
+        for place in ("1 of 2", "2 of 2"):
+            await expect(_place(page)).to_contain_text(f"Flagged element {place}", timeout=10000)
+            await _press(page, _answer(page, YES))
+        await expect(_counts(page)).to_have_text("2 checked")
+        await expect(_question(page)).to_have_accessible_description(
+            "Choose an answer to save it. The elements in 1 page state are not counted."
+        )
     finally:
         await page.context.close()
 

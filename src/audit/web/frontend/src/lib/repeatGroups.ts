@@ -41,7 +41,7 @@ export type PageOccurrence = OccurrenceFacts & {
   occurrence: ReviewElement;
   /** The same for two results on one element: those with the same page state,
    *  locator and code, as ``_element`` in ``src/audit/repeat_groups.py`` has it.
-   *  Each image file is on its own. */
+   *  Each form and each image file is on its own. */
   same: string;
 };
 
@@ -63,8 +63,9 @@ export type Problem = {
   words: string;
   kind: string;
   colors: MeasuredColors | null;
-  /** How many elements in the report repeat it, as the LSA audit report counts them. */
-  repeats: number;
+  /** How many elements in the report repeat it, as the LSA audit report counts them.
+   *  Null while that is not known, because the server's list does not have it. */
+  repeats: number | null;
   /** Its number among this page's flagged elements, from 1, when it is one of them. */
   place: number | null;
   /** The page it is on, when that is another page (``pagePath``). */
@@ -112,8 +113,8 @@ export function pageOccurrences(evidence: PageEvidence | undefined): Map<string,
   };
   for (const finding of evidence?.a11y_findings ?? []) {
     const code = (finding.html_snippet ?? "").split(/\s+/).filter(Boolean).join(" ");
-    const where = [finding.revealed_state_key, finding.target_selector, code];
-    add(finding, [finding.id], [], where.map((part) => part ?? "").join("\n"));
+    const where = [finding.revealed_state_key, finding.target_selector, code].map((part) => part ?? "").join("\n");
+    add(finding, [finding.id], [], finding.pipeline === "forms" ? undefined : where);
   }
   for (const image of evidence?.image_occurrences ?? []) add(image, [], [image.occurrence_id]);
   return found;
@@ -148,6 +149,7 @@ export function confirmedProblems({
   reviewOf,
   elements,
   reported,
+  elsewhere,
   seedUrl,
   drafts,
 }: {
@@ -159,6 +161,8 @@ export function confirmedProblems({
   elements: ReviewElement[];
   /** The issue type's confirmed problems, as the server gave them. */
   reported: ConfirmedProblem[];
+  /** Which of those on other pages are among them. */
+  elsewhere: Elsewhere;
   /** Where the report's scan started: the site is left out of the addresses. */
   seedUrl: string;
   /** Titles being typed, by the ID of their problem. */
@@ -183,10 +187,13 @@ export function confirmedProblems({
     same.on.push([one, review, review.id]);
     onElement.set(element, same);
   }
-  const elsewhere = new Map(reported.flatMap((one) => one.review_ids.map((id) => [id, one] as const)));
+  const listed = new Map(reported.flatMap((one) => one.review_ids.map((id) => [id, one] as const)));
   const repeatsOf = (ids: number[]) => {
+    // It can have repeats on other pages. "Its only repeat" was said of one of many
+    // (2026-12-24). In a full list, one that is missing was confirmed here just now.
+    if (elsewhere !== "all" && !ids.every((id) => listed.has(id))) return null;
     const here = new Set(ids.flatMap((id) => [...(repeatsHere.get(id) ?? [])]));
-    const stored = new Set(ids.flatMap((id) => elsewhere.get(id) ?? []));
+    const stored = new Set(ids.flatMap((id) => listed.get(id) ?? []));
     const pages = [...stored].flatMap(({ repeats }) => Object.entries(repeats));
     return pages.reduce((total, [page, count]) => total + (Number(page) === pageId ? 0 : count), here.size);
   };

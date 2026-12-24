@@ -54,6 +54,7 @@ plaintext evidence that design keeps out.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
@@ -106,6 +107,14 @@ MAX_OCCURRENCES_PER_SAVE = 50
 #: Others on the page that one "yes" may include as repeats. A person saw them
 #: outlined, and left them ticked.
 MAX_REPEATS_PER_SAVE = 500
+
+#: Where a header starts in a title. Not "password:" or "token:", which a title can
+#: say of a field ("Sign-in form, password: no label").
+_HEADER = re.compile(
+    r"(?<![\w-])(?=(?:(?:proxy-)?authorization|(?:set-)?cookie"
+    r"|x-(?:api-key|auth-token|csrf-token))\s*[:=])",
+    re.IGNORECASE,
+)
 
 #: The ID of an answer that is being stored: whatever writes one gives it one.
 _NEW_ANSWER = "lower(hex(randomblob(8)))"
@@ -263,12 +272,14 @@ def normalize_notes(notes: str) -> str:
 def normalize_title(title: str) -> str:
     """A title on one line, trimmed, bounded and redacted as the notes are.
 
-    Redacted while it still has its lines too: "Cookie: …" is a header only where a
-    line starts, and one on a second line was stored (2026-12-24).
+    "Cookie: …" is a header only where a text or a line of it starts. So this redacts it
+    while it has its lines, and each part from one header to the next on its own: a
+    field for one line puts the lines of pasted text together, and a header among them
+    was stored (2026-12-24).
     """
     if len(" ".join(title.split())) > MAX_TITLE_LENGTH:
         raise ReviewError(f"A title must be at most {MAX_TITLE_LENGTH} characters.")
-    safe = redact_text("\n".join(title.splitlines()))
+    safe = "".join(map(redact_text, _HEADER.split("\n".join(title.splitlines()))))
     return redact_text(" ".join(safe.split()))[:MAX_TITLE_LENGTH].rstrip()
 
 

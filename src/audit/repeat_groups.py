@@ -236,7 +236,10 @@ def _element(review: sqlite3.Row) -> tuple[Any, ...]:
     A check nearly always gives an element one result of an issue type. But
     Alfa cuts a long path, so two elements deep in a page can be recorded alike:
     the same page, page state, locator and code. The inspector and the ITS
-    technical review take those for one element, and so does this. Two image
+    technical review take those for one element, and so does this.
+
+    Two forms recorded alike are two: each is in a frame of its own, which only the
+    form error check's key for it says (``FormFinding.target_hash``). Two image
     files are never one, not even when one ``<img>`` names both (``srcset``): the
     tables do not say which element a file is from.
     """
@@ -244,6 +247,7 @@ def _element(review: sqlite3.Row) -> tuple[Any, ...]:
         *(review[name] for name in ("page_id", "page_image_id", "pipeline", "rule_id")),
         *(review[name] for name in ("engine_outcome", "revealed_state_key", "target_selector")),
         " ".join(str(review["html_snippet"] or "").split()),
+        review["a11y_finding_id"] if review["pipeline"] == "forms" else None,
     )
 
 
@@ -295,9 +299,22 @@ def doubles(conn: sqlite3.Connection, scan_id: int) -> dict[int, int]:
 
     By ID, each with the ID of that earlier one, for whatever lists or counts
     answers to leave out. Two repeats say the same when they are of the same
-    problem. Nearly every report has none (:func:`_element`).
+    problem.
+
+    Nearly every report has none (:func:`_element`), so an element's code is read only
+    where two results have one locator. Reading all of it took 0.7 seconds of each load
+    of the Issues page, in a report with 145,000 answers (2026-12-24).
     """
-    return _said_again(_reviews(conn, "r.scan_id = ?", scan_id))
+    with_one_locator = """
+        r.id IN (SELECT id FROM (
+            SELECT r.id, COUNT(*) OVER (
+                       PARTITION BY r.page_id, a.pipeline, a.rule_id, a.engine_outcome,
+                                    a.revealed_state_key, a.target_selector) AS alike
+              FROM occurrence_reviews r JOIN page_a11y_findings a ON a.id = r.a11y_finding_id
+             WHERE r.scan_id = ?)
+         WHERE alike > 1)
+        """
+    return _said_again(_reviews(conn, with_one_locator, scan_id))
 
 
 def _said_again(reviews: list[sqlite3.Row]) -> dict[int, int]:
