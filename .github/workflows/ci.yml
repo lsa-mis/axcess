@@ -7,10 +7,12 @@ name: CI
 #
 # The Playwright files under tests/ui (auto-marked `browser` by
 # tests/conftest.py) hold every axe-core check of the review app and the
-# desktop screens, and the sentence-case check of control labels. The
-# public site has its own job (`site`), which builds it and runs tests/public_site. They run in the `accessibility` job on every pull request
-# and push to main, so an automated WCAG 2.2 Level A or AA failure blocks
-# the merge (about 13 minutes). The crawl-driven integration suites need the
+# desktop screens, and the sentence-case check of control labels. They run on
+# every pull request and push to main, in four `accessibility-parts` jobs side
+# by side (about 10 minutes). The `accessibility` job passes only when all four
+# did, so an automated WCAG 2.2 Level A or AA failure blocks the merge. The
+# public site has its own job (`site`), which builds it and runs
+# tests/public_site. The crawl-driven integration suites need the
 # fixture site and longer; they run in `browser-suites` only on a schedule,
 # on demand, or when a pull request carries the `run-browser-tests` label.
 #
@@ -207,13 +209,23 @@ jobs:
       - name: Check the installer names the publish job requires
         run: node desktop/scripts/release-names.cjs --expect "${{ steps.pick.outputs.version }}"
 
-  accessibility:
-    name: Accessibility and Playwright UI suites
+  accessibility-parts:
+    # 628 tests take about 29 minutes one after the other (2026-12-23), so
+    # four jobs share them. `--part` deals out the test files, and a new file
+    # needs no entry anywhere (tests/support/parts.py). For one more part, add
+    # its number to the list; the total follows the list.
+    name: Browser tests, part ${{ matrix.part }} of ${{ strategy.job-total }}
+    strategy:
+      # Let every part finish, so that one run shows every failure.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
-    # 622 tests take about 30 minutes here, and installing the browser has
-    # taken up to 5 more (2026-12-23). The old limit of 30 cut a run off at
-    # 96%, with nothing failed.
-    timeout-minutes: 45
+    # A part takes about 9 minutes. Half a minute of that installs the
+    # browser, which has taken 18 when Ubuntu's package server was slow
+    # (2026-12-24). So each job that installs it has at least 20 minutes to
+    # spare.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -246,12 +258,34 @@ jobs:
       - name: Run Playwright UI suites
         env:
           PYTHONPATH: src
-        run: uv run --no-sync pytest -p no:cacheprovider tests/ui -m browser
+        run: >-
+          uv run --no-sync pytest -p no:cacheprovider tests/ui -m browser
+          --part ${{ matrix.part }}/${{ strategy.job-total }}
+
+  accessibility:
+    # All the parts as one check, under the name they had as one job. If a
+    # check is ever required, require this one: the parts' names change with
+    # their number. A part that failed, was cancelled or never ran must fail
+    # it. Hence `always()`: without it this job would be skipped, which GitHub
+    # counts as a pass.
+    name: Accessibility and Playwright UI suites
+    needs: accessibility-parts
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check that every part passed
+        env:
+          RESULT: ${{ needs.accessibility-parts.result }}
+        run: |
+          echo "All parts of the browser tests together: $RESULT"
+          echo "Each part is a job of its own, named 'Browser tests, part ...'."
+          test "$RESULT" = "success"
 
   site:
     name: Public site build and tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -291,7 +325,9 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       contains(github.event.pull_request.labels.*.name, 'run-browser-tests')
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The suites take 28 minutes. The old limit of 45 cut a run off after its
+    # last test had passed, because the browser had taken 17 to install.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

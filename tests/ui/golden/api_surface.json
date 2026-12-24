@@ -837,6 +837,16 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/a11y/by-rule/findings",
+        "methods": ["GET"],
+        "name": "api_scan_a11y_by_rule_findings",
+        "async": false,
+        "params": {"path": ["scan_id"], "query": ["ids"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/a11y",
         "methods": ["GET"],
         "name": "api_scan_a11y",
@@ -960,7 +970,7 @@
         "path": "/api/findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -970,7 +980,7 @@
         "path": "/api/a11y-findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_a11y_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -2025,6 +2035,16 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/a11y/by-rule/findings",
+        "methods": ["GET"],
+        "name": "api_scan_a11y_by_rule_findings",
+        "async": false,
+        "params": {"path": ["scan_id"], "query": ["ids"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/a11y",
         "methods": ["GET"],
         "name": "api_scan_a11y",
@@ -2148,7 +2168,7 @@
         "path": "/api/findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -2158,7 +2178,7 @@
         "path": "/api/a11y-findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_a11y_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -3199,6 +3219,16 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/a11y/by-rule/findings",
+        "methods": ["GET"],
+        "name": "api_scan_a11y_by_rule_findings",
+        "async": false,
+        "params": {"path": ["scan_id"], "query": ["ids"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/a11y",
         "methods": ["GET"],
         "name": "api_scan_a11y",
@@ -3322,7 +3352,7 @@
         "path": "/api/findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -3332,7 +3362,7 @@
         "path": "/api/a11y-findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_a11y_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -4387,6 +4417,16 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/a11y/by-rule/findings",
+        "methods": ["GET"],
+        "name": "api_scan_a11y_by_rule_findings",
+        "async": false,
+        "params": {"path": ["scan_id"], "query": ["ids"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/a11y",
         "methods": ["GET"],
         "name": "api_scan_a11y",
@@ -4510,7 +4550,7 @@
         "path": "/api/findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null
@@ -4520,7 +4560,7 @@
         "path": "/api/a11y-findings/bulk-status",
         "methods": ["POST"],
         "name": "api_bulk_set_a11y_finding_status",
-        "async": true,
+        "async": false,
         "params": {"body": ["body"]},
         "request_param": "request",
         "background_tasks_param": null

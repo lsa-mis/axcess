@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { serverDate } from "../lib/serverTime";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -863,6 +863,8 @@ export default function InspectorRoute() {
   // Where this page state's elements start among the page's, and how many
   // the page has: the box's number ("4 of 15") is the stepper's.
   const numberingRef = useRef({ before: 0, total: 0 });
+  // The flagged element the reader is on (``pageMark``).
+  const pageMarkRef = useRef(0);
 
   // Best-effort: if the sandbox permits contentDocument access, bring the
   // highlighted element into view. Never required, the outline is baked in.
@@ -881,7 +883,12 @@ export default function InspectorRoute() {
           const going = landing && !landing.done && landing.key === (activeKeyRef.current ?? "");
           const marks = flaggedIn(doc).length;
           const index = going ? Math.max(0, Math.min(landing.index, marks - 1)) : 0;
-          if (showMark(doc, index)) {
+          // The copy can be read and stepped through while its pictures still
+          // load, and this runs after them. A reader who has gone on stays
+          // where they are. Until 2026-12-24 the box went back to the first
+          // element, while the count and Manual review stayed on the other:
+          // an answer was then saved for an element that was not shown.
+          if (showMark(doc, going ? index : pageMarkRef.current)) {
             landedRef.current = activeKeyRef.current ?? "";
             if (going) {
               setPageMark(index);
@@ -1121,9 +1128,11 @@ export default function InspectorRoute() {
 
   // Which outlined element the reader is on, for Previous / Next in the
   // saved copy, as HTML view has. Back to the first whenever the
-  // frame's document changes.
+  // frame's document changes, and before that is painted: a press on Next
+  // could come first otherwise, and be undone.
   const [pageMark, setPageMark] = useState(0);
-  useEffect(() => setPageMark(0), [srcDoc]);
+  useLayoutEffect(() => setPageMark(0), [srcDoc]);
+  pageMarkRef.current = pageMark;
 
   // One stepper for the whole page: Previous and Next go on into the next
   // page state that holds the issue, in the Page state list's order, and

@@ -23,6 +23,7 @@ import { RULE_CHECK_HELP } from "../lib/labels";
 import { isReport, ruleChecksText } from "../lib/terms";
 import { liveSearchParams } from "../lib/liveSearchParams";
 import { useRememberedParams } from "../hooks/useRememberedParams";
+import { useScanQuery } from "../hooks/useScanQuery";
 import { PagedTable, usePagedRows } from "../components/TablePagination";
 import type { ProtectedScanStatus, ProtectedScanSummary, ScanSummary, SiteGroup } from "../api/types";
 import { confirmDestructive } from "../hooks/usePreferences";
@@ -773,7 +774,7 @@ const SiteRows = memo(function SiteRows({ site, index, rowId, expanded, onToggle
               />
             </Cell>
             <Cell numeric className="text-fg">
-              {completed.page_count.toLocaleString()}
+              <PageCount scan={completed} />
             </Cell>
             <RuleChecksCell scan={completed} />
             {/* px-3, not the cell's 16px, and the links spread to the
@@ -1021,7 +1022,7 @@ function ScanRow({
       </Cell>
       <ScanCountCells scan={scan} className={piece()} />
       <Cell numeric className={cn("text-fg", piece())}>
-        {scan.page_count.toLocaleString()}
+        <PageCount scan={scan} />
       </Cell>
       <RuleChecksCell scan={scan} className={piece()} />
       {/* While "Compare with" is open, its cell rises over the rows after
@@ -1196,7 +1197,7 @@ function SizerRows({ sites }: { sites: readonly SiteGroup[] }) {
                   )}
                 </Cell>
                 <Cell numeric className="py-0">
-                  {sized(completed.page_count.toLocaleString())}
+                  {sized(<PageCount scan={completed} />)}
                 </Cell>
                 <Cell className="whitespace-nowrap py-0">
                   {sized(completed.rule_checks ? ruleChecksText(completed.rule_checks) : "Not recorded")}
@@ -1243,7 +1244,7 @@ function SizerRows({ sites }: { sites: readonly SiteGroup[] }) {
               <Cell className="whitespace-nowrap py-0 text-right">{sized(counted)}</Cell>
               <Cell className="whitespace-nowrap py-0 text-right">{sized(counted)}</Cell>
               <Cell numeric className="py-0">
-                {sized(scan.page_count.toLocaleString())}
+                {sized(<PageCount scan={scan} />)}
               </Cell>
               <Cell className="whitespace-nowrap py-0">
                 {sized(scan.rule_checks ? ruleChecksText(scan.rule_checks) : "Not recorded")}
@@ -1322,6 +1323,23 @@ function ScanCountCells({ scan, className }: { scan: ScanSummary; className?: st
       </Cell>
     </>
   );
+}
+
+/** How many pages a scan visited. */
+function PageCount({ scan }: { scan: ScanSummary }) {
+  if (scan.status === "running") return <PagesSoFar scan={scan} />;
+  return <>{scan.page_count.toLocaleString()}</>;
+}
+
+/**
+ * The pages a running scan has so far. The list's count is written when a scan
+ * ends, so until 2026-12-24 this said 0 under a banner that said "12 of 76
+ * pages found so far". The scan's own answer has the count. The banner
+ * (RunningScanNotice) asks for it every few seconds, so this asks no more.
+ */
+function PagesSoFar({ scan }: { scan: ScanSummary }) {
+  const { data } = useScanQuery(scan.id);
+  return <>{(data ?? scan).page_count.toLocaleString()}</>;
 }
 
 /**

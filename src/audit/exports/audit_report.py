@@ -1017,10 +1017,9 @@ def _coverage_and_method(
         )
         lines.append("")
     alfa_total = scan.alfa_failed_total + scan.alfa_cant_tell_total
-    retained_alfa = sum(1 for finding in scan.a11y_findings if finding.pipeline == "alfa")
-    if alfa_total > retained_alfa:
+    if alfa_total > scan.alfa_saved_total:
         lines.append(
-            f"_Alfa reported {alfa_total} actionable outcome(s), while {retained_alfa} "
+            f"_Alfa reported {alfa_total} actionable outcome(s), while {scan.alfa_saved_total} "
             "page-level evidence record(s) are retained. Per-page evidence may have been capped; "
             "use the totals as coverage context, not as a complete evidence inventory._"
         )

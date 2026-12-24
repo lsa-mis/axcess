@@ -1,7 +1,8 @@
-"""Press a dialog's opener in the moment before the browser reports it closed."""
+"""Answer or reopen the app's dialogs, as a person does."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 _PRESS_IN_BETWEEN = """(press) => {
@@ -33,3 +34,11 @@ async def escape_then_press_at_once(page: Any, *, button: str = "", key: str = "
     await page.wait_for_function("window.__order.length === 2")
     assert await page.evaluate("window.__order") == ["pressed", "reported"]
     await page.wait_for_timeout(500)
+
+
+async def give_a_reason(page: Any, reason: str) -> None:
+    """Answer the question that a status asks before it is saved
+    (components/StatusReasonDialog.tsx)."""
+    dialog = page.get_by_role("dialog", name=re.compile("^Change status of "))
+    await dialog.get_by_role("textbox", name="Reason (required)", exact=True).fill(reason)
+    await dialog.get_by_role("button", name=re.compile("^Change status to ")).click()

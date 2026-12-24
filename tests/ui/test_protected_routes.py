@@ -18,6 +18,7 @@ import secrets
 import sqlite3
 import time
 from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -389,6 +390,38 @@ def test_protected_identity_context_is_opaque_stable_and_subject_partitioned(
     assert owner_fingerprint != other.json()["subject_fingerprint"]
     assert _OWNER_SUBJECT not in owner.text
     assert other_subject not in other.text
+
+
+def test_two_copies_of_a_signed_request_at_the_same_moment_are_not_both_accepted(
+    protected_client: tuple[TestClient, Settings, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Some routes run in threads, where both copies can be checked together."""
+    from fastapi import HTTPException, Request
+
+    from audit.web import protected_auth
+
+    class LooksSlowly(dict[str, float]):
+        def __contains__(self, key: object) -> bool:
+            found = super().__contains__(key)
+            time.sleep(0.2)  # time for the other copy to look too
+            return found
+
+    monkeypatch.setattr(protected_auth, "_seen_signatures", LooksSlowly())
+    _, settings, _, _ = protected_client
+    path = "/api/a11y-findings/bulk-status"
+    signed = _identity_headers(settings, method="POST", path=path)
+    headers = [(name.lower().encode(), value.encode()) for name, value in signed.items()]
+
+    def answer(_: int) -> int:
+        request = Request({"type": "http", "method": "POST", "path": path, "headers": headers})
+        try:
+            protected_auth.require_protected_identity(request, settings)
+        except HTTPException as refused:
+            return refused.status_code
+        return 200
+
+    with ThreadPoolExecutor(2) as threads:
+        assert sorted(threads.map(answer, range(2))) == [200, 403]
 
 
 def test_protected_draft_persists_approval_metadata_without_secrets(

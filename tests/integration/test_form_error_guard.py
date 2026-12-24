@@ -35,6 +35,7 @@ _PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Gua
 </main>
 <script>
   window.ws = new WebSocket('ws://127.0.0.1:{ws_port}/open');
+  window.ws.onopen = () => fetch('/socket-open');
   document.getElementById('contact').addEventListener('submit', e => {
     e.preventDefault();
     window.openAtPress = window.ws.readyState === 1;
@@ -44,17 +45,26 @@ _PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Gua
     try { new WebSocket('ws://127.0.0.1:{ws_port}/new'); } catch (_) {}
     document.getElementById('name').style.border = '2px solid #c62828';
   });
-</script></body></html>"""
+</script>
+<!-- Answered once the socket is open, so the page has not loaded before that. -->
+<script src="/after-socket-open.js"></script></body></html>"""
 
 
 @contextmanager
 def _http(page: str, hits: list[str]) -> Iterator[str]:
+    socket_open = threading.Event()
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
             return
 
         def _answer(self) -> None:
             hits.append(f"{self.command} {self.path}")
+            if self.path == "/socket-open":
+                socket_open.set()
+            elif self.path == "/after-socket-open.js":
+                socket_open.wait(timeout=10)
+                socket_open.clear()
             body = page.encode() if self.path == "/" else b""
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -103,7 +113,7 @@ async def test_nothing_leaves_the_page_while_a_form_is_pressed(browser: Any) -> 
     # The socket opened at load was open when the form was pressed, carried
     # nothing, and no new one was opened during the press. The check reloads
     # the page before its first press, so the page opened it twice, once per
-    # load, both before the press.
+    # load, both before the press: the page is loaded only once it is open.
     assert open_at_press, "the press came before the socket opened; this proves nothing"
     assert connections == ["/open", "/open"], connections
     assert messages == [], messages

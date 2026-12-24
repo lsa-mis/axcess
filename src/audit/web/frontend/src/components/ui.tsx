@@ -543,10 +543,23 @@ const VARIANT_CLASSES: Record<Variant, string> = {
     "border border-transparent bg-transparent text-fg hover:bg-surface-muted",
 };
 
-/** Flat button variants. */
+/**
+ * Flat button variants.
+ *
+ * ``busy``: the button's own request is under way. It looks and says that it
+ * is not available, and a press does nothing, but it keeps focus. Use it, not
+ * ``disabled``, while an answer is awaited: a browser takes focus away from a
+ * disabled button, so the reader was left on nothing, at the top of the page.
+ * ``disabled`` is for what cannot be done at all. SC 2.4.3 Focus Order (Level
+ * A); WAI-ARIA APG, "Focusability of disabled controls"
+ * (https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/). Several
+ * screens still do the same by hand, with ``aria-disabled`` and a check in
+ * ``onClick``: prefer this.
+ */
 type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: Variant;
   size?: Size;
+  busy?: boolean;
 };
 // forwardRef so callers that must move focus back to the trigger, a
 // disclosure closing on Escape, for one, can hold the element itself
@@ -561,11 +574,14 @@ export function buttonClasses(variant: Variant = "secondary", size: Size = "md")
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
-  function Button({ variant = "secondary", size = "md", className, ...rest }, ref) {
+  function Button({ variant = "secondary", size = "md", busy = false, className, onClick, ...rest }, ref) {
     return (
       <button
         ref={ref}
-        className={cn(buttonClasses(variant, size), className)}
+        className={cn(buttonClasses(variant, size), busy && "cursor-not-allowed opacity-60", className)}
+        {...(busy && { "aria-disabled": true })}
+        // Also stops a busy submit button, and Enter in its form.
+        onClick={busy ? (event) => event.preventDefault() : onClick}
         {...rest}
       />
     );
@@ -1207,6 +1223,11 @@ const TYPEAHEAD_RESET_MS = 500;
  * `data-value` on the trigger and on each option carries the raw value, so
  * tests and tooling can pick an option without depending on its wording.
  *
+ * `busy` is `Button`'s: the choice is being saved, so the box cannot be
+ * opened, but it keeps focus. With `disabled`, a status saved from a table row
+ * left the reader on nothing (heard with Orca, 2026-12-08). SC 2.4.3 Focus
+ * Order (Level A).
+ *
  * An option's `detail` is its second line, in the open list only (2026-12-17,
  * for the page inspector's Page state list): the box stays as short as the
  * label, and the list still says everything a reader needs to choose (SC
@@ -1225,6 +1246,7 @@ export function Select({
   id,
   className,
   disabled = false,
+  busy = false,
   "aria-describedby": extraDescribedBy,
 }: {
   label: string;
@@ -1237,6 +1259,7 @@ export function Select({
   id?: string;
   className?: string;
   disabled?: boolean;
+  busy?: boolean;
   "aria-describedby"?: string;
 }) {
   const generated = useId();
@@ -1272,6 +1295,7 @@ export function Select({
   const last = () => move(options.length, -1);
 
   const openAt = (index: number) => {
+    if (busy) return;
     setActive(enabled(index) ? index : first());
     setOpen(true);
   };
@@ -1403,12 +1427,13 @@ export function Select({
           aria-describedby={describedBy || undefined}
           data-value={value}
           disabled={disabled}
+          aria-disabled={busy || undefined}
           onClick={() => (open ? setOpen(false) : openAt(selectedIndex))}
           onKeyDown={onKeyDown}
           // Clicks in the list keep focus here (see its onMouseDown), so a
           // blur means focus really went elsewhere.
           onBlur={() => setOpen(false)}
-          className="min-h-target w-full rounded-xs border border-border-strong bg-surface py-2.5 pl-3 pr-9 text-left text-sm font-semibold text-fg transition-colors hover:border-umich-blue hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
+          className="min-h-target w-full rounded-xs border border-border-strong bg-surface py-2.5 pl-3 pr-9 text-left text-sm font-semibold text-fg transition-colors hover:border-umich-blue hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
         >
           {/* Every option is laid out invisibly in the same cell, so the box
               is as wide as its longest option, as a native select is, and

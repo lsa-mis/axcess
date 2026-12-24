@@ -2199,6 +2199,40 @@
         }
       }
     },
+    "/api/scans/{scan_id}/a11y/by-rule/findings": {
+      "get": {
+        "summary": "Api Scan A11Y By Rule Findings",
+        "description": "One page of a rule's table: the occurrences ``ids`` names, in that order.\n\nThe per-rule rollup has every id of a rule and no rows: with them, a\nlarge report was 193 MB.",
+        "operationId": "api_scan_a11y_by_rule_findings_api_scans__scan_id__a11y_by_rule_findings_get",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {"type": "integer"},
+              "maxItems": 200,
+              "default": [],
+              "title": "Ids"
+            }
+          }
+        ],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}},
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
     "/api/scans/{scan_id}/a11y": {
       "get": {
         "summary": "Api Scan A11Y",
@@ -2224,7 +2258,7 @@
     "/api/scans/{scan_id}/a11y/findings": {
       "get": {
         "summary": "Api Scan A11Y Findings",
-        "description": "Drill-down list for a single WCAG SC (or null = best-practice).\n\nOptional ``status`` filter mirrors the Jinja side, pass a\nstatus name to hide already-handled findings; omit (or pass\nempty) for all rows.",
+        "description": "Drill-down list for a single WCAG SC (or null = best-practice).\n\nOptional ``status`` filter mirrors the Jinja side, pass a\nstatus name to hide already-handled findings; omit (or pass\nempty) for all rows.\n\n``total`` is how many rows there are in all, whatever the limit:\nthe list ended at the 200th, and nothing said so.",
         "operationId": "api_scan_a11y_findings_api_scans__scan_id__a11y_findings_get",
         "parameters": [
           {

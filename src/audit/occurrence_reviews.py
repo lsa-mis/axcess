@@ -1051,38 +1051,54 @@ def _answers_follow_status(
 ) -> None:
     """Answer "No, not a problem" for these, or take that answer back.
 
+    Each answer is written once, by SQLite itself: one change of status can be
+    for 100,000 occurrences, or for an image in even more places, and a running
+    scan waits until it is done (``MAX_STATUS_CHANGES``).
+
     A database that still waits for migration 0056 holds that answer too. No
     repeat in it says which problem it is of, so none has to move on.
     """
     column, occurrences = _REVIEWED_AS[table]
-    rows = conn.execute(occurrences, (json.dumps(finding_ids),)).fetchall()
-    these = json.dumps([row[2] for row in rows])
+    these = f"{column} IN (SELECT id FROM ({occurrences}))"  # noqa: S608, fixed names and queries
+    ids = (json.dumps(finding_ids),)
     since_0056 = has_column(conn, "occurrence_reviews", "repeat_of")
-    also = f", repeat_of = NULL, answer_id = {_NEW_ANSWER}" if since_0056 else ""
+    new_answer = f", answer_id = {_NEW_ANSWER}" if since_0056 else ""
     confirmed: list[sqlite3.Row] = []
+    if no and since_0056:
+        confirmed = conn.execute(
+            f"SELECT scan_id, id FROM occurrence_reviews "  # noqa: S608, the same
+            f"WHERE decision = 'report' AND {these}",
+            ids,
+        ).fetchall()
     if no:
-        if since_0056:
-            confirmed = conn.execute(
-                f"SELECT scan_id, id FROM occurrence_reviews "  # noqa: S608, one of two fixed names
-                f"WHERE decision = 'report' AND {column} IN (SELECT value FROM json_each(?))",
-                (these,),
-            ).fetchall()
-        conn.executemany(
+        # "WHERE true", or SQLite would read ON CONFLICT as a part of the FROM.
+        conn.execute(
             f"""
-            INSERT INTO occurrence_reviews (scan_id, page_id, {column}, decision)
-            VALUES (?, ?, ?, 'not_a_problem')
-            ON CONFLICT ({column}) WHERE {column} IS NOT NULL DO NOTHING
-            """,  # noqa: S608, one of two fixed names
-            [tuple(row) for row in rows],
+            INSERT INTO occurrence_reviews
+                   (scan_id, page_id, {column}, decision{", answer_id" if since_0056 else ""})
+            SELECT scan_id, page_id, id, 'not_a_problem'{f", {_NEW_ANSWER}" if since_0056 else ""}
+              FROM ({occurrences}) WHERE true
+                ON CONFLICT ({column}) WHERE {column} IS NOT NULL
+                DO UPDATE SET decision = excluded.decision,
+                              updated_at = CURRENT_TIMESTAMP{new_answer}
+            """,  # noqa: S608, the same
+            ids,
         )
-    conn.execute(
-        f"""
-        UPDATE occurrence_reviews
-           SET decision = ?, updated_at = CURRENT_TIMESTAMP{also}
-         WHERE {column} IN (SELECT value FROM json_each(?)) AND (? OR decision = 'not_a_problem')
-        """,  # noqa: S608, fixed names
-        ("not_a_problem" if no else None, these, no),
-    )
+    else:
+        conn.execute(
+            f"UPDATE occurrence_reviews "  # noqa: S608, the same
+            f"SET decision = NULL, updated_at = CURRENT_TIMESTAMP{new_answer} "
+            f"WHERE decision = 'not_a_problem' AND {these}",
+            ids,
+        )
+    if since_0056:
+        # Only the few that were repeats. For every row, with the rest, this
+        # column took several times as long as all the others: a foreign key.
+        conn.execute(
+            f"UPDATE occurrence_reviews SET repeat_of = NULL "  # noqa: S608, the same
+            f"WHERE repeat_of IS NOT NULL AND decision IS NOT 'repeat' AND {these}",
+            ids,
+        )
     for scan_id in {int(row[0]) for row in confirmed}:
         _move_repeats_on(conn, scan_id, {int(row[1]) for row in confirmed if row[0] == scan_id})
 

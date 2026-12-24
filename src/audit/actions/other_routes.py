@@ -38,6 +38,8 @@ LEFT_OUT: dict[str, tuple[str, ...]] = {
         # of images with text, with every number in them.
         "GET /api/scans/{scan_id:int}/a11y/by-rule",
         "GET /api/scans/{scan_id:int}/findings/grouped",
+        # ``occurrence list`` has the same occurrences, by criterion.
+        "GET /api/scans/{scan_id:int}/a11y/by-rule/findings",
         # ``report compare``. The app no longer asks for this older one, which
         # knows only the images with text.
         "GET /api/scans/{scan_id:int}/diff",
