@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from support.reviews import to_put_back
 from support.rich_scan import dom_finding
 
 from audit import occurrence_reviews
@@ -339,7 +340,7 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
 def test_an_undo_takes_back_one_save_and_no_newer_answer(
     client: TestClient, seeded_db: tuple[Path, Path, int]
 ) -> None:
-    """It sends back what the save said that it had changed, on every page."""
+    """It sends back each answer that the save said it had changed, on every page."""
     db_path, _, scan_id = seeded_db
     home, about = _pages(db_path, scan_id)
     first, second = (_add_finding(db_path, scan_id, home, target) for target in ("#a", "#b"))
@@ -370,9 +371,10 @@ def test_an_undo_takes_back_one_save_and_no_newer_answer(
     _review(client, scan_id, about, a11y_finding_ids=[menu], decision="not_a_problem")
     undo = f"/api/scans/{scan_id}/reviews/undo"
     # Without an answer's ID nobody can tell it from a newer one that says the same.
-    unnamed = [{**one, "answer_id": None} for one in saved["changed"]]
+    changed = to_put_back(saved["changed"])
+    unnamed = [{**one, "answer_id": None} for one in changed]
     assert client.post(undo, json={"changed": unnamed}).status_code == 422
-    resp = client.post(undo, json={"changed": saved["changed"]})
+    resp = client.post(undo, json={"changed": changed})
     assert resp.status_code == 200, resp.text
     undone = resp.json()
     assert answers() == {**before, menu: ("not_a_problem", None)}
@@ -388,20 +390,23 @@ def test_an_undo_that_is_refused_says_why_and_changes_nothing(
     db_path, _, scan_id = seeded_db
     page_id, _ = _page_and_image(db_path, scan_id)
     finding = _add_finding(db_path, scan_id, page_id)
-    [change] = _review(client, scan_id, page_id, a11y_finding_ids=[finding], decision="report")[
-        "changed"
-    ]
+    saved = _review(client, scan_id, page_id, a11y_finding_ids=[finding], decision="report")
+    [change] = to_put_back(saved["changed"])
     undo = f"/api/scans/{scan_id}/reviews/undo"
     monkeypatch.setattr(occurrence_reviews, "MAX_STATUS_CHANGES", 2)
     many = [{**change, "review_id": number} for number in range(3)]
     for changed, reason in (
         ([], "There is nothing to undo."),
-        (many, "One undo can put back at most 2 answers."),
+        (
+            many,
+            "One undo can change at most 2 answers, and this problem has too many repeats "
+            "for that. Give some of them another answer first.",
+        ),
     ):
         resp = client.post(undo, json={"changed": changed})
         assert (resp.status_code, resp.json()["detail"]) == (400, reason)
-    unknown_state = {**change, "before": {"decision": "maybe"}}
-    for body in ({}, {"changed": [unknown_state]}, {"changed": [change], "sql": "1"}):
+    unknown = {**change, "decision": "maybe"}
+    for body in ({}, {"changed": [unknown]}, {"changed": [change], "sql": "1"}):
         assert client.post(undo, json=body).status_code == 422, body
     # The answer belongs to the first report, not to the second.
     for other in (_another_report(db_path), 99999):
@@ -531,13 +536,11 @@ def test_a_database_that_is_behind_asks_for_its_migrations(
         assert "Restart Axcess" in resp.json()["detail"]
     change = {
         "review_id": 1,
-        "page_id": page_id,
-        "a11y_finding_id": None,
-        "page_image_id": image_id,
-        "before": {},
-        "after": {"decision": "report"},
         "answer_id": "",
         "status_change_id": None,
+        "decision": None,
+        "repeat_of": None,
+        "notes": None,
     }
     resp = client.post(f"/api/scans/{scan_id}/reviews/undo", json={"changed": [change]})
     assert resp.status_code == 503, resp.text

@@ -4248,7 +4248,7 @@
             "title": "Kept"
           },
           "changed": {
-            "items": {"$ref": "#/components/schemas/ReviewChange-Output"},
+            "items": {"$ref": "#/components/schemas/ReviewChange"},
             "type": "array",
             "title": "Changed"
           },
@@ -4506,40 +4506,14 @@
         "required": ["id", "seed_url", "started_at"],
         "title": "ReportIdentity"
       },
-      "ReviewChange-Input": {
+      "ReviewChange": {
         "properties": {
           "review_id": {"type": "integer", "title": "Review Id"},
           "page_id": {"type": "integer", "title": "Page Id"},
           "a11y_finding_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "A11Y Finding Id"},
           "page_image_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Page Image Id"},
-          "before": {"$ref": "#/components/schemas/ReviewState-Input"},
-          "after": {"$ref": "#/components/schemas/ReviewState-Input"},
-          "answer_id": {"type": "string", "title": "Answer Id"},
-          "status_change_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Status Change Id"}
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "review_id",
-          "page_id",
-          "a11y_finding_id",
-          "page_image_id",
-          "before",
-          "after",
-          "answer_id",
-          "status_change_id"
-        ],
-        "title": "ReviewChange",
-        "description": "What one save did to one occurrence's review."
-      },
-      "ReviewChange-Output": {
-        "properties": {
-          "review_id": {"type": "integer", "title": "Review Id"},
-          "page_id": {"type": "integer", "title": "Page Id"},
-          "a11y_finding_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "A11Y Finding Id"},
-          "page_image_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Page Image Id"},
-          "before": {"$ref": "#/components/schemas/ReviewState-Output"},
-          "after": {"$ref": "#/components/schemas/ReviewState-Output"},
+          "before": {"$ref": "#/components/schemas/ReviewState"},
+          "after": {"$ref": "#/components/schemas/ReviewState"},
           "answer_id": {"type": "string", "title": "Answer Id"},
           "status_change_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Status Change Id"}
         },
@@ -4557,22 +4531,7 @@
         "title": "ReviewChange",
         "description": "What one save did to one occurrence's review."
       },
-      "ReviewState-Input": {
-        "properties": {
-          "decision": {
-            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
-            "title": "Decision"
-          },
-          "title": {"type": "string", "title": "Title", "default": ""},
-          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
-          "notes": {"type": "string", "title": "Notes", "default": ""}
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "ReviewState",
-        "description": "What a review says."
-      },
-      "ReviewState-Output": {
+      "ReviewState": {
         "properties": {
           "decision": {
             "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
@@ -5147,24 +5106,38 @@
         "title": "TerminalCommandChange",
         "description": "The person's choice in Settings."
       },
+      "ToPutBack": {
+        "properties": {
+          "review_id": {"type": "integer", "title": "Review Id"},
+          "answer_id": {"type": "string", "title": "Answer Id"},
+          "status_change_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Status Change Id"},
+          "decision": {
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
+            "title": "Decision"
+          },
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "notes": {"anyOf": [{"type": "string"}, {"type": "null"}], "title": "Notes"}
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["review_id", "answer_id", "status_change_id", "decision", "repeat_of", "notes"],
+        "title": "ToPutBack",
+        "description": "What :func:`undo_save` takes for one review that a save changed.\n\nNo more than it needs of a :class:`ReviewChange`: a browser sends one for each of\nthem, and one answer can change thousands. With every note from before and after,\n500 repeats came to 2 MB, and a proxy in front of Axcess can refuse that. nginx takes\n1 MB unless it is told otherwise (2026-12-24)."
+      },
       "UndoReviewRequest": {
         "properties": {
-          "changed": {
-            "items": {"$ref": "#/components/schemas/ReviewChange-Input"},
-            "type": "array",
-            "title": "Changed"
-          }
+          "changed": {"items": {"$ref": "#/components/schemas/ToPutBack"}, "type": "array", "title": "Changed"}
         },
         "additionalProperties": false,
         "type": "object",
         "required": ["changed"],
         "title": "UndoReviewRequest",
-        "description": "What a saved review changed, as its answer said it, to put it back."
+        "description": "What to put back: each review that a save changed, and what it said before."
       },
       "UndoReviewResponse": {
         "properties": {
           "changed": {
-            "items": {"$ref": "#/components/schemas/ReviewChange-Output"},
+            "items": {"$ref": "#/components/schemas/ReviewChange"},
             "type": "array",
             "title": "Changed"
           },

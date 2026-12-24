@@ -330,13 +330,13 @@ class ConfirmedProblemsResponse(BaseModel):
 
 
 class UndoReviewRequest(BaseModel):
-    """What a saved review changed, as its answer said it, to put it back."""
+    """What to put back: each review that a save changed, and what it said before."""
 
     model_config = ConfigDict(extra="forbid")
 
     #: At most ``MAX_STATUS_CHANGES``. ``undo_save`` counts them, so that a
     #: person who has more reads why.
-    changed: list[occurrence_reviews.ReviewChange]
+    changed: list[occurrence_reviews.ToPutBack]
 
 
 class UndoReviewResponse(BaseModel):

@@ -21,6 +21,8 @@ from audit import click_paths, coverage_matrix, occurrence_reviews
 from audit.analyzer.alfa_evidence import normalize_finding
 from audit.analyzer.alfa_states import screenshot_focused
 from audit.analyzer.semantic.extractor import locate_ordinals
+from audit.db import repo
+from audit.db.schema import has_column
 from audit.extractor.html_images import ImageElement, locate_image_refs
 from audit.extractor.svg_text import SvgElement, locate_inline_svg_text
 from audit.image_addresses import address_sql
@@ -585,8 +587,7 @@ def saved_copy(
 
     With ``state_key``, as it was in that page state.
 
-    None if it was not kept, or is damaged. ``gzip`` raises any of the three
-    below, by where the damage is.
+    None if it was not kept, or is damaged.
     """
     if state_key:
         row = conn.execute(
@@ -603,13 +604,24 @@ def saved_copy(
         row = conn.execute(
             "SELECT rendered_html, final_url, url_normalized FROM pages WHERE id = ?", (page_id,)
         ).fetchone()
-    if row is None or row[0] is None:
-        return None
+    body = _unpacked(row[0]) if row is not None else None
+    return None if body is None else (body, str(row[1] or row[2]))
+
+
+def saved_frames(conn: sqlite3.Connection, scan_id: int, page_id: int) -> list[bytes]:
+    """The code of each frame on the page as it loaded, without the damaged ones."""
+    if not has_column(conn, "page_frames", "html"):
+        return []
+    frames = repo.page_frames(conn, scan_id=scan_id, page_id=page_id)
+    return [body for frame in frames if (body := _unpacked(frame.html)) is not None]
+
+
+def _unpacked(saved: bytes | None) -> bytes | None:
+    """``gzip`` raises any of these three, by where the damage is."""
     try:
-        body = gzip.decompress(row[0])
+        return None if saved is None else gzip.decompress(saved)
     except (OSError, EOFError, zlib.error):
         return None
-    return body, str(row[1] or row[2])
 
 
 def _add_element_places(body: bytes, findings: list[dict[str, Any]]) -> None:

@@ -1550,7 +1550,7 @@ async def test_a_slow_undo_says_that_it_is_saving(
     seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
     _save(db_path, "partners", "report")
     for link in ("news", "team"):
-        _save(db_path, link, "repeat", of="partners")
+        _save(db_path, link, "repeat", of="partners", notes="Look again.")
     before = _stored(db_path)
     page = await _open(new_page, live_server, page_id)
     said = _said(page)
@@ -1561,7 +1561,7 @@ async def test_a_slow_undo_says_that_it_is_saving(
     undos = []
 
     async def slow(route: Any) -> None:
-        undos.append(route.request.url)
+        undos.append(route.request.post_data_json)
         await asyncio.sleep(0.9)
         await route.continue_()
 
@@ -1578,7 +1578,13 @@ async def test_a_slow_undo_says_that_it_is_saving(
     await expect(said).to_contain_text("Answer undone.")
     assert "Saving…" in await page.evaluate("window.__said")
     # One step on the server, so nobody finds half of it done.
-    assert len(undos) == 1
+    [sent] = undos
+    # No more than it needs. With every note, 500 repeats came to 2 MB, and a proxy can
+    # refuse that (2026-12-24).
+    assert {tuple(one) for one in sent["changed"]} == {
+        ("review_id", "answer_id", "status_change_id", "decision", "repeat_of", "notes")
+    }
+    assert [one["notes"] for one in sent["changed"]] == [None] * 3
     assert _stored(db_path) == before
 
 

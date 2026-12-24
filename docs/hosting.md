@@ -133,6 +133,11 @@ websites" check compares the browser's `Origin` with `Host`; a proxy that
 rewrites `Host` to `127.0.0.1:8765` makes every change look like it came
 from another site, and the server refuses it with a 403.
 
+Let the proxy pass requests of up to 16 MB (nginx:
+`client_max_body_size 16m;`; without it, 1 MB). **Undo answer** in the page
+inspector sends about 130 bytes for each answer it puts back, and one answer
+can change thousands of repeats.
+
 **This is deliberately a simple gate, not a multi-user auth system.**
 It stops a network-reachable instance from being wide open. It does
 *not* give people separate accounts, separate data, or audit logs;

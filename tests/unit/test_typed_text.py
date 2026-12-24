@@ -1,8 +1,8 @@
 """Which flagged elements and images say what somebody typed.
 
-Their own code does not tell. The saved copy of the page does, and a page state
-has a copy of its own. The title is then what the element is, never its words
-(``test_element_words.py``).
+Their own code does not tell. The saved copy of the page does, or that of a frame on
+it, and a page state has a copy of its own. The title is then what the element is,
+never its words (``test_element_words.py``).
 """
 
 from __future__ import annotations
@@ -10,11 +10,13 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+from collections.abc import Sequence
 
 import pytest
 from support.rich_scan import dom_finding
 
 from audit.analyzer.interaction.base import StateCapture
+from audit.crawler.frame_snapshot import SavedFrame
 from audit.db import repo
 from audit.extractor.html_images import extract_image_refs
 from audit.extractor.svg_text import find_inline_svg_text
@@ -25,6 +27,7 @@ from audit.typed_text import typed_findings, typed_images
 ADDRESS = "https://a.test/"
 SAYS = "My loan was declined"
 HEADING = f"<h2>{SAYS}</h2>"
+OTHER_WORDS = "<h2>Write to us</h2>"
 EDITOR = f'<div contenteditable="true">{HEADING}</div>'
 WHAT_IT_IS = "Heading level 2"
 IMAGE = f'<img src="/a.png" alt="{SAYS}">'
@@ -62,15 +65,24 @@ def _title(
     target: str = "h2",
     in_state: str | None = None,
     state_copy: str | None = None,
+    frames: Sequence[str | bytes] = (),
     read_again: bool = False,
 ) -> str:
     """What an element with this code is named by, on a page with this saved copy.
 
     With ``in_state``, it was flagged in that page state. The page has one state
-    with a copy, "open", if ``state_copy`` is given. With ``read_again``, the scan
-    read the page once more since then, and the copy is of that time.
+    with a copy, "open", if ``state_copy`` is given. ``frames``: the code of each frame
+    on it. With ``read_again``, the scan read the page once more since then, and the
+    copy is of that time.
     """
     scan_id, page_id = _page(conn, copy)
+    saved = [
+        SavedFrame(
+            n, 0, n - 1, ADDRESS, gzip.compress(one.encode()) if isinstance(one, str) else one
+        )
+        for n, one in enumerate(frames, start=1)
+    ]
+    repo.replace_page_frames(conn, scan_id=scan_id, page_id=page_id, frames=saved)
     if state_copy is not None:
         opened = StateCapture(
             state_key="open",
@@ -262,7 +274,7 @@ def test_the_pages_own_words_name_a_problem_beside_an_editor(
     [
         f'<div contenteditable="false">{HEADING}</div><div contenteditable="">Hello</div>',
         # With no editor on the page, nothing on it was typed.
-        "<h2>Write to us</h2>",
+        OTHER_WORDS,
         # Nobody can tell. The element's code in the same report has the words.
         None,
         b"\x1f\x8b damaged",
@@ -276,28 +288,65 @@ def test_words_stay_where_nothing_says_that_they_were_typed(
     assert _title(tmp_db, copy, "", target=ALFA) == SAYS
 
 
-def test_words_that_are_gone_when_the_page_is_read_again_may_have_been_typed(
-    tmp_db: sqlite3.Connection,
-) -> None:
-    """The editor can be gone too. The scan keeps what it found before (2026-12-24)."""
-    assert _title(tmp_db, "<h2>Write to us</h2>", read_again=True) == WHAT_IT_IS
-    assert _title(tmp_db, "<h2>Write to us</h2>", "", target=ALFA, read_again=True) == "Text"
-    assert _title(tmp_db, HEADING, read_again=True) == SAYS
-
-
+@pytest.mark.parametrize("in_state", [None, "open"], ids=["the page", "a page state"])
 @pytest.mark.parametrize(
-    ("copy", "in_state"),
-    [(None, None), (HEADING, "open"), (None, "open")],
-    ids=["of the page", "of its page state", "of either"],
+    "copy",
+    [
+        OTHER_WORDS,
+        # The page says it now. That does not tell whether it did when this was found.
+        HEADING,
+        # The first copy showed the editor. This reading kept none.
+        None,
+    ],
+    ids=["other words", "the same words", "no copy"],
 )
-def test_words_from_before_a_reading_that_kept_no_copy_may_have_been_typed(
+def test_words_from_before_the_page_was_read_again_may_have_been_typed(
     tmp_db: sqlite3.Connection, copy: str | None, in_state: str | None
 ) -> None:
-    """The first copy showed the editor. Without it, the title had the words again
-    (2026-12-24)."""
+    """The editor can be gone. The scan keeps what it found before, and only the last
+    copy (2026-12-24)."""
     assert _title(tmp_db, copy, in_state=in_state, read_again=True) == WHAT_IT_IS
     assert _title(tmp_db, copy, "", target=ALFA, in_state=in_state, read_again=True) == "Text"
     assert _title(tmp_db, copy, in_state=in_state) == SAYS
+
+
+@pytest.mark.parametrize("in_state", [None, "open"], ids=["the page", "a page state"])
+@pytest.mark.parametrize(
+    ("copy", "frames", "title"),
+    [
+        (OTHER_WORDS, [f'<body contenteditable="true">{HEADING}</body>'], WHAT_IT_IS),
+        (None, [OTHER_WORDS, EDITOR], WHAT_IT_IS),
+        # The page says it too, but this one can be the editor's.
+        (HEADING, [EDITOR], WHAT_IT_IS),
+        # Not in the editor any more, or not yet.
+        (OTHER_WORDS, ['<body contenteditable="">Hello</body>'], WHAT_IT_IS),
+        # The frame's own words, beside an editor on the page or in the frame.
+        ('<div contenteditable="">Hello</div>', [HEADING], SAYS),
+        (OTHER_WORDS, [f'{HEADING}<div contenteditable="">Hello</div>'], SAYS),
+        (OTHER_WORDS, [b"\x1f\x8b damaged"], SAYS),
+    ],
+    ids=[
+        "an editor",
+        "in the second one",
+        "outside too",
+        "nowhere",
+        "an editor on the page",
+        "beside an editor",
+        "damaged",
+    ],
+)
+def test_an_editor_can_be_in_a_frame(
+    tmp_db: sqlite3.Connection,
+    copy: str | None,
+    frames: list[str | bytes],
+    title: str,
+    in_state: str | None,
+) -> None:
+    """Some are a page of their own in one, and checks look into frames. The page's own
+    copy does not have what is in them (2026-12-24)."""
+    assert _title(tmp_db, copy, frames=frames, in_state=in_state) == title
+    text = "Text" if title == WHAT_IT_IS else title
+    assert _title(tmp_db, copy, "", target=ALFA, frames=frames, in_state=in_state) == text
 
 
 @pytest.mark.parametrize("read", ["", "Loan 4711"], ids=["no text in it", "text in it"])
@@ -419,8 +468,9 @@ def test_a_page_state_has_a_copy_of_its_own(tmp_db: sqlite3.Connection) -> None:
     assert _title(tmp_db, HEADING, in_state="open", state_copy=EDITOR) == WHAT_IT_IS
     assert _title(tmp_db, HEADING, state_copy=EDITOR) == SAYS
     assert _title(tmp_db, EDITOR, in_state="open", state_copy=HEADING) == SAYS
-    # The copy of this one was not kept, and the page's is not of it.
-    assert _title(tmp_db, EDITOR, in_state="other", state_copy=HEADING) == SAYS
+    # Nothing was saved of this one, so what was there as the page loaded has to do.
+    assert _title(tmp_db, EDITOR, in_state="other", state_copy=HEADING) == WHAT_IT_IS
+    assert _title(tmp_db, HEADING, in_state="other", state_copy=EDITOR) == SAYS
 
 
 def test_a_page_with_very_many_editors_is_still_read(tmp_db: sqlite3.Connection) -> None:
@@ -437,5 +487,8 @@ def test_a_database_from_before_the_saved_copies_has_none(tmp_db: sqlite3.Connec
     in_editor = f'<div contenteditable="">{IMAGE}</div>'
     assert _image_titles(tmp_db, in_editor, in_editor) == ["Image"]
     assert (typed_findings(tmp_db, [1]), typed_images(tmp_db, [1])) == ({1}, {1})
+    # The frames came after the page's own copy.
+    tmp_db.execute("DROP TABLE page_frames")
+    assert typed_findings(tmp_db, [1]) == {1}
     tmp_db.execute("ALTER TABLE pages DROP COLUMN rendered_html")
     assert (typed_findings(tmp_db, [1]), typed_images(tmp_db, [1])) == (set(), set())

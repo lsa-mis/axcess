@@ -10,11 +10,12 @@ import json
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Collection
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+from support.reviews import to_put_back
 from support.rich_scan import dom_finding, second_result, seed_rich_scan
 
 from audit import evaluation, occurrence_reviews, repeat_groups
@@ -31,8 +32,8 @@ from audit.occurrence_reviews import (
     ReviewChange,
     ReviewError,
     ReviewScopeError,
-    ReviewState,
     SavedReview,
+    ToPutBack,
     UndoneSave,
     reviews_for_scan,
     save_review,
@@ -59,6 +60,10 @@ def _contrast(text: str = "#a89b86", background: str = "#fcfaf6", size: str = "9
         f"(foreground color: {text}, background color: {background}, font size: {size} (12px), "
         "font weight: normal). Expected contrast ratio of 4.5:1"
     )
+
+
+def _to_put_back(changed: Collection[ReviewChange]) -> list[ToPutBack]:
+    return [ToPutBack(**one) for one in to_put_back(map(asdict, changed))]
 
 
 class _Report:
@@ -153,7 +158,7 @@ class _Report:
         return str(row[0])
 
     def undo(self, changed: Collection[ReviewChange]) -> UndoneSave:
-        return undo_save(self.conn, scan_id=self.scan_id, changed=changed)
+        return undo_save(self.conn, scan_id=self.scan_id, changed=_to_put_back(changed))
 
     def notes(self) -> dict[int, str]:
         reviews = reviews_for_scan(self.conn, self.scan_id).findings
@@ -1410,13 +1415,13 @@ def test_an_undo_leaves_the_status_of_an_image_set_since(tmp_db: sqlite3.Connect
         save(place, "not_a_problem")
     saved = save(first, "report")
     set_status(tmp_db, table="findings", finding_ids=[finding], status="reviewing", rationale=None)
-    undone = undo_save(tmp_db, scan_id=scan_id, changed=saved.changed)
+    undone = undo_save(tmp_db, scan_id=scan_id, changed=_to_put_back(saved.changed))
     assert now() == ("reviewing", ["report", "not_a_problem"])
     assert [one.page_image_id for one in undone.kept] == [first[1]]
     # That status is older than this "yes", so the "no" from before it is back.
     save(first, "not_a_problem")
     saved = save(first, "report")
-    undo_save(tmp_db, scan_id=scan_id, changed=saved.changed)
+    undo_save(tmp_db, scan_id=scan_id, changed=_to_put_back(saved.changed))
     assert now() == ("false_positive", ["not_a_problem", "not_a_problem"])
 
 
@@ -1542,25 +1547,24 @@ def test_what_cannot_be_undone_changes_nothing(tmp_db: sqlite3.Connection) -> No
     confirmed = report.save(home, [first], "report")
     of_another_type = report.save(home, [outside], "report").id
     theirs = other.save(their_page, [other.flag(their_page, "D")], "report")
-    [noted] = report.save(home, [second], None, notes="Look again.").changed
+    [noted] = _to_put_back(report.save(home, [second], None, notes="Look again.").changed)
 
-    def refused(message: str, *changed: ReviewChange) -> None:
+    def refused(message: str, *changed: ToPutBack) -> None:
         before = report.answers(), report.notes(), other.answers()
         with pytest.raises(ReviewError, match=message):
-            report.undo(changed)
+            undo_save(tmp_db, scan_id=report.scan_id, changed=changed)
         assert (report.answers(), report.notes(), other.answers()) == before
 
     refused("nothing to undo")
-    refused("not part of this report", *confirmed.changed, *theirs.changed)
+    refused("not part of this report", *_to_put_back((*confirmed.changed, *theirs.changed)))
     for number, why in (
         (theirs.id, "not part of this report"),
         (of_another_type, "another problem of the same issue type"),
         (noted.review_id, "another problem of the same issue type"),
     ):
-        repeat = ReviewState(decision="repeat", repeat_of=number)
-        refused(why, replace(noted, before=repeat))
-    refused("Only a repeat can name", replace(noted, before=ReviewState("report", "", first)))
-    refused("at most 2,000", replace(noted, before=ReviewState(notes="x" * 2001)))
+        refused(why, replace(noted, decision="repeat", repeat_of=number))
+    refused("Only a repeat can name", replace(noted, decision="report", repeat_of=confirmed.id))
+    refused("at most 2,000", replace(noted, notes="x" * 2001))
     many = [replace(noted, review_id=number) for number in range(MAX_STATUS_CHANGES + 1)]
     refused("at most 100,000 answers", *many)
 
@@ -1586,6 +1590,26 @@ def test_a_save_changes_no_more_than_an_undo_can_put_back(
     saved = report.save(home, [first], "not_a_problem")
     assert report.answers() == dict.fromkeys((first, third), ("not_a_problem", None))
     report.undo(saved.changed)
+    assert report.answers() == before
+
+
+def test_an_undo_counts_the_repeats_that_move_with_its_problem(
+    report: _Report, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It counted only the answers that it was asked to put back. Repeats given since to
+    a problem that it takes back change too (2026-12-24)."""
+    home = report.page("Home")
+    first, second, third = (report.flag(home, words) for words in "ABC")
+    confirmed = report.save(home, [first], "report")
+    report.save(home, [second, third], "repeat", repeat_of=confirmed.id)
+    before = report.answers()
+
+    monkeypatch.setattr(occurrence_reviews, "MAX_STATUS_CHANGES", 2)
+    with pytest.raises(ReviewError, match="One undo can change at most 2 answers"):
+        report.undo(confirmed.changed)
+    assert report.answers() == before
+    # The others of a problem that stays confirmed do not change, so they do not count.
+    report.undo(report.save(home, [third], "not_a_problem").changed)
     assert report.answers() == before
 
 

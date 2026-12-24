@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from support.app_routes import every_route
+from support.reviews import to_put_back
 
 from audit.db.schema import connect
 from audit.web import security_log, server
@@ -208,7 +209,8 @@ def test_an_undo_is_recorded_with_what_it_put_back(
     report = f"/api/scans/{scan_id}"
     answer = {"decision": "not_a_problem", "page_image_ids": [image], "notes": "typed-notes"}
     saved = record.ask("PUT", f"{report}/pages/{page}/review", WINDOW, json=answer).json()
-    record.ask("POST", f"{report}/reviews/undo", WINDOW, json={"changed": saved["changed"]})
+    back = {"changed": to_put_back(saved["changed"])}
+    record.ask("POST", f"{report}/reviews/undo", WINDOW, json=back)
     _, undo = record.events
     assert _brief(undo) == {
         "event": "occurrence.undo_review",

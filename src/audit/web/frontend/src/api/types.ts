@@ -1926,6 +1926,14 @@ export interface ReviewChange extends OccurrenceId {
    *  nothing has changed it since. */
   status_change_id: number | null;
 }
+/** What an undo sends for each of them (`occurrence_reviews.ToPutBack`): no more
+ *  than it needs, because one answer can change thousands. */
+export interface ReviewToPutBack
+  extends Pick<ReviewChange, "review_id" | "answer_id" | "status_change_id">,
+    Pick<ReviewState, "decision" | "repeat_of"> {
+  /** Null leaves the notes as they are. */
+  notes: string | null;
+}
 /** Repeats of a problem that a save took back, and what they say now. */
 export interface MovedRepeats {
   decision: ReviewDecision | null;

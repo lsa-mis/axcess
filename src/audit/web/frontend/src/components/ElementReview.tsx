@@ -681,9 +681,14 @@ export default function ElementReview({
   const undoAnswer = ({ element: of, changed, notes: notesToo, emptied }: Undo) => {
     if (!here()) return;
     return run("Axcess could not undo your answer.", async () => {
-      const back = notesToo
-        ? changed
-        : changed.map((one) => ({ ...one, before: { ...one.before, notes: one.after.notes } }));
+      const back = changed.map(({ review_id, answer_id, status_change_id, before, after }) => ({
+        review_id,
+        answer_id,
+        status_change_id,
+        decision: before.decision,
+        repeat_of: before.repeat_of,
+        notes: notesToo && before.notes !== after.notes ? before.notes : null,
+      }));
       const undone = await inTurn(() => api.undoOccurrenceReview(scanId, back));
       if (emptied) onDraftChange(of.key, (was) => was ?? { text: "" });
       setOutcome({

@@ -141,11 +141,6 @@ class ReviewState:
     repeat_of: int | None = None
     notes: str = ""
 
-    @property
-    def answer(self) -> tuple[Decision | None, int | None]:
-        """The decision, and for a repeat of what."""
-        return self.decision, self.repeat_of
-
 
 @dataclass(frozen=True)
 class ReviewChange:
@@ -163,6 +158,27 @@ class ReviewChange:
     #: of its status, after the save. An undo sets that status again only if
     #: nothing has changed it since.
     status_change_id: int | None
+
+
+@dataclass(frozen=True)
+class ToPutBack:
+    """What :func:`undo_save` takes for one review that a save changed.
+
+    No more than it needs of a :class:`ReviewChange`: a browser sends one for each of
+    them, and one answer can change thousands. With every note from before and after,
+    500 repeats came to 2 MB, and a proxy in front of Axcess can refuse that. nginx takes
+    1 MB unless it is told otherwise (2026-12-24).
+    """
+
+    review_id: int
+    #: These two as the save said them.
+    answer_id: str
+    status_change_id: int | None
+    #: The answer from before the save.
+    decision: Decision | None
+    repeat_of: int | None
+    #: The notes from before it. None when it left them alone: they stay as they are.
+    notes: str | None
 
 
 @dataclass(frozen=True)
@@ -374,13 +390,7 @@ def save_review(
         followers = _repeats_of(conn, taken_back)
         before |= followers
         touched = {*named, *others, *before}
-        # No more than its undo can put back (``undo_save``). A "no" changes every repeat
-        # of its problem, and those add up over many saves.
-        if len(touched) > MAX_STATUS_CHANGES:
-            raise ReviewError(
-                f"One save can change at most {MAX_STATUS_CHANGES:,} answers, and this problem "
-                "has too many repeats for that. Give some of them another answer first."
-            )
+        _check_size("save", touched)
         problems: dict[_Occurrence, int] = {}
         if repeated:
             numbers = on_their_elements(conn, scan_id, repeated)
@@ -434,8 +444,22 @@ def save_review(
     )
 
 
+def _check_size(what: Literal["save", "undo"], answers: Collection[Any]) -> None:
+    """No more than a running scan can wait for. A save has the limit of its undo.
+
+    A problem that is taken back takes each repeat of it along, and those add up over
+    many saves. An undo counts them too: it can take back a problem that got more since.
+    It counted only what it was asked to put back (2026-12-24).
+    """
+    if len(answers) > MAX_STATUS_CHANGES:
+        raise ReviewError(
+            f"One {what} can change at most {MAX_STATUS_CHANGES:,} answers, and this problem "
+            "has too many repeats for that. Give some of them another answer first."
+        )
+
+
 def undo_save(
-    conn: sqlite3.Connection, *, scan_id: int, changed: Collection[ReviewChange]
+    conn: sqlite3.Connection, *, scan_id: int, changed: Collection[ToPutBack]
 ) -> UndoneSave:
     """Put back what one save changed, as that save said it (``changed``), all or nothing.
 
@@ -452,31 +476,32 @@ def undo_save(
     problem that this takes back. One whose problem is not in the report any
     more is back to check. A review that is not there itself is left out.
     """
-    wanted = {change.review_id: change for change in changed}
-    # As many as one save can change. It was 10,000, which a "no" could pass, and then
-    # its undo was refused (2026-12-24).
-    if len(wanted) > MAX_STATUS_CHANGES:
-        raise ReviewError(f"One undo can put back at most {MAX_STATUS_CHANGES:,} answers.")
-
+    wanted = {one.review_id: one for one in changed}
+    _check_size("undo", wanted)
     with write_batch(conn, immediate=True):
         now = _numbered(conn, scan_id, wanted)
         if not now:
             raise ReviewError("There is nothing to undo.")
         back = {one: it for one, it in now.items() if it.answer_id == wanted[it.id].answer_id}
-        noes = [one for one, it in back.items() if wanted[it.id].before.decision == "not_a_problem"]
+        noes = [one for one, it in back.items() if wanted[it.id].decision == "not_a_problem"]
         statuses = _status_changes(conn, scan_id, noes)
         for one in noes:
             if statuses.get(one) != wanted[back[one].id].status_change_id:
                 del back[one]
         repeated = _repeated_before(conn, scan_id, {one: wanted[it.id] for one, it in back.items()})
-        # Besides the ones it puts back, this can only change their repeats.
-        numbers = {it.id for it in back.values()}
-        before = _repeats_of(conn, repeated | numbers) | now
+        # Besides the ones it puts back, this can only change the repeats of one that is no
+        # confirmed problem then.
+        numbers = {it.id: wanted[it.id].decision for it in back.values()}
+        gone = [one for one, decision in (repeated | numbers).items() if decision != "report"]
+        before = _repeats_of(conn, gone) | now
+        _check_size("undo", before)
         for it in back.values():
-            was = wanted[it.id].before
+            was = wanted[it.id]
             there = was.repeat_of is None or was.repeat_of in repeated
-            answer = was.answer if there else (None, None)
-            notes = normalize_notes(was.notes) if it.notes_with_answer else it.state.notes
+            answer = (was.decision, was.repeat_of) if there else (None, None)
+            notes = it.state.notes
+            if was.notes is not None and it.notes_with_answer:
+                notes = normalize_notes(was.notes)
             conn.execute(
                 f"UPDATE occurrence_reviews SET decision = ?, repeat_of = ?, notes = ?, "  # noqa: S608
                 f"answer_id = {_NEW_ANSWER}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -501,25 +526,26 @@ def undo_save(
 
 
 def _repeated_before(
-    conn: sqlite3.Connection, scan_id: int, back: Mapping[_Occurrence, ReviewChange]
-) -> set[int]:
-    """The problems that these were repeats of, each checked as a save checks it.
+    conn: sqlite3.Connection, scan_id: int, back: Mapping[_Occurrence, ToPutBack]
+) -> dict[int, Decision | None]:
+    """The problems that these were repeats of, each checked as a save checks it, and
+    what each is answered as now.
 
     One that is not in the report any more is left out.
     """
     repeats: dict[int, set[_Occurrence]] = {}
-    for one, change in back.items():
-        if change.before.repeat_of is None:
+    for one, was in back.items():
+        if was.repeat_of is None:
             continue
-        if change.before.decision != "repeat":
+        if was.decision != "repeat":
             raise ReviewError("Only a repeat can name the problem that it repeats.")
-        repeats.setdefault(change.before.repeat_of, set()).add(one)
+        repeats.setdefault(was.repeat_of, set()).add(one)
     problems = _numbered(conn, scan_id, repeats)
     for problem, it in problems.items():
         its = repeats[it.id]
         if problem in its or _same_issue_type(conn, scan_id, {problem: it.id}, its).keys() != its:
             raise ReviewError("A repeat must be of another problem of the same issue type.")
-    return {it.id for it in problems.values()}
+    return {it.id: it.state.decision for it in problems.values()}
 
 
 @dataclass(frozen=True)

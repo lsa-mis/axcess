@@ -27,7 +27,7 @@ import type {
   DiffReport,
   ExportFormat,
   OccurrenceReviewRequest,
-  ReviewChange,
+  ReviewToPutBack,
   ReviewsSaved,
   SavedOccurrenceReview,
   ExportOptions,
@@ -366,7 +366,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   /** Put back what one save changed, as it said it, but for what is newer. */
-  undoOccurrenceReview: (scanId: number, changed: ReviewChange[]) =>
+  undoOccurrenceReview: (scanId: number, changed: ReviewToPutBack[]) =>
     request<ReviewsSaved>(`/api/scans/${scanId}/reviews/undo`, {
       method: "POST",
       body: JSON.stringify({ changed }),
