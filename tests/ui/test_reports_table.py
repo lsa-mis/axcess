@@ -713,7 +713,7 @@ async def test_reports_page_has_no_last_scanned_card_but_shows_a_running_scan(
     assert not violations, _render_violations(violations)
 
 
-async def test_a_running_scans_row_says_how_many_pages_it_has_so_far(new_page: Any) -> None:
+async def test_a_running_scan_row_says_how_many_pages_it_has_so_far(new_page: Any) -> None:
     """The list's own count is written when the scan ends, so the row said 0."""
     if not (DIST / "index.html").exists():
         pytest.skip("Build the frontend first")
