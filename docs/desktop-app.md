@@ -199,8 +199,8 @@ Plan steps 10 and 12 (`docs/internal/command-line-and-agents-plan.md`).
   (a new AppImage file) means turning it off and on again: the setting says
   so. Uninstalling on Windows leaves the `Path` entry, which then names a
   folder that is gone; Windows skips such entries.
-- **For an agent.** `axcess mcp --help` prints the line to give an agent, with
-  this copy's full path.
+- **For an agent.** `axcess mcp`, typed in a terminal, prints the line to give an
+  agent, with this copy's full path.
 - **Checked in each build.** `scripts/verify-packaged.cjs` runs the packaged
   command with a home folder of its own: `--help`, `report list` through a
   server it starts in the background, and an MCP handshake.
