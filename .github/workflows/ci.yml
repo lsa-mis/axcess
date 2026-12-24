@@ -222,8 +222,10 @@ jobs:
         part: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     # A part takes about 9 minutes. Half a minute of that installs the
-    # browser, which has taken 8 when Ubuntu's package server was slow.
-    timeout-minutes: 25
+    # browser, which has taken 18 when Ubuntu's package server was slow
+    # (2026-12-24). So each job that installs it has at least 20 minutes to
+    # spare.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -283,7 +285,7 @@ jobs:
   site:
     name: Public site build and tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -323,7 +325,9 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       contains(github.event.pull_request.labels.*.name, 'run-browser-tests')
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The suites take 28 minutes. The old limit of 45 cut a run off after its
+    # last test had passed, because the browser had taken 17 to install.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
