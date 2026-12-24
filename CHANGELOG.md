@@ -484,6 +484,10 @@ merge.
   keeps that status in the report. The full Chromium that scans now use says
   such a page failed to load, so a sign-in scan saved it with no status, and a
   public scan asked the site for it twice.
+- Sign-in scans: a page could be in the report as the site's sign-in page,
+  with the sign-in form's issues instead of its own. It happened when the
+  site signed out part of the scan while other pages were still loading.
+  Axcess now loads such a page again before it checks it.
 - On a narrow screen or at 400% zoom, moving through the Reports table with the
   Tab key no longer puts the focus behind the Site column. The table scrolls to
   show the whole button or link (WCAG 2.4.11).

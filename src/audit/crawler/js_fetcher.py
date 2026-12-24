@@ -607,9 +607,13 @@ class JsFetcher:
                     )
             html = await page.content()
             pool = self.tab_pool
-            if pooled_page and pool is not None and pool.checks_copies:
+            if pooled_page and pool is not None and pool.copied_session:
                 # Before any check runs, so nothing is measured or kept from
                 # a page that only a stale copy of the session would show.
+                # Which tab loaded the page decides, never whether the scan
+                # has fallen back since: a copy can still be loading its page
+                # at that moment. Until 2026-12-23 that page went unchecked,
+                # and a sign-in page there was saved as the site's page.
                 on_sign_in = looks_like_authentication_page(
                     page.url, html.encode("utf-8", errors="replace")
                 )

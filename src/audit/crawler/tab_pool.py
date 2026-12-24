@@ -15,6 +15,10 @@ sign-in scans of these sites did before. If the first tab shows a sign-in
 page too, the page really is one (or the whole sign-in has ended), the copy
 was not at fault, and nothing changes.
 
+Which tab loaded a page decides this, not whether the scan has fallen back.
+A worker can still be loading a page in a copy when another one makes the
+scan fall back, and that copy may be signed out as well.
+
 The first tab's own copy of the session is never at risk from this: it is
 the tab the auditor signed in with, or the first copy, and the other tabs
 are only ever compared against it.
@@ -44,7 +48,8 @@ class TabPool:
         self._idle: list[Page] = list(pages)
         self._size = len(pages)
         #: True when the tabs after the first hold a copy of its
-        #: sessionStorage, which is what can go stale.
+        #: sessionStorage, which is what can go stale. Stays true after a
+        #: fall-back, when a worker can still hold a copy.
         self.copied_session = copied_session and len(pages) > 1
         #: Set once the pool has fallen back to the first tab.
         self.fell_back = False
@@ -58,11 +63,6 @@ class TabPool:
     def size(self) -> int:
         """How many tabs the scan started with."""
         return self._size
-
-    @property
-    def checks_copies(self) -> bool:
-        """Whether a sign-in page in a copied tab should be checked again."""
-        return self.copied_session and not self.fell_back
 
     async def acquire(self, *, primary: bool = False) -> Page:
         """Wait for a free tab; with ``primary``, for the first tab only."""
@@ -89,7 +89,8 @@ class TabPool:
         """Use only the first tab from now on. True the first time only.
 
         Idle copies close now; copies a worker holds close when it gives them
-        back. A worker already loading a page in a copy finishes that page.
+        back. A worker already loading a page in a copy finishes that page,
+        and a sign-in page there is still checked in the first tab.
         """
         async with self._changed:
             if self.fell_back:

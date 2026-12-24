@@ -26,10 +26,10 @@ def _pool(n: int = 3, *, copied: bool = True) -> tuple[TabPool, list[_Tab]]:
 
 
 def test_only_copies_are_checked() -> None:
-    assert _pool(3, copied=True)[0].checks_copies
-    assert not _pool(3, copied=False)[0].checks_copies
+    assert _pool(3, copied=True)[0].copied_session
+    assert not _pool(3, copied=False)[0].copied_session
     # One tab holds no copy, whatever the caller says.
-    assert not _pool(1, copied=True)[0].checks_copies
+    assert not _pool(1, copied=True)[0].copied_session
 
 
 @pytest.mark.asyncio
@@ -69,7 +69,7 @@ async def test_fall_back_closes_copies_now_or_when_returned() -> None:
 
     assert await pool.fall_back() is True
     assert await pool.fall_back() is False, "reported once"
-    assert pool.fell_back and not pool.checks_copies
+    assert pool.fell_back and pool.copied_session, "a copy in use is still a copy"
     assert tabs[2].closed, "an idle copy closes at once"
     assert not tabs[1].closed, "a copy in use finishes its page first"
 

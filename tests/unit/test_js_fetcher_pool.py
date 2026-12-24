@@ -9,6 +9,9 @@ from typing import Any
 import pytest
 
 from audit.crawler.js_fetcher import JsFetcher
+from audit.crawler.tab_pool import TabPool
+
+APP = "https://app.example.test"
 
 
 @dataclass
@@ -113,3 +116,99 @@ async def test_same_document_route_uses_real_reload_status(status: int) -> None:
     assert result.url.endswith("#/projects")
     assert page.reload_calls == 1
     assert not page.closed
+
+
+@dataclass
+class _Hold:
+    """A page whose load ends only when the test says so."""
+
+    started: asyncio.Event = field(default_factory=asyncio.Event)
+    may_end: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+@dataclass(eq=False)
+class _SignedInTab(_Page):
+    """A tab with a sign-in of its own, which the site may have ended."""
+
+    signed_in: bool = True
+    holds: dict[str, _Hold] = field(default_factory=dict)
+
+    async def goto(self, url: str, *, timeout: int, wait_until: str) -> _Response | None:
+        response = await super().goto(url, timeout=timeout, wait_until=wait_until)
+        if url in self.holds:
+            self.holds[url].started.set()
+            await self.holds[url].may_end.wait()
+        return response
+
+    async def content(self) -> str:
+        if self.signed_in:
+            return await super().content()
+        return '<html><title>Sign in</title><body><input type="password"></body></html>'
+
+    async def close(self, *, run_before_unload: bool = False) -> None:
+        await super().close()
+
+
+def _with_copies(*tabs: _SignedInTab) -> tuple[JsFetcher, TabPool]:
+    """A sign-in scan's fetcher: every tab after the first holds a copy of its sign-in."""
+    fetcher = JsFetcher(
+        user_agent="test",
+        shared_context=_Context(),  # type: ignore[arg-type]
+        shared_pages=tabs,  # type: ignore[arg-type]
+        copied_session=True,
+        private_context=True,
+    )
+    assert fetcher.tab_pool is not None
+    return fetcher, fetcher.tab_pool
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "copies",
+    [pytest.param(1, id="same-copy-lent-again"), pytest.param(2, id="another-copy")],
+)
+async def test_a_copy_still_loading_at_the_fall_back_is_checked_too(copies: int) -> None:
+    """A sign-in page in a copied tab is never kept, whenever its load ends.
+
+    The site signs the copies out. One shows a sign-in page where the first
+    tab shows the real page, so the scan falls back to the first tab, while
+    a copy is still loading another page. Until 2026-12-23 that page was no
+    longer checked, and its sign-in page was saved as the site's page.
+    """
+    home, page, late = f"{APP}/home", f"{APP}/page", f"{APP}/late"
+    holds = {home: _Hold(), late: _Hold()}
+    first = _SignedInTab(holds=holds)
+    signed_out = [_SignedInTab(signed_in=False, holds=holds) for _ in range(copies)]
+    fetcher, pool = _with_copies(first, *signed_out)
+
+    async with asyncio.timeout(10):  # a change that breaks the order fails, not hangs
+        others = asyncio.gather(fetcher.fetch(home), fetcher.fetch(page))
+        last = asyncio.create_task(fetcher.fetch(late))
+        # It can only be in a copy: the first tab is still loading the home page.
+        await holds[late].started.wait()
+        holds[home].may_end.set()
+        await others
+        assert pool.fell_back and not last.done()
+
+        holds[late].may_end.set()
+        result = await last
+
+    assert b"pooled" in result.body, "the page as the first tab shows it"
+    assert first.goto_calls == [home, page, late]
+    assert all(tab.closed for tab in signed_out) and not first.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fell_back", [False, True])
+async def test_the_first_tab_is_never_judged_as_a_copy(fell_back: bool) -> None:
+    """Copies are compared with it, so a sign-in page there is kept, and loaded once."""
+    first, copy = _SignedInTab(signed_in=False), _SignedInTab()
+    fetcher, pool = _with_copies(first, copy)
+    if fell_back:
+        await pool.fall_back()
+
+    result = await fetcher.fetch(f"{APP}/page")
+
+    assert b"Sign in" in result.body
+    assert first.goto_calls == [f"{APP}/page"] and not copy.goto_calls
+    assert pool.fell_back is fell_back
