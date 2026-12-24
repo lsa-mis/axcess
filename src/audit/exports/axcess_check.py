@@ -3,10 +3,10 @@
 Axcess copies this file, word for word, into every fix brief
 (:mod:`audit.exports.fix_brief`). A coding agent saves it as
 ``axcess_check.py`` and runs it to check a fix the same way the scan found
-the problem: it opens the page in Chromium with Playwright, adds the
-axe-core version the brief names, and runs only the one axe rule of the issue
-type. The result is the exit code, so it is the same every time for the same
-page code:
+the problem: it opens the page in Chromium with Playwright, waits until the
+page has filled itself in, adds the axe-core version the brief names, and runs
+only the one axe rule of the issue type. The result is the exit code, so it is
+the same every time for the same page code:
 
 * 0: passed. The rule no longer fails at the element (or, for a whole issue
   type, anywhere on the listed pages).
@@ -37,15 +37,51 @@ Needs Python 3.9 or later, ``pip install playwright``,
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import re
 import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 FORMAT = "axcess-fix-brief-checks/1"
 PASSED, FAILED, NOT_CHECKED = 0, 1, 2
+
+# The scan waits like this before it checks a page, so that a page that fills itself
+# in after it has loaded is checked when it is full: until the network is quiet, then
+# until no page code (DOM) was added, removed or rewritten for a moment. Some pages
+# never go quiet, so each wait has a limit. What a page adds later is not seen, by the
+# scan or here. This file has to work alone, so these are copies: the first is
+# ``js_idle_timeout_ms`` in audit/crawler/orchestrator.py, and the others have the same
+# names in audit/crawler/js_fetcher.py, which gives the reasons. A test keeps them the
+# same.
+_NETWORK_MAX_MS = 2_500
+_SETTLE_QUIET_MS = 200
+_SETTLE_MAX_MS = 2_000
+_SETTLE_JS = """
+async ({ quietMs, maxMs }) => {
+  const root = document.documentElement;
+  if (!root) return "no-document";
+  const cloaked = () =>
+    document.querySelector("[x-cloak], [v-cloak], [ng-cloak], .ng-cloak") !== null;
+  const start = performance.now();
+  let last = start;
+  const observer = new MutationObserver(() => { last = performance.now(); });
+  observer.observe(root, { childList: true, subtree: true, characterData: true });
+  try {
+    for (;;) {
+      const now = performance.now();
+      if (now - start >= maxMs) return "timeout";
+      if (now - last >= quietMs && !cloaked()) return "settled";
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  } finally {
+    observer.disconnect();
+  }
+}
+"""
 
 _FENCE = re.compile(r"^(`{3,})untrusted-data\n(.*?)\n\1$", re.MULTILINE | re.DOTALL)
 # Finds the saved element (when there is a locator to look for), runs the one
@@ -74,7 +110,12 @@ _RUN_RULE = """async ([rule, locator]) => {
         target: n.target,
         saved: saved !== null && n.element === saved,
     })));
-    return { count, failing: nodes(result.violations), unsure: nodes(result.incomplete) };
+    return {
+        version: window.axe.version,
+        count,
+        failing: nodes(result.violations),
+        unsure: nodes(result.incomplete),
+    };
 }"""
 
 
@@ -204,15 +245,36 @@ def verdict(
     return PASSED, f"the element on {url}"
 
 
-def run(args: argparse.Namespace) -> int:
-    from playwright.sync_api import sync_playwright
+async def evaluate(page: Any, script: str, arg: Any, limit: int) -> Any:
+    """``page.evaluate()``, but for ``limit`` milliseconds at most.
+
+    Nothing else can run on a page whose script never ends, and Playwright would wait
+    for it forever. Closing the page ends the call.
+    """
+
+    call = asyncio.ensure_future(page.evaluate(script, arg))
+    done, _ = await asyncio.wait([call], timeout=limit / 1000)
+    if not done:
+        await page.close()
+        with suppress(Exception):
+            await call
+        raise RuntimeError(
+            f"the page did not answer for {limit // 1000} seconds, maybe because a script "
+            "on it never ends"
+        )
+    return call.result()
+
+
+async def run(args: argparse.Namespace) -> int:
+    from playwright.async_api import async_playwright
 
     checks = load_checks(Path(args.brief).read_text(encoding="utf-8"))
     places = pick(checks, args.check)
     axe_source = Path(args.axe).read_text(encoding="utf-8")
+    limit = max(1, args.timeout) * 1000  # to Playwright, 0 would mean no limit
     worst = PASSED
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
         for place in places:
             label = f"check {place['id']} ({place['rule']})"
             if place["after_click"]:
@@ -232,21 +294,25 @@ def run(args: argparse.Namespace) -> int:
                 # that cannot be loaded, it loaded nothing between two "#/" routes, and a
                 # site's offline page was checked in place of one that is down. Some sites
                 # also reload when their service worker starts, in the middle of the check.
-                with browser.new_page(viewport=checks["viewport"], service_workers="block") as page:
-                    response = page.goto(url, wait_until="load", timeout=args.timeout * 1000)
+                async with await browser.new_page(
+                    viewport=checks["viewport"], service_workers="block"
+                ) as page:
+                    response = await page.goto(url, wait_until="load", timeout=limit)
                     problem = response_problem(response)
                     if problem is not None:
                         print(f"NOT CHECKED {label}: {url} was not checked: {problem}.")
                         worst = max(worst, NOT_CHECKED)
                         continue
-                    # evaluate() has no time limit. On a page whose script never ends, it
-                    # would wait forever, and the places after it would get no answer.
-                    page.wait_for_function("() => true", timeout=args.timeout * 1000)
-                    page.evaluate(axe_source)
-                    version = page.evaluate("() => window.axe.version")
-                    outcome = page.evaluate(
-                        _RUN_RULE, [place["rule"], None if whole_page else place["locator"]]
-                    )
+                    with suppress(Exception):  # some pages never stop asking for more
+                        await page.wait_for_load_state(
+                            "networkidle", timeout=min(_NETWORK_MAX_MS, limit)
+                        )
+                    longest = min(_SETTLE_MAX_MS, limit // 2)
+                    settle = {"quietMs": _SETTLE_QUIET_MS, "maxMs": longest}
+                    await evaluate(page, _SETTLE_JS, settle, limit)
+                    await evaluate(page, axe_source, None, limit)
+                    wanted = [place["rule"], None if whole_page else place["locator"]]
+                    outcome = await evaluate(page, _RUN_RULE, wanted, limit)
                     opened = page.url
                     if not same_page(opened, url):
                         print(
@@ -260,9 +326,9 @@ def run(args: argparse.Namespace) -> int:
                 print(f"NOT CHECKED {label}: {url} could not be checked: {error}")
                 worst = max(worst, NOT_CHECKED)
                 continue
-            if version != checks["axe_version"]:
+            if outcome["version"] != checks["axe_version"]:
                 print(
-                    f"NOT CHECKED {label}: axe-core {version}, the brief names "
+                    f"NOT CHECKED {label}: axe-core {outcome['version']}, the brief names "
                     f"{checks['axe_version']}."
                 )
                 worst = max(worst, NOT_CHECKED)
@@ -276,7 +342,7 @@ def run(args: argparse.Namespace) -> int:
                 for node in outcome["unsure"][:10]:
                     print(f"  axe-core could not decide: {target_text(node['target'])}")
             worst = max(worst, status)
-        browser.close()
+        await browser.close()
     return worst
 
 
@@ -294,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=int, default=30, help="seconds to wait for a page")
     args = parser.parse_args(argv)
     try:
-        return run(args)
+        return asyncio.run(run(args))
     except (OSError, ValueError, KeyError) as error:
         print(f"NOT CHECKED: {error}")
         return NOT_CHECKED

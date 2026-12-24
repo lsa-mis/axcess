@@ -78,9 +78,10 @@ found, the brief gives one command per place, such as
 `python axcess_check.py fix-brief.md 1.1`, and one for every place of the
 issue type (`... fix-brief.md 1`). The script, `axcess_check.py`, is copied
 into the brief word for word from `src/audit/exports/axcess_check.py`. It
-opens the page in Chromium with Playwright, adds axe-core at the version the
-brief names (it refuses to judge with another version), runs only that one
-rule, and answers with an exit code: `0` passed, `1` failed (and it lists the
+opens the page in Chromium with Playwright, waits until the page has filled
+itself in, as the scan does, adds axe-core at the version the brief names (it
+refuses to judge with another version), runs only that one rule, and answers
+with an exit code: `0` passed, `1` failed (and it lists the
 locators that still fail), `2` not checked (the element is gone or its
 locator now matches more than one element, the place appears only after a
 click, the page address was redacted, the page did not load or answered with
@@ -134,8 +135,9 @@ The same before-and-after run is a test, so it stays true:
 the site, fails before the fix, passes after, keeps the unfixed places
 failing, and checks the "not checked" answers (after a click, element gone,
 another axe-core version, a 404 page, a locator that matches two elements, an
-"incomplete" result), that a changed locator still fails, and that a page that
-is down, or whose script never ends, changes no answer but its own.
+"incomplete" result), that a changed locator still fails, that a page that
+fills itself in after it has loaded is checked when it is full, and that a page
+that is down, or whose script never ends, changes no answer but its own.
 
 The sample brief and the run log here were recorded before the PR #60 review
 changes (2026-11-06), so the script copied into the sample is the earlier

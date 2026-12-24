@@ -463,6 +463,8 @@ merge.
   it. The check said **NOT CHECKED** for them too. On a site with an offline page
   of its own, it could even say that a page passed while that page was down. The
   check also gives up on a page whose script never ends. It used to wait forever.
+  A page that fills itself in after it has loaded is checked when it is full. It
+  could pass while it was still empty.
 - **What was checked** says so when what each check found could not load, and a
   search of the issues no longer makes those lines disappear.
 - Desktop app on a Mac: the message about a new version can open the steps for

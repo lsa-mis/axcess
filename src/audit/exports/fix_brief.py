@@ -532,7 +532,8 @@ def _how_to_check_section() -> list[str]:
         "",
         "For an issue type that the rule check (axe) found, a script can check your "
         "fix instead of you checking by eye. It opens the page in Chromium with "
-        f"Playwright, adds axe-core {version}, and runs "
+        "Playwright, waits until the page has filled itself in, adds axe-core "
+        f"{version}, and runs "
         "only that issue type's rule. The exit code is the result, and it is the same "
         "every time for the same page code:",
         "",

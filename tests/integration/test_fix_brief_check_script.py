@@ -391,18 +391,25 @@ def test_the_places_after_a_page_that_is_down_are_still_checked(
 # A page that loads, and then runs a script that never ends.
 _STUCK = _NO_ALT.replace(
     "</html>",
-    "<script>addEventListener('load', () => setTimeout(() => { for (;;) {} }));</script></html>",
+    "<script>addEventListener('load', () => setTimeout(() => { for (;;) {} }, DELAY));</script>"
+    "</html>",
 )
 
 
+@pytest.mark.parametrize("delay", ["0", "600"])
 def test_a_page_whose_script_never_ends_does_not_hold_up_the_check(
-    tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str]
+    tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str], delay: str
 ) -> None:
-    """Nothing else can run on such a page, and the check waited for it forever."""
+    """Nothing else can run on such a page, and the check waited for it forever.
+
+    After 600 ms the check is already waiting in the page. Playwright does not keep
+    its own time limits there.
+    """
     root, origin = site
     brief, (first, second, third) = _on_three_pages(tmp_db, "image-alt", "img")
     work = _agent(tmp_path, brief)
-    for name, page in ((first, _STUCK), (second, _NO_ALT), (third, _ALT)):
+    stuck = _STUCK.replace("DELAY", delay)
+    for name, page in ((first, stuck), (second, _NO_ALT), (third, _ALT)):
         (root / name).write_text(page, encoding="utf-8")
 
     code, out = _run(work, origin, "1", "--timeout", "5")
@@ -411,6 +418,41 @@ def test_a_page_whose_script_never_ends_does_not_hold_up_the_check(
     assert "NOT CHECKED check 1.1 (image-alt)" in out
     assert "FAILED check 1.2 (image-alt)" in out
     assert "PASSED check 1.3 (image-alt)" in out
+
+
+# A page that is empty when it has loaded and is filled in later, as React and Vue do.
+_FILLED_LATER = """<!doctype html><html lang="en"><title>Shelf</title><main></main><script>
+addEventListener("load", () => setTimeout(() => {
+    document.querySelector("main").innerHTML = '<img src="assets/cover.png">';
+}, 300));
+</script></html>"""
+_NEVER_QUIET = _FILLED_LATER.replace(
+    "</script>",
+    "setInterval(() => { fetch('assets/cover.png'); document.title = Date.now(); }, 100);</script>",
+)
+
+
+def test_a_page_that_fills_itself_in_is_checked_when_it_is_full(
+    tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str]
+) -> None:
+    """The check ran as soon as a page had loaded. The image was not there yet, so the
+    whole page passed. A page that never goes quiet is checked after a while."""
+    root, origin = site
+    brief, (first, second, third) = _on_three_pages(tmp_db, "image-alt", "img")
+    work = _agent(tmp_path, brief)
+    fixed = _FILLED_LATER.replace("<img ", '<img alt="A shop by the sea" ')
+    for name, page in ((first, _FILLED_LATER), (second, _NEVER_QUIET), (third, fixed)):
+        (root / name).write_text(page, encoding="utf-8")
+
+    code, out = _run(work, origin, "1")
+
+    assert code == axcess_check.FAILED, out
+    assert "FAILED check 1.1 (image-alt)" in out
+    assert "FAILED check 1.2 (image-alt)" in out
+    assert "PASSED check 1.3 (image-alt)" in out
+
+    code, out = _run(work, origin, "1.1", "--whole-page")
+    assert code == axcess_check.FAILED, out
 
 
 # A site that shows a page of its own while it cannot be reached.

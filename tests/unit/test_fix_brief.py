@@ -17,11 +17,14 @@ from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from markdown_it import MarkdownIt
 from support.rich_scan import dom_finding
 
+from audit.crawler import js_fetcher
+from audit.crawler.orchestrator import CrawlConfig
 from audit.db import repo
 from audit.exports import axcess_check, fix_brief
 from audit.exports.collector import collect_scan
@@ -182,10 +185,8 @@ def test_the_cut_short_notice_offers_no_other_file(
 def test_total_size_cap_stops_adding_issue_types(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The fixed part (header and the check script) is about 15,000 characters
-    # since the script checks element identity, HTTP status and axe-core's
-    # incomplete results; the cap leaves room for a few issue types on top.
-    cap = 19_000
+    # Room for the fixed part, which holds the script, and a few issue types.
+    cap = len(fix_brief.CHECK_SCRIPT) + 6_300
     monkeypatch.setattr(fix_brief, "MAX_BRIEF_CHARS", cap)
     scan_id = _scan(tmp_db)
     page = _page(tmp_db, scan_id, "https://shop.example/")
@@ -971,14 +972,13 @@ def test_an_error_response_is_not_checked() -> None:
     assert axcess_check.response_problem(None) is not None
 
 
-class _EndedBrowser:
-    """A browser that has ended: Playwright raises when a new tab is asked for."""
-
-    def new_page(self, **_options: object) -> None:
-        raise RuntimeError("Target page, context or browser has been closed")
-
-    def close(self) -> None:
-        return
+def test_the_check_waits_for_a_page_as_the_scan_does() -> None:
+    """The script in the brief has to work alone, so it holds copies of these."""
+    assert axcess_check._SETTLE_JS == js_fetcher._SETTLE_JS
+    assert axcess_check._SETTLE_QUIET_MS == js_fetcher._SETTLE_QUIET_MS
+    assert axcess_check._SETTLE_MAX_MS == js_fetcher._SETTLE_MAX_MS
+    scan = CrawlConfig(seed_url="https://shop.example/")
+    assert scan.js_idle_timeout_ms == axcess_check._NETWORK_MAX_MS
 
 
 def test_a_browser_that_has_ended_is_not_a_failed_check(
@@ -994,8 +994,10 @@ def test_a_browser_that_has_ended_is_not_a_failed_check(
         _finding(tmp_db, scan_id, page, "image-alt", target="img")
     (tmp_path / "fix-brief.md").write_text(_brief(tmp_db, scan_id), encoding="utf-8")
     (tmp_path / "axe.min.js").write_text("", encoding="utf-8")
-    playwright = SimpleNamespace(chromium=SimpleNamespace(launch=_EndedBrowser))
-    monkeypatch.setattr("playwright.sync_api.sync_playwright", lambda: nullcontext(playwright))
+    browser = AsyncMock()
+    browser.new_page.side_effect = RuntimeError("Target page, context or browser has been closed")
+    playwright = SimpleNamespace(chromium=AsyncMock(launch=AsyncMock(return_value=browser)))
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: nullcontext(playwright))
 
     code = axcess_check.main(
         [str(tmp_path / "fix-brief.md"), "1", "--axe", str(tmp_path / "axe.min.js")]
