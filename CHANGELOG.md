@@ -495,6 +495,9 @@ merge.
   1.4.12).
 - Page inspector: **Show at full width** looks different when it is on (WCAG
   1.4.1).
+- Page inspector: **Copy element locator** now copies in the desktop app, and
+  when you open Axcess at another computer's `http://` address. There it only
+  showed and selected the locator.
 - A link to one occurrence on a page's details now tells a screen reader which
   occurrence it moved to, and a scan's status is read with its name (WCAG
   4.1.2).

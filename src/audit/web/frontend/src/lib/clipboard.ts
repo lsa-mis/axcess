@@ -8,7 +8,10 @@
  * and every copy button failed. The older method (copy the selection of a
  * hidden text box with `document.execCommand("copy")`) still works there.
  * It is deprecated but supported in every current browser, so it is tried
- * only when the modern API is missing or refuses.
+ * only when the modern API is missing or refuses. The desktop app refuses:
+ * its window says no to every permission (configureWindowSecurity in
+ * desktop/src/main.cjs). So every copy button copies through here, and ESLint
+ * refuses `navigator.clipboard` anywhere else (eslint.config.js).
  *
  * The fallback puts focus back where it was and restores the person's text
  * selection, so a keyboard or screen-reader user is not moved
