@@ -258,6 +258,41 @@ def test_the_cache_fetches_each_sheet_once_and_inlines_its_imports() -> None:
     assert 'url("https://cdn.test/css/a.png")' in text
 
 
+def test_a_redirected_sheet_finds_its_images_and_imports_where_it_led() -> None:
+    request = _Request(
+        {
+            "https://cdn.test/lib/site.css": (302, "/lib@2/css/site.css"),
+            "https://cdn.test/lib@2/css/site.css": (
+                200,
+                "@import 'base.css';\na{background:url(a.png)}",
+            ),
+            "https://cdn.test/lib@2/css/base.css": (200, "b{color:red}"),
+        }
+    )
+
+    text = asyncio.run(ss.SheetCache().get(request, "https://cdn.test/lib/site.css"))  # type: ignore[arg-type]
+
+    assert text == 'b{color:red}\na{background:url("https://cdn.test/lib@2/css/a.png")}'
+
+
+def test_an_import_or_a_redirect_that_is_no_address_costs_nothing_else() -> None:
+    request = _Request(
+        {
+            "https://cdn.test/site.css": (200, "@import 'http://[site/x.css';\na{color:red}"),
+            "https://cdn.test/lost.css": (302, "http://[site/x.css"),
+        }
+    )
+    cache = ss.SheetCache()
+
+    async def run() -> list[str | None]:
+        names = ("site.css", "lost.css") * 2
+        return [await cache.get(request, f"https://cdn.test/{name}") for name in names]  # type: ignore[arg-type]
+
+    assert asyncio.run(run()) == ["a{color:red}", None] * 2
+    # Each was asked for once, not again for the next page.
+    assert request.calls == ["https://cdn.test/site.css", "https://cdn.test/lost.css"]
+
+
 def test_the_cache_remembers_http_failures_and_refuses_other_schemes() -> None:
     request = _Request({})
     cache = ss.SheetCache()

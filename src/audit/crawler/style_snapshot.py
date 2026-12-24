@@ -460,11 +460,14 @@ class SheetCache:
         future.set_result(text)
         return text
 
-    async def _request(self, request: APIRequestContext, url: str) -> APIResponse | None:
-        """The response at the end of ``url``'s redirects, each one checked.
+    async def _request(
+        self, request: APIRequestContext, url: str
+    ) -> tuple[APIResponse, str] | None:
+        """The response at the end of ``url``'s redirects, and its address.
 
-        Followed here because Playwright would follow them unseen. ``None``
-        when an address is refused or there are too many.
+        Followed here, each one checked, because Playwright would follow them
+        unseen. ``None`` when an address is refused or cannot be read, or when
+        there are too many.
         """
         for _ in range(_MAX_REDIRECTS + 1):
             if self._address_rule is not None and await self._address_rule.refusal(url):
@@ -472,17 +475,23 @@ class SheetCache:
             response = await request.get(url, timeout=_FETCH_TIMEOUT_MS, max_redirects=0)
             location = response.headers.get("location")
             if response.status not in {301, 302, 303, 307, 308} or not location:
-                return response
+                return response, url
             await response.dispose()
-            url = urljoin(url, location)
+            target = _join(url, location)
+            if target is None:
+                return None
+            url = target
         return None
 
     async def _fetch(self, request: APIRequestContext, url: str, depth: int) -> str | None:
         if urlsplit(url).scheme not in {"http", "https"}:
             return None
-        response = await self._request(request, url)
-        if response is None:
+        answer = await self._request(request, url)
+        if answer is None:
             return None
+        # What the sheet names is looked up from the address it came from in
+        # the end, as in a browser.
+        response, url = answer
         try:
             if not response.ok:
                 return None
@@ -500,7 +509,10 @@ class SheetCache:
         for href, conditions in imports:
             if depth >= _MAX_IMPORT_DEPTH:
                 return None
-            inner = await self.get(request, urljoin(url, href), depth + 1)
+            address = _join(url, href)
+            if address is None:
+                continue  # A browser leaves this import out too, and uses the rest.
+            inner = await self.get(request, address, depth + 1)
             if inner is None:
                 return None
             pieces.append(wrap_conditions(inner, conditions))
@@ -509,6 +521,14 @@ class SheetCache:
         if len(text.encode("utf-8")) > MAX_SHEET_BYTES:
             return None
         return text
+
+
+def _join(base: str, address: str) -> str | None:
+    """``address`` seen from ``base``; ``None`` for no address, such as "http://[site]/a.css"."""
+    try:
+        return urljoin(base, address)
+    except ValueError:
+        return None
 
 
 # ---------------------------------------------------------------------------
