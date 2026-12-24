@@ -56,12 +56,12 @@ class AddressRefusedError(httpx.RequestError):
 #: asks with httpx for an address the site gave: pages, documents, robots.txt
 #: and sitemaps. ``httpx.HTTPError`` is not all of it. For an address no
 #: request can be made to (a control character in it, a host name that cannot
-#: be written, a redirect to ``mailto:``) httpx raises an ``InvalidURL``, a
-#: ``ValueError`` or an ``ExceptionGroup``, none of them its ``HTTPError``.
-#: Until 2026-12-24 such a link was asked for three times and was in no list,
-#: and such a sitemap lost every other one. Not ``Exception``: an error in
-#: Axcess itself must not read as a broken link.
-REQUEST_FAILED = (httpx.HTTPError, httpx.InvalidURL, ValueError, ExceptionGroup)
+#: be written, a redirect to ``mailto:``) httpx raises an ``InvalidURL`` or a
+#: ``ValueError``, neither of them its ``HTTPError``. Until 2026-12-24 such a
+#: link was asked for three times and was in no list, and such a sitemap lost
+#: every other one. Not ``Exception``, nor ``ExceptionGroup``, which can hold
+#: anything: an error in Axcess itself must not read as a broken link.
+REQUEST_FAILED = (httpx.HTTPError, httpx.InvalidURL, ValueError)
 
 
 @dataclass(frozen=True)

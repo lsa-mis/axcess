@@ -18,6 +18,7 @@ import pytest
 from audit.crawler.fetcher import FetchError, StaticFetcher
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, run_crawl
 from audit.linked_files.fetch import fetch_file
+from audit.protected.egress import ScanAddressRule
 
 # A name of this computer (RFC 6761), so the crawl looks nothing up.
 SITE = "http://site.localhost/"
@@ -132,7 +133,7 @@ async def test_the_scan_reads_the_other_sitemaps(tmp_db: sqlite3.Connection, bad
     [
         "mailto:help@site.localhost",  # httpx.InvalidURL
         "http://xn--a.site.localhost/",  # idna's error, a ValueError
-        "http://127.0.0.1:99999/",  # an ExceptionGroup, from the connection
+        "http://127.0.0.1:99999/",  # refused by the rule: httpx raises a group
     ],
 )
 async def test_a_redirect_nothing_can_follow_is_a_failed_load(location: str) -> None:
@@ -144,7 +145,9 @@ async def test_a_redirect_nothing_can_follow_is_a_failed_load(location: str) -> 
                 return httpx.Response(302, headers={"location": location}, request=request)
             return await super().handle_async_request(request)
 
-    async with httpx.AsyncClient(transport=Redirect()) as client:
+    # As the scan's own client: it asks the rule about every redirect.
+    check = ScanAddressRule(SITE).check_request
+    async with httpx.AsyncClient(transport=Redirect(), event_hooks={"request": [check]}) as client:
         with pytest.raises(FetchError):
             await StaticFetcher(client).fetch(SITE)
         assert (await fetch_file(client, SITE + "a.pdf")).outcome == "broken_link"
