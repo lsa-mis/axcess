@@ -451,6 +451,9 @@ _COUNT_MARKS = {
     "visual": "focus_visual_coverage_version",
     "forms": "form_check_coverage_version",
 }
+# These count a page they were tried on, also when a time limit or an error
+# ended them early there, so a full count does not show that a problem is gone.
+_COUNTS_ATTEMPTS = {"keyboard", "responsive", "forms"}
 # These checks' settings are stored since the checks exist: a report without
 # the setting was made before the check, and never ran it.
 _ABSENT_IS_OFF = {"focus", "visual", "forms", "markup"}
@@ -480,6 +483,13 @@ class _Note:
 
     def __str__(self) -> str:
         return f"Report #{self.scan_id}: {self.text}"
+
+
+def _was_off(pipeline: str, cfg: dict[str, Any]) -> bool:
+    """Whether the report's scan left this check out."""
+    flag = _FLAGS.get(pipeline)
+    setting = cfg.get(flag) if flag else True
+    return setting is False or (setting is None and pipeline in _ABSENT_IS_OFF)
 
 
 def _coverage(
@@ -561,9 +571,7 @@ def _coverage(
                 by_pipeline[_READING_ORDER] = [
                     note(f"The reading order was compared on {compared} of {_pages(len(rows))}.")
                 ]
-            if pipeline == "forms" and scan.get("forms_not_checked"):
-                limitations.append(note("Some forms the check pressed could not be judged."))
-        if pipeline in {"keyboard", "responsive"} and not (flag and cfg.get(flag) is False):
+        if pipeline in _COUNTS_ATTEMPTS and not _was_off(pipeline, cfg):
             # The table marks these counts "tried" and explains the word.
             limitations.append(
                 note(
@@ -642,15 +650,14 @@ def _method_coverage(
     scan: dict[str, Any], pipeline: Pipeline, total: int, limitations: list[str]
 ) -> MethodCoverage:
     cfg = _config(scan)
-    flag = _FLAGS.get(pipeline)
     counted = pipeline in _COUNTERS and (
         pipeline not in _COUNT_MARKS or bool(cfg.get(_COUNT_MARKS[pipeline]))
     )
-    if flag and (cfg.get(flag) is False or (pipeline in _ABSENT_IS_OFF and cfg.get(flag) is None)):
+    if _was_off(pipeline, cfg):
         state: Literal["complete", "incomplete", "unknown", "disabled"] = "disabled"
     elif (
         not counted
-        or pipeline in {"keyboard", "responsive"}
+        or pipeline in _COUNTS_ATTEMPTS
         or (pipeline == "semantic" and not cfg.get("method_coverage_version"))
     ):
         state = "unknown"

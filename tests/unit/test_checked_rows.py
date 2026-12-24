@@ -8,11 +8,12 @@ page looked like one that found nothing.
 from __future__ import annotations
 
 import json
+import sqlite3
 from typing import Any
 
 import pytest
 
-from audit.web.server import _methods_used
+from audit.web.server import _methods_used, _scan_method_coverage
 
 _COUNTED = {
     "focus_checks_enabled": True,
@@ -35,7 +36,7 @@ def _row(
 ) -> tuple[str, str]:
     """One row's state and result, in a report with two saved pages."""
     scan = {"status": status, "page_count": 2, "config_json": json.dumps(config), **counts}
-    pages = {"pages": 2, "rendered_pages": 2, "analyzed_images": 0, "discovered_images": 0}
+    pages = {"opened_pages": 2, "rendered_pages": 2, "analyzed_images": 0, "discovered_images": 0}
     rows = {row["key"]: row for row in _methods_used(scan, {**pages, **(coverage or {})})}
     return rows[key]["state"], rows[key]["result"]
 
@@ -124,8 +125,8 @@ def test_a_check_that_was_off_or_did_not_exist_was_not_selected(key: str) -> Non
         ),
         # The check ran, and could open none of them.
         ({"documents": 3}, ("partial", "0 of 3 documents checked")),
-        # No page was saved, so nothing was looked through.
-        ({"pages": 0}, ("not_run", "Selected, but no completed checked work recorded")),
+        # No page opened, so no links were read.
+        ({"opened_pages": 0}, ("not_run", "Selected, but no completed checked work recorded")),
     ],
 )
 def test_the_document_check_counts_documents(
@@ -134,6 +135,45 @@ def test_the_document_check_counts_documents(
     assert _row("documents", coverage=coverage) == expected
 
 
+def test_only_a_page_that_opened_was_looked_through_for_documents(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    scan_id = tmp_db.execute(
+        "INSERT INTO scans (seed_url, status, config_json) VALUES ('https://x.test/', 'failed', '')"
+    ).lastrowid
+    # The site said the page is missing, and the next one never answered.
+    for path, status in (("missing", 404), ("silent", None)):
+        tmp_db.execute(
+            "INSERT INTO pages (scan_id, url_normalized, render_mode, status_code) "
+            "VALUES (?, ?, 'js', ?)",
+            (scan_id, f"https://x.test/{path}", status),
+        )
+    coverage = _scan_method_coverage(tmp_db, int(scan_id or 0))
+    assert (coverage["pages"], coverage["opened_pages"]) == (2, 0)
+
+
+def test_the_hosted_sign_in_service_never_runs_the_document_check() -> None:
+    assert _row("documents", {**_COUNTED, "protected_work_spec": {}}) == (
+        "not_selected",
+        "Not selected",
+    )
+
+
+@pytest.mark.parametrize("key", ["focus", "visual"])
+def test_a_scan_that_opened_some_pages_in_a_browser_ran_the_browser_checks(key: str) -> None:
+    """It read its pages without a browser first, before the counts were kept."""
+    static_first = {**_BEFORE_THE_COUNTS, "js_eager": False}
+    assert _row(key, static_first) == _NOT_RECORDED
+    assert _row(key, static_first, coverage={"rendered_pages": 0}) == (
+        "not_selected",
+        "Not selected",
+    )
+
+
 def test_a_running_scan_says_how_far_each_check_is() -> None:
     assert _row("focus", status="running", focus_pages_checked=1)[0] == "running"
     assert _row("focus", status="running") == ("waiting", "Selected; waiting to run")
+    assert _row("visual", status="running", reading_order_pages_checked=1) == (
+        "running",
+        "0 pages checked for motion; reading order compared on 1 page",
+    )

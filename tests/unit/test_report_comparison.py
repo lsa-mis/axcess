@@ -455,8 +455,8 @@ def test_complete_and_unknown_method_coverage_are_explicit(tmp_db: sqlite3.Conne
 
 
 def _counted_scan(conn: sqlite3.Connection, day: int, **counts: int) -> int:
-    """A one-page report that kept the counts of these three checks, each of
-    them 1 page unless ``counts`` says otherwise."""
+    """A one-page report that kept the counts of these checks, each of them 1
+    page unless ``counts`` says otherwise."""
     scan_id = scan(
         conn,
         date=f"2026-09-{day:02} 12:00:00",
@@ -469,11 +469,10 @@ def _counted_scan(conn: sqlite3.Connection, day: int, **counts: int) -> int:
             "form_check_coverage_version": 1,
         },
     )
-    given = {"focus": 1, "motion": 1, "reading_order": 1, "forms": 1, "not_judged": 0, **counts}
+    given = {"focus": 1, "motion": 1, "reading_order": 1, **counts}
     conn.execute(
         "UPDATE scans SET focus_pages_checked=:focus, motion_pages_checked=:motion,"
-        "reading_order_pages_checked=:reading_order, forms_pages_checked=:forms,"
-        "forms_not_checked=:not_judged WHERE id=:id",
+        "reading_order_pages_checked=:reading_order, forms_pages_checked=1 WHERE id=:id",
         {**given, "id": scan_id},
     )
     return scan_id
@@ -483,7 +482,6 @@ _COUNTED_RULES = [
     ("focus", RULE_FOCUS_OBSCURED),
     ("visual", RULE_MOTION_NO_PAUSE),
     ("visual", RULE_MEANINGFUL_SEQUENCE),
-    ("forms", RULE_CLEAR),
 ]
 
 
@@ -495,8 +493,19 @@ def test_a_counted_check_can_say_that_a_problem_is_gone(tmp_db: sqlite3.Connecti
     assert {row.category for row in result.rows} == {"no_longer_detected"}
     assert len(result.rows) == len(_COUNTED_RULES)
     coverage = {entry.pipeline: entry.after for entry in result.coverage}
-    for pipeline in ("focus", "visual", "forms"):
+    for pipeline in ("focus", "visual"):
         assert (coverage[pipeline].state, coverage[pipeline].checked) == ("complete", 1)
+
+
+def test_the_form_check_cannot_say_that_a_problem_is_gone(tmp_db: sqlite3.Connection) -> None:
+    """Its page count includes a page where a form could not be pressed, or where
+    its time ran out before the form that had the problem."""
+    old, new = _counted_scan(tmp_db, 1), _counted_scan(tmp_db, 2)
+    finding(tmp_db, old, RULE_CLEAR, pipeline="forms")
+    result = compare_reports(tmp_db, new)
+    assert [row.category for row in result.rows] == ["cannot_compare"]
+    [forms] = [entry.after for entry in result.coverage if entry.pipeline == "forms"]
+    assert (forms.state, forms.checked) == ("unknown", 1)
 
 
 @pytest.mark.parametrize(
@@ -507,10 +516,8 @@ def test_a_counted_check_can_say_that_a_problem_is_gone(tmp_db: sqlite3.Connecti
         ({"motion": 0}, {RULE_MOTION_NO_PAUSE, RULE_MEANINGFUL_SEQUENCE}),
         # The reading order needs a model. Without one, motion was still checked.
         ({"reading_order": 0}, {RULE_MEANINGFUL_SEQUENCE}),
-        ({"forms": 0}, {RULE_CLEAR}),
-        ({"not_judged": 1}, {RULE_CLEAR}),
     ],
-    ids=["focus", "motion", "reading order", "forms", "a form not judged"],
+    ids=["focus", "motion", "reading order"],
 )
 def test_a_check_that_missed_a_page_proves_no_problem_is_gone(
     tmp_db: sqlite3.Connection, counts: dict[str, int], unproved: set[str]

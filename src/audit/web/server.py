@@ -6185,7 +6185,9 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         value = cfg.get(name)
         return bool(value) if value is not None else default
 
-    rendered = flag("js_eager")
+    # A scan that reads pages without a browser first still opens some in one, and
+    # runs the browser checks on them.
+    rendered = flag("js_eager") or coverage["rendered_pages"] > 0
     method_specs = [
         {
             "key": "search",
@@ -6424,8 +6426,10 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             # Counted from the list the Documents tab shows, so the two agree.
             "key": "documents",
             "label": "Document check",
-            # Scans before migration 0039 never ran it and stored no setting.
-            "enabled": scan_recorded_linked_files(scan.get("config_json")),
+            # Scans before migration 0039 never ran it and stored no setting. The
+            # hosted sign-in service stores the setting, and never runs it.
+            "enabled": scan_recorded_linked_files(scan.get("config_json"))
+            and "protected_work_spec" not in cfg,
             "checked_count": coverage.get("documents_checked", 0),
             "total_count": coverage.get("documents", 0),
             "unit": "document",
@@ -6521,8 +6525,9 @@ def _with_reading_order(
     if not vision_model:
         off = "reading order not compared, because the vision model was off"
         return {"state": state, "result": f"{result}; {off}"}
-    if state == "not_run":
-        state, result = "partial", "0 pages checked for motion"
+    if not int(method["checked_count"]):
+        state = "running" if state == "waiting" else "partial"
+        result = "0 pages checked for motion"
     elif state == "checked" and compared < int(method["checked_count"]):
         state = "partial"
     pages = "1 page" if compared == 1 else f"{compared} pages"
@@ -6586,10 +6591,10 @@ def _method_result(
 
     if method["key"] == "image" and total == 0:
         return {"state": "checked", "result": "No images found to analyze"}
-    # The document check runs on every page the scan saves, so it ran when none
-    # of them links to a document.
+    # The document check reads the links of every page that opened, so it ran when
+    # none of them leads to a document.
     documents = method["key"] == "documents"
-    if documents and total == 0 and coverage.get("pages"):
+    if documents and total == 0 and coverage.get("opened_pages"):
         return {"state": "checked", "result": "No documents found to check"}
     # A check can run and finish nothing: it could check no document it listed,
     # or found hidden focus and then ran out of time, on every page. That reads
@@ -6614,6 +6619,7 @@ def _scan_method_coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, i
 
     pages = conn.execute(
         "SELECT COUNT(*) AS pages, "
+        "SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN 1 ELSE 0 END) AS opened, "
         "SUM(CASE WHEN render_mode = 'js' THEN 1 ELSE 0 END) AS rendered "
         "FROM pages WHERE scan_id = ?",
         (scan_id,),
@@ -6686,6 +6692,7 @@ def _scan_method_coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, i
         "interaction_limited_pages": interaction["limited_pages"],
         "interaction_dialogs_stuck": interaction["dialogs_stuck"],
         "pages": int(pages["pages"] or 0),
+        "opened_pages": int(pages["opened"] or 0),
         "rendered_pages": int(pages["rendered"] or 0),
         "discovered_images": int(images["discovered"] or 0),
         "analyzed_images": int(images["analyzed"] or 0),

@@ -259,13 +259,14 @@ class VisualProbe:
         return findings
 
     async def _check_meaningful_sequence(self, page: Page) -> list[VisualFinding] | None:
-        """SC 1.3.2, visual reading order vs DOM order (VLM). None when no
-        model gave an answer: there is none, or it failed on this page."""
+        """SC 1.3.2, visual reading order vs DOM order (VLM). None when nothing
+        was compared: there is no model, it gave no answer on this page, or the
+        page has no text in the elements read here."""
         if self.provider is None:
             return None
         blocks: Any = await page.evaluate(_DOM_ORDER_JS, self.max_blocks)
         if not blocks:
-            return []
+            return None
         screenshot = await page.screenshot()
 
         numbered = "\n".join(f"{i}. {b}" for i, b in enumerate(blocks))
@@ -275,7 +276,7 @@ class VisualProbe:
         except OllamaError as exc:
             log.warning("visual.vlm_failed", error=str(exc))
             return None
-        if "mismatch" not in raw:
+        if not isinstance(raw.get("mismatch"), bool):
             log.warning("visual.vlm_failed", error="the model did not answer the question")
             return None
 

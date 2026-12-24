@@ -38,7 +38,7 @@ def _scan(conn: sqlite3.Connection, config: dict[str, object]) -> int:
 
 
 def test_forward_rollback_forward_and_counting(tmp_db: sqlite3.Connection) -> None:
-    scan = _scan(tmp_db, {})
+    scan = _scan(tmp_db, {MARK: 1, "seed_url": SEED})
     repo.increment_scan_method_coverage(tmp_db, scan_id=scan, method="focus")
     repo.increment_scan_method_coverage(tmp_db, scan_id=scan, method="focus")
     repo.increment_scan_method_coverage(tmp_db, scan_id=scan, method="motion")
@@ -47,6 +47,9 @@ def test_forward_rollback_forward_and_counting(tmp_db: sqlite3.Connection) -> No
 
     tmp_db.executescript(MIGRATION.with_suffix(".rollback.sql").read_text())
     assert not COLUMNS & _columns(tmp_db)
+    # The mark goes with the counts, or the report would claim the zeros below.
+    [stored] = tmp_db.execute("SELECT config_json FROM scans WHERE id = ?", (scan,)).fetchone()
+    assert json.loads(stored) == {"seed_url": SEED}
     tmp_db.executescript(MIGRATION.with_suffix(".sql").read_text())
     assert _columns(tmp_db) >= COLUMNS
     assert tuple(tmp_db.execute(read, (scan,)).fetchone()) == (0, 0, 0)

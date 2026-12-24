@@ -109,8 +109,14 @@ async def test_no_finding_when_order_is_fine(page) -> None:  # type: ignore[no-u
 
 @pytest.mark.parametrize(
     "answer",
-    [OllamaError("daemon down"), {"note": "not the question asked"}],
-    ids=["down", "other"],
+    [
+        OllamaError("daemon down"),
+        {"note": "not the question asked"},
+        {"mismatch": None},
+        # A text that says no is still a text: read as an answer, it means yes.
+        {"mismatch": "false"},
+    ],
+    ids=["down", "other", "empty", "text"],
 )
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_model_that_gives_no_answer_is_no_result(page, answer: Any) -> None:  # type: ignore[no-untyped-def]
@@ -118,6 +124,16 @@ async def test_a_model_that_gives_no_answer_is_no_result(page, answer: Any) -> N
     The motion part needs no model, so its answer still counts."""
     result = await VisualProbe(provider=_FakeVision(answer)).run(page)  # type: ignore[arg-type]
     assert result.findings == []
+    assert (result.motion_checked, result.reading_order_checked) == (True, False)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_page_with_no_text_the_check_reads_is_not_counted(page) -> None:  # type: ignore[no-untyped-def]
+    """All its text is in plain boxes, so there was no order to compare."""
+    await page.set_content("<html lang=en><body><div>Pay now</div><span>Total</span></body></html>")
+    provider = _FakeVision({"mismatch": False})
+    result = await VisualProbe(provider=provider).run(page)  # type: ignore[arg-type]
+    assert provider.calls == 0
     assert (result.motion_checked, result.reading_order_checked) == (True, False)
 
 
