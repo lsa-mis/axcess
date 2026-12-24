@@ -2,7 +2,8 @@
 
 Returns every completed HTTP response as a :class:`FetchResult`, 4xx/5xx are
 not raised, since the caller wants to persist the status. Only genuine network
-failures (DNS, timeout, connection reset) raise :class:`FetchError`.
+failures (DNS, timeout, connection reset), and an address no request can be
+made to, raise :class:`FetchError`.
 """
 
 from __future__ import annotations
@@ -36,7 +37,8 @@ _HTML_CONTENT_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 
 
 class FetchError(Exception):
-    """Raised when a URL cannot be fetched at all (timeout, DNS, connection error)."""
+    """Raised when a URL cannot be fetched at all: timeout, DNS, connection
+    error, or an address no request can be made to."""
 
 
 class AddressRefusedError(httpx.RequestError):
@@ -48,6 +50,18 @@ class AddressRefusedError(httpx.RequestError):
     Here and not in ``egress.py`` because ``linked_files.fetch`` needs it, and
     the ``audit.protected`` package imports that module.
     """
+
+
+#: What a request can raise when it fails, for each part of the crawl that
+#: asks with httpx for an address the site gave: pages, documents, robots.txt
+#: and sitemaps. ``httpx.HTTPError`` is not all of it. For an address no
+#: request can be made to (a control character in it, a host name that cannot
+#: be written, a redirect to ``mailto:``) httpx raises an ``InvalidURL`` or a
+#: ``ValueError``, neither of them its ``HTTPError``. Until 2026-12-24 such a
+#: link was asked for three times and was in no list, and such a sitemap lost
+#: every other one. Not ``Exception``, nor ``ExceptionGroup``, which can hold
+#: anything: an error in Axcess itself must not read as a broken link.
+REQUEST_FAILED = (httpx.HTTPError, httpx.InvalidURL, ValueError)
 
 
 @dataclass(frozen=True)
@@ -187,7 +201,7 @@ class StaticFetcher:
         """Fetch ``url``. Raises :class:`FetchError` on network failure."""
         try:
             resp = await self._client.get(url, follow_redirects=True)
-        except httpx.HTTPError as exc:
+        except REQUEST_FAILED as exc:
             raise FetchError(f"{url}: {exc}") from exc
 
         body = resp.content[: self._max_body_bytes]

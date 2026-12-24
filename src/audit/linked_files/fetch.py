@@ -18,7 +18,7 @@ from urllib.parse import urljoin
 
 import httpx
 
-from audit.crawler.fetcher import AddressRefusedError
+from audit.crawler.fetcher import REQUEST_FAILED, AddressRefusedError
 
 if TYPE_CHECKING:
     from playwright.async_api import APIRequestContext
@@ -74,7 +74,7 @@ async def fetch_file(
     except AddressRefusedError:
         # Not a broken link: a public scan does not load a private address.
         return FetchedFile("blocked")
-    except (httpx.HTTPError, ValueError):
+    except REQUEST_FAILED:
         return FetchedFile("broken_link")
 
 
