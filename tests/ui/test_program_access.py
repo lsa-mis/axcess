@@ -15,6 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from support.app_routes import every_route
 
 from audit.actions.catalogue import ACTIONS
 from audit.actions.client import ActionError, Problem, Server, run_action
@@ -182,7 +183,7 @@ def case(
 def _reads(case: Case) -> list[tuple[str, dict[str, Any], bool]]:
     """Every reading route: address, query, and whether it names the report."""
     asked = []
-    for route in case.app.routes:
+    for route in every_route(case.app):
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue
         if not route.path.startswith(("/api/", "/blobs/")):
