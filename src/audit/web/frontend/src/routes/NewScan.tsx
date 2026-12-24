@@ -83,8 +83,11 @@ type EndNotice = { reason: SignInEnd; minutes: number; google?: boolean; withGoo
  *
  * In memory only: a reload starts empty, and nothing is written to storage. A
  * sign-in scan's confirmations are not kept. They are given for each scan.
+ *
+ * ``from`` is the report whose settings were laid over the form ("Scan again").
+ * None were when they could not be loaded, and Back asks for them once more.
  */
-const entries = new Map<string, ScanSettings>();
+const entries = new Map<string, { settings: ScanSettings; from: number | null }>();
 
 /**
  * The settings without what can be a secret, which a saved report leaves out
@@ -185,7 +188,7 @@ export default function NewScanRoute() {
 
   const [settings, setSettings] = useState<ScanSettings>(
     () =>
-      entries.get(location.key) ??
+      entries.get(location.key)?.settings ??
       applyPolicy({ ...policy.defaults, url: searchParams.get("url") ?? "" }, policy),
   );
   // A new tab is a new kind of scan: everything but the address starts from
@@ -198,9 +201,10 @@ export default function NewScanRoute() {
     if (shownMode.current === mode) return;
     shownMode.current = mode;
     const left = entries.get(location.key);
-    appliedFrom.current = left ? fromScanId : null; // as at the start (below)
+    appliedFrom.current = left?.from ?? null; // as at the start (below)
     setSettings(
-      (previous) => left ?? applyPolicy({ ...policyFor(mode).defaults, url: previous.url }, policyFor(mode)),
+      (previous) =>
+        left?.settings ?? applyPolicy({ ...policyFor(mode).defaults, url: previous.url }, policyFor(mode)),
     );
     setErrors([]);
     // Focus goes to the tab when nothing has it (SC 2.4.3 Focus Order, Level A):
@@ -210,7 +214,7 @@ export default function NewScanRoute() {
     if (at === document.body || at?.getAttribute("role") === "tab") {
       document.getElementById(scanTabId(mode))?.focus({ preventScroll: true });
     }
-  }, [mode, location.key, fromScanId]);
+  }, [mode, location.key]);
 
   const [errors, setErrors] = useState<FieldError[]>([]);
   const [authorized, setAuthorized] = useState(false);
@@ -228,7 +232,7 @@ export default function NewScanRoute() {
   // the tab-change reset above. A form that was kept has them already. A tab
   // chosen by hand afterwards still starts from its own defaults: its address
   // does not name the scan (selectMode).
-  const appliedFrom = useRef<number | null>(entries.has(location.key) ? fromScanId : null);
+  const appliedFrom = useRef<number | null>(entries.get(location.key)?.from ?? null);
   const snapshot = previousSettings.data;
   useEffect(() => {
     // Not while a card is shown: switching tabs would leave the card.
@@ -260,7 +264,7 @@ export default function NewScanRoute() {
   const copyFailed = previousSettings.isError;
   useEffect(() => {
     if (fromScanId !== null && appliedFrom.current !== fromScanId && !copyFailed) return;
-    entries.set(location.key, withoutSecrets(settings));
+    entries.set(location.key, { settings: withoutSecrets(settings), from: appliedFrom.current });
   }, [location.key, settings, fromScanId, copyFailed]);
 
   const update = (patch: Partial<ScanSettings>) => {

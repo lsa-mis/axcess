@@ -303,11 +303,24 @@ async def test_the_settings_of_a_report_to_scan_again_come_first(
 
     # Nothing to copy: the reader fills the form in, and it is kept like any other.
     await page.goto(f"{base}/app/scans/new?from=999999", wait_until="networkidle")
-    await expect(page.get_by_text("Axcess could not load the settings")).to_be_visible()
+    not_loaded = page.get_by_text("Axcess could not load the settings")
+    await expect(not_loaded).to_be_visible()
     await _address(page).fill(_SITE)
     await _leave(page)
     await _back(page)
     await expect(_address(page)).to_have_value(_SITE)
+
+    # They could not be loaded, and after Back they can: "copied" is said, so they are.
+    failed = "**/api/scans/*/settings"
+    await page.route(failed, lambda route: route.fulfill(status=500, json={}))
+    await page.goto(f"{base}/app/scans/new?from={scan_id}", wait_until="networkidle")
+    await expect(not_loaded).to_be_visible()
+    await _address(page).fill(_SITE)
+    await _leave(page)
+    await page.unroute(failed)
+    await _back(page)
+    await expect(copied).to_be_visible()
+    await expect(_address(page)).to_have_value(site)
 
 
 async def test_the_link_to_set_up_sign_in_scans_leaves_the_report_behind(
