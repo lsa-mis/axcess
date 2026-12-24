@@ -105,8 +105,12 @@ REDACTION_CSV_VALUE = "Redacted (best effort)"
 # --- Text patterns ---------------------------------------------------------
 
 # A URL ends at whitespace, a quote, an angle bracket, or the brackets that
-# close a Markdown link, so "[text](https://x/?a=1)" keeps its ")".
-_URL = re.compile(r"https?://[^\s\"'<>()\[\]]+", re.IGNORECASE)
+# close a Markdown link, so "[text](https://x/?a=1)" keeps its ")". Brackets
+# that open and close inside the URL are a part of it: "?ids[]=1&token=a(b)c".
+_URL = re.compile(
+    r"https?://(?:[^\s\"'<>()\[\]]++|\([^\s\"'<>()\[\]]*+\)|\[[^\s\"'<>()\[\]]*+\])+",
+    re.IGNORECASE,
+)
 _EMAIL = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
 _SSN = re.compile(r"(?<![\d-])\d{3}-\d{2}-\d{4}(?![\d-])")
 _PHONE = re.compile(
@@ -129,6 +133,23 @@ _TOKEN_CANDIDATE = re.compile(
     r"(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/-]{32,}={0,2}(?![A-Za-z0-9_+/=-])"
 )
 _ALNUM_RUN = re.compile(r"[A-Za-z0-9]+")
+# A value's name in one part of an address. It stands at the start of the part,
+# or after a "?", "#", "&", ";" or "/", because a part can hold a route or an
+# address of its own: "next=/me?token=...", "/callback#code=...",
+# "page;jsessionid=...". An address inside another one is often encoded, so a
+# "?" is "%3F" there, or "%253F" when it was encoded twice. A link copied out
+# of element code has "&amp;" between its parts, which leaves "amp;" in front
+# of the next name. Each "+" after a repeat keeps this to one read of the text.
+_NAME_IN_ADDRESS = re.compile(
+    r"(?:^|[?#&;/]|%(?:25)*(?:3F|23|26|3B|2F))"
+    r"((?:[^%?#&;/=]++|%(?!(?:25)*(?:3F|23|26|3B|2F|3D)))*+)"
+    r"(?:=|%(?:25)*3D)",
+    re.IGNORECASE,
+)
+# The "%" of a text that was encoded more than once.
+_NESTED_PERCENT = re.compile(r"%(?:25)+")
+# A step of a path, or a value of one: "jsessionid=..." in "/page;jsessionid=...".
+_PATH_PART = re.compile(r"[^/;&]+")
 
 # --- Element code (HTML) patterns --------------------------------------------
 
@@ -255,6 +276,19 @@ def _redact_patterns(text: str) -> str:
     return _TOKEN_CANDIDATE.sub(_redact_token, result)
 
 
+def _cut_named_secret(part: str) -> str:
+    """One part of an address, up to its first secret: "token=..." to "token=[redacted]".
+
+    The secret goes on to the end of the part, because a "?" or a "#" can be a
+    character of it.
+    """
+
+    for name in _NAME_IN_ADDRESS.finditer(part):
+        if name.end() < len(part) and is_sensitive_key(name[1]):
+            return part[: name.end()] + REDACTED
+    return part
+
+
 def _redact_query(query: str) -> str:
     """Redact query or fragment values, keeping every name and the encoding.
 
@@ -266,39 +300,15 @@ def _redact_query(query: str) -> str:
     parts = []
     for part in query.split("&"):
         name, sep, value = part.partition("=")
+        # As it reads when decoded, also when it was encoded more than once.
+        readings = {unquote_plus(value), unquote_plus(_NESTED_PERCENT.sub("%", value))}
         if not sep:
-            parts.append(_redact_patterns(part))
-            continue
-        decoded = unquote_plus(value)
-        # A link copied out of element code separates its parts with
-        # "&amp;", which leaves "amp;" on the front of the next name.
-        key = name[4:] if name[:4].lower() == "amp;" else name
-        if value and (is_sensitive_key(key) or _redact_patterns(decoded) != decoded):
-            parts.append(f"{name}={REDACTED}")
-        else:
-            parts.append(part)
-    return "&".join(parts)
-
-
-def _redact_fragment(fragment: str) -> str:
-    """Redact what follows the "#" of an address.
-
-    On some sites it is an address of its own, with values after a "?":
-    "#/me?token=...". A "?" can also be a part of a secret: a secret goes on to
-    the next "&".
-    """
-
-    fragment = _redact_query(fragment) if "=" in fragment else _redact_patterns(fragment)
-    parts = []
-    for part in fragment.split("&"):
-        pieces = part.split("?")
-        for n, piece in enumerate(pieces):
-            name, sep, _ = piece.partition("=")
-            if sep and is_sensitive_key(name):
-                pieces[n:] = [_redact_query("?".join(pieces[n:]))]
-                break
-            pieces[n] = _redact_query(piece)
-        parts.append("?".join(pieces))
+            part = _redact_patterns(part)
+        elif value and (
+            is_sensitive_key(name) or any(_redact_patterns(text) != text for text in readings)
+        ):
+            part = f"{name}={REDACTED}"
+        parts.append(_cut_named_secret(part))
     return "&".join(parts)
 
 
@@ -322,11 +332,14 @@ def redact_url(url: str) -> str:
         authority = f"{REDACTED}@{authority.rsplit('@', 1)[1]}"
     path, hash_sep, fragment = rest.partition("#")
     path, query_sep, query = path.partition("?")
-    path = _redact_patterns(path)
+    path = _PATH_PART.sub(lambda part: _cut_named_secret(part[0]), _redact_patterns(path))
     if query_sep:
         query = _redact_query(query)
     if hash_sep:
-        fragment = _redact_fragment(fragment)
+        fragment = _redact_query(fragment) if "=" in fragment else _redact_patterns(fragment)
+        # "#/me/jane@example.com?tab=2" is an address too, on a site that keeps
+        # its pages there, so each side of the "?" is read again by itself.
+        fragment = "?".join(_redact_query(part) for part in fragment.split("?"))
     return f"{scheme}{authority}{path}{query_sep}{query}{hash_sep}{fragment}"
 
 

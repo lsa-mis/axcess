@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import time
 
 import pytest
 from openpyxl import Workbook, load_workbook
@@ -191,15 +192,89 @@ def test_a_route_after_the_hash_is_redacted_like_an_address(route: str, redacted
     assert redact_url(f"https://example.com/app{route}") == f"https://example.com/app{redacted}"
 
 
-def test_harmless_url_keeps_its_exact_encoding() -> None:
-    url = "https://example.com/search?q=a%20b&page=2#results"
+@pytest.mark.parametrize(
+    ("link", "redacted"),
+    [
+        # An address inside an address, as it is or encoded once or twice.
+        ("/login?next=/me?token=abc&x=1", "/login?next=/me?token=[redacted]&x=1"),
+        ("/login?next=%2Fme%3Ftoken%3Dabc&x=1", "/login?next=%2Fme%3Ftoken%3D[redacted]&x=1"),
+        ("/login?next=%252Fme%253Ftoken%253Dabc", "/login?next=%252Fme%253Ftoken%253D[redacted]"),
+        ("/login?next=%2Fme%3Femail%3Djane%2540example.com", "/login?next=[redacted]"),
+        # An audio player on a real page. Only a part of its address is encoded.
+        (
+            "/player/?url=https%3A//api.example.com/tracks/1%3Fsecret_token%3Ds-aB1cD&color=f50",
+            "/player/?url=https%3A//api.example.com/tracks/1%3Fsecret_token%3D[redacted]&color=f50",
+        ),
+        ("/go?%2Fme%3Ftoken%3Dabc", "/go?%2Fme%3Ftoken%3D[redacted]"),
+        ("/go/%2Fme%3Ftoken%3Dabc/end", "/go/%2Fme%3Ftoken%3D[redacted]/end"),
+        # A name after a second "#".
+        ("/#/callback#code=abc&state=1", "/#/callback#code=[redacted]&state=1"),
+        ("/#/callback?tab=1#token=a?b#c", "/#/callback?tab=1#token=[redacted]"),
+        # The session ID of a Java, a PHP and an ASP.NET site.
+        ("/page;jsessionid=0A1B?x=1", "/page;jsessionid=[redacted]?x=1"),
+        ("/page;JSESSIONID=0A1B.node1;v=2/edit#top", "/page;JSESSIONID=[redacted];v=2/edit#top"),
+        ("/page?jsessionid=0A1B&x=1", "/page?jsessionid=[redacted]&x=1"),
+        ("/index.php?PHPSESSID=0a1b", "/index.php?PHPSESSID=[redacted]"),
+        ("/default.aspx?ASP.NET_SessionId=abc", "/default.aspx?ASP.NET_SessionId=[redacted]"),
+    ],
+)
+def test_a_secret_is_redacted_wherever_its_name_stands(link: str, redacted: str) -> None:
+    for site in ("https://example.com", ""):
+        assert redact_url(f"{site}{link}") == f"{site}{redacted}"
+        assert redact_url(f"{site}{redacted}") == f"{site}{redacted}"
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "/search?q=a%20b&page=2#results",
+        "/page;v=2/edit;lang=en",
+        "/caf%C3%A9?q=caf%C3%A9+cr%C3%A8me&save=100%25",
+        "/login?next=https%3A%2F%2Fexample.com%2Fme%3Ftab%3D2",
+        # An image on a Rails site (Active Storage). Its codes are the image's
+        # address, not a secret.
+        "/rails/active_storage/representations/redirect/"
+        "eyJfcmFpbHMiOnsiZGF0YSI6MTIzLCJwdXIiOiJibG9iX2lkIn19--0123456789abcdef0123/"
+        "eyJfcmFpbHMiOnsiZGF0YSI6eyJmb3JtYXQiOiJ3ZWJwIn19fQ==--0123456789abcdef0123/photo.jpg",
+    ],
+)
+def test_harmless_url_keeps_its_exact_encoding(link: str) -> None:
+    url = f"https://example.com{link}"
     assert redact_url(url) == url
+
+
+def test_a_very_long_address_is_read_once() -> None:
+    """A page can have an address of any length, so none of these may take long."""
+    for link in ("?x=" + "?" * 40_000, "?x=%" + "25" * 40_000, "?" + "a" * 80_000, ";" * 80_000):
+        started = time.perf_counter()
+        redact_url(f"https://example.com/{link}")
+        assert time.perf_counter() - started < 2
 
 
 def test_markdown_link_keeps_its_closing_bracket() -> None:
     assert redact_text("[page](https://example.com/p?token=abc)") == (
         "[page](https://example.com/p?token=[redacted])"
     )
+
+
+@pytest.mark.parametrize(
+    ("link", "redacted"),
+    [
+        ("/#/me?token=first?second(third)&tab=1", "/#/me?token=[redacted]&tab=1"),
+        ("/list?ids[]=1&ids[]=2&token=abc", "/list?ids[]=1&ids[]=2&token=[redacted]"),
+        ("/wiki/Page_(help)?token=abc", "/wiki/Page_(help)?token=[redacted]"),
+        ("/wiki/Page_(help)#more", "/wiki/Page_(help)#more"),
+    ],
+)
+def test_brackets_inside_a_link_do_not_end_it(link: str, redacted: str) -> None:
+    """In a text too, where a link has no clear end (PR #112 review)."""
+    link, redacted = f"https://example.com{link}", f"https://example.com{redacted}"
+    assert redact_text(link) == redacted
+    assert redact_text(f"See {link} (or ask)") == f"See {redacted} (or ask)"
+    assert redact_text(f"[page]({link})") == f"[page]({redacted})"
+    exported = redact_export(f"page_url\n{link}\n", export_format="csv")
+    assert isinstance(exported, str)
+    assert list(csv.reader(io.StringIO(exported)))[1][0] == redacted
 
 
 # --- Formats -------------------------------------------------------------------
