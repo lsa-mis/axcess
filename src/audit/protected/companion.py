@@ -59,6 +59,7 @@ from audit.extractor.svg_text import find_inline_svg_text
 from audit.protected.egress import EgressViolation, ProtectedEgressPolicy
 from audit.protected.local_ai import ProtectedLocalOllama
 from audit.protected.models import (
+    COMPANION_VERSION,
     CompanionEvent,
     ProtectedIndexFinding,
     ProtectedIndexPipeline,
@@ -158,6 +159,7 @@ class CompanionWork(BaseModel):
     config: dict[str, Any]
     run_lease_id: str = Field(min_length=24, max_length=200, repr=False)
     protection: ProtectedScanRecord
+    companion_version: int = Field(ge=COMPANION_VERSION, le=COMPANION_VERSION)
 
     @model_validator(mode="after")
     def verify_scan_binding_and_no_session_fields(self) -> CompanionWork:
@@ -246,7 +248,10 @@ class ProtectedCompanionClient:
         try:
             return CompanionWork.model_validate(_json_object(response))
         except Exception as exc:
-            raise CompanionError("The server returned invalid companion work.") from exc
+            raise CompanionError(
+                "The helper app cannot read the scan that the service sent. "
+                "Use the same version of Axcess for both."
+            ) from exc
 
     async def heartbeat(self, run_lease_id: str) -> None:
         await self._request(
@@ -777,7 +782,7 @@ class _ProtectedBrowserCrawler:
                 candidate = self._target_policy.validate_page_url(urljoin(base_url, href)).url
             except (EgressViolation, ValueError):
                 continue
-            if url_policy.is_in_scope(candidate, self._scope, allow_subdomains=False):
+            if url_policy.link_refusal(candidate, self._scope) is None:
                 children.append(candidate)
         return tuple(children)
 
