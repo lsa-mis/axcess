@@ -39,7 +39,9 @@ export type ReviewedOccurrence = { occurrence: ReviewElement; review: StoredRevi
 /** An occurrence on this page, and what the scan recorded about it. */
 export type PageOccurrence = OccurrenceFacts & {
   occurrence: ReviewElement;
-  /** The same for two occurrences on one element. */
+  /** The same for two results on one element: those with the same page state,
+   *  locator and code, as ``doubles`` in ``src/audit/repeat_groups.py`` has it.
+   *  Each image file is on its own. */
   same: string;
 };
 
@@ -60,7 +62,7 @@ export type Problem = {
   words: string;
   kind: string;
   colors: MeasuredColors | null;
-  /** How many occurrences in the report repeat it, as the LSA audit report counts them. */
+  /** How many elements in the report repeat it, as the LSA audit report counts them. */
   repeats: number;
   /** Its number among this page's flagged elements, from 1, when it is one of them. */
   place: number | null;
@@ -163,12 +165,13 @@ export function confirmedProblems({
   elements.forEach((element, index) => {
     for (const { key } of occurrencesOf(element)) places.set(key, index + 1);
   });
-  const repeatsHere = new Map<number, number>();
+  // An element once, whatever results it has, as the server counts them.
+  const repeatsHere = new Map<number, Set<string>>();
   const onElement = new Map<string, { place: number | null; on: [PageOccurrence, StoredReview, number][] }>();
   for (const one of occurrences) {
     const review = reviewOf(one.occurrence.key);
     if (review?.decision === "repeat" && review.repeat_of !== null) {
-      repeatsHere.set(review.repeat_of, (repeatsHere.get(review.repeat_of) ?? 0) + 1);
+      repeatsHere.set(review.repeat_of, (repeatsHere.get(review.repeat_of) ?? new Set<string>()).add(one.same));
     }
     if (review?.decision !== "report" || review.id === undefined) continue;
     const place = places.get(one.occurrence.key) ?? null;
@@ -179,11 +182,10 @@ export function confirmedProblems({
   }
   const elsewhere = new Map(reported.flatMap((one) => one.review_ids.map((id) => [id, one] as const)));
   const repeatsOf = (ids: number[]) => {
-    const pages = Object.entries(elsewhere.get(ids[0])?.repeats ?? {});
-    return (
-      ids.reduce((total, id) => total + (repeatsHere.get(id) ?? 0), 0) +
-      pages.reduce((total, [page, count]) => total + (Number(page) === pageId ? 0 : count), 0)
-    );
+    const here = new Set(ids.flatMap((id) => [...(repeatsHere.get(id) ?? [])]));
+    const stored = new Set(ids.flatMap((id) => elsewhere.get(id) ?? []));
+    const pages = [...stored].flatMap(({ repeats }) => Object.entries(repeats));
+    return pages.reduce((total, [page, count]) => total + (Number(page) === pageId ? 0 : count), here.size);
   };
   const here = [...onElement.values()].map(({ place, on }): Problem => {
     const ids = on.map(([, , id]) => id).sort((a, b) => a - b);
@@ -281,15 +283,22 @@ export function includedAtOnce(elements: ReviewElement[]): ReviewElement[] {
  * What became of the repeats of a problem that is not one any more: how many
  * repeat each other problem now, by its ID (null: back to check). The server
  * decides it (``_move_repeats_on`` in ``src/audit/occurrence_reviews.py``);
- * this only reads what it did.
+ * this only reads what it did. ``sameAs`` gives an occurrence's ``same``, so
+ * that an element of this page counts once here too.
  */
-export function repeatsMoved(changed: ReviewChange[], was: number[]): Map<number | null, number> {
-  const moved = new Map<number | null, number>();
-  for (const { before, after } of changed) {
+export function repeatsMoved(
+  changed: ReviewChange[],
+  was: number[],
+  sameAs: (key: string) => string,
+): Map<number | null, number> {
+  const moved = new Map<number | null, Set<string>>();
+  for (const change of changed) {
+    const { before, after } = change;
     if (before.repeat_of === null || !was.includes(before.repeat_of)) continue;
-    moved.set(after.repeat_of, (moved.get(after.repeat_of) ?? 0) + 1);
+    const element = sameAs(occurrenceById(change).key);
+    moved.set(after.repeat_of, (moved.get(after.repeat_of) ?? new Set<string>()).add(element));
   }
-  return moved;
+  return new Map([...moved].map(([to, repeats]) => [to, repeats.size]));
 }
 
 /** Whether a save changed the answer, and not only the notes with it. */

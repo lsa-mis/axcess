@@ -142,6 +142,33 @@ def dom_finding(
     )
 
 
+def second_result(
+    conn: sqlite3.Connection, finding_id: int, *, failure_summary: str | None = None
+) -> int:
+    """Record the same element once more, and give the new result's number.
+
+    As the Alfa check can, deep in a page: it cuts a long path, so two elements
+    have the same locator and code, and only their results' keys differ.
+    """
+    conn.execute(
+        """
+        INSERT INTO page_a11y_findings
+            (page_id, scan_id, pipeline, criterion_sc, rule_id, wcag_sc, wcag_scs,
+             wcag_level, impact, help, help_url, target_selector, failure_summary,
+             html_snippet, target_hash, status, engine_outcome, revealed_by,
+             revealed_state_key, screenshot_hash)
+        SELECT page_id, scan_id, pipeline, criterion_sc, rule_id, wcag_sc, wcag_scs,
+               wcag_level, impact, help, help_url, target_selector,
+               coalesce(?, failure_summary), html_snippet, target_hash || ' again',
+               status, engine_outcome, revealed_by, revealed_state_key, screenshot_hash
+          FROM page_a11y_findings
+         WHERE id = ?
+        """,
+        (failure_summary, finding_id),
+    )
+    return int(conn.execute("SELECT MAX(id) FROM page_a11y_findings").fetchone()[0])
+
+
 def seed_rich_scan(conn: sqlite3.Connection) -> int:
     """Seed one completed scan that reaches every export code path we pin.
 

@@ -56,7 +56,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal, get_args
 
 from audit.db import repo
@@ -64,7 +64,7 @@ from audit.db.schema import write_batch
 from audit.element_words import MAX_TITLE_LENGTH
 from audit.logging import get_logger
 from audit.protected.redaction import redact_text
-from audit.repeat_groups import Facts, load_facts
+from audit.repeat_groups import Facts, doubles, load_facts
 
 log = get_logger(__name__)
 
@@ -205,6 +205,9 @@ class ScanReviews:
     findings: Mapping[int, OccurrenceReview]
     #: An image placed on a page (``page_images.id``) and its review.
     images: Mapping[int, OccurrenceReview]
+    #: Those that count with an earlier one, because both are about the same
+    #: element (:func:`audit.repeat_groups.doubles`). For a whole report only.
+    doubles: Mapping[int, int] = field(default_factory=dict)
 
 
 def normalize_notes(notes: str) -> str:
@@ -1015,7 +1018,10 @@ def page_reviews(
 
 def reviews_for_scan(conn: sqlite3.Connection, scan_id: int) -> ScanReviews:
     """Every review of one report, for the counts and exports that need them all."""
-    return _read(conn, "r.scan_id = ?", scan_id)
+    reviews = _read(conn, "r.scan_id = ?", scan_id)
+    if not reviews.findings:
+        return reviews  # Nothing to look for, or a table that is out of date.
+    return replace(reviews, doubles=doubles(conn, scan_id))
 
 
 def _read(conn: sqlite3.Connection, where: str, *values: Any) -> ScanReviews:

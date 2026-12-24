@@ -38,7 +38,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -312,7 +312,7 @@ class IssueLocation:
     notes: str = ""
     # The title they gave the problem, or "".
     title: str = ""
-    # How many occurrences, on any page, they marked as repeats of this one.
+    # How many elements, on any page, they marked as repeats of this one.
     repeats: int = 0
     # The alt text the local AI model suggested for this image, when a person
     # asked for one on the Images tab. A lead to check, and it can repeat
@@ -1790,6 +1790,8 @@ class ReviewedLocations:
 
     #: Confirmed problems, each with its issue notes. Occurrences
     #: still open come first, each half in the order the scan recorded them.
+    #: Two results on one element are one place here, and one repeat below
+    #: (``ScanReviews.doubles``).
     to_report: list[IssueLocation]
     #: How many are repeats: the same as one already confirmed. More than the
     #: places' own ``repeats`` add up to when nobody said which one some are.
@@ -1845,11 +1847,17 @@ def reviewed_locations(
         occurrence: reviewed[occurrence].decision for occurrence in ids if occurrence in reviewed
     }
     order = [occurrence for occurrence in ids if decisions.get(occurrence) == "report"]
-    repeats_of = Counter(
+    again = reviews.doubles
+    repeats = [
         reviewed[occurrence].repeat_of
         for occurrence, decision in decisions.items()
-        if decision == "repeat"
-    )
+        if decision == "repeat" and reviewed[occurrence].id not in again
+    ]
+    repeats_of = Counter(again.get(problem, problem) for problem in repeats if problem)
+    on_element: dict[int, list[int]] = defaultdict(list)
+    for one in order:
+        problem = reviewed[one].id
+        on_element[again.get(problem, problem)].append(one)
 
     located: dict[int, IssueLocation] = {}
     for start in range(0, len(order), _LOCATION_BATCH):
@@ -1863,19 +1871,28 @@ def reviewed_locations(
         ):
             occurrence = location.page_image_id if image else location.finding_id
             if occurrence is not None:
-                review = reviewed[occurrence]
-                located[occurrence] = replace(
-                    location,
-                    notes=review.notes,
-                    title=review.title,
-                    repeats=repeats_of[review.id],
-                )
-    to_report = [located[occurrence] for occurrence in order if occurrence in located]
+                located[occurrence] = location
+
+    def closed(location: IssueLocation) -> bool:
+        return location.status not in _OPEN_STATUSES
+
+    to_report = []
+    for problem, occurrences in on_element.items():
+        said = [reviewed[one] for one in occurrences]
+        places = [located[one] for one in occurrences if one in located]
+        if places:
+            place = replace(
+                min(places, key=closed),
+                notes=next((review.notes for review in said if review.notes), ""),
+                title=next((review.title for review in said if review.title), ""),
+                repeats=repeats_of[problem],
+            )
+            to_report.append(place)
     # The sort is stable, so each half keeps the order above.
-    to_report.sort(key=lambda location: location.status not in _OPEN_STATUSES)
+    to_report.sort(key=closed)
     return ReviewedLocations(
         to_report=to_report,
-        repeats=sum(decision == "repeat" for decision in decisions.values()),
+        repeats=len(repeats),
         not_checked=(
             sum(decisions.get(placement) is None for placement in counted)
             if image

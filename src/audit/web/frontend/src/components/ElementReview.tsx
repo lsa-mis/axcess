@@ -296,6 +296,7 @@ export default function ElementReview({
   occurrences,
   answered,
   facts,
+  sameAs,
   problems,
   elsewhere,
   onListOpen,
@@ -339,6 +340,8 @@ export default function ElementReview({
   answered: (element: ReviewElement) => boolean;
   /** What the scan recorded about the element. */
   facts: OccurrenceFacts | undefined;
+  /** What an occurrence counts as (``PageOccurrence.same``), by its key. */
+  sameAs: (key: string) => string;
   /** Every confirmed problem of the issue type, the likeliest for this element first. */
   problems: Problem[];
   /** Which of those on other pages are among them. */
@@ -588,7 +591,7 @@ export default function ElementReview({
   const own = occurrences.flatMap(({ review }) => (review?.decision === "report" ? (review.id ?? []) : []));
   /** What became of its repeats, when it is not a problem any more. */
   const itsRepeats = (changed: ReviewChange[], withIt = false) => {
-    const moved = [...repeatsMoved(changed, own)];
+    const moved = [...repeatsMoved(changed, own, sameAs)];
     const all = counted(moved.reduce((total, [, count]) => total + count, 0), "repeat");
     return (now: Named) => {
       if (moved.length === 0) return "";

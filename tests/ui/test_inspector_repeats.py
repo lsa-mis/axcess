@@ -20,6 +20,7 @@ import asyncio
 import json
 import re
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -154,6 +155,23 @@ def _stored(db_path: Path) -> dict[str, str]:
         link: (f"repeats {of}" if of else said[decision]) + (f" as “{title}”" if title else "")
         for link, decision, title, of in rows
     }
+
+
+def _seed_buttons(
+    db_path: Path, scan_id: int, results: Sequence[tuple[str, str]], *, nth_page: int = 0
+) -> int:
+    """A page of buttons, and a result for each of these: a button's id, and its fault."""
+    buttons = {name: f'<button id="{name}">{name.capitalize()}</button>' for name, _ in results}
+    lines = "".join(f"<p>{button}</p>" for button in buttons.values())
+    return seed(
+        db_path,
+        scan_id,
+        f"<!doctype html><html><body><main>{lines}</main></body></html>",
+        "fault-case",
+        [(f"#{name}", buttons[name]) for name, _ in results],
+        nth_page=nth_page,
+        summaries=[fault for _, fault in results],
+    )
 
 
 def _undo(page: Any) -> Any:
@@ -917,8 +935,8 @@ async def test_repeats_follow_their_problem_and_undo_puts_all_of_it_back(
     await undo()
 
 
-# Buttons with one of two faults, and one with both, which is two problems. No
-# check records two results for one element today, but the database takes them.
+# Buttons with one of two faults, and one with both: two results on one element.
+# The Alfa check can give that deep in a page, where it cuts the elements' paths.
 FAULTS = (
     ("one", "First fault"),
     ("one", "Second fault"),
@@ -935,16 +953,7 @@ async def test_an_element_can_be_two_problems(
     """Then its repeats can go to two places. Only the first was said, for all of
     them, and it was offered as a repeat of itself (both 2026-12-23)."""
     db_path, _, scan_id = seeded_db
-    buttons = {name: f'<button id="{name}">{name.capitalize()}</button>' for name, _ in FAULTS}
-    lines = "".join(f"<p>{button}</p>" for button in buttons.values())
-    page_id = seed(
-        db_path,
-        scan_id,
-        f"<!doctype html><html><body><main>{lines}</main></body></html>",
-        "fault-case",
-        [(f"#{name}", buttons[name]) for name, _ in FAULTS],
-        summaries=[fault for _, fault in FAULTS],
-    )
+    page_id = _seed_buttons(db_path, scan_id, FAULTS)
     for name in ("one", "four", "five"):
         _save(db_path, name, "report")
     _save(db_path, "two", "repeat", of="one")
@@ -987,6 +996,77 @@ async def test_an_element_can_be_two_problems(
     await open_manual_review(page)
     await _press(page, _repeat(page))
     await expect(_question(page).get_by_role("listitem")).to_have_text(["“Four”"])
+
+
+async def test_an_element_with_two_results_counts_once(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """One answer is for both. As a repeat it was two, here and in the report
+    (2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    results = [(name, "First fault") for name in ("one", "two", "two", "three")]
+    page_id = _seed_buttons(db_path, scan_id, results)
+    page = await _open(new_page, live_server, page_id, "fault-case")
+    said = _said(page)
+
+    async def open_again() -> None:
+        await page.reload(wait_until="networkidle")
+        await open_manual_review(page)
+
+    await _press(page, _answer(page, YES))
+    await expect(said).to_have_text("Saved 3 elements as “One”. All 3 checked.")
+    before = {"one": "confirmed", "two": "repeats one", "three": "repeats one"}
+    assert _stored(db_path) == before
+    await open_again()
+    await expect(said).to_have_text("Element 1, checked: “One” and 2 repeats.")
+    await _press(page, _answer(page, NO))
+    await expect(said).to_have_text(
+        "Saved element 1 as not a problem. Its 2 repeats are back to check. 1 checked, 2 to check."
+    )
+    await _press(page, _undo(page))
+    await expect(said).to_have_text("Answer undone. All 3 checked.")
+    assert _stored(db_path) == before
+
+    # The server counts those on the other pages.
+    _seed_buttons(db_path, scan_id, [("four", "First fault")] * 2, nth_page=1)
+    _save(db_path, "four", "repeat", of="one")
+    await open_again()
+    await expect(said).to_have_text("Element 1, checked: “One” and 3 repeats.")
+
+
+async def test_a_problem_has_the_repeats_of_each_of_its_results(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Two results can lead to one element, as those of an image with several files
+    do. On another page each is a problem to choose. The repeats of the second one
+    were left out of the count (2026-12-24)."""
+    base, _ = live_server
+    db_path, _, scan_id = seeded_db
+    button = '<button id="one">One</button>'
+    here = seed(
+        db_path,
+        scan_id,
+        f"<!doctype html><html><body><main>{button}</main></body></html>",
+        "fault-case",
+        [("#one", button), ("main > button", button)],
+    )
+    there = _seed_buttons(db_path, scan_id, [("two", "First fault")], nth_page=1)
+    page = await _open(new_page, live_server, here, "fault-case")
+    await _press(page, _answer(page, YES))
+    await expect(_said(page)).to_have_text("Saved as “One”. 1 checked.")
+
+    async def go_to(page_id: int) -> None:
+        await page.goto(
+            f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:fault-case",
+            wait_until="networkidle",
+        )
+        await open_manual_review(page)
+
+    await go_to(there)
+    await _mark_as_repeat(page, "“One”, 2 of 2")
+    await expect(_said(page)).to_contain_text("Saved as a repeat of “One”, 2 of 2")
+    await go_to(here)
+    await expect(_said(page)).to_have_text("Element 1, checked: “One” and 1 repeat.")
 
 
 async def test_a_row_of_one_rule_opens_the_review_of_that_rule(

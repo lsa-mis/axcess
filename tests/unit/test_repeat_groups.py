@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from support.rich_scan import dom_finding, seed_rich_scan
+from support.rich_scan import dom_finding, second_result, seed_rich_scan
 
 from audit import evaluation, occurrence_reviews, repeat_groups
 from audit.db import repo
@@ -402,30 +402,64 @@ def test_the_list_holds_this_issue_types_confirmed_problems_oldest_first(
     assert detail is not None and detail.confirmed == tuple(listed)
 
 
-def test_two_results_on_one_element_are_one_problem(report: _Report) -> None:
-    """The inspector shows the element once, so the list does too."""
-    home = report.page("Home")
-    here = [report.flag(home, "Partners", target="nav > a")]
-    # The same element, reported again: another result, with its own review.
-    report.conn.execute(
-        "INSERT INTO page_a11y_findings (page_id, scan_id, pipeline, rule_id, impact, help, "
-        "target_selector, failure_summary, html_snippet, target_hash, status, engine_outcome) "
-        "SELECT page_id, scan_id, pipeline, rule_id, impact, help, target_selector, ?, "
-        "html_snippet, 'again', status, engine_outcome FROM page_a11y_findings WHERE id = ?",
-        (_contrast(background="#ffffff"), here[0]),
-    )
-    here.append(int(report.conn.execute("SELECT MAX(id) FROM page_a11y_findings").fetchone()[0]))
-    others = [report.flag(home, words) for words in ("Rotary", "Leo")]
+def test_two_results_on_one_element_count_once(report: _Report) -> None:
+    """Alfa can record two elements deep in a page alike, and the inspector takes them
+    for one. They were two repeats, here and on the Export panel (2026-12-24)."""
+    home, about = report.page("Home"), report.page("About")
+    partners, rotary = report.flag(home, "Partners"), report.flag(home, "Rotary")
+    here = [
+        partners,
+        second_result(report.conn, partners, failure_summary=_contrast(background="#ffffff")),
+    ]
+    again = [rotary, second_result(report.conn, rotary)]
+    leo = report.flag(about, "Leo")
     saved = report.save(home, here, "report", title="Names")
     numbers = tuple(report.problem(one) for one in here)
-    for occurrence, number in zip(others, numbers, strict=True):
+    # Its two results can each name another one of the problem's two.
+    for occurrence, number in zip(again, numbers, strict=True):
         report.save(home, [occurrence], "repeat", repeat_of=number)
+    report.save(about, [leo], "repeat", repeat_of=numbers[1])
 
     [problem] = confirmed_problems(report.conn, report.scan_id, CONTRAST)
     assert saved.id == problem.review_id == numbers[0]
     assert (problem.review_ids, problem.a11y_finding_ids) == (numbers, tuple(here))
     # A repeat of either result is a repeat of the element.
-    assert (problem.title, problem.repeats) == ("Names", {home: 2})
+    assert (problem.title, problem.repeats) == ("Names", {home: 1, about: 1})
+    rows = issues.list_issues(report.conn, report.scan_id)
+    counts = issues.review_counts(report.conn, report.scan_id, rows)
+    assert counts == {"to_report": 1, "repeats": 2, "not_checked": 0}
+
+
+@pytest.mark.parametrize(
+    ("other", "one_element"),
+    [
+        ({}, True),
+        ({"html_snippet": '<span  class="name">Partners</span>\n'}, True),
+        ({"html_snippet": '<span class="name">Rotary</span>'}, False),
+        ({"target_selector": "nav > a"}, False),
+        ({"revealed_state_key": "menu"}, False),
+        ({"rule_id": "link-name"}, False),
+    ],
+    ids=["nothing", "spaces", "code", "locator", "page state", "issue type"],
+)
+def test_two_results_are_of_one_element_unless_this_differs(
+    report: _Report, other: dict[str, str], one_element: bool
+) -> None:
+    """As the inspector decides what it shows once (``pageOccurrences`` in repeatGroups.ts)."""
+    home = report.page("Home")
+    first = report.flag(home, "Partners")
+    second = second_result(report.conn, first)
+    for column, value in other.items():
+        report.conn.execute(
+            f"UPDATE page_a11y_findings SET {column} = ? WHERE id = ?",  # noqa: S608
+            (value, second),
+        )
+    earlier, later = (report.save(home, [one], "report").id for one in (first, second))
+    said_again = {later: earlier} if one_element else {}
+    assert reviews_for_scan(report.conn, report.scan_id).doubles == said_again
+    # A list can answer one of the two on its own. Then they do not say the same.
+    report.set_status(second, "false_positive")
+    assert reviews_for_scan(report.conn, report.scan_id).doubles == {}
 
 
 def test_a_long_list_keeps_the_latest_and_each_one_that_is_repeated(

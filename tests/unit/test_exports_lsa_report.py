@@ -35,7 +35,12 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.workbook import Workbook
 from PIL import Image
-from support.rich_scan import dom_finding, seed_rich_reviews, seed_rich_scan
+from support.rich_scan import (
+    dom_finding,
+    second_result,
+    seed_rich_reviews,
+    seed_rich_scan,
+)
 from support.sheet_calc import Calculator
 from support.xlsx_fingerprint import fingerprint_diff, fingerprint_xlsx
 from support.xlsx_pictures import PlacedPicture, pictures_in
@@ -1267,6 +1272,60 @@ def test_each_problem_has_its_title_and_its_own_repeats(tmp_db: sqlite3.Connecti
         "3. Real problems, the same as one already confirmed. Each is counted at the one it "
         "repeats, where a person said which."
     )
+
+
+def test_an_element_with_two_results_is_one_place_and_one_repeat(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """Alfa can record two elements deep in a page alike. The inspector and the ITS
+    technical review take them for one. They were two places here (2026-12-24)."""
+    scan_id, numbers = _links_with_problems(tmp_db)
+    one_result_each = _render(tmp_db, scan_id)
+    menu, page_id = tmp_db.execute(
+        "SELECT id, page_id FROM occurrence_reviews WHERE a11y_finding_id = ?", (numbers["Menu"],)
+    ).fetchone()
+    seconds = {}
+    answers: dict[str, dict[str, Any]] = {
+        "Menu": {"decision": "report"},
+        "News": {"decision": "repeat", "repeat_of": menu},
+    }
+    for words, answer in answers.items():
+        seconds[words] = second_result(tmp_db, numbers[words])
+        # As the inspector does: one answer, for every result on the element.
+        save_review(
+            tmp_db,
+            scan_id=scan_id,
+            page_id=page_id,
+            a11y_finding_ids=[numbers[words], seconds[words]],
+            page_image_ids=[],
+            notes=None,
+            **answer,
+        )
+    diff = fingerprint_diff(
+        fingerprint_xlsx(one_result_each),
+        fingerprint_xlsx(_render(tmp_db, scan_id)),
+        labels=("one result each", "two results"),
+    )
+    assert not diff, "\n".join(diff)
+    counts = issues.review_counts(tmp_db, scan_id, issues.list_issues(tmp_db, scan_id))
+    assert (counts["to_report"], counts["repeats"]) == (4, 3)
+    assert len(its_review._collect_rows(tmp_db, scan_id)) == 4
+
+    # It is open while one of its results is, and keeps its title and notes.
+    tmp_db.execute("UPDATE occurrence_reviews SET notes = 'Too short.' WHERE id = ?", (menu,))
+
+    def close(finding_id: int) -> list[dict[str, Any]]:
+        tmp_db.execute(
+            "UPDATE page_a11y_findings SET status = 'remediated' WHERE id = ?", (finding_id,)
+        )
+        return _agent(_book(_render(tmp_db, scan_id)))
+
+    one_closed, both_closed = close(numbers["Menu"]), close(seconds["Menu"])
+    assert len(one_closed) == len(both_closed) == 4
+    columns = ("occurrence_id", "status", REVIEWER_TITLE, REVIEWER_NOTES, "occurrence_repeats")
+    said = ("Links in the menu", "Too short.", 2)
+    assert tuple(one_closed[0][name] for name in columns) == (seconds["Menu"], "New", *said)
+    assert tuple(both_closed[-1][name] for name in columns) == (numbers["Menu"], "Fixed", *said)
 
 
 def test_a_repeat_that_names_no_problem_is_only_in_the_total(tmp_db: sqlite3.Connection) -> None:

@@ -1200,7 +1200,7 @@ export interface ConfirmedProblem {
   colors: MeasuredColors | null;
   a11y_finding_ids: number[];
   page_image_ids: number[];
-  /** How many occurrences are marked as its repeats, by the ID of their page. */
+  /** How many elements are marked as its repeats, by the ID of their page. */
   repeats: Record<string, number>;
 }
 

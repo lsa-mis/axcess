@@ -979,7 +979,8 @@ def review_counts(conn: sqlite3.Connection, scan_id: int, rows: list[IssueRow]) 
     ``to_report`` is what the Export panel's files list, so the panel can say
     how many there are before anyone downloads one. ``to_report`` and
     ``repeats`` count every review, those of an element's later pages
-    included (``repeat_finding_ids``), as the files do. ``not_checked``
+    included (``repeat_finding_ids``), as the files do. Two of the same element
+    on one page count once (``ScanReviews.doubles``). ``not_checked``
     counts an element once (:func:`elements_not_checked`), and an image at
     each place it is in. Those marked "not a problem" are checked, and have
     no count of their own: the files do not mention them, so neither does
@@ -987,7 +988,9 @@ def review_counts(conn: sqlite3.Connection, scan_id: int, rows: list[IssueRow]) 
     """
     reviews = reviews_for_scan(conn, scan_id)
     decisions = [
-        review.decision for review in (*reviews.findings.values(), *reviews.images.values())
+        review.decision
+        for review in (*reviews.findings.values(), *reviews.images.values())
+        if review.id not in reviews.doubles
     ]
     elements = sum(
         elements_not_checked(conn, row, reviews.findings) for row in rows if row.pipeline != "image"

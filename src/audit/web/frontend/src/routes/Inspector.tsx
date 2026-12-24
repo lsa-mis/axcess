@@ -1870,6 +1870,7 @@ export default function InspectorRoute() {
             occurrences={reviewedOccurrences(currentReviewElement)}
             answered={answered}
             facts={currentFacts}
+            sameAs={(key) => facts.get(key)?.same ?? key}
             problems={problems}
             elsewhere={
               confirmed.data?.which ?? (reviewedType === null ? "all" : confirmed.isError ? "failed" : "loading")
