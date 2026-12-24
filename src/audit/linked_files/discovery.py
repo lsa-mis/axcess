@@ -72,7 +72,8 @@ def _collapse(text: str | None) -> str:
 def find_links(body: bytes, base_url: str) -> list[FoundLink]:
     """Every link and embed in ``body``, in document order, bounded."""
     out: list[FoundLink] = []
-    for link in extract_links(body):
+    # Only a link's address and name are kept, so the text around it is not read.
+    for link in extract_links(body, ancestor_depth=0):
         url = resolve(base_url, link.href)
         if url is not None:
             out.append(FoundLink(url=url, how="link", text=link.accessible_name))

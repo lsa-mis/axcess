@@ -22,6 +22,7 @@ import {
   pageEvidencePath,
   Select,
   StatCard, StatusMessage } from "../components/ui";
+import StatusChangeMessage from "../components/StatusChangeMessage";
 import { withoutUserinfo } from "../components/ReportCrumb";
 import type {
   A11yRuleGroup,
@@ -35,6 +36,7 @@ import {
   Row,
   Table,
   TableBar,
+  TableFailed,
   TableHead,
   TableRegion,
   TableStatus,
@@ -227,8 +229,22 @@ function RuleGroupCard({
   const [open, setOpen] = useState(defaultOpen);
   // One table per rule, so the page is kept per card rather than in the URL.
   // A new row set (a status filter, a bulk update) starts it over.
-  const resetKey = useMemo(() => group.findings.map((f) => f.id).join(","), [group.findings]);
-  const paged = usePagedRows(group.findings, { local: true, resetKey });
+  const resetKey = useMemo(() => group.finding_ids.join(","), [group.finding_ids]);
+  const paged = usePagedRows(group.finding_ids, { local: true, resetKey });
+  // Loads only the rows on screen. With every row of every rule, a report of
+  // 145,258 occurrences was 193 MB, and the screen could be used after 3.6
+  // seconds, not 0.9 (measured 2026-12-24). Every id is here from the start,
+  // so the pager counts them all and "Change status of all" changes exactly
+  // those. Rejected: every row of a rule when its card opens, because one
+  // rule can have 50,005.
+  const rows = useQuery({
+    queryKey: ["a11y-by-rule", scanId, "rows", paged.pageRows],
+    queryFn: () => api.getA11yByRuleFindings(scanId, paged.pageRows),
+    // The old rows stay while the next page loads, and the pager waits, as on
+    // Pages visited (routes/PagesVisited.tsx): the table does not jump.
+    placeholderData: (previous, query) => query?.queryKey[1] === scanId ? keepPreviousData(previous) : undefined,
+    enabled: open,
+  });
 
   return (
     <Card className="overflow-hidden">
@@ -325,33 +341,46 @@ function RuleGroupCard({
           )}
 
           <RuleBulkBar
-            findingIds={group.findings.map((f) => f.id)}
+            findingIds={group.finding_ids}
             ruleId={group.rule_id}
           />
 
-          <PagedTable pagination={{ label: `${group.rule_id} occurrences`, noun: "occurrences", ...paged }}>
-            <TableRegion label={`${group.rule_id} occurrences table`}>
-              <Table caption={`${group.rule_id} occurrences`}>
-                <TableHead>
-                  <tr>
-                    <ColumnHeader>Page</ColumnHeader>
-                    <ColumnHeader>Element code (HTML)</ColumnHeader>
-                    <ColumnHeader>Status</ColumnHeader>
-                  </tr>
-                </TableHead>
-                <tbody>
-                  {paged.pageRows.map((f, index) => (
-                    <FindingRow
-                      key={f.id}
-                      finding={f}
-                      index={(paged.page - 1) * paged.pageSize + index}
-                      scanId={scanId}
-                      ruleId={group.rule_id}
-                    />
-                  ))}
-                </tbody>
-              </Table>
-            </TableRegion>
+          <PagedTable
+            pagination={{
+              label: `${group.rule_id} occurrences`,
+              noun: "occurrences",
+              ...paged,
+              disabled: rows.isPlaceholderData,
+            }}
+          >
+            {rows.isError ? (
+              <TableFailed noun="occurrences" />
+            ) : !rows.data ? (
+              <StatusMessage className="px-4 py-6 text-sm text-fg-muted">Loading occurrences…</StatusMessage>
+            ) : (
+              <TableRegion label={`${group.rule_id} occurrences table`} busy={rows.isPlaceholderData}>
+                <Table caption={`${group.rule_id} occurrences`}>
+                  <TableHead>
+                    <tr>
+                      <ColumnHeader>Page</ColumnHeader>
+                      <ColumnHeader>Element code (HTML)</ColumnHeader>
+                      <ColumnHeader>Status</ColumnHeader>
+                    </tr>
+                  </TableHead>
+                  <tbody>
+                    {rows.data.findings.map((f, index) => (
+                      <FindingRow
+                        key={f.id}
+                        finding={f}
+                        index={(paged.page - 1) * paged.pageSize + index}
+                        scanId={scanId}
+                        ruleId={group.rule_id}
+                      />
+                    ))}
+                  </tbody>
+                </Table>
+              </TableRegion>
+            )}
           </PagedTable>
         </div>
       )}
@@ -422,18 +451,22 @@ function RuleBulkBar({
 }) {
   const qc = useQueryClient();
   const [target, setTarget] = useState<FindingStatus>("reviewing");
+  // The ids go with the change: these are the ones the dialog named, and the
+  // list can be another by the time it is answered (a new filter, a reload).
   const mutation = useMutation({
-    mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
-      api.bulkSetA11yStatus(findingIds, next, rationale || undefined),
+    mutationFn: ({ ids, next, rationale }: { ids: number[]; next: FindingStatus; rationale: string }) =>
+      api.bulkSetA11yStatus(ids, next, rationale || undefined),
     onSuccess: () => decisionsChanged(qc),
   });
-  const onApply = () => {
-    const rationale = requestStatusRationale(
+  const onApply = async () => {
+    mutation.reset();
+    const rationale = await requestStatusRationale(
       target,
-      `all ${findingIds.length} occurrences of "${ruleId}"`,
+      `${findingIds.length === 1 ? "1 occurrence" : `all ${findingIds.length.toLocaleString()} occurrences`} of “${ruleId}”`,
+      findingIds,
     );
     if (rationale === null) return;
-    mutation.mutate({ next: target, rationale });
+    mutation.mutate({ ids: findingIds, next: target, rationale });
   };
 
   return (
@@ -451,17 +484,19 @@ function RuleBulkBar({
         type="button"
         variant="primary"
         onClick={onApply}
-        disabled={mutation.isPending || findingIds.length === 0}
+        busy={mutation.isPending}
+        disabled={findingIds.length === 0}
       >
         {mutation.isPending
           ? "Changing…"
-          : `Change status of all ${findingIds.length}`}
+          : `Change status of all ${findingIds.length.toLocaleString()}`}
       </Button>
-      {mutation.isSuccess && (
-        <StatusMessage as="span" className="text-xs text-fg-subtle">
-          Status changed for {mutation.data?.updated ?? 0}
-        </StatusMessage>
-      )}
+      <StatusChangeMessage
+        count={mutation.variables?.ids.length ?? 0}
+        noun="occurrence"
+        changing={mutation.isPending}
+        changed={mutation.data?.updated}
+      />
       {mutation.isError && (
         <span className="text-xs text-sev-critical" role="alert">
           {mutation.error instanceof Error

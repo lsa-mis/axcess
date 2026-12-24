@@ -94,6 +94,7 @@ def extract_links(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> list[
         # nothing than crash the per-page analyzer.
         return []
 
+    ancestor_texts: dict[object, str] = {}
     out: list[LinkRecord] = []
     for idx, anchor in enumerate(css_in_turn(tree, *_LINK_SELECTORS)):
         href_raw = link_attribute(anchor, "href")
@@ -112,13 +113,13 @@ def extract_links(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> list[
         name, source = _accessible_name(anchor)
         out.append(
             LinkRecord(
-                selector=_stable_selector(anchor, idx),
+                selector=_stable_selector_for(anchor, "a", idx),
                 href=href,
                 accessible_name=name,
                 accessible_name_source=source,
                 aria_label=anchor.attributes.get("aria-label"),
                 title=link_attribute(anchor, "title"),
-                ancestors=_ancestor_texts(anchor, depth=ancestor_depth),
+                ancestors=_ancestor_texts(anchor, depth=ancestor_depth, texts=ancestor_texts),
                 snippet=_truncated_html(anchor, limit=_SNIPPET_LIMIT),
             )
         )
@@ -190,7 +191,7 @@ def _find_by_id(start: Node, target_id: str) -> Node | None:
     return find_by_id(root, target_id)
 
 
-def _ancestor_texts(node: Node, *, depth: int) -> list[str]:
+def _ancestor_texts(node: Node, *, depth: int, texts: dict[object, str]) -> list[str]:
     """Collect collapsed text of up to ``depth`` ancestors, root-most last.
 
     SC 2.4.4 says a link's purpose can be derived from "the link text
@@ -200,38 +201,26 @@ def _ancestor_texts(node: Node, *, depth: int) -> list[str]:
     to disambiguate "read more" links. We collapse whitespace and
     truncate per ancestor so the prompt doesn't explode on
     document-length ancestors (e.g. <body>).
+
+    ``texts`` keeps what the caller's walk has read. Links beside each other
+    share their ancestors, and reading those again for every link stopped
+    the scan and the app window for minutes on a real page with over 2,000
+    links. It is keyed by ``mem_id``, the element's address in the parsed
+    tree. The node itself would be a slow key: selectolax compares two nodes
+    by writing out all their code.
     """
     out: list[str] = []
     cur = node.parent
     for _ in range(depth):
         if cur is None:
             break
-        text = _collapse(cur.text() or "")
+        text = texts.get(cur.mem_id)
+        if text is None:
+            text = texts[cur.mem_id] = _collapse(cur.text() or "")[:200]
         if text:
-            out.append(text[:200])
+            out.append(text)
         cur = cur.parent
     return out
-
-
-def _stable_selector(node: Node, ordinal: int) -> str:
-    """Construct a CSS selector the operator can paste into devtools.
-
-    Preference order: id → class chain → tag + ordinal. The ordinal
-    is the document-order index of *this* anchor (not "nth-of-type")
-    because the model sees the index in the input list and must be
-    able to map back. The actual UI doesn't depend on this selector
-    being unique; it's a hint for the human reviewer.
-    """
-    id_attr = node.attributes.get("id")
-    if id_attr:
-        return f"a#{id_attr}"
-    klass = node.attributes.get("class")
-    if klass:
-        # First class only, multi-class selectors get ugly in reports
-        # and the index is what actually disambiguates.
-        first = klass.split()[0]
-        return f"a.{first}[ord={ordinal}]"
-    return f"a[ord={ordinal}]"
 
 
 def _truncated_html(node: Node, *, limit: int) -> str:
@@ -283,6 +272,7 @@ def extract_headings(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> li
     except Exception:
         return []
 
+    ancestor_texts: dict[object, str] = {}
     out: list[HeadingRecord] = []
     for idx, node in enumerate(css_in_turn(tree, *_HEADING_SELECTORS)):
         text = _collapse(node.text() or "")
@@ -294,7 +284,7 @@ def extract_headings(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> li
                 level=_heading_level(node),
                 text=text,
                 following_text=_following_section_text(node),
-                ancestors=_ancestor_texts(node, depth=ancestor_depth),
+                ancestors=_ancestor_texts(node, depth=ancestor_depth, texts=ancestor_texts),
                 snippet=_truncated_html(node, limit=_SNIPPET_LIMIT),
             )
         )
@@ -336,7 +326,12 @@ def _following_section_text(node: Node) -> str:
 
 
 def _stable_selector_for(node: Node, tag_hint: str, ordinal: int) -> str:
-    """Like ``_stable_selector`` but for non-anchor elements.
+    """Name an element for the report, and for :func:`locate_ordinals`.
+
+    Preference order: id → first class → tag. Many elements share a class
+    or a tag, so those two end in ``ordinal``: the element's index in its
+    extractor's walk, not an "nth-of-type". First class only, because
+    multi-class selectors get ugly in reports.
 
     Uses the element's real tag (``node.tag``) when available so the hint
     reads naturally in a report (``h2#intro`` rather than ``a#intro``).
@@ -345,9 +340,10 @@ def _stable_selector_for(node: Node, tag_hint: str, ordinal: int) -> str:
     id_attr = node.attributes.get("id")
     if id_attr:
         return f"{tag}#{id_attr}"
-    klass = node.attributes.get("class")
-    if klass:
-        return f"{tag}.{klass.split()[0]}[ord={ordinal}]"
+    # ``class=" "`` is a class attribute that names no class.
+    classes = (node.attributes.get("class") or "").split()
+    if classes:
+        return f"{tag}.{classes[0]}[ord={ordinal}]"
     return f"{tag}[ord={ordinal}]"
 
 

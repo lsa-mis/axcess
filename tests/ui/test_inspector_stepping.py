@@ -9,6 +9,7 @@ range.
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import re
 import sqlite3
@@ -55,7 +56,7 @@ async def _tab_into_code(page: Any) -> None:
     await page.keyboard.press("Tab")
 
 
-def _seed(db_path: Path, scan_id: int) -> int:
+def _seed(db_path: Path, scan_id: int, capture: str = CAPTURE) -> int:
     """Give a page the capture and one finding per input; returns the page id."""
     conn = connect(db_path)
     conn.row_factory = sqlite3.Row
@@ -65,7 +66,7 @@ def _seed(db_path: Path, scan_id: int) -> int:
         ).fetchone()
         conn.execute(
             "UPDATE pages SET rendered_html = ? WHERE id = ?",
-            (gzip.compress(CAPTURE.encode()), page["id"]),
+            (gzip.compress(capture.encode()), page["id"]),
         )
         for n in (1, 2, 3):
             conn.execute(
@@ -144,6 +145,47 @@ async def test_previous_and_next_step_through_the_rendered_page(
         assert not violations, _render_violations(violations)
     finally:
         await page.context.close()
+
+
+async def test_a_step_taken_while_the_saved_copy_loads_is_kept(
+    seeded_db: tuple[Path, Path, int],
+    live_server: tuple[str, int],
+    new_page: Any,
+) -> None:
+    """The box went back to the first element once the copy's pictures had loaded.
+
+    The count and Manual review stayed on the one that was stepped to, so an
+    answer could be saved for an element that was not the one shown.
+    """
+    db_path, _, _ = seeded_db
+    base, scan_id = live_server
+    page_id = _seed(db_path, scan_id, CAPTURE.replace("</body>", '<img src="late.png"></body>'))
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    stepped = asyncio.Event()
+
+    async def late(route: Any) -> None:
+        await stepped.wait()
+        await route.fulfill(status=404)
+
+    await page.route("**/late.png", late)
+    await page.goto(f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue={ISSUE_KEY}")
+    group = page.get_by_role("group", name="Flagged elements", exact=True)
+    box = page.frame_locator("iframe[title^='Saved copy']").locator("[data-axcess-current]")
+    loaded = """() => {
+        const copy = document.querySelector("iframe[title^='Saved copy']").contentDocument;
+        return copy.readyState === "complete" && copy.querySelector("[data-axcess-current]");
+    }"""
+
+    await group.get_by_role("button", name="Next element").click()
+    await playwright_async.expect(box).to_have_id("field-2")
+    stepped.set()
+    await page.wait_for_function(loaded)
+    await page.wait_for_timeout(300)
+
+    await playwright_async.expect(box).to_have_id("field-2")
+    await playwright_async.expect(group.get_by_role("status")).to_contain_text(
+        "Flagged element 2 of 3"
+    )
 
 
 async def test_the_page_code_view_sets_the_current_element_apart(

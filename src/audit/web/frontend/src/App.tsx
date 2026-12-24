@@ -25,6 +25,7 @@ import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import AppShell from "./components/AppShell";
 import ProtectedReportGate from "./components/ProtectedReportGate";
 import AiWelcomeGate from "./components/AiWelcomeGate";
+import StatusReasonDialog from "./components/StatusReasonDialog";
 import { StatusMessage } from "./components/ui";
 
 const A11yRoute = lazy(() => import("./routes/A11y"));
@@ -137,6 +138,9 @@ export default function App() {
         </Routes>
       </Suspense>
       </AiWelcomeGate>
+      {/* Opens over whichever screen is about to save a status (its comment
+          says why there is one, and here). */}
+      <StatusReasonDialog />
     </AppShell>
   );
 }

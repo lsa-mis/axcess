@@ -64,8 +64,8 @@ def test_mixed_alfa_outcomes_have_distinct_api_groups_and_details(
         if group["pipeline"] == "alfa" and group["rule_id"] == "sia-r-api-mixed"
     ]
     assert [group["outcome_group"] for group in groups] == ["failed", "cant_tell"]
-    assert [finding["id"] for finding in groups[0]["findings"]] == [finding_ids["failed"]]
-    assert [finding["id"] for finding in groups[1]["findings"]] == [finding_ids["cant_tell"]]
+    assert groups[0]["finding_ids"] == [finding_ids["failed"]]
+    assert groups[1]["finding_ids"] == [finding_ids["cant_tell"]]
 
     issue_response = client.get(f"/api/scans/{scan_id}/issues")
     assert issue_response.status_code == 200
