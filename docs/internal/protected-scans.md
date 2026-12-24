@@ -332,6 +332,12 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
    `audit protected-companion pair` and `audit protected-companion run` remain
    compatible aliases for installations that already use the main Axcess CLI.
 
+   Install the same version of Axcess on the service and on the auditor's
+   computer. The service sends its `COMPANION_VERSION`
+   (`src/audit/protected/models.py`) with the work, and the companion starts only
+   when its own is the same. So a companion from before 2026-12-24 gets no scan:
+   it would open links that sign out, delete or remove.
+
 5. Complete the application sign-in and MFA yourself in the visible browser.
    When the browser has returned to an approved application origin, press
    Enter in the terminal. Do not paste a password, OTP, passkey, or recovery
@@ -412,6 +418,12 @@ address it had checked. It was removed in October 2026: it tried one address
 at a time with a 15-second wait each, with no switch from IPv6 to IPv4, so
 sign-in pages behind a full-tunnel VPN loaded very slowly or not at all. The
 note at the top of `src/audit/protected/egress.py` records the tradeoff.
+
+The companion leaves out the same links as the app's own scans
+(`url_policy.link_refusal`): an address with `/logout`, `/sign-out`, `/delete`,
+`/remove` or the like in it, and one that names a document, such as a PDF or a
+Word file. A link that changes something under another word, such as
+`?action=delete`, is still opened.
 
 Downloads, service workers, and WebSockets are blocked in both phases. Popups
 are kept during sign-in, because single sign-on often opens one, and closed

@@ -34,6 +34,7 @@ from audit.protected.crypto import ProtectedVault
 from audit.protected.egress import EgressViolation, ProtectedEgressPolicy
 from audit.protected.export import ProtectedExportError, render_redacted_protected_report
 from audit.protected.models import (
+    COMPANION_VERSION,
     WCAG_SC,
     AgentEnrollmentCreate,
     CompanionEvent,
@@ -851,6 +852,7 @@ def build_protected_router(
             # and the companion refuses a field that the record does not have
             # (``CompanionWork``): until 2026-12-24 no hosted scan could start.
             "protection": jsonable_encoder(record),
+            "companion_version": COMPANION_VERSION,
         }
 
     @router.post("/agents/{enrollment_id}/heartbeat")

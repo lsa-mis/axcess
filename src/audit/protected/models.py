@@ -479,6 +479,17 @@ class ProtectedAuditEvent(BaseModel):
         return value
 
 
+#: A companion takes work only from a service that has this same number. Raise it
+#: for an event that is new in ``CompanionEvent``, because an older service refuses
+#: that event, which ends the scan. Raise it too when an older companion must not
+#: scan any more.
+#:
+#: 2 (2026-12-24): the companion leaves out the links that
+#: ``url_policy.link_refusal`` names. One from before opens delete links as the
+#: person who signed in. It does not know this field, so it refuses the work.
+COMPANION_VERSION = 2
+
+
 class CompanionEvent(Enum):
     """Every event a paired companion can report. Both sides use this one list.
 
