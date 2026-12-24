@@ -105,6 +105,8 @@ _RUN_RULE = """async ([rule, locator]) => {
             count = -1;
         }
     }
+    // Read before the rule runs: the page can load an axe-core of its own meanwhile.
+    const version = window.axe.version;
     const result = await window.axe.run(document, {
         runOnly: { type: 'rule', values: [rule] },
         resultTypes: ['violations', 'incomplete'],
@@ -115,7 +117,7 @@ _RUN_RULE = """async ([rule, locator]) => {
         saved: saved !== null && n.element === saved,
     })));
     return {
-        version: window.axe.version,
+        version,
         status: performance.getEntriesByType('navigation')[0]?.responseStatus,
         count,
         failing: nodes(result.violations),
@@ -321,13 +323,12 @@ async def run(args: argparse.Namespace) -> int:
                     viewport=checks["viewport"], service_workers="block"
                 ) as page:
                     response = await page.goto(url, wait_until="load", timeout=limit)
+                    # As long as the scan waits, however short --timeout is: a page checked
+                    # sooner can pass before the problem is on it.
                     with suppress(Exception):  # some pages never stop asking for more
-                        await page.wait_for_load_state(
-                            "networkidle", timeout=min(_NETWORK_MAX_MS, limit)
-                        )
-                    longest = min(_SETTLE_MAX_MS, limit // 2)
-                    settle = {"quietMs": _SETTLE_QUIET_MS, "maxMs": longest}
-                    await evaluate(page, _SETTLE_JS, settle, limit)
+                        await page.wait_for_load_state("networkidle", timeout=_NETWORK_MAX_MS)
+                    settle = {"quietMs": _SETTLE_QUIET_MS, "maxMs": _SETTLE_MAX_MS}
+                    await evaluate(page, _SETTLE_JS, settle, _SETTLE_MAX_MS + limit)
                     await evaluate(page, axe_source, None, limit)
                     wanted = [place["rule"], None if whole_page else place["locator"]]
                     outcome = await evaluate(page, _RUN_RULE, wanted, limit)

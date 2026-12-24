@@ -249,6 +249,47 @@ def test_a_different_axe_core_version_is_not_checked(
     assert "axe-core 0.0.1, the brief names" in done.stdout
 
 
+# A page that loads an axe-core of its own while the rule runs, as a site can that
+# its developers test with axe-core. (axe-core sets ``window.axe`` first, then ``run``.)
+_OWN_AXE = """<!doctype html><html lang="en"><title>Shelf</title><script>
+let axe;
+Object.defineProperty(window, "axe", {
+    get: () => axe,
+    set: (added) => {
+        let run;
+        Object.defineProperty(added, "run", {
+            set: (given) => { run = given; },
+            get: () => async (...asked) => {
+                const result = await run(...asked);
+                axe = { version: "VERSION" };
+                return result;
+            },
+        });
+        axe = added;
+    },
+});
+</script><img alt="A shop by the sea" src="assets/cover.png"></html>"""
+
+
+def test_the_version_is_the_one_of_the_axe_core_that_ran(
+    tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str]
+) -> None:
+    """PR #130 review: another axe-core on the page could lend its version to it."""
+    root, origin = site
+    brief = _brief(tmp_db)
+    work = _agent(tmp_path, brief)
+    version = axcess_check.load_checks(brief)["axe_version"]
+    bundle = DEFAULT_AXE_BUNDLE.read_text(encoding="utf-8")
+    (work / "axe.min.js").write_text(bundle.replace(f'"{version}"', '"0.0.1"'), encoding="utf-8")
+    (root / "index.html").write_text(_OWN_AXE.replace("VERSION", version), encoding="utf-8")
+    place = _place(axcess_check.load_checks(brief), "image-alt", "index.html")
+
+    code, out = _run(work, origin, place)
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert "axe-core 0.0.1, the brief names" in out
+
+
 def _agent(tmp_path: Path, brief: str) -> Path:
     """The folder an agent saves the brief, the script and axe-core in."""
 
@@ -470,6 +511,22 @@ def test_a_page_that_fills_itself_in_is_checked_when_it_is_full(
     assert "PASSED check 1.3 (image-alt)" in out
 
     code, out = _run(work, origin, "1.1", "--whole-page")
+    assert code == axcess_check.FAILED, out
+
+
+def test_a_short_timeout_does_not_check_a_page_too_soon(
+    tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str]
+) -> None:
+    """PR #130 review: it cut the wait too, and the page passed before its image was there."""
+    root, origin = site
+    brief, (first, *_) = _on_three_pages(tmp_db, "image-alt", "img")
+    work = _agent(tmp_path, brief)
+    late = _NEVER_QUIET.replace("}, 300));", "}, 1800));")
+    assert late != _NEVER_QUIET
+    (root / first).write_text(late, encoding="utf-8")
+
+    code, out = _run(work, origin, "1.1", "--whole-page", "--timeout", "1")
+
     assert code == axcess_check.FAILED, out
 
 
