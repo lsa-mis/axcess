@@ -84,7 +84,7 @@ Click-Through operated 12 of 16 control(s) across 2 page(s), reaching 5 page sta
 
 - 1 page(s) hit a bound before every control was operated, so their page states opened by clicking are partially tested. They are listed below.
 - Hover-only content, gestures, operating-system menus, closed shadow DOM, cross-origin embeds, and states with no observable DOM change are outside what Click-Through can reach and still require manual testing.
-- Click-Through findings are not yet compared across scans. If one is absent from a later report, confirm the fix directly, absence is not proof of repair.
+- If a problem behind a click is absent from a later report, confirm the fix directly, absence is not proof of repair.
 
 **Pages where the sweep stopped early**
 

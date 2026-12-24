@@ -190,12 +190,12 @@ class InteractionCoverage:
             "cross-origin embeds, and states with no observable DOM change are outside "
             f"what {CLICK_THROUGH} can reach and still require manual testing."
         )
-        # Stated wherever Click-Through numbers appear: the rescan comparison comes
-        # from the image pipeline only, so a click-revealed barrier missing from
-        # a later scan is not evidence that anyone fixed it.
+        # Stated wherever Click-Through numbers appear: a later scan can stop
+        # before the same click, so a click-revealed barrier missing from it is
+        # not evidence that anyone fixed it.
         out.append(
-            f"{CLICK_THROUGH} findings are not yet compared across scans. If one is absent "
-            "from a later report, confirm the fix directly, absence is not proof of repair."
+            "If a problem behind a click is absent from a later report, confirm the fix "
+            "directly, absence is not proof of repair."
         )
         return out
 
