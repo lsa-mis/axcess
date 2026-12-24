@@ -95,13 +95,15 @@ PAUSE_CONTROL_JS = r"""
     'anhalten|stoppen|arr[êe]ter|pausar|detener|parar|ferma|interrompi|pauzeren|pausera|stoppa|' +
     'pys[äa]yt[äa]|keskeyt[äa]|tauko|zatrzymaj|wstrzymaj');
   // About a sound. Only some of these say that it can be stopped or turned down:
-  // "Unmute" (or "Un-mute"), "Volume up", "Play audio" and "Sound" do not.
+  // "Unmute" (or "Un-mute"), "Volume up", "Play audio" and "Sound" do not. A slider
+  // goes both ways, whatever its name says.
   const SOUND = letters('mute|unmute|sound|audio|music|volume');
-  const QUIETS = letters('(?<!un[- ])mute|volume');
-  const LOUDER = letters('up|louder|increase|raise');
+  const MUTES = letters('(?<!un[- ])mute');
+  const VOLUME = letters('volume');
+  const LOUDER = letters('up|louder|increase|raise|on|unmute|un[- ]mute');
   const OFF = letters('off');
-  const quiets = says => (QUIETS.test(says) && !LOUDER.test(says)) ||
-    (OFF.test(says) && SOUND.test(says));
+  const quiets = (says, slider) => MUTES.test(says) || (OFF.test(says) && SOUND.test(says)) ||
+    (VOLUME.test(says) && (slider || !LOUDER.test(says)));
   // What a name must say, next to pause or stop, to be about a video: one of
   // these, or nothing else at all ("Pause", "Play/Pause"). "Pause slideshow" and
   // "Pause announcements" are about something else.
@@ -111,23 +113,30 @@ PAUSE_CONTROL_JS = r"""
     'to', 'and', 'or', 'the', 'this', 'button'];
   const aboutVideo = name => VIDEO.test(name) || name.toLowerCase().split(/[^\p{L}\p{N}]+/u)
     .every(word => !word || BARE.includes(word) || STOPS.test(word));
-  // These only talk about stopping: "How to pause the video", "Stop-motion films".
-  const TALKS = letters('how|why|learn|watch|see|view|about|do|don|not|never|stop[- ]motion');
+  // A name that only talks about stopping: "How to pause the video", "Stop-motion films",
+  // a question. The weaker words do so before "pause" ("About the pause button"). After it
+  // they say what it pauses: "Pause video: aerial view of the campus". After "stop" they
+  // may not: "First stop: watch the video".
+  const TALKS = letters('how|why|learn|help|stop-motion|stop motion(?= \\p{L})');
+  const MAY_TALK = letters('watch|see|view|about|do|don|not|never');
+  const PAUSE = letters('pause');
+  const talks = text => text.includes('?') || TALKS.test(text) ||
+    MAY_TALK.test(text.split(PAUSE)[0]);
   // A slideshow, as pages call one in a name, a class, an id or a label.
   const SLIDES = /carousel|slider|slides|slide[ -]show|swiper|slick|splide|marquee|(?<!s)ticker/i;
   // The name a page gives the media itself. Not its text, which is for browsers
   // that cannot play it.
   const titleOf = media => labelledBy(media) || squash(media.getAttribute('aria-label')) ||
     squash(media.getAttribute('title'));
-  const words = s => ` ${s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `;
-  const saysItsName = (text, media) => {
-    const title = words(titleOf(media));
-    return title.trim() !== '' && words(text).includes(title);
+  // What a name says besides that: "Pause the" of "Pause the product walkthrough".
+  // The video's own name can hold any word, and be a question ("Why we work here?").
+  const besides = (text, media) => {
+    const own = titleOf(media).split(/[^\p{L}\p{N}?]+/u).filter(Boolean)
+      .map(word => word.replaceAll('?', '\\?')).join('[^\\p{L}\\p{N}?]+');
+    return own ? text.replace(
+      new RegExp('(?<![\\p{L}\\p{N}])' + own + '(?![\\p{L}\\p{N}])', 'giu'), ' ') : text;
   };
-  // What a name says besides that: "pause the" of "Pause the product walkthrough".
-  // The video's own name can hold any word ("How we work").
-  const besides = (text, media) => saysItsName(text, media)
-    ? words(text).split(words(titleOf(media))).join(' ') : text;
+  const saysItsName = (text, media) => besides(text, media) !== text;
   // A button that starts and stops can keep one name, whatever the video does.
   // "Toggle navigation" is a menu.
   const MAY_STOP = new RegExp('(^|[^a-z])((auto)?play|playback|resume|un[- ]?pause)([^a-z]|$)|' +
@@ -226,15 +235,19 @@ PAUSE_CONTROL_JS = r"""
     const isAudio = media.tagName === 'AUDIO';
     // A slider can set a sound's volume. One that says something else ("Seek") is
     // not for that.
-    if (el.matches(SLIDER) && !(isAudio && (wordless || SOUND.test(says)))) return undefined;
-    const stops = STOPS.test(main) || (isAudio && quiets(main));
+    const slider = el.matches(SLIDER);
+    if (slider && !(isAudio && (wordless || SOUND.test(says)))) return undefined;
+    const stops = STOPS.test(main) || (isAudio && quiets(main, slider));
     const hints = STOPS.test(says) || (isAudio && SOUND.test(says));
     const names = text => VIDEO.test(text) || saysItsName(text, media);
     const face = faces(el).find(seen);
     // Wherever it is and whatever it points to, it may be for help text or a slideshow.
-    const rest = besides(name, media) + ' ' + besides(title, media);
-    const other = showsMore(el) || TALKS.test(rest) ? 'shows'
-      : SLIDES.test(rest) ? 'subject' : null;
+    const rest = [name, title].map(text => besides(text, media));
+    // The "slider" of a sound's volume is no slideshow.
+    const topic = isAudio && VOLUME.test(says)
+      ? rest.join(' ').replace(/slider/gi, '') : rest.join(' ');
+    const other = showsMore(el) || rest.some(talks) ? 'shows'
+      : SLIDES.test(topic) ? 'subject' : null;
     if (targets.includes(media) && stops) {
       return !face ? 'hidden' : !reachable(el) ? 'keyboard' : other;
     }

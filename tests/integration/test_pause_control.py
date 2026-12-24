@@ -448,6 +448,12 @@ WRITTEN = [
         ["shows"],
         id="points to the video, and the name is about help text",
     ),
+    pytest.param(
+        _hero("", video='id="v" autoplay muted')
+        + '<button aria-controls="v">Pause the tour about our history</button>',
+        ["clear"],
+        id="points to the video, and the name says what it is about",
+    ),
     # --- on or beside the video
     pytest.param(
         _hero("") + _button("Pause", style="margin:60px"), ["clear"], id="60 pixels under"
@@ -576,6 +582,19 @@ WRITTEN = [
         id="the same, with the name in the title too",
     ),
     pytest.param(
+        _hero(_button("Pause Why work here?"), video='autoplay muted title="Why work here?"'),
+        ["clear"],
+        id="a video whose name is a question",
+    ),
+    pytest.param(
+        _hero(
+            _button("Comment arrêter la vidéo Product walkthrough ?"),
+            video='autoplay muted aria-label="Product walkthrough"',
+        ),
+        ["shows"],
+        id="a question that holds the video's name",
+    ),
+    pytest.param(
         _hero(_button("Pause video of our campus"), video='autoplay muted title="Video"'),
         ["clear"],
         id="a video that is called Video",
@@ -583,6 +602,29 @@ WRITTEN = [
     pytest.param(
         _hero(_button("How to pause the video")), ["shows"], id="a button that opens help text"
     ),
+    pytest.param(
+        _hero(_button("Comment arrêter la vidéo ?")), ["shows"], id="a question, in French"
+    ),
+    pytest.param(
+        _hero(_button("Pause video: how it works")), ["shows"], id="how it works, after pause"
+    ),
+    pytest.param(_hero(_button("Pause video help")), ["shows"], id="help, after pause"),
+    pytest.param(
+        _hero(_button("Pause video: aerial view of the campus")),
+        ["clear"],
+        id="the name says what the video shows",
+    ),
+    pytest.param(
+        _hero(_button("First stop: watch the video")), ["shows"], id="the first stop of a tour"
+    ),
+    pytest.param(
+        _hero(_button("Menopause: watch the stop smoking video")),
+        ["shows"],
+        id="a word that ends with pause",
+    ),
+    pytest.param(_hero(_button("Stop motion")), ["clear"], id="Stop motion"),
+    pytest.param(_hero(_button("Stop motion films")), ["shows"], id="Stop motion films"),
+    pytest.param(_hero(_button("Stop-motion")), ["shows"], id="Stop-motion"),
     pytest.param(_hero(_button("Stop 5")), ["subject"], id="the fifth stop of a tour"),
     pytest.param(
         _hero(f'<div class="swiper">{_button("Pause")}</div>'),
@@ -619,6 +661,11 @@ WRITTEN = [
         _hero(_button("Pause", 'title="Pause slideshow"')),
         ["subject"],
         id="the title is about a slideshow",
+    ),
+    pytest.param(
+        _hero(_button("Pause", 'title="About the pause button"')),
+        ["shows"],
+        id="the title is about help text",
     ),
     pytest.param(
         _hero(_button("&#10074;&#10074;", 'title="Pause video"')),
@@ -703,6 +750,16 @@ WRITTEN = [
         id="sound with a button that says Un-mute",
     ),
     pytest.param(
+        '<audio id="a" autoplay></audio><button aria-controls="a">Unmute volume</button>',
+        ["name"],
+        id="sound with a button that says Unmute volume",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio><button aria-controls="a">Turn the volume on</button>',
+        ["name"],
+        id="sound with a button that turns it on",
+    ),
+    pytest.param(
         '<audio id="a" autoplay></audio>'
         '<button aria-controls="a" aria-label="Unmute" title="Mute">M</button>',
         ["name"],
@@ -735,6 +792,24 @@ WRITTEN = [
         ' aria-label="Volume" aria-valuenow="5" style="width:90px;height:20px"></div>',
         ["clear"],
         id="sound with a volume slider made of a div",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio>'
+        '<input type="range" aria-controls="a" aria-label="Volume slider">',
+        ["clear"],
+        id="sound with a slider that says it is one",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio>'
+        '<input type="range" aria-controls="a" aria-label="Volume up/down">',
+        ["clear"],
+        id="sound with a slider that says up and down",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio>'
+        '<input type="range" aria-controls="a" aria-label="Carousel volume slider">',
+        ["subject"],
+        id="sound with a slider for the volume of a slideshow",
     ),
     pytest.param(
         '<audio autoplay></audio><input type="range" aria-label="Volume">',
