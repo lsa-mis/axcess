@@ -33,6 +33,7 @@ from audit.config import Settings
 from audit.db import repo
 from audit.db.schema import connect
 from audit.protected.crypto import DeterministicLocalKms, ProtectedVault
+from audit.protected.models import COMPANION_VERSION, COMPANION_VERSION_HEADER
 
 from .conftest import through
 
@@ -809,7 +810,8 @@ def test_pairing_is_one_time_hashed_and_mtls_is_bound_to_the_exact_scan(
             method="GET",
             path=work_path_a,
             fingerprint=fingerprint_a,
-        ),
+        )
+        | {COMPANION_VERSION_HEADER: str(COMPANION_VERSION)},
     )
     assert granted_work.status_code == 200
     assert granted_work.json()["scan_id"] == scan_a
@@ -972,7 +974,8 @@ def test_agent_proxy_attestation_is_single_use_and_binds_exact_body(
             method="GET",
             path=work_path,
             fingerprint=fingerprint,
-        ),
+        )
+        | {COMPANION_VERSION_HEADER: str(COMPANION_VERSION)},
     )
     assert work.status_code == 200, work.text
     heartbeat_path = f"/api/agents/{enrollment['enrollment_id']}/heartbeat"
@@ -1692,7 +1695,8 @@ def test_companion_cannot_reopen_terminal_work_or_create_protected_exports(
             method="GET",
             path=work_path,
             fingerprint=fingerprint,
-        ),
+        )
+        | {COMPANION_VERSION_HEADER: str(COMPANION_VERSION)},
     )
     assert work.status_code == 409
     assert "secure" not in work.text

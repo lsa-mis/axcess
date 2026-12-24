@@ -19,6 +19,8 @@ import type {
   LinkedFileRefKind,
   LinkedFileStatus,
   LinkedFileType,
+  ProtectedAiOffReason,
+  ProtectedPageLeftOutReason,
   ReviewCounts,
   ReviewDecision,
   ReviewLane,
@@ -446,6 +448,27 @@ export const CHECK_LABEL: Record<DetectionPipeline, string> = {
   semantic: "AI review",
   image: "Image text check",
   protected_image: "Image text check",
+};
+
+/** The heading over what a hosted sign-in scan could not check (`leftOutLines` in labels.ts). */
+export const LEFT_OUT_TITLE = "What this scan could not check";
+
+/**
+ * Why a hosted sign-in scan could not check a page. Each reads the same after
+ * a count and on its own, for one page and for many: "1 too large", "3 pages
+ * could not be checked: too large."
+ */
+export const PAGE_LEFT_OUT_REASON: Record<ProtectedPageLeftOutReason, string> = {
+  rendered_content_too_large: "too large",
+  page_stopped_answering: "crashed or stopped answering",
+  error_status: "answered with an error",
+  not_html: "opened a file instead of a web page",
+};
+
+/** Why the image text check of a hosted sign-in scan had no AI help. */
+export const AI_OFF_REASON: Record<ProtectedAiOffReason, string> = {
+  socket_unavailable: "the helper app found no private AI service on its computer",
+  loopback_required: "the helper app uses only an AI service on its own computer",
 };
 
 /**
