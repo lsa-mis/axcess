@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from audit.scan_defaults import SCAN_DEFAULTS
 
 from .test_accessibility_axe import _open_scan_groups, _render_violations, _run_axe
 from .test_new_scan_form import _BROWSER_NAME, _TYPED_NAME, _insert_scan
+from .test_new_scan_sign_in import _open_sign_in_through_the_api
 
 pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 playwright_async = pytest.importorskip("playwright.async_api")
@@ -43,6 +45,25 @@ async def _back(page: Any) -> None:
     await page.go_back()
     await expect(page.get_by_role("heading", level=1)).to_have_text("New scan")
     await expect(_address(page)).to_be_visible()
+
+
+def _report(db: Path, site: str, **settings: Any) -> int:
+    """A stopped report to scan again. Its own setting: 4 clicks deep."""
+    from audit.crawler.orchestrator import CrawlConfig
+
+    config = CrawlConfig(seed_url=site, max_depth=4, **settings)
+    return _insert_scan(db, seed_url=site, config=config, status="interrupted")
+
+
+async def _waiting_sign_in_comes_late(page: Any) -> None:
+    """New scan asks for it before it shows a form. The page has focus, and a report's
+    settings are there, by the time of the answer."""
+
+    async def late(route: Any) -> None:
+        await asyncio.sleep(0.2)
+        await route.continue_()
+
+    await page.route("**/api/local-sign-ins/current", late)
 
 
 async def test_back_returns_to_the_form_as_it_was_left(
@@ -86,14 +107,8 @@ async def test_back_returns_to_the_form_as_it_was_left(
     await page.get_by_role("link", name="Start a new scan").first.click()
     await expect(_address(page)).to_have_value("")
     await expect(checks).to_have_attribute("aria-expanded", "false")
-
     # Back to it, with no group open: in a small window the box is out of sight here too.
-    # The form waits for this answer, so it comes after the page has focus.
-    async def later(route: Any) -> None:
-        await asyncio.sleep(0.2)
-        await route.continue_()
-
-    await page.route("**/api/local-sign-ins/current", later)
+    await _waiting_sign_in_comes_late(page)
     await _leave(page)
     await _back(page)
     await expect(page.locator("#main")).to_be_focused()
@@ -238,12 +253,9 @@ async def test_back_to_a_tab_does_not_bring_the_other_ones_address(
 async def test_the_settings_of_a_report_to_scan_again_come_first(
     live_server: tuple[str, int], seeded_db: tuple[Any, Any, int], new_page: Any
 ) -> None:
-    from audit.crawler.orchestrator import CrawlConfig
-
     base, _ = live_server
     site = "https://recover.example.test/docs/"
-    config = CrawlConfig(seed_url=site, max_depth=4)
-    scan_id = _insert_scan(seeded_db[0], seed_url=site, config=config, status="interrupted")
+    scan_id = _report(seeded_db[0], site)
     page = await new_page(viewport={"width": 1280, "height": 900})
     arrived = asyncio.Event()
 
@@ -268,15 +280,16 @@ async def test_the_settings_of_a_report_to_scan_again_come_first(
     await expect(_depth(page)).to_have_value("4")
 
     # The other tab has its own defaults, so nothing there is about the report's.
+    await _depth(page).fill("6")
     await sign_in.click()
     await expect(sign_in).to_have_attribute("aria-selected", "true")
     await expect(page.get_by_text(re.compile("settings from scan"))).to_have_count(0)
-    # Back: still there, as the text above the form says.
+    # Back: as the text above the form says, with what the reader changed.
     await page.go_back()
     await expect(copied).to_be_visible()
-    await expect(_depth(page)).to_have_value("4")
+    await expect(_depth(page)).to_have_value("6")
 
-    # What the reader does after that stays, "Reset to default settings" too.
+    # "Reset to default settings" stays too.
     await page.get_by_role("button", name="Reset to default settings").click()
     await _leave(page)
     await _back(page)
@@ -301,12 +314,9 @@ async def test_the_link_to_set_up_sign_in_scans_leaves_the_report_behind(
     live_server: tuple[str, int], seeded_db: tuple[Any, Any, int], new_page: Any
 ) -> None:
     """Where sign-in scans are not set up, this link opens the other tab, in place of a press."""
-    from audit.crawler.orchestrator import CrawlConfig
-
     base, _ = live_server
     site = "https://recover.example.test/docs/"
-    config = CrawlConfig(seed_url=site, max_depth=4)
-    scan_id = _insert_scan(seeded_db[0], seed_url=site, config=config, status="interrupted")
+    scan_id = _report(seeded_db[0], site)
     page = await new_page(viewport={"width": 1280, "height": 900})
 
     async def not_set_up(route: Any) -> None:
@@ -327,12 +337,9 @@ async def test_back_from_scan_again_on_a_sign_in_report_returns_to_reports(
 ) -> None:
     """The link names no tab, so New scan moves to the sign-in tab. That is not a step
     of the reader's: Back came to the other tab, on "Loading the settings" for ever."""
-    from audit.crawler.orchestrator import CrawlConfig
-
     base, _ = live_server
     site = "https://portal.example.test/courses/"
-    config = CrawlConfig(seed_url=site, browser_only=True, resumable=False, max_depth=4)
-    scan_id = _insert_scan(seeded_db[0], seed_url=site, config=config, status="interrupted")
+    scan_id = _report(seeded_db[0], site, browser_only=True, resumable=False)
     page = await new_page(viewport={"width": 1280, "height": 900})
     await page.goto(f"{base}/app/scans", wait_until="networkidle")
     await page.get_by_role("link", name=re.compile(rf"^Scan again.*#{scan_id}$")).click()
@@ -345,3 +352,38 @@ async def test_back_from_scan_again_on_a_sign_in_report_returns_to_reports(
     await page.go_forward()
     await expect(copied).to_be_visible()
     await expect(_address(page)).to_have_value(site)
+
+
+@pytest.mark.parametrize("leave_by", ["Cancel sign-in", "Public website"])
+async def test_scan_again_gets_its_settings_after_the_card_of_a_waiting_sign_in(
+    leave_by: str,
+    fake_sign_in: type,
+    live_server: tuple[str, int],
+    seeded_db: tuple[Any, Any, int],
+    new_page: Any,
+) -> None:
+    """The card comes first, on the other tab. Its address still names the report."""
+    base, _ = live_server
+    site = "https://recover.example.test/docs/"
+    scan_id = _report(seeded_db[0], site)
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await _open_sign_in_through_the_api(page, base)
+    await _waiting_sign_in_comes_late(page)
+    await page.goto(f"{base}/app/scans/new?from={scan_id}", wait_until="networkidle")
+    cancel = page.get_by_role("button", name="Cancel sign-in")
+    public = page.get_by_role("tab", name="Public website")
+    await expect(cancel).to_be_visible()
+
+    if leave_by == "Cancel sign-in":
+        await cancel.click()
+        # What happened is heard first, though this tab's form came after it.
+        await expect(public).to_have_attribute("aria-selected", "true")
+        await expect(page.locator(":focus")).to_contain_text("You cancelled the sign-in")
+    else:
+        await public.click()
+    await expect(
+        page.get_by_text(f"Axcess copied the settings from scan {scan_id}")
+    ).to_be_visible()
+    await expect(_address(page)).to_have_value(site)
+    await page.get_by_role("button", name="Pages to scan", exact=True).click()
+    await expect(_depth(page)).to_have_value("4")

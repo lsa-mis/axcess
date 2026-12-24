@@ -144,6 +144,7 @@ export default function NewScanRoute() {
   const googleSignInId = mode === "public" ? signInIdFrom(searchParams.get("google_sign_in")) : null;
   const inCard = inHandoff || signInId !== null;
   const inGoogleCard = googleSignInId !== null;
+  const fromScanId = positiveId(searchParams.get("from"));
   const location = useLocation();
   const alreadyWaiting = Boolean((location.state as { alreadyWaiting?: boolean } | null)?.alreadyWaiting);
   const [endNotice, setEndNotice] = useState<EndNotice | null>(null);
@@ -158,11 +159,11 @@ export default function NewScanRoute() {
     // not to work, and it closed the open groups and moved focus to the address
     // box. On a card it goes on, to ask what is waiting (below).
     if (next === mode && !inCard && !inGoogleCard) return;
-    // A report's settings stay in the form that is left here. The other tab has
-    // its own defaults, so its address must not name the report: the line above
-    // that form said "Loading the settings" for ever and, on the way back by a
-    // press, that they had been copied.
-    if (appliedFrom.current === fromScanId) params.delete("from");
+    // Only the report's own tab is about the report to scan again. The other one
+    // has its own defaults, so its address must not name the report: the line
+    // above that form said "Loading the settings" for ever and, on the way back
+    // by a press, that they had been copied.
+    if (snapshot && snapshot.mode !== next) params.delete("from");
     setEndNotice(null);
     if (next === "login") {
       params.set("mode", "login");
@@ -189,13 +190,15 @@ export default function NewScanRoute() {
   );
   // A new tab is a new kind of scan: everything but the address starts from
   // that mode's defaults, which is also what the default card claims. Back to
-  // a tab returns to what was entered there. An address left empty stays empty:
-  // it may have held a password (withoutSecrets), and the other tab still has it.
+  // a tab returns to what was entered there. An address left empty stays empty,
+  // and is not filled in from the other tab: it may have held a password
+  // (withoutSecrets).
   const shownMode = useRef(mode);
   useEffect(() => {
     if (shownMode.current === mode) return;
     shownMode.current = mode;
     const left = entries.get(location.key);
+    appliedFrom.current = left ? fromScanId : null; // as at the start (below)
     setSettings(
       (previous) => left ?? applyPolicy({ ...policyFor(mode).defaults, url: previous.url }, policyFor(mode)),
     );
@@ -207,14 +210,13 @@ export default function NewScanRoute() {
     if (at === document.body || at?.getAttribute("role") === "tab") {
       document.getElementById(scanTabId(mode))?.focus({ preventScroll: true });
     }
-  }, [mode, location.key]);
+  }, [mode, location.key, fromScanId]);
 
   const [errors, setErrors] = useState<FieldError[]>([]);
   const [authorized, setAuthorized] = useState(false);
   const [imageAck, setImageAck] = useState(false);
   const urlInputRef = useRef<HTMLInputElement>(null);
 
-  const fromScanId = positiveId(searchParams.get("from"));
   const previousSettings = useQuery({
     queryKey: ["scan-settings", fromScanId],
     queryFn: () => api.getScanSettings(fromScanId ?? 0),
@@ -222,18 +224,20 @@ export default function NewScanRoute() {
     retry: false,
     staleTime: Infinity,
   });
-  // Applied once per scan id and only on the tab the scan belongs to, after
-  // the tab-change reset above, so switching tabs by hand afterwards still
-  // starts that tab from its own defaults.
+  // Laid over a new form once, and only on the tab the scan belongs to, after
+  // the tab-change reset above. A form that was kept has them already. A tab
+  // chosen by hand afterwards still starts from its own defaults: its address
+  // does not name the scan (selectMode).
   const appliedFrom = useRef<number | null>(entries.has(location.key) ? fromScanId : null);
   const snapshot = previousSettings.data;
   useEffect(() => {
     // Not while a card is shown: switching tabs would leave the card.
     if (!snapshot || appliedFrom.current === snapshot.scan_id || inCard || inGoogleCard) return;
     if (snapshot.mode !== mode) {
-      // A link that named the wrong tab: move to the scan's own tab first. The
-      // address is replaced, since the reader did not make this move: Back came
-      // to the wrong tab again and stayed there, on "Loading the settings".
+      // A link that named the wrong tab, or a waiting sign-in whose card came
+      // first and is gone: move to the scan's own tab first. The address is
+      // replaced, since the reader did not make this move: Back came to the
+      // wrong tab again and stayed there, on "Loading the settings".
       setSearchParams(
         (previous) => {
           const params = new URLSearchParams(previous);
@@ -562,7 +566,8 @@ export default function NewScanRoute() {
   // so the reader hears what happened first; the next Tab reaches that field.
   useEffect(() => {
     if (endNotice && !inCard && !inGoogleCard) endNoticeRef.current?.focus();
-  }, [endNotice, inCard, inGoogleCard]);
+    // `mode`: again after the move to a report's own tab (above), a new form too.
+  }, [endNotice, inCard, inGoogleCard, mode]);
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
