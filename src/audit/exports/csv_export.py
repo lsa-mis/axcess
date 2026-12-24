@@ -23,8 +23,12 @@ import csv
 import io
 
 from audit import click_paths
-from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
-from audit.exports.outcome import numbered
+from audit.exports.collector import (
+    ExportA11yFinding,
+    ExportFinding,
+    ExportScan,
+    numbered,
+)
 from audit.labels import REVIEW_LANE_LABELS
 
 CSV_COLUMNS = (

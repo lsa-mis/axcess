@@ -7,11 +7,10 @@ cannot call "Not sure" what Issues calls "Mostly sure".
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from functools import lru_cache
 
 from audit.exports.audit_report import card_markdown
-from audit.exports.collector import ExportA11yFinding, ExportFinding
+from audit.exports.collector import ExportA11yFinding, ExportFinding, numbered
 from audit.labels import REVIEW_LANE_LABELS, ReviewLane
 
 # What a person decided. It wins over how sure Axcess is.
@@ -61,10 +60,3 @@ def _under(heading: str, steps: tuple[str, ...]) -> tuple[str, ...]:
     if len(lines) == 1:
         return (f"**{heading}:** {lines[0]}",)
     return (f"**{heading}:**", *lines)
-
-
-def numbered(steps: Sequence[str]) -> list[str]:
-    """The steps, numbered when there is more than one."""
-    if len(steps) == 1:
-        return list(steps)
-    return [f"{number}. {step}" for number, step in enumerate(steps, start=1)]

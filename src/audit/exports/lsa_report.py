@@ -328,6 +328,7 @@ from audit.exports.audit_report import (
     reviewed_locations,
 )
 from audit.exports.collector import DEFAULT_UI_BASE, ExportScan
+from audit.exports.collector import numbered as _numbered
 from audit.exports.fix_brief import (
     CUT_MARK,
     MAX_SNIPPET_CHARS,
@@ -351,7 +352,6 @@ from audit.exports.its_review import (
     _understanding_links,
     reference_sheet,
 )
-from audit.exports.outcome import numbered as _numbered
 from audit.exports.pictures import Picture, SavedPictures, add_picture, save_workbook
 from audit.labels import (
     CHECK_LABEL,

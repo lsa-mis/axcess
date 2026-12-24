@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -455,3 +456,10 @@ def _to_iso(value: Any) -> str | None:
     if hasattr(value, "isoformat"):
         return value.isoformat()  # type: ignore[no-any-return]
     return str(value)
+
+
+def numbered(steps: Sequence[str]) -> list[str]:
+    """Steps to fix as lines of text, numbered when there is more than one."""
+    if len(steps) == 1:
+        return list(steps)
+    return [f"{number}. {step}" for number, step in enumerate(steps, start=1)]
