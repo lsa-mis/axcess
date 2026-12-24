@@ -1062,7 +1062,14 @@ class ScanChoices(ActionInput):
         "Open menus, tabs and pop-up windows, and check what they show (Click-Through).",
     )
     keyboard_check: bool | None = _choice("skip_keyboard", "Check for keyboard traps.")
-    focus_check: bool | None = _choice("skip_focus", "Check that keyboard focus is never hidden.")
+    # What a check finds, and what its name suggests but it does not, is said
+    # here as on New scan (SWITCHES in components/newScan/copy.ts): an agent
+    # tells the person what a scan will look for from these words.
+    focus_check: bool | None = _choice(
+        "skip_focus",
+        "Check that keyboard focus is never hidden: that no sticky header or footer covers the "
+        "link, button or field it reaches. It does not check for a focus outline.",
+    )
     page_code_check: bool | None = _choice(
         "skip_markup", "Check the page code for problems the rule check misses."
     )
@@ -1079,8 +1086,9 @@ class ScanChoices(ActionInput):
     zoom_check: bool | None = _choice("skip_responsive", "Check narrow screens and zoom.")
     document_check: bool | None = _choice(
         "skip_documents",
-        "Check the documents the pages link to. Downloads each one once, also from other sites, "
-        "and keeps the result, not the file.",
+        "Check the documents the pages link to: PDF, Word (.docx) and PowerPoint (.pptx) files, "
+        "Google Docs and Google Slides. Other kinds are only listed. Downloads each one once, "
+        "also from other sites, and keeps the result, not the file.",
     )
     google_sign_in: bool | None = _choice(
         "google_sign_in",
@@ -1097,14 +1105,26 @@ class ScanChoices(ActionInput):
         "Download every document the pages link to, with no limit. A site with a large document "
         "library can take many hours.",
     )
-    image_text_check: bool | None = _choice("skip_ocr", "Read text inside images (OCR).")
+    image_text_check: bool | None = _choice(
+        "skip_ocr", "Read text inside images (OCR), and compare it with the alt text."
+    )
     ai_image_check: bool | None = _choice(
-        "skip_vlm", "Compare image text with alt text, with a local AI model. Slower."
+        "skip_vlm",
+        "Let a local AI model (vision model) sort the images with text by what the text is for. "
+        "The image text check compares it with the alt text even without this. Slower.",
     )
     ai_review: bool | None = _choice(
-        "skip_semantic", "Review wording with a local AI model. A person must confirm each result."
+        "skip_semantic",
+        "Review the wording of links, headings and form labels with a local AI model, and look "
+        "for a transcript near each audio player. A person must confirm each result.",
     )
-    motion_check: bool | None = _choice("skip_visual", "Check motion and animation.")
+    motion_check: bool | None = _choice(
+        "skip_visual",
+        "Check motion and animation: video that plays by itself without controls, and scrolling "
+        "text (marquee). It does not look for flashing, which can cause seizures, or for other "
+        "movement. With the AI image check on, it also compares the reading order on screen "
+        "with the page code.",
+    )
     fast: bool | None = _choice(
         "static_only",
         "Fast scan: read page code without the browser. Most pages then miss the checks that "
@@ -1284,8 +1304,8 @@ class SignInOpen(ScanChoices):
     )
     image_text_check: bool | None = _sign_in_choice(
         "skip_ocr",
-        "Read text inside images (OCR). Choosing it allows Axcess to save images from signed-in "
-        "pages, and their text, on this computer.",
+        "Read text inside images (OCR), and compare it with the alt text. Choosing it allows "
+        "Axcess to save images from signed-in pages, and their text, on this computer.",
     )
     requests_per_second: float | None = _sign_in_choice(
         "rps", "Page requests per second.", ge=0.1, le=5

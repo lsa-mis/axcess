@@ -16,8 +16,11 @@ function formatBytes(value: number | null): string {
  * Each switch says why it is unavailable instead of going quietly grey:
  * "not installed" and "turn on OCR first" are the two reasons, and both
  * are things the reviewer can act on.
- * AI off blocks only model reviews, not the browser motion check. Its hint
- * explains that distinction rather than disabling useful regular coverage
+ * AI off blocks only model reviews, not the browser motion check, so that
+ * switch stays usable. Its hint names the switch its one model review needs,
+ * and says what the review costs only while that switch is on, because the
+ * scan runs it only then. It used to promise the review whenever a model was
+ * installed, with the vision model switch off too
  * (repo plain-language rules; WCAG 2.2 SC 3.3.2 Labels or Instructions,
  * Level A).
  */
@@ -76,11 +79,9 @@ export default function LocalAiGroup({ settings, update, policy, capabilities }:
             onChange={(on) => update(switchPatch(settings, "motion", on))}
             label={SWITCHES.motion.label}
             hint={
-              local?.ai_enabled === false
-                ? `${SWITCHES.motion.hint} AI is off; only the regular browser checks run.`
-                : local?.vision.available
+              switchOn(settings, "vision")
                 ? `${SWITCHES.motion.hint} Adds one vision model review per page.`
-                : `${SWITCHES.motion.hint} The vision model review starts once the model is installed on this computer.`
+                : SWITCHES.motion.hint
             }
           />
         )}

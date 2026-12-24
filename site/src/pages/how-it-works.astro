@@ -49,7 +49,7 @@ const CHECKS: { name: string; text: string; how: string; on: string; link?: { hr
   },
   {
     name: "Zoom and layout check",
-    text: "Checks each page 320 pixels wide, at about 200% zoom, and with wider text spacing, to see whether anything is cut off or overlaps.",
+    text: "Finds sideways scrolling when a page is 320 pixels wide. Finds text cut off at about 200% zoom, or with wider text spacing.",
     how: "Seen in the browser",
     on: "On by default",
   },
@@ -75,20 +75,20 @@ const CHECKS: { name: string; text: string; how: string; on: string; link?: { hr
   },
   {
     name: "Image text check",
-    text: "Text recognition (optical character recognition, OCR), included in the desktop app, finds text inside images. An optional local vision model checks whether the alt text says the same.",
+    text: "Text recognition (optical character recognition, OCR), included in the desktop app, finds text inside images. Axcess compares it with the alt text. An optional local vision model says what the text is for.",
     how: "Text recognition, plus optional AI",
     on: "Text recognition on by default; the vision model is off unless you turn it on",
     link: { href: "/docs/glossary/#image-of-text", text: "What an image of text is" },
   },
   {
     name: "Motion and reading-order check",
-    text: "Finds video and audio that play by themselves without controls, and scrolling text. With a local vision model, it also compares the order you see with the order a screen reader would read.",
+    text: "Finds video that plays by itself without controls, and scrolling text. It does not look for flashing, which can cause seizures. With a local vision model, it also compares the order you see with the order a screen reader would read.",
     how: "Measured, plus optional AI",
     on: "Off unless you turn it on",
   },
   {
     name: "AI review",
-    text: "A local language model asks questions a rule cannot answer: does this link make sense out of context? Does this heading describe its section? Is this form field explained well enough?",
+    text: "A local language model asks questions a rule cannot answer: does this link make sense out of context? Does this heading describe its section? Is this form field explained well enough? Is there a transcript near this audio player?",
     how: "AI, for a person to confirm",
     on: "Off unless you turn it on",
   },

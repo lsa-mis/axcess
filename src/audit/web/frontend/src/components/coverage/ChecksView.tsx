@@ -679,8 +679,11 @@ const HOW: { name: string; on: boolean; criteria: string; points: string[] }[] =
     name: CHECK_LABEL.visual,
     on: !PUBLIC_DEFAULTS.skip_visual,
     criteria: "1.3.2, 1.4.2, 2.2.2",
+    // Why flashing is named and sound is not: SWITCHES.motion in
+    // components/newScan/copy.ts.
     points: [
-      "Finds sound or video that plays on its own with no control.",
+      "Finds video that plays on its own with no control, and scrolling text.",
+      "Does not look for flashing, which can cause seizures.",
       "AI compares the on-screen order with the page-code order. Needs Ollama.",
     ],
   },

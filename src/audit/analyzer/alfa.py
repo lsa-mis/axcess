@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from audit import installed_app
 from audit.analyzer.alfa_evidence import bounded_evidence_json, normalize_finding
 from audit.logging import get_logger
 
@@ -103,15 +104,36 @@ def availability() -> AlfaAvailability:
     launch. Browser launch remains part of each selected page evaluation.
     """
     if _node_executable() is None:
-        return AlfaAvailability(False, "Node.js 22 or later is not available.")
+        return _missing(
+            "Node.js, the program that runs Alfa, is missing.",
+            from_source="Install Node.js 22 or later, then start Axcess again.",
+        )
     if not _WORKER_PATH.is_file() or not _PACKAGE_PATH.is_file():
-        return AlfaAvailability(False, "The bundled Alfa runner is missing.")
+        return _missing(
+            "Alfa's own program files are missing.",
+            from_source="Restore the src/audit/alfa_runner folder.",
+        )
     if not (_RUNNER_DIR / "node_modules" / "@siteimprove" / "alfa-act").is_dir():
-        return AlfaAvailability(
-            False,
-            "Alfa's local dependencies are not installed. Run `make alfa-install`.",
+        return _missing(
+            "The code packages Alfa needs are missing.",
+            from_source="Run `make alfa-install` in the Axcess folder.",
         )
     return AlfaAvailability(True)
+
+
+def _missing(what: str, *, from_source: str) -> AlfaAvailability:
+    """Alfa cannot run: ``what`` is missing, and what the person can do.
+
+    New scan, the refusals and the terminal show this reason as it is, so it
+    is whole sentences, and its step has to work where the person is. The
+    installed app ships every part Alfa needs (``desktop/backend.spec``, and
+    its own program as Node.js, ``desktop/src/runtime.cjs``). A part missing
+    there means the app's files are missing or damaged, and only installing
+    the app again puts them back. ``make`` and a Node.js of your own help a
+    copy run from source; until 2026-12-23 the app gave those steps too.
+    """
+    step = from_source if installed_app.find() is None else "Install Axcess again."
+    return AlfaAvailability(False, f"{what} {step}")
 
 
 # Windows variables a child process needs to start at all. Without

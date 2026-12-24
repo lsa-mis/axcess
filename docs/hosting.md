@@ -218,10 +218,11 @@ Siteimprove Alfa (if installed), the keyboard, focus, zoom, and Click-Through
 checks, and [OCR](./glossary.md#ocr) with Tesseract.
 
 In the New scan form, the switches that use a model are already off. You find
-them under Advanced settings, **Local AI**: **Review image text with a local
-vision model**, **Review wording with local AI**, and **Check motion and
-animation**. **Read text inside images (OCR)** stays on, because it needs no
-model. They are off by default on the command line too.
+them under **Local AI checks**: **Compare image text with alt text (vision
+model)** and **AI review of wording**. **Check motion and animation** is off
+too. Only its reading-order part uses the vision model. **Read text inside
+images (OCR)** stays on, because it needs no model. The same switches are off
+by default on the command line.
 
 If the AI service isn't reachable when a scan starts, Axcess logs a warning
 and continues without those checks. The report's "What this scan actually checked"
