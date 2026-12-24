@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import asdict, dataclass, field
+from functools import cached_property
 from typing import Any
 
 from audit.analyzer.alfa_evidence import normalize_finding
@@ -115,7 +116,15 @@ class ExportA11yFinding:
 
 @dataclass(frozen=True)
 class ExportScan:
-    """Scan-level metadata paired with its findings."""
+    """Scan-level metadata paired with its findings.
+
+    What the page checks found (``a11y_findings``) is read when a file first
+    asks for it, so the connection must still be open then. A large report has
+    over 100,000 occurrences, and only the files that list them all need them:
+    the others write issue types (``issues.list_issues``). Rejected: a list,
+    kept in the code, of the files that need them. A file missing from it would
+    say that the scan found nothing.
+    """
 
     id: int
     seed_url: str
@@ -127,19 +136,15 @@ class ExportScan:
     error_count: int
     findings: list[ExportFinding]
     by_severity: dict[str, int]
-    # WCAG axe pipeline output, alongside the image-of-text findings
-    # above. Kept on the same scan-level container so every export
-    # format renders both with one collector pass. Empty list when
-    # axe wasn't run (e.g. legacy scans, or `--skip-axe`).
-    a11y_findings: list[ExportA11yFinding] = field(default_factory=list)
+    conn: sqlite3.Connection = field(repr=False, compare=False)
+    ui_base_url: str = DEFAULT_UI_BASE
     axe_pages_scanned: int = 0
     axe_violations_total: int = 0
     alfa_pages_scanned: int = 0
     alfa_failed_total: int = 0
     alfa_cant_tell_total: int = 0
-    by_wcag_level: dict[str, int] = field(
-        default_factory=lambda: {"A": 0, "AA": 0, "AAA": 0, "best_practice": 0}
-    )
+    #: How many of Alfa's results are saved. It can be fewer than it reported.
+    alfa_saved_total: int = 0
     # The WCAG conformance level this scan was checked against (from the
     # scan's stored config). Drives the axe rule set; "AA" for older scans
     # that predate the setting.
@@ -151,6 +156,29 @@ class ExportScan:
     # report made before Axcess recorded it, or a scan that ran no axe.
     axe_core_version: str | None = None
 
+    @cached_property
+    def a11y_findings(self) -> list[ExportA11yFinding]:
+        """What the page checks found, alongside the image findings above.
+
+        Empty when no page check ran (e.g. legacy scans, or `--skip-axe`).
+        """
+        return _collect_a11y_findings(self.conn, self.id, ui_base_url=self.ui_base_url)
+
+    @cached_property
+    def by_wcag_level(self) -> dict[str, int]:
+        counts = {"A": 0, "AA": 0, "AAA": 0, "best_practice": 0}
+        for af in self.a11y_findings:
+            counts[af.wcag_level if af.wcag_level in counts else "best_practice"] += 1
+        return counts
+
+    @cached_property
+    def element_targets(self) -> list[str]:
+        """Each different target the page checks saved, for ``redaction.scan_locators``."""
+        rows = self.conn.execute(
+            "SELECT DISTINCT target_selector FROM page_a11y_findings WHERE scan_id = ?", (self.id,)
+        )
+        return [str(row[0] or "") for row in rows]
+
 
 def collect_scan(
     conn: sqlite3.Connection,
@@ -158,7 +186,7 @@ def collect_scan(
     *,
     ui_base_url: str = DEFAULT_UI_BASE,
 ) -> ExportScan:
-    """Load a scan + all of its findings into a render-ready structure."""
+    """Load a scan and its findings into a render-ready structure."""
     scan_row = conn.execute(
         "SELECT id, seed_url, status, started_at, finished_at, page_count, "
         "finding_count, error_count, "
@@ -190,16 +218,10 @@ def collect_scan(
     for f in findings:
         by_severity[f.severity] = by_severity.get(f.severity, 0) + 1
 
-    a11y_findings = _collect_a11y_findings(conn, scan_id, ui_base_url=ui_base_url)
-    by_wcag_level: dict[str, int] = {
-        "A": 0,
-        "AA": 0,
-        "AAA": 0,
-        "best_practice": 0,
-    }
-    for af in a11y_findings:
-        key = af.wcag_level if af.wcag_level in {"A", "AA", "AAA"} else "best_practice"
-        by_wcag_level[key] = by_wcag_level.get(key, 0) + 1
+    (alfa_saved_total,) = conn.execute(
+        "SELECT COUNT(*) FROM page_a11y_findings WHERE scan_id = ? AND pipeline = 'alfa'",
+        (scan_id,),
+    ).fetchone()
 
     return ExportScan(
         id=int(scan_row["id"]),
@@ -212,13 +234,14 @@ def collect_scan(
         error_count=int(scan_row["error_count"]),
         findings=findings,
         by_severity=by_severity,
-        a11y_findings=a11y_findings,
+        conn=conn,
+        ui_base_url=ui_base_url,
         axe_pages_scanned=int(scan_row["axe_pages_scanned"] or 0),
         axe_violations_total=int(scan_row["axe_violations_total"] or 0),
         alfa_pages_scanned=int(scan_row["alfa_pages_scanned"] or 0),
         alfa_failed_total=int(scan_row["alfa_failed_total"] or 0),
         alfa_cant_tell_total=int(scan_row["alfa_cant_tell_total"] or 0),
-        by_wcag_level=by_wcag_level,
+        alfa_saved_total=int(alfa_saved_total),
         axe_level=axe_level,
         wcag_version=wcag_version,
         axe_core_version=axe_core_version,

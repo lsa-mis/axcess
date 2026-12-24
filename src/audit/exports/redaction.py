@@ -54,6 +54,7 @@ import html
 import io
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable
 from functools import lru_cache
 from typing import Any
@@ -105,9 +106,28 @@ REDACTION_CSV_VALUE = "Redacted (best effort)"
 # --- Text patterns ---------------------------------------------------------
 
 # A URL ends at whitespace, a quote, an angle bracket, or the brackets that
-# close a Markdown link, so "[text](https://x/?a=1)" keeps its ")".
+# close a Markdown link, so "[text](https://x/?a=1)" keeps its ")". A bracket or
+# a quote can be a part of a URL too: :func:`_redact_whole_links` reads on.
 _URL = re.compile(r"https?://[^\s\"'<>()\[\]]+", re.IGNORECASE)
-_EMAIL = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
+_URL_START = re.compile(r"https?://", re.IGNORECASE)
+# A marker is one piece here, although it has brackets and may have spaces.
+_MARKER = r"\[redacted[A-Za-z ]*\]"
+_URL_STOP = re.compile(rf"{_MARKER}|[\s\"'<>()\[\]]")
+# A text that is a URL and nothing else, such as a cell of a table. The second
+# "+" keeps this to one read: a "[" can match both ways.
+_ONLY_A_URL = re.compile(rf"https?://(?:{_MARKER}|[^\s\"<>])++", re.IGNORECASE)
+_BRACKET = re.compile(r"[()\[\]]")
+_OPENS = {")": "(", "]": "["}  # A closing bracket, and the one that opens it.
+# What is left of a value once its secret is gone: the marker, and the brackets
+# or quotes around it.
+_NOTHING_LEFT = re.compile(rf"(?:{_MARKER}|[()\[\]'])*+")
+# A user name or a password in a URL that is a part of another one.
+_USER_INFO = re.compile(r"://[^\s\"'<>()\[\]/?#]+@")
+# From the first character an email address can have, not again from each "."
+# or "-" in it, so a long value without an "@" is read once. Addresses joined
+# by such a character ("a@x.org+b@x.org") are one match. A sign before the first
+# one is not a part of it.
+_EMAIL = re.compile(r"(?i)(?<![A-Z0-9._%+-])([.%+-]*+)(?:[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b)+")
 _SSN = re.compile(r"(?<![\d-])\d{3}-\d{2}-\d{4}(?![\d-])")
 _PHONE = re.compile(
     r"(?<![\d.-])(?:\+?1[ .-]?)?(?:\(\d{3}\)\s?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\d|[.-]\d)"
@@ -129,6 +149,23 @@ _TOKEN_CANDIDATE = re.compile(
     r"(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/-]{32,}={0,2}(?![A-Za-z0-9_+/=-])"
 )
 _ALNUM_RUN = re.compile(r"[A-Za-z0-9]+")
+# A value's name in one part of an address. It stands at the start of the part,
+# or after a "?", "#", "&", ";" or "/", because a part can hold a route or an
+# address of its own: "next=/me?token=...", "/callback#code=...",
+# "page;jsessionid=...". An address inside another one is often encoded, so a
+# "?" is "%3F" there, or "%253F" when it was encoded twice. A link copied out
+# of element code has "&amp;" between its parts, which leaves "amp;" in front
+# of the next name. Each "+" after a repeat keeps this to one read of the text.
+_NAME_IN_ADDRESS = re.compile(
+    r"(?:^|[?#&;/]|%(?:25)*(?:3F|23|26|3B|2F))"
+    r"((?:[^%?#&;/=]++|%(?!(?:25)*(?:3F|23|26|3B|2F|3D)))*+)"
+    r"(?:=|%(?:25)*3D)",
+    re.IGNORECASE,
+)
+# The "%" of a text that was encoded more than once.
+_NESTED_PERCENT = re.compile(r"%(?:25)+")
+# A step of a path, or a value of one: "jsessionid=..." in "/page;jsessionid=...".
+_PATH_PART = re.compile(r"[^/;&]+")
 
 # --- Element code (HTML) patterns --------------------------------------------
 
@@ -247,7 +284,7 @@ def _redact_patterns(text: str) -> str:
     result = _BEARER.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
     result = _HEADER.sub(lambda m: f"{m.group(1)}{REDACTED}", result)
     result = _JWT.sub(REDACTED, result)
-    result = _EMAIL.sub(REDACTED_EMAIL, result)
+    result = _EMAIL.sub(rf"\1{REDACTED_EMAIL}", result)
     result = _UUID.sub(REDACTED_ID, result)
     result = _SSN.sub(REDACTED_ID_NUMBER, result)
     result = _CARD_CANDIDATE.sub(_redact_card, result)
@@ -280,15 +317,8 @@ def _redact_query(query: str) -> str:
     return "&".join(parts)
 
 
-def redact_url(url: str) -> str:
-    """Keep a link usable for finding the page, without its secrets.
-
-    The scheme, host and path stay, so the developer can open the page
-    template. Removed: a user name or password before the host, secret or
-    identifying query values, a fragment that carries values (a sign-in
-    callback's ``#access_token=``), and identifiers inside the path, such as
-    an email address or a record's UUID (``/orders/[redacted ID]/edit``).
-    """
+def _redact_url_values(url: str) -> str:
+    """The first step of :func:`redact_url`: the host, and each value by itself."""
 
     match = re.match(r"(?i)^(https?://)([^/?#]*)(.*)$", url)
     if match is None:
@@ -310,6 +340,127 @@ def redact_url(url: str) -> str:
         # because a "?" can also be a part of a secret, which is gone by now.
         fragment = "?".join(_redact_query(part) for part in fragment.split("?"))
     return f"{scheme}{authority}{path}{query_sep}{query}{hash_sep}{fragment}"
+
+
+def _redact_part(part: str) -> str:
+    """One part of a URL, such as "next=/me?token=abc", without the secrets inside it.
+
+    A secret goes on to the end of the part, because a "?" or a "#" can be a
+    character of it.
+    """
+
+    name, sep, value = part.partition("=")
+    # As it reads when decoded, also when it was encoded more than once.
+    text = unquote_plus(_NESTED_PERCENT.sub("%", value))
+    if _USER_INFO.search(text) or ("%" in value and _redact_patterns(text) != text):
+        return f"{name}{sep}{REDACTED}"
+    for inner in _NAME_IN_ADDRESS.finditer(part):
+        if is_sensitive_key(_NESTED_PERCENT.sub("%", inner[1])) and not _NOTHING_LEFT.fullmatch(
+            part, inner.end()
+        ):
+            return part[: inner.end()] + REDACTED
+    return part
+
+
+def _redact_inner_secrets(url: str) -> str:
+    """The second step of :func:`redact_url`: what a path, a value or a fragment holds."""
+
+    link, hash_sep, fragment = url.partition("#")
+    path, query_sep, query = link.partition("?")
+    path = _USER_INFO.sub(f"://{REDACTED}@", path)
+    path = _PATH_PART.sub(lambda part: _redact_part(part[0]), path)
+    query, fragment = ("&".join(map(_redact_part, text.split("&"))) for text in (query, fragment))
+    return f"{path}{query_sep}{query}{hash_sep}{fragment}"
+
+
+def redact_url(url: str) -> str:
+    """Keep a link usable for finding the page, without its secrets.
+
+    The scheme, host and path stay, so the developer can open the page
+    template. Removed: a user name or password before the host, secret or
+    identifying query values, a fragment that carries values (a sign-in
+    callback's ``#access_token=``), and identifiers inside the path, such as
+    an email address or a record's UUID (``/orders/[redacted ID]/edit``).
+
+    Then the same inside a part of the link: a secret with a name in the path
+    (``;jsessionid=``) or after a second "#", and what a link has that is a
+    value of this one (``?next=%2Fme%3Ftoken%3Dabc``). This comes second, so it
+    can only hide more.
+    """
+
+    return _redact_inner_secrets(_redact_url_values(url))
+
+
+def _count_bracket(bracket: str, opened: Counter[str]) -> bool:
+    """Count a bracket. False when it closes none of those opened so far."""
+
+    if bracket not in _OPENS:
+        opened[bracket] += 1
+    elif opened[_OPENS[bracket]]:
+        opened[_OPENS[bracket]] -= 1
+    else:
+        return False
+    return True
+
+
+def _url_end(text: str, start: int, around: Counter[str]) -> int:
+    """Where the URL that starts at ``start`` ends in a text.
+
+    Whitespace, a double quote or an angle bracket ends it. So does the mark
+    that closes one from before the URL: the ")" of "[text](https://x/?a=1)",
+    where ``around`` counts the brackets that are open, or a single quote when
+    one stands right before the URL. Any other bracket or single quote is a
+    part of it: "?ids[]=1&token=a(b)c", "?q=women's+health".
+    """
+
+    in_quotes = text[max(start - 1, 0) : start] == "'"
+    inside: Counter[str] = Counter()
+    end = len(text)
+    for stop in _URL_STOP.finditer(text, start):
+        mark = stop[0]
+        if len(mark) > 1:
+            continue
+        if _BRACKET.match(mark):
+            ends = not _count_bracket(mark, inside) and around[_OPENS[mark]] > 0
+        else:
+            ends = mark != "'" or in_quotes
+        if ends:
+            end = stop.start()
+            break
+    # A single quote at the end closes one from earlier in the sentence.
+    url = text[start:end].rstrip(".,;:!?")
+    return start + len(url.rstrip("'")) if url.endswith("'") else end
+
+
+def _redact_whole_links(text: str) -> str:
+    """Take the second step of :func:`redact_url` for every link in a text."""
+
+    if _ONLY_A_URL.fullmatch(text):
+        return _redact_inner_secrets(text)
+    done: list[str] = []
+    around: Counter[str] = Counter()
+    position = 0
+    while (link := _URL_START.search(text, position)) is not None:
+        before = text[position : link.start()]
+        for bracket in _BRACKET.findall(before):
+            _count_bracket(bracket, around)
+        end = _url_end(text, link.start(), around)
+        done += [before, _redact_inner_secrets(text[link.start() : end])]
+        position = end
+    return "".join([*done, text[position:]])
+
+
+def _redact_plain(text: str) -> str:
+    """Redact links, then identifiers and secrets, in text that is not code.
+
+    The first step of :func:`redact_url` stops at a bracket or a quote, because
+    a URL in brackets inside another one, "https://a/x(https://me:pw@b/)", has
+    a user name of its own. The second step reads the whole link, and comes
+    last, so it can only hide more.
+    """
+
+    result = _URL.sub(lambda url: _redact_url_values(url[0]), text)
+    return _redact_whole_links(_redact_patterns(result))
 
 
 def _redact_attribute(match: re.Match[str]) -> str:
@@ -410,8 +561,7 @@ def redact_text(text: str) -> str:
         result = _BRACKET_ATTRIBUTE.sub(_redact_bracket_attribute, result)
     if '"name' in result and '"value' in result:
         result = _JSON_ATTRIBUTE.sub(_redact_json_attribute, result)
-    result = _URL.sub(lambda m: redact_url(m.group(0)), result)
-    return _redact_patterns(result)
+    return _redact_plain(result)
 
 
 def _is_structured(value: str) -> bool:
@@ -426,10 +576,10 @@ def _is_structured(value: str) -> bool:
     return isinstance(parsed, (dict, list))
 
 
-def scan_locators(findings: Iterable[Any]) -> frozenset[str]:
+def scan_locators(targets: Iterable[str]) -> frozenset[str]:
     """The element locators a scan recorded, for :func:`redact_export` to keep.
 
-    A locator is the ``target_selector`` a check saved as text (a CSS
+    A locator is a target (``target_selector``) a check saved as text (a CSS
     selector or an XPath). Structured targets (the JSON a rule check such as
     Alfa saves) are evidence, not locators: their values are redacted, and
     the label made from them is too. ``target_display`` counts only when it
@@ -437,12 +587,7 @@ def scan_locators(findings: Iterable[Any]) -> frozenset[str]:
     evidence.
     """
 
-    locators: set[str] = set()
-    for finding in findings:
-        selector = str(getattr(finding, "target_selector", "") or "")
-        if selector and not _is_structured(selector):
-            locators.add(selector)
-    return frozenset(locators)
+    return frozenset(target for target in targets if target and not _is_structured(target))
 
 
 @lru_cache(maxsize=65536)
@@ -738,17 +883,14 @@ def _redact_formula(formula: str, redactor: _Redactor) -> str:
     nothing a working formula holds.
     """
 
-    def outside(part: str) -> str:
-        return _redact_patterns(_URL.sub(lambda m: redact_url(m.group(0)), part))
-
     out: list[str] = []
     position = 0
     for match in _FORMULA_STRING.finditer(formula):
-        out.append(outside(formula[position : match.start()]))
+        out.append(_redact_plain(formula[position : match.start()]))
         literal = redactor.text(match.group(1).replace('""', '"'))
         out.append('"' + literal.replace('"', '""') + '"')
         position = match.end()
-    out.append(outside(formula[position:]))
+    out.append(_redact_plain(formula[position:]))
     return "".join(out)
 
 

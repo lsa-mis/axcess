@@ -134,6 +134,7 @@ from audit.exports.audit_report import plain_text
 from audit.exports.collector import ExportScan
 from audit.exports.dates import long_date
 from audit.labels import CHECK_LABEL
+from audit.local_time import local_time
 from audit.logging import get_logger
 from audit.web import issues
 
@@ -380,14 +381,9 @@ def _put_link(ws: Worksheet, coordinate: str, text: str, url: str) -> None:
 
 
 def _scan_date(scan: ExportScan) -> datetime | None:
-    raw = scan.finished_at or scan.started_at
-    if not raw:
-        return None
-    try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except (ValueError, TypeError):
-        return None
-    return datetime(parsed.year, parsed.month, parsed.day)
+    """The day the scan ended, on this computer's calendar."""
+    ended = local_time(scan.finished_at or scan.started_at)
+    return datetime(ended.year, ended.month, ended.day) if ended else None
 
 
 def _human_date(when: datetime | None) -> str:

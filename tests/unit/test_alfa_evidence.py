@@ -165,6 +165,71 @@ def test_legacy_normalization_is_consistent_without_mutating_storage(
     )
 
 
+def test_evidence_on_every_page_is_read_once_and_each_occurrence_stays_its_own(
+    tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shared header stores the same evidence on every page of a large report."""
+    scan = int(
+        tmp_db.execute(
+            "INSERT INTO scans (seed_url,status,config_json) VALUES ('https://example.test/','completed','{}')"
+        ).lastrowid
+    )
+    for path in ("c", "a", "b"):
+        page = int(
+            tmp_db.execute(
+                "INSERT INTO pages (scan_id, url_normalized, status_code, render_mode) "
+                "VALUES (?, ?, 200, 'js')",
+                (scan, f"https://example.test/{path}"),
+            ).lastrowid
+        )
+        for outcome in ("failed", "cant_tell"):
+            repo.upsert_alfa_finding(
+                tmp_db,
+                page_id=page,
+                scan_id=scan,
+                rule_id="sia-r69",
+                wcag_sc="1.4.3",
+                wcag_scs="1.4.3",
+                wcag_level="AA",
+                help="WCAG 1.4.3: Contrast (Minimum)",
+                help_url="https://alfa.siteimprove.com/rules/sia-r69",
+                target_selector='{"type":"text","data":"Menu"}',
+                failure_summary="Alfa requires expert review.",
+                html_snippet=f"<header>{path}</header>",
+                target_hash=outcome,
+                engine_outcome=outcome,
+                engine_evidence_json=LEGACY,
+            )
+    read: list[dict[str, object]] = []
+
+    def counted(finding: dict[str, object]) -> dict[str, object]:
+        read.append(finding)
+        return normalize_finding(finding)
+
+    monkeypatch.setattr(a11y_queries, "normalize_finding", counted)
+    a11y_queries._read_alfa.cache_clear()
+    groups = a11y_queries.grouped_by_rule(tmp_db, scan)
+    a11y_queries._read_alfa.cache_clear()
+
+    # Once for each outcome: what the evidence means depends on it.
+    assert len(read) == 2
+    assert [group["outcome_group"] for group in groups] == ["failed", "cant_tell"]
+    for group in groups:
+        # By the page's address, not in the order the scan found them.
+        assert [found["html_snippet"] for found in group["findings"]] == [
+            "<header>a</header>",
+            "<header>b</header>",
+            "<header>c</header>",
+        ]
+        for found in group["findings"]:
+            stored = tmp_db.execute(
+                "SELECT id, page_id, pipeline, engine_outcome, target_selector, failure_summary, "
+                "html_snippet, engine_evidence_json FROM page_a11y_findings WHERE id = ?",
+                (found["id"],),
+            ).fetchone()
+            assert found == {**found, **normalize_finding(dict(stored))}
+
+
 def test_failed_expectation_excludes_passed_expectation_and_target_messages() -> None:
     payload = {
         "expectations": [

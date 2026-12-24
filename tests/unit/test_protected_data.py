@@ -1736,6 +1736,11 @@ def test_origin_and_redaction_boundaries_are_strict() -> None:
     assert redact_url("https://app.example.edu/?sessionToken=secret") == (
         "https://app.example.edu/?sessionToken=%3Credacted%3E"
     )
+    # The names a Java, a PHP and an ASP.NET site give a session ID.
+    for name in ("JSESSIONID", "PHPSESSID", "ASP.NET_SessionId"):
+        assert redact_url(f"https://app.example.edu/?{name}=secret") == (
+            f"https://app.example.edu/?{name}=%3Credacted%3E"
+        )
     assert redact_url("https://app.example.edu/?email=person@example.edu") == (
         "https://app.example.edu/?email=%3Credacted-email%3E"
     )

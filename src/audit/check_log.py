@@ -61,7 +61,8 @@ def not_run(
         fields["protected_context"] = True
         reason = _without_raw_output(reason)
     elif url is not None:
-        fields["url"] = url
+        # A picture's data put where its address belongs can be megabytes long.
+        fields["url"] = url[:2048]
     fields["reason"] = " ".join(str(reason).split())[:1000]
     fields.update(extra)
     if debug:
