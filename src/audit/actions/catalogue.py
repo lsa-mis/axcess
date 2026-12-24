@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from audit.actions import plain
 from audit.actions.web_address import with_scheme
+from audit.db.schema import MAX_STATUS_CHANGES
 from audit.labels import (
     AI_ISOLATION_REASON_LABEL,
     AI_RUNTIME_START_LABEL,
@@ -189,8 +190,9 @@ def _with_address(item: dict[str, Any], address: str) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 ReportNumber = Field(serialization_alias="scan_id", ge=1, description="The report's number.")
-#: Applied here, not by the server, so it is never sent.
+#: Applied here, not by the server, so these two are never sent.
 Limit = Field(default=50, ge=1, le=500, exclude=True, description="The most to show.")
+Offset = Field(default=0, ge=0, exclude=True, description="How many to pass over first.")
 
 StatusWord = Literal["new", "reviewing", "in-progress", "fixed", "accepted-risk", "not-a-problem"]
 HowSureWord = Literal["mostly-sure", "measured", "not-sure", "for-information"]
@@ -393,6 +395,7 @@ class IssueShow(ActionInput):
         description="The issue type's key (issue_key), from the list: axe:color-contrast.",
     )
     limit: int = Limit
+    offset: int = Offset
 
 
 class OccurrenceList(ActionInput):
@@ -448,7 +451,7 @@ class OccurrenceSetStatusMany(ActionInput):
     occurrences: list[int] = Field(
         serialization_alias="finding_ids",
         min_length=1,
-        max_length=500,
+        max_length=MAX_STATUS_CHANGES,
         description="The occurrences' numbers (occurrence_numbers), from an issue type.",
     )
     reason: str | None = Reason
@@ -697,7 +700,7 @@ class ImageSetStatusMany(ActionInput):
     images: list[int] = Field(
         serialization_alias="finding_ids",
         min_length=1,
-        max_length=500,
+        max_length=MAX_STATUS_CHANGES,
         description="The images' numbers (image_numbers), from an image issue type.",
     )
     reason: str | None = Reason
@@ -1981,15 +1984,16 @@ def _issue(given: IssueShow, answer: Any) -> Any:
     numbers = answer["row"]["finding_ids"]
     # Named for the action that takes them: the two have numbers of their own.
     kind = "image_numbers" if row["pipeline"] == "image" else "occurrence_numbers"
+    shown = slice(given.offset, given.offset + given.limit)
     return {
         **answer,
         "row": row,
-        kind: numbers[: given.limit],
+        kind: numbers[shown],
         "total_numbers": len(numbers),
         "total_pages": len(pages),
         "pages": [
             _with_address(page, page_address(given.report, page["page_id"]))
-            for page in pages[: given.limit]
+            for page in pages[shown]
         ],
         "app_address": issue_address(given.report, given.issue),
     }
@@ -1998,6 +2002,8 @@ def _issue(given: IssueShow, answer: Any) -> Any:
 def _occurrence_list(given: OccurrenceList, answer: Any) -> Any:
     return {
         "report": given.report,
+        # Not sent by an Axcess older than this command (``--server``).
+        "total": answer.get("total"),
         "occurrences": [
             _with_address(row, occurrence_address(given.report, row["page_id"], row["id"]))
             for row in answer["findings"]

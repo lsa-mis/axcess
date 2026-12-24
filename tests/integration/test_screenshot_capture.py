@@ -1,4 +1,4 @@
-"""Integration test for the live-page element screenshot helper.
+"""Integration test for the live-page element screenshot helpers.
 
 Exercises ``JsFetcher._capture_element`` against a real Playwright page
 built from inline HTML:
@@ -7,6 +7,9 @@ built from inline HTML:
   * A missing element (``#missing``) → ``None``.
   * Short text in a wide block → the outline hugs the text, not the row.
   * An element at the viewport's bottom edge → centering keeps context below.
+
+And ``JsFetcher._capture_elements``, which cuts the pictures of several
+elements out of one screenshot: each is the picture the element gets alone.
 
 Skipped when Playwright + chromium aren't installed, mirroring how the
 keyboard-trap integration tests gate. We don't need a fixture HTTP
@@ -21,6 +24,9 @@ import pytest
 import pytest_asyncio
 from PIL import Image
 
+from audit.analyzer.axe import AxeAnalyzer
+from audit.analyzer.responsive import ResponsiveProbe
+from audit.crawler import js_fetcher
 from audit.crawler.js_fetcher import JsFetcher
 
 # Skip the whole module if Playwright isn't importable / chromium not installed.
@@ -42,7 +48,7 @@ async def page(browser):  # type: ignore[no-untyped-def]
 
 
 def _fetcher() -> JsFetcher:
-    """A JsFetcher with capture on; only ``_capture_element`` is exercised."""
+    """A JsFetcher with capture on; only its capture functions are exercised."""
     return JsFetcher(user_agent="test", capture_screenshots=True)
 
 
@@ -196,3 +202,409 @@ def _ring_pixels(png: bytes) -> int:
         for red, green, blue in image.get_flattened_data()
         if blue > 200 and red < 60 and green < 60
     )
+
+
+# --- Several elements cut out of one screenshot (``_capture_elements``) ----
+
+
+def _page(*parts: str, doctype: str = "<!doctype html>") -> str:
+    return f"{doctype}<body style='margin:0;height:4000px'>{''.join(parts)}</body>"
+
+
+def _box(
+    name: str,
+    left: float,
+    top: float,
+    color: str,
+    width: float = 120,
+    height: float = 40,
+    style: str = "",
+) -> str:
+    """A box of one colour. Without text, two pictures of it are the same pixel for pixel."""
+    return (
+        f"<div id='{name}' style='position:absolute;left:{left}px;top:{top}px;"
+        f"width:{width}px;height:{height}px;background:{color};{style}'></div>"
+    )
+
+
+async def _alone_and_shared(page, monkeypatch, html, selectors, view_screenshot=None):  # type: ignore[no-untyped-def]
+    """The elements' pictures taken one by one, the same by ``_capture_elements``,
+    and the screenshots that needed: of a whole "view" or of one "element"."""
+    fetcher = _fetcher()
+    await page.set_content(html)
+    alone = {}
+    for selector in selectors:
+        png = await fetcher._capture_element(page, selector, center=True)
+        if png:
+            alone[selector] = png
+
+    await page.goto("about:blank")
+    await page.set_content(html)
+    taken: list[str] = []
+    take = page.screenshot
+
+    async def counted(**kwargs):  # type: ignore[no-untyped-def]
+        taken.append("element" if "clip" in kwargs else "view")
+        if view_screenshot is not None and "clip" not in kwargs:
+            return view_screenshot()
+        return await take(**kwargs)
+
+    monkeypatch.setattr(page, "screenshot", counted)
+    return alone, await fetcher._capture_elements(page, selectors), taken
+
+
+def _pixels(pictures: dict[str, bytes]) -> dict[str, tuple[tuple[int, int], bytes]]:
+    images = {name: Image.open(io.BytesIO(png)) for name, png in pictures.items()}
+    return {name: (image.size, image.convert("RGB").tobytes()) for name, image in images.items()}
+
+
+def _color(png: bytes, x: int, y: int) -> object:
+    return Image.open(io.BytesIO(png)).convert("RGB").getpixel((x, y))
+
+
+def _inside(png: bytes) -> object:
+    """The colour just inside a box: its picture has 56 px of the page around it."""
+    return _color(png, 66, 66)
+
+
+# Without a doctype, and with this common line of CSS, neither <html> nor <body>
+# says how far the page has scrolled, so only the window can put it back.
+_NO_SIDEWAYS = "<style>html, body { overflow-x: hidden }</style>"
+
+
+@pytest.mark.parametrize(("doctype", "extra"), [("<!doctype html>", ""), ("", _NO_SIDEWAYS)])
+async def test_elements_side_by_side_share_one_screenshot(  # type: ignore[no-untyped-def]
+    page, monkeypatch, doctype, extra
+) -> None:
+    html = _page(
+        _box("a", 80, 1000, "teal"),
+        _box("b", 400, 1000, "olive"),
+        _box("odd", 700.4, 1000.3, "navy", 99.7, 39.6),
+        _box("far", 80, 2000, "purple"),
+        extra,
+        doctype=doctype,
+    )
+
+    alone, shared, taken = await _alone_and_shared(
+        page, monkeypatch, html, ["#a", "#b", "#odd", "#far"]
+    )
+
+    assert taken == ["view", "view"]
+    before, after = _pixels(alone), _pixels(shared)
+    # Parts of a pixel are smoothed by where the picture begins; its size is not.
+    assert before.pop("#odd")[0] == after.pop("#odd")[0]
+    assert list(after) == ["#a", "#b", "#far"]
+    assert after == before
+
+
+# MooTools gives every element this scrollTo(), and Prototype.js one like it.
+# Asked with the browser's own options to put an element back, it goes to the top.
+_SCROLL_TO_OF_A_LIBRARY = """<script>
+HTMLElement.prototype.scrollTo = function (x, y) {
+  if (/^(?:body|html)$/i.test(this.tagName)) window.scrollTo(x, y);
+  else { this.scrollLeft = x; this.scrollTop = y; }
+};
+</script>"""
+
+
+@pytest.mark.parametrize("script", ["", _SCROLL_TO_OF_A_LIBRARY])
+async def test_an_element_something_would_cover_is_photographed_where_it_shows(  # type: ignore[no-untyped-def]
+    page, monkeypatch, script
+) -> None:
+    """The first view has a banner over one box, and two out of sight in a part that scrolls."""
+    fixed = "position:fixed;left:0;right:0;background:black;z-index:1"
+    scrolls = "position:absolute;left:600px;top:250px;width:300px;height:150px;overflow:auto"
+    html = _page(
+        f"<header style='{fixed};top:0;height:90px'></header>",
+        f"<footer style='{fixed};bottom:0;height:200px'></footer>",
+        _box("first", 80, 150, "teal"),
+        _box("under", 80, 600, "olive"),
+        f"<div style='{scrolls}'>",
+        _box("inside", 60, 500, "purple"),
+        _box("lower", 60, 900, "maroon"),
+        "</div>",
+        script,
+    )
+
+    alone, shared, taken = await _alone_and_shared(
+        page, monkeypatch, html, ["#first", "#under", "#inside", "#lower"]
+    )
+
+    assert taken == ["view"] * 4
+    assert _pixels(shared) == _pixels(alone)
+    assert [_inside(png) for png in shared.values()] == [
+        (0, 128, 128),  # teal
+        (128, 128, 0),  # olive
+        (128, 0, 128),  # purple
+        (128, 0, 0),  # maroon
+    ]
+
+
+async def test_an_element_a_box_cuts_off_is_photographed_where_it_shows(  # type: ignore[no-untyped-def]
+    page, monkeypatch
+) -> None:
+    """To show it, the box scrolls down and the page up by as much: it ends up where it was."""
+    html = _page(
+        _box("first", 80, 1000, "teal"),
+        "<div style='position:absolute;left:400px;top:700px;width:300px;height:200px;"
+        "overflow:auto'>",
+        _box("cut", 20, 300, "olive"),
+        "<div style='height:1000px'></div></div>",
+    )
+
+    alone, shared, taken = await _alone_and_shared(page, monkeypatch, html, ["#first", "#cut"])
+
+    assert taken == ["view", "view"]
+    assert _pixels(shared) == _pixels(alone)
+    assert _inside(shared["#cut"]) == (128, 128, 0)  # olive
+
+
+def _fails() -> bytes:
+    raise RuntimeError("no screenshot")
+
+
+def _is_no_picture() -> bytes:
+    return b"no picture"
+
+
+def _has_two_pixels_for_one() -> bytes:
+    output = io.BytesIO()
+    Image.new("RGB", (2560, 1440)).save(output, format="PNG")
+    return output.getvalue()
+
+
+@pytest.mark.parametrize("view_screenshot", [_fails, _is_no_picture, _has_two_pixels_for_one])
+async def test_no_picture_is_lost_with_the_shared_screenshot(  # type: ignore[no-untyped-def]
+    page, monkeypatch, view_screenshot
+) -> None:
+    html = _page(
+        _box("a", 80, 1000, "teal"), _box("b", 400, 1000, "olive"), _box("far", 80, 2000, "purple")
+    )
+
+    alone, shared, taken = await _alone_and_shared(
+        page, monkeypatch, html, ["#a", "#b", "#far"], view_screenshot
+    )
+
+    assert taken == ["view", "element", "element", "element"]
+    assert list(shared) == ["#a", "#b", "#far"]
+    assert shared == alone
+
+
+async def test_elements_the_shared_view_cannot_place_are_taken_alone(page, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Inside a shadow root, or part of a drawing: its box leaves out the line around it."""
+    html = _page(
+        _box("plain", 80, 300, "teal"),
+        "<my-part><template shadowrootmode='open'>",
+        _box("deep", 400, 300, "olive"),
+        "</template></my-part>",
+        "<svg style='position:absolute;left:700px;top:300px'>",
+        "<rect id='part' x='9' y='9' width='80' height='40' stroke='red' stroke-width='9'/></svg>",
+        "<span id='empty'></span>",
+    )
+
+    alone, shared, taken = await _alone_and_shared(
+        page, monkeypatch, html, ["#plain", "#deep", "#part", "#empty", "#missing", "a:nth-child("]
+    )
+
+    assert taken == ["view", "element", "element"]
+    assert list(shared) == ["#plain", "#deep", "#part"]
+    assert _pixels(shared) == _pixels(alone)
+
+
+async def test_an_element_that_is_still_changing_waits_for_a_view_of_its_own(  # type: ignore[no-untyped-def]
+    page, monkeypatch
+) -> None:
+    """One that moves, one that may be fading in, and an image that has not come yet."""
+    html = _page(
+        "<style>@keyframes turn { to { background: navy } }</style>",
+        _box("still", 80, 300, "teal"),
+        _box("moving", 400, 300, "olive", style="animation:turn 1s infinite"),
+        _box("pale", 700, 300, "purple", style="opacity:.5"),
+        "<img id='late' width='120' height='40' style='position:absolute;left:1000px;top:300px'>",
+        "<script>Object.defineProperty(late, 'complete', { value: false })</script>",
+    )
+
+    selectors = ["#still", "#moving", "#pale", "#late"]
+    _, shared, taken = await _alone_and_shared(page, monkeypatch, html, selectors)
+
+    assert taken == ["view"] * 4
+    assert list(shared) == selectors
+
+
+_PART = "<my-part><template shadowrootmode='open'>{}</template></my-part>"
+_IMAGE = "<img id='late' width='20' height='40'>"
+_MOVES = "<style>@keyframes turn { to { color: navy } }</style>"
+_MOVES += "<b id='late' style='animation:turn 1s infinite'>x</b>"
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        _IMAGE,
+        _PART.format(_IMAGE),
+        _PART.format(_PART.format(_IMAGE)),
+        _PART.format(_MOVES),
+        "<iframe width='20' height='40' srcdoc='words'></iframe>",
+    ],
+    ids=["image", "image in a part", "image in a part of a part", "moves in a part", "frame"],
+)
+async def test_an_element_waits_for_what_its_picture_shows_beside_it(  # type: ignore[no-untyped-def]
+    page, monkeypatch, beside
+) -> None:
+    """The picture of one at the window's edge goes on further than 56 px on its other side."""
+    html = _page(
+        _box("other", 800, 300, "teal"),
+        _box("edge", 10, 300, "olive", width=40),
+        f"<div style='position:absolute;left:120px;top:300px'>{beside}</div>",
+        "<script>for (let root = document; root;) {",
+        "  const late = root.querySelector('img');",
+        "  if (late) Object.defineProperty(late, 'complete', { value: false });",
+        "  root = root.querySelector('my-part')?.shadowRoot;",
+        "}</script>",
+    )
+
+    alone, shared, taken = await _alone_and_shared(page, monkeypatch, html, ["#other", "#edge"])
+
+    assert taken == ["view", "view"]
+    assert [Image.open(io.BytesIO(png)).size for png in shared.values()] == [(232, 152), (152, 152)]
+    assert shared.keys() == alone.keys()
+
+
+@pytest.mark.parametrize("selectors", [["#stays", "#goes"], ["#goes", "#stays"]])
+@pytest.mark.parametrize("how", ["style.display = 'none'", "remove()"])
+async def test_an_element_that_goes_when_the_page_scrolls_gets_no_picture(  # type: ignore[no-untyped-def]
+    page, monkeypatch, selectors, how
+) -> None:
+    """Without a size, its picture would be of the view's top left corner."""
+    html = _page(
+        _box("stays", 80, 1000, "teal"),
+        _box("goes", 400, 1000, "olive"),
+        "<script>const it = document.getElementById('goes');",
+        f"setInterval(() => {{ if (scrollY) it.{how}; }}, 1)</script>",
+    )
+
+    _, shared, taken = await _alone_and_shared(page, monkeypatch, html, selectors)
+
+    assert taken == ["view"]
+    assert list(shared) == ["#stays"]
+
+
+_TALL = "linear-gradient(blue 100px, teal 0, teal calc(100% - 100px), maroon 0)"
+
+
+@pytest.mark.parametrize("view_screenshot", [None, _fails])
+async def test_an_element_taller_than_the_view_shows_its_beginning(  # type: ignore[no-untyped-def]
+    page, monkeypatch, view_screenshot
+) -> None:
+    """Shared and alone, below a header. Not the part the page stands at, which here is its end."""
+    await page.set_viewport_size({"width": 1440, "height": 900})
+    html = _page(
+        _box("header", 0, 0, "black", 1440, 130, "position:fixed;z-index:1"),
+        _box("tall", 80, 400, _TALL, height=3000),
+        _box("low", 400, 3300, "olive"),
+    )
+
+    alone, shared, _ = await _alone_and_shared(
+        page, monkeypatch, html, ["#low", "#tall"], view_screenshot
+    )
+
+    assert _pixels(shared) == _pixels(alone)
+    assert _inside(shared["#tall"]) == (0, 0, 255)
+
+
+async def test_an_element_taller_than_the_view_is_seen_and_stays_where_a_press_left_it(
+    page,
+) -> None:  # type: ignore[no-untyped-def]
+    fetcher = _fetcher()
+    await page.set_content(_page(_box("tall", 80, 400, _TALL, height=3000)))
+
+    # Its own middle is below the view, which must not make it one that is hidden.
+    seen = await fetcher._capture_element(page, "#tall", center=True, must_be_seen=True)
+    assert seen is not None
+    assert _inside(seen) == (0, 0, 255)
+
+    await page.evaluate("scroll(0, 3000)")
+    left = await fetcher._capture_element(page, "#tall", center=True, stay=True)
+    assert left is not None
+    assert _color(left, 66, 390) == (128, 0, 0)  # maroon, its end
+
+
+async def test_a_low_window_shows_as_much_of_a_tall_element_as_it_can(page) -> None:  # type: ignore[no-untyped-def]
+    """The window of the zoom check. Room for a header would leave out a third of the picture."""
+    await page.set_viewport_size({"width": 640, "height": 450})
+    await page.set_content(_page(_box("tall", 80, 400, _TALL, height=3000)))
+
+    png = await _fetcher()._capture_element(page, "#tall", center=True)
+
+    assert png is not None
+    assert Image.open(io.BytesIO(png)).size == (232, 450)
+    assert _inside(png) == (0, 0, 255)
+
+
+async def test_a_page_that_gives_no_screenshot_is_not_asked_for_each_one(  # type: ignore[no-untyped-def]
+    page, monkeypatch
+) -> None:
+    """A frame whose script never ends holds each one for 30 seconds."""
+    html = "<!doctype html><html lang='en'><title>Images</title><main><h1>Images</h1>"
+    html += "<div id='wide' style='width:900px'>Wider than the zoom check's window</div>"
+    html += "<p style='height:900px'><img src='/none.png' width='60' height='40'></p>" * 3
+
+    async def site(route):  # type: ignore[no-untyped-def]
+        await route.fulfill(status=200, content_type="text/html", body=html)
+
+    await page.context.route("https://site.test/**", site)
+    fetcher = JsFetcher(
+        user_agent="test",
+        axe_analyzer=AxeAnalyzer.from_bundled(),
+        responsive_probe=ResponsiveProbe(),
+        capture_screenshots=True,
+        shared_context=page.context,
+        shared_pages=(page,),
+    )
+    take = page.screenshot
+    asked, stuck = 0, True
+
+    async def screenshot(**kwargs):  # type: ignore[no-untyped-def]
+        nonlocal asked
+        asked += 1
+        if stuck:
+            raise playwright.TimeoutError("Timeout 30000ms exceeded.")
+        return await take(**kwargs)
+
+    monkeypatch.setattr(page, "screenshot", screenshot)
+
+    assert not (await fetcher.fetch("https://site.test/stuck")).screenshots
+    assert asked == 1  # For the zoom check, and none for the three images after it.
+
+    # The same tab's next page starts anew.
+    stuck = False
+    after = await fetcher.fetch("https://site.test/after")
+    images = [v.target_hash for v in after.axe_violations if v.rule_id == "image-alt"]
+    assert len(images) == 3
+    assert after.screenshots.keys() >= set(images)
+    assert [f.target_selector for f in after.responsive_findings if f.screenshot] == ["div#wide"]
+
+
+async def test_the_limit_keeps_the_first_elements_that_give_a_picture(page, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(js_fetcher, "MAX_SHOTS_PER_PAGE", 3)
+    images = ["<img src='/none.png' width='1' height='1'>"] * 2
+    images += ["<p><img src='/none.png' width='60' height='40'></p>"] * 5
+    html = (
+        "<!doctype html><html lang='en'><title>Images</title>"
+        f"<main><h1>Images</h1>{''.join(images)}</main></html>"
+    )
+
+    async def site(route):  # type: ignore[no-untyped-def]
+        await route.fulfill(status=200, content_type="text/html", body=html)
+
+    await page.context.route("https://site.test/**", site)
+    result = await JsFetcher(
+        user_agent="test",
+        axe_analyzer=AxeAnalyzer.from_bundled(),
+        capture_screenshots=True,
+        shared_context=page.context,
+    ).fetch("https://site.test/")
+
+    found = [v.target_hash for v in result.axe_violations if v.rule_id == "image-alt"]
+    assert len(found) == 7
+    assert list(result.screenshots) == found[2:5]

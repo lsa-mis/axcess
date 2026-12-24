@@ -1,5 +1,3 @@
-import { useEffect } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { useLocation, useParams, useSearchParams } from "react-router";
 import { ApiError, api } from "../api/client";
@@ -21,7 +19,7 @@ import {
 } from "../components/table/Table";
 import { parseSortParam, sortParam, sortWords, type Sort, type SortKind } from "../components/table/sort";
 import { Card, EmptyState, LinkButton, PageActionLinks, PageLink, StatusMessage } from "../components/ui";
-import { useTablePageSize } from "../hooks/usePreferences";
+import { usePagedQuery } from "../hooks/usePagedQuery";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { CLICK_THROUGH_STATES_LABEL } from "../lib/labels";
 import { pageLoadLabel } from "../lib/pageLabels";
@@ -137,41 +135,19 @@ export default function PagesVisitedRoute() {
   const id = Number(scanId);
   const [params, setParams] = useSearchParams();
   const location = useLocation();
-  const pageSize = useTablePageSize();
   const sort = parseSortParam(params.get("sort"), COLUMNS) ?? DEFAULT_SORT;
-  const rawPage = Number(params.get("page") ?? "1");
-  const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
-  const offset = (page - 1) * pageSize;
   // Links out of the table return here, page and sort included.
   const here = `${location.pathname}${location.search}`;
 
   const scanQuery = useScanQuery(id);
-  const pagesQuery = useQuery({
-    queryKey: ["scan-pages", id, sortParam(sort), pageSize, offset],
-    queryFn: () =>
-      api.listScanPages(id, { limit: pageSize, offset, sort: sortParam(sort) as ScanPagesSort }),
-    // The old rows stay on screen while the next page loads, so the table
-    // does not collapse and jump on every page turn.
-    placeholderData: (previous, query) => (query?.queryKey[1] === id ? keepPreviousData(previous) : undefined),
+  const { query: pagesQuery, pagination } = usePagedQuery({
+    list: ["scan-pages", id],
+    view: [sortParam(sort)],
+    load: (limit, offset) =>
+      api.listScanPages(id, { limit, offset, sort: sortParam(sort) as ScanPagesSort }),
+    total: (answer) => answer.total,
     enabled: Number.isFinite(id),
   });
-
-  const total = pagesQuery.data?.total ?? 0;
-  const pages = Math.max(1, Math.ceil(total / pageSize));
-  // A page past the end (a smaller Rows per page setting, an old link) shows
-  // the last page, as usePagedRows does for the tables paged in the browser.
-  useEffect(() => {
-    if (!pagesQuery.data || pagesQuery.isPlaceholderData || page <= pages) return;
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current);
-        if (pages <= 1) next.delete("page");
-        else next.set("page", String(pages));
-        return next;
-      },
-      { replace: true },
-    );
-  }, [pagesQuery.data, pagesQuery.isPlaceholderData, page, pages, setParams]);
 
   const error = scanQuery.error ?? pagesQuery.error;
   if (error) {
@@ -217,18 +193,7 @@ export default function PagesVisitedRoute() {
       },
       { replace: true },
     );
-  const setPage = (next: number) =>
-    setParams(
-      (current) => {
-        const updated = new URLSearchParams(current);
-        if (next <= 1) updated.delete("page");
-        else updated.set("page", String(next));
-        return updated;
-      },
-      { replace: true },
-    );
   const sortProps = { sort, onSort: setSort };
-  const shownPage = Math.min(page, pages);
 
   const counts = [
     plural(data.total, "page", "pages"),
@@ -338,19 +303,7 @@ export default function PagesVisitedRoute() {
       </div>
 
       <Card>
-        <PagedTable
-          pagination={{
-            label: PAGES_VISITED_VIEW,
-            noun: "pages",
-            page: shownPage,
-            pages,
-            total,
-            setPage,
-            pageSize,
-            pagerId: "pager-pages-visited",
-            disabled: pagesQuery.isPlaceholderData,
-          }}
-        >
+        <PagedTable pagination={{ label: PAGES_VISITED_VIEW, noun: "pages", ...pagination }}>
           <TableStatus>Sorted by {describeSort(sort)}.</TableStatus>
           {data.total === 0 ? (
             <TableEmpty>This report has no saved pages.</TableEmpty>
@@ -387,7 +340,7 @@ export default function PagesVisitedRoute() {
                     <PageRow
                       key={row.page_id}
                       row={row}
-                      index={(shownPage - 1) * pageSize + index}
+                      index={(pagination.page - 1) * pagination.pageSize + index}
                       scanId={scan.id}
                       backTo={here}
                     />
