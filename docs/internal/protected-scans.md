@@ -345,8 +345,9 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
 6. The companion does not check where sign-in landed. When you press Enter,
    it switches the browser to its scan policy (see
    [Crawl and egress rules](#crawl-and-egress-rules)) and starts the crawl from
-   the landed page if that page is inside the seed's crawl scope, or from the
-   seed if it is not. Every crawled page's requested and final URL must be on
+   the landed page. It starts from the seed instead if that page is outside the
+   seed's crawl scope, or is one that the crawl leaves out, such as a delete page
+   or a document. Every crawled page's requested and final URL must be on
    an approved target origin; a page anywhere else stops the run as failed. If
    it sees an expired session, login redirect, 401/403, or required
    re-verification, it stops with `authentication_required`, closes the
@@ -419,11 +420,12 @@ at a time with a 15-second wait each, with no switch from IPv6 to IPv4, so
 sign-in pages behind a full-tunnel VPN loaded very slowly or not at all. The
 note at the top of `src/audit/protected/egress.py` records the tradeoff.
 
-The companion leaves out the same links as the app's own scans
+The companion leaves out every link that the app's own scans leave out
 (`url_policy.link_refusal`): an address with `/logout`, `/sign-out`, `/delete`,
 `/remove` or the like in it, and one that names a document, such as a PDF or a
-Word file. A link that changes something under another word, such as
-`?action=delete`, is still opened.
+Word file. `blocked_url_patterns` and `excluded_scopes` in the work item can add
+to these, and cannot take any away. A link that changes something under another
+word, such as `?action=delete`, is still opened.
 
 Downloads, service workers, and WebSockets are blocked in both phases. Popups
 are kept during sign-in, because single sign-on often opens one, and closed
