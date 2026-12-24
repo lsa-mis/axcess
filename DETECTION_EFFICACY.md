@@ -164,7 +164,7 @@ still be as high as 35% (95% upper bound). The set has no video with sound and
 none further down a page, where the check does not see it.
 
 Second, as regression tests only: `tests/integration/test_pause_control.py` runs
-the button finder on 15 cut-down copies of real pages and on 85 pages we wrote.
+the button finder on 15 cut-down copies of real pages and on 100 pages we wrote.
 
 The efficiency and scale gates exercise the durable local evidence path:
 SQLite writes followed by the same unified issue projection used by the report

@@ -54,9 +54,10 @@ slideshow is unclear all the same.
 A sound can also be turned down (WCAG 1.4.2), so a volume control that points to
 it clears it, a slider too. No slider stops a video.
 
-The name is worked out much as a browser does it. A ``title`` next to a name can add
-a doubt, and never take one away: a button named "Unmute" with the title "Mute" says
-both. The title decides only when the name has no letters, such as "❚❚".
+The name is worked out much as a browser does it, so hidden words are no part of it.
+A ``title`` next to a name can add a doubt, and never take one away: a button named
+"Unmute" with the title "Mute" says both. The title decides only when the name has no
+letters, such as "❚❚".
 
 Names are read in English and in the main words of a few other languages; only the
 English ones have been seen on a real page.
@@ -83,8 +84,12 @@ PAUSE_CONTROL_JS = r"""
   const byIds = (el, ids) => squash(ids).split(' ').filter(Boolean)
     .map(id => el.getRootNode().getElementById?.(id) || document.getElementById(id))
     .filter(Boolean);
+  // The words in an element, as a browser takes them for a name: without the hidden
+  // ones, unless all of it is hidden.
+  const notHidden = el => el.checkVisibility({visibilityProperty: true});
+  const textOf = el => squash(notHidden(el) ? el.innerText ?? el.textContent : el.textContent);
   const labelledBy = el => squash(byIds(el, el.getAttribute('aria-labelledby'))
-    .map(n => n.textContent).join(' '));
+    .map(n => n.getAttribute('aria-label') || textOf(n)).join(' '));
 
   const letters = words => new RegExp('(^|[^\\p{L}])(' + words + ')($|[^\\p{L}])', 'iu');
   const STOPS = letters('(?<!un[- ])pause|stop|pausa|paus|pauze|pauza|stopp|pausieren|anhalten|' +
@@ -148,15 +153,18 @@ PAUSE_CONTROL_JS = r"""
   const isShow = el => !el.matches('html, body') && SLIDES.test([labelledBy(el), el.id,
     ...['class', 'aria-label', 'aria-roledescription'].map(a => el.getAttribute(a))].join(' '));
 
-  const nameOf = el => labelledBy(el) ||
-    squash(el.getAttribute('aria-label')) ||
-    squash([...(el.labels || [])].map(l => l.innerText).join(' ')) ||
-    squash(el.innerText || el.textContent) ||
+  const labelOf = el => labelledBy(el) || squash(el.getAttribute('aria-label')) ||
+    squash([...(el.labels || [])].map(textOf).join(' '));
+  const nameOf = el => labelOf(el) || textOf(el) ||
     squash(el.matches('input[type=button], input[type=submit]') ? el.value : '') ||
     squash(el.getAttribute('alt')) ||
     squash([...el.querySelectorAll('img[alt], svg title')]
+      .filter(n => !notHidden(el) || notHidden(n.matches('img') ? n : n.parentElement))
       .map(n => n.getAttribute('alt') || n.textContent).join(' ')) ||
     squash(el.getAttribute('title'));
+  // Hidden words in a control that has no others: no name, but a sign of what it is for.
+  const unseen = el => labelOf(el) || textOf(el) ? '' : squash([el.textContent,
+    ...[...el.querySelectorAll('img[alt]')].map(n => n.alt)].join(' '));
   // A checkbox is often hidden, with its label drawn as the control.
   const faces = el => [el, ...(el.labels || [])];
   const drawn = el => faces(el).some(n => n.checkVisibility());
@@ -215,13 +223,14 @@ PAUSE_CONTROL_JS = r"""
     // The title can add a doubt. It decides only for a name without words.
     const name = nameOf(el), title = el.getAttribute('title') || '', says = name + ' ' + title;
     const wordless = !/\p{L}/u.test(name), main = wordless ? says : name;
+    const inside = unseen(el), signs = says + ' ' + inside;
     const isAudio = media.tagName === 'AUDIO';
     // A slider can set a sound's volume. One that says something else ("Seek") is
     // not for that.
     const slider = el.matches(SLIDER);
     if (slider && !(isAudio && (wordless || SOUND.test(says)))) return undefined;
     const stops = STOPS.test(main) || (isAudio && quiets(main, slider));
-    const hints = STOPS.test(says) || (isAudio && SOUND.test(says));
+    const hints = STOPS.test(signs) || (isAudio && SOUND.test(signs));
     const face = faces(el).find(seen);
     // Wherever it is and whatever it points to, it may be for help text or a slideshow.
     // The "slider" of a sound's volume is no slideshow.
@@ -252,7 +261,8 @@ PAUSE_CONTROL_JS = r"""
       if (!face) return hints ? 'hidden' : undefined;
       if (!stops) {
         const code = [el, ...el.querySelectorAll('*')].map(codeOf).join(' ');
-        const mayStop = hints || MAY_STOP.test(name) || SIGN.test(name) || CODE.test(code) ||
+        const mayStop = hints || MAY_STOP.test(name) || MAY_STOP.test(inside) ||
+          SIGN.test(name) || CODE.test(code) ||
           (!name && !above(el).some(n => n.matches(APART)));
         return mayStop ? 'name' : undefined;
       }
@@ -272,7 +282,7 @@ PAUSE_CONTROL_JS = r"""
     }
     // Far from this video, a name must say what it stops, and no other video may
     // be beside it.
-    return hints && VIDEO.test(says) && !others.some(m => beside(m, el))
+    return hints && VIDEO.test(signs) && !others.some(m => beside(m, el))
       ? 'elsewhere' : undefined;
   };
   const pauseControl = (media, others, everyMedia, controls) => {

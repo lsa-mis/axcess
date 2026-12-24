@@ -496,6 +496,11 @@ WRITTEN = [
         id="the name is a picture's",
     ),
     pytest.param(
+        _hero(_button('<svg width="20" height="20"><title>Pause</title></svg>')),
+        ["clear"],
+        id="the name is a drawing's",
+    ),
+    pytest.param(
         _hero(
             f'<input type="checkbox" id="c" style="{HIDDEN_TEXT}">'
             f'<label for="c" style="{_ON_IT}">Pause video</label>'
@@ -577,6 +582,71 @@ WRITTEN = [
         _hero(_button("&#10074;&#10074;", 'title="Pause video"')),
         ["clear"],
         id="the name is two bars, and the title says pause",
+    ),
+    # --- words in it that are hidden are no name, and can add a doubt
+    pytest.param(
+        _hero(_button("<span hidden>Pause video</span>")), ["name"], id="its words are hidden"
+    ),
+    pytest.param(
+        _hero(f"<header>{_button('<span hidden>Pause</span>')}</header>"),
+        ["name"],
+        id="its words are hidden, in the page's header",
+    ),
+    pytest.param(
+        _hero(f"<header>{_button('<span hidden>Play</span>')}</header>"),
+        ["name"],
+        id="its hidden words say Play, in the page's header",
+    ),
+    pytest.param(
+        _hero(f"""<header>{_button('<img alt="Pause" hidden>')}</header>"""),
+        ["name"],
+        id="its picture is hidden, in the page's header",
+    ),
+    pytest.param(
+        _hero(_button("<svg><title>Play</title></svg>", 'aria-label="Watch the film"')),
+        ["none"],
+        id="its label counts, not the title of its drawing",
+    ),
+    pytest.param(
+        _hero("") + _FAR + "<button><span hidden>Pause animations</span></button>",
+        ["elsewhere"],
+        id="its words are hidden, far from the video",
+    ),
+    pytest.param(
+        _hero(_button("<span hidden>II</span>", 'title="Pause video"')),
+        ["clear"],
+        id="its words are hidden, and the title says pause",
+    ),
+    pytest.param(
+        _hero(_button('<img alt="Pause" hidden><img alt="Play" width="20" height="20">')),
+        ["name"],
+        id="two pictures, the one named Pause is hidden",
+    ),
+    pytest.param(
+        _hero(
+            _button(
+                '<svg style="display:none"><title>Pause</title></svg>'
+                '<svg width="20" height="20"><title>Play</title></svg>'
+            )
+        ),
+        ["name"],
+        id="two drawings, the one named Pause is hidden",
+    ),
+    pytest.param(
+        _hero(_button("", 'aria-labelledby="n"')) + '<p id="n">Play <b hidden>Pause</b></p>',
+        ["name"],
+        id="named by a text with Pause hidden in it",
+    ),
+    pytest.param(
+        _hero(_button("", 'aria-labelledby="n"')) + '<p id="n" hidden>Pause video</p>',
+        ["clear"],
+        id="named by a text that is hidden as a whole",
+    ),
+    pytest.param(
+        _hero(_button("", 'aria-labelledby="n"'))
+        + '<ul id="n" aria-label="Stories"><li>Stop smoking, the video</li></ul>',
+        ["none"],
+        id="named by a list that has a name of its own",
     ),
     # --- it may only show another part of the page
     pytest.param(
@@ -667,6 +737,12 @@ WRITTEN = [
     ),
     pytest.param(
         '<audio id="a" autoplay></audio>'
+        '<button aria-controls="a"><span hidden>Mute</span></button>',
+        ["name"],
+        id="sound with a button whose words are hidden",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio>'
         '<button aria-controls="a" aria-label="Unmute" title="Mute">M</button>',
         ["name"],
         id="sound with a button named Unmute, and Mute in its title",
@@ -742,6 +818,11 @@ WRITTEN = [
         "<audio autoplay></audio><button>Stop the music</button>",
         ["elsewhere"],
         id="sound with a button nobody linked",
+    ),
+    pytest.param(
+        "<audio autoplay></audio><button><span hidden>Mute</span></button>",
+        ["elsewhere"],
+        id="sound with a button nobody linked, and its words are hidden",
     ),
     pytest.param(
         "<audio autoplay></audio><button>Search</button>", ["none"], id="sound with no button"
