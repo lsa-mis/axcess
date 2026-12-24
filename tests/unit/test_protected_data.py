@@ -12,7 +12,9 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+from pydantic import ValidationError
 
+from audit import coverage_matrix
 from audit.ai.model_client import is_literal_loopback_url
 from audit.crawler.orchestrator import CrawlConfig
 from audit.protected.crypto import (
@@ -54,6 +56,7 @@ from audit.protected.repository import (
     set_protected_scan_status,
     store_protected_artifact,
 )
+from audit.web.coverage_checks import axe_catalog
 from audit.web.protected_api import _protected_public_config_json, _protected_work_config
 
 # Keep synthetic retention windows independent of the wall clock. The former
@@ -1122,6 +1125,30 @@ def test_protected_page_index_is_idempotent_by_opaque_page_key(
         )
         == 1
     )
+
+
+def _index_finding(criterion: str) -> ProtectedIndexFinding:
+    return ProtectedIndexFinding(
+        pipeline=ProtectedIndexPipeline.AXE,
+        rule_id="any-rule",
+        occurrence_key="a" * 64,
+        wcag_sc=criterion,
+        wcag_scs=(criterion,),
+    )
+
+
+def test_the_index_takes_every_criterion_that_a_check_can_name() -> None:
+    """One that it refuses ends the whole hosted scan, as 1.4.10 did."""
+    named = {criterion.sc for criterion in coverage_matrix.load_matrix()}
+    named.update(criterion for rule in axe_catalog().rules for criterion in rule.criteria)
+    for criterion in named:
+        assert _index_finding(criterion).wcag_sc == criterion
+
+
+@pytest.mark.parametrize("words", ["1.4.100", "1.4.10 jane-doe", "/jane-doe"])
+def test_the_index_takes_no_other_words_as_a_criterion(words: str) -> None:
+    with pytest.raises(ValidationError, match="criterion is invalid"):
+        _index_finding(words)
 
 
 def test_protected_page_index_enforces_persisted_budget_but_accepts_retries(

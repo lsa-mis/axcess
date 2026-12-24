@@ -34,6 +34,7 @@ from audit.protected.crypto import ProtectedVault
 from audit.protected.egress import EgressViolation, ProtectedEgressPolicy
 from audit.protected.export import ProtectedExportError, render_redacted_protected_report
 from audit.protected.models import (
+    WCAG_SC,
     AgentEnrollmentCreate,
     CompanionEvent,
     ProtectedPageIndex,
@@ -1161,7 +1162,7 @@ def _protected_issue_group_payload(row: sqlite3.Row) -> dict[str, Any]:
         "rule_id": (
             rule_id if re.fullmatch(r"[a-z0-9][a-z0-9_.:-]{0,127}", rule_id) else "unavailable"
         ),
-        "wcag_sc": wcag_sc if re.fullmatch(r"\d\.\d\.\d", wcag_sc) else None,
+        "wcag_sc": wcag_sc if WCAG_SC.fullmatch(wcag_sc) else None,
         "wcag_level": level if level in {"A", "AA", "AAA"} else None,
         "impact": impact if impact in {"critical", "serious", "moderate", "minor"} else None,
         "engine_outcome": outcome if outcome in {"failed", "cant_tell"} else None,

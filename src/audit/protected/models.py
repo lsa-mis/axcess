@@ -63,7 +63,10 @@ _INDEX_HMAC_KEY = re.compile(r"^[a-f0-9]{64}$")
 _EVENT_TYPE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 _RULE_ID = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,127}$")
 _OPAQUE_KEY = re.compile(r"^[a-f0-9]{32,128}$")
-_WCAG_SC = re.compile(r"^\d\.\d\.\d$")
+#: The number of a WCAG criterion, such as 1.4.3 or 1.4.10. The report and its
+#: export use it too. Until 2026-12-24 it took one digit at the end, so a problem
+#: with 1.4.10 ended the whole scan.
+WCAG_SC = re.compile(r"^\d\.\d\.\d{1,2}$")
 
 
 def normalize_exact_https_origin(value: str) -> str:
@@ -572,14 +575,14 @@ class ProtectedIndexFinding(BaseModel):
     @field_validator("wcag_sc")
     @classmethod
     def validate_primary_sc(cls, value: str | None) -> str | None:
-        if value is not None and not _WCAG_SC.fullmatch(value):
+        if value is not None and not WCAG_SC.fullmatch(value):
             raise ValueError("protected WCAG criterion is invalid")
         return value
 
     @field_validator("wcag_scs")
     @classmethod
     def validate_all_scs(cls, values: tuple[str, ...]) -> tuple[str, ...]:
-        if any(not _WCAG_SC.fullmatch(value) for value in values):
+        if any(not WCAG_SC.fullmatch(value) for value in values):
             raise ValueError("protected WCAG criteria are invalid")
         return values
 

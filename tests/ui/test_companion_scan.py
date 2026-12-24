@@ -22,6 +22,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from audit.analyzer.responsive.base import RULE_REFLOW, ResponsiveFinding
 from audit.config import Settings
 from audit.crawler.fetcher import FetchResult
 from audit.crawler.js_fetcher import RenderedPageTooLargeError
@@ -35,6 +36,7 @@ from .test_protected_routes import (
     _agent_mtls_headers,
     _create_enrollment,
     _create_protected_draft,
+    _identity_headers,
     protected_client,  # noqa: F401 - the fixture
 )
 
@@ -92,9 +94,15 @@ def _noted(hosted: Hosted, scan_id: int) -> list[tuple[str, str | None]]:
 
 
 async def _scan(
-    hosted: Hosted, monkeypatch: pytest.MonkeyPatch, **draft: object
-) -> tuple[companion.CompanionCrawlStats, list[tuple[str, str | None]]]:
-    """A whole scan of four pages: one is too large, and one stops answering."""
+    hosted: Hosted,
+    monkeypatch: pytest.MonkeyPatch,
+    found: tuple[ResponsiveFinding, ...] = (),
+    **draft: object,
+) -> tuple[companion.CompanionCrawlStats, int]:
+    """A whole scan of four pages: one is too large, and one stops answering.
+
+    ``found`` is what the zoom and layout check finds on each of the other two.
+    """
 
     async def fetch(url: str) -> FetchResult:
         if url.endswith("too-large"):
@@ -102,7 +110,7 @@ async def _scan(
         if url.endswith("stuck"):
             raise PageGivenUpError
         links = b'<a href="too-large">1</a> <a href="stuck">2</a> <a href="last">3</a>'
-        return FetchResult(url, 200, "text/html", links, None)
+        return FetchResult(url, 200, "text/html", links, None, responsive_findings=found)
 
     signed_in = MagicMock(spec=companion.ManualAuthenticationSession)
     signed_in.enter_scan_mode.return_value = "https://app.example.test/secure/"
@@ -113,7 +121,7 @@ async def _scan(
 
     async with _paired(hosted, scan_engine="axe", rps=10, **draft) as (client, scan_id):
         stats = await companion.ProtectedCompanionRunner(client).run(wait_for_auditor=AsyncMock())
-    return stats, _noted(hosted, scan_id)
+    return stats, scan_id
 
 
 async def test_the_companion_takes_the_work_that_the_service_gives(
@@ -173,10 +181,10 @@ async def test_a_scan_goes_on_past_pages_that_it_cannot_keep(
     protected_client: Hosted,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    stats, noted = await _scan(protected_client, monkeypatch)
+    stats, scan_id = await _scan(protected_client, monkeypatch)
 
     assert (stats.pages_indexed, stats.pages_failed) == (2, 2)
-    assert noted == [
+    assert _noted(protected_client, scan_id) == [
         ("companion.manual_authentication_started", None),
         ("companion.authenticated_crawl_started", None),
         ("companion.page_indexed", None),
@@ -197,10 +205,41 @@ async def test_a_scan_goes_on_without_its_ai_service(
     monkeypatch.setattr(settings, "model_backend", "llama_cpp")
     monkeypatch.setattr(settings, "llama_cpp_socket", tmp_path / "gone.sock")
 
-    stats, noted = await _scan(
+    stats, scan_id = await _scan(
         protected_client, monkeypatch, allow_local_ai=True, local_ai_acknowledged=True
     )
 
     assert stats.pages_indexed == 2
+    noted = _noted(protected_client, scan_id)
     assert ("companion.local_ai_disabled", "socket_unavailable") in noted
     assert noted[-1] == ("companion.completed", None)
+
+
+async def test_a_problem_with_1_4_10_reaches_the_report_and_its_export(
+    protected_client: Hosted,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The number of this criterion ends in two digits."""
+    too_wide = ResponsiveFinding(
+        rule_id=RULE_REFLOW,
+        criterion_sc="1.4.10",
+        impact="serious",
+        target_selector="main",
+        failure_summary="",
+        html_snippet="",
+        help="",
+    )
+    _, scan_id = await _scan(protected_client, monkeypatch, found=(too_wide,))
+
+    browser, settings, _, _ = protected_client
+
+    def ask(method: str, part: str) -> httpx.Response:
+        path = f"/api/protected-scans/{scan_id}/{part}"
+        headers = _identity_headers(settings, method=method, path=path)
+        return browser.request(method, path, headers=headers)
+
+    groups = ask("GET", "issue-index").json()["groups"]
+    assert [(group["wcag_sc"], group["page_count"]) for group in groups] == [("1.4.10", 2)]
+    export = ask("POST", "exports/redacted").text
+    assert f"| `{RULE_REFLOW}` | 1.4.10 | AA |" in export
+    assert "| 1.4.10 | Reflow | AA | Not started |" in export, "the auditor's own answers"
