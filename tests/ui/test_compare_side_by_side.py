@@ -276,6 +276,28 @@ async def test_a_panel_goes_back_to_its_place_on_the_page_it_opened_on(
     await expect(back).to_be_focused()
 
 
+async def test_back_from_compare_reports_returns_to_the_place_on_the_report(
+    live_server: tuple[str, int], three_reports: tuple[int, int, int], new_page: Any
+) -> None:
+    """A panel opens the page the reader came from, at the same address, and starts at its top."""
+    base, _ = live_server
+    _, _, third = three_reports
+    page = await new_page(viewport={"width": 1280, "height": 400})
+    await page.goto(f"{base}/app/scans/{third}/issues", wait_until="networkidle")
+    await page.evaluate("window.scrollTo(0, 200)")
+    await page.wait_for_function("window.scrollY === 200")
+    # Pressed where it is: Playwright would scroll to it first.
+    compare = page.get_by_role("link", name="Compare reports", exact=True)
+    await compare.evaluate("link => link.click()")
+    await _frame(page, third)
+    inner = next(frame for frame in page.frames if f"/scans/{third}/issues" in frame.url)
+    assert await inner.evaluate("window.scrollY") == 0
+
+    await page.go_back()
+    await expect(page.get_by_role("heading", name="Issues", level=1)).to_be_visible()
+    await page.wait_for_function("window.scrollY === 200")
+
+
 async def test_report_picker_changes_one_panel_and_the_address(
     live_server: tuple[str, int], three_reports: tuple[int, int, int], new_page: Any
 ) -> None:

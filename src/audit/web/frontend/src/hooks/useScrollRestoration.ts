@@ -42,22 +42,19 @@ import { FRAMED } from "../lib/framed";
 export function useScrollRestoration(): void {
   const location = useLocation();
   const type = useNavigationType();
-  // Every page opened by its address has the same key, "default", in the
-  // panels of Compare reports too. Saved under that one name, a page started
-  // where another one had been scrolled to, and Back returned to the wrong
-  // place. Its address tells them apart.
-  const key = location.key === "default" ? location.pathname + location.search + location.hash : location.key;
-  const keyRef = useRef(key);
+  const keyRef = useRef(location.key);
   const pathRef = useRef<string | null>(null);
+  // The link pressed last, by which the reader may be leaving.
+  const pressed = useRef<Followed | null>(null);
 
   useEffect(() => {
     if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual";
     const onScroll = () => save(keyRef.current, window.scrollY);
-    // On the window, so after the router's own handler: a link it follows is
-    // one whose default it prevented. A link opened in a new tab is not.
     const onClick = (event: MouseEvent) => {
-      const link = event.target instanceof Element ? event.target.closest<HTMLElement>("a[href]") : null;
-      if (link && event.defaultPrevented) follow(keyRef.current, link);
+      // Not a link outside the main content, such as the navigation's: it stays
+      // on the screen, so there is nothing to find again.
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("#main a[href]") : null;
+      if (link) pressed.current = { address: link.href, nth: linksTo(link.href).indexOf(link) };
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("click", onClick);
@@ -70,32 +67,33 @@ export function useScrollRestoration(): void {
   useLayoutEffect(() => {
     const previousKey = keyRef.current;
     const previousPath = pathRef.current;
-    keyRef.current = key;
+    keyRef.current = location.key;
     pathRef.current = location.pathname;
     const samePage = previousPath === location.pathname;
 
-    // At the top, though this tab may have left the same address further down.
-    if (previousPath === null && openedAfresh()) save(key, 0);
+    if (type === "PUSH") {
+      // The page left behind gets the link that leads here, or loses the one it
+      // had: this time the reader left by a shortcut, Search or the navigation.
+      const link = pressed.current;
+      if (link?.address === window.location.href) followed.set(previousKey, link);
+      else followed.delete(previousKey);
+    }
+    pressed.current = null;
+
     if (type === "POP") {
-      const saved = read(key);
+      const saved = read(location.key);
       if (saved === null && !samePage) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-      const stops = [saved === null ? undefined : restore(saved), refocus(key)];
+      const stops = [saved === null ? undefined : restore(saved), refocus(location.key)];
       return () => stops.forEach((stop) => stop?.());
     }
     if (samePage) {
       // The view changed in place: carry the offset to the new entry.
       const offset = read(previousKey) ?? window.scrollY;
-      save(key, offset);
+      save(location.key, offset);
       return;
     }
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-  }, [key, location.pathname, type]);
-}
-
-/** Whether the browser opened this page anew: not a reload, and not Back or Forward from another site. */
-function openedAfresh(): boolean {
-  const [visit] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-  return visit?.type === "navigate";
+  }, [location.key, location.pathname, type]);
 }
 
 const STORE = "axcess-scroll";
@@ -154,24 +152,15 @@ function restore(offset: number): () => void {
   };
 }
 
-/**
- * The link followed from each entry: its address, and which of the links with
- * that address it was. In memory only, since a reload starts with the page.
- */
-const followed = new Map<string, { href: string; nth: number }>();
+/** A link: its address, and which of the links with that address it is. */
+type Followed = { address: string; nth: number };
 
-function linksTo(href: string): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>(`#main a[href="${CSS.escape(href)}"]`)];
-}
+/** The link by which each entry was left. In memory only, since a reload starts with the page. */
+const followed = new Map<string, Followed>();
 
-function follow(key: string, link: HTMLElement): void {
-  const href = link.getAttribute("href") ?? "";
-  const nth = linksTo(href).indexOf(link);
-  followed.delete(key);
-  // Not a link outside the main content, such as the navigation's: it stays
-  // on the screen, so there is nothing to find again.
-  if (nth >= 0) followed.set(key, { href, nth });
-  for (const old of [...followed.keys()].slice(0, Math.max(0, followed.size - MAX_ENTRIES))) followed.delete(old);
+function linksTo(address: string): HTMLAnchorElement[] {
+  const links = document.querySelectorAll<HTMLAnchorElement>("#main a[href]");
+  return [...links].filter((link) => link.href === address);
 }
 
 /**
@@ -188,7 +177,7 @@ function refocus(key: string): (() => void) | undefined {
     // A panel of Compare reports is sent back by a button on the page around
     // it, and focus stays on that button (AppShell does the same).
     const elsewhere = (FRAMED && !document.hasFocus()) || (at && at !== document.body && at.id !== "main");
-    const target = elsewhere ? undefined : linksTo(link.href)[link.nth];
+    const target = elsewhere ? undefined : linksTo(link.address)[link.nth];
     // The window is already where it was.
     target?.focus({ preventScroll: true });
     tries += 1;

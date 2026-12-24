@@ -44,6 +44,7 @@ async def test_each_page_opened_by_its_address_has_its_own_place(
     await page.wait_for_function("window.scrollY === 200")
 
     # Opened anew, the same address starts at its top too.
+    await page.goto(images, wait_until="networkidle")
     await page.goto(issues, wait_until="networkidle")
     await page.wait_for_timeout(300)
     assert await page.evaluate("window.scrollY") == 0
@@ -94,6 +95,38 @@ async def test_back_tells_two_links_to_one_address_apart(
         await expect(page.locator("#main")).to_be_focused()
         await page.go_back()
         await expect(link).to_be_focused()
+
+
+async def test_back_forgets_a_link_the_reader_did_not_leave_by(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    heading, main = page.get_by_role("heading", level=1), page.locator("#main")
+    table = page.get_by_role("table", name="Accessibility issue types")
+    link = table.get_by_role("rowheader").get_by_role("link").last
+
+    async def leave_by_a_shortcut_and_go_back() -> None:
+        await page.keyboard.press("Alt+1")
+        await expect(heading).to_have_text("Reports")
+        await page.go_back()
+        await expect(heading).to_have_text("Issues")
+        # Until the link has been looked for (every 50 ms).
+        await page.wait_for_timeout(300)
+        await expect(main).to_be_focused()
+
+    # Pressed, but it opened nothing, as when the reader answers "Stay on this page".
+    await link.evaluate("a => a.addEventListener('click', e => e.preventDefault(), {once: true})")
+    await link.press("Enter")
+    await leave_by_a_shortcut_and_go_back()
+
+    # Followed once, and not the next time.
+    await link.press("Enter")
+    await expect(heading).not_to_have_text("Issues")
+    await page.go_back()
+    await expect(link).to_be_focused()
+    await leave_by_a_shortcut_and_go_back()
 
 
 async def test_back_does_not_take_focus_from_a_reader_who_has_gone_on(

@@ -45,6 +45,17 @@ if (!root) throw new Error("Missing #root container");
 // Outside a panel this does nothing.
 installPaneHistory();
 
+// A page opened by its address gets a key of its own, as each page the router
+// opens has. The router calls them all "default", so their places were kept
+// under one name (useScrollRestoration), those in the panels of Compare reports
+// too, and Back went to the place of another page. The key is in history.state:
+// it stays with the page through a reload, and through Back from another site.
+// Before the router is created, which reads it.
+const opened = window.history.state as { key?: string } | null;
+if (!opened?.key) {
+  window.history.replaceState({ ...opened, key: Math.random().toString(36).slice(2, 10) }, "");
+}
+
 // Match Vite's `base`, production bundle is served under /app/, dev is /.
 const BASENAME = import.meta.env.PROD ? "/app" : "/";
 
