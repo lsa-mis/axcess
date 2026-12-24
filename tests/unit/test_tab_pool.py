@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
 
@@ -52,7 +53,8 @@ async def test_a_tab_already_asked_is_not_lent_while_another_is_in_use() -> None
     assert [await pool.acquire() for _ in tabs] == tabs
     await pool.release(tabs[0])
 
-    waiting = asyncio.create_task(pool.acquire(tabs[:2]))
+    # The first showed a sign-in page, and the second gave an error.
+    waiting = asyncio.create_task(pool.acquire({tabs[0]: True, tabs[1]: False}))
     await asyncio.sleep(0)
     assert not waiting.done(), "a tab is free, but it was asked already"
     await pool.release(tabs[1])
@@ -67,7 +69,7 @@ async def test_a_wait_ends_with_the_tab_left_when_the_others_close() -> None:
     """Or a worker would wait for ever for a tab the scan no longer uses."""
     pool, tabs = _pool(2)
     assert [await pool.acquire() for _ in tabs] == tabs
-    waiting = asyncio.create_task(pool.acquire(tabs[:1]))
+    waiting = asyncio.create_task(pool.acquire({tabs[0]: True}))
     await asyncio.sleep(0)
 
     await pool.fall_back(tabs[0])
@@ -102,6 +104,34 @@ async def test_fall_back_closes_the_other_tabs_now_or_when_returned(kept: int) -
     assert not waiting.done()
     await pool.release(left)
     assert await asyncio.wait_for(waiting, 1) is left
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_page_is_kept_once_every_tab_in_use_has_shown_it() -> None:
+    pool, tabs = _pool(3)
+    asked: dict[Any, bool] = {}
+    assert [pool.settles(tab, asked, sign_in=True) for tab in tabs] == [False, False, True]
+
+    # But never from a tab the scan has left. The one in use is asked once more.
+    await pool.fall_back(tabs[0])
+    assert not pool.settles(tabs[1], asked, sign_in=True)
+    assert await pool.acquire(asked) is tabs[0]
+    assert not pool.settles(tabs[0], asked, sign_in=False), "one error settles nothing"
+    assert pool.settles(tabs[0], asked, sign_in=True)
+
+
+@pytest.mark.asyncio
+async def test_a_tab_with_an_error_is_lent_once_more_after_the_others() -> None:
+    """An error says nothing about a tab's sign-in, so the first one settles nothing."""
+    pool, tabs = _pool(3)
+    asked: dict[Any, bool] = {}
+    for tab, sign_in in zip(tabs, (True, False, True), strict=True):
+        assert await pool.acquire(asked) is tab
+        assert not pool.settles(tab, asked, sign_in=sign_in)
+        await pool.release(tab)
+
+    assert await pool.acquire(asked) is tabs[1]
+    assert pool.settles(tabs[1], asked, sign_in=False), "an error it gives again is kept"
 
 
 def test_needs_a_tab() -> None:

@@ -21,7 +21,7 @@ import gzip
 import io
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self, cast
 from urllib.parse import urlsplit
@@ -72,9 +72,12 @@ if TYPE_CHECKING:
 
 log = get_logger(__name__)
 
+#: Waits for the crawl's request limit (``HostLimiter.pace``).
+Pace = Callable[[str], Awaitable[None]]
+
 
 class _AskAnotherTabError(Exception):
-    """A tab holding a copied session loaded a sign-in page; check in another tab."""
+    """What this tab showed settles nothing yet (``TabPool.settles``)."""
 
 
 _DEFAULT_VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
@@ -494,7 +497,7 @@ class JsFetcher:
             browser = self._browser
         return browser is not None and not browser.is_connected()
 
-    async def fetch(self, url: str) -> FetchResult:
+    async def fetch(self, url: str, *, pace: Pace | None = None) -> FetchResult:
         """Render ``url`` with chromium and return the settled HTML.
 
         Raises :class:`FetchError` on navigation failure or timeout.
@@ -502,14 +505,16 @@ class JsFetcher:
         A sign-in page in a tab holding a copied session is not believed until
         the other tabs show it too: the page is loaded again in each, before
         any check runs on it, and if one shows the real page the scan falls
-        back to that tab alone (``audit.crawler.tab_pool``).
+        back to that tab alone (``audit.crawler.tab_pool``). ``pace`` is
+        awaited before each of these extra loads, because the caller's turn
+        of the request limit covers one load.
         """
-        asked: list[Page] = []  # The tabs that showed a sign-in page for it.
+        asked: dict[Page, bool] = {}  # What each tab showed (``TabPool.settles``).
         while True:
             with contextlib.suppress(_AskAnotherTabError):
-                return await self._fetch(url, asked)
+                return await self._fetch(url, asked, pace)
 
-    async def _fetch(self, url: str, asked: list[Page]) -> FetchResult:
+    async def _fetch(self, url: str, asked: dict[Page, bool], pace: Pace | None) -> FetchResult:
         if self._browser is None and self._shared_context is None:
             raise RuntimeError("JsFetcher used outside its async context")
         ctx: BrowserContext | None = None
@@ -530,13 +535,17 @@ class JsFetcher:
             owns_context = True
         page: Page | None = None
         guard: PageGuard | None = None
+        pool = self.tab_pool
         pooled_page = False
         alfa_checks = AlfaPageChecks() if self._alfa_worker is not None else None
         alfa_handed_over = False
         try:
-            if self.tab_pool is not None:
-                page = await self.tab_pool.acquire(asked)
+            if pool is not None:
+                page = await pool.acquire(asked)
                 pooled_page = True
+                if asked and pace is not None:
+                    # With the tab in hand, so the load starts when its turn comes.
+                    await pace(url)
             else:
                 if self._windows is not None:
                     # A new tab in a reused, minimized window, its own
@@ -575,6 +584,8 @@ class JsFetcher:
                     raise FetchError("Browser navigation returned no document response.")
             except Exception as exc:
                 empty = _empty_error_answer(exc, answers, url)
+                if pool is not None and asked and not pool.settles(page, asked, sign_in=False):
+                    raise _AskAnotherTabError from exc
                 if empty is not None:
                     return empty
                 if self._private_context:
@@ -606,7 +617,6 @@ class JsFetcher:
                         "Rendered page exceeded the configured extraction limit."
                     )
             html = await page.content()
-            pool = self.tab_pool
             if pooled_page and pool is not None and pool.copied_session:
                 # Before any check runs, so nothing is measured or kept from
                 # a page that only a stale copy of the session would show.
@@ -617,13 +627,12 @@ class JsFetcher:
                 on_sign_in = looks_like_authentication_page(
                     page.url, html.encode("utf-8", errors="replace")
                 )
-                if on_sign_in:
-                    asked.append(page)
-                    if pool.others(asked):
+                if on_sign_in or (asked and not 200 <= resp.status < 300):
+                    if not pool.settles(page, asked, sign_in=on_sign_in):
                         raise _AskAnotherTabError
                 elif asked:
-                    # This tab shows the real page where the ones before
-                    # it showed a sign-in page: they were signed out.
+                    # This tab shows the real page where others showed a
+                    # sign-in page: they were signed out.
                     await pool.fall_back(page)
             status = resp.status
             headers = resp.headers

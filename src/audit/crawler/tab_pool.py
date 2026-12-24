@@ -14,9 +14,15 @@ the rest of the scan runs in that one alone, as sign-in scans of these sites
 did before. If every tab shows a sign-in page, the page really is one (or
 the whole sign-in has ended), no copy was at fault, and nothing changes.
 
+Only a page that loaded well proves that a tab is signed in. An error answer,
+or a load that fails, says nothing about that: the next tab is asked, and the
+tab with the error once more after the others.
+
 Which tabs showed a page decides this, not whether the scan has fallen back.
 A worker can still be loading a page in a copy when another one makes the
-scan fall back, and that copy may be signed out as well.
+scan fall back, and that copy may be signed out as well. So the sign-in page
+of a tab no longer in use is never kept: the page is loaded once more in the
+tab the scan goes on in.
 
 The first tab is no exception, even when it is the one the auditor signed in
 with. All tabs start with the same token, and the one that refreshes first
@@ -34,7 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Collection
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from audit.logging import get_logger
@@ -68,16 +74,32 @@ class TabPool:
         """How many tabs the scan started with."""
         return self._size
 
-    def others(self, asked: Collection[Page]) -> list[Page]:
-        """The tabs in use that are not in ``asked``."""
-        return [tab for tab in self._open if tab not in asked]
+    def settles(self, page: Page, asked: dict[Page, bool], *, sign_in: bool) -> bool:
+        """Whether a tab's sign-in page or error is kept, or another tab is asked.
 
-    async def acquire(self, asked: Collection[Page] = ()) -> Page:
-        """Wait for a free tab not in ``asked``, or for any once all are in it."""
+        ``asked`` notes what each tab showed at one address: True for a
+        sign-in page, False for an error. A sign-in page is kept once every
+        tab in use has shown it, and an error once a tab has given it twice.
+        Nothing is kept from a tab the scan has left.
+        """
+        again = asked.get(page) is False
+        asked[page] = sign_in
+        if page not in self._open:
+            return False
+        return not self._left_to_ask(asked) if sign_in else again
+
+    def _left_to_ask(self, asked: Mapping[Page, bool]) -> list[Page]:
+        """The tabs in use not asked yet; after them, the ones with an error."""
+        return [tab for tab in self._open if tab not in asked] or [
+            tab for tab in self._open if not asked[tab]
+        ]
+
+    async def acquire(self, asked: Mapping[Page, bool] | None = None) -> Page:
+        """Wait for a free tab: one left to ask, or any once none is left."""
         async with self._changed:
             while True:
                 # Read again after each wait: a fall-back can have closed tabs.
-                wanted = self.others(asked) or self._open
+                wanted = self._left_to_ask(asked or {}) or self._open
                 for tab in self._idle:
                     if tab in wanted:
                         self._idle.remove(tab)
