@@ -314,7 +314,7 @@ def _following_section_text(node: Node) -> str:
         tag = (cur.tag or "").lower()
         if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
             break
-        if cur.attributes.get("role") == "heading":
+        if (cur.attributes.get("role") or "").lower() == "heading":
             break
         text = _collapse(cur.text() or "")
         if text:
@@ -584,7 +584,9 @@ def locate_ordinals(body: bytes, findings: list[tuple[str, str, str]]) -> list[P
         if match is None or walk is None:
             out.append(None)
             continue
-        nodes = walked.setdefault(walk, css_in_turn(tree, *walk))
+        if walk not in walked:
+            walked[walk] = css_in_turn(tree, *walk)
+        nodes = walked[walk]
         ordinal = int(match.group(2))
         node = nodes[ordinal] if ordinal < len(nodes) else None
         if (

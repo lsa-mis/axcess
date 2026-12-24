@@ -4,7 +4,8 @@ Import :class:`HTMLParser` and :class:`Node` from here, never from selectolax.
 The engine is Lexbor, which builds the tree a browser builds from the same
 code. This keeps the four things Axcess relies on that it leaves to its caller:
 
-* a page is read in the encoding it is written in (:func:`as_utf_8`);
+* a page is read in the encoding it is written in (:func:`as_utf_8` when it
+  arrives, :func:`as_text` once it is saved);
 * what a ``<template>`` holds is searched like the rest of the page;
 * matches can be listed selector by selector (:func:`css_in_turn`), the order
   that the numbers in stored reports count in;
@@ -19,14 +20,22 @@ import re
 from selectolax.lexbor import LexborHTMLParser
 from selectolax.lexbor import LexborNode as Node
 
-__all__ = ["HTMLParser", "Node", "as_utf_8", "css_in_turn", "find_by_id", "link_attribute"]
+__all__ = [
+    "HTMLParser",
+    "Node",
+    "as_text",
+    "as_utf_8",
+    "css_in_turn",
+    "find_by_id",
+    "link_attribute",
+]
 
 
 class HTMLParser(LexborHTMLParser):
     """One page's code, as a tree to search."""
 
     def __init__(self, page: bytes | str) -> None:
-        super().__init__(_text_of(page) if isinstance(page, bytes) else page)
+        super().__init__(as_text(page) if isinstance(page, bytes) else page)
         _open_templates(self)
 
 
@@ -87,14 +96,15 @@ def _open_templates(tree: LexborHTMLParser) -> None:
 # Encodings.
 # --------------------------------------------------------------------
 
-# Every name a page can give its encoding, by Python's name for it, from
-# https://encoding.spec.whatwg.org/#names-and-labels. Python's own
-# ``codecs.lookup`` does not know 65 of them, reads 39 as a smaller encoding
-# than browsers do, and knows some that no browser reads and that are very
-# slow. Not here: UTF-16, read only when a page starts with its mark, and the
-# ones browsers refuse.
+# Every name a page or its server can give an encoding, by Python's name for
+# it, from https://encoding.spec.whatwg.org/#names-and-labels. Python's own
+# ``codecs.lookup`` does not know a third of them, reads others as a smaller
+# encoding than browsers do, and knows some that no browser reads and that are
+# very slow. Not here: the ones browsers refuse.
 _NAMES = {
     "utf-8": "unicode-1-1-utf-8 unicode11utf8 unicode20utf8 utf-8 utf8 x-unicode20utf8",
+    "utf-16-le": "csunicode iso-10646-ucs-2 ucs-2 unicode unicodefeff utf-16 utf-16le",
+    "utf-16-be": "unicodefffe utf-16be",
     "cp866": "866 cp866 csibm866 ibm866",
     "iso8859-2": "csisolatin2 iso-8859-2 iso-ir-101 iso8859-2 iso88592 iso_8859-2"
     " iso_8859-2:1987 l2 latin2",
@@ -136,15 +146,44 @@ _NAMES = {
     " iso-ir-58 x-gbk",
     "big5hkscs": "big5 big5-hkscs cn-big5 csbig5 x-x-big5",
     "euc_jp": "cseucpkdfmtjapanese euc-jp x-euc-jp",
-    "iso2022_jp": "csiso2022jp iso-2022-jp",
+    "iso2022_jp_ext": "csiso2022jp iso-2022-jp",
     "cp932": "csshiftjis ms932 ms_kanji shift-jis shift_jis sjis windows-31j x-sjis",
     "cp949": "cseuckr csksc56011987 euc-kr iso-ir-149 korean ks_c_5601-1987 ks_c_5601-1989"
     " ksc5601 ksc_5601 windows-949",
 }
 _CODECS = {name: codec for codec, names in _NAMES.items() for name in names.split()}
 
-# In a server's ``Content-Type``, and in the older ``<meta>`` tag that repeats it.
+# What Python reads as one letter and browsers as another: Python's, then theirs.
+_JAPANESE_SIGNS = ("\u301c\u2016\u2212\xa2\xa3\xac", "\uff5e\u2225\uff0d\uffe0\uffe1\uffe2")
+_SWAPS = {
+    "euc_jp": _JAPANESE_SIGNS,
+    "iso2022_jp_ext": _JAPANESE_SIGNS,
+    "gb18030": ("\ue5e5\ue7c7", "\u3000\u1e3f"),
+    "koi8-u": ("\u255d\u256c", "\u045e\u040e"),
+}
+
+# The two bytes of a Japanese letter, in EUC-JP and in ISO-2022-JP.
+_JAPANESE_PAIR = re.compile(rb"[\xa1-\xfe]{2}|[\x21-\x7e]{2}")
+
+# All the bytes that browsers step over when they do not know a letter.
+_LETTER = re.compile(rb"[\x81-\xfe][\x80-\xff]")
+_EUC_JP_LETTER = re.compile(rb"\x8f[\xa1-\xfe][\x80-\xff]|[\x8e\x8f\xa1-\xfe][\x80-\xff]")
+
+# One parameter of a server's ``Content-Type``. A value in quotes can hold a ``;``.
+_PARAMETER = re.compile(r""";\s*([^\s;=]*)=\s*("(?:\\.|[^"\\])*"?|[^;]*)""")
+
+# In the older ``<meta>`` tag, which browsers read less strictly than a header.
 _CHARSET = re.compile(r"charset\s*=\s*[\"']?([^\s;\"']+)", re.IGNORECASE)
+
+# Three or more small Russian letters together, in each encoding its pages were
+# written in. One can hold parts of another's words, so the order counts.
+_RUSSIAN_WORDS = {
+    "cp1251": re.compile(rb"[\xe0-\xff]{3,}"),
+    "iso8859-5": re.compile(rb"[\xd0-\xef]{3,}"),
+    "koi8-u": re.compile(rb"[\xc0-\xdf]{3,}"),
+    # Here "\xa0" is a letter, and in a Western page a space, often several.
+    "cp866": re.compile(rb"(?!\xa0{3})[\xa0-\xaf\xe0-\xef]{3,}"),
+}
 
 
 def as_utf_8(page: bytes, content_type: str = "") -> bytes:
@@ -154,52 +193,117 @@ def as_utf_8(page: bytes, content_type: str = "") -> bytes:
     server named, or that a browser did not write these bytes.
 
     The encoding is the one a browser goes by: the mark a page starts with,
-    then the server's ``content_type``, then the page's ``<meta>`` tag. A letter
-    that cannot be read becomes "\N{REPLACEMENT CHARACTER}". A page that names
-    no encoding comes back as it is.
+    then the server's ``content_type``, then the page's ``<meta>`` tag, then a
+    guess. A letter that cannot be read becomes "\N{REPLACEMENT CHARACTER}".
     """
     if page.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        codec: str | None = "utf-16"
+        codec = "utf-16"
     elif page.startswith(codecs.BOM_UTF8):
         codec = "utf-8"
     else:
-        codec = _codec_in(content_type) or _codec_in_tags(page)
-    return page.decode(codec, "replace").encode("utf-8", "replace") if codec else page
+        codec = _codec_in_header(content_type) or _codec_in_tags(page) or _guess(page)
+    return _read(page, codec).encode("utf-8", "replace")
 
 
-def _text_of(page: bytes) -> str:
-    """A saved page as text.
+def as_text(page: bytes) -> str:
+    """A saved page as text, for the parser and for any other reader of one.
 
-    It is in UTF-8, whatever its ``<meta>`` tag still says. Two kinds can be in
-    another encoding: a page that names none, and one that an older report
-    holds as its server sent it.
+    It is in UTF-8, whatever its ``<meta>`` tag still says. Only an older report
+    can hold one as its server sent it.
     """
     try:
         text = page.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return as_utf_8(page).decode("utf-8-sig", "replace")
+        return as_utf_8(page).decode("utf-8-sig")
     # This one writes Japanese in plain ASCII, so it passes as UTF-8.
-    if "\x1b" in text and _codec_in_tags(page) == "iso2022_jp":
-        return page.decode("iso2022_jp", "replace")
+    if "\x1b" in text and page.isascii() and _codec_in_tags(page) == "iso2022_jp_ext":
+        return _read(page, "iso2022_jp_ext")
     return text
 
 
-def _codec_in(content_type: str) -> str | None:
-    named = _CHARSET.search(content_type)
-    return _CODECS.get(named[1].lower()) if named else None
+def _read(page: bytes, codec: str) -> str:
+    """A page's text in one encoding, letter for letter as a browser reads it."""
+    if codec.startswith("utf"):
+        return page.decode(codec, "replace")
+    text = page.decode(codec, _READ_ON)
+    for ours, theirs in zip(*_SWAPS.get(codec, ("", "")), strict=True):
+        text = text.replace(ours, theirs)
+    return text
+
+
+def _read_on(error: UnicodeError) -> tuple[str, int]:
+    """What browsers read where Python's codec knows no letter, and where they go on.
+
+    They know the signs that Windows added to an encoding, such as "\u2460" and
+    "\u20ac". A letter they do not know either, they step over whole. Python steps
+    over its first byte only, and can read the rest of the sentence wrong.
+    """
+    if not isinstance(error, UnicodeDecodeError):
+        raise error
+    codec, page, at = error.encoding, error.object, error.start
+    lead, pair = page[at], page[at : at + 2]
+    if codec == "charmap":  # One byte for each letter. Browsers keep the unused ones.
+        return chr(lead) if lead < 0xA0 else "\N{REPLACEMENT CHARACTER}", at + 1
+    if codec == "gb18030" and lead == 0x80:
+        return "\N{EURO SIGN}", at + 1
+    if codec == "big5hkscs" and pair == b"\xa3\xe1":
+        return "\N{EURO SIGN}", at + 2
+    if codec in ("euc_jp", "iso2022_jp_ext") and _JAPANESE_PAIR.fullmatch(pair):
+        # The same place in Shift_JIS, for which Python does know what Windows added.
+        row, cell = (byte % 0x80 - 0x21 for byte in pair)
+        lead, trail = divmod(row * 94 + cell, 188)
+        pair = bytes((lead + (0x81 if lead < 31 else 0xC1), trail + (0x40 if trail < 63 else 0x41)))
+        return pair.decode("cp932", "replace")[0], at + 2
+    letter = (_EUC_JP_LETTER if codec == "euc_jp" else _LETTER).match(page, at)
+    return "\N{REPLACEMENT CHARACTER}", letter.end() if letter else at + 1
+
+
+_READ_ON = "audit.html_tree.read_on"
+codecs.register_error(_READ_ON, _read_on)
+
+
+def _codec_in_header(content_type: str) -> str | None:
+    """The encoding a server names: the first ``charset``, as in a browser."""
+    for name, value in _PARAMETER.findall(content_type):
+        if name.lower() == "charset" and value:
+            return _CODECS.get(value.strip('" \t').lower())
+    return None
 
 
 def _codec_in_tags(page: bytes) -> str | None:
     """The encoding a page's ``<meta>`` tags name, the first that a browser knows.
 
     The parser finds them, so one in a comment or a script does not count. A
-    tag has the same bytes in each of these encodings, so any of them will do.
+    tag has the same bytes in all of these but UTF-16, so any of them will do.
     """
     for meta in LexborHTMLParser(page.decode("latin-1")).css("meta"):
         says = meta.attributes
         codec = _CODECS.get((says.get("charset") or "").strip().lower())
         if codec is None and (says.get("http-equiv") or "").strip().lower() == "content-type":
-            codec = _codec_in(says.get("content") or "")
+            named = _CHARSET.search(says.get("content") or "")
+            codec = _CODECS.get(named[1].lower()) if named else None
         if codec is not None:
-            return codec
+            # In UTF-16 this tag could not have been read, so browsers take UTF-8.
+            return "utf-8" if codec.startswith("utf-16") else codec
     return None
+
+
+def _guess(page: bytes) -> str:
+    """The encoding of a page that nothing names.
+
+    UTF-8, if most letters can be read in it: a page can hold a stray byte, or
+    be cut in the middle of a letter. Russian, if most stand together in its
+    words: browsers guess that too, and so did the engine before this one. If
+    not, windows-1252, which browsers fall back to: the letters of Western
+    Europe, which stand alone between plain ones.
+    """
+    text = page.decode("utf-8", "replace")
+    # A page can also hold that sign itself: "\N{REPLACEMENT CHARACTER}".
+    lost = text.count("\N{REPLACEMENT CHARACTER}") - page.count(b"\xef\xbf\xbd")
+    letters = len(text) - len(text.encode("ascii", "ignore"))
+    if 2 * lost <= letters:
+        return "utf-8"
+    for codec, words in _RUSSIAN_WORDS.items():
+        if 2 * sum(map(len, words.findall(page))) > lost:
+            return codec
+    return "cp1252"

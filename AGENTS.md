@@ -130,6 +130,8 @@ other Asana project on behalf of this repo.
   elements for a report uses its `css_in_turn`: old reports count that way.
   Read a link's address with its `link_attribute`, which knows SVG drawings.
   A page as its server sent it goes through its `as_utf_8` once, on arrival.
+  Give any other reader of a saved page its `as_text`, never the bytes: the
+  page can still name the encoding it had before.
 - `src/audit/image_addresses.py` gives an image the address its own page has
   for it (`page_images.src_url`, migration 0054). `images` keeps a file once
   for every report, so `images.src_url_canonical` is where some scan first

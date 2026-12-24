@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup, Tag
 
 from audit.extractor.html_images import image_element_html
+from audit.html_tree import as_text
 from audit.image_addresses import address_sql, redacted
 from audit.protected.redaction import redact_text, redact_url
 from audit.suggest.models import (
@@ -174,7 +175,9 @@ def _saved_html(rendered: bytes | None) -> bytes | None:
 
 def _saved_soup(rendered: bytes | None) -> BeautifulSoup | None:
     html = _saved_html(rendered)
-    return BeautifulSoup(html, "html.parser") if html is not None else None
+    # As text. From the bytes, BeautifulSoup would go by the page's ``<meta>``
+    # tag, which can still name the encoding it had before it was saved.
+    return BeautifulSoup(as_text(html), "html.parser") if html is not None else None
 
 
 def _nearby_code(

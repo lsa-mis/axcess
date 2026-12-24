@@ -76,6 +76,14 @@ def test_extract_headings_numbers_them_level_by_level() -> None:
     ]
 
 
+def test_a_section_ends_at_a_heading_however_its_role_is_written() -> None:
+    html = b'<h2>One</h2><p>first</p><div role="Heading" aria-level="2">Two</div><p>second</p>'
+    assert [(h.text, h.following_text) for h in extract_headings(html)] == [
+        ("One", "first"),
+        ("Two", "second"),
+    ]
+
+
 # ---- prompt rendering ----------------------------------------------------
 
 

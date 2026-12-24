@@ -64,9 +64,8 @@ def test_a_page_is_read_in_the_encoding_it_names(label: str, codec: str, text: s
 
 def test_each_name_stands_for_one_encoding_that_python_reads() -> None:
     assert len(_CODECS) == sum(len(names.split()) for names in _NAMES.values())
-    for codec in _NAMES:
-        assert as_utf_8(b"abc", f"text/html; charset={codec}") == b"abc"
-        assert b"abc".decode(codec) == "abc"
+    for name, codec in _CODECS.items():
+        assert as_utf_8("abc".encode(codec), f"text/html; charset={name}") == b"abc"
 
 
 @pytest.mark.parametrize(
@@ -97,6 +96,15 @@ def test_only_a_tag_that_names_a_known_encoding_counts(head: str) -> None:
         ("text/html; charset=utf-8", '<meta charset="windows-1251">', "utf-8"),
         ("text/html; charset=windows-1251", '<meta charset="koi8-r">', "utf-8-sig"),
         ("text/html; charset=windows-1251", '<meta charset="koi8-r">', "utf-16"),
+        # Only the parameter itself counts, and the first one.
+        ("text/html; x-charset=windows-1251; charset=utf-8", "", "utf-8"),
+        ('text/html; note="a;charset=windows-1251"; charset=utf-8', "", "utf-8"),
+        ("text/html; charset=utf-8; charset=windows-1251", "", "utf-8"),
+        ("text/html; charset; charset=utf-8", '<meta charset="koi8-r">', "utf-8"),
+        # Without a mark, only a server can name UTF-16. In a tag it means UTF-8.
+        ("text/html; charset=utf-16le", "", "utf-16-le"),
+        ("text/html; charset=UTF-16BE", '<meta charset="koi8-r">', "utf-16-be"),
+        ("text/html", '<meta charset="utf-16"><meta charset="koi8-r">', "utf-8"),
     ],
 )
 def test_a_sent_page_is_kept_in_utf_8(content_type: str, meta: str, codec: str) -> None:
@@ -111,25 +119,88 @@ def test_a_sent_page_that_would_pass_as_utf_8_is_read_as_it_says() -> None:
     assert _texts(HTMLParser(kept), "p") == ["\u7a62"]
 
 
-def test_a_sent_page_that_names_no_encoding_is_kept_as_it_is() -> None:
-    page = b"<p>caf\xe9</p>"
-    assert as_utf_8(page, "text/html") == page
+@pytest.mark.parametrize(
+    ("name", "sent", "text"),
+    [
+        # Signs that Windows added, which Python's codecs do not know.
+        (
+            "euc-jp",
+            b"\xad\xa1\xad\xea\xf9\xa1\xfc\xe2\xc6\xfc\xcb\xdc",
+            "\u2460\u3231\u7e8a\u9ad9\u65e5\u672c",
+        ),
+        ("iso-2022-jp", b"\x1b$B\x2d\x21\x46\x7c\x1b(I1\x1b(B", "\u2460\u65e5\uff71"),
+        ("big5", b"\xa3\xe1\xc5\x77", "\u20ac\u6b61"),
+        # On its own the byte 80 is a sign. After another byte it is half of a letter.
+        ("gb2312", b"100\x80\x81\x80\xc6\xf0", "100\u20ac\u4e90\u8d77"),
+        # Signs that Python's codecs read as others.
+        ("euc-jp", b"\xa1\xc1\xa1\xdd", "\uff5e\uff0d"),
+        ("gbk", b"\xa3\xa0\xc6\xf0", "\u3000\u8d77"),
+        ("koi8-u", b"\xd7 \xae\xd3\xa6\xc8", "\u0432 \u045e\u0441\u0456\u0445"),
+        # A letter that nobody knows costs one sign, and nothing of what follows it.
+        ("euc-kr", b"\xc9\xa1\xc8\xaf\xbf\xb5", "\ufffd\ud658\uc601"),
+        ("euc-jp", b"\xa9\xa1\xc6\xfc\x8f\xf4\xf4\xcb\xdc", "\ufffd\u65e5\ufffd\u672c"),
+        ("euc-jp", b"\x93\xc6\xfc\xcb\xdc\x94", "\ufffd\u65e5\u672c\ufffd"),
+        ("shift_jis", b"\x85\xa0\x93\xfa", "\ufffd\u65e5"),
+        # A byte that stands for no letter.
+        ("windows-1252", b"\xe2\x80\x9d", "\u00e2\u20ac\x9d"),
+        ("windows-1253", b"\xaa\xe1", "\ufffd\u03b1"),
+    ],
+)
+def test_each_letter_is_the_one_a_browser_reads(name: str, sent: bytes, text: str) -> None:
+    page = b'<a title="' + sent + b'">' + sent + b"</a>"
+    (link,) = HTMLParser(as_utf_8(page, f"text/html; charset={name}")).css("a")
+    assert (link.text(), link.attributes["title"]) == (text, text)
 
 
-def test_a_long_run_of_spaces_does_not_hold_up_a_scan() -> None:
+@pytest.mark.parametrize(
+    ("text", "codec"),
+    [
+        # Western letters: what browsers fall back to.
+        ("caf\u00e9", "cp1252"),
+        ("\u201cAu\u00dfer sch\u00f6nen B\u00fcchern\u201d \u2013 5 \u20ac", "cp1252"),
+        ("\u00c5\u00c4\u00d6, \u00e5\u00e4\u00f6 och f\u00f6r, l\u00e4sa, sm\u00e5", "cp1252"),
+        ("one\u00a0\u00a0\u00a0\u00a0two", "cp1252"),
+        # Russian: guessed, as browsers do.
+        ("\u0420\u0430\u0437\u0434\u0435\u043b, \u041e \u043d\u0430\u0441", "cp1251"),
+        ("\u0420\u0430\u0437\u0434\u0435\u043b, \u041e \u043d\u0430\u0441", "koi8_r"),
+        ("\u0420\u0430\u0437\u0434\u0435\u043b, \u041e \u043d\u0430\u0441", "iso8859-5"),
+        ("\u0420\u0430\u0437\u0434\u0435\u043b, \u041e \u043d\u0430\u0441", "cp866"),
+        ("caf\u00e9", "utf-8"),
+        # The sign for a lost letter, in the page itself.
+        ("caf\ufffd", "utf-8"),
+    ],
+)
+def test_a_sent_page_that_names_no_encoding_is_read_by_its_letters(text: str, codec: str) -> None:
+    page = f'<a href="/{text}" title="{text}">{text}</a>'
+    for content_type in ("text/html", "text/html; charset=nonsense"):
+        assert as_utf_8(page.encode(codec), content_type).decode() == page
+
+
+def test_a_damaged_page_in_utf_8_stays_in_utf_8() -> None:
+    page = "<p>D\u00e9j\u00e0 vu</p>".encode()
+    # One stray byte, and a page cut off in the middle of a letter.
+    assert as_utf_8(page + b"caf\xe9").decode() == "<p>D\u00e9j\u00e0 vu</p>caf\ufffd"
+    assert as_utf_8(page + b"caf\xc3").decode() == "<p>D\u00e9j\u00e0 vu</p>caf\ufffd"
+
+
+def test_a_long_run_of_one_character_does_not_hold_up_a_scan() -> None:
     # A pattern that tries every way to share out the spaces needs hours here.
-    spaces = b" " * 1_000_000
+    spaces = " " * 1_000_000
     for page in (
-        b"<meta charset=" + spaces + b"\xe9>",
-        b'<meta http-equiv=content-type content="charset=' + spaces + b'\xe9">',
+        f"<meta charset={spaces}\u00e9>",
+        f'<meta http-equiv=content-type content="charset={spaces}\u00e9">',
     ):
-        assert as_utf_8(page) == page
+        assert as_utf_8(page.encode("cp1252")).decode() == page
+    for run in (spaces, ";" * 1_000_000, ';a="' * 300_000, 'a="' + "\\" * 1_000_000):
+        assert as_utf_8(b"caf\xe9", f"text/html;{run}").decode() == "caf\u00e9"
 
 
 def test_a_page_saved_as_utf_8_is_not_read_by_its_older_meta_tag() -> None:
     # A page drawn in a browser is saved as UTF-8, and keeps the tag it had.
-    tree = HTMLParser('<meta charset="iso-8859-1"><p>caf\u00e9</p>'.encode())
-    assert _texts(tree, "p") == ["caf\u00e9"]
+    # The second is written in plain ASCII, so only its letters tell that it was saved.
+    for name, text in (("iso-8859-1", "caf\u00e9"), ("iso-2022-jp", "\u65e5\u672c \x1b$B!!")):
+        tree = HTMLParser(f'<meta charset="{name}"><p>{text}</p>'.encode())
+        assert _texts(tree, "p") == [text]
 
 
 @pytest.mark.parametrize("codec", ["utf-8-sig", "utf-16"])
@@ -139,14 +210,21 @@ def test_a_byte_order_mark_decides_the_encoding(codec: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["utf-8", "punycode", "unicode_escape", "utf-7", "rot13", "cp037", "nonsense"]
+    ("name", "read"),
+    [
+        ("utf-8", "caf\ufffd"),
+        # A page cannot pick a codec of Python's that no browser reads.
+        *(
+            (name, "caf\u00e9")
+            for name in ("punycode", "unicode_escape", "utf-7", "rot13", "cp037")
+        ),
+    ],
 )
-def test_a_byte_that_cannot_be_read_costs_one_letter(name: str) -> None:
-    # A page also cannot pick a codec of Python's that no browser reads.
+def test_a_byte_that_cannot_be_read_costs_one_letter(name: str, read: str) -> None:
     page = f'<meta charset="{name}"><a href="/x" title="caf?">caf?</a>'.encode()
     (link,) = HTMLParser(page.replace(b"?", b"\xe9")).css("a")
-    assert (link.text(), link.attributes["title"]) == ("caf\ufffd", "caf\ufffd")
-    assert link.html == '<a href="/x" title="caf\ufffd">caf\ufffd</a>'
+    assert (link.text(), link.attributes["title"]) == (read, read)
+    assert link.html == f'<a href="/x" title="{read}">{read}</a>'
 
 
 # ---- templates -------------------------------------------------------------

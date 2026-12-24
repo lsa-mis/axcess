@@ -99,6 +99,9 @@ async def test_a_page_is_kept_in_utf_8_and_a_file_as_it_is(signed_in: bool) -> N
     # Only the server names the encoding.
     assert await _fetched(signed_in, sent, "text/html; charset=windows-1251") == text.encode()
     assert await _fetched(signed_in, sent, "application/pdf; charset=windows-1251") == sent
+    # Nothing does, so its letters decide. A file's bytes are never touched.
+    assert await _fetched(signed_in, sent, "text/html") == text.encode()
+    assert await _fetched(signed_in, sent, "application/pdf") == sent
 
 
 @pytest.mark.asyncio
