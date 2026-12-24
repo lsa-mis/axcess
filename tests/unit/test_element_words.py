@@ -38,9 +38,22 @@ from audit.element_words import (
         ('<textarea aria-label="Your comments">My loan was declined</textarea>', "Your comments"),
         ('<textarea placeholder="Tell us">My loan was declined</textarea>', "Tell us"),
         ("<label>Comments <textarea>My loan was declined</textarea></label>", "Comments"),
+        ("<p>Comments <textarea>My loan was declined</textarea> Optional</p>", "Comments Optional"),
         ("<div role='textbox'><p>My loan was declined</p></div>", "Text field"),
         ('<div contenteditable=""><p>My loan was declined</p></div>', "Text field"),
         ('<p contenteditable="false">Partners</p>', "Partners"),
+        # Nor for what the field is in. An editor holds tags like its own.
+        (
+            '<div>Comments <div contenteditable=""><div>My loan</div><div>was declined</div></div>'
+            "<button>Send</button></div>",
+            "Comments Send",
+        ),
+        (
+            '<form><h2>Write to us</h2><p role="textbox">My loan was declined</p></form>',
+            "Write to us",
+        ),
+        ('<form><p contenteditable="true"><img alt="My loan"></p></form>', "Form"),
+        ('<p>Find <input role="searchbox"> a person</p>', "Find a person"),
         ('<div><script>write("<textarea>")</script>Hi</div>', "Hi"),
         # With no words, what it is. Never its class, ID or address.
         ('<a class="nav" href="/x"></a>', "Link"),
@@ -85,6 +98,7 @@ def test_an_elements_title(code: str, title: str) -> None:
         ("<p>Hi <!-- the menu, for", "Hi"),
         ("<textarea>My loan was decl", "Text field"),
         ("<form>Comments <textarea>My loan was decl", "Comments"),
+        ('<form>Comments <div role="textbox"><div>My loan</div> was decl', "Comments"),
     ],
 )
 def test_code_that_was_cut_off_is_never_a_title(code: str, title: str) -> None:

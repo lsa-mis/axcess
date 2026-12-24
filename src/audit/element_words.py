@@ -33,6 +33,7 @@ MAX_TITLE_LENGTH = 60
 #: What a tag holds after its name: values in quotation marks, and the rest.
 _IN_TAG = r"""(?:[^>"']|"[^"]*(?:"|\Z)|'[^']*(?:'|\Z))*"""
 _OPENING = re.compile(rf"<\s*([a-zA-Z][\w:-]*)\b({_IN_TAG})(>|\Z)")
+_TAG_NAME = re.compile(r"<(/?)\s*([a-zA-Z][\w:-]*)")
 _ATTRIBUTE = re.compile(r"([\w:-]+)\s*=\s*(['\"])(.*?)(\2|\Z)", re.DOTALL)
 _TAG = re.compile(rf"<!--.*?(?:-->|\Z)|<{_IN_TAG}(?:>|\Z)", re.DOTALL)
 #: A tag that can stand inside a word.
@@ -43,12 +44,14 @@ _INLINE = re.compile(
 )
 #: What never parts two words: a comment, and the tags in "1<sup>st</sup>".
 _NO_GAP = re.compile(r"<!--|</?su[bp]\b", re.IGNORECASE)
-#: Code a browser never shows as text, and what a person types in a text area.
-#: The first group is its opening tag, which can have words of its own.
+#: Code a browser never shows as text. The first group is its opening tag,
+#: which can have words of its own.
 _NOT_ITS_WORDS = re.compile(
-    rf"(<(script|style|template|textarea)\b{_IN_TAG}(?:>|\Z)).*?(?:</\2\s*>|\Z)",
+    rf"(<(script|style|template)\b{_IN_TAG}(?:>|\Z)).*?(?:</\2\s*>|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
+#: Tags with nothing inside them, and so with no end to look for.
+_NO_END = re.compile("area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr")
 _INNER_ALT = re.compile(r"\balt\s*=\s*(['\"])(.*?)\1", re.IGNORECASE)
 #: How Alfa's JSON starts. A CSS selector can start with a bracket too: [href="/"].
 _RECORDED = re.compile(r"\s*\[?\s*\{")
@@ -231,11 +234,39 @@ def image_title(alt_text: str | None, text_in_image: str | None) -> str:
 
 
 def _is_typed_in(tag: str, attrs: dict[str, str]) -> bool:
+    """A text area, or an editor. Recorded code gives every attribute a value, so
+    one that is only there, as ``contenteditable`` can be, has an empty one."""
     return (
         tag == "textarea"
         or attrs.get("role", "").lower() in {"textbox", "searchbox"}
         or attrs.get("contenteditable", "false").lower() != "false"
     )
+
+
+def _without_typed_text(code: str) -> str:
+    """``code`` without what is typed in the text areas and editors in it.
+
+    Their own tags stay, which can have words of their own. An editor can hold
+    tags like its own, so its end is found by counting them. One that was cut
+    off has none, and then nothing after it can be told from what is typed.
+    """
+    kept: list[str] = []
+    start = depth = 0
+    editor = ""
+    for tag in _TAG.finditer(code):
+        named = _TAG_NAME.match(tag[0])
+        if named is None:
+            continue  # A comment.
+        closes, name = bool(named[1]), named[2].lower()
+        if editor:
+            if name == editor:
+                depth += -1 if closes else 1
+            if depth == 0:
+                start, editor = tag.start(), ""
+        elif not (closes or _NO_END.fullmatch(name)) and _is_typed_in(*opening_tag(tag[0])):
+            kept.append(code[start : tag.end()])
+            editor, depth = name, 1
+    return "".join(kept) + ("" if editor else code[start:])
 
 
 def element_title(selector: str, html_snippet: str) -> str:
@@ -244,8 +275,9 @@ def element_title(selector: str, html_snippet: str) -> str:
     In the order a browser would name it by, as far as the recorded code
     tells: its label, its text, the alt text of an image inside it, its
     tooltip, then its kind ("Link"). Not its class, ID or address: those are
-    code, not words. Not what is typed in it either: that is a person's own,
-    and says nothing about the field. Words that were cut off end in "…".
+    code, not words. Not what is typed in it, or in a field inside it: that is
+    a person's own, and says nothing about the element. Words that were cut
+    off end in "…".
     """
     target = recorded_target(selector)
     if target is not None:
@@ -263,7 +295,7 @@ def element_title(selector: str, html_snippet: str) -> str:
         code = " ".join(html_snippet.split())
         if code and not code.endswith((">", "…")):
             code += "…"
-        snippet = _NOT_ITS_WORDS.sub(r"\1", code)
+        snippet = _without_typed_text(_NOT_ITS_WORDS.sub(r"\1", code))
         tag, attrs = opening_tag(snippet)
         text = _visible_text(snippet)
         inner = next((html.unescape(alt) for _, alt in _INNER_ALT.findall(snippet)), "")
