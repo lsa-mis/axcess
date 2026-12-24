@@ -27,6 +27,10 @@ from audit.markdown_text import tags_as_text
         ("See <https://example.org/>", "See <https://example.org/>"),
         # A backtick on its own starts no code.
         ("It`s <b>", r"It`s \<b>"),
+        # Nor does one whose pair is in the next cell of a table.
+        ("| It`s <b> | `code` |", r"| It`s \<b> | `code` |"),
+        (r"| `a \| <b>` |", r"| `a \| <b>` |"),
+        ("1. Write `<title>Home | Axcess</title>`", "1. Write `<title>Home | Axcess</title>`"),
         # The end of a link, without its start.
         ("Use ](<title>) here", r"Use ](\<title>) here"),
         # No export writes a block of code: one in a page's text hides nothing.
