@@ -8,10 +8,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from playwright.async_api import TimeoutError as BrowserTimeout
 
+from audit.crawler import stuck_page
 from audit.crawler.fetcher import FetchError
 from audit.crawler.js_fetcher import JsFetcher
-from audit.crawler.tab_pool import TabPool
+from audit.crawler.stuck_page import PageGivenUpError
+from audit.crawler.tab_pool import NoTabLeftError, TabPool
 
 APP = "https://app.example.test"
 #: A real page with a password field of its own.
@@ -145,6 +148,8 @@ class _SignedInTab(_Page):
     trouble: str | None = None
 
     async def goto(self, url: str, *, timeout: int, wait_until: str) -> _Response | None:
+        if url == "about:blank":  # The pool tries the tab: no page is loaded.
+            return None
         response = await super().goto(url, timeout=timeout, wait_until=wait_until)
         if url in self.holds:
             self.holds[url].started.set()
@@ -154,8 +159,9 @@ class _SignedInTab(_Page):
             return _Response(url, status=503)
         if self.trouble == "empty error":  # what Playwright does without content
             request = SimpleNamespace(is_navigation_request=lambda: True, frame=self.main_frame)
-            for _event, listener in self.listeners:
-                listener(SimpleNamespace(url=url, status=503, headers={}, request=request))
+            for event, listener in self.listeners:
+                if event == "response":
+                    listener(SimpleNamespace(url=url, status=503, headers={}, request=request))
             raise RuntimeError("net::ERR_HTTP_RESPONSE_CODE_FAILURE")
         if self.trouble == "no answer":
             raise TimeoutError("Timeout 30000ms exceeded.")
@@ -375,3 +381,116 @@ async def test_an_extra_load_waits_for_the_request_limit_with_its_tab_in_hand() 
         await asyncio.gather(first, second)
 
     assert sorted(turns) == [home, f"{APP}/page"], "one turn for each second load"
+
+
+@dataclass(eq=False)
+class _StuckTab(_SignedInTab):
+    """A tab with pages that never let go of it.
+
+    ``/stuck`` answers nothing once it has loaded, until the tab closes.
+    ``/hang`` never finishes loading, and ``/crash`` crashes instead. Nothing is
+    wrong with ``/frame``, but a frame in it crashes.
+    """
+
+    gone: asyncio.Event = field(default_factory=asyncio.Event)
+    #: What every load fails with from now on.
+    lost: Exception | None = None
+
+    async def goto(self, url: str, *, timeout: int, wait_until: str) -> _Response | None:
+        response = None
+        if self.lost is None:
+            response = await super().goto(url, timeout=timeout, wait_until=wait_until)
+            if url == f"{APP}/hang":
+                self.lost = BrowserTimeout("Timeout 30000ms exceeded.")
+            elif url == f"{APP}/crash":
+                self._crash()
+        if self.lost is not None:
+            raise self.lost
+        return response
+
+    def _crash(self) -> None:
+        self.lost = RuntimeError("Page crashed")
+        for event, listener in list(self.listeners):
+            if event == "crash":
+                listener(self)
+
+    async def evaluate(self, *_question: object) -> None:
+        if self.url == f"{APP}/stuck":
+            await self.gone.wait()
+            raise RuntimeError("Target page, context or browser has been closed")
+
+    async def content(self) -> str:
+        await self.evaluate()
+        if self.url == f"{APP}/frame":
+            self._crash()
+        return await super().content()
+
+    async def close(self, *, run_before_unload: bool = False) -> None:
+        await super().close()
+        self.lost = RuntimeError("Target page, context or browser has been closed")
+        self.gone.set()
+
+
+@pytest.fixture
+def _short_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page is asked every 10 ms, and given up after 50 ms without an answer."""
+    monkeypatch.setattr(stuck_page, "ASK_EVERY_S", 0.01)
+    monkeypatch.setattr(stuck_page, "SILENT_LIMIT_S", 0.05)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_short_limits")
+async def test_a_page_that_never_answers_costs_its_tab_not_the_scan() -> None:
+    """Until 2026-12-23 its worker waited for it for ever."""
+    tabs = [_StuckTab(), _StuckTab()]
+    fetcher, pool = _with_copies(*tabs)
+
+    async with asyncio.timeout(10):
+        with pytest.raises(PageGivenUpError):
+            await fetcher.fetch(f"{APP}/stuck")
+        results = [await fetcher.fetch(f"{APP}/{page}") for page in ("one", "two")]
+
+    assert all(b"pooled" in result.body for result in results)
+    assert [tab.closed for tab in tabs] == [True, False] and not pool.ran_out
+
+
+@pytest.mark.asyncio
+async def test_a_tab_a_frame_crashed_in_is_not_lent_again() -> None:
+    """The page keeps its results, but the browser opens no other in that tab."""
+    tabs = [_StuckTab(), _StuckTab()]
+    fetcher, _ = _with_copies(*tabs)
+
+    async with asyncio.timeout(10):
+        results = [await fetcher.fetch(f"{APP}/{page}") for page in ("frame", "one", "two")]
+
+    assert all(b"pooled" in result.body for result in results)
+    assert [tab.closed for tab in tabs] == [True, False]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_short_limits")
+async def test_without_a_tab_left_the_scan_ends_as_when_its_browser_closes() -> None:
+    """So the pages after it stay in the queue, and are not reported as failed."""
+    fetcher, pool = _with_copies(_StuckTab())
+
+    async with asyncio.timeout(10):
+        with pytest.raises(PageGivenUpError):
+            await fetcher.fetch(f"{APP}/stuck")
+        assert not pool.ran_out, "this page did fail, and could be the last one"
+        with pytest.raises(NoTabLeftError):
+            await fetcher.fetch(f"{APP}/next")
+    assert fetcher.browser_closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_short_limits")
+@pytest.mark.parametrize("page", ["stuck", "hang", "crash"])
+async def test_a_page_costs_the_scan_one_tab_at_most(page: str) -> None:
+    """It is not loaded in the next one, as it would be after another error."""
+    tabs = [_SignedInTab(signed_in=False), _StuckTab(), _StuckTab()]
+    fetcher, _ = _with_copies(*tabs)
+
+    async with asyncio.timeout(10):
+        with pytest.raises(PageGivenUpError):
+            await fetcher.fetch(f"{APP}/{page}")
+    assert [len(tab.goto_calls) for tab in tabs] == [1, 1, 0]

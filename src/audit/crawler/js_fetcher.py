@@ -51,8 +51,14 @@ from audit.crawler.minimized_browser import MinimizedWindows, ReusedWindows
 from audit.crawler.render_detect import looks_like_authentication_page
 from audit.crawler.scan_browser import PageGuard, guard_page, launch_scan_browser
 from audit.crawler.search import SearchExplorer
+from audit.crawler.stuck_page import (
+    CLOSE_LIMIT_S,
+    PageGivenUpError,
+    press_key,
+    visit_while_it_answers,
+)
 from audit.crawler.style_snapshot import SheetCache, StyleSnapshot, capture_styles, concatenate
-from audit.crawler.tab_pool import TabPool
+from audit.crawler.tab_pool import TabPool, opens_pages
 from audit.crawler.url_policy import normalize
 from audit.logging import get_logger
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion
@@ -489,8 +495,11 @@ class JsFetcher:
         Every page after that fails at once, through no fault of the page,
         so the crawl stops rather than spend each waiting page's tries
         (``orchestrator._worker``). False before the browser starts and
-        after this fetcher closes it itself.
+        after this fetcher closes it itself. A sign-in scan that has lost
+        its last tab is in the same position, whatever its browser does.
         """
+        if self.tab_pool is not None and self.tab_pool.ran_out:
+            return True
         if self._shared_context is not None:
             browser = self._shared_context.browser
         else:
@@ -500,7 +509,8 @@ class JsFetcher:
     async def fetch(self, url: str, *, pace: Pace | None = None) -> FetchResult:
         """Render ``url`` with chromium and return the settled HTML.
 
-        Raises :class:`FetchError` on navigation failure or timeout.
+        Raises :class:`FetchError` on navigation failure or timeout, and when
+        the page stops answering (``audit.crawler.stuck_page``).
 
         A sign-in page in a tab holding a copied session is not believed until
         the other tabs show it too: the page is loaded again in each, before
@@ -536,13 +546,10 @@ class JsFetcher:
         page: Page | None = None
         guard: PageGuard | None = None
         pool = self.tab_pool
-        pooled_page = False
-        alfa_checks = AlfaPageChecks() if self._alfa_worker is not None else None
-        alfa_handed_over = False
+        in_doubt = True  # The tab, until the visit says that it is fine.
         try:
             if pool is not None:
                 page = await pool.acquire(asked)
-                pooled_page = True
                 if asked and pace is not None:
                     # With the tab in hand, so the load starts when its turn comes.
                     await pace(url)
@@ -559,6 +566,40 @@ class JsFetcher:
                     guard = await guard_page(
                         page, self._address_rule, credentials=self._http_credentials
                     )
+            # Watched from here: the waits above are not the page's doing.
+            visit = self._visit(page, guard, url, asked)
+            fetched, in_doubt = await visit_while_it_answers(page, visit)
+            return fetched
+        finally:
+            # A shared authenticated context belongs to the companion, which
+            # wipes it only when the scan reaches a terminal state.  Close the
+            # per-page tab, never the session itself.  Public scans retain the
+            # old "new context per fetch" isolation guarantee.
+            if pool is not None:
+                if page is not None:
+                    await pool.release(page, in_doubt=in_doubt)
+            elif self._windows is not None:
+                if page is not None:
+                    await self._windows.release(page)
+            elif owns_context and ctx is not None:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(ctx.close(), CLOSE_LIMIT_S)
+            elif page is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(page.close(), CLOSE_LIMIT_S)
+
+    async def _visit(
+        self, page: Page, guard: PageGuard | None, url: str, asked: dict[Page, bool]
+    ) -> FetchResult:
+        """Load ``url`` in ``page`` and run every check on it.
+
+        Most of this waits for the page without a limit of its own, so it is
+        run only under ``visit_while_it_answers``.
+        """
+        pool = self.tab_pool
+        alfa_checks = AlfaPageChecks() if self._alfa_worker is not None else None
+        alfa_handed_over = False
+        try:
             # The site's answers for the page itself, in order: see
             # ``_empty_error_answer``.
             answers: list[Response] = []
@@ -585,6 +626,9 @@ class JsFetcher:
             except Exception as exc:
                 empty = _empty_error_answer(exc, answers, url)
                 if pool is not None and asked and not pool.settles(page, asked, sign_in=False):
+                    if not await opens_pages(page):
+                        # It would take the next tab with it too, and so every tab.
+                        raise PageGivenUpError("The page did not let go of its tab.") from exc
                     raise _AskAnotherTabError from exc
                 if empty is not None:
                     return empty
@@ -617,7 +661,7 @@ class JsFetcher:
                         "Rendered page exceeded the configured extraction limit."
                     )
             html = await page.content()
-            if pooled_page and pool is not None and pool.copied_session:
+            if pool is not None and pool.copied_session:
                 # Before any check runs, so nothing is measured or kept from
                 # a page that only a stale copy of the session would show.
                 # Which tabs showed the page decides, never whether the scan
@@ -1000,20 +1044,6 @@ class JsFetcher:
             # running for a page that will not be saved.
             if alfa_checks is not None and not alfa_handed_over:
                 alfa_checks.cancel()
-            # A shared authenticated context belongs to the companion, which
-            # wipes it only when the scan reaches a terminal state.  Close the
-            # per-page tab, never the session itself.  Public scans retain the
-            # old "new context per fetch" isolation guarantee.
-            if pooled_page and page is not None and self.tab_pool is not None:
-                await self.tab_pool.release(page)
-            elif self._windows is not None:
-                if page is not None:
-                    await self._windows.release(page)
-            elif owns_context and ctx is not None:
-                await ctx.close()
-            elif page is not None:
-                with contextlib.suppress(Exception):
-                    await page.close()
 
     async def _capture_alfa(
         self,
@@ -1242,7 +1272,7 @@ class JsFetcher:
             if must_be_seen and not await loc.evaluate(_ON_TOP_JS):
                 return None
             if focus:
-                await page.keyboard.press("Shift")
+                await press_key(page, "Shift")
                 await loc.focus(timeout=1500)
                 if not await loc.evaluate("el => el === document.activeElement"):
                     return None

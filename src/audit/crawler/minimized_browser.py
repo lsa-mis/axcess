@@ -68,6 +68,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from audit.analyzer.interaction.safety import report_refused_popup
+from audit.crawler.stuck_page import CLOSE_LIMIT_S
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
@@ -867,11 +868,11 @@ class ReusedWindows:
         if window is None:
             return
         try:
-            await page.close(run_before_unload=False)
+            await asyncio.wait_for(page.close(run_before_unload=False), CLOSE_LIMIT_S)
             # A tab a check opened and left (its own copy of a saved state).
             for other in window.context.pages:
                 if other is not window.cover:
-                    await other.close(run_before_unload=False)
+                    await asyncio.wait_for(other.close(run_before_unload=False), CLOSE_LIMIT_S)
             if window.cover.is_closed():
                 raise RuntimeError("The window's cover tab closed.")
             if window.too_many_origins:
@@ -944,4 +945,4 @@ class ReusedWindows:
     async def _discard(self, window: _Window) -> None:
         self._minimizer.release(window.context)
         with contextlib.suppress(Exception):
-            await window.context.close()
+            await asyncio.wait_for(window.context.close(), CLOSE_LIMIT_S)

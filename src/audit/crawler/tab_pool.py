@@ -34,6 +34,17 @@ One gap is left. A real page with a password field of its own, such as
 "Change password", looks like a sign-in page in a tab that works too. Until
 the signed-out tabs are found out, the page can be kept as one of them
 shows it: as the sign-in form.
+
+A tab can also be lost: its page or a frame in it crashed, or it runs a script
+that never ends (``audit.crawler.stuck_page``), and it opens nothing any more.
+A new tab cannot take its place: on a site that keeps its sign-in per tab it
+would show the sign-in page. So a tab in doubt, such as one whose page failed,
+is tried before it is lent again, and before that page is loaded in yet
+another tab: a page costs the scan one tab at most. A lost tab is closed, and
+the scan goes on with the ones that are left. Until 2026-12-23 it was lent for
+page after page, each of which failed in it. Without the last tab no page can
+be opened, so the scan ends as it does when its browser closes: the pages
+still waiting are not reported as pages that could not be loaded.
 """
 
 from __future__ import annotations
@@ -43,12 +54,23 @@ import contextlib
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
+from playwright.async_api import TimeoutError as BrowserTimeout
+
+from audit.crawler.stuck_page import CLOSE_LIMIT_S
 from audit.logging import get_logger
 
 if TYPE_CHECKING:
     from playwright.async_api import Page
 
 log = get_logger(__name__)
+
+# How long a tab gets to show that it still opens pages: as long as a page
+# gets to load.
+_TRY_LIMIT_MS = 30_000
+
+
+class NoTabLeftError(Exception):
+    """Every signed-in tab was lost, so no page can be opened."""
 
 
 class TabPool:
@@ -57,9 +79,12 @@ class TabPool:
     def __init__(self, pages: tuple[Page, ...], *, copied_session: bool = False) -> None:
         if not pages:
             raise ValueError("A tab pool needs at least one tab.")
-        #: The tabs in use: all of them, or one after a fall-back.
+        #: The tabs in use: all of them, or one after a fall-back, without
+        #: the ones that were lost.
         self._open: list[Page] = list(pages)
         self._idle: list[Page] = list(pages)
+        #: Idle tabs that may be lost: tried before they are lent.
+        self._doubtful: list[Page] = []
         self._size = len(pages)
         #: True when the tabs hold copies of the sign-in tab's
         #: sessionStorage, which is what can go stale. Stays true after a
@@ -73,6 +98,11 @@ class TabPool:
     def size(self) -> int:
         """How many tabs the scan started with."""
         return self._size
+
+    @property
+    def ran_out(self) -> bool:
+        """True once a page needed a tab and every one had been lost."""
+        return not self._open
 
     def settles(self, page: Page, asked: dict[Page, bool], *, sign_in: bool) -> bool:
         """Whether a tab's sign-in page or error is kept, or another tab is asked.
@@ -95,25 +125,53 @@ class TabPool:
         ]
 
     async def acquire(self, asked: Mapping[Page, bool] | None = None) -> Page:
-        """Wait for a free tab: one left to ask, or any once none is left."""
+        """Wait for a free tab: one left to ask, or any once none is left.
+
+        Raises :class:`NoTabLeftError` once every tab has been lost.
+        """
+        while True:
+            tab = await self._next_idle(asked or {})
+            if tab not in self._doubtful:
+                return tab
+            self._doubtful.remove(tab)
+            if await opens_pages(tab):
+                return tab
+            await self._lose(tab)
+
+    async def _next_idle(self, asked: Mapping[Page, bool]) -> Page:
         async with self._changed:
             while True:
                 # Read again after each wait: a fall-back can have closed tabs.
-                wanted = self._left_to_ask(asked or {}) or self._open
+                wanted = self._left_to_ask(asked) or self._open
+                if not wanted:
+                    raise NoTabLeftError("Every signed-in tab was lost.")
                 for tab in self._idle:
                     if tab in wanted:
                         self._idle.remove(tab)
                         return tab
                 await self._changed.wait()
 
-    async def release(self, page: Page) -> None:
-        """Give a tab back. After a fall-back, any tab but the one kept closes."""
+    async def release(self, page: Page, *, in_doubt: bool = False) -> None:
+        """Give a tab back. After a fall-back, any tab but the one kept closes.
+
+        ``in_doubt``: the tab may be lost, as after a visit without a result.
+        """
         async with self._changed:
             if page not in self._open:
                 await _close(page)
             else:
                 self._idle.append(page)
+                if in_doubt:
+                    self._doubtful.append(page)
             self._changed.notify_all()
+
+    async def _lose(self, tab: Page) -> None:
+        async with self._changed:
+            if tab in self._open:
+                self._open.remove(tab)
+            self._changed.notify_all()
+        log.warning("signed_in_tabs.lost", left=len(self._open))
+        await _close(tab)
 
     async def fall_back(self, kept: Page) -> bool:
         """Use only the tab ``kept`` from now on. True the first time only.
@@ -135,6 +193,26 @@ class TabPool:
         return True
 
 
+async def opens_pages(tab: Page) -> bool:
+    """Whether ``tab`` can open another page.
+
+    Sent to an empty page to find out. Asking it to run a script was tried
+    first and lost tabs that were fine: after a page whose server never
+    answers, a tab answers no script either, and still opens the next page
+    (Chromium 145). Tried again after an error: for about 5 ms after a page
+    the site refused, the browser's own error page interrupts the next one.
+    """
+    for _ in range(5):
+        try:
+            await tab.goto("about:blank", timeout=_TRY_LIMIT_MS, wait_until="load")
+            return True
+        except BrowserTimeout:
+            return False
+        except Exception:
+            await asyncio.sleep(0.2)
+    return False
+
+
 async def _close(page: Page) -> None:
     with contextlib.suppress(Exception):
-        await page.close(run_before_unload=False)
+        await asyncio.wait_for(page.close(run_before_unload=False), CLOSE_LIMIT_S)
