@@ -388,6 +388,31 @@ def test_the_places_after_a_page_that_is_down_are_still_checked(
     assert "PASSED check 1.3 (image-alt)" in out
 
 
+# A page that loads, and then runs a script that never ends.
+_STUCK = _NO_ALT.replace(
+    "</html>",
+    "<script>addEventListener('load', () => setTimeout(() => { for (;;) {} }));</script></html>",
+)
+
+
+def test_a_page_whose_script_never_ends_does_not_hold_up_the_check(
+    tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str]
+) -> None:
+    """Nothing else can run on such a page, and the check waited for it forever."""
+    root, origin = site
+    brief, (first, second, third) = _on_three_pages(tmp_db, "image-alt", "img")
+    work = _agent(tmp_path, brief)
+    for name, page in ((first, _STUCK), (second, _NO_ALT), (third, _ALT)):
+        (root / name).write_text(page, encoding="utf-8")
+
+    code, out = _run(work, origin, "1", "--timeout", "5")
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert "NOT CHECKED check 1.1 (image-alt)" in out
+    assert "FAILED check 1.2 (image-alt)" in out
+    assert "PASSED check 1.3 (image-alt)" in out
+
+
 # A site that shows a page of its own while it cannot be reached.
 _KEEPS_AN_OFFLINE_PAGE = """
 self.addEventListener("install", (event) => {

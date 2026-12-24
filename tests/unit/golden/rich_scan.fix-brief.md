@@ -292,6 +292,9 @@ def run(args: argparse.Namespace) -> int:
                         print(f"NOT CHECKED {label}: {url} was not checked: {problem}.")
                         worst = max(worst, NOT_CHECKED)
                         continue
+                    # evaluate() has no time limit. On a page whose script never ends, it
+                    # would wait forever, and the places after it would get no answer.
+                    page.wait_for_function("() => true", timeout=args.timeout * 1000)
                     page.evaluate(axe_source)
                     version = page.evaluate("() => window.axe.version")
                     outcome = page.evaluate(
@@ -341,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="fail if the rule fails anywhere on the page, not only at the element",
     )
-    parser.add_argument("--timeout", type=int, default=30, help="seconds to load a page")
+    parser.add_argument("--timeout", type=int, default=30, help="seconds to wait for a page")
     args = parser.parse_args(argv)
     try:
         return run(args)
