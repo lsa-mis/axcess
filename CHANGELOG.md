@@ -467,8 +467,10 @@ merge.
 
 - AI review: a form field that must be filled in is now given to the AI model
   as required, however the page writes it. The most common way was missed.
-- Pages in the older Japanese encodings Shift_JIS and ISO-2022-JP are now read
-  with the right letters.
+- A page whose code names an older encoding, such as ISO-8859-1 or Shift_JIS, is
+  now read with the right letters. Before, a scan that uses the browser garbled
+  accented and non-Latin letters in its title, alt text and links, and could miss
+  the pages behind such links.
 - Fast scan: a page that is not in UTF-8 is now read with the right letters when
   only the server names its encoding, and a page in a Western European language
   also when nothing does. Its links lose no letters. The page inspector shows
