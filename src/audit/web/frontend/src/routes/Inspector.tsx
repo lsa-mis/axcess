@@ -136,8 +136,9 @@ export default function InspectorRoute() {
   const layout = checkLayout && asChecked ? checkLayout : null;
   const directSelector = params.get("selector");
   const directSnippet = params.get("snippet");
-  // The occurrence that such a link is for: its element can have others.
-  const directOccurrence = params.get("occurrence");
+  // The occurrence that such a link is for, or 0: its element can have others,
+  // and other elements can have the same code.
+  const directOccurrence = Number(params.get("occurrence"));
   // Opened from a Documents row: mark the links on this page to that file
   // (the report's Documents tab), not an issue's occurrences.
   const fileParam = params.get("file");
@@ -188,11 +189,12 @@ export default function InspectorRoute() {
   // The findings that belong to the issue being reviewed on this page. For the
   // ?issue= path this is every finding of the issue (an issue can have several
   // occurrences on one page); for a direct selector/snippet it is that one
-  // finding. Only these are highlighted, not other issues on the page: when
-  // several rules failed on the element, the one of the row that was opened, or
-  // the first where an older link does not say which row. The review was for all
-  // of them and listed the first one's problems, so a repeat of one was saved for
-  // the others too, of no problem at all (2026-12-23).
+  // finding, and those of its issue type with the same selector or code. Only
+  // these are highlighted, not other issues on the page: when several rules failed
+  // on the element, the one of the row that was opened, or the first where an older
+  // link does not say which row. The review was for all of them and listed the
+  // first one's problems, so a repeat of one was saved for the others too, of no
+  // problem at all (2026-12-23).
   const currentFindings = useMemo(() => {
     if (!pageEvidence) return [];
     if (issueKey) {
@@ -205,9 +207,15 @@ export default function InspectorRoute() {
         (directSelector && f.target_selector === directSelector) ||
         (directSnippet && f.html_snippet === directSnippet),
     );
-    const opened = found.find(({ id }) => String(id) === directOccurrence) ?? found[0];
-    return found.filter((f) => f.issue_key === opened.issue_key);
+    const meant = found.find(({ id }) => id === directOccurrence) ?? found[0];
+    return found.filter((f) => f.issue_key === meant.issue_key);
   }, [pageEvidence, issueKey, directSelector, directSnippet, directOccurrence]);
+  // The one that the link is for, by its name ("opens in the page inspector,
+  // occurrence 1234"). The inspector opens on its page state and its element, and
+  // Previous and Next go to the others. Until 2026-12-24 it opened on the first of
+  // them: from the row of the third of three equal buttons, the answer was saved
+  // for the first.
+  const directFinding = currentFindings.find(({ id }) => id === directOccurrence);
 
   // The images to outline on this page, which carry no selector: an Images
   // with text issue's occurrences, or every place one image (``?image=``)
@@ -415,26 +423,29 @@ export default function InspectorRoute() {
       return { scope, byState: new Map([...base, ...entries]) };
     });
   }, []);
-  // Where to open when the URL does not say. An issue present at page load
-  // opens there. One found only after clicks opens on the first state (in
-  // the order the probe reached them) whose capture actually holds its
-  // element, so the reviewer lands on the defect highlighted rather than on
-  // a document that cannot contain it; if none does, on the first state
-  // that holds the issue at all. Undefined while that is still being worked
-  // out, and decided once per page and issue so the view never jumps.
+  // Where to open when the URL does not say. A link to one occurrence opens
+  // where that one is. An issue present at page load opens there. One found
+  // only after clicks opens on the first state (in the order the probe reached
+  // them) whose capture actually holds its element, so the reviewer lands on
+  // the defect highlighted rather than on a document that cannot contain it; if
+  // none does, on the first state that holds the issue at all. Undefined while
+  // that is still being worked out, and decided once per page and issue so the
+  // view never jumps.
   const settled =
     stateCaptures.every((query) => query.isSuccess || query.isError) &&
     checked.versions === captureVersions;
   const autoState: string | null | undefined = !evidenceReady
     ? undefined
-    : !issueOnlyAfterClicks
-      ? null
-      : settled
-        ? (checkedStates.find((key) => {
-            const count = missingByState.get(key);
-            return count != null && count.missing < count.total;
-          }) ?? checkedStates[0])
-        : undefined;
+    : directFinding
+      ? directFinding.revealed_state_key || null
+      : !issueOnlyAfterClicks
+        ? null
+        : settled
+          ? (checkedStates.find((key) => {
+              const count = missingByState.get(key);
+              return count != null && count.missing < count.total;
+            }) ?? checkedStates[0])
+          : undefined;
   const openingScope = [scan, page, issueKey, directSelector, directSnippet, directOccurrence, imageHash].join("\n");
   const [opening, setOpening] = useState<{ scope: string; state: string | null } | null>(null);
   useEffect(() => {
@@ -670,6 +681,8 @@ export default function InspectorRoute() {
   );
   // What the status lines below are actually talking about.
   const hasScopedTarget = scopedTargets.length > 0;
+  // The occurrence that the link is for, in its own page state.
+  const directTarget = scopedTargets.find(({ findingIds }) => findingIds?.includes(directOccurrence));
 
   /**
    * Why a target is missing from this capture, or null when drift is still the
@@ -882,7 +895,7 @@ export default function InspectorRoute() {
       try {
         const doc = frameRef.current?.contentDocument;
         if (doc) {
-          // The first outlined element in document order, so the view and
+          // The outlined element the stepper is on, so the view and
           // "Flagged element 1 of N" agree; the targets themselves when the
           // highlights are hidden. A page state the stepper came to opens on
           // the element it was going to: its last one after Previous.
@@ -904,7 +917,7 @@ export default function InspectorRoute() {
             return;
           }
           let el: Element | null = null;
-          for (const t of scopedTargets) {
+          for (const t of directTarget ? [directTarget, ...scopedTargets] : scopedTargets) {
             if (el) break;
             el = findTargetElement(doc, t);
           }
@@ -920,7 +933,7 @@ export default function InspectorRoute() {
       if (attempt < 10) window.setTimeout(tryScroll, 60);
     };
     tryScroll();
-  }, [scopedTargets]);
+  }, [scopedTargets, directTarget]);
 
   // Whether the saved copy is a page drawn on a drawing area (canvas), which
   // it cannot keep: said under the frame, highlights or not, since no
@@ -1134,11 +1147,8 @@ export default function InspectorRoute() {
   }
 
   // Which outlined element the reader is on, for Previous / Next in the
-  // saved copy, as HTML view has. Back to the first whenever the
-  // frame's document changes, and before that is painted: a press on Next
-  // could come first otherwise, and be undone.
+  // saved copy, as HTML view has.
   const [pageMark, setPageMark] = useState(0);
-  useLayoutEffect(() => setPageMark(0), [srcDoc]);
   pageMarkRef.current = pageMark;
 
   // One stepper for the whole page: Previous and Next go on into the next
@@ -1147,6 +1157,13 @@ export default function InspectorRoute() {
   const activeKey = activeStateKey ?? "";
   const arriving = arrival !== null && !arrival.done;
   const elementsByState = stepElements.scope === openingScope ? stepElements.byState : NO_ELEMENTS;
+  const stateElements = elementsByState.get(activeKey) ?? [];
+  // Where this page state opens: on the occurrence that the link is for, else on
+  // the first. Back to it whenever the frame's document changes, and before that
+  // is painted: a press on Next could come first otherwise, and be undone.
+  const directAt = stateElements.findIndex(({ a11yIds }) => a11yIds.includes(directOccurrence));
+  const opensAt = Math.max(0, directAt);
+  useLayoutEffect(() => setPageMark(opensAt), [srcDoc, opensAt]);
   const walkKeys = useMemo(
     () =>
       reviewing
@@ -1174,7 +1191,7 @@ export default function InspectorRoute() {
   };
   const pageTotal = groups.reduce((total, group) => total + group.count, 0);
   const activeBefore = startOf(activeKey);
-  const activeCount = elementsByState.get(activeKey)?.length ?? 0;
+  const activeCount = stateElements.length;
   numberingRef.current = { before: activeBefore, total: pageTotal };
   const stepIndex = arrival && !arrival.done ? startOf(arrival.key) + arrival.index : activeBefore + pageMark;
   const acrossStates = walkKeys.length > 1;
@@ -1202,9 +1219,8 @@ export default function InspectorRoute() {
       ]),
     [pageEvidence],
   );
-  // What the stepper goes through, in the page state on screen and in all of
-  // them. On its way to another page state, it is already on that one's element.
-  const stateElements = elementsByState.get(activeKey) ?? [];
+  // What the stepper goes through, in all page states. On its way to another
+  // one, it is already on that one's element.
   const pageElements = groups.flatMap((group) => elementsByState.get(group.key) ?? []);
   const reviewOf = (key: string): StoredReview | null => savedReviews[key] ?? openedReviews[key] ?? null;
   const reviewedOccurrences = (element: ReviewElement): ReviewedOccurrence[] =>
@@ -1621,7 +1637,7 @@ export default function InspectorRoute() {
         ? pageMark
         : arrival?.key === activeKey
           ? arrival.index
-          : 0;
+          : opensAt;
 
   // The Page state list's words for each page state: the last click, "After
   // “Expand to full screen”", so the box stays short (the developer's choice,
@@ -2566,6 +2582,15 @@ export default function InspectorRoute() {
                 <span>{fileId != null ? "Marking the links to this document…" : "Highlighting the flagged element…"}</span>
               )}
               {documentNote && !highlightPending && <span>{documentNote}</span>}
+              {highlightedCount > 0 && directTarget && directAt < 0 && (
+                // The reader opened one occurrence, and the stepper is on
+                // another like it, which an answer would be for. So this is
+                // said first, and the reason after it. Rejected: marking the
+                // likeliest one, which is a guess, and marking none, since
+                // the others can be reviewed too. In the live region, so it
+                // is heard as well (SC 4.1.3 Status Messages, Level AA).
+                <span className="text-sev-major">The occurrence you opened is not outlined. Others like it are.</span>
+              )}
               {!highlightPending &&
                 showHighlights &&
                 highlight !== null &&

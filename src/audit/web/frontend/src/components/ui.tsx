@@ -1652,7 +1652,8 @@ export function PageLink({
     // The snippet (exact element markup) is the reliable locator; the DB caps
     // it at 4000 chars, so mirror that, no point truncating below the source.
     if (snippet) params.set("snippet", snippet.slice(0, 4000));
-    // Several rules can fail on one element: this is the one that is meant.
+    // Several rules can fail on one element, and several elements can have the
+    // same code: this is the one that is meant.
     if (occurrenceId != null) params.set("occurrence", String(occurrenceId));
     if (issue) params.set("issue", issue);
     if (image) params.set("image", image);

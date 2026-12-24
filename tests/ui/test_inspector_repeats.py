@@ -17,6 +17,7 @@ them, is in test_inspector_outlines.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import re
 import sqlite3
@@ -176,6 +177,20 @@ def _seed_buttons(
         nth_page=nth_page,
         summaries=[fault for _, fault in results],
     )
+
+
+async def _open_row(
+    page: Any, live_server: tuple[str, int], path: str, rule: str, occurrence: int
+) -> None:
+    """Open the review from a list of results, by the row of one of this rule."""
+    base, scan_id = live_server
+    await page.goto(f"{base}/app/scans/{scan_id}/{path}", wait_until="networkidle")
+    group = page.get_by_role("button", name=re.compile(rule))
+    if await group.count() and await group.get_attribute("aria-expanded") != "true":
+        await group.click()
+    name = re.compile(rf"opens in the page inspector, occurrence {occurrence}$")
+    await page.get_by_role("link", name=name).click()
+    await open_manual_review(page)
 
 
 def _undo(page: Any) -> Any:
@@ -1351,7 +1366,6 @@ async def test_a_row_of_one_rule_opens_the_review_of_that_rule(
     """Two rules failed on each link. From a list of results, the review was of
     both, and listed the problems of the first rule only. So a repeat of one of
     those was saved for the second rule too, of no problem at all (2026-12-23)."""
-    base, _ = live_server
     db_path, _, scan_id = seeded_db
     seed_links(db_path, scan_id)
     second = "link-in-text-block"
@@ -1382,15 +1396,6 @@ async def test_a_row_of_one_rule_opens_the_review_of_that_rule(
         conn.close()
     page = await new_page(viewport={"width": 1280, "height": 900})
 
-    async def open_row(path: str, link: str) -> None:
-        await page.goto(f"{base}/app/scans/{scan_id}/{path}", wait_until="networkidle")
-        group = page.get_by_role("button", name=re.compile(second))
-        if await group.count() and await group.get_attribute("aria-expanded") != "true":
-            await group.click()
-        name = re.compile(rf"opens in the page inspector, occurrence {rows[second, link]}$")
-        await page.get_by_role("link", name=name).click()
-        await open_manual_review(page)
-
     def answers() -> dict[int, str]:
         conn = sqlite3.connect(db_path)
         try:
@@ -1405,15 +1410,87 @@ async def test_a_row_of_one_rule_opens_the_review_of_that_rule(
         finally:
             conn.close()
 
-    await open_row("a11y?wcag_sc=4.1.2", "partners")
+    await _open_row(page, live_server, "a11y?wcag_sc=4.1.2", second, rows[second, "partners"])
     await _press(page, _answer(page, YES))
     await expect(_said(page)).to_have_text("Saved as “Partners”. 1 checked.")
     first = rows[second, "partners"]
     assert answers() == {first: "report"}
-    await open_row("a11y/by-rule", "news")
+    await _open_row(page, live_server, "a11y/by-rule", second, rows[second, "news"])
     await _mark_as_repeat(page, "“Partners”")
     await expect(_said(page)).to_have_text("Saved as a repeat of “Partners”. 1 checked.")
     assert answers() == {first: "report", rows[second, "news"]: f"repeat of {first}"}
+
+
+async def test_a_row_opens_on_its_own_element_among_equal_ones(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Every row opened on the first element with its code, so its answer was saved
+    for that one (2026-12-24). The others stay in reach, in other page states too.
+    When its own element cannot be told from them, the inspector says so."""
+    db_path, _, scan_id = seeded_db
+    code, menu = "<button>More</button>", "https://x.test/|#menu|Menu"
+    loaded = ("news", "both", "hours")
+
+    def copy(*names: str) -> str:
+        lines = "".join(f'<p id="{name}">{code}</p>' for name in names)
+        return f"<!doctype html><html><body><main>{lines}</main></body></html>"
+
+    flagged = [(f"#{name} > button", code) for name in (*loaded, "help", "gone")]
+    page_id = seed(db_path, scan_id, copy(*loaded), "fault-case", flagged)
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO page_dom_states (page_id, scan_id, state_key, revealed_by, "
+            "path_labels, encoding, dom) VALUES (?, ?, ?, 'Menu', '[\"Menu\"]', 'gzip', ?)",
+            (page_id, scan_id, menu, gzip.compress(copy(*loaded, "help").encode())),
+        )
+        conn.execute(
+            "UPDATE page_a11y_findings SET revealed_by = 'Menu', revealed_state_key = ? "
+            "WHERE target_selector = '#help > button'",
+            (menu,),
+        )
+        # The lists show nothing for a scan without a rule check.
+        conn.execute("UPDATE scans SET axe_pages_scanned = 1 WHERE id = ?", (scan_id,))
+        conn.commit()
+        rows = {
+            name: _findings(conn, f"{name} > button")[1][0] for name in ("hours", "help", "gone")
+        }
+    finally:
+        conn.close()
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    place = element_status(page)
+    not_outlined = page.get_by_text("The occurrence you opened is not outlined.")
+
+    await _open_row(page, live_server, "a11y/by-rule", "fault-case", rows["hours"])
+    third = "Flagged element 3 of 4: Button, “More”. Page state: At page load"
+    await expect(place).to_have_text(third)
+    await _press(page, _answer(page, NO))
+    await expect(_said(page)).to_contain_text("Saved element 3 as not a problem.")
+    assert _stored(db_path) == {"hours > button": "not a problem"}
+
+    # After a click, with the same code at page load.
+    await _open_row(page, live_server, "a11y/by-rule", "fault-case", rows["help"])
+    fourth = "Flagged element 4 of 4: Button, “More”. Page state: After “Menu”"
+    await expect(place).to_have_text(fourth)
+    await expect(not_outlined).to_have_count(0)
+    await _step(page, "Previous element").click()
+    await expect(place).to_have_text(third, timeout=10000)
+    await _step(page, "Next element").click()
+    await expect(place).to_have_text(fourth, timeout=10000)
+    await _press(page, _answer(page, NO))
+    await expect(_said(page)).to_contain_text("Saved element 4 as not a problem.")
+    answers = {"hours > button": "not a problem", "help > button": "not a problem"}
+    assert _stored(db_path) == answers
+
+    await _open_row(page, live_server, "a11y/by-rule", "fault-case", rows["gone"])
+    await expect(not_outlined).to_be_visible()
+    await expect(place).to_contain_text("Flagged element 1 of 4")
+
+    # With the highlights hidden, HTML view finds it by itself.
+    await _open_row(page, live_server, "a11y/by-rule", "fault-case", rows["hours"])
+    await _step(page, "Hide highlights").click()
+    await page.goto(f"{page.url}&view=dom", wait_until="networkidle")
+    await expect(place).to_have_text("Flagged element 3 of 4")
 
 
 async def test_a_slow_undo_says_that_it_is_saving(
