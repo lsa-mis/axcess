@@ -206,8 +206,7 @@ def _ancestor_texts(node: Node, *, depth: int, texts: dict[object, str]) -> list
     share their ancestors, and reading those again for every link stopped
     the scan and the app window for minutes on a real page with over 2,000
     links. It is keyed by ``mem_id``, the element's address in the parsed
-    tree. The node itself would be a slow key: selectolax compares two nodes
-    by writing out all their code.
+    tree.
     """
     out: list[str] = []
     cur = node.parent
