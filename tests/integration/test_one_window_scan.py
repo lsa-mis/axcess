@@ -174,6 +174,8 @@ def test_every_page_loads_in_one_window_with_a_tab_per_worker(
         assert context.browser.contexts == [context], "a page got a window of its own"
         cover = 1 if minimized else 0
         seen.add(len(context.pages) - cover)
+        # A print dialog holds its page until a person closes it.
+        assert "native code" not in await page.evaluate("String(window.print)")
         await release(pool, page)
 
     with pytest.MonkeyPatch.context() as patch:

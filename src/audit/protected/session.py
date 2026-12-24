@@ -55,6 +55,7 @@ from audit.crawler.minimized_browser import (
     open_cover_tab,
     prepare_minimized_context,
     prepare_scan_tab,
+    refuse_print_dialogs,
 )
 from audit.crawler.scan_browser import FULL_CHROMIUM
 from audit.crawler.search import SearchExplorer
@@ -625,6 +626,8 @@ class ManualAuthenticationSession:
             # script runs; Chromium's launch policy above remains the
             # transport-level enforcement.
             await self._context.add_init_script(_WEBRTC_BLOCK_INIT_SCRIPT)
+            # A Shown scan goes on in this window.
+            await refuse_print_dialogs(self._context)
             self._route_guard.observe_auth_pages(self._adopt_auth_page)
             await self._route_guard.install_on_context(self._context)
             # Closing the window of a persistent context ends the browser, and

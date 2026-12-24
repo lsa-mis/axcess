@@ -411,6 +411,9 @@ merge.
   one that did not answer for 3 minutes is read without a browser, with the
   reason in the log. In a sign-in scan, which cannot read it that way, it is
   listed as not loaded.
+- A scan with its browser window shown no longer opens print dialogs. A page
+  that prints itself as it opens stopped the scan until someone closed the
+  dialog.
 - Reports: the table's columns keep their widths from one page of sites to
   the next. They moved by up to 35px when a page had a longer address or a
   different rule check. The table also no longer has a scroll bar of its

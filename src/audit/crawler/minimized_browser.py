@@ -81,6 +81,7 @@ __all__ = [
     "open_cover_tab",
     "prepare_minimized_context",
     "prepare_scan_tab",
+    "refuse_print_dialogs",
 ]
 
 # A tab the scanned site opens for itself was never evidence: a sign-in
@@ -104,23 +105,16 @@ __all__ = [
 # and a synthetic event dispatched at a detached node. ``MinimizedWindows``
 # minimizes the window again for those; they cost a flash, not the scan.
 #
-# Native dialogs get the same treatment. ``print()`` blocks its tab on a
-# preview nobody can see: a click that reached it never returned. A file
+# Native dialogs get the same treatment. ``print()`` is refused in every
+# browser with a window (``refuse_print_dialogs``). A file
 # chooser is refused in the page rather than left to Playwright to intercept,
 # because an intercepted chooser stays pending, and measured on macOS one in
 # six of those put the minimized window back on screen when the tab navigated.
 #
-# Regan Maharjan's script (commit 21bc0e59), unchanged.
+# Regan Maharjan's script (commit 21bc0e59), without its ``print`` part, which
+# a Shown scan needs too.
 MINIMIZED_PAGE_SCRIPT = """
 (() => {
-  try {
-    Object.defineProperty(window, "print", {
-      configurable: false,
-      get: () => () => undefined,
-      set: () => {},
-    });
-  } catch (_) {}
-
   const report = (url) => {
     try {
       const send = window.__axcessPopupRefused;
@@ -337,6 +331,23 @@ def _on_refused_popup(source: dict[str, Any], url: object) -> None:
         report_refused_popup(page, url)
 
 
+async def refuse_print_dialogs(context: BrowserContext) -> None:
+    """Make ``print()`` do nothing in every later document of ``context``.
+
+    For any browser with a window, shown or minimized: a print dialog holds
+    its page until a person closes it, so a page that prints itself as it
+    opens, or a "Print" button Click-Through presses, stopped the page's
+    checks for good (a Shown scan, stress test of 2026-12-24). A browser with
+    no window opens no dialog.
+    """
+
+    await context.add_init_script(
+        """(() => { try { Object.defineProperty(window, "print", {
+          configurable: false, get: () => () => undefined, set: () => {},
+        }); } catch (_) {} })();"""
+    )
+
+
 async def prepare_minimized_context(context: BrowserContext) -> None:
     """Refuse new tabs, ``print()`` and file choosers in every later document.
 
@@ -346,6 +357,7 @@ async def prepare_minimized_context(context: BrowserContext) -> None:
 
     await context.expose_binding(_REFUSED_POPUP_BINDING, _on_refused_popup)
     await context.add_init_script(MINIMIZED_PAGE_SCRIPT)
+    await refuse_print_dialogs(context)
 
 
 async def prepare_scan_tab(page: Page, viewport: ViewportSize) -> None:

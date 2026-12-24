@@ -53,6 +53,7 @@ from audit.crawler.minimized_browser import (
     open_cover_tab,
     prepare_minimized_context,
     prepare_scan_tab,
+    refuse_print_dialogs,
 )
 from audit.crawler.render_detect import (
     bot_check_from_headers,
@@ -560,6 +561,8 @@ class JsFetcher:
         self._tab_watch.watch(context)
         if self._minimized:
             await prepare_minimized_context(context)
+        else:
+            await refuse_print_dialogs(context)
 
         async def open_tab() -> Page:
             page = await context.new_page()
