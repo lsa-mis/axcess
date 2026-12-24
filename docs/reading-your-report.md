@@ -150,15 +150,21 @@ protected report.
 
 Reports stay where Axcess ran the scan, so you may get only an export.
 
-- **Jira ticket**: **Page** is the page address. **Target selector** and
+- **Jira ticket**: **Outcome** says
+  [how sure Axcess is](#the-report-groups-at-a-glance), or what a person
+  decided. **Page** is the page address. **Target selector** and
   **Failing HTML** locate the element, **To reproduce** names each control to
   use first, in order, and **Rule docs**, when present, links to the rule's
-  documentation. These tickets have no fix steps, so ask for the
-  **Issue guidance** for that issue type from the app, or use the LSA audit
-  report.
-  A ticket for an image of text instead lists **Image URL**, **OCR text**, any
-  **Suggested fix**, and each page under **Occurrences** (each place the image
-  appears). A page that has the image at another address lists that one too.
+  documentation. **How to fix it**, or **How to fix it if it is confirmed**,
+  gives the fix in a few short steps. For every step, ask for the
+  **Issue guidance** for that issue type from the app. There are no steps for
+  a For information result, for a rule that has none written, or when they
+  would make the ticket too long for Jira.
+  A ticket for an image of text has an **Outcome** too, and lists
+  **Image URL**, **OCR text**, any **Suggested fix**, and each page under
+  **Occurrences** (each place the image appears). A page that has the image at
+  another address lists that one too. A ticket for an image in more places than
+  Jira has room for lists the first ones, and says how many more there are.
 - **The "Review locally" link** in a ticket opens only where the Axcess app
   that made the export is running, usually the analyst's computer.
 - **LSA audit report row** (one row for each issue type with a confirmed
@@ -772,12 +778,12 @@ Axcess in.
 
 | File | How to get it | Best for | Main sections or columns |
 | --- | --- | --- | --- |
-| Occurrence list (CSV, `.csv`) | `axcess report export {id} occurrence-list` | Filtering in a spreadsheet | One row per occurrence (per page for an image), 26 columns such as `severity`, `status`, `wcag_criterion`, `page_url`, `rule_id`, `target_selector`, `click_path`, and `axe_core_version` (the axe-core release behind an axe row, so you can compare it with another tool's report) |
-| All report data (JSON, `.json`) | `axcess report export {id} all-data` | Scripts and other tools | `scan` (with `axe_core_version`), `findings` (image results), and `a11y_findings` (everything else, each with its `rule_id`) |
+| Occurrence list (CSV, `.csv`) | `axcess report export {id} occurrence-list` | Filtering in a spreadsheet | One row per occurrence (per page for an image), 28 columns such as `severity`, `status`, `wcag_criterion`, `page_url`, `rule_id`, `target_selector`, `click_path`, `how_sure`, `how_to_fix`, and `axe_core_version` (the axe-core release behind an axe row, so you can compare it with another tool's report) |
+| All report data (JSON, `.json`) | `axcess report export {id} all-data` | Scripts and other tools | `scan` (with `axe_core_version`), `findings` (image results), and `a11y_findings` (everything else, each with its `rule_id`). Each result has its `review_lane` (how sure Axcess is) and `how_to_fix` |
 | Jira CSV (`.jira.csv`) | `axcess report export {id} jira` | Importing tickets | Summary, Description, Priority, Issue Type, Labels, Component; one row per occurrence not marked Fixed, Accepted risk, or Not a problem (one row per image for an image of text) |
 | Written report (Markdown, `.audit.md`) | `axcess report export {id} written-report` | A narrative report for stakeholders | Sections from an executive summary to the appendices (listed below) |
 | Fix brief for a coding agent (Markdown, `.fix-brief.md`) | `axcess report export {id} fix-brief` | A coding agent that fixes the code | Open issue types, with where and how to fix them. Always a [redacted copy](glossary.md#redacted-copy). |
-| Markdown evidence inventory (`.md`) | `/api/scans/{id}/export/markdown?draft=acknowledged` | A raw list of every result | Every result with its status, including Not sure results |
+| Markdown evidence inventory (`.md`) | `/api/scans/{id}/export/markdown?draft=acknowledged` | A raw list of every result | Every result with its status and how sure Axcess is, including Not sure results |
 
 Written report sections:
 
@@ -797,14 +803,19 @@ Notes on the exports:
   type's fix steps, one to three of them. Every step is in the app, under
   **How to fix it**, and in `what_to_fix` on the AI agent data sheet. It is
   general advice, not advice for one occurrence. When the rule has none, it
-  gives the address of the rule's guide.
+  gives the address of the rule's guide. **How to fix it** in a Jira ticket,
+  and `how_to_fix` in the CSV and the JSON, are the same short steps.
 - Each written report issue card is one issue type: an open Mostly sure
   issue type tied to a WCAG criterion, or the occurrences marked In
   progress in a Not sure issue type. Other open results, including other
   Not sure results, go to Appendix B. The written report counts each
   occurrence as a finding, so its counts can differ from the Issues table.
-- The CSV, the JSON, and the Jira CSV have no report group column.
-  The Jira CSV also includes Not sure and
+- The [report group](#the-report-groups-at-a-glance) is `how_sure` in the
+  CSV, and **Outcome** in a Jira ticket and in the Markdown evidence
+  inventory. In the JSON it is `review_lane`: `likely_barrier` is Mostly sure,
+  `measured` is Measured, `expert_review` is Not sure, and `informational` is
+  For information.
+- The Jira CSV also includes Not sure and
   For information results, so check it before you import.
 - Edits to a downloaded file never flow back to Axcess.
 

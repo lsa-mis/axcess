@@ -1,5 +1,6 @@
 Summary,Description,Priority,Issue Type,Labels,Component
-"WCAG 1.4.5: image of text, BUY WIDGETS NOW","**Severity:** critical  (priority score 9.10)
+"WCAG 1.4.5: image of text, BUY WIDGETS NOW","**Outcome:** Not sure: a person must decide; not a WCAG failure until then
+**Severity:** critical  (priority score 9.10)
 **Criterion:** WCAG 1.4.5
 **Classification:** essential
 **Alt adequacy:** missing
@@ -13,7 +14,8 @@ Summary,Description,Priority,Issue Type,Labels,Component
   - https://example.org/about, alt='(missing)'
 
 Review locally: http://127.0.0.1:8765/findings/1",Highest,Bug,wcag-1-4-5 accessibility images-of-text sev-critical class-essential,Accessibility
-"WCAG 1.4.5: image of text, OPEN DAILY 9-5","**Severity:** minor  (priority score 3.69)
+"WCAG 1.4.5: image of text, OPEN DAILY 9-5","**Outcome:** Not sure: a person must decide; not a WCAG failure until then
+**Severity:** minor  (priority score 3.69)
 **Criterion:** WCAG 1.4.5
 **Alt adequacy:** missing
 **Image URL:** https://example.org/hours.png
@@ -24,9 +26,10 @@ Review locally: http://127.0.0.1:8765/findings/1",Highest,Bug,wcag-1-4-5 accessi
   - https://example.org/contact, alt='(missing)'
 
 Review locally: http://127.0.0.1:8765/findings/3",Medium,Bug,wcag-1-4-5 accessibility images-of-text sev-minor,Accessibility
-WCAG 1.4.5: inline SVG with visible text (minor),"**Severity:** minor  (priority score 3.10)
+WCAG 1.4.5: inline SVG with visible text (minor),"**Outcome:** Not sure: a person must decide; not a WCAG failure until then
+**Severity:** minor  (priority score 3.10)
 **Criterion:** WCAG 1.4.5
-**Alt adequacy:** adequate
+**Alt adequacy:** inadequate
 **Image URL:** inline-svg://https://example.org/blog#0
 **Suggested fix:** Alt is missing or doesn't match the image's visible text. Update it to reflect the text in the image.
 
@@ -35,7 +38,8 @@ WCAG 1.4.5: inline SVG with visible text (minor),"**Severity:** minor  (priority
   - https://example.org/, alt='Company\rlogo'
 
 Review locally: http://127.0.0.1:8765/findings/4",Medium,Bug,wcag-1-4-5 accessibility images-of-text sev-minor inline-svg,Accessibility
-"WCAG 1.4.5: image of text, Acme Corp","**Severity:** info  (priority score 1.69)
+"WCAG 1.4.5: image of text, Acme Corp","**Outcome:** For information: not a problem to fix
+**Severity:** info  (priority score 1.69)
 **Criterion:** WCAG 1.4.5
 **Classification:** logo
 **Alt adequacy:** adequate
@@ -49,7 +53,7 @@ Review locally: http://127.0.0.1:8765/findings/4",Medium,Bug,wcag-1-4-5 accessib
 
 Review locally: http://127.0.0.1:8765/findings/2",Lowest,Bug,wcag-1-4-5 accessibility images-of-text sev-info class-logo,Accessibility
 "WCAG fixture-rule-12, SC 1.3.1: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-12
 **Impact:** critical
 **WCAG SC:** 1.3.1 (Level A)
@@ -62,7 +66,7 @@ Review locally: http://127.0.0.1:8765/findings/2",Lowest,Bug,wcag-1-4-5 accessib
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-41",Highest,Bug,accessibility axe-fixture-rule-12 impact-critical wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG fixture-rule-20, SC 1.3.1: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-20
 **Impact:** critical
 **WCAG SC:** 1.3.1 (Level A)
@@ -75,7 +79,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-41",Highest,Bu
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-52",Highest,Bug,accessibility axe-fixture-rule-20 impact-critical wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG fixture-rule-24, SC 1.3.1: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-24
 **Impact:** critical
 **WCAG SC:** 1.3.1 (Level A)
@@ -88,7 +92,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-52",Highest,Bu
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-57",Highest,Bug,accessibility axe-fixture-rule-24 impact-critical wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG fixture-rule-36, SC 1.3.1: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-36
 **Impact:** critical
 **WCAG SC:** 1.3.1 (Level A)
@@ -101,7 +105,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-57",Highest,Bu
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-73",Highest,Bug,accessibility axe-fixture-rule-36 impact-critical wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG image-alt, SC 1.1.1: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** image-alt
 **Impact:** critical
 **WCAG SC:** 1.1.1 (Level A)
@@ -115,10 +119,14 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-73",Highest,Bu
 <img class=""banner"" src=""banner.png"">
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/image-alt
+**How to fix it:**
+1. Add alt text that says what the image means.
+2. In a link or button, say what it does.
+3. Only decoration? Use alt="""".
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-5",Highest,Bug,accessibility axe-image-alt impact-critical wcag-1-1-1 wcag-level-a,Accessibility
 "WCAG keyboard-trap-stuck, SC 2.1.2: https://example.org/","**Source:** Keyboard check
-**Outcome:** Not sure: a person must decide (a check that cannot be sure; not a WCAG failure)
+**Outcome:** Measured: a person must confirm it on the page; not a WCAG failure until then
 **Rule:** keyboard-trap-stuck
 **Impact:** critical
 **WCAG SC:** 2.1.2 (Level A)
@@ -128,10 +136,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-5",Highest,Bug
 **Target selector:** `#menu-trap`
 **Why it failed:** Measured focus exit behavior: 4 Tab attempts and 4 Shift+Tab attempts remained on #menu-trap (8 failed exit attempts total).
 **Rule docs:** https://www.w3.org/WAI/WCAG22/Understanding/no-keyboard-trap.html
+**How to fix it if it is confirmed:**
+1. Let Tab and Shift+Tab move focus out. Look for a script that blocks Tab.
+2. If it needs another key to leave, say so before and inside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-78",Highest,Bug,accessibility keyboard-keyboard-trap-stuck impact-critical wcag-2-1-2 wcag-level-a,Accessibility
 "WCAG fixture-rule-12, SC 1.3.1: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-12
 **Impact:** critical
 **WCAG SC:** 1.3.1 (Level A)
@@ -144,7 +155,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-78",Highest,Bu
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-42",Highest,Bug,accessibility axe-fixture-rule-12 impact-critical wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG fixture-rule-16, SC 1.3.1: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-16
 **Impact:** critical
 **WCAG SC:** 1.3.1 (Level A)
@@ -157,7 +168,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-42",Highest,Bu
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-47",Highest,Bug,accessibility axe-fixture-rule-16 impact-critical wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG fixture-rule-24, SC 1.3.1: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-24
 **Impact:** critical
 **WCAG SC:** 1.3.1 (Level A)
@@ -170,7 +181,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-47",Highest,Bu
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-58",Highest,Bug,accessibility axe-fixture-rule-24 impact-critical wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG fixture-rule-36, SC 1.3.1: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-36
 **Impact:** critical
 **WCAG SC:** 1.3.1 (Level A)
@@ -183,7 +194,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-58",Highest,Bu
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-74",Highest,Bug,accessibility axe-fixture-rule-36 impact-critical wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG fixture-rule-04, SC 1.3.1: https://example.org/blog","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-04
 **Impact:** critical
 **WCAG SC:** 1.3.1 (Level A)
@@ -196,7 +207,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-74",Highest,Bu
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-31",Highest,Bug,accessibility axe-fixture-rule-04 impact-critical wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG fixture-rule-32, SC 1.3.1: https://example.org/contact","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-32
 **Impact:** critical
 **WCAG SC:** 1.3.1 (Level A)
@@ -209,7 +220,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-31",Highest,Bu
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/3#finding-68",Highest,Bug,accessibility axe-fixture-rule-32 impact-critical wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG fixture-rule-08, SC 1.3.1: https://example.org/products","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-08
 **Impact:** critical
 **WCAG SC:** 1.3.1 (Level A)
@@ -222,7 +233,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/3#finding-68",Highest,Bu
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/4#finding-36",Highest,Bug,accessibility axe-fixture-rule-08 impact-critical wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG fixture-rule-28, SC 1.3.1: https://example.org/products","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-28
 **Impact:** critical
 **WCAG SC:** 1.3.1 (Level A)
@@ -235,7 +246,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/4#finding-36",Highest,Bu
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/4#finding-63",Highest,Bug,accessibility axe-fixture-rule-28 impact-critical wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG color-contrast, SC 1.4.3: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** color-contrast
 **Impact:** serious
 **WCAG SC:** 1.4.3 (Level AA)
@@ -249,10 +260,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/4#finding-63",Highest,Bu
 <span class=""muted"">low text</span>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/color-contrast
+**How to fix it:**
+1. Change the text or background color to reach 4.5:1, or 3:1 for large text.
+2. Change it once, in the shared color setting.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-1",High,Bug,accessibility axe-color-contrast impact-serious wcag-1-4-3 wcag-level-aa,Accessibility
 "WCAG color-contrast, SC 1.4.3: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** color-contrast
 **Impact:** serious
 **WCAG SC:** 1.4.3 (Level AA)
@@ -262,10 +276,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-1",High,Bug,ac
 **Target selector:** `footer small`
 **Why it failed:** Fix any of the following: the rule's check failed.
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/color-contrast
+**How to fix it:**
+1. Change the text or background color to reach 4.5:1, or 3:1 for large text.
+2. Change it once, in the shared color setting.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-2",High,Bug,accessibility axe-color-contrast impact-serious wcag-1-4-3 wcag-level-aa,Accessibility
 "WCAG fixture-rule-05, SC 2.4.7: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-05
 **Impact:** serious
 **WCAG SC:** 2.4.7 (Level AA)
@@ -278,7 +295,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-2",High,Bug,ac
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-32",High,Bug,accessibility axe-fixture-rule-05 impact-serious wcag-2-4-7 wcag-level-aa,Accessibility
 "WCAG fixture-rule-09, SC 2.4.7: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-09
 **Impact:** serious
 **WCAG SC:** 2.4.7 (Level AA)
@@ -291,7 +308,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-32",High,Bug,a
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-37",High,Bug,accessibility axe-fixture-rule-09 impact-serious wcag-2-4-7 wcag-level-aa,Accessibility
 "WCAG fixture-rule-21, SC 2.4.7: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-21
 **Impact:** serious
 **WCAG SC:** 2.4.7 (Level AA)
@@ -304,7 +321,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-37",High,Bug,a
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-53",High,Bug,accessibility axe-fixture-rule-21 impact-serious wcag-2-4-7 wcag-level-aa,Accessibility
 "WCAG fixture-rule-25, SC 2.4.7: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-25
 **Impact:** serious
 **WCAG SC:** 2.4.7 (Level AA)
@@ -317,7 +334,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-53",High,Bug,a
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-59",High,Bug,accessibility axe-fixture-rule-25 impact-serious wcag-2-4-7 wcag-level-aa,Accessibility
 "WCAG fixture-rule-33, SC 2.4.7: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-33
 **Impact:** serious
 **WCAG SC:** 2.4.7 (Level AA)
@@ -330,7 +347,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-59",High,Bug,a
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-69",High,Bug,accessibility axe-fixture-rule-33 impact-serious wcag-2-4-7 wcag-level-aa,Accessibility
 "WCAG link-name, SC 4.1.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** link-name
 **Impact:** serious
 **WCAG SC:** 4.1.2 (Level A)
@@ -344,10 +361,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-69",High,Bug,a
 <a class=""nav-1"" href=""/p1""></a>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/link-name
+**How to fix it:**
+1. Say where the link goes: with text, alt text on its image, or aria-label.
+2. Remove an empty link that repeats the one beside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-6",High,Bug,accessibility axe-link-name impact-serious wcag-4-1-2 wcag-level-a,Accessibility
 "WCAG link-name, SC 4.1.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** link-name
 **Impact:** serious
 **WCAG SC:** 4.1.2 (Level A)
@@ -361,10 +381,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-6",High,Bug,ac
 <a class=""nav-2"" href=""/p2""></a>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/link-name
+**How to fix it:**
+1. Say where the link goes: with text, alt text on its image, or aria-label.
+2. Remove an empty link that repeats the one beside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-7",High,Bug,accessibility axe-link-name impact-serious wcag-4-1-2 wcag-level-a,Accessibility
 "WCAG link-name, SC 4.1.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** link-name
 **Impact:** serious
 **WCAG SC:** 4.1.2 (Level A)
@@ -378,10 +401,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-7",High,Bug,ac
 <a class=""nav-3"" href=""/p3""></a>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/link-name
+**How to fix it:**
+1. Say where the link goes: with text, alt text on its image, or aria-label.
+2. Remove an empty link that repeats the one beside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-8",High,Bug,accessibility axe-link-name impact-serious wcag-4-1-2 wcag-level-a,Accessibility
 "WCAG link-name, SC 4.1.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** link-name
 **Impact:** serious
 **WCAG SC:** 4.1.2 (Level A)
@@ -395,10 +421,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-8",High,Bug,ac
 <a class=""nav-4"" href=""/p4""></a>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/link-name
+**How to fix it:**
+1. Say where the link goes: with text, alt text on its image, or aria-label.
+2. Remove an empty link that repeats the one beside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-9",High,Bug,accessibility axe-link-name impact-serious wcag-4-1-2 wcag-level-a,Accessibility
 "WCAG link-name, SC 4.1.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** link-name
 **Impact:** serious
 **WCAG SC:** 4.1.2 (Level A)
@@ -412,10 +441,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-9",High,Bug,ac
 <a class=""nav-5"" href=""/p5""></a>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/link-name
+**How to fix it:**
+1. Say where the link goes: with text, alt text on its image, or aria-label.
+2. Remove an empty link that repeats the one beside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-10",High,Bug,accessibility axe-link-name impact-serious wcag-4-1-2 wcag-level-a,Accessibility
 "WCAG link-name, SC 4.1.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** link-name
 **Impact:** serious
 **WCAG SC:** 4.1.2 (Level A)
@@ -429,10 +461,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-10",High,Bug,a
 <a class=""nav-6"" href=""/p6""></a>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/link-name
+**How to fix it:**
+1. Say where the link goes: with text, alt text on its image, or aria-label.
+2. Remove an empty link that repeats the one beside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-11",High,Bug,accessibility axe-link-name impact-serious wcag-4-1-2 wcag-level-a,Accessibility
 "WCAG link-name, SC 4.1.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** link-name
 **Impact:** serious
 **WCAG SC:** 4.1.2 (Level A)
@@ -446,10 +481,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-11",High,Bug,a
 <a class=""nav-7"" href=""/p7""></a>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/link-name
+**How to fix it:**
+1. Say where the link goes: with text, alt text on its image, or aria-label.
+2. Remove an empty link that repeats the one beside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-12",High,Bug,accessibility axe-link-name impact-serious wcag-4-1-2 wcag-level-a,Accessibility
 "WCAG link-name, SC 4.1.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** link-name
 **Impact:** serious
 **WCAG SC:** 4.1.2 (Level A)
@@ -463,10 +501,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-12",High,Bug,a
 <a class=""nav-8"" href=""/p8""></a>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/link-name
+**How to fix it:**
+1. Say where the link goes: with text, alt text on its image, or aria-label.
+2. Remove an empty link that repeats the one beside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-13",High,Bug,accessibility axe-link-name impact-serious wcag-4-1-2 wcag-level-a,Accessibility
 "WCAG link-name, SC 4.1.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** link-name
 **Impact:** serious
 **WCAG SC:** 4.1.2 (Level A)
@@ -480,10 +521,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-13",High,Bug,a
 <a class=""nav-9"" href=""/p9""></a>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/link-name
+**How to fix it:**
+1. Say where the link goes: with text, alt text on its image, or aria-label.
+2. Remove an empty link that repeats the one beside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-14",High,Bug,accessibility axe-link-name impact-serious wcag-4-1-2 wcag-level-a,Accessibility
 "WCAG link-name, SC 4.1.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** link-name
 **Impact:** serious
 **WCAG SC:** 4.1.2 (Level A)
@@ -497,10 +541,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-14",High,Bug,a
 <a class=""nav-10"" href=""/p10""></a>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/link-name
+**How to fix it:**
+1. Say where the link goes: with text, alt text on its image, or aria-label.
+2. Remove an empty link that repeats the one beside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-15",High,Bug,accessibility axe-link-name impact-serious wcag-4-1-2 wcag-level-a,Accessibility
 "WCAG link-name, SC 4.1.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** link-name
 **Impact:** serious
 **WCAG SC:** 4.1.2 (Level A)
@@ -514,10 +561,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-15",High,Bug,a
 <a class=""nav-11"" href=""/p11""></a>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/link-name
+**How to fix it:**
+1. Say where the link goes: with text, alt text on its image, or aria-label.
+2. Remove an empty link that repeats the one beside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-16",High,Bug,accessibility axe-link-name impact-serious wcag-4-1-2 wcag-level-a,Accessibility
 "WCAG link-name, SC 4.1.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** link-name
 **Impact:** serious
 **WCAG SC:** 4.1.2 (Level A)
@@ -531,10 +581,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-16",High,Bug,a
 <a class=""nav-12"" href=""/p12""></a>
 ```
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/link-name
+**How to fix it:**
+1. Say where the link goes: with text, alt text on its image, or aria-label.
+2. Remove an empty link that repeats the one beside it.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-17",High,Bug,accessibility axe-link-name impact-serious wcag-4-1-2 wcag-level-a,Accessibility
 "WCAG color-contrast, SC 1.4.3: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** color-contrast
 **Impact:** serious
 **WCAG SC:** 1.4.3 (Level AA)
@@ -544,10 +597,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-17",High,Bug,a
 **Target selector:** `.details p`
 **Why it failed:** Fix any of the following: the rule's check failed.
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/color-contrast
+**How to fix it:**
+1. Change the text or background color to reach 4.5:1, or 3:1 for large text.
+2. Change it once, in the shared color setting.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-3",High,Bug,accessibility axe-color-contrast impact-serious wcag-1-4-3 wcag-level-aa,Accessibility
 "WCAG color-contrast-enhanced, SC 1.4.6: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** color-contrast-enhanced
 **Impact:** serious
 **WCAG SC:** 1.4.6 (Level AAA)
@@ -557,10 +613,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-3",High,Bug,ac
 **Target selector:** `p.subtle`
 **Why it failed:** Fix any of the following: the rule's check failed.
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/color-contrast-enhanced
+**How to fix it:**
+1. Need Level AAA? Change the color to reach 7:1, or 4.5:1 for large text.
+2. If your policy asks for Level AA only, you do not have to fix this.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-19",High,Bug,accessibility axe-color-contrast-enhanced impact-serious wcag-1-4-6 wcag-level-aaa,Accessibility
 "WCAG fixture-rule-01, SC 2.4.7: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-01
 **Impact:** serious
 **WCAG SC:** 2.4.7 (Level AA)
@@ -573,7 +632,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-19",High,Bug,a
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-27",High,Bug,accessibility axe-fixture-rule-01 impact-serious wcag-2-4-7 wcag-level-aa,Accessibility
 "WCAG fixture-rule-09, SC 2.4.7: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-09
 **Impact:** serious
 **WCAG SC:** 2.4.7 (Level AA)
@@ -586,7 +645,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-27",High,Bug,a
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-38",High,Bug,accessibility axe-fixture-rule-09 impact-serious wcag-2-4-7 wcag-level-aa,Accessibility
 "WCAG fixture-rule-21, SC 2.4.7: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-21
 **Impact:** serious
 **WCAG SC:** 2.4.7 (Level AA)
@@ -599,7 +658,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-38",High,Bug,a
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-54",High,Bug,accessibility axe-fixture-rule-21 impact-serious wcag-2-4-7 wcag-level-aa,Accessibility
 "WCAG fixture-rule-33, SC 2.4.7: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-33
 **Impact:** serious
 **WCAG SC:** 2.4.7 (Level AA)
@@ -612,7 +671,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-54",High,Bug,a
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-70",High,Bug,accessibility axe-fixture-rule-33 impact-serious wcag-2-4-7 wcag-level-aa,Accessibility
 "WCAG fixture-rule-29, SC 2.4.7: https://example.org/blog","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-29
 **Impact:** serious
 **WCAG SC:** 2.4.7 (Level AA)
@@ -625,7 +684,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-70",High,Bug,a
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-64",High,Bug,accessibility axe-fixture-rule-29 impact-serious wcag-2-4-7 wcag-level-aa,Accessibility
 "WCAG fixture-rule-17, SC 2.4.7: https://example.org/contact","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-17
 **Impact:** serious
 **WCAG SC:** 2.4.7 (Level AA)
@@ -638,7 +697,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-64",High,Bug,a
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/3#finding-48",High,Bug,accessibility axe-fixture-rule-17 impact-serious wcag-2-4-7 wcag-level-aa,Accessibility
 "WCAG fixture-rule-13, SC 2.4.7: https://example.org/products","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-13
 **Impact:** serious
 **WCAG SC:** 2.4.7 (Level AA)
@@ -651,7 +710,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/3#finding-48",High,Bug,a
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/4#finding-43",High,Bug,accessibility axe-fixture-rule-13 impact-serious wcag-2-4-7 wcag-level-aa,Accessibility
 "WCAG fixture-empty-help, SC 1.3.1: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-empty-help
 **Impact:** moderate
 **WCAG SC:** 1.3.1 (Level A)
@@ -663,7 +722,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/4#finding-43",High,Bug,a
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-25",Medium,Bug,accessibility axe-fixture-empty-help impact-moderate wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG fixture-rule-06, SC 3.3.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-06
 **Impact:** moderate
 **WCAG SC:** 3.3.2 (Level A)
@@ -676,7 +735,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-25",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-33",Medium,Bug,accessibility axe-fixture-rule-06 impact-moderate wcag-3-3-2 wcag-level-a,Accessibility
 "WCAG fixture-rule-10, SC 3.3.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-10
 **Impact:** moderate
 **WCAG SC:** 3.3.2 (Level A)
@@ -689,7 +748,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-33",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-39",Medium,Bug,accessibility axe-fixture-rule-10 impact-moderate wcag-3-3-2 wcag-level-a,Accessibility
 "WCAG fixture-rule-18, SC 3.3.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-18
 **Impact:** moderate
 **WCAG SC:** 3.3.2 (Level A)
@@ -702,7 +761,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-39",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-49",Medium,Bug,accessibility axe-fixture-rule-18 impact-moderate wcag-3-3-2 wcag-level-a,Accessibility
 "WCAG fixture-rule-30, SC 3.3.2: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-30
 **Impact:** moderate
 **WCAG SC:** 3.3.2 (Level A)
@@ -715,7 +774,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-49",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-65",Medium,Bug,accessibility axe-fixture-rule-30 impact-moderate wcag-3-3-2 wcag-level-a,Accessibility
 "WCAG page-has-heading-one, best-practice: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** page-has-heading-one
 **Impact:** moderate
 **WCAG SC:** _best-practice, no SC mapping_
@@ -725,10 +784,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-65",Medium,Bug
 **Target selector:** `body`
 **Why it failed:** Fix any of the following: the rule's check failed.
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/page-has-heading-one
+**How to fix it:**
+1. Mark the page's title as its one `<h1>`.
+2. Mark the section titles below it as `<h2>` and `<h3>`.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-20",Medium,Bug,accessibility axe-page-has-heading-one impact-moderate axe-best-practice,Accessibility
 "WCAG semantic:2.4.4, SC 2.4.4: https://example.org/","**Source:** AI review
-**Outcome:** Not sure: a person must decide (a check that cannot be sure; not a WCAG failure)
+**Outcome:** Not sure: a person must decide; not a WCAG failure until then
 **Rule:** semantic:2.4.4
 **Impact:** moderate
 **WCAG SC:** 2.4.4 (Level A)
@@ -742,10 +804,11 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-20",Medium,Bug
 <a class=""cta"" href=""/x"">click here</a>
 ```
 **Rule docs:** https://www.w3.org/WAI/WCAG22/Understanding/link-purpose-in-context.html
+**How to fix it if it is confirmed:** Name the destination in the link text, such as ""Download the 2025 report (PDF)"".
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-75",Medium,Bug,accessibility semantic-semantic:2.4.4 impact-moderate wcag-2-4-4 wcag-level-a,Accessibility
 "WCAG fixture-rule-06, SC 3.3.2: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-06
 **Impact:** moderate
 **WCAG SC:** 3.3.2 (Level A)
@@ -758,7 +821,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-75",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-34",Medium,Bug,accessibility axe-fixture-rule-06 impact-moderate wcag-3-3-2 wcag-level-a,Accessibility
 "WCAG fixture-rule-18, SC 3.3.2: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-18
 **Impact:** moderate
 **WCAG SC:** 3.3.2 (Level A)
@@ -771,7 +834,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-34",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-50",Medium,Bug,accessibility axe-fixture-rule-18 impact-moderate wcag-3-3-2 wcag-level-a,Accessibility
 "WCAG fixture-rule-26, SC 3.3.2: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-26
 **Impact:** moderate
 **WCAG SC:** 3.3.2 (Level A)
@@ -784,7 +847,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-50",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-60",Medium,Bug,accessibility axe-fixture-rule-26 impact-moderate wcag-3-3-2 wcag-level-a,Accessibility
 "WCAG fixture-rule-30, SC 3.3.2: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-30
 **Impact:** moderate
 **WCAG SC:** 3.3.2 (Level A)
@@ -797,7 +860,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-60",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-66",Medium,Bug,accessibility axe-fixture-rule-30 impact-moderate wcag-3-3-2 wcag-level-a,Accessibility
 "WCAG page-has-heading-one, best-practice: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** page-has-heading-one
 **Impact:** moderate
 **WCAG SC:** _best-practice, no SC mapping_
@@ -807,10 +870,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-66",Medium,Bug
 **Target selector:** `body`
 **Why it failed:** Fix any of the following: the rule's check failed.
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/page-has-heading-one
+**How to fix it:**
+1. Mark the page's title as its one `<h1>`.
+2. Mark the section titles below it as `<h2>` and `<h3>`.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-21",Medium,Bug,accessibility axe-page-has-heading-one impact-moderate axe-best-practice,Accessibility
 "WCAG semantic:2.4.4, SC 2.4.4: https://example.org/about","**Source:** AI review
-**Outcome:** Not sure: a person must decide (a check that cannot be sure; not a WCAG failure)
+**Outcome:** Not sure: a person must decide; not a WCAG failure until then
 **Rule:** semantic:2.4.4
 **Impact:** moderate
 **WCAG SC:** 2.4.4 (Level A)
@@ -824,10 +890,11 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-21",Medium,Bug
 <a class=""cta"" href=""/x"">click here</a>
 ```
 **Rule docs:** https://www.w3.org/WAI/WCAG22/Understanding/link-purpose-in-context.html
+**How to fix it if it is confirmed:** Name the destination in the link text, such as ""Download the 2025 report (PDF)"".
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-76",Medium,Bug,accessibility semantic-semantic:2.4.4 impact-moderate wcag-2-4-4 wcag-level-a,Accessibility
 "WCAG fixture-empty-help, SC 1.3.1: https://example.org/blog","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-empty-help
 **Impact:** moderate
 **WCAG SC:** 1.3.1 (Level A)
@@ -839,7 +906,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-76",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-26",Medium,Bug,accessibility axe-fixture-empty-help impact-moderate wcag-1-3-1 wcag-level-a,Accessibility
 "WCAG fixture-rule-14, SC 3.3.2: https://example.org/blog","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-14
 **Impact:** moderate
 **WCAG SC:** 3.3.2 (Level A)
@@ -852,7 +919,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-26",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-44",Medium,Bug,accessibility axe-fixture-rule-14 impact-moderate wcag-3-3-2 wcag-level-a,Accessibility
 "WCAG fixture-rule-34, SC 3.3.2: https://example.org/blog","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-34
 **Impact:** moderate
 **WCAG SC:** 3.3.2 (Level A)
@@ -865,7 +932,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-44",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-71",Medium,Bug,accessibility axe-fixture-rule-34 impact-moderate wcag-3-3-2 wcag-level-a,Accessibility
 "WCAG region, best-practice: https://example.org/blog","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** region
 **Impact:** moderate
 **WCAG SC:** _best-practice, no SC mapping_
@@ -875,10 +942,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-71",Medium,Bug
 **Target selector:** `div.promo`
 **Why it failed:** Fix any of the following: the rule's check failed.
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/region
+**How to fix it:**
+1. Put the content in the right landmark: `<header>`, `<nav>`, `<main>`, `<aside>` or `<footer>`.
+2. Fix it once, in the shared template.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-24",Medium,Bug,accessibility axe-region impact-moderate axe-best-practice,Accessibility
 "WCAG fixture-rule-02, SC 3.3.2: https://example.org/contact","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-02
 **Impact:** moderate
 **WCAG SC:** 3.3.2 (Level A)
@@ -891,7 +961,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-24",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/3#finding-28",Medium,Bug,accessibility axe-fixture-rule-02 impact-moderate wcag-3-3-2 wcag-level-a,Accessibility
 "WCAG fixture-rule-22, SC 3.3.2: https://example.org/contact","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-22
 **Impact:** moderate
 **WCAG SC:** 3.3.2 (Level A)
@@ -918,10 +988,11 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/3#finding-55",Medium,Bug
 <a class=""cta"" href=""/x"">click here</a>
 ```
 **Rule docs:** https://www.w3.org/WAI/WCAG22/Understanding/link-purpose-in-context.html
+**How to fix it:** Name the destination in the link text, such as ""Download the 2025 report (PDF)"".
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/3#finding-77",Medium,Bug,accessibility semantic-semantic:2.4.4 impact-moderate wcag-2-4-4 wcag-level-a,Accessibility
 "WCAG page-has-heading-one, best-practice: https://example.org/products","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** page-has-heading-one
 **Impact:** moderate
 **WCAG SC:** _best-practice, no SC mapping_
@@ -931,10 +1002,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/3#finding-77",Medium,Bug
 **Target selector:** `body`
 **Why it failed:** Fix any of the following: the rule's check failed.
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/page-has-heading-one
+**How to fix it:**
+1. Mark the page's title as its one `<h1>`.
+2. Mark the section titles below it as `<h2>` and `<h3>`.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/4#finding-22",Medium,Bug,accessibility axe-page-has-heading-one impact-moderate axe-best-practice,Accessibility
 "WCAG region, best-practice: https://example.org/products","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** region
 **Impact:** moderate
 **WCAG SC:** _best-practice, no SC mapping_
@@ -944,10 +1018,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/4#finding-22",Medium,Bug
 **Target selector:** `div.promo`
 **Why it failed:** Fix any of the following: the rule's check failed.
 **Rule docs:** https://dequeuniversity.com/rules/axe/4.10/region
+**How to fix it:**
+1. Put the content in the right landmark: `<header>`, `<nav>`, `<main>`, `<aside>` or `<footer>`.
+2. Fix it once, in the shared template.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/4#finding-23",Medium,Bug,accessibility axe-region impact-moderate axe-best-practice,Accessibility
 "WCAG fixture-rule-03, SC 2.5.8: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-03
 **Impact:** minor
 **WCAG SC:** 2.5.8 (Level AA)
@@ -960,7 +1037,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/4#finding-23",Medium,Bug
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-29",Low,Bug,accessibility axe-fixture-rule-03 impact-minor wcag-2-5-8 wcag-level-aa,Accessibility
 "WCAG fixture-rule-15, SC 2.5.8: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-15
 **Impact:** minor
 **WCAG SC:** 2.5.8 (Level AA)
@@ -973,7 +1050,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-29",Low,Bug,ac
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-45",Low,Bug,accessibility axe-fixture-rule-15 impact-minor wcag-2-5-8 wcag-level-aa,Accessibility
 "WCAG fixture-rule-27, SC 2.5.8: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-27
 **Impact:** minor
 **WCAG SC:** 2.5.8 (Level AA)
@@ -986,7 +1063,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-45",Low,Bug,ac
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-61",Low,Bug,accessibility axe-fixture-rule-27 impact-minor wcag-2-5-8 wcag-level-aa,Accessibility
 "WCAG fixture-rule-35, SC 2.5.8: https://example.org/","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-35
 **Impact:** minor
 **WCAG SC:** 2.5.8 (Level AA)
@@ -999,7 +1076,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-61",Low,Bug,ac
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-72",Low,Bug,accessibility axe-fixture-rule-35 impact-minor wcag-2-5-8 wcag-level-aa,Accessibility
 "WCAG fixture-rule-03, SC 2.5.8: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-03
 **Impact:** minor
 **WCAG SC:** 2.5.8 (Level AA)
@@ -1012,7 +1089,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-72",Low,Bug,ac
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-30",Low,Bug,accessibility axe-fixture-rule-03 impact-minor wcag-2-5-8 wcag-level-aa,Accessibility
 "WCAG fixture-rule-11, SC 2.5.8: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-11
 **Impact:** minor
 **WCAG SC:** 2.5.8 (Level AA)
@@ -1025,7 +1102,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-30",Low,Bug,ac
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-40",Low,Bug,accessibility axe-fixture-rule-11 impact-minor wcag-2-5-8 wcag-level-aa,Accessibility
 "WCAG fixture-rule-15, SC 2.5.8: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-15
 **Impact:** minor
 **WCAG SC:** 2.5.8 (Level AA)
@@ -1038,7 +1115,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-40",Low,Bug,ac
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-46",Low,Bug,accessibility axe-fixture-rule-15 impact-minor wcag-2-5-8 wcag-level-aa,Accessibility
 "WCAG fixture-rule-27, SC 2.5.8: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-27
 **Impact:** minor
 **WCAG SC:** 2.5.8 (Level AA)
@@ -1051,7 +1128,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-46",Low,Bug,ac
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-62",Low,Bug,accessibility axe-fixture-rule-27 impact-minor wcag-2-5-8 wcag-level-aa,Accessibility
 "WCAG fixture-rule-31, SC 2.5.8: https://example.org/about","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-31
 **Impact:** minor
 **WCAG SC:** 2.5.8 (Level AA)
@@ -1064,7 +1141,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-62",Low,Bug,ac
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-67",Low,Bug,accessibility axe-fixture-rule-31 impact-minor wcag-2-5-8 wcag-level-aa,Accessibility
 "WCAG fixture-rule-19, SC 2.5.8: https://example.org/blog","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-19
 **Impact:** minor
 **WCAG SC:** 2.5.8 (Level AA)
@@ -1077,7 +1154,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-67",Low,Bug,ac
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-51",Low,Bug,accessibility axe-fixture-rule-19 impact-minor wcag-2-5-8 wcag-level-aa,Accessibility
 "WCAG fixture-rule-07, SC 2.5.8: https://example.org/contact","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-07
 **Impact:** minor
 **WCAG SC:** 2.5.8 (Level AA)
@@ -1090,7 +1167,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/5#finding-51",Low,Bug,ac
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/3#finding-35",Low,Bug,accessibility axe-fixture-rule-07 impact-minor wcag-2-5-8 wcag-level-aa,Accessibility
 "WCAG fixture-rule-23, SC 2.5.8: https://example.org/products","**Source:** Rule check (axe)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** fixture-rule-23
 **Impact:** minor
 **WCAG SC:** 2.5.8 (Level AA)
@@ -1103,7 +1180,7 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/3#finding-35",Low,Bug,ac
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/4#finding-56",Low,Bug,accessibility axe-fixture-rule-23 impact-minor wcag-2-5-8 wcag-level-aa,Accessibility
 "WCAG sia-r2, SC 1.1.1: https://example.org/","**Source:** Rule check (Alfa)
-**Outcome:** Failed automated rule outcome
+**Outcome:** Mostly sure: look at it on the page, then fix it
 **Rule:** sia-r2
 **WCAG SC:** 1.1.1 (Level A)
 **Description:** 1.1.1 Non-text Content
@@ -1112,10 +1189,13 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/4#finding-56",Low,Bug,ac
 **Target selector:** `Element recorded in Alfa's structured target evidence`
 **Diagnostic:** The image has no accessible name. [Stored evidence is unavailable.]
 **Rule docs:** https://alfa.siteimprove.com/rules/sia-r2
+**How to fix it:**
+1. Add alt text that says what the image means.
+2. Only decoration? Use alt="""".
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-79",Low,Bug,accessibility alfa-sia-r2 wcag-1-1-1 wcag-level-a,Accessibility
 "WCAG sia-r111, SC 2.5.8: https://example.org/about","**Source:** Rule check (Alfa)
-**Outcome:** Not sure: a person must decide (Alfa could not tell; not a WCAG failure)
+**Outcome:** Not sure: a person must decide; not a WCAG failure until then
 **Rule:** sia-r111
 **WCAG SC:** 2.5.8 (Level AA)
 **Description:** 2.5.8 Target Size (Minimum)
@@ -1124,5 +1204,6 @@ Review locally: http://127.0.0.1:8765/app/scans/1/pages/1#finding-79",Low,Bug,ac
 **Target selector:** `button.tiny`
 **Diagnostic:** Alfa could not decide whether the target spacing is sufficient. [Stored evidence is unavailable.]
 **Rule docs:** https://alfa.siteimprove.com/rules/sia-r111
+**How to fix it if it is confirmed:** Make the area people press at least 44 by 44 pixels. Use padding, not margin.
 
 Review locally: http://127.0.0.1:8765/app/scans/1/pages/2#finding-80",Low,Bug,accessibility alfa-sia-r111 wcag-2-5-8 wcag-level-aa,Accessibility

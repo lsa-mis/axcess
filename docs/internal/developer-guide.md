@@ -76,6 +76,7 @@ src/audit/
     json_export.py
     jira_export.py
     markdown_report.py        evidence inventory
+    outcome.py                how sure Axcess is and how to fix it, in words (Jira, evidence inventory)
     lsa_report.py             LSA audit report (format xlsx): the College of LSA's form, filled in
                               (its formulas: tests/support/sheet_calc.py)
     pictures.py               small copies of saved images, for a row of an Excel export

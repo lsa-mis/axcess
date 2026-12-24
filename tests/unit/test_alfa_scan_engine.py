@@ -388,7 +388,7 @@ def test_alfa_only_exports_keep_review_outcomes_distinct(tmp_db: sqlite3.Connect
     markdown = render_markdown(scan)
     assert "## WCAG DOM-engine findings" in markdown
     assert "**Source:** Rule check (Alfa)" in markdown
-    assert "Not sure: a person must decide (Alfa could not tell)" in markdown
+    assert "Not sure: a person must decide; not a WCAG failure until then" in markdown
 
     structured_report = render_audit_report(scan, conn=tmp_db)
     assert "Alfa ACT evidence is a review lead" in structured_report

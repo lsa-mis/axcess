@@ -721,6 +721,61 @@ def rule_meta_for(row: IssueRow, rules: dict[str, Any]) -> dict[str, Any]:
     return dict(meta) if isinstance(meta, dict) else {}
 
 
+def what_to_fix(row: IssueRow) -> tuple[str, ...]:
+    """The fix in one to three short steps, as plain text. () where none is written."""
+    return tuple(rule_meta_for(row, _short_texts()).get("fix") or ())
+
+
+@dataclass(frozen=True)
+class IssueType:
+    """What Issues says of an issue type, whichever of its occurrences you look at."""
+
+    review_lane: ReviewLane = "expert_review"
+    #: :func:`what_to_fix`, or () for a record that is not a problem to fix.
+    how_to_fix: tuple[str, ...] = ()
+
+
+def page_check_types(
+    conn: sqlite3.Connection, scan_id: int, findings: Iterable[sqlite3.Row]
+) -> dict[tuple[str, str, str], IssueType]:
+    """The issue type of these occurrences, by pipeline, rule id and engine outcome.
+
+    For the exports, which write every occurrence and must say of it what
+    Issues says. That follows from the rule, so each row is built from one
+    occurrence: a report can have over 100,000. Only the keyboard and visual
+    checks give all theirs, which are few: the words of any one can show that
+    the page was measured.
+    """
+    groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for finding in findings:
+        key = (finding["pipeline"], finding["rule_id"], finding["engine_outcome"])
+        if key not in groups:
+            groups[key] = {**finding, "outcome_group": key[2], "findings": [dict(finding)]}
+        elif key[0] in ("keyboard", "visual"):
+            groups[key]["findings"].append(dict(finding))
+    rows = _axe_issue_rows(
+        conn,
+        scan_id,
+        _load_rules(),
+        wcag_version=_scan_wcag_version(conn, scan_id),
+        groups=groups.values(),
+    )
+    return {key: _issue_type(row) for key, row in zip(groups, rows, strict=True)}
+
+
+def image_types(conn: sqlite3.Connection, scan_id: int) -> dict[int, IssueType]:
+    """The issue type of each image the image text check found, by finding id."""
+    types: dict[int, IssueType] = {}
+    for row in _image_issue_rows(conn, scan_id, _load_rules()):
+        types.update(dict.fromkeys(row.finding_ids, _issue_type(row)))
+    return types
+
+
+def _issue_type(row: IssueRow) -> IssueType:
+    steps = () if row.review_lane == "informational" else what_to_fix(row)
+    return IssueType(row.review_lane, steps)
+
+
 def _markup_card(rules: dict[str, Any], rule_id: str) -> dict[str, Any]:
     """A page code rule's card from ``markup_rules``, or {} for an unknown rule."""
     card = rules.get("markup_rules", {}).get(rule_id, {})
@@ -1269,6 +1324,7 @@ def _axe_issue_rows(
     rules: dict[str, Any],
     *,
     wcag_version: WcagVersion,
+    groups: Iterable[dict[str, Any]] | None = None,
     open_locations_first: bool = False,
     rule: tuple[str, str] | None = None,
 ) -> list[IssueRow]:
@@ -1277,8 +1333,13 @@ def _axe_issue_rows(
     ``pipeline`` is part of the group identity. This matters for a combined
     axe+Alfa run: similar rules remain separate evidence groups rather than
     becoming an unsupported claim that two engines saw one same result.
+
+    ``groups`` is for a caller that has read the occurrences already. A check
+    whose rows depend on the words of its occurrences needs all of them there:
+    :func:`page_check_types` names those checks.
     """
-    groups = a11y_queries.grouped_by_rule(conn, scan_id, rule=rule)
+    if groups is None:
+        groups = a11y_queries.grouped_by_rule(conn, scan_id, rule=rule)
     out: list[IssueRow] = []
     axe_rules_meta = rules.get("axe_rules", {})
     semantic_meta = rules.get("semantic_criteria", {})
@@ -2130,12 +2191,21 @@ def _load_rules() -> dict[str, Any]:
         return {}
 
 
+@lru_cache(maxsize=1)
+def _short_texts() -> dict[str, Any]:
+    """Each rule's fix, check and impact in a few words, grouped as the cards are."""
+    text = (resources.files(_RULES_PACKAGE) / "lsa_report.yaml").read_text(encoding="utf-8")
+    texts: dict[str, Any] = yaml.safe_load(text)
+    return texts
+
+
 # Re-export.
 __all__ = [
     "AXE_CANT_TELL_SUFFIX",
     "IssueDetail",
     "IssuePage",
     "IssueRow",
+    "IssueType",
     "WcagRef",
     "abilities_breakdown",
     "axe_rule_id",
@@ -2143,8 +2213,11 @@ __all__ = [
     "detail_for_row",
     "filter_and_sort",
     "get_issue_detail",
+    "image_types",
     "list_issues",
+    "page_check_types",
     "responsibility_breakdown",
+    "what_to_fix",
 ]
 
 

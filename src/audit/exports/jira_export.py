@@ -17,7 +17,8 @@ import io
 
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.interaction_coverage import reproduction_step
-from audit.labels import CHECK_LABEL, REVIEW_LANE_LABELS
+from audit.exports.outcome import how_to_fix, outcome
+from audit.labels import CHECK_LABEL
 
 JIRA_COLUMNS = (
     "Summary",
@@ -50,6 +51,10 @@ _IMPACT_TO_PRIORITY = {
 
 _ISSUE_TYPE = "Bug"
 _COMPONENT = "Accessibility"
+
+# Jira Cloud takes 32,767 characters in a description. This stays below, because
+# a redacted copy then swaps some words of the ticket for longer ones.
+_MOST_IN_A_DESCRIPTION = 32_000
 
 # Statuses that mean "we're not opening a ticket for this." Jira import
 # would silently create issues for accepted_risk / false_positive rows
@@ -106,20 +111,7 @@ def _a11y_summary(af: ExportA11yFinding) -> str:
 def _a11y_description(af: ExportA11yFinding) -> str:
     lines: list[str] = []
     lines.append(f"**Source:** {_a11y_source_label(af)}")
-    if af.status == "in_progress":
-        lines.append("**Outcome:** Confirmed as a problem; fix planned")
-    elif af.pipeline == "alfa" and af.engine_outcome == "cant_tell":
-        lines.append(
-            f"**Outcome:** {REVIEW_LANE_LABELS['expert_review']}: a person must decide "
-            "(Alfa could not tell; not a WCAG failure)"
-        )
-    elif af.pipeline not in {"axe", "alfa"}:
-        lines.append(
-            f"**Outcome:** {REVIEW_LANE_LABELS['expert_review']}: a person must decide "
-            "(a check that cannot be sure; not a WCAG failure)"
-        )
-    else:
-        lines.append("**Outcome:** Failed automated rule outcome")
+    lines.append(f"**Outcome:** {outcome(af)}")
     lines.append(f"**Rule:** {af.rule_id}")
     if af.impact:
         lines.append(f"**Impact:** {af.impact}")
@@ -149,9 +141,14 @@ def _a11y_description(af: ExportA11yFinding) -> str:
         lines.append("```")
     if af.help_url:
         lines.append(f"**Rule docs:** {af.help_url}")
-    lines.append("")
-    lines.append(f"Review locally: {af.ui_url}")
-    return "\n".join(lines)
+    # Last, so that the empty line after them ends the list of steps.
+    steps = how_to_fix(af)
+    link = ["", f"Review locally: {af.ui_url}"]
+    description = "\n".join([*lines, *steps, *link])
+    if steps and len(description) > _MOST_IN_A_DESCRIPTION:
+        # Jira would refuse the ticket: it is worth more than its steps.
+        description = "\n".join([*lines, *link])
+    return description
 
 
 def _a11y_labels(af: ExportA11yFinding) -> list[str]:
@@ -194,6 +191,7 @@ def _description(finding: ExportFinding) -> str:
     well enough for a non-curated issue; Linear and YouTrack do too.
     """
     lines: list[str] = []
+    lines.append(f"**Outcome:** {outcome(finding)}")
     lines.append(f"**Severity:** {finding.severity}  (priority score {finding.priority_score:.2f})")
     lines.append(f"**Criterion:** WCAG {finding.wcag_criterion}")
     if finding.vlm_classification:
@@ -211,6 +209,7 @@ def _description(finding: ExportFinding) -> str:
     lines.append("**Occurrences:**")
     if not finding.occurrences:
         lines.append("  - (no occurrences recorded)")
+    places: list[str] = []
     for occ in finding.occurrences:
         alt = "(missing)" if occ.alt_text is None else occ.alt_text or "(empty)"
         fold = " (above fold)" if occ.above_fold else ""
@@ -219,11 +218,30 @@ def _description(finding: ExportFinding) -> str:
         address = ""
         if occ.image_url != finding.image_url and not finding.has_svg_text:
             address = f", image URL: {occ.image_url or 'not saved'}"
-        lines.append(f"  - {occ.page_url}, alt={alt!r}{fold}{address}")
+        places.append(f"  - {occ.page_url}, alt={alt!r}{fold}{address}")
 
-    lines.append("")
-    lines.append(f"Review locally: {finding.ui_url}")
-    return "\n".join(lines)
+    link = ["", f"Review locally: {finding.ui_url}"]
+    room = _MOST_IN_A_DESCRIPTION - len("\n".join([*lines, *link]))
+    return "\n".join([*lines, *_places_that_fit(places, room), *link])
+
+
+def _places_that_fit(places: list[str], room: int) -> list[str]:
+    """``places``, or as many as ``room`` characters hold and a count of the rest.
+
+    Until 2026-12-24 every place was listed, so the ticket for an image on
+    about 200 pages or more was too long for Jira: the ones a fix helps most.
+    """
+    if sum(len(place) + 1 for place in places) <= room:
+        return places
+    rest = "  - and {:,} more that do not fit in a Jira ticket. Open the link to see them all."
+    room -= len(rest.format(len(places))) + 1
+    listed: list[str] = []
+    for place in places:
+        room -= len(place) + 1
+        if room < 0:
+            break
+        listed.append(place)
+    return [*listed, rest.format(len(places) - len(listed))]
 
 
 def _labels(finding: ExportFinding) -> list[str]:

@@ -26,7 +26,13 @@ from audit.exports.collector import ExportScan
 # control to operate, in order, ending with ``revealed_by``. After two clicks
 # or more, that last control is not on the page at load. Null when nothing had
 # to be operated, and when the scan did not save them.
-SCHEMA_VERSION = 6
+#
+# Version 7 adds ``review_lane`` and ``how_to_fix`` on each finding, image or
+# page check. ``review_lane`` is how sure Axcess is, with the API's values:
+# ``likely_barrier`` (Mostly sure), ``measured`` (Measured), ``expert_review``
+# (Not sure) or ``informational`` (For information). ``how_to_fix`` is the fix
+# in short steps, empty when there is nothing to fix or none are written.
+SCHEMA_VERSION = 7
 
 
 def render_json(scan: ExportScan, *, indent: int | None = 2) -> str:
