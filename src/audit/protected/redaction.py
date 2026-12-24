@@ -129,7 +129,8 @@ def _redact_url_parts(value: str) -> str:
     netloc = f"{host}:{port}" if port is not None else host
     query_parts: list[tuple[str, str]] = []
     for key, item in parse_qsl(parsed.query, keep_blank_values=True):
-        safe_item = REDACTED_VALUE if is_sensitive_key(key) else _redact_patterns(item)
+        hidden = is_sensitive_key(key) or _LINKS.has_user(item)
+        safe_item = REDACTED_VALUE if hidden else _redact_patterns(item)
         query_parts.append((key, safe_item))
     query = urlencode(query_parts, doseq=True)
     # Fragments are client-side and often carry reset or access material; omit

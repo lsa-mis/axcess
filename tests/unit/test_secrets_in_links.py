@@ -176,6 +176,13 @@ def test_the_model_is_given_harmless_element_code_as_it_is(code: str) -> None:
     assert safe_markup(code) == code
 
 
+def test_the_model_is_not_given_a_password_with_a_closing_bracket() -> None:
+    """In brackets, a link seems to end there. This redactor's own step reads on."""
+    text = "(see https://example.com/login?next=https://jane:abc)def@localhost/me for more)"
+    given = model.redact_text(text)
+    assert given == "(see https://example.com/login?next=%3Credacted%3E for more)"
+
+
 def test_a_saved_note_or_reason_has_no_secret_from_a_link() -> None:
     text = "Same as https://example.com/login?next=%2Fme%3Ftoken%3D{} on Monday."
     safe = text.format("%3Credacted%3E")

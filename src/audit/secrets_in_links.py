@@ -257,11 +257,16 @@ class SecretsInLinks:
             return f"{name}={self.marker}"
         return part
 
+    def has_user(self, value: str) -> bool:
+        """Whether a value is an address with a user name, or has one in it."""
+
+        return bool(_USER_INFO.search(value))
+
     def _is_private(self, value: str) -> bool:
         """Whether a value is an address with a user name, or has a private detail in it."""
 
         # A "+" is a space in a query, but it can also be a character of a secret.
-        return bool(_USER_INFO.search(value)) or any(
+        return self.has_user(value) or any(
             self.hide_patterns(text) != text for text in {value, value.replace("+", " ")}
         )
 
