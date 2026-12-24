@@ -1,8 +1,10 @@
-"""When a keyboard shortcut may act: the setting is On.
+"""When a keyboard shortcut may act: the setting is On, and no dialog is open.
 
 Until 2026-12-23 the number keys on an image's page changed its status with
 Settings > Keyboard shortcuts set to Off. A shortcut of one character must be
 possible to turn off (WCAG 2.2 SC 2.1.4 Character Key Shortcuts, Level A).
+And every shortcut acted on the page behind an open dialog (``dialogIsOpen``
+in hooks/useModalDialog.ts says what that did).
 """
 
 from __future__ import annotations
@@ -16,10 +18,11 @@ pytestmark = [pytest.mark.ui, pytest.mark.asyncio(loop_scope="module")]
 playwright_async = pytest.importorskip("playwright.async_api")
 expect = playwright_async.expect
 
+SEARCH = "ControlOrMeta+k"
 SIDEBAR_BUTTON = "aside button[aria-expanded]"
 # All that act on an image's page. 0 and 1 save at once, 2 to 5 ask for a reason.
 SHORTCUTS = (
-    *("ControlOrMeta+k", "ControlOrMeta+b", "Alt+Digit1", "Alt+Digit2", "Alt+Digit3", "Shift+?"),
+    *(SEARCH, "ControlOrMeta+b", "Alt+Digit1", "Alt+Digit2", "Alt+Digit3", "Shift+?"),
     *"012345",
 )
 
@@ -68,3 +71,44 @@ async def test_off_turns_off_every_shortcut_and_names_none(
     await page.keyboard.press("1")
     await expect(page.get_by_text("Status changed to Reviewing", exact=True)).to_be_visible()
     assert len(sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("opener", "dialog", "button", "closes"),
+    [
+        ("3", "Change status of image #1 to Fixed?", "Cancel status change", "Escape"),
+        ("Shift+?", "Keyboard shortcuts", "Close keyboard shortcuts", "Escape"),
+        (SEARCH, "Search everything", "Close search", SEARCH),
+    ],
+    ids=["a question", "the list of shortcuts", "Search"],
+)
+async def test_no_shortcut_reaches_behind_an_open_dialog(
+    live_server: tuple[str, int],
+    new_page: Any,
+    opener: str,
+    dialog: str,
+    button: str,
+    closes: str,
+) -> None:
+    """Focus is on a button, where a digit or "?" is not text. Search closes
+    with its own key, and only with that one."""
+    base, _ = live_server
+    page, sent = await _open_image(new_page, base)
+    await page.keyboard.press(opener)
+    await expect(page.get_by_role("dialog", name=dialog, exact=True)).to_be_visible()
+    await page.get_by_role("button", name=button, exact=True).focus()
+    for key in SHORTCUTS:
+        if key != closes:
+            await page.keyboard.press(key)
+    await page.wait_for_timeout(300)
+    await expect(page.get_by_role("dialog")).to_have_count(1)
+    await expect(page.get_by_role("dialog", name=dialog, exact=True)).to_be_visible()
+    await expect(page).to_have_url(f"{base}/app/findings/1")
+    assert sent == []
+
+    # Nothing was left behind it, and the shortcuts act again.
+    await page.keyboard.press(closes)
+    await expect(page.get_by_role("dialog")).to_have_count(0)
+    await expect(page.locator(SIDEBAR_BUTTON)).to_have_attribute("aria-expanded", "true")
+    await page.keyboard.press("ControlOrMeta+b")
+    await expect(page.locator(SIDEBAR_BUTTON)).to_have_attribute("aria-expanded", "false")

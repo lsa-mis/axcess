@@ -23,6 +23,7 @@ import CommandPalette from "./CommandPalette";
 import ReportCrumb, { reportRouteMatch, useReportTrail } from "./ReportCrumb";
 import { useScrollRestoration } from "../hooks/useScrollRestoration";
 import { useSwipeNavigation } from "../hooks/useSwipeNavigation";
+import { dialogIsOpen } from "../hooks/useModalDialog";
 import { setPreference, usePreferences } from "../hooks/usePreferences";
 import PreferenceEffects from "./PreferenceEffects";
 import ShortcutsDialog from "./ShortcutsDialog";
@@ -132,15 +133,18 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // Cmd/Ctrl+K opens the search-everything palette anywhere in the app;
   // Cmd/Ctrl+B shows or hides the sidebar; Alt+1..3 go to the three places
   // and "?" lists them. All of it can be turned off in Settings, for readers
-  // whose assistive tech wants the keys.
+  // whose assistive tech wants the keys. None of it reaches behind a dialog
+  // (dialogIsOpen says why). Search is one too: its own key closes it.
   useEffect(() => {
     if (!shortcutsOn || FRAMED) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && (event.key === "k" || event.key === "K")) {
+        if (!commandOpen && dialogIsOpen()) return;
         event.preventDefault();
         setCommandOpen((was) => !was);
         return;
       }
+      if (dialogIsOpen()) return;
       if (
         (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
@@ -174,7 +178,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navigate, shortcutsOn, sidebarCollapsed, toggleSidebar]);
+  }, [commandOpen, navigate, shortcutsOn, sidebarCollapsed, toggleSidebar]);
 
   useEffect(() => {
     document.title = `${routeLabel} · Axcess`;

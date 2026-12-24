@@ -472,6 +472,8 @@ merge.
   lost while the status was saved.
 - **Keyboard shortcuts: Off** in Settings also turns off the number keys that
   change the status on an image's page. No screen names a key that is off.
+- Keyboard shortcuts do nothing while a dialog is open. They acted on the page
+  behind it: Ctrl+K opened Search there and left it open.
 - Public site: when search does not load, a link to all pages takes its place.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it

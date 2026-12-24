@@ -25,6 +25,7 @@ import {
   TableRegion,
 } from "../components/table/Table";
 import { decisionsChanged, requestStatusRationale } from "../statusDecision";
+import { dialogIsOpen } from "../hooks/useModalDialog";
 import { usePreferences } from "../hooks/usePreferences";
 import { messageDuration } from "../lib/preferences";
 import { STATUS_HELP, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
@@ -109,7 +110,7 @@ export default function FindingDetailRoute() {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
       // Not from behind a dialog: 0 and 1 need no reason, so they would save.
-      if (document.querySelector("dialog[open]")) return;
+      if (dialogIsOpen()) return;
       const target = ev.target as HTMLElement | null;
       if (
         target &&
