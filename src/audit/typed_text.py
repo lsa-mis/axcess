@@ -74,9 +74,8 @@ def typed_findings(conn: sqlite3.Connection, finding_ids: Collection[int]) -> se
     # ``evaluation`` imports the modules that import this one.
     from audit.evaluation import saved_copy, saved_frames
 
-    # Not ``<=``: one result in five is from the same second as its page's only reading,
-    # and 924 real titles would lose their words (2026-12-24). What ``<`` misses is a page
-    # read again in the very second that its results were stored: none of 12,883 real ones.
+    # Not ``<=``: one occurrence in five is stored in the same second as its page. A page
+    # read again is dated after every one that was found on it before (``upsert_page``).
     query = """
         SELECT f.id, f.scan_id, f.page_id, f.target_selector, f.html_snippet,
                f.created_at < p.fetched_at AS read_again,

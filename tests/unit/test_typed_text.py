@@ -36,7 +36,7 @@ ALFA = json.dumps({"type": "text", "data": SAYS, "path": "/html[1]/body[1]/div[1
 
 
 def _page(conn: sqlite3.Connection, copy: str | bytes | None) -> tuple[int, int]:
-    """A report with one page, and this saved copy of it."""
+    """A report with one page, read once, and this saved copy of it."""
     scan_id = int(
         conn.execute(
             "INSERT INTO scans (seed_url, status, config_json) VALUES (?, 'completed', '{}')",
@@ -44,7 +44,12 @@ def _page(conn: sqlite3.Connection, copy: str | bytes | None) -> tuple[int, int]
         ).lastrowid
         or 0
     )
-    page_id = repo.upsert_page(
+    return scan_id, _read(conn, scan_id, copy)
+
+
+def _read(conn: sqlite3.Connection, scan_id: int, copy: str | bytes | None) -> int:
+    """Read the report's page, for the first time or again. Gives its number."""
+    return repo.upsert_page(
         conn,
         scan_id=scan_id,
         url_normalized=ADDRESS,
@@ -54,7 +59,6 @@ def _page(conn: sqlite3.Connection, copy: str | bytes | None) -> tuple[int, int]
         html_hash="1",
         rendered_html=gzip.compress(copy.encode()) if isinstance(copy, str) else copy,
     )
-    return scan_id, page_id
 
 
 def _title(
@@ -106,7 +110,7 @@ def _title(
         "UPDATE page_a11y_findings SET revealed_state_key = ? WHERE id = ?", (in_state, number)
     )
     if read_again:
-        conn.execute("UPDATE pages SET fetched_at = datetime(fetched_at, '+1 minute')")
+        _read(conn, scan_id, copy)
     facts, _images = load_facts(conn, scan_id, finding_ids=[number])
     return facts[number].words
 
@@ -308,6 +312,18 @@ def test_words_from_before_the_page_was_read_again_may_have_been_typed(
     assert _title(tmp_db, copy, in_state=in_state, read_again=True) == WHAT_IT_IS
     assert _title(tmp_db, copy, "", target=ALFA, in_state=in_state, read_again=True) == "Text"
     assert _title(tmp_db, copy, in_state=in_state) == SAYS
+
+
+@pytest.mark.parametrize("found", ["+0 seconds", "+1 hour"], ids=["same second", "clock set back"])
+def test_a_second_reading_in_the_same_second_is_a_later_one(
+    tmp_db: sqlite3.Connection, found: str
+) -> None:
+    """Times are whole seconds, and a page that failed half-way is read again at once. A
+    title could have the words again then (2026-12-24)."""
+    assert _title(tmp_db, HEADING) == SAYS
+    tmp_db.execute("UPDATE page_a11y_findings SET created_at = datetime('now', ?)", (found,))
+    _read(tmp_db, 1, HEADING)
+    assert typed_findings(tmp_db, [1]) == {1}
 
 
 @pytest.mark.parametrize("in_state", [None, "open"], ids=["the page", "a page state"])
