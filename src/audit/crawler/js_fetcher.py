@@ -632,7 +632,7 @@ class JsFetcher:
                     # is an error all the same: the tab may be signed in.
                     if not pool.settles(page, asked, sign_in=on_sign_in and resp.status < 500):
                         raise _AskAnotherTabError
-                elif asked:
+                elif any(asked.values()):
                     # This tab shows the real page where others showed a
                     # sign-in page: they were signed out.
                     await pool.fall_back(page)
