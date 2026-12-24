@@ -152,13 +152,13 @@ No Axcess pipeline detects these, they require a human. Treat this as your manua
 
 ## Page hotspots
 
-Pages carrying the most (and most severe) open findings. Fixing shared templates here clears issues across the rest of the site too.
+Pages carrying the most (and most severe) open occurrences. Fixing shared templates here clears issues across the rest of the site too.
 
-| Page | Weighted load | Findings shown |
+| Page | Weighted load | Occurrences |
 |---|---:|---:|
 | http://example.com/ (Home) | 10 | 3 |
 
-_Weighted load = sum of severity weights (Critical 4 · Serious 3 · Moderate 2 · Minor 1) for the sample locations shown per card._
+_Weighted load: each open occurrence on the page adds the weight of its severity (Critical 4 · Serious 3 · Moderate 2 · Minor 1). An element repeated on many pages, such as a shared menu, counts only on the first page it was found on._
 
 ## Remediation worklist by owner
 
