@@ -677,3 +677,7 @@ These downloads happen once, at setup:
 Nothing else is installed at scan time. axe-core 4.10.2 is bundled at
 `src/audit/web/static/axe.min.js`, the public suffix list comes from
 tldextract's bundled snapshot, and the Alfa runner fetches no packages.
+
+The review app asks its server even while the browser says that the computer is
+offline, because that server is on the same computer. `networkMode` in
+`src/audit/web/frontend/src/main.tsx` says why a hosted Axcess is the exception.
