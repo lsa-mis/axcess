@@ -16,7 +16,11 @@ from pathlib import Path
 import pytest
 
 from audit.db import repo
-from audit.exports.audit_report import build_audit_cards, render_audit_report
+from audit.exports.audit_report import (
+    MAX_LOCATIONS_PER_CARD,
+    build_audit_cards,
+    render_audit_report,
+)
 from audit.exports.collector import collect_scan
 from audit.exports.fix_brief import render_fix_brief
 from audit.exports.its_review import render_its_review
@@ -334,6 +338,61 @@ def test_audit_report_has_holistic_rollups(tmp_db: sqlite3.Connection) -> None:
     # Owner worklist splits into role packs with checkbox items.
     worklist = md.split("## Remediation worklist by owner", 1)[1].split("## Issue cards", 1)[0]
     assert "- [ ]" in worklist
+
+
+def test_page_hotspots_count_every_open_occurrence(tmp_db: sqlite3.Connection) -> None:
+    """The pages with the most to fix, whatever sample of places a card lists."""
+    scan_id = int(
+        tmp_db.execute(
+            "INSERT INTO scans (seed_url, status, config_json)"
+            " VALUES ('https://example.test/', 'completed', '{}')"
+        ).lastrowid
+        or 0
+    )
+    first, worst, spread = (
+        repo.upsert_page(
+            tmp_db,
+            scan_id=scan_id,
+            url_normalized=f"https://example.test/{name}",
+            status_code=200,
+            title=name,
+            render_mode="js",
+            html_hash="0" * 64,
+        )
+        for name in ("first", "worst", "spread")
+    )
+
+    def found(page_id: int, element: str, status: str = "new") -> None:
+        tmp_db.execute(
+            "INSERT INTO page_a11y_findings (page_id, scan_id, rule_id, wcag_sc, wcag_scs,"
+            " wcag_level, impact, help, target_selector, html_snippet, target_hash, status)"
+            " VALUES (?, ?, 'color-contrast', '1.4.3', '1.4.3', 'AA', 'serious',"
+            " 'Elements must meet minimum color contrast', ?, ?, ?, ?)",
+            (page_id, scan_id, element, f'<p id="{element}">', element, status),
+        )
+
+    # The card's sample is full before the scan reaches the page with the most.
+    for number in range(MAX_LOCATIONS_PER_CARD):
+        found(first, f"first-{number}")
+    for number in range(30):
+        found(worst, f"worst-{number}")
+    found(worst, "decided", status="false_positive")
+    # The same menu on two pages is one occurrence, on the first of them.
+    found(worst, "menu")
+    found(spread, "menu")
+
+    scan = collect_scan(tmp_db, scan_id, ui_base_url="http://127.0.0.1:8765")
+    (card,), _, _ = build_audit_cards(tmp_db, scan)
+    assert {place.page_title for place in card.locations} == {"first"}
+
+    report = render_audit_report(scan, conn=tmp_db)
+    table = report.split("## Page hotspots", 1)[1].split("\n## ", 1)[0]
+    assert [line for line in table.splitlines() if line.startswith("| http")] == [
+        "| https://example.test/worst (worst) | 93 | 31 |",
+        f"| https://example.test/first (first) | {3 * MAX_LOCATIONS_PER_CARD} "
+        f"| {MAX_LOCATIONS_PER_CARD} |",
+    ]
+    assert card.affected_finding_count == 31 + MAX_LOCATIONS_PER_CARD
 
 
 def test_audit_report_templated_cards_have_full_shape(

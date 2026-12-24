@@ -562,6 +562,11 @@ merge.
 - **View larger image**, **Issue guidance**, **What do these terms mean?** and
   the other buttons that open a dialog open it each time you press them.
   Pressed again right after Escape, the dialog sometimes stayed shut.
+- Written report: **Page hotspots** names the pages with the most to fix.
+  It counted only the ten places each issue card lists at most, so in a large
+  report it left out most of the pages it is meant to show: in three real
+  reports, one of its ten pages was among the ten worst. It counts every open
+  occurrence now.
 - A page that answers with an error, such as 404 or 401, and sends no content
   keeps that status in the report. The full Chromium that scans now use says
   such a page failed to load, so a sign-in scan saved it with no status, and a
