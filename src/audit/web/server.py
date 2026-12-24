@@ -6619,7 +6619,6 @@ def _scan_method_coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, i
 
     pages = conn.execute(
         "SELECT COUNT(*) AS pages, "
-        "SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN 1 ELSE 0 END) AS opened, "
         "SUM(CASE WHEN render_mode = 'js' THEN 1 ELSE 0 END) AS rendered "
         "FROM pages WHERE scan_id = ?",
         (scan_id,),
@@ -6642,6 +6641,11 @@ def _scan_method_coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, i
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='linked_files'"
     ).fetchone():
         documents = document_counts(conn, scan_id)
+    # The pages whose links were read: the site sent the page, not an error.
+    opened_pages = conn.execute(
+        "SELECT COUNT(*) FROM pages WHERE scan_id = ? AND status_code BETWEEN 200 AND 299",
+        (scan_id,),
+    ).fetchone()[0]
     search_states = 0
     search_attention = 0
     if conn.execute(
@@ -6686,13 +6690,13 @@ def _scan_method_coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, i
         "documents": documents.total,
         "documents_checked": documents.mostly_sure + documents.not_sure,
         "documents_with_clear_problems": documents.mostly_sure,
+        "opened_pages": int(opened_pages),
         "interaction_controls": interaction["controls"],
         "interaction_operated": interaction["operated"],
         "interaction_blocked": interaction["blocked"],
         "interaction_limited_pages": interaction["limited_pages"],
         "interaction_dialogs_stuck": interaction["dialogs_stuck"],
         "pages": int(pages["pages"] or 0),
-        "opened_pages": int(pages["opened"] or 0),
         "rendered_pages": int(pages["rendered"] or 0),
         "discovered_images": int(images["discovered"] or 0),
         "analyzed_images": int(images["analyzed"] or 0),
