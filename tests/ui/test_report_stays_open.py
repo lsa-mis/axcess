@@ -93,6 +93,31 @@ class _Report:
         await expect(self.notice).to_be_hidden()
 
 
+class _Person:
+    """Who is asking, where people sign in to Axcess: checked every 15 seconds."""
+
+    def __init__(self, page: Any, scan_id: int) -> None:
+        self.page = page
+        self.record = f"/api/scans/{scan_id}"
+        self.name: str | None = "a"  # None: the check fails
+
+    async def answer(self, route: Any) -> None:
+        if self.name is None:
+            await route.abort()
+        else:
+            await route.fulfill(json={"subject_fingerprint": self.name * 32})
+
+    async def is_checked(self, name: str | None) -> None:
+        """The next check, with another answer: the report's record is loaded again for it."""
+        self.name = name
+        record = self.page.expect_request(
+            lambda request: request.url.endswith(self.record)
+        )
+        async with record as asked:
+            await self.page.clock.fast_forward(15_000)
+        await (await asked.value).response()  # none when it fails
+
+
 async def _open(
     new_page: Any,
     live_server: tuple[str, int],
@@ -121,7 +146,9 @@ async def test_issues_stay_and_so_does_the_readers_place(
     report = await _open(new_page, live_server, ISSUES)
     search = report.page.get_by_role("searchbox")
     await search.fill("se")  # in one of the two issue types, and in the one below
-    await expect(report.table.get_by_role("row")).to_have_count(2)  # with the header row
+    await expect(report.table.get_by_role("row")).to_have_count(
+        2
+    )  # with the header row
     await report.table.evaluate(MARK)
     await report.page.evaluate("() => scrollTo(0, 150)")
     place = "table => [scrollY, table.getBoundingClientRect().top]"
@@ -134,7 +161,9 @@ async def test_issues_stay_and_so_does_the_readers_place(
     await expect(search).to_be_focused()
     await expect(search).to_have_value("se")
     assert await report.table.evaluate(place) == before
-    await expect(report.page.get_by_role("status").filter(has=report.notice)).to_be_visible()
+    await expect(
+        report.page.get_by_role("status").filter(has=report.notice)
+    ).to_be_visible()
 
     # The next try works: it brings what is new, and the notice goes.
     seed(db_path, scan_id, CAPTURE, RULE, FINDINGS)
@@ -145,7 +174,9 @@ async def test_issues_stay_and_so_does_the_readers_place(
     await expect(report.table).to_have_js_property("mine", True)
 
 
-async def test_the_list_of_reports_stays(live_server: tuple[str, int], new_page: Any) -> None:
+async def test_the_list_of_reports_stays(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
     report = await _open(new_page, live_server, None)
     await report.table.evaluate(MARK)
 
@@ -170,9 +201,13 @@ async def test_words_typed_in_the_inspector_stay(
 ) -> None:
     db_path, _, scan_id = seeded_db
     page_id = seed(db_path, scan_id, CAPTURE, RULE, FINDINGS)
-    report = await _open(new_page, live_server, f"/pages/{page_id}/inspect?issue=axe:{RULE}")
+    report = await _open(
+        new_page, live_server, f"/pages/{page_id}/inspect?issue=axe:{RULE}"
+    )
     await open_manual_review(report.page)
-    await report.page.route("**/review", lambda route: route.abort())  # nor are they saved
+    await report.page.route(
+        "**/review", lambda route: route.abort()
+    )  # nor are they saved
     notes = report.page.get_by_role("textbox", name="Issue notes for the report")
     await notes.fill("Heard with a screen reader: no name.")
 
@@ -226,6 +261,34 @@ async def test_a_first_load_that_fails_says_so_in_place_of_the_report(
     await report.shows_only_the_error(NO_ANSWER)
 
 
+async def test_a_no_to_one_part_takes_that_part_away(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """This screen reads its counts and not their error, so it went on showing them."""
+    report = await _open(new_page, live_server, "/a11y")
+    counts = report.page.get_by_role(
+        "heading", name="Rule check issues by WCAG criterion"
+    )
+    await expect(counts).to_be_visible()
+
+    # Deleted, while the report's own record cannot be loaded, which keeps the screen.
+    await report.page.route(
+        "**/api/scans/*/a11y",
+        lambda route: route.fulfill(status=404, json={"detail": SAYS[404]}),
+    )
+    report.says = NO_ANSWER
+    await report.refresh()
+    await expect(report.notice).to_be_visible()
+    await expect(counts).to_have_count(0)
+
+    report.says = 404
+    await report.refresh()
+    await report.shows_only_the_error(404)
+    # The name of its site goes too.
+    trail = report.page.get_by_role("navigation", name="Breadcrumb")
+    await expect(trail).not_to_contain_text("example.com")
+
+
 async def test_a_failed_check_of_who_is_asking_keeps_a_public_report(
     live_server: tuple[str, int], new_page: Any
 ) -> None:
@@ -235,42 +298,49 @@ async def test_a_failed_check_of_who_is_asking_keeps_a_public_report(
     known and no record, so the open report was taken away and built again.
     """
     report = await _open(new_page, live_server, ISSUES)
-    page = report.page
-    person: str | None = "a"
-
-    async def who(route: Any) -> None:
-        if person is None:
-            await route.abort()
-        else:
-            await route.fulfill(json={"subject_fingerprint": person * 32})
-
-    async def next_check(answers: bool) -> None:
-        event = "requestfinished" if answers else "requestfailed"
-        async with page.expect_event(event, lambda request: "identity-context" in request.url):
-            await page.clock.fast_forward(15_000)
-
-    await page.route("**/api/protected-scans/identity-context", who)
+    page, person = report.page, _Person(report.page, live_server[1])
+    await page.route("**/api/protected-scans/identity-context", person.answer)
     await page.reload(wait_until="networkidle")
     # Open for some minutes: the record from before the first check is gone.
-    await page.clock.fast_forward(6 * 60_000)
-    await next_check(answers=True)
+    async with page.expect_request_finished(
+        lambda request: "identity-context" in request.url
+    ):
+        await page.clock.fast_forward(6 * 60_000)
     await report.table.evaluate(MARK)
 
-    person = None
-    async with page.expect_request_finished(lambda r: r.url.endswith(f"/scans/{live_server[1]}")):
-        await next_check(answers=False)
+    await person.is_checked(None)
     await expect(report.table).to_have_js_property("mine", True)
-    person = "a"
-    await next_check(answers=True)
+    await person.is_checked("a")
     await expect(report.table).to_have_js_property("mine", True)
 
     # Never for another person, whom the server refuses.
-    person, report.says = "b", 403
-    await next_check(answers=True)
+    report.says = 403
+    await person.is_checked("b")
     await report.shows_only_the_error(403)
-    person, report.says = None, NO_ANSWER
-    await next_check(answers=False)
+    report.says = NO_ANSWER
+    await person.is_checked(None)
     await report.shows_only_the_error(NO_ANSWER)
+    # Nor for the first one: a no is for every copy of the report.
+    await person.is_checked("a")
+    await report.shows_only_the_error(NO_ANSWER)
+
+
+async def test_a_first_load_that_failed_does_not_take_the_report_away_later(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """It failed before anybody was known, so that error waited for the next failed check."""
+    report = await _open(new_page, live_server, ISSUES)
+    page, person = report.page, _Person(report.page, live_server[1])
+    await page.route("**/api/protected-scans/identity-context", person.answer)
+    person.name, report.says = None, NO_ANSWER
+    await page.reload(wait_until="networkidle")
+    await report.shows_only_the_error(NO_ANSWER)
+
+    report.says = None
+    await person.is_checked("a")
+    await report.table.evaluate(MARK)
+    await person.is_checked(None)
+    await expect(report.table).to_have_js_property("mine", True)
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])

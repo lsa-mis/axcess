@@ -55,8 +55,8 @@ const TRY_AGAIN_MS = 15_000;
  *   15 seconds, and says so once for all screens (RefreshFailedNotice).
  * - When the server says no (401, 403 or 404: the person may not see the
  *   report, or it was deleted), the error takes the screen's place at once,
- *   without a second try. What was there before never comes back, also when the
- *   next try fails for another reason.
+ *   without a second try. What was there before never comes back (`forget`),
+ *   also when the next try fails for another reason.
  * - A protected report (ProtectedReportGate) is as it was: any failure hides
  *   it.
  *
@@ -80,11 +80,40 @@ export function keepOpenReports(client: QueryClient): void {
   client.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "error") return;
     const { query } = event;
-    if (!isReportQuery(query) && query.queryKey[0] !== INSPECTED_PAGE) return;
-    if (!hasPublicData(query)) return;
-    query.setState(isRefusal(event.action.error) ? { dataUpdatedAt: 0 } : { status: "success", error: null });
+    if (!isReportQuery(query) && !isInspectedPage(query)) return;
+    if (isRefusal(event.action.error)) forget(client, query);
+    else if (hasPublicData(query)) query.setState({ status: "success", error: null });
   });
   keepRecordBetweenChecks(client);
+}
+
+/**
+ * After a no, nothing that was loaded before is shown again.
+ *
+ * What was refused is dropped, not only marked as old: some screens read a
+ * query's data and not its error, and went on showing it.
+ *
+ * A no to a report's record is a no to the whole report, so everything that was
+ * loaded from it goes: its record as it was kept for another person or for
+ * nobody (keepRecordBetweenChecks), its issues in Search, the names in the
+ * breadcrumb. The report's number is second in all these keys. What is on screen
+ * is asked for again, and gets its own no.
+ *
+ * Only the record that got the no keeps its data, marked as never loaded.
+ * Without it, ProtectedReportGate would take the error away and say "Loading
+ * report…" each time the server is asked again. So what names the report
+ * outside that gate has to look at the error too (ReportCrumb).
+ */
+function forget(client: QueryClient, refused: Query): void {
+  const [name, report] = refused.queryKey;
+  if (name !== "scan") {
+    refused.setState({ data: undefined, dataUpdatedAt: 0 });
+    return;
+  }
+  refused.setState({ dataUpdatedAt: 0 });
+  void client.resetQueries({
+    predicate: (query) => query !== refused && query.queryKey[1] === report && query.state.data !== undefined,
+  });
 }
 
 /**
@@ -98,8 +127,9 @@ export function keepOpenReports(client: QueryClient): void {
  * at once, as after every check.
  *
  * Only a public report's record, which the server gives everybody alike. Never
- * a protected one, never to another person, and never in the place of an error:
- * a no from the server stays.
+ * a protected one, and never to another person. It may take the place of an
+ * error: a no removes every copy (`forget`), so a record that is here was given
+ * after it.
  */
 function keepRecordBetweenChecks(client: QueryClient): void {
   const cache = client.getQueryCache();
@@ -109,8 +139,7 @@ function keepRecordBetweenChecks(client: QueryClient): void {
       if (record.queryKey[3] !== from || !hasPublicData(record)) continue;
       const { data, dataUpdatedAt } = record.state;
       const key = scanQueryKey(Number(record.queryKey[1]), to);
-      const there = client.getQueryState(key);
-      if (there?.status === "error" || (there?.dataUpdatedAt ?? 0) >= dataUpdatedAt) continue;
+      if ((client.getQueryState(key)?.dataUpdatedAt ?? 0) >= dataUpdatedAt) continue;
       client.setQueryData(key, data, { updatedAt: dataUpdatedAt });
     }
   };
@@ -141,6 +170,8 @@ export function useRefreshFailed(): boolean {
 export const nextTry = (query: Pick<Query, "state">) => (refreshFailed(query) ? TRY_AGAIN_MS : false);
 
 const isReportQuery = (query: Query) => REPORT_QUERIES.includes(String(query.queryKey[0]));
+
+const isInspectedPage = (query: Query) => query.queryKey[0] === INSPECTED_PAGE;
 
 /** It has something to show, and the last try to load it again failed. */
 const refreshFailed = ({ state }: Pick<Query, "state">) =>
