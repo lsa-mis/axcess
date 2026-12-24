@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode, type Ref } from "react";
+import { useLocation } from "react-router";
 import { withScheme } from "../../lib/webAddress";
 import { Disclosure } from "../ui";
 import ChecksGroup from "./ChecksGroup";
@@ -29,6 +30,9 @@ const GROUP_FIELDS: Record<GroupKey, readonly FieldKey[]> = {
   localAi: [],
   speed: ["user_agent"],
 };
+
+/** The groups left open, by history entry. In memory only, as the entries are (NewScan.tsx). */
+const groupsLeftOpen = new Map<string, ReadonlySet<GroupKey>>();
 
 /**
  * The whole scan form, for either mode.
@@ -114,7 +118,13 @@ export default function ScanForm({
   // Which accordion rows are open; none on arrival. Keyed on the errors
   // array itself, not on which fields it names: a second failed submit after
   // the reader folded a group must open it again.
-  const [open, setOpen] = useState<ReadonlySet<GroupKey>>(new Set());
+  // After Back, the ones left open are open again, so the reader is at the
+  // same setting: closed, the page was too short for the place they had left.
+  const { key: entry } = useLocation();
+  const [open, setOpen] = useState<ReadonlySet<GroupKey>>(groupsLeftOpen.get(entry) ?? new Set());
+  useEffect(() => {
+    groupsLeftOpen.set(entry, open);
+  }, [entry, open]);
   const setGroupOpen = (key: GroupKey) => (next: boolean) =>
     setOpen((current) => {
       const updated = new Set(current);
@@ -171,7 +181,12 @@ export default function ScanForm({
             preview={preview}
             error={urlError}
             afterSignIn={policy.mode === "login"}
-            autoFocus
+            // Not after Back. The form is as it was left, and so is the place on
+            // the page: the box can be out of sight further up, and would take
+            // what the reader types next (SC 2.4.7 Focus Visible, Level AA).
+            // Focus goes to the main content, as after Back to any page
+            // (AppShell), and between the tabs to the tab (NewScan.tsx).
+            autoFocus={!groupsLeftOpen.has(entry)}
             inputRef={urlInputRef}
           >
             {showStartAt && (

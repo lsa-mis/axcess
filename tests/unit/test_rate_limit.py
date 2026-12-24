@@ -50,6 +50,18 @@ async def test_rps_throttles_host() -> None:
 
 
 @pytest.mark.asyncio
+async def test_one_more_request_in_a_turn_waits_for_the_rps_only() -> None:
+    """The turn holds the host's only place, so a second one would never come."""
+    limiter = HostLimiter(rps=5.0, concurrency_per_host=1)
+    start = time.monotonic()
+    async with asyncio.timeout(5), limiter.throttle("https://example.com/a"):
+        for _ in range(5):
+            await limiter.pace("https://example.com/b")
+    # As above: 6 requests, of which the 6th waits about 0.2 s.
+    assert time.monotonic() - start >= 0.15
+
+
+@pytest.mark.asyncio
 async def test_separate_hosts_do_not_block_each_other() -> None:
     limiter = HostLimiter(rps=1.0, concurrency_per_host=1)
 

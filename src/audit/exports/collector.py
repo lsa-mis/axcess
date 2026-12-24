@@ -13,14 +13,18 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from functools import cached_property
 from typing import Any
 
+from audit import click_paths
 from audit.analyzer.alfa_evidence import normalize_finding
 from audit.image_addresses import address_sql, fill_report
-from audit.synthesizer.alt_compare import AltAdequacy, compare, worst
+from audit.labels import ReviewLane
+from audit.synthesizer.alt_compare import AltAdequacy, compare, text_shown, worst
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion, stored_wcag_version
+from audit.web import issues
 
 DEFAULT_UI_BASE = "http://127.0.0.1:8765"
 
@@ -62,6 +66,10 @@ class ExportFinding:
     has_svg_text: bool
     occurrences: list[ExportOccurrence] = field(default_factory=list)
     ui_url: str = ""
+    # What Issues says of its issue type (``issues.IssueType``): how sure
+    # Axcess is, and the fix in a few short steps.
+    review_lane: ReviewLane = "expert_review"
+    how_to_fix: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Recursive dict form (used by JSON export)."""
@@ -109,6 +117,12 @@ class ExportA11yFinding:
     # into a reproduction step: a developer who cannot reach the barrier
     # closes the ticket as invalid.
     revealed_by: str | None = None
+    # Every control to operate, in order, ending with that one. ``None`` when
+    # the scan did not save them (``audit.click_paths``).
+    click_path: tuple[str, ...] | None = None
+    # As on :class:`ExportFinding`.
+    review_lane: ReviewLane = "expert_review"
+    how_to_fix: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -264,8 +278,9 @@ def _collect_a11y_findings(
     # stored row and default that field below so older public reports can still
     # be exported while forward migrations are pending.
     rows = conn.execute(
-        """
-        SELECT a.*, p.id AS page_id, p.url_normalized AS page_url,
+        f"""
+        SELECT a.*, {click_paths.saved_sql(conn)} AS click_path,
+               p.id AS page_id, p.url_normalized AS page_url,
                p.title AS page_title
           FROM page_a11y_findings a
           JOIN pages p ON p.id = a.page_id
@@ -279,15 +294,17 @@ def _collect_a11y_findings(
               ELSE 4
             END,
             p.url_normalized, a.rule_id, a.id
-        """,
+        """,  # noqa: S608, a fixed string
         (scan_id,),
     ).fetchall()
     spa_base = ui_base_url.rstrip("/")
     if not spa_base.endswith("/app"):
         spa_base += "/app"
+    types = issues.page_check_types(conn, scan_id, rows)
     out: list[ExportA11yFinding] = []
     for raw in rows:
         r = normalize_finding(dict(raw))
+        issue_type = types[raw["pipeline"], raw["rule_id"], raw["engine_outcome"]]
         out.append(
             ExportA11yFinding(
                 id=int(r["id"]),
@@ -314,6 +331,9 @@ def _collect_a11y_findings(
                 target_display=r.get("target_display"),
                 manual_review_hint=r.get("manual_review_hint"),
                 revealed_by=(str(r["revealed_by"]) if r.get("revealed_by") else None),
+                click_path=click_paths.read(r["click_path"]),
+                review_lane=issue_type.review_lane,
+                how_to_fix=issue_type.how_to_fix,
             )
         )
     return out
@@ -351,6 +371,12 @@ def _collect_findings(
                f.wcag_criterion, f.remediation_hint,
                i.id AS image_id, i.content_hash, i.mime, i.src_url_canonical,
                i.has_svg_text,
+               CASE WHEN i.has_svg_text = 1 THEN (
+                   SELECT pi.context_snippet
+                     FROM page_images pi
+                     JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
+                    WHERE pi.image_id = i.id ORDER BY pi.position, pi.id LIMIT 1
+               ) END AS snippet,
                b.ocr_text, b.ocr_confidence, b.vlm_classification, b.vlm_rationale
           FROM findings f
           JOIN images i ON i.id = f.image_id
@@ -366,13 +392,16 @@ def _collect_findings(
     occurrences_by_image = _collect_occurrences_for_images(
         conn, scan_id=scan_id, image_ids=[int(row["image_id"]) for row in rows]
     )
+    types = issues.image_types(conn, scan_id)
 
     findings: list[ExportFinding] = []
     for row in rows:
+        issue_type = types.get(int(row["id"]), issues.IssueType())
         occurrences = occurrences_by_image.get(int(row["image_id"]), [])
-        ocr_text = row["ocr_text"] or ""
+        drawing = bool(row["has_svg_text"])
+        shown = text_shown(row["ocr_text"], row["snippet"], drawing=drawing)
         adequacy = (
-            worst([compare(occ.alt_text, ocr_text) for occ in occurrences])
+            worst([compare(occ.alt_text, shown) for occ in occurrences])
             if occurrences
             else AltAdequacy.MISSING
         )
@@ -400,6 +429,8 @@ def _collect_findings(
                 has_svg_text=bool(row["has_svg_text"]),
                 occurrences=occurrences,
                 ui_url=f"{ui_base_url.rstrip('/')}/findings/{row['id']}",
+                review_lane=issue_type.review_lane,
+                how_to_fix=issue_type.how_to_fix,
             )
         )
     return findings
@@ -455,3 +486,10 @@ def _to_iso(value: Any) -> str | None:
     if hasattr(value, "isoformat"):
         return value.isoformat()  # type: ignore[no-any-return]
     return str(value)
+
+
+def numbered(steps: Sequence[str]) -> list[str]:
+    """Steps to fix as lines of text, numbered when there is more than one."""
+    if len(steps) == 1:
+        return list(steps)
+    return [f"{number}. {step}" for number, step in enumerate(steps, start=1)]

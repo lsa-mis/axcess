@@ -36,7 +36,7 @@ function isProtectedClientKey(key: readonly unknown[] | undefined): boolean {
   );
 }
 
-function isIdentityContextKey(key: readonly unknown[] | undefined): boolean {
+export function isIdentityContextKey(key: readonly unknown[] | undefined): boolean {
   return key?.[0] === PROTECTED_CLIENT_CACHE_PREFIX && key[1] === "identity-context";
 }
 

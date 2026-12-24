@@ -107,8 +107,10 @@ MAX_REPORTED_CHARS = 600
 #: Fix steps shown for one issue type.
 MAX_FIX_STEPS = 8
 #: The brief stops adding issue types once it is about this long, so a report
-#: with very long element code still fits an agent's context.
-MAX_BRIEF_CHARS = 120_000
+#: with very long element code still fits an agent's context. The check that
+#: comes with each brief (``axcess_check.py``) counts too: when it grows, this
+#: must, or a large report's brief holds fewer issue types.
+MAX_BRIEF_CHARS = 126_000
 
 #: The label on every fenced block that holds scanned content.
 DATA_FENCE_LABEL = "untrusted-data"
@@ -532,7 +534,8 @@ def _how_to_check_section() -> list[str]:
         "",
         "For an issue type that the rule check (axe) found, a script can check your "
         "fix instead of you checking by eye. It opens the page in Chromium with "
-        f"Playwright, adds axe-core {version}, and runs "
+        "Playwright, waits until the page has filled itself in, adds axe-core "
+        f"{version}, and runs "
         "only that issue type's rule. The exit code is the result, and it is the same "
         "every time for the same page code:",
         "",
@@ -559,7 +562,7 @@ def _how_to_check_section() -> list[str]:
         f"1. Save this brief as `{BRIEF_FILE_NAME}`.",
         f"2. Save the script below as `{CHECK_SCRIPT_NAME}`, exactly as it is, in the same folder.",
         "3. Install Playwright for Python and its Chromium: "
-        "`python -m pip install playwright`, then `python -m playwright install chromium`.",
+        f"`{axcess_check.GET_PLAYWRIGHT}`, then `{axcess_check.GET_BROWSER}`.",
         f"4. Get axe-core {version} as `axe.min.js` in the same folder: "
         f"`npm install axe-core@{version}` and copy "
         "`node_modules/axe-core/axe.min.js`, or download "

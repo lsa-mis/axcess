@@ -59,8 +59,8 @@ export default function StatusReasonDialog() {
   const question = useStatusQuestion();
   const titleId = useId();
   const dialogRef = useModalDialog(question !== null, () => answerStatusQuestion(null));
-  // The question belongs to the screen that asked it: Back, or a shortcut to
-  // another place, closes it and changes nothing.
+  // The question belongs to the screen that asked it: Back closes it and
+  // changes nothing.
   const { pathname, search } = useLocation();
   useEffect(() => () => answerStatusQuestion(null), [pathname, search]);
   return (

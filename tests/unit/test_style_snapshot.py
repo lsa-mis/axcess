@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 from audit.crawler import style_snapshot as ss
 
 
@@ -266,6 +268,63 @@ def test_the_cache_fetches_each_sheet_once_and_inlines_its_imports() -> None:
     assert 'url("https://cdn.test/css/a.png")' in text
 
 
+def test_a_redirected_sheet_finds_its_images_and_imports_where_it_led() -> None:
+    request = _Request(
+        {
+            "https://cdn.test/lib/site.css": (302, "/lib@2/css/site.css"),
+            "https://cdn.test/lib@2/css/site.css": (
+                200,
+                "@import 'base.css';\na{background:url(a.png)}",
+            ),
+            "https://cdn.test/lib@2/css/base.css": (200, "b{color:red}"),
+        }
+    )
+
+    text = asyncio.run(ss.SheetCache().get(request, "https://cdn.test/lib/site.css"))  # type: ignore[arg-type]
+
+    assert text == 'b{color:red}\na{background:url("https://cdn.test/lib@2/css/a.png")}'
+
+
+def test_a_redirected_sheet_in_a_circle_is_read_once() -> None:
+    """A browser skips an import of a sheet further out, by either address: the
+    one that was asked for, and the one the sheet came from in the end."""
+    first, last = "https://cdn.test/lib/site.css", "https://cdn.test/lib@2/css/site.css"
+    part = "https://cdn.test/lib@2/css/part.css"
+    circle = '@import "site.css" layer(theme);@import "/lib/site.css" layer(theme);'
+    request = _Request(
+        {
+            first: (302, last),
+            last: (200, f'{circle}@import "part.css";\np{{color:red}}'),
+            part: (200, f"{circle}\ni{{color:blue}}"),
+        }
+    )
+
+    async def run() -> str | None:
+        async with asyncio.timeout(5):
+            return await ss.SheetCache().get(request, first)  # type: ignore[arg-type]
+
+    assert asyncio.run(run()) == "i{color:blue}\np{color:red}"
+    assert request.calls == [first, last, part]
+
+
+def test_an_import_or_a_redirect_that_is_no_address_costs_nothing_else() -> None:
+    request = _Request(
+        {
+            "https://cdn.test/site.css": (200, "@import 'http://[site/x.css';\na{color:red}"),
+            "https://cdn.test/lost.css": (302, "http://[site/x.css"),
+        }
+    )
+    cache = ss.SheetCache()
+
+    async def run() -> list[str | None]:
+        names = ("site.css", "lost.css") * 2
+        return [await cache.get(request, f"https://cdn.test/{name}") for name in names]  # type: ignore[arg-type]
+
+    assert asyncio.run(run()) == ["a{color:red}", None] * 2
+    # Each was asked for once, not again for the next page.
+    assert request.calls == ["https://cdn.test/site.css", "https://cdn.test/lost.css"]
+
+
 def test_the_cache_remembers_http_failures_and_refuses_other_schemes() -> None:
     request = _Request({})
     cache = ss.SheetCache()
@@ -278,6 +337,157 @@ def test_the_cache_remembers_http_failures_and_refuses_other_schemes() -> None:
 
     assert asyncio.run(run()) == (None, None, None)
     assert request.calls == ["https://cdn.test/missing.css"]
+
+
+def test_sheets_that_import_each_other_are_read_to_the_end() -> None:
+    """A browser skips the import that closes the circle. Waiting for it held
+    the page, and its worker, for ever; so did two pages whose sheets cross."""
+    a, b = "https://cdn.test/a.css", "https://cdn.test/b.css"
+    request = _Request(
+        {
+            a: (200, '@import "b.css";\np{color:red}'),
+            b: (200, '@import "a.css";\ni{color:blue}'),
+        }
+    )
+    cache = ss.SheetCache()
+
+    async def run() -> list[str | None]:
+        async with asyncio.timeout(5):
+            together = await asyncio.gather(cache.get(request, a), cache.get(request, b))  # type: ignore[arg-type]
+            return [*together, await cache.get(request, b)]  # type: ignore[arg-type]
+
+    first, second, later = asyncio.run(run())
+    assert first == "i{color:blue}\np{color:red}"
+    # Inside "a", "b" goes without the rules of "a". A page that links to "b"
+    # itself gets them.
+    assert second == later == "p{color:red}\ni{color:blue}"
+    assert sorted(request.calls) == [a, b]
+
+
+@pytest.mark.parametrize(("sheets", "read"), [(6, True), (8, False)])
+def test_many_sheets_that_import_each_other_cost_one_request_each(sheets: int, read: bool) -> None:
+    """A sheet stands in its page once for every way that leads to it: 326 times
+    for six, 13,700 times for eight, which is past the limit."""
+    urls = [f"https://cdn.test/{number}.css" for number in range(sheets)]
+    request = _Request(
+        {
+            url: (200, "".join(f'@import "{other}";' for other in urls if other != url) + "p{}")
+            for url in urls
+        }
+    )
+
+    async def run() -> str | None:
+        async with asyncio.timeout(5):
+            return await ss.SheetCache().get(request, urls[0])  # type: ignore[arg-type]
+
+    text = asyncio.run(run())
+    assert (text.count("p{}") if text else None) == (326 if read else None)
+    assert sorted(request.calls) == urls
+
+
+def test_pages_that_share_an_import_share_its_request() -> None:
+    base = "https://cdn.test/base.css"
+    pages = [f"https://cdn.test/page-{number}.css" for number in range(6)]
+    request = _Request(dict.fromkeys(pages, (200, '@import "base.css";p{}')) | {base: (200, "i{}")})
+    cache = ss.SheetCache()
+
+    async def run() -> list[str | None]:
+        return await asyncio.gather(*(cache.get(request, page) for page in pages))  # type: ignore[arg-type]
+
+    assert asyncio.run(run()) == ["i{}\np{}"] * 6
+    assert request.calls.count(base) == 1
+
+
+def test_a_sheet_of_nothing_but_imports_counts_towards_the_memory_limit() -> None:
+    urls = [f"https://cdn.test/{number}.css" for number in range(3)]
+    base = "https://cdn.test/base.css"
+    request = _Request(dict.fromkeys(urls, (200, '@import "base.css";')) | {base: (200, "i{}")})
+    # Room for one of them and the sheet they import.
+    cache = ss.SheetCache(max_bytes=50)
+
+    async def run() -> None:
+        for _ in range(2):
+            for url in urls:
+                assert await cache.get(request, url) == "i{}"  # type: ignore[arg-type]
+
+    asyncio.run(run())
+    assert [request.calls.count(url) for url in (base, *urls)] == [1, 1, 2, 2]
+
+
+def test_imports_past_the_size_limit_are_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """They are counted as they come. Joined first, one sheet of 9 MB that is
+    imported 2,000 times would need 18 GB before it is refused."""
+    monkeypatch.setattr(ss, "MAX_SHEET_BYTES", 1_000)
+    top, big = "https://cdn.test/top.css", "https://cdn.test/big.css"
+    request = _Request(
+        {
+            top: (200, '@import "big.css";@import "big.css";@import "small.css";'),
+            big: (200, "p{}" * 200),
+        }
+    )
+    assert asyncio.run(ss.SheetCache().get(request, top)) is None  # type: ignore[arg-type]
+    assert request.calls == [top, big]
+
+
+def test_a_sheet_that_imports_itself_is_fetched_once() -> None:
+    url = "https://cdn.test/site.css"
+    request = _Request({url: (200, '@import "site.css";\np{color:red}')})
+    cache = ss.SheetCache()
+
+    async def run() -> list[str | None]:
+        async with asyncio.timeout(5):
+            return [await cache.get(request, url) for _ in range(2)]  # type: ignore[arg-type]
+
+    assert asyncio.run(run()) == ["p{color:red}"] * 2
+    assert request.calls == [url]
+
+
+def test_a_page_that_waits_for_a_sheet_reads_it_itself_when_the_first_page_is_cut_off() -> None:
+    class FirstNeverAnswered(_Request):
+        async def get(self, url: str, **kwargs: Any) -> _Response:
+            if url not in self.calls:
+                self.calls.append(url)
+                await asyncio.Event().wait()
+            return await super().get(url, **kwargs)
+
+    url = "https://cdn.test/site.css"
+    request = FirstNeverAnswered({url: (200, "p{color:red}")})
+    cache = ss.SheetCache()
+
+    async def run() -> str | None:
+        first = asyncio.create_task(cache.get(request, url))  # type: ignore[arg-type]
+        await asyncio.sleep(0)
+        second = asyncio.create_task(cache.get(request, url))  # type: ignore[arg-type]
+        await asyncio.sleep(0)
+        assert request.calls == [url]  # One request for both, until the first is cut off.
+        first.cancel()
+        async with asyncio.timeout(5):
+            return await second
+
+    assert asyncio.run(run()) == "p{color:red}"
+
+
+def test_a_sheet_is_not_kept_as_failed_when_the_page_closed_during_an_import() -> None:
+    class ClosingPage(_Request):
+        async def get(self, url: str, **kwargs: Any) -> _Response:
+            if url.endswith("base.css") and url not in self.calls:
+                self.calls.append(url)
+                raise RuntimeError("Target page, context or browser has been closed")
+            return await super().get(url, **kwargs)
+
+    url = "https://cdn.test/site.css"
+    request = ClosingPage(
+        {
+            url: (200, '@import "base.css";\np{color:red}'),
+            "https://cdn.test/base.css": (200, "i{color:blue}"),
+        }
+    )
+    cache = ss.SheetCache()
+
+    async def run() -> list[str | None]:
+        return [await cache.get(request, url) for _ in range(2)]  # type: ignore[arg-type]
+
+    assert asyncio.run(run()) == [None, "i{color:blue}\np{color:red}"]
 
 
 def test_a_sheet_is_not_fetched_from_an_address_the_scan_may_not_load() -> None:

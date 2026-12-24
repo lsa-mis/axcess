@@ -23,9 +23,10 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from fastapi.dependencies.utils import get_flat_dependant
+from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 from starlette.routing import BaseRoute, Mount
+from support.app_routes import every_route
 
 from audit.web import server
 
@@ -81,6 +82,14 @@ def _qualified(obj: Any) -> str:
     return str(obj)
 
 
+def _wire_names(dependant: Dependant, kind: str) -> list[str]:
+    """One kind of parameter by the names clients send, its dependencies' too."""
+    names = [param.alias for param in getattr(dependant, f"{kind}_params")]
+    for dependency in dependant.dependencies:
+        names += _wire_names(dependency, kind)
+    return names
+
+
 def _describe_route(route: BaseRoute) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "type": type(route).__name__,
@@ -89,17 +98,12 @@ def _describe_route(route: BaseRoute) -> dict[str, Any]:
         "name": getattr(route, "name", None),
     }
     if isinstance(route, APIRoute):
-        # The flattened dependant lists every parameter the request is
-        # parsed for, including any a refactor moves into a ``Depends``;
-        # ``alias`` is the name on the wire, which is what clients send.
-        # Empty kinds are left out to keep the golden short.
-        flat = get_flat_dependant(route.dependant)
+        # Every parameter the request is parsed for, including any a refactor
+        # moves into a ``Depends``. Empty kinds are left out to keep the
+        # golden short.
         params = {
-            "path": [p.alias for p in flat.path_params],
-            "query": [p.alias for p in flat.query_params],
-            "header": [p.alias for p in flat.header_params],
-            "cookie": [p.alias for p in flat.cookie_params],
-            "body": [p.alias for p in flat.body_params],
+            kind: _wire_names(route.dependant, kind)
+            for kind in ("path", "query", "header", "cookie", "body")
         }
         entry["async"] = inspect.iscoroutinefunction(route.endpoint)
         entry["params"] = {kind: names for kind, names in params.items() if names}
@@ -112,7 +116,7 @@ def _describe_route(route: BaseRoute) -> dict[str, Any]:
 
 def _describe_app(app: FastAPI) -> dict[str, Any]:
     return {
-        "routes": [_describe_route(route) for route in app.routes],
+        "routes": [_describe_route(route) for route in every_route(app)],
         # Outermost first, as Starlette stores it. Decorator middleware is
         # a BaseHTTPMiddleware wrapping a named dispatch function; the rest
         # are recorded with their constructor keyword names (values hold

@@ -9,6 +9,7 @@ a released context never given a new cover tab while it closes.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -458,6 +459,23 @@ async def test_a_window_whose_cover_tab_closed_is_replaced() -> None:
 
     await pool.release(page)
     await pool.acquire()
+
+    assert browser.contexts[0].closed
+    assert len(browser.contexts) == 2
+
+
+async def test_a_tab_that_never_closes_costs_its_window_not_the_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A page whose script never ends: nothing promises that its tab closes."""
+    monkeypatch.setattr(minimized_browser, "CLOSE_LIMIT_S", 0.01)
+    browser = _Browser()
+    pool = _reused(browser)
+    page = await pool.acquire()
+    monkeypatch.setattr(page, "close", lambda **_kwargs: asyncio.sleep(60))
+
+    await asyncio.wait_for(pool.release(page), 1)
+    await asyncio.wait_for(pool.acquire(), 1)
 
     assert browser.contexts[0].closed
     assert len(browser.contexts) == 2

@@ -13,6 +13,10 @@ import { Card, StatusMessage } from "./ui";
  * caller. This gate is the complementary UX control: it prevents a valid
  * protected user from landing on public-report navigation and export controls
  * that are intentionally unavailable for their report.
+ *
+ * A public report stays on screen when a refresh fails, or a check of who is
+ * asking does: an error here means that there is nothing to show
+ * (hooks/reportRefresh.ts).
  */
 export default function ProtectedReportGate({ children }: { children: ReactNode }) {
   const { scanId } = useParams<{ scanId: string }>();

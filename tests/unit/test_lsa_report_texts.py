@@ -15,7 +15,7 @@ import pytest
 
 from audit.exports.audit_report import load_report_rules
 from audit.exports.its_review import reference_sheet
-from audit.exports.lsa_report import _short_texts
+from audit.web.issues import _short_texts
 
 _GROUPS = ("axe_rules", "image_findings", "semantic_criteria", "markup_rules", "alfa_rules")
 _LIMITS = {"name": 60, "fix": 120, "check": 120, "impact": 110}

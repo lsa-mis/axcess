@@ -819,6 +819,38 @@ async def test_the_tab_works_by_keyboard_and_lists_each_file(
 
 
 @on_module_loop
+async def test_the_reports_document_check_row_opens_the_tab(
+    documents: int, live_server: tuple[str, int], new_page: Any
+) -> None:
+    """The report's "What was checked" table counts the files as this tab does.
+
+    What the check finds is not in the Issues table, so its row has a link of
+    its own. Until 2026-12-24 nothing there said that the check had run.
+    """
+    from playwright.async_api import expect
+
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    await page.get_by_role("button", name=CHECKED, exact=True).click()
+    region = page.get_by_role("region", name=CHECKED, exact=True)
+    row = region.get_by_role("row").filter(
+        has=page.get_by_role("rowheader", name="Document check", exact=True)
+    )
+    # 3 Mostly sure, 2 Not sure, and 4 that could not be checked.
+    await expect(row.get_by_role("cell").nth(0)).to_have_text("Partly ran")
+    await expect(row.get_by_role("cell").nth(1)).to_have_text(
+        "5 of 9 documents checked; clear accessibility problems found in 3. "
+        "See them in the Documents tab"
+    )
+    link = row.get_by_role("link", name="See them in the Documents tab", exact=True)
+    await link.focus()
+    await page.keyboard.press("Enter")
+    await page.wait_for_url(f"**/app/scans/{scan_id}/documents")
+    await expect(page.get_by_role("heading", name="Documents", level=1)).to_be_visible()
+
+
+@on_module_loop
 @pytest.mark.parametrize("width", [1280, 320])
 @pytest.mark.parametrize("theme", ["light", "dark"])
 async def test_the_populated_tab_passes_axe(

@@ -355,15 +355,31 @@ export function TableRegion({
     };
   }, [node]);
   // The top bar and the region scroll together: moving either moves the
-  // other to the same place. Equal positions end the back-and-forth.
+  // other to the same place. A browser can report a scroll a frame late
+  // (Chromium 159 does, 145 did not), so the one that followed may report its
+  // move when the other has moved on already. That report is skipped, or it
+  // would pull the other back: with quick Tab presses in a narrow window, the
+  // bar took the table away from the control that had just taken focus (SC
+  // 2.4.11 Focus Not Obscured (Minimum), Level AA), and a table scrolled with a
+  // wheel stopped short. The report is known by its place: the box is still
+  // where the other one put it. Rejected: a flag that skips the next report. A
+  // move that changes nothing (the bar is at its end) sends no report, so the
+  // flag would skip the reader's own next drag.
   useEffect(() => {
     if (!node || !top) return;
-    top.scrollLeft = node.scrollLeft;
+    // Where each was last put by the other.
+    const putAt = new Map<HTMLElement, number>();
+    const isAt = (box: HTMLElement, place = NaN) => Math.abs(box.scrollLeft - place) < 1;
     const follow = (from: HTMLElement, to: HTMLElement) => () => {
-      if (Math.abs(to.scrollLeft - from.scrollLeft) >= 1) to.scrollLeft = from.scrollLeft;
+      if (isAt(from, putAt.get(from))) return;
+      putAt.delete(from);
+      if (isAt(to, from.scrollLeft)) return;
+      to.scrollLeft = from.scrollLeft;
+      putAt.set(to, to.scrollLeft);
     };
     const fromRegion = follow(node, top);
     const fromTop = follow(top, node);
+    fromRegion();
     // A click on the bar would focus it (a scrolling box takes focus), and
     // focus must never rest on something hidden from screen readers (axe
     // aria-hidden-focus). It goes to the region instead, the one keyboard

@@ -131,6 +131,10 @@ class LinkedFileCounts(BaseModel):
     not_sure: int = 0
     could_not_check: int = 0
 
+    @property
+    def total(self) -> int:
+        return self.mostly_sure + self.not_sure + self.could_not_check
+
 
 class ScanDocumentsResponse(BaseModel):
     scan_id: int
@@ -182,6 +186,22 @@ def display_name(url: str, first_link_text: str | None) -> str:
     return url
 
 
+def document_counts(conn: sqlite3.Connection, scan_id: int) -> LinkedFileCounts:
+    """How many files of ``scan_id`` have each status.
+
+    Read by the Documents tab and by the document check's row in "What was
+    checked", so the two always say the same numbers.
+    """
+    counts = LinkedFileCounts()
+    for row in conn.execute(
+        f"SELECT {_SHOWN_STATUS_SQL} AS shown, COUNT(*) FROM linked_files f "  # noqa: S608 - fixed SQL
+        "WHERE f.scan_id = ? GROUP BY shown",
+        (scan_id,),
+    ):
+        setattr(counts, str(row[0]), int(row[1]))
+    return counts
+
+
 def list_scan_documents(
     conn: sqlite3.Connection,
     scan_id: int,
@@ -200,20 +220,12 @@ def list_scan_documents(
     scan = conn.execute("SELECT config_json FROM scans WHERE id = ?", (scan_id,)).fetchone()
     recorded = scan is not None and scan_recorded_linked_files(scan[0])
 
-    counts = LinkedFileCounts()
-    for row in conn.execute(
-        f"SELECT {_SHOWN_STATUS_SQL} AS shown, COUNT(*) FROM linked_files f "  # noqa: S608 - fixed SQL
-        "WHERE f.scan_id = ? GROUP BY shown",
-        (scan_id,),
-    ):
-        setattr(counts, str(row[0]), int(row[1]))
-    total = counts.mostly_sure + counts.not_sure + counts.could_not_check
-
+    counts = document_counts(conn, scan_id)
     files = _file_rows(conn, scan_id, limit=limit, offset=offset)
     return ScanDocumentsResponse(
         scan_id=scan_id,
         recorded=recorded,
-        total=total,
+        total=counts.total,
         counts=counts,
         limit=limit,
         offset=offset,

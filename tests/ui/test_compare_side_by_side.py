@@ -238,6 +238,66 @@ async def test_each_panel_moves_on_its_own_and_goes_back_in_itself(
     assert page.url == f"{base}/app{address}"
 
 
+async def test_a_panel_goes_back_to_its_place_on_the_page_it_opened_on(
+    live_server: tuple[str, int], three_reports: tuple[int, int, int], new_page: Any
+) -> None:
+    """Without a filter first, which gives that page a history entry of its own.
+
+    Both panels and the page around them saved their first page's place under
+    one name, so a panel went back to wherever another one was scrolled.
+    """
+    base, _ = live_server
+    _, second, third = three_reports
+    address = f"/scans/{third}/compare?compare_to={second}"
+    page = await _open(new_page, base, address, height=560)
+    left_frame = await _frame(page, third)
+    await _frame(page, second)
+    inner, other = (
+        next(f for f in page.frames if f"/scans/{report}/issues" in f.url)
+        for report in (third, second)
+    )
+    issue = left_frame.locator("table a[href*='/issues/']").first
+    await issue.scroll_into_view_if_needed()
+    scrolled = await inner.evaluate("window.scrollY")
+    assert scrolled > 20, "the panel's page should scroll at this height"
+    await issue.click()
+    await expect(left_frame.get_by_role("heading", level=1)).not_to_have_text("Issues")
+    await other.evaluate("window.scrollTo(0, 10)")
+
+    back = _panel(page, third).get_by_role("button", name=re.compile("^Go back in"))
+    await back.focus()
+    await page.keyboard.press("Enter")
+    await expect(left_frame.get_by_role("heading", name="Issues", level=1)).to_be_visible()
+    await inner.wait_for_function(f"Math.abs(window.scrollY - {scrolled}) <= 1")
+    assert await other.evaluate("window.scrollY") == 10
+    # The button is outside the panel and keeps focus. In a whole window, focus
+    # would go on to the link that was followed.
+    await page.wait_for_timeout(300)
+    await expect(back).to_be_focused()
+
+
+async def test_back_from_compare_reports_returns_to_the_place_on_the_report(
+    live_server: tuple[str, int], three_reports: tuple[int, int, int], new_page: Any
+) -> None:
+    """A panel opens the page the reader came from, at the same address, and starts at its top."""
+    base, _ = live_server
+    _, _, third = three_reports
+    page = await new_page(viewport={"width": 1280, "height": 400})
+    await page.goto(f"{base}/app/scans/{third}/issues", wait_until="networkidle")
+    await page.evaluate("window.scrollTo(0, 200)")
+    await page.wait_for_function("window.scrollY === 200")
+    # Pressed where it is: Playwright would scroll to it first.
+    compare = page.get_by_role("link", name="Compare reports", exact=True)
+    await compare.evaluate("link => link.click()")
+    await _frame(page, third)
+    inner = next(frame for frame in page.frames if f"/scans/{third}/issues" in frame.url)
+    assert await inner.evaluate("window.scrollY") == 0
+
+    await page.go_back()
+    await expect(page.get_by_role("heading", name="Issues", level=1)).to_be_visible()
+    await page.wait_for_function("window.scrollY === 200")
+
+
 async def test_report_picker_changes_one_panel_and_the_address(
     live_server: tuple[str, int], three_reports: tuple[int, int, int], new_page: Any
 ) -> None:

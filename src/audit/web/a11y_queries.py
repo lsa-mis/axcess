@@ -26,12 +26,27 @@ from functools import lru_cache
 from operator import itemgetter
 from typing import Any
 
+from audit import click_paths
 from audit.analyzer.alfa_evidence import normalize_finding
 
 # Impact ordering, for sorting "worst first", axe doesn't always set
 # impact (best-practice rules and a few WCAG rules leave it None), so
 # None ranks last.
 _IMPACT_RANK = {"critical": 0, "serious": 1, "moderate": 2, "minor": 3, None: 4}
+
+
+def outcome_group(pipeline: str, engine_outcome: str) -> str | None:
+    """Which of its rule's groups an occurrence is in: most rules have one.
+
+    Non-Alfa pipelines keep their established per-rule grouping. Alfa's two
+    outcome types have materially different evidentiary meaning and therefore
+    may never share a group or a list of bulk-action ids. The same holds for
+    axe's "needs review" (cant_tell) rows; an axe failure keeps ``None`` so its
+    group, and its ``axe:<rule>`` issue key, are what they were.
+    """
+    if pipeline == "alfa":
+        return engine_outcome
+    return "cant_tell" if engine_outcome == "cant_tell" else None
 
 
 def coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, int]:
@@ -304,14 +319,15 @@ def findings_for_sc(
         params.append(status)
     where = " AND ".join(clauses)
     params.extend([limit, offset])
-    # The f-string only interpolates `where`, which is itself built from
-    # a fixed set of string literals defined above, never from caller
-    # input. Caller-supplied values (`scan_id`, `wcag_sc`, `status`,
+    # The f-string only interpolates `where` and the clicks' subquery, which
+    # are themselves built from a fixed set of string literals, never from
+    # caller input. Caller-supplied values (`scan_id`, `wcag_sc`, `status`,
     # `limit`, `offset`) all flow through parameter binding.
     sql = f"""
         SELECT a.id, a.pipeline, a.engine_outcome, a.rule_id, a.impact, a.help, a.help_url,
                a.target_selector, a.failure_summary, a.html_snippet, a.engine_evidence_json,
                a.status, a.wcag_sc, a.wcag_level, a.revealed_by,
+               {click_paths.saved_sql(conn)} AS click_path,
                p.id AS page_id, p.url_normalized AS page_url,
                p.title AS page_title
           FROM page_a11y_findings a
@@ -328,8 +344,10 @@ def findings_for_sc(
                )
          ORDER BY {_WORST_FIRST}
         """  # noqa: S608
-    rows = conn.execute(sql, tuple(params)).fetchall()
-    return [normalize_finding(dict(r)) for r in rows]
+    findings = [normalize_finding(dict(r)) for r in conn.execute(sql, tuple(params))]
+    for finding in findings:
+        finding["click_path"] = click_paths.read(finding["click_path"])
+    return findings
 
 
 @lru_cache(maxsize=256)
@@ -441,25 +459,14 @@ def grouped_by_rule(
         rule_id = str(r["rule_id"])
         pipeline = str(r["pipeline"])
         raw_outcome = str(r["engine_outcome"] or "failed")
-        # Non-Alfa pipelines keep their established per-rule grouping. Alfa's
-        # two outcome types have materially different evidentiary meaning and
-        # therefore may never share a group or a list of bulk-action ids. The
-        # same holds for axe's "needs review" (cant_tell) rows; an axe failure
-        # keeps ``None`` so its group, and its ``axe:<rule>`` issue key, are
-        # what they were.
-        if pipeline == "alfa":
-            outcome_group: str | None = raw_outcome
-        elif raw_outcome == "cant_tell":
-            outcome_group = "cant_tell"
-        else:
-            outcome_group = None
-        key = (pipeline, rule_id, outcome_group)
+        group = outcome_group(pipeline, raw_outcome)
+        key = (pipeline, rule_id, group)
         entry = groups.setdefault(
             key,
             {
                 "rule_id": rule_id,
                 "pipeline": pipeline,
-                "outcome_group": outcome_group,
+                "outcome_group": group,
                 "impact": r["impact"],
                 "help": str(r["help"] or ""),
                 "help_url": str(r["help_url"] or ""),

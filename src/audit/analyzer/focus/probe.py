@@ -48,12 +48,12 @@ Not reported, on purpose:
 
 Limits a human still has to cover: the first ``MAX_FOCUSABLE`` elements only,
 and fewer if the walks run out of time (``_WALK_BUDGET_MS``; logged when it
-happens); DOM order stands in for tab order; a bar whose code reacts to
-scrolling later than two frames (a handler on a timer), or changes for
-longer than ``_OVERLAY_SETTLE_MS``, is judged before it has finished;
-overlays opened by a click are not tested here. The check restores the
-scroll position and focus it found, so later checks see the page as this
-one received it.
+happens, and the report does not count the page as checked); DOM order stands
+in for tab order; a bar whose code reacts to scrolling later than two frames
+(a handler on a timer), or changes for longer than ``_OVERLAY_SETTLE_MS``, is
+judged before it has finished; overlays opened by a click are not tested
+here. The check restores the scroll position and focus it found, so later
+checks see the page as this one received it.
 """
 
 from __future__ import annotations
@@ -460,6 +460,19 @@ def _direction_phrases(raw: Any) -> tuple[str, str]:
     return _DIRECTION_PHRASES.get(tuple(seen), _DIRECTION_PHRASES[("forward", "backward")])
 
 
+@dataclass(frozen=True)
+class FocusResult:
+    """What the focus check found on one page, and whether it gave an answer.
+
+    ``checked`` is False when one of its two parts failed, or ran out of time
+    before the end of the page, so a report never counts that page as checked.
+    What the check did find there is still true, and is kept.
+    """
+
+    findings: list[FocusFinding]
+    checked: bool
+
+
 @dataclass
 class FocusProbe:
     """Runs the SC 2.4.11 focus-obscured check against a live page."""
@@ -469,19 +482,22 @@ class FocusProbe:
     # can include an authenticated route or page-provided diagnostic.
     suppress_diagnostics: bool = False
 
-    async def run(self, page: Page) -> list[FocusFinding]:
+    async def run(self, page: Page) -> FocusResult:
         """Run both focus checks. Never raises, each check is isolated so
         one failing doesn't lose the other's findings."""
         findings: list[FocusFinding] = []
         try:
-            findings.extend(await self._check_obscured(page))
-        except Exception as exc:  # pragma: no cover - defensive
+            obscured, checked = await self._check_obscured(page)
+            findings.extend(obscured)
+        except Exception as exc:
+            checked = False
             self._log_failure("obscured", exc, page=page)
         try:
             findings.extend(await self._check_positive_tabindex(page))
-        except Exception as exc:  # pragma: no cover - defensive
+        except Exception as exc:
+            checked = False
             self._log_failure("tabindex", exc, page=page)
-        return findings
+        return FocusResult(findings, checked)
 
     def _log_failure(self, check: str, exc: Exception, *, page: Any = None) -> None:
         """Log, as ``check.not_run``, which part of the check failed and why."""
@@ -495,14 +511,16 @@ class FocusProbe:
             reason=check_log.failure(f"The focus check's {check} part", exc, protected=protected),
         )
 
-    async def _check_obscured(self, page: Page) -> list[FocusFinding]:
+    async def _check_obscured(self, page: Page) -> tuple[list[FocusFinding], bool]:
         """SC 2.4.11: elements entirely hidden behind fixed/sticky content
-        at the moment they receive keyboard focus."""
+        at the moment they receive keyboard focus, and whether the walk got to
+        the end of the page (or to ``max_focusable``) in time."""
         raw: Any = await page.evaluate(
             _OBSCURED_JS, [self.max_focusable, _WALK_BUDGET_MS, _OVERLAY_SETTLE_MS]
         )
         result = raw if isinstance(raw, dict) else {}
-        if result.get("complete") is False:
+        complete = result.get("complete") is True
+        if not complete:
             # Not an error: what was found is still true. But the rest of the
             # page was not tried, and a clean result must not hide that.
             log.warning("focus.obscured_ran_out_of_time", budget_ms=_WALK_BUDGET_MS)
@@ -542,7 +560,7 @@ class FocusProbe:
                     ),
                 )
             )
-        return findings
+        return findings, complete
 
     async def _check_positive_tabindex(self, page: Page) -> list[FocusFinding]:
         """SC 2.4.3 (WCAG F44), positive tabindex forces a manual tab order."""

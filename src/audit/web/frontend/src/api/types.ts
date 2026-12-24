@@ -286,10 +286,13 @@ export interface ScanMethodCoverage {
     | "image"
     | "semantic"
     | "keyboard"
+    | "focus"
     | "responsive"
+    | "visual"
     | "interaction"
     | "forms"
     | "markup"
+    | "documents"
     | "search";
   label: string;
   /** Kept for compatibility: means selected/configured, not completed. */
@@ -298,7 +301,7 @@ export interface ScanMethodCoverage {
   result: string;
   checked_count: number;
   total_count: number;
-  unit: "page" | "image" | "state";
+  unit: "page" | "image" | "state" | "document";
   verb: "rendered" | "checked" | "analyzed" | "reviewed";
   coverage_known: boolean;
   description: string;
@@ -1304,6 +1307,12 @@ export interface A11yDrillFinding extends AlfaEvidenceDisplay {
   status: FindingStatus;
   wcag_sc: string | null;
   wcag_level: WcagLevel | null;
+  /** The control operated before this markup existed; null when the
+   *  finding was present at page load. */
+  revealed_by: string | null;
+  /** Every control to operate, in order, ending with `revealed_by`; null at
+   *  page load, and when the scan did not save them. */
+  click_path: string[] | null;
   page_id: number;
   page_url: string;
   page_title: string | null;
@@ -1895,6 +1904,9 @@ export interface PageEvidence {
     /** The control operated before this markup existed; null when the
      *  finding was present at page load. */
     revealed_by: string | null;
+    /** Every control to operate, in order, ending with `revealed_by`; null at
+     *  page load, and when the scan did not save them. */
+    click_path: string[] | null;
     /** Which captured DOM state shows this finding, matching
      *  `PageDomState.state_key`. Null for load-state findings and for reports
      *  made before state capture. The label above cannot stand in for it:

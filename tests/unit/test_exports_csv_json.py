@@ -214,7 +214,7 @@ def test_json_matches_golden(tmp_db: sqlite3.Connection, scan_fixture: int) -> N
     assert payload["scan"]["by_severity"]["critical"] + payload["scan"]["by_severity"]["major"] >= 1
     # v2 schema additions — the a11y section is present but empty on a
     # legacy fixture scan (no axe pages run).
-    assert payload["schema_version"] == 5
+    assert payload["schema_version"] == 7
     # An older report recorded no axe-core version.
     assert payload["scan"]["axe_core_version"] is None
     assert payload["a11y_findings"] == []
@@ -365,8 +365,9 @@ def test_behavioral_and_ai_sources_are_not_mislabeled_as_axe(
 
     assert "**Source:** AI review" in markdown
     assert "**Source:** AI review" in jira
-    assert "Not sure: a person must decide (a check that cannot be sure)" in markdown
-    assert "Not sure: a person must decide (a check that cannot be sure" in jira
+    not_sure = "Not sure: a person must decide; not a WCAG failure until then"
+    assert not_sure in markdown
+    assert not_sure in jira
     assert "**Source:** Rule check (axe)" not in jira
 
 
