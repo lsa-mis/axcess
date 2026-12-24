@@ -31,6 +31,7 @@ as a page only when it has the words that make one, or to look up an image.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Collection, Iterable, Mapping
 from itertools import groupby
@@ -51,6 +52,8 @@ from audit.image_addresses import file_address
 #: One of these is in the code of every editor (:func:`is_typed_in`). A text area
 #: needs none of them: no element can be in it.
 _EDITORS = (b"contenteditable", b"textbox", b"searchbox")
+#: A letter as its number, in small letters: "&#98;" or "&#x62;", also without the ";".
+_NUMBER = re.compile(rb"&#(?:0*(\d{2,3})(?!\d)|x0*([0-9a-f]{2})(?![0-9a-f]));?")
 #: Where a title takes an element's words from, apart from its text.
 _LABELS = ("aria-label", "alt", "title", "placeholder")
 _LABELLED = "[aria-label], [alt], [title], [placeholder], input[value]"
@@ -163,13 +166,26 @@ def _same_image(row: Mapping[str, Any], element: ImageElement | SvgElement) -> b
 
 
 def _can_have_an_editor(code: bytes) -> bool:
-    in_small_letters = code.lower()
+    """Whether one of the words that make an editor is in this copy.
+
+    A browser writes them in plain letters. Where none read the page, its own source was
+    saved, and the AI checks ran on that. There a role can have the number of a letter,
+    ``text&#98;ox``, and in UTF-16 each letter has an empty byte beside it. What somebody
+    typed then named the problem (2026-12-24).
+    """
+    in_small_letters = _NUMBER.sub(_letter, code.replace(b"\0", b"").lower())
     return any(word in in_small_letters for word in _EDITORS)
+
+
+def _letter(number: re.Match[bytes]) -> bytes:
+    decimal, hexadecimal = number.groups()
+    return chr(int(decimal) if decimal else int(hexadecimal, 16)).lower().encode()
 
 
 def _said(code: bytes) -> tuple[str, str]:
     """What the editors on a page hold, and what the rest of the page says."""
-    page = LexborHTMLParser(code.decode(errors="replace"))
+    encoding = "utf-16" if b"\0" in code[:8] else "utf-8"
+    page = LexborHTMLParser(code.decode(encoding, errors="replace"))
     page.strip_tags(["script", "style", "template"])  # Their code is in no title.
     in_editors: list[str] = []
     elsewhere: list[str] = []

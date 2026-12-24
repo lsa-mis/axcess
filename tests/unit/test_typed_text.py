@@ -217,6 +217,29 @@ def test_what_somebody_typed_names_no_problem(tmp_db: sqlite3.Connection, copy: 
     assert _title(tmp_db, copy, "", target=ALFA) == "Text"
 
 
+@pytest.mark.parametrize("role", ["text&#98;ox", "search&#x62;ox", "note &#0084EXTBOX"])
+def test_a_role_in_the_pages_own_source_can_have_the_number_of_a_letter(
+    tmp_db: sqlite3.Connection, role: str
+) -> None:
+    """A browser writes it in plain letters. A page that none read is saved as the site
+    sent it, and the AI checks run on that too (2026-12-24)."""
+    assert _title(tmp_db, f'<div role="{role}">{HEADING}</div>') == WHAT_IT_IS
+    # Nor is an image named, whose address the scan did not save.
+    copy = f'<div role="{role}">{IMAGE}</div>'
+    then = "UPDATE page_images SET src_url = NULL"
+    assert _image_titles(tmp_db, copy, copy, then=then) == ["Image"]
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le"], ids=["with a mark", "without"])
+def test_the_pages_own_source_can_have_two_bytes_for_each_letter(
+    tmp_db: sqlite3.Connection, encoding: str
+) -> None:
+    """The AI checks read such a page, and the editor on it was not seen (2026-12-24)."""
+    other = '<div contenteditable="" aria-label="Тест">Привет</div>'
+    for copy, title in ((EDITOR, WHAT_IT_IS), (HEADING + other, SAYS), (OTHER_WORDS, SAYS)):
+        assert _title(tmp_db, gzip.compress(copy.encode(encoding))) == title
+
+
 @pytest.mark.parametrize(
     ("code", "title"),
     [
@@ -289,11 +312,12 @@ def test_the_pages_own_words_name_a_problem_beside_an_editor(
         f'<div contenteditable="false">{HEADING}</div><div contenteditable="">Hello</div>',
         # With no editor on the page, nothing on it was typed.
         OTHER_WORDS,
+        '<a role="&#98;utton">It&#8217;s for you</a>',
         # Nobody can tell. The element's code in the same report has the words.
         None,
         DAMAGED,
     ],
-    ids=["not an editor", "no editor", "no copy", "damaged copy"],
+    ids=["not an editor", "no editor", "another role", "no copy", "damaged copy"],
 )
 def test_words_stay_where_nothing_says_that_they_were_typed(
     tmp_db: sqlite3.Connection, copy: str | bytes | None
