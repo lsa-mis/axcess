@@ -86,6 +86,14 @@ def report_refused_popup(page: Page, url: str) -> None:
         sink(url)
 
 
+def operated_by_axcess(request: Request) -> bool:
+    """Whether ``request`` is from a page whose controls Axcess is using right now."""
+    # A new window's first request has no page yet. The guard below refuses it.
+    with suppress(Exception):
+        return request.frame.page in _REFUSED_POPUP_SINKS
+    return False
+
+
 def safe_url(url: str, blocked_labels: Sequence[str]) -> bool:
     """Only queue ordinary web links without credentials or action words."""
     try:

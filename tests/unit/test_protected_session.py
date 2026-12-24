@@ -6,10 +6,13 @@ import io
 import os
 import threading
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
+from audit.analyzer.interaction import safety
+from audit.crawler.fetcher import FetchError
 from audit.protected import companion
 from audit.protected import session as session_module
 from audit.protected.egress import EgressViolation
@@ -171,6 +174,7 @@ class _FakeRequest:
     method: str
     url: str
     resource_type: str = "document"
+    frame: object = None
 
 
 @dataclass
@@ -529,6 +533,84 @@ async def test_manual_session_is_headed_ephemeral_and_scans_after_verification()
     assert chromium.user_data_dir is not None
     assert not os.path.exists(chromium.user_data_dir)
     assert playwright.stopped
+
+
+@pytest.mark.parametrize("window_open", [True, False])
+@pytest.mark.parametrize(
+    ("landed", "start"),
+    [
+        ("home?ticket=ST-1&tab=2", "home?tab=2"),
+        ("home?tab=2#access_token=A1&expires_in=3600", "home?tab=2"),
+        ("home#/courses?state=MI", "home#/courses"),
+        ("home?tab=2#my-courses", "home?tab=2#my-courses"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_scan_starts_without_the_ticket_that_the_sign_in_left(
+    landed: str, start: str, window_open: bool
+) -> None:
+    """The scan may not open an address with one. So the report had no page, and
+    its settings kept the ticket."""
+    session, _, _, _, page = _session_with_fake_browser()
+    try:
+        await session.start()
+        page.url = f"https://app.example.edu/{landed}"
+        if not window_open:
+            session._kept = session_module._KeptSignIn({}, {}, page.url)
+            session._page = None
+        assert session.enter_scan_mode() == f"https://app.example.edu/{start}"
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_a_page_may_ask_for_an_address_with_a_secret_and_axcess_may_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Applications check their session with these names, and filters use them too.
+
+    Refused, a page looked signed out, or gave way to the browser's error page. A
+    link with a token, or a button that sends one, can change something.
+    """
+    session, _, _, _, page = _session_with_fake_browser()
+    site, clicked = "https://app.example.edu", object()
+    monkeypatch.setitem(safety._REFUSED_POPUP_SINKS, clicked, lambda _url: None)  # type: ignore[misc]
+
+    async def answer(address: str, kind: str = "document", tab: object = None) -> str:
+        request = _FakeRequest("GET", address, kind, SimpleNamespace(page=tab or object()))
+        route = _FakeRoute(request)
+        await session._route_guard.handle_route(route)  # type: ignore[arg-type]
+        return route.actions[0][0]
+
+    try:
+        await session.start()
+        page.url = f"{site}/home"
+        session.enter_scan_mode()
+
+        assert await answer(f"{site}/courses?state=MI") == "continue"
+        assert await answer(f"{site}/me?key=1", "fetch") == "continue"
+        assert await answer("https://login.example.edu/authorize?state=a1") == "continue"
+        assert await answer("https://cdn.example.edu/chart.png?token=1", "image") == "continue"
+        for refused in (
+            "http://app.example.edu/",
+            "https://a@app.example.edu/",
+            "https://10.0.0.1/",
+        ):
+            assert await answer(f"{refused}?state=MI") == "abort"
+
+        # While Axcess clicks in a tab, that tab asks because of the click.
+        assert await answer(f"{site}/confirm?token=1", "fetch", clicked) == "abort"
+        assert await answer(f"{site}/menu?page=1", "fetch", clicked) == "continue"
+
+        # A link: the browser is not asked at all.
+        fetcher = session.create_shared_js_fetcher()
+        with pytest.raises(FetchError, match="may not open"):
+            await fetcher.fetch(f"{site}/confirm?token=1")
+        assert fetcher._validate_url is not None
+        for opened in ("reports?page=2", "#/courses?state=MI", "#my-courses"):
+            fetcher._validate_url(f"{site}/{opened}")
+    finally:
+        await session.close()
 
 
 @dataclass

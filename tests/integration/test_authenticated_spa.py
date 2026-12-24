@@ -14,9 +14,10 @@ from typing import Any
 import pytest
 from playwright.async_api import Browser, BrowserContext, Playwright, Route, async_playwright
 
+from audit.crawler import connection
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.orchestrator import CrawlConfig, PageChecks, run_crawl
-from audit.protected.session import ManualAuthenticationSession, ManualAuthState
+from audit.protected.session import ManualAuthenticationSession, ManualAuthState, _KeptSignIn
 
 pytestmark = pytest.mark.integration
 
@@ -291,6 +292,101 @@ async def test_login_traverses_nested_spa_routes_with_session_intact(
         finally:
             await session.close()
             await browser.close()
+
+
+async def test_a_page_may_ask_for_an_address_with_a_secret_and_the_scan_may_not(
+    tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An application checks its session with ``?key=``, and moves to ``?state=MI``.
+
+    Until 2026-12-24 a sign-in scan refused both. So the page looked signed out,
+    or the browser's own error page was checked in its place. A link with a token,
+    or a button that sends one, can change something: Axcess still opens neither.
+    """
+    origin = "https://app.example.test"
+    monkeypatch.setenv("AUDIT_BLOB_DIR", str(tmp_path / "blobs"))
+    site = {
+        "/": "<a href='/moves'>1</a> <a href='/session'>2</a> <a href='/buttons'>3</a>"
+        "<a href='/accept?token=1'>4</a> <a href='/#/courses?state=OH'>5</a>",
+        "/moves": "<script>location.replace('/courses?state=MI')</script>",
+        "/session": "<script>fetch('/me?key=1').then("
+        "() => { document.title = 'Signed in' }, () => { document.title = 'Signed out' })</script>",
+        "/buttons": """<button onclick="fetch('/accept?token=2')">Accept</button>
+        <button onclick="fetch('/menu').then(() => document.body.append('Menu'))">Menu</button>""",
+    }
+    asked: list[str] = []
+
+    class Checked:
+        """A request for the real check. What the check lets through is answered here."""
+
+        def __init__(self, route: Route) -> None:
+            self.request, self.abort, self._fulfill = route.request, route.abort, route.fulfill
+
+        async def continue_(self) -> None:
+            address = self.request.url.removeprefix(origin)
+            asked.append(address)
+            body = f"<title>{address}</title>" + site.get(address.partition("?")[0], "")
+            await self._fulfill(status=200, content_type="text/html", body=body)
+
+    async def site_answers(*_: object, **__: object) -> bool:
+        return True
+
+    monkeypatch.setattr(connection, "can_reach", site_answers)
+    async with async_playwright() as pw:
+        session = ManualAuthenticationSession(
+            seed_url=origin,
+            approved_target_origins=(origin,),
+            resolver=lambda _host: ("8.8.8.8",),
+        )
+        check: Any = session._route_guard.handle_route
+        monkeypatch.setattr(
+            session._route_guard, "handle_route", lambda route: check(Checked(route))
+        )
+        session._playwright = pw
+        session._kept = _KeptSignIn({"cookies": [], "origins": []}, {}, f"{origin}/?ticket=ST-1")
+        session._state = ManualAuthState.AWAITING_MANUAL_AUTHENTICATION
+        try:
+            landed = session.enter_scan_mode()
+            tabs = await session.switch_to_headless(1)
+            await run_crawl(
+                tmp_db,
+                CrawlConfig(
+                    seed_url=origin,
+                    start_url=landed,
+                    browser_only=True,
+                    whole_host=True,
+                    workers=1,
+                    rps=100,
+                    ignore_robots=True,
+                    image_extraction_enabled=False,
+                    vlm_enabled=False,
+                    semantic_enabled=False,
+                    synthesize_enabled=False,
+                    keyboard_probe_enabled=False,
+                    responsive_checks_enabled=False,
+                    focus_checks_enabled=False,
+                    visual_checks_enabled=False,
+                    interaction_checks_enabled=True,
+                    capture_screenshots=False,
+                ),
+                signed_in_fetcher=lambda checks: session.create_shared_js_fetcher(
+                    shared_pages=tabs, **checks.fetcher_kwargs()
+                ),
+            )
+        finally:
+            await session.close()
+
+    rows = tmp_db.execute("SELECT url_normalized, title FROM pages").fetchall()
+    assert {row["url_normalized"].removeprefix(origin): row["title"] for row in rows} == {
+        "/": "/",  # Where the sign-in ended, without its ticket.
+        "/moves": "/courses?state=MI",
+        "/session": "Signed in",
+        "/buttons": "/buttons",
+        "/accept?token=1": None,
+        "/#/courses?state=OH": "/",
+    }
+    assert "/menu" in asked
+    assert not [address for address in asked if "token" in address or "ticket" in address]
 
 
 @pytest.mark.asyncio

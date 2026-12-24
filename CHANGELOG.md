@@ -747,9 +747,17 @@ merge.
 - Hosted Axcess behind a sign-in proxy: a page whose address has a parameter such as
   `state`, `session` or `key`, as in `courses?state=MI`, no longer ends the whole scan
   as failed. If the sign-in ends on such a page, for example one with `?ticket=`, the
-  scan now starts there. Before, it asked for a new sign-in every time. Links to such
-  addresses are still not followed, because a sign-in can put secrets there, and a page
-  whose own script loads one still ends the scan.
+  scan now starts there. Before, it asked for a new sign-in every time.
+- Sign-in scans, in the app and hosted: a page can now load an address with such a
+  parameter by itself, as in any browser. Many sites check that way whether you are
+  signed in. Axcess blocked it, so their pages could look signed out. A page that moves
+  itself to such an address was reported with the issues of the browser's own error
+  page. Axcess still opens no links to such addresses, because a token in a link can
+  change something.
+- Sign-in scans in the app: if the sign-in ended on an address with a ticket, such as
+  `home?ticket=...`, the report had no pages, and its settings kept the ticket. The
+  scan now starts on that page without the ticket. It also no longer keeps a token that
+  a sign-in leaves after a `#`.
 - Hosted Axcess behind a sign-in proxy: one page that is too large, or a missing
   local AI service, no longer ends the whole scan as failed. The scan goes on
   without it. Axcess keeps a note of the reason, now also for a page that crashed

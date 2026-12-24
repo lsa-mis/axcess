@@ -11,11 +11,12 @@ cleanup the browser never answers cannot hang the caller.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
-from audit.analyzer.interaction.safety import exploration_guard
+from audit.analyzer.interaction.safety import exploration_guard, operated_by_axcess
 
 
 class _Context:
@@ -79,6 +80,15 @@ async def test_cancelled_while_lifting_still_finishes() -> None:
             await guarded()
     assert context.routes == []
     assert page.listeners == []
+
+
+async def test_a_page_counts_as_operated_only_while_the_guard_is_held() -> None:
+    page = _Page(_Context())
+    request: Any = SimpleNamespace(frame=SimpleNamespace(page=page))
+    async with exploration_guard(page, set(), ()):  # type: ignore[arg-type]
+        assert operated_by_axcess(request)
+        assert not operated_by_axcess(cast(Any, SimpleNamespace()))  # a new window's first request
+    assert not operated_by_axcess(request)
 
 
 async def test_cleanup_that_never_finishes_cannot_hang(monkeypatch: pytest.MonkeyPatch) -> None:

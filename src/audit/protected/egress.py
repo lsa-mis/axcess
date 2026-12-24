@@ -201,14 +201,15 @@ class ProtectedEgressPolicy:
         )
 
     def validate_transient_auth_url(self, url: str) -> ValidatedUrl:
-        """Validate an in-memory manual-authentication navigation.
+        """Validate an address that can hold a secret, such as a ``code``.
 
         OAuth/SAML redirects commonly carry short-lived ``code`` or ``state``
-        parameters. They cannot be followed by the normal crawler policy,
-        because those URLs must never become evidence or logs. The companion
-        may use this narrow method only while a person is actively signing in
-        in its headed, ephemeral browser. Userinfo, URL fragments, unapproved
-        origins, and non-public DNS answers remain prohibited.
+        parameters, and an application checks its session with the like. Only
+        for what the browser asks for by itself: while a person signs in, and
+        when a page of the scan loads something or moves on. An address that
+        the scan opens has to pass :meth:`validate_url`. Userinfo, URL
+        fragments, unapproved origins, and non-public DNS answers remain
+        prohibited.
         """
         parsed = _parse_request_url(url, allow_sensitive_query=True)
         if parsed.origin not in self._origins:
@@ -604,11 +605,19 @@ def without_secrets(url: str) -> str:
     ``/courses?state=MI``. A scan whose browser is on such a page keeps the rest
     of the address, and goes on. The policy still has to check that rest.
 
+    A sign-in can also leave its whole answer after the "#", as in
+    ``#access_token=...&expires_in=3600``. Then nothing after the "#" is kept.
+
     Not for a link: what is left of it can be another page, one that the site
     itself does not link to.
     """
-    document, hash_mark, route = url.partition("#")
-    return _without_secrets(document) + hash_mark + _without_secrets(route)
+    document, hash_mark, after = url.partition("#")
+    document = _without_secrets(document)
+    if not after.startswith(("/", "!/")) and any(
+        "=" in part and _names_a_secret(part) for part in _PARAMETER_SEPARATOR.split(after)
+    ):
+        return document
+    return document + hash_mark + _without_secrets(after)
 
 
 def _without_secrets(address: str) -> str:

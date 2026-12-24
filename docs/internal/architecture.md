@@ -619,8 +619,8 @@ How it works:
    is closed, no new one takes its place, and the scan goes on with the tabs
    that are left. Without the last one the scan ends early, as if its browser
    had closed, and a note on the report says why.
-6. The crawl starts where sign-in landed, and the scope still comes from the
-   URL you typed.
+6. The crawl starts where sign-in landed, without a ticket or a token that the
+   sign-in left in the address. The scope still comes from the URL you typed.
 7. When the scan ends, `session.close()` shuts the browsers and deletes the
    temporary profile.
 
@@ -630,6 +630,10 @@ Rules that are fixed for login scans:
 - The start URL must use HTTPS and a DNS name, not an IP address,
   `localhost`, or `.local`, and every request must resolve to a public
   address. Private or loopback hosts are refused.
+- The scan opens no link whose address has a parameter that can hold a secret,
+  such as `token`, `state` or `key`: a token in a link can change something. A
+  page may load such an address by itself, as in any browser, except while
+  Axcess clicks something on it.
 - The scan cannot be resumed.
 - The AI checks, when chosen, run only on a model service on this computer
   (`_local_login_model_endpoint` in `src/audit/web/server.py`).

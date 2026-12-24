@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urlsplit
 
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer
@@ -42,6 +42,7 @@ from audit.analyzer.axe import Level as AxeLevel
 from audit.analyzer.focus import FocusProbe
 from audit.analyzer.forms import ErrorIdentificationProbe
 from audit.analyzer.interaction import InteractionProbe
+from audit.analyzer.interaction.safety import operated_by_axcess
 from audit.analyzer.keyboard import KeyboardProbe
 from audit.analyzer.markup import MarkupProbe
 from audit.analyzer.responsive import ResponsiveProbe
@@ -67,6 +68,7 @@ from audit.protected.egress import (
     ProtectedEgressPolicy,
     PublicHttpsManualAuthPolicy,
     ValidatedUrl,
+    without_secrets,
 )
 from audit.protected.handoff import (
     SessionStorage,
@@ -384,11 +386,12 @@ class _SessionRouteGuard:
         method = request.method.upper()
         # Read once: sign-in can be confirmed while the check below runs.
         state = self._state
-        validate = (
-            self._validate_scan_request
-            if state is ManualAuthState.AUTHENTICATED
-            else self._validate_setup_request
-        )
+        if state is not ManualAuthState.AUTHENTICATED:
+            validate = self._validate_setup_request
+        elif operated_by_axcess(request):
+            validate = self._validate_operated_request
+        else:
+            validate = self._validate_scan_request
         try:
             # Off the event loop: the check includes a blocking DNS lookup and
             # runs for every request the page makes. On the loop, one slow
@@ -471,6 +474,18 @@ class _SessionRouteGuard:
         # exactly that, and exactly what these audits are for. Which pages
         # the crawl visits is already decided by crawl scope; this layer does
         # not need a second, narrower opinion.
+        # Until 2026-12-24 a parameter that can hold a secret was refused here
+        # too, such as ``state`` or ``key``. Applications check their session
+        # with these, and filters use the same names. So a page showed its
+        # signed-out view, or went to ``courses?state=MI`` by itself, and then
+        # the browser's own error page was checked in its place.
+        self._policies.scan.validate_transient_auth_url(url)
+
+    def _validate_operated_request(self, *, method: str, url: str, resource_type: str) -> None:
+        # Here the page asks because Axcess clicked something. A token in an
+        # address often means that it changes something, as in
+        # ``/confirm?token=...``, so it stays refused, like a link to one
+        # (``create_shared_js_fetcher``).
         self._policies.scan.validate_url(url)
 
 
@@ -710,6 +725,10 @@ class ManualAuthenticationSession:
         land wherever the application sends them -- a different subdomain, a
         tenant host, a marketing shell -- so the check rejected sessions that
         were signed in perfectly well and there was no way past it.
+
+        Without what can be a secret in the address, such as ``?ticket=``. It
+        often works only once, and the report keeps this address. The scan may
+        not open one that has it either, so it ended without a single page.
         """
         self._require_started()
         # With the window closed, the scan starts where the kept copy says
@@ -723,7 +742,7 @@ class ManualAuthenticationSession:
         self._stop_keeping()
         self._route_guard.activate_scan_mode()
         self._state = ManualAuthState.AUTHENTICATED
-        return landed
+        return without_secrets(landed)
 
     async def switch_to_headless(self, count: int) -> tuple[Page, ...]:
         """Restore transferable login state in a new, normal headless Chromium.
@@ -970,6 +989,11 @@ class ManualAuthenticationSession:
             raise ManualAuthenticationError(
                 "Complete and verify manual sign-in before starting a protected crawl."
             )
+
+        def validate_page_url(url: str) -> str:
+            # As the browser asks the site for it: without the part after "#".
+            return self._policies.scan.validate_url(urldefrag(url).url).url
+
         return JsFetcher(
             user_agent=self._user_agent,
             axe_analyzer=axe_analyzer,
@@ -987,6 +1011,7 @@ class ManualAuthenticationSession:
             shared_context=self.context,
             shared_pages=shared_pages,
             private_context=True,
+            validate_url=validate_page_url,
             max_rendered_html_chars=max_rendered_html_chars,
             idle_timeout_ms=idle_timeout_ms,
             search_explorer=search_explorer,

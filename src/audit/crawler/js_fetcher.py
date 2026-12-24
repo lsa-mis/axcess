@@ -488,6 +488,7 @@ class JsFetcher:
         shared_pages: tuple[Page, ...] = (),
         copied_session: bool = False,
         private_context: bool = False,
+        validate_url: Callable[[str], str] | None = None,
         max_rendered_html_chars: int | None = None,
         headless: bool = True,
         minimized: bool = False,
@@ -579,6 +580,10 @@ class JsFetcher:
         # into the application log. Public crawling keeps the useful existing
         # diagnostics; the companion receives a generic FetchError instead.
         self._private_context = private_context
+        # Whether the scan may open an address, asked before the browser is. A
+        # shared (signed-in) context lets its pages load more than that by
+        # themselves (``ManualAuthenticationSession.create_shared_js_fetcher``).
+        self._validate_url = validate_url
         # Public local scans can opt into a visible browser so the auditor can
         # watch page navigation. Protected scans inject their already-headed
         # shared context and ignore this launch preference.
@@ -674,8 +679,9 @@ class JsFetcher:
     async def fetch(self, url: str, *, pace: Pace | None = None) -> FetchResult:
         """Render ``url`` with chromium and return the settled HTML.
 
-        Raises :class:`FetchError` on navigation failure or timeout, and when
-        the page stops answering (``audit.crawler.stuck_page``).
+        Raises :class:`FetchError` on navigation failure or timeout, when the
+        page stops answering (``audit.crawler.stuck_page``), and for an address
+        that ``validate_url`` refuses.
 
         A sign-in page in a tab holding a copied session is not believed until
         the other tabs show it too: the page is loaded again in each, before
@@ -684,6 +690,12 @@ class JsFetcher:
         awaited before each of these extra loads, because the caller's turn
         of the request limit covers one load.
         """
+        if self._validate_url is not None:
+            try:
+                # Off the event loop: the check includes a blocking DNS lookup.
+                await asyncio.to_thread(self._validate_url, url)
+            except ValueError as exc:
+                raise FetchError("the scan may not open this address") from exc
         asked: dict[Page, bool] = {}  # What each tab showed (``TabPool.settles``).
         while True:
             with contextlib.suppress(_AskAnotherTabError):

@@ -422,10 +422,10 @@ Once the auditor confirms sign-in, the browser switches to a public-HTTPS scan
 policy with no origin allowlist and no `GET`/`HEAD`-only rule, because a real
 application loads its data and assets from other hosts. Any method may then
 reach any public HTTPS origin, but the policy still rejects plain HTTP, URL
-userinfo, sensitive query parameters, and any host that is or resolves to a
-loopback, private, or other non-public address. The pages the crawl visits
-are limited separately: the companion follows only links that are on an
-approved target origin and inside the seed's crawl scope, and it checks each
+userinfo, and any host that is or resolves to a loopback, private, or other
+non-public address. The pages the crawl visits are limited separately: the
+companion follows only links that are on an approved target origin, inside the
+seed's crawl scope and without sensitive query parameters, and it checks each
 page's requested and final URL against the approved target origins.
 
 These checks run on each request before the browser sends it. The browser
@@ -449,11 +449,12 @@ checks it, and never keeps it, because a sign-in can leave a token there. A rout
 such as `#/projects` stays: it is a page of its own.
 
 A parameter such as `state`, `code`, `session`, `key` or `ticket` can hold a secret
-too, or just a filter, as in `/courses?state=MI`. The companion cannot tell. It
-keeps the address of such a page without the parameter, and goes on. If the sign-in
-ended on such a page, the crawl starts there, also without it. A link to such an
-address is not followed, and the report does not say so. A page whose own code moves
-the browser to one still stops the run as failed.
+too, or just a filter, as in `/courses?state=MI`. The companion cannot tell. A page
+may load such an address, or move to one, by itself, as in any browser: applications
+check their session that way. The companion keeps the address of such a page without
+the parameter. If the sign-in ended on such a page, the crawl starts there, also
+without it. A link to such an address is not followed, because a token in a link can
+change something, and the report does not say so.
 
 Downloads, service workers, and WebSockets are blocked in both phases. Popups
 are kept during sign-in, because single sign-on often opens one, and closed

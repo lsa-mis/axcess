@@ -516,9 +516,6 @@ class _ProtectedBrowserCrawler:
         # has opened it already.
         self._entry_url = work.seed_url
         if entry_url is not None:
-            # A sign-in can leave a ticket in the address, and the browser may not
-            # ask for one that has it.
-            entry_url = without_secrets(entry_url)
             landed_on = url_policy.without_anchor(entry_url)
             if self._may_open(landed_on):
                 self._entry_url = url_policy.normalize(landed_on)
