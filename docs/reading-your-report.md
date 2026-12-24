@@ -164,7 +164,8 @@ Reports stay where Axcess ran the scan, so you may get only an export.
   A ticket for an image of text has an **Outcome** too, and lists
   **Image URL**, **OCR text**, any **Suggested fix**, and each page under
   **Occurrences** (each place the image appears). A page that has the image at
-  another address lists that one too.
+  another address lists that one too. A ticket for an image in more places than
+  Jira has room for lists the first ones, and says how many more there are.
 - **The "Review locally" link** in a ticket opens only where the Axcess app
   that made the export is running, usually the analyst's computer.
 - **LSA audit report row** (one row for each issue type with a confirmed

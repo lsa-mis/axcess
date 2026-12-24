@@ -12,6 +12,7 @@ import csv
 import io
 import json
 import sqlite3
+from dataclasses import replace
 
 import pytest
 from support.rich_scan import dom_finding, seed_rich_scan
@@ -256,19 +257,47 @@ def test_what_a_person_decided_wins_over_the_group(
 
 
 def test_the_steps_never_make_a_ticket_too_long_for_jira(tmp_db: sqlite3.Connection) -> None:
-    """Jira Cloud refuses a description of more than 32,767 characters."""
+    """Jira Cloud takes 32,767 characters; 32,000 leaves room for a redacted copy."""
 
     def ticket(code_length: int) -> str:
         return _ticket(_one(tmp_db, _BUTTON_NAME, code="x" * code_length)[0])
 
-    room = 32_767 - len(ticket(1)) + 1
-    assert len(ticket(room)) == 32_767
+    room = 32_000 - len(ticket(1)) + 1
+    assert len(ticket(room)) == 32_000
     assert "How to fix it" in ticket(room)
 
     longer = ticket(room + 1)
     assert "How to fix it" not in longer
     assert "\n```\n**Rule docs:** " in longer
     assert "\n\nReview locally: http://" in longer
+
+
+def test_an_image_in_very_many_places_still_has_a_ticket_jira_takes(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """The ticket lists the places that fit, and says how many more there are."""
+    scan = collect_scan(tmp_db, seed_rich_scan(tmp_db))
+    image = next(finding for finding in scan.findings if finding.occurrences)
+
+    def ticket(places: int) -> str:
+        placed = replace(image, occurrences=image.occurrences[:1] * places)
+        csv_text = render_jira_csv(replace(scan, findings=[placed], a11y_findings=[]))
+        (row,) = csv.DictReader(io.StringIO(csv_text, newline=""))
+        return row["Description"]
+
+    one_place = len(ticket(2)) - len(ticket(1))
+    fit = 1 + (32_000 - len(ticket(1))) // one_place
+    everything = ticket(fit).split("**Occurrences:**\n")[1].split("\n")
+    assert len(everything) == fit + 2  # and an empty line, and the link
+    assert "more that do not fit" not in ticket(fit)
+
+    for places in (fit + 1, 10 * fit):
+        text = ticket(places)
+        assert 32_000 - 2 * one_place < len(text) <= 32_000
+        *listed, rest, empty, link = text.split("**Occurrences:**\n")[1].split("\n")
+        assert set(listed) == {everything[0]}
+        assert rest.startswith(f"  - and {places - len(listed):,} more that do not fit in a Jira")
+        assert (empty, link) == ("", f"Review locally: {image.ui_url}")
 
 
 def test_an_images_ticket_says_how_sure_and_keeps_its_own_fix(tmp_db: sqlite3.Connection) -> None:

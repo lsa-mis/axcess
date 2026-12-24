@@ -169,6 +169,8 @@ merge.
   result that axe could not decide a failure. The CSV has both in two new
   last columns, `how_sure` and `how_to_fix`, and the JSON in two new fields,
   `review_lane` and `how_to_fix`.
+- The Jira ticket for an image on hundreds of pages was longer than Jira takes.
+  It now lists the pages that fit, and says how many more there are.
 - A new look for the whole app. Cards float on a softly tinted page with wide,
   faint shadows instead of grey outlines. Page titles are larger and bolder,
   and report numbers are bolder. Buttons have a quiet fill and no outline, and
