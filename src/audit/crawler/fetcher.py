@@ -205,7 +205,12 @@ class FetchResult:
         return self.sent_hash or hashlib.sha256(self.body).hexdigest()
 
     def in_utf_8(self) -> FetchResult:
-        """This answer as a scan keeps it: a page in UTF-8, like the copy a browser gives."""
+        """This answer as a scan keeps it: a page in UTF-8, like the copy a browser gives.
+
+        It can be longer than ``max_body_bytes``, which counts what the server
+        sent: a letter of one byte there can take three here. It is not cut a
+        second time, or a long page would lose its end.
+        """
         if not self.is_html:
             return self
         body = as_utf_8(self.body, self.content_type)

@@ -153,6 +153,23 @@ async def test_fetch_truncates_oversized_body() -> None:
     assert len(result.body) == 1000
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [100, 507])
+@respx.mock
+async def test_the_size_limit_counts_what_the_server_sent(limit: int) -> None:
+    """In UTF-8 this page takes 1,007 bytes. At a limit of 507 it still keeps its end."""
+    page = "<p>" + "\u00e9" * 500 + "</p>"
+    sent = page.encode("cp1252")
+    assert len(sent) == 507
+    headers = {"content-type": "text/html; charset=windows-1252"}
+    respx.get("https://example.com/").mock(
+        return_value=httpx.Response(200, content=sent, headers=headers)
+    )
+    async with httpx.AsyncClient() as client:
+        result = await StaticFetcher(client, max_body_bytes=limit).fetch("https://example.com/")
+    assert result.body == page[:limit].encode()
+
+
 def test_parse_retry_after_none() -> None:
     assert _parse_retry_after(None) is None
     assert _parse_retry_after("") is None
