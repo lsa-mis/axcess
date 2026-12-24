@@ -3629,8 +3629,12 @@ def create_app(
 
         They are not in the issue type's details. Those take up to 3 seconds on a
         large report, and the screens that show them have no use for this list.
+
+        A protected report keeps no reviews, so it has none. It is not refused:
+        `axcess issue show` reads this first, and shows the details for its owner.
         """
-        with get_conn() as conn, _saving_reviews(conn, scan_id):
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
             confirmed = confirmed_problems(conn, scan_id, issue_key)
         return ConfirmedProblemsResponse(
             confirmed=to_choose_from(confirmed), total_confirmed=len(confirmed)

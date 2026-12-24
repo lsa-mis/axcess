@@ -151,7 +151,7 @@ def test_a_pages_reviews_can_be_read_without_its_evidence(
 
 
 def test_the_confirmed_problems_are_read_without_the_rest(
-    client: TestClient, seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+    client: TestClient, seeded_db: tuple[Path, Path, int]
 ) -> None:
     """The page inspector asks for them each time it lists them. The issue type's details
     take up to 3 seconds on a large report, and more when they had this list too."""
@@ -174,8 +174,6 @@ def test_the_confirmed_problems_are_read_without_the_rest(
     assert read(scan_id, "axe:link-name").json() == nothing
     assert read(_another_report(db_path)).json() == nothing
     assert read(99999).status_code == 404
-    monkeypatch.setattr(server, "_get_protected_scan_compat", lambda conn, scan_id: object())
-    assert read(scan_id).status_code == 403
 
 
 def test_the_answer_no_and_the_status_not_a_problem_are_one_fact(
