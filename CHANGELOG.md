@@ -739,7 +739,8 @@ merge.
 - Hosted Axcess behind a sign-in proxy: a scan no longer opens links that sign out,
   delete or remove something. It did so as the person who had signed in. It also
   leaves out links to documents, such as PDF and Word files. A sign-out link or a
-  Word file ended the whole scan. All other scans left these links out already.
+  Word file ended the whole scan. All other scans left these links out already. If
+  the sign-in ends on such a page, the scan starts from the website address instead.
 - Hosted Axcess behind a sign-in proxy: one page that is too large, or a missing
   local AI service, no longer ends the whole scan as failed. The scan goes on
   without it. Axcess keeps a note of the reason, now also for a page that crashed

@@ -108,6 +108,7 @@ COURSE = f"{SITE}/course/"
 LINKS = {
     "reports": None,
     "logout": "blocklist",
+    "login?next=/logout": "blocklist",
     "users/7/delete": "blocklist",
     "#/items/7/remove": "blocklist",
     "syllabus.docx": "document",
@@ -122,18 +123,47 @@ def test_why_a_scan_does_not_open_a_link(link: str, why: str | None) -> None:
     assert link_refusal(urljoin(COURSE, link), build_scope(COURSE)) == why
 
 
+def _hosted_scan(landed_on: str | None = None, **config: list[str]) -> _ProtectedBrowserCrawler:
+    """The scan that a companion makes, without its browser and its service."""
+    work = SimpleNamespace(
+        seed_url=COURSE, approved_target_origins=(SITE,), config=config, index_hmac_key="0" * 64
+    )
+    nothing = cast(Any, None)
+    scan = _ProtectedBrowserCrawler(
+        session=nothing, work=cast(Any, work), client=nothing, entry_url=landed_on
+    )
+    scan._target_policy = ProtectedEgressPolicy((SITE,), resolver=lambda _host: ("8.8.8.8",))
+    return scan
+
+
+def _links(*names: str) -> bytes:
+    return "".join(f'<a href="{name}">Go</a>' for name in names).encode()
+
+
 def test_a_hosted_sign_in_scan_opens_only_what_that_rule_lets_through() -> None:
     """Until 2026-12-24 its companion looked at the area of the site only. So it
     signed itself out, and opened delete links as the person who had signed in."""
-    work = SimpleNamespace(
-        seed_url=COURSE, approved_target_origins=(SITE,), config={}, index_hmac_key="0" * 64
-    )
-    nothing = cast(Any, None)
-    crawler = _ProtectedBrowserCrawler(session=nothing, work=cast(Any, work), client=nothing)
-    crawler._target_policy = ProtectedEgressPolicy((SITE,), resolver=lambda _host: ("8.8.8.8",))
+    assert _hosted_scan()._child_urls(_links(*LINKS), COURSE) == (f"{COURSE}reports",)
 
-    page = "".join(f'<a href="{link}">Go</a>' for link in LINKS).encode()
-    assert crawler._child_urls(page, COURSE) == (f"{COURSE}reports",)
+
+@pytest.mark.parametrize(("link", "why"), LINKS.items())
+def test_a_hosted_sign_in_scan_starts_only_where_that_rule_lets_it(
+    link: str, why: str | None
+) -> None:
+    """The auditor can be on any page when they press Enter. The scan started
+    there, so it opened a delete page once more."""
+    landed_on = urljoin(COURSE, link)
+    assert _hosted_scan(landed_on)._entry_url == (landed_on if why is None else COURSE)
+
+
+def test_the_service_can_add_to_what_a_hosted_scan_leaves_out_but_not_take_away() -> None:
+    page = _links("archive/7", "admin/users", "logout", "reports")
+
+    more = _hosted_scan(blocked_url_patterns=["/archive"], excluded_scopes=[f"{COURSE}admin"])
+    assert more._child_urls(page, COURSE) == (f"{COURSE}reports",)
+
+    fewer = _hosted_scan(blocked_url_patterns=[], excluded_scopes=[])
+    assert f"{COURSE}logout" not in fewer._child_urls(page, COURSE)
 
 
 # --------------------------------------------------------------- auth walls

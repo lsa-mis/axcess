@@ -492,18 +492,25 @@ class _ProtectedBrowserCrawler:
         self._client = client
         self._target_policy = ProtectedEgressPolicy(work.approved_target_origins)
         self._scope = url_policy.build_scope(url_policy.normalize_seed_url(work.seed_url))
+        # The service can add to what the scan leaves out. It cannot take the
+        # usual words away: this browser is signed in as the auditor.
+        self._blocked_patterns = (
+            *url_policy.DEFAULT_BLOCKED_URL_PATTERNS,
+            *_config_texts(work.config, "blocked_url_patterns"),
+        )
+        self._excluded_scopes = _config_texts(work.config, "excluded_scopes")
         # Where sign-in actually landed. Scope above stays anchored to the
         # work spec's seed, the auditor's approved area does not move
         # because an identity provider redirected somewhere deeper, but the
         # crawl starts from the signed-in page rather than re-fetching a seed
-        # that is often the sign-in form itself. Out-of-scope landings fall
-        # back to the seed, since every URL is scope-checked again below and
-        # an out-of-scope entry would yield a zero-page scan.
+        # that is often the sign-in form itself. It starts from the seed after
+        # all if it leaves out links to the landed page: out of scope, that page
+        # would yield a zero-page scan, and a delete page would be opened again.
+        # The seed is not checked. The auditor chose it, and the sign-in window
+        # has opened it already.
         self._entry_url = work.seed_url
-        if entry_url is not None:
-            candidate = url_policy.normalize(entry_url)
-            if url_policy.is_in_scope(candidate, self._scope, allow_subdomains=False):
-                self._entry_url = candidate
+        if entry_url is not None and self._may_open(entry_url):
+            self._entry_url = url_policy.normalize(entry_url)
         self._max_pages = min(_config_int(work.config, "max_pages", 100), _MAX_PAGES)
         self._max_depth = min(_config_int(work.config, "max_depth", 10), _MAX_DEPTH)
         self._seconds_between_pages = 1.0 / _config_float(work.config, "rps", 1.0)
@@ -768,6 +775,16 @@ class _ProtectedBrowserCrawler:
         await client.__aenter__()
         return client
 
+    def _may_open(self, url: str) -> bool:
+        """Whether the scan opens this address, by the rule of the app's own scans."""
+        refusal = url_policy.link_refusal(
+            url,
+            self._scope,
+            blocked_patterns=self._blocked_patterns,
+            excluded_scopes=self._excluded_scopes,
+        )
+        return refusal is None
+
     def _child_urls(self, body: bytes, base_url: str) -> Iterable[str]:
         try:
             tree = HTMLParser(body)
@@ -782,7 +799,7 @@ class _ProtectedBrowserCrawler:
                 candidate = self._target_policy.validate_page_url(urljoin(base_url, href)).url
             except (EgressViolation, ValueError):
                 continue
-            if url_policy.link_refusal(candidate, self._scope) is None:
+            if self._may_open(candidate):
                 children.append(candidate)
         return tuple(children)
 
@@ -1326,6 +1343,11 @@ def _config_float(config: dict[str, Any], key: str, default: float) -> float:
 def _config_text(config: dict[str, Any], key: str, default: str) -> str:
     value = config.get(key, default)
     return value if isinstance(value, str) and value else default
+
+
+def _config_texts(config: dict[str, Any], key: str) -> tuple[str, ...]:
+    value = config.get(key)
+    return tuple(text for text in value if isinstance(text, str)) if isinstance(value, list) else ()
 
 
 def _config_level(config: dict[str, Any]) -> Literal["A", "AA", "AAA"]:
