@@ -1230,7 +1230,9 @@ export default function InspectorRoute() {
   // say what it is. They are asked for on their own, and again each time the list
   // of them opens, since another window can have changed them. The issue type's
   // details do not have them: those take up to 3 seconds on a large report, and a
-  // late answer would move the list under a press.
+  // late answer would move the list under a press. When they cannot be loaded
+  // again, the list says so itself, beside the ones it had. So they are not among
+  // the queries that one notice speaks for (hooks/reportRefresh.ts).
   const reviewedType = currentFindings[0]?.issue_key ?? issueKey ?? null;
   const confirmedKey = ["confirmed-problems", scan, reviewedType];
   const confirmed = useQuery({

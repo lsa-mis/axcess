@@ -73,6 +73,7 @@ from audit.labels import (
 from audit.markdown_text import tags_as_text
 from audit.occurrence_reviews import ScanReviews
 from audit.repeat_groups import TEXT_IN_IMAGE
+from audit.synthesizer.alt_compare import text_shown
 from audit.typed_text import typed_findings, typed_images
 from audit.web import issues as issues_mod
 from audit.web.image_inventory import SavedImage, images_on_page
@@ -1768,6 +1769,7 @@ def _locations_for_ids(
                    i.blob_path AS image_file,
                    pi.above_fold AS above_fold, pi.position AS position,
                    pi.id AS page_image_id, pi.alt_text AS alt_text,
+                   pi.context_snippet AS snippet, i.has_svg_text AS drawing,
                    {TEXT_IN_IMAGE} AS text_in_image,
                    f.id AS finding_id, f.status AS status
               FROM findings f
@@ -1782,7 +1784,8 @@ def _locations_for_ids(
         typed = typed_images(conn, [int(r["page_image_id"]) for r in db_rows])
         for r in db_rows:
             pos = r["position"]
-            says = [str(r[name] or "") for name in ("alt_text", "text_in_image")]
+            shown = text_shown(r["text_in_image"], r["snippet"], drawing=bool(r["drawing"]))
+            says = [str(r["alt_text"] or ""), shown]
             if redact:
                 says = [redact_field(text) for text in says]
             locations.append(

@@ -56,7 +56,9 @@ from audit.analyzer.forms.base import RULE_LEGACY, RULE_UNCLEAR
 from audit.db.schema import has_column
 from audit.element_words import element_title, image_title, tag_and_classes
 from audit.logging import get_logger
+from audit.synthesizer.alt_compare import text_shown
 from audit.typed_text import typed_findings, typed_images
+from audit.web import a11y_queries
 from audit.web.image_findings_queries import issue_keys_for_images
 
 log = get_logger(__name__)
@@ -118,17 +120,6 @@ class ConfirmedProblem:
     repeats: Mapping[int, int] = field(default_factory=dict)
 
 
-def finding_issue_key(finding: Mapping[str, Any]) -> str:
-    """The issue type of a rule-check occurrence, as the Issues page keys it."""
-    pipeline, rule = str(finding["pipeline"] or "axe"), str(finding["rule_id"])
-    outcome = finding["engine_outcome"] or "failed"
-    if pipeline == "alfa":
-        return f"alfa:{rule}:{outcome}"
-    if pipeline == "axe" and outcome == "cant_tell":
-        return f"axe:{rule}:cant_tell"
-    return f"{pipeline}:{rule.removeprefix('semantic:') if pipeline == 'semantic' else rule}"
-
-
 def load_facts(
     conn: sqlite3.Connection,
     scan_id: int,
@@ -161,8 +152,8 @@ def load_facts(
         return findings, {}
     placed = conn.execute(
         f"""
-        SELECT pi.id, pi.image_id, pi.alt_text, i.content_hash,
-               {TEXT_IN_IMAGE} AS text_in_image
+        SELECT pi.id, pi.image_id, pi.alt_text, pi.context_snippet, i.content_hash,
+               i.has_svg_text, {TEXT_IN_IMAGE} AS text_in_image
           FROM page_images pi
           JOIN pages p ON p.id = pi.page_id
           JOIN images i ON i.id = pi.image_id
@@ -175,19 +166,20 @@ def load_facts(
     images = {}
     for row in placed:
         key = keys.get(int(row["image_id"]))
+        drawing = bool(row["has_svg_text"])
+        shown = text_shown(row["text_in_image"], row["context_snippet"], drawing=drawing)
+        title = image_title(row["alt_text"], shown, typed=row["id"] in typed)
         images[int(row["id"])] = Facts(
             issue_key=key,
             kind=_kind(key, str(row["content_hash"])),
             colors=None,
-            words=image_title(row["alt_text"], row["text_in_image"], typed=row["id"] in typed)
-            if words
-            else "",
+            words=title if words else "",
         )
     return findings, images
 
 
 def _finding_facts(row: Mapping[str, Any], *, words: bool, typed: bool) -> Facts:
-    key = finding_issue_key(row)
+    key = a11y_queries.issue_key(row["pipeline"], row["rule_id"], row["engine_outcome"])
     selector, snippet = str(row["target_selector"] or ""), str(row["html_snippet"] or "")
     message = " ".join(str(row["failure_summary"] or "").split())
     measured = _COLORS.search(message)

@@ -83,7 +83,7 @@ from audit.exports.lsa_report import (
 )
 from audit.exports.pictures import small_copy
 from audit.exports.redaction import redact_export, scan_locators
-from audit.occurrence_reviews import save_review, set_status
+from audit.occurrence_reviews import Decision, save_review, set_status
 from audit.synthesizer.findings import synthesize_findings
 from audit.web import image_inventory, issues
 from audit.web.export_readiness import PublicExportReadiness, label_draft_export
@@ -1895,6 +1895,41 @@ def test_an_image_is_listed_where_a_person_reported_it(tmp_db: sqlite3.Connectio
     assert place[REVIEWER_NOTES] == "The banner has no alt text."
     # Four places in all: twice on the first page, once on the other two.
     assert (place["occurrences_to_report"], place["occurrences_not_checked"]) == (1, 3)
+
+
+@pytest.mark.parametrize(
+    ("change", "words"),
+    [
+        ("", "SALE ENDS FRIDAY"),
+        ("UPDATE images SET has_svg_text = 1; DELETE FROM analyses", "Sale"),
+    ],
+    ids=["a picture", "a drawing in the page code"],
+)
+def test_an_image_with_repeats_is_named_by_the_text_it_shows(
+    tmp_db: sqlite3.Connection, change: str, words: str
+) -> None:
+    """What was read in it. Nothing reads a drawing, whose text the scan saved."""
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 2)
+    tmp_db.executescript(change)
+    first, *others = tmp_db.execute("SELECT id, page_id FROM page_images ORDER BY id").fetchall()
+
+    def save(place: sqlite3.Row, decision: Decision, repeat_of: int | None = None) -> int:
+        return save_review(
+            tmp_db,
+            scan_id=scan_id,
+            page_id=int(place["page_id"]),
+            a11y_finding_ids=[],
+            page_image_ids=[int(place["id"])],
+            decision=decision,
+            notes=None,
+            repeat_of=repeat_of,
+        ).id
+
+    problem = save(first, "report")
+    for other in others:
+        save(other, "repeat", problem)
+    [row] = _overview(_book(_render(tmp_db, scan_id)))
+    assert f"\n“{words}”, 2 repeats\n" in row["Page Link / Locations"]
 
 
 def test_an_image_issue_types_sheet_has_image_columns(tmp_db: sqlite3.Connection) -> None:

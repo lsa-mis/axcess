@@ -42,12 +42,11 @@ from audit.occurrence_reviews import (
 from audit.repeat_groups import (
     ConfirmedProblem,
     confirmed_problems,
-    finding_issue_key,
     load_facts,
     to_choose_from,
     with_words,
 )
-from audit.web import issues
+from audit.web import a11y_queries, issues
 
 MIGRATIONS = Path(__file__).parents[2] / "src/audit/db/migrations"
 CONTRAST = "axe:color-contrast"
@@ -336,7 +335,6 @@ def test_each_occurrence_has_the_issue_type_the_issues_page_counts_it_in(
 @pytest.mark.parametrize(
     ("pipeline", "rule", "outcome", "key"),
     [
-        (None, "region", None, "axe:region"),
         ("axe", "region", "failed", "axe:region"),
         ("axe", "region", "cant_tell", "axe:region:cant_tell"),
         ("alfa", "sia-r2", "failed", "alfa:sia-r2:failed"),
@@ -345,11 +343,10 @@ def test_each_occurrence_has_the_issue_type_the_issues_page_counts_it_in(
         ("keyboard", "keyboard-trap", "failed", "keyboard:keyboard-trap"),
     ],
 )
-def test_the_key_of_an_issue_type(
-    pipeline: str | None, rule: str, outcome: str | None, key: str
-) -> None:
-    finding = {"pipeline": pipeline, "rule_id": rule, "engine_outcome": outcome}
-    assert finding_issue_key(finding) == key
+def test_the_key_of_an_issue_type(pipeline: str, rule: str, outcome: str, key: str) -> None:
+    """For one occurrence, and for the group that Issues has it in."""
+    for said in (outcome, a11y_queries.outcome_group(pipeline, outcome)):
+        assert a11y_queries.issue_key(pipeline, rule, said) == key
 
 
 def test_facts_are_of_one_report(tmp_db: sqlite3.Connection) -> None:

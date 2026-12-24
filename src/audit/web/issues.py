@@ -52,6 +52,7 @@ from audit.logging import get_logger
 from audit.occurrence_reviews import OccurrenceReview, reviews_for_scan
 from audit.wcag_version import WcagVersion, stored_wcag_version
 from audit.web import a11y_queries, image_findings_queries
+from audit.web.a11y_queries import AXE_CANT_TELL_SUFFIX
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
 
 log = get_logger(__name__)
@@ -497,11 +498,6 @@ def filter_and_sort(
 
     return _sort_rows(rows, sort)
 
-
-#: The suffix on an axe issue key whose occurrences axe could not decide
-#: ("needs review", axe's ``incomplete``): ``axe:color-contrast:cant_tell``.
-#: An axe failure keeps the bare ``axe:<rule>`` key it always had.
-AXE_CANT_TELL_SUFFIX = ":cant_tell"
 
 #: The words a "could not decide" title ends with, the same as an Alfa
 #: cantTell issue's, so one idea has one phrase in the report.
@@ -1104,7 +1100,12 @@ def _count_issues(conn: sqlite3.Connection, scan_id: int) -> tuple[IssueCount, .
         summaries.add(row["failure_summary"])
     return (
         *(
-            IssueCount(group[0], _issue_key(*group), _review_lane(*group, summaries), len(elements))
+            IssueCount(
+                group[0],
+                a11y_queries.issue_key(*group),
+                _review_lane(*group, summaries),
+                len(elements),
+            )
             for group, (elements, summaries) in groups.items()
         ),
         # Images are few. The rules, left out here, give a row its texts, not its count.
@@ -1347,7 +1348,7 @@ def _axe_issue_rows(
             status = str(finding["status"])
             reported_statuses[status] = reported_statuses.get(status, 0) + 1
         outcome_group = g.get("outcome_group")
-        issue_key = _issue_key(pipeline, raw_rule_id, outcome_group)
+        issue_key = a11y_queries.issue_key(pipeline, raw_rule_id, outcome_group)
         review_lane = _review_lane(
             pipeline, raw_rule_id, outcome_group, (f.get("failure_summary") for f in finding_rows)
         )
@@ -1732,17 +1733,6 @@ def _axe_issue_rows(
             )
         )
     return out
-
-
-def _issue_key(pipeline: str, rule_id: str, outcome_group: str | None) -> str:
-    """The Issues key of one of a rule's groups (``a11y_queries.outcome_group``)."""
-    if pipeline == "semantic":
-        return f"semantic:{rule_id.removeprefix('semantic:')}"
-    if pipeline == "alfa":
-        return f"alfa:{rule_id}:{outcome_group or 'failed'}"
-    if pipeline == "axe" and outcome_group == "cant_tell":
-        return f"axe:{rule_id}{AXE_CANT_TELL_SUFFIX}"
-    return f"{pipeline}:{rule_id}"
 
 
 def _review_lane(

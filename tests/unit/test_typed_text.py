@@ -394,6 +394,9 @@ def test_an_image_keeps_its_name_where_nothing_says_that_somebody_put_it_there(
         assert _image_titles(tmp_db, code, copy) == [SAYS]
     sign = '<img src="/a.png">'
     assert _image_titles(tmp_db, sign, sign, read="OPEN  9 TO 5") == ["OPEN 9 TO 5"]
+    # Nothing reads a drawing. The scan saved its text.
+    drawing = "<svg><text>In May</text></svg>"
+    assert _image_titles(tmp_db, drawing, drawing) == ["In May"]
 
 
 def test_a_page_state_has_a_copy_of_its_own(tmp_db: sqlite3.Connection) -> None:
