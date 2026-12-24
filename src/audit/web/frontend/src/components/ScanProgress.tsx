@@ -97,13 +97,10 @@ export default function ScanProgressView({
   const share = checkedShare(progress, scan.coverage.page_limit);
   const percent = share.percent;
   const checks = scan.methods_used.filter((method) => method.enabled && method.key in CHECK_NAME);
-  // The pages table's columns: those checks, then the document check. It is
-  // not one of the report's methods (it fills the Documents tab, not
-  // Issues), so its column comes from the pages' own records: a scan that
-  // looks for documents marks "documents" on each page it reads.
+  // The pages table's columns: those checks, in the report's order.
   const rows = pageRows(progress);
-  const documents = rows.some((row) => "documents" in row.checks);
-  const columns = [...checks.map((method) => method.key), ...(documents ? ["documents"] : [])];
+  const columns = checks.map((method) => method.key);
+  const documents = columns.includes("documents");
   const site = siteLabel(scan.seed_url);
 
   return (

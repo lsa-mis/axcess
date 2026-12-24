@@ -27,6 +27,7 @@ from xml.etree.ElementTree import Element
 import httpx
 from defusedxml import ElementTree as defused_et  # noqa: N813
 
+from audit.crawler.fetcher import REQUEST_FAILED
 from audit.logging import get_logger
 
 log = get_logger(__name__)
@@ -137,7 +138,7 @@ async def urls_from_sitemap(
         content = await _get_sitemap(
             client, sitemap_url, same_host_only=same_host_only, throttle=throttle
         )
-    except httpx.HTTPError as exc:
+    except REQUEST_FAILED as exc:
         log.warning("sitemap.fetch_failed", url=sitemap_url, error=str(exc))
         return []
     if not content:
@@ -191,7 +192,10 @@ def _loc_text(elem: Element) -> str | None:
 
 
 def _same_host(url: str, other: str) -> bool:
-    a, b = urlsplit(url), urlsplit(other)
+    try:
+        a, b = urlsplit(url), urlsplit(other)
+    except ValueError:  # cannot be read, such as "https://[your-domain]/sitemap.xml"
+        return False
     return (
         a.scheme in ("http", "https") and (a.hostname or "").lower() == (b.hostname or "").lower()
     )

@@ -12,11 +12,12 @@ from audit.analyzer.visual.base import (
     RULE_MOTION_NO_PAUSE,
     VisualFinding,
 )
-from audit.analyzer.visual.probe import VisualProbe
+from audit.analyzer.visual.probe import VisualProbe, VisualResult
 
 __all__ = [
     "RULE_MEANINGFUL_SEQUENCE",
     "RULE_MOTION_NO_PAUSE",
     "VisualFinding",
     "VisualProbe",
+    "VisualResult",
 ]

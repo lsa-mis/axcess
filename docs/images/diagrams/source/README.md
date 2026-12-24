@@ -34,12 +34,9 @@ together.
 4. If the change affects what a diagram shows, update its alt text everywhere
    the image is used. There is no separate alt text file: run
    `git grep -n "report-groups.png"` (with your PNG's name) to find every use,
-   including the root `README.md`. The site keeps the report groups alt text in
-   `REPORT_GROUPS_ALT` and the login scan and privacy alt text inline, all in
-   `site/build.py`.
-5. For the report groups, login scan, and privacy diagrams, copy the new PNG
-   into `site/assets/diagrams/`, update its pixel size in `DIAGRAM_SIZES` in
-   `site/build.py` if it changed, and run `make site`.
+   including the root `README.md`.
+5. For the report groups diagram, copy the new PNG into
+   `site/public/diagrams/`, where the site's guides load it from.
 
 | PNG | Artboard |
 | --- | --- |

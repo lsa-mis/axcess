@@ -2503,9 +2503,9 @@ def test_a_report_with_no_results(tmp_db: sqlite3.Connection) -> None:
     assert table.ref == f"A{_HEADER_ROW}:K{_HEADER_ROW + EMPTY_ROWS}"
     block = ws["A1"].value
     assert "That does not show the site meets WCAG." in block
-    # A scan that opened no browser says so (New scan's "Fast scan without a
-    # browser").
-    assert "fast scan without a browser" in block
+    # Its one page was read without a browser. test_exports_its_review.py has
+    # the other ways, for both Excel files.
+    assert block.startswith("Axcess scan, WCAG 2.2 AA, without a browser\n\n")
     agent = book[labels.LSA_SHEET_AGENT]
     assert agent.max_row == 1 and not agent.tables
     facts = dict(_about(book))

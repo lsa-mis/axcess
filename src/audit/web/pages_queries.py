@@ -31,6 +31,7 @@ scan exists; this module returns an empty list for a scan with no pages.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from typing import Literal
 
@@ -116,6 +117,46 @@ def load_result(status_code: int | None) -> LoadResult:
     if status_code >= 400:
         return "error_status"
     return "loaded"
+
+
+def opened_in_browser(conn: sqlite3.Connection, scan_id: int) -> int:
+    """How many of the pages ``scan_id`` visited its browser opened.
+
+    "What was checked" and the two Excel files both say it. ``render_mode`` is
+    not enough: it is how the scan tried to read a page. A sign-in scan has only
+    its browser, so a page that did not load there is 'js' too.
+    """
+    (opened,) = conn.execute(
+        "SELECT COUNT(*) FROM pages "
+        "WHERE scan_id = ? AND render_mode = 'js' AND status_code IS NOT NULL",
+        (scan_id,),
+    ).fetchone()
+    return int(opened)
+
+
+def read_without_browser(conn: sqlite3.Connection, scan_id: int) -> int:
+    """How many pages ``scan_id`` read that its browser did not open.
+
+    A file the scan fetched, such as a PDF or a photo, is not a page. A scan
+    does not save which one it got. A missing title and saved code do not say
+    it: a page can have no title, and its code may not be kept. So a file is
+    known by its address, as in the crawl, or by the report's documents. What
+    neither knows counts as a page, because the Excel files must not claim a
+    browser for a page that had none.
+    """
+    # Here, because it loads the browser library, which nothing else here needs.
+    from audit.crawler.orchestrator import _is_document_url
+
+    files: set[str] = set()
+    with contextlib.suppress(sqlite3.OperationalError):  # A database before migration 0039.
+        listed = conn.execute("SELECT url FROM linked_files WHERE scan_id = ?", (scan_id,))
+        files = {str(url) for (url,) in listed}
+    read = conn.execute(
+        "SELECT url_normalized FROM pages "
+        "WHERE scan_id = ? AND render_mode = 'static' AND status_code IS NOT NULL",
+        (scan_id,),
+    )
+    return sum(_is_document_url(url) and url not in files for (url,) in read)
 
 
 def list_scan_pages(

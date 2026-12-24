@@ -67,6 +67,7 @@ from audit.labels import (
     PAGE_CHECK_TYPES,
     REVIEW_LANE_LABELS,
 )
+from audit.markdown_text import tags_as_text
 from audit.occurrence_reviews import ScanReviews
 from audit.web import issues as issues_mod
 from audit.web.image_inventory import SavedImage, images_on_page
@@ -501,51 +502,52 @@ def _project_row_for_statuses(
     for finding_id in selected_ids:
         status = status_by_id[finding_id]
         selected_summary[status] = selected_summary.get(status, 0) + 1
-    occurrence_count, page_count = _projected_scope_counts(conn, row.pipeline, selected_ids)
+    by_page = _occurrences_by_page(conn, row.pipeline, selected_ids)
+    occurrence_count = sum(by_page.values())
     high_confidence_occurrences = min(int(row.high_confidence_occurrence_count), occurrence_count)
     return replace(
         row,
         finding_ids=selected_ids,
         status_summary=selected_summary,
         occurrence_count=occurrence_count,
-        page_count=page_count,
+        page_count=len(by_page),
         high_confidence_occurrence_count=high_confidence_occurrences,
     )
 
 
-def _projected_scope_counts(
+def _occurrences_by_page(
     conn: sqlite3.Connection,
     pipeline: str,
     finding_ids: tuple[int, ...],
-) -> tuple[int, int]:
-    """Return occurrence/page counts for one status-filtered finding subset."""
+) -> dict[int, int]:
+    """How many occurrences of these findings each page has, by ``pages.id``.
 
-    finding_ids_json = json.dumps(finding_ids)
+    An image has one occurrence at every place it is in on this scan's pages.
+    """
+
     if pipeline == "image":
-        result = conn.execute(
+        rows = conn.execute(
             """
-            SELECT COUNT(*) AS occurrence_count,
-                   COUNT(DISTINCT p.id) AS page_count
+            SELECT p.id AS page_id, COUNT(*) AS occurrence_count
               FROM findings f
               JOIN page_images pi ON pi.image_id = f.image_id
               JOIN pages p ON p.id = pi.page_id AND p.scan_id = f.scan_id
              WHERE f.id IN (SELECT value FROM json_each(?))
+             GROUP BY p.id
             """,
-            (finding_ids_json,),
-        ).fetchone()
+            (json.dumps(finding_ids),),
+        )
     else:
-        result = conn.execute(
+        rows = conn.execute(
             """
-            SELECT COUNT(*) AS occurrence_count,
-                   COUNT(DISTINCT page_id) AS page_count
+            SELECT page_id, COUNT(*) AS occurrence_count
               FROM page_a11y_findings
              WHERE id IN (SELECT value FROM json_each(?))
+             GROUP BY page_id
             """,
-            (finding_ids_json,),
-        ).fetchone()
-    if result is None:  # pragma: no cover - aggregate SELECT always returns one row
-        return (0, 0)
-    return (int(result["occurrence_count"] or 0), int(result["page_count"] or 0))
+            (json.dumps(finding_ids),),
+        )
+    return {int(row["page_id"]): int(row["occurrence_count"]) for row in rows}
 
 
 def build_audit_cards(
@@ -620,7 +622,7 @@ def render_audit_report(
     if expert_record["exists"]:
         lines.extend(_expert_evaluation_record(conn, scan.id, expert_record))
         lines.append("")
-    lines.extend(_page_hotspots(conn, scan, cards))
+    lines.extend(_page_hotspots(conn, cards))
     lines.append("")
     lines.extend(_worklist_by_owner(cards))
     lines.append("")
@@ -652,7 +654,7 @@ def render_audit_report(
         "evaluation."
     )
     lines.append("")
-    return "\n".join(lines)
+    return tags_as_text("\n".join(lines))
 
 
 def _expert_evaluation_record(
@@ -1133,7 +1135,7 @@ def _wcag_coverage_matrix() -> list[str]:
     for c in covered:
         lines.append(
             f"| {c.sc} | {c.name} | {c.level} | {lbl[c.method]} "
-            f"| {_clean(c.automated_check)} | {_clean(c.manual_check)} |"
+            f"| {_clean(_strip_html(c.automated_check))} | {_clean(_strip_html(c.manual_check))} |"
         )
     lines.append("")
 
@@ -1147,7 +1149,7 @@ def _wcag_coverage_matrix() -> list[str]:
     lines.append("| SC | Criterion | Lvl | What to test |")
     lines.append("|---|---|---|---|")
     for c in manual:
-        lines.append(f"| {c.sc} | {c.name} | {c.level} | {_clean(c.manual_check)} |")
+        lines.append(f"| {c.sc} | {c.name} | {c.level} | {_clean(_strip_html(c.manual_check))} |")
     return lines
 
 
@@ -1161,15 +1163,16 @@ def _clean(text: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _page_hotspots(
-    conn: sqlite3.Connection,
-    scan: ExportScan,
-    cards: list[AuditCard],
-) -> list[str]:
-    """Top pages ranked by a severity-weighted count of open findings.
+def _page_hotspots(conn: sqlite3.Connection, cards: list[AuditCard]) -> list[str]:
+    """Top pages ranked by a severity-weighted count of open occurrences.
 
     Lets a team that can only touch a few pages this sprint pick the
     ones where a fix clears the most (and the most severe) issues.
+
+    It counts every open occurrence of every card, not the few places a card
+    lists (``MAX_LOCATIONS_PER_CARD``). Counted from those, a page with
+    hundreds of occurrences lost to one with three that each happened to be
+    first in a card.
     """
     lines = ["## Page hotspots", ""]
     if not cards:
@@ -1177,42 +1180,53 @@ def _page_hotspots(
         return lines
 
     # Weight by severity so one critical outranks several minors.
-    weight = {"Critical": 4.0, "Serious": 3.0, "Moderate": 2.0, "Minor": 1.0}
-    page_score: dict[str, float] = {}
-    page_issue_count: dict[str, int] = {}
-    page_title_for: dict[str, str | None] = {}
+    weight = {"Critical": 4, "Serious": 3, "Moderate": 2, "Minor": 1}
+    load: dict[int, int] = {}
+    occurrences: dict[int, int] = {}
     for card in cards:
-        w = weight.get(card.severity, 1.0)
-        for loc in card.locations:
-            url = loc.page_url or "(unknown)"
-            page_score[url] = page_score.get(url, 0.0) + w
-            page_issue_count[url] = page_issue_count.get(url, 0) + 1
-            if url not in page_title_for:
-                page_title_for[url] = loc.page_title
+        by_page = _occurrences_by_page(conn, card.pipeline, tuple(card.finding_ids))
+        for page_id, count in by_page.items():
+            load[page_id] = load.get(page_id, 0) + weight.get(card.severity, 1) * count
+            occurrences[page_id] = occurrences.get(page_id, 0) + count
 
-    if not page_score:
+    if not load:
         lines.append(
             "_Open issues are present but not pinned to specific pages, "
             "see the issue cards for details._"
         )
         return lines
 
+    # Pages with the same load: the one with more to fix first, then the one
+    # the scan opened first.
+    worst = sorted(load, key=lambda page: (-load[page], -occurrences[page], page))[:MAX_HOTSPOTS]
+    pages = {
+        int(row["id"]): row
+        for row in conn.execute(
+            "SELECT id, url_normalized, title FROM pages"
+            " WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(worst),),
+        )
+    }
+
     lines.append(
-        "Pages carrying the most (and most severe) open findings. Fixing "
+        "Pages carrying the most (and most severe) open occurrences. Fixing "
         "shared templates here clears issues across the rest of the site too."
     )
     lines.append("")
-    lines.append("| Page | Weighted load | Findings shown |")
+    lines.append("| Page | Weighted load | Occurrences |")
     lines.append("|---|---:|---:|")
-    ranked = sorted(page_score.items(), key=lambda kv: -kv[1])[:MAX_HOTSPOTS]
-    for url, score in ranked:
-        title = page_title_for.get(url)
+    for page_id in worst:
+        url, title = pages[page_id]["url_normalized"], pages[page_id]["title"]
         label = f"{url} ({title})" if title else url
-        lines.append(f"| {_md_escape(_short(label, 90))} | {score:.0f} | {page_issue_count[url]} |")
+        lines.append(
+            f"| {_md_escape(_short(label, 90))} | {load[page_id]} | {occurrences[page_id]} |"
+        )
     lines.append("")
     lines.append(
-        "_Weighted load = sum of severity weights (Critical 4 · Serious 3 · "
-        "Moderate 2 · Minor 1) for the sample locations shown per card._"
+        "_Weighted load: each open occurrence on the page adds the weight of its severity "
+        "(Critical 4 · Serious 3 · Moderate 2 · Minor 1). An element repeated on many pages, "
+        "such as a shared menu, counts only on the first page it was found on. An image counts "
+        "at every place it is shown._"
     )
     return lines
 

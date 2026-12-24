@@ -37,11 +37,12 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
+import httpx
+
 from audit.crawler.fetcher import AddressRefusedError
 from audit.protected.models import normalize_exact_https_origin
 
 if TYPE_CHECKING:
-    import httpx
     from playwright.async_api import BrowserContext, Download, Page, Route, WebSocketRoute
 
 HostResolver = Callable[[str], Sequence[str]]
@@ -380,6 +381,11 @@ class ScanAddressRule:
 
     async def check_request(self, request: httpx.Request) -> None:
         """The HTTP client's request hook; httpx calls it for every redirect too."""
+        port = request.url.port
+        if port is not None and not 0 <= port <= 65_535:
+            # Asked for one at an IP address, httpx raises an ExceptionGroup,
+            # which no caller can tell from an error in Axcess itself.
+            raise httpx.InvalidURL(f"No computer has port {port}")
         reason = await self.refusal(str(request.url))
         if reason is not None:
             raise AddressRefusedError(reason, request=request)

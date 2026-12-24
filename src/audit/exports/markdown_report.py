@@ -19,6 +19,7 @@ from audit.analyzer.alfa_evidence import evidence_notice
 from audit.exports.collector import ExportA11yFinding, ExportFinding, ExportScan
 from audit.exports.outcome import how_to_fix, outcome
 from audit.labels import CHECK_LABEL, REVIEW_LANE_LABELS
+from audit.markdown_text import tags_as_text
 
 TOP_N = 20
 TOP_A11Y_N = 30
@@ -167,7 +168,7 @@ def render_markdown(scan: ExportScan, *, generated_at: datetime | None = None) -
                 )
 
     lines.append("")
-    return "\n".join(lines)
+    return tags_as_text("\n".join(lines))
 
 
 def _dom_engine_summary_line(scan: ExportScan) -> str:

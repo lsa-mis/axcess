@@ -138,13 +138,13 @@ const CHECK_CARDS: [string, string, string, string][] = [
   [
     "image",
     "Image text check",
-    "Reads text in images (optical character recognition, OCR). If you turn on the vision model, a local AI model also checks whether the alt text says the same.",
+    "Reads text in images (optical character recognition, OCR) and compares it with the alt text. If you turn on the vision model, a local AI model also says what the text is for.",
     "A person confirms each result.",
   ],
   [
     "semantic",
     "AI review",
-    "A local AI model reads link text, headings, labels, and instructions in context. It runs only when you turn it on.",
+    "A local AI model reads link text, headings, labels, and instructions in context. It also looks for a transcript near each audio player. It runs only when you turn it on.",
     "Results are marked Not sure. A person confirms each one.",
   ],
   [
@@ -154,10 +154,22 @@ const CHECK_CARDS: [string, string, string, string][] = [
     "It only looks for traps. Test the rest of keyboard use yourself.",
   ],
   [
+    "focus",
+    "Focus check",
+    "Moves keyboard focus through each page, forward and back, to find controls that a sticky header or footer hides completely. It also finds elements that change the normal Tab order. On by default.",
+    "It tries up to 150 controls on a page. A slow page it cannot finish in 15 seconds is not counted as checked. It does not check for a focus outline, the box that shows where the keyboard is. Look for that yourself.",
+  ],
+  [
     "responsive",
     "Zoom and layout check",
-    "Checks each page 320 pixels wide, at 200% zoom, and with wider text spacing, for cut-off content.",
+    "Finds sideways scrolling at 320 pixels wide, and text cut off at 200% zoom or with wider text spacing.",
     "A person confirms whether cut-off content is a real problem.",
+  ],
+  [
+    "visual",
+    "Motion and reading-order check",
+    "Finds video that plays by itself without controls that Axcess can recognize, and scrolling text (marquee). With the vision model on, it also compares the reading order on screen with the page code. It runs only when you turn it on.",
+    "It does not look for flashing, which can cause seizures. It misses other movement, such as a carousel, and most sound that plays by itself. A person confirms each result.",
   ],
   [
     "interaction",
@@ -170,6 +182,12 @@ const CHECK_CARDS: [string, string, string, string][] = [
     "Form error check",
     "Presses each form's submit button once, with nothing typed, and checks that the form says in words what is wrong. By default it stops the form from being sent; you can let it send empty forms to a site you own or a test site. On by default for public websites; off by default in a sign-in scan, where it presses each form as you.",
     "It never presses sign-in, payment, search or delete forms, checks only the first step of a form, and a person confirms each result. It is not yet tested on enough real forms to count toward coverage.",
+  ],
+  [
+    "documents",
+    "Document check",
+    "Lists the PDF, Word, Excel and other files the pages link to, in the report's Documents tab. It checks PDF, Word (.docx) and PowerPoint (.pptx) files, Google Docs and Google Slides for problems such as an image with no alt text or no language set. On by default.",
+    "It does not check Excel files, Google Sheets or older Office files (.doc, .ppt). A person must still check each document's reading order, image descriptions (alt text) and table headers.",
   ],
 ];
 
@@ -277,7 +295,7 @@ const planned = coverage.roadmap.filter((r) => r.status === "planned");
 const headings = [
   { depth: 2, slug: "version", text: "Which version of WCAG?" },
   { depth: 2, slug: "checks", text: "What each check does, and its limit" },
-  { depth: 2, slug: "groups", text: "Every issue gets one of three types" },
+  { depth: 2, slug: "groups", text: "How sure Axcess is about each issue" },
   { depth: 2, slug: "compare", text: "Where Axcess fits next to Siteimprove and axe DevTools" },
   { depth: 2, slug: "by-hand", text: "What you still need to test by hand" },
   { depth: 2, slug: "at-a-glance", text: `${covered} of ${total} criteria get help from Axcess` },
@@ -341,19 +359,14 @@ const headings = [
       ))
     }
   </div>
-  <p>
-    Two more checks add occurrences to the report but have no row in that table yet: the Focus check, which is on
-    by default, and the Motion and reading-order check, which runs only when you turn it on. The comparison table
-    below says what they look for.
-  </p>
 
   <h2 id="groups">How sure Axcess is about each issue</h2>
   <p>
-    Every issue is marked Mostly sure, Not sure, or For information, in the How sure column of the Issues table. It
-    tells you how sure Axcess is that the issue is a real problem, and what to do next.
+    Every issue is marked Mostly sure, Measured, Not sure, or For information, in the How sure column of the Issues
+    table. It tells you how sure Axcess is that the issue is a real problem, and what to do next.
     <a href={url("/docs/glossary/#mostly-sure")}>The glossary explains each one.</a>
   </p>
-  <!-- No picture of the report groups here, only the three cards: the
+  <!-- No picture of the report groups here, only the four cards: the
        diagram (diagrams/report-groups.png) is an image of text, and the
        cards already say everything in it as real text. SC 1.4.9 Images of
        Text (No Exception), Level AAA, allows images of text only for
@@ -369,12 +382,20 @@ const headings = [
         scan again.
       </p>
     </Card>
+    <Card heading="Measured: check it on the page" level={3}>
+      <p>
+        Comes from what the browser measured, with no AI: the Keyboard check, sideways scrolling at phone width, a
+        changed Tab order, and video, moving text, or sound with no way to stop it. A measurement can still miss how a
+        person uses the page, so check it on the page before you report it.
+      </p>
+    </Card>
     <Card heading="Not sure: a person decides" level={3}>
       <p>
-        Comes from the Zoom and layout, Focus, Keyboard, and Motion and reading-order checks, from the Form error check
-        when its result is unclear, from the Image text check when alt text is missing or does not match, from the AI
-        review, from Rule check (Alfa) "cannot tell" results, and from the Page code check's guess about text that looks
-        like a heading. Test it on the page and record your decision.
+        Comes from the Zoom and layout check when text is cut off, from the Focus check when a bar hides the focused
+        control, from the reading-order check, from the Form error check when its result is unclear, from the Image text
+        check when alt text is missing or does not match, from the AI review, from Rule check (axe) and Rule check
+        (Alfa) "cannot tell" results, and from the Page code check's guess about text that looks like a heading. Test
+        it on the page and record your decision.
       </p>
     </Card>
     <Card heading="For information: nothing to fix" level={3}>

@@ -15,7 +15,6 @@ for that report.
 from __future__ import annotations
 
 import sqlite3
-import threading
 from collections.abc import Iterable
 from typing import Any, Literal
 
@@ -88,13 +87,14 @@ class ReportCounts(BaseModel):
 
 
 def report_counts(conn: sqlite3.Connection, scan_id: int) -> ReportCounts:
-    """Counts for one report, from the same cache as the site list."""
-    issue_count, occurrence_count, shown_issues, shown_occurrences = _issue_count(conn, scan_id)
+    """Counts for one report, as the Issues page counts them."""
+    counts = issues.issue_counts(conn, scan_id)
+    shown = issues.default_view_counts(counts)
     return ReportCounts(
-        issue_count=issue_count,
-        occurrence_count=occurrence_count,
-        shown_issue_count=shown_issues,
-        shown_occurrence_count=shown_occurrences,
+        issue_count=len(counts),
+        occurrence_count=sum(count.occurrence_count for count in counts),
+        shown_issue_count=shown["issue_types"],
+        shown_occurrence_count=shown["occurrences"],
     )
 
 
@@ -112,7 +112,7 @@ def group_scans(conn: sqlite3.Connection, summaries: Iterable[dict[str, Any]]) -
     for site_url, scans in by_site.items():
         reports = [scan for scan in scans if scan["status"] == "completed" or scan["page_count"]]
         latest_report = reports[0] if reports else None
-        counts = _issue_count(conn, int(latest_report["id"])) if latest_report else None
+        counts = report_counts(conn, int(latest_report["id"])) if latest_report else None
         groups.append(
             SiteGroup(
                 site_url=site_url,
@@ -120,59 +120,13 @@ def group_scans(conn: sqlite3.Connection, summaries: Iterable[dict[str, Any]]) -
                 report_count=len(reports),
                 most_recent=ScanSummaryModel(**scans[0]),
                 most_recent_report=(ScanSummaryModel(**latest_report) if latest_report else None),
-                most_recent_report_issue_count=counts[0] if counts else None,
-                most_recent_report_occurrence_count=counts[1] if counts else None,
-                most_recent_report_shown_issue_count=counts[2] if counts else None,
-                most_recent_report_shown_occurrence_count=counts[3] if counts else None,
+                most_recent_report_issue_count=counts.issue_count if counts else None,
+                most_recent_report_occurrence_count=counts.occurrence_count if counts else None,
+                most_recent_report_shown_issue_count=counts.shown_issue_count if counts else None,
+                most_recent_report_shown_occurrence_count=(
+                    counts.shown_occurrence_count if counts else None
+                ),
                 scans=[ScanSummaryModel(**scan) for scan in scans],
             )
         )
     return groups
-
-
-# Issue counts of reports, by database file and report id, with the
-# evidence they were counted from. Reports polls every few seconds while a scan runs, and
-# building the full issue list for every site on every poll grew with the
-# number of sites times their evidence. An ended report's count changes
-# only if its evidence does (rewriting its image findings changes it), so the
-# cheap fingerprint below decides when to count again.
-_issue_counts: dict[tuple[str, int], tuple[tuple[int, ...], tuple[int, int, int, int]]] = {}
-_issue_counts_lock = threading.Lock()
-
-
-def _evidence_fingerprint(conn: sqlite3.Connection, scan_id: int) -> tuple[int, ...]:
-    """How many evidence rows the report has, and its newest row ids."""
-    row = conn.execute(
-        "SELECT "
-        "(SELECT COUNT(*) FROM page_a11y_findings WHERE scan_id = ?), "
-        "(SELECT COALESCE(MAX(id), 0) FROM page_a11y_findings WHERE scan_id = ?), "
-        "(SELECT COUNT(*) FROM findings WHERE scan_id = ?), "
-        "(SELECT COALESCE(MAX(id), 0) FROM findings WHERE scan_id = ?)",
-        (scan_id, scan_id, scan_id, scan_id),
-    ).fetchone()
-    return tuple(int(value) for value in row)
-
-
-def _issue_count(conn: sqlite3.Connection, scan_id: int) -> tuple[int, int, int, int]:
-    """Issues and occurrences in a report, as the Issues page counts them.
-
-    All of them first, then those the Issues page shows when it opens.
-    """
-    # The file as well as the id: report ids start at 1 in every database.
-    key = (str(conn.execute("PRAGMA database_list").fetchone()[2]), scan_id)
-    fingerprint = _evidence_fingerprint(conn, scan_id)
-    with _issue_counts_lock:
-        cached = _issue_counts.get(key)
-    if cached is not None and cached[0] == fingerprint:
-        return cached[1]
-    rows = issues.list_issues(conn, scan_id)
-    shown = issues.default_view_counts(rows)
-    counts = (
-        len(rows),
-        sum(row.occurrence_count for row in rows),
-        shown["issue_types"],
-        shown["occurrences"],
-    )
-    with _issue_counts_lock:
-        _issue_counts[key] = (fingerprint, counts)
-    return counts

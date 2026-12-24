@@ -23,10 +23,13 @@ import CommandPalette from "./CommandPalette";
 import ReportCrumb, { reportRouteMatch, useReportTrail } from "./ReportCrumb";
 import { useScrollRestoration } from "../hooks/useScrollRestoration";
 import { useSwipeNavigation } from "../hooks/useSwipeNavigation";
+import { dialogIsOpen } from "../hooks/useModalDialog";
 import { setPreference, usePreferences } from "../hooks/usePreferences";
 import PreferenceEffects from "./PreferenceEffects";
+import RefreshFailedNotice from "./RefreshFailedNotice";
 import ShortcutsDialog from "./ShortcutsDialog";
 import { OPENS_NEW_WINDOW } from "../lib/terms";
+import { isTyping } from "../lib/typing";
 
 /**
  * One sidebar entry. ``isActive`` decides whether the item should render
@@ -77,12 +80,6 @@ const PLACE_SHORTCUTS: Record<string, string> = {
   Digit3: "/settings",
 };
 
-/** A single-character shortcut must never fire while someone is typing. */
-function isTyping(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
-}
-
 /**
  * App shell: UMich-Blue sidebar with Maize accent for the active item, the
  * single global "New scan" CTA, search and feedback; topbar with the
@@ -132,15 +129,21 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // Cmd/Ctrl+K opens the search-everything palette anywhere in the app;
   // Cmd/Ctrl+B shows or hides the sidebar; Alt+1..3 go to the three places
   // and "?" lists them. All of it can be turned off in Settings, for readers
-  // whose assistive tech wants the keys.
+  // whose assistive tech wants the keys. None of it reaches behind a dialog
+  // (dialogIsOpen says why). Search is one too: its own key closes it.
+  // A key held down acts once: until 2026-12-23 the sidebar and Search then
+  // came and went many times a second, and Back stayed on the page that Alt+1
+  // opened, once for each repeat.
   useEffect(() => {
     if (!shortcutsOn || FRAMED) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && (event.key === "k" || event.key === "K")) {
+        if (!commandOpen && dialogIsOpen()) return;
         event.preventDefault();
-        setCommandOpen((was) => !was);
+        if (!event.repeat) setCommandOpen((was) => !was);
         return;
       }
+      if (dialogIsOpen()) return;
       if (
         (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
@@ -151,6 +154,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         // stands in for it), so the key would flip an invisible setting.
         if (!window.matchMedia("(min-width: 768px)").matches) return;
         event.preventDefault();
+        if (event.repeat) return;
         toggleSidebar();
         // The button says its state through aria-expanded, but a shortcut
         // leaves focus where it was, so nothing else would tell a screen
@@ -161,9 +165,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
       if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
         // `code`, not `key`: on a Mac, Alt+1 types "¡".
         const to = PLACE_SHORTCUTS[event.code];
-        if (to) {
+        if (to && !isTyping(event.target)) {
           event.preventDefault();
-          navigate(to);
+          if (!event.repeat) navigate(to);
         }
         return;
       }
@@ -174,7 +178,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navigate, shortcutsOn, sidebarCollapsed, toggleSidebar]);
+  }, [commandOpen, navigate, shortcutsOn, sidebarCollapsed, toggleSidebar]);
 
   useEffect(() => {
     document.title = `${routeLabel} · Axcess`;
@@ -225,7 +229,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
           {routeLabel} page loaded
         </div>
         <main id="main" tabIndex={-1} className="min-w-0 px-4 py-5 sm:px-6">
-          <div className="mx-auto min-w-0 max-w-[1440px]">{children}</div>
+          <div className="mx-auto min-w-0 max-w-[1440px]">
+            <RefreshFailedNotice />
+            {children}
+          </div>
         </main>
         <PreferenceEffects />
       </div>
@@ -267,7 +274,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
             tabIndex={-1}
             className="min-w-0 flex-1 overflow-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-10"
           >
-            <div className="mx-auto min-w-0 max-w-[1440px]">{children}</div>
+            <div className="mx-auto min-w-0 max-w-[1440px]">
+              <RefreshFailedNotice />
+              {children}
+            </div>
           </main>
         </div>
       </div>
@@ -397,12 +407,14 @@ function SearchAction({
   onSearch: () => void;
   className?: string;
 }) {
+  // Its key is named only while shortcuts are on, as on the sidebar's toggle.
+  const shortcutsOn = usePreferences().shortcuts === "on";
   return (
     <Button
       type="button"
       variant="secondary"
       onClick={onSearch}
-      title="Search everything (Cmd/Ctrl+K)"
+      title={"Search everything" + (shortcutsOn ? " (Cmd/Ctrl+K)" : "")}
       className={cn(SIDEBAR_TILE, className)}
     >
       <Search className="h-5 w-5 shrink-0" aria-hidden />
@@ -411,10 +423,10 @@ function SearchAction({
           (repo rule: Interface language rule 8). Collapsed, all of it is
           screen-reader-only. */}
       {collapsed ? (
-        <span className="sr-only">Search everything (Cmd+K)</span>
+        <span className="sr-only">Search everything{shortcutsOn && " (Cmd+K)"}</span>
       ) : (
         <span>
-          Search<span className="sr-only"> everything (Cmd+K)</span>
+          Search<span className="sr-only"> everything{shortcutsOn && " (Cmd+K)"}</span>
         </span>
       )}
     </Button>

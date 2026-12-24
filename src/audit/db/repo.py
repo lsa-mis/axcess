@@ -1203,7 +1203,9 @@ def increment_scan_method_coverage(
     conn: sqlite3.Connection,
     *,
     scan_id: int,
-    method: Literal["semantic", "keyboard", "responsive", "markup"],
+    method: Literal[
+        "semantic", "keyboard", "responsive", "markup", "focus", "motion", "reading_order"
+    ],
     pages_delta: int = 1,
 ) -> None:
     """Record pages actually evaluated by a non-engine scan method.
@@ -1222,6 +1224,11 @@ def increment_scan_method_coverage(
         "responsive": "responsive_pages_probed",
         # Migration 0038: pages the page code check ran on.
         "markup": "markup_pages_checked",
+        # Migration 0058: pages each of these gave an answer on. The last two
+        # are the two parts of the Motion and reading-order check.
+        "focus": "focus_pages_checked",
+        "motion": "motion_pages_checked",
+        "reading_order": "reading_order_pages_checked",
     }
     column = columns[method]
     conn.execute(

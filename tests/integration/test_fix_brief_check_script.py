@@ -46,14 +46,22 @@ SCANNED = "http://127.0.0.1:8799"
 class _QuietHandler(SimpleHTTPRequestHandler):
     #: Addresses that send the browser on, for a test to fill in.
     moved: ClassVar[dict[str, str]] = {}
+    #: Addresses that are down: the connection closes without an answer.
+    down: ClassVar[frozenset[str]] = frozenset()
+    #: Addresses whose page is there for one visit. After that they answer 404.
+    once: ClassVar[frozenset[str]] = frozenset()
 
     def log_message(self, format: str, *args: object) -> None:
         return
 
     def do_GET(self) -> None:
+        if self.path in self.down:
+            return
         to = self.moved.get(self.path)
         if to is None:
             super().do_GET()
+            if self.path in self.once:
+                Path(self.translate_path(self.path)).unlink(missing_ok=True)
             return
         self.send_response(302)
         self.send_header("Location", to)
@@ -241,6 +249,47 @@ def test_a_different_axe_core_version_is_not_checked(
     assert "axe-core 0.0.1, the brief names" in done.stdout
 
 
+# A page that loads an axe-core of its own while the rule runs, as a site can that
+# its developers test with axe-core. (axe-core sets ``window.axe`` first, then ``run``.)
+_OWN_AXE = """<!doctype html><html lang="en"><title>Shelf</title><script>
+let axe;
+Object.defineProperty(window, "axe", {
+    get: () => axe,
+    set: (added) => {
+        let run;
+        Object.defineProperty(added, "run", {
+            set: (given) => { run = given; },
+            get: () => async (...asked) => {
+                const result = await run(...asked);
+                axe = { version: "VERSION" };
+                return result;
+            },
+        });
+        axe = added;
+    },
+});
+</script><img alt="A shop by the sea" src="assets/cover.png"></html>"""
+
+
+def test_the_version_is_the_one_of_the_axe_core_that_ran(
+    tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str]
+) -> None:
+    """PR #130 review: another axe-core on the page could lend its version to it."""
+    root, origin = site
+    brief = _brief(tmp_db)
+    work = _agent(tmp_path, brief)
+    version = axcess_check.load_checks(brief)["axe_version"]
+    bundle = DEFAULT_AXE_BUNDLE.read_text(encoding="utf-8")
+    (work / "axe.min.js").write_text(bundle.replace(f'"{version}"', '"0.0.1"'), encoding="utf-8")
+    (root / "index.html").write_text(_OWN_AXE.replace("VERSION", version), encoding="utf-8")
+    place = _place(axcess_check.load_checks(brief), "image-alt", "index.html")
+
+    code, out = _run(work, origin, place)
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert "axe-core 0.0.1, the brief names" in out
+
+
 def _agent(tmp_path: Path, brief: str) -> Path:
     """The folder an agent saves the brief, the script and axe-core in."""
 
@@ -346,6 +395,217 @@ def test_an_error_page_is_not_checked(
 
     assert code == axcess_check.NOT_CHECKED, out
     assert "HTTP status 404" in out
+
+
+def test_a_missing_browser_is_not_a_failed_check(
+    tmp_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The script knows it from Playwright's own words, so this asks Playwright itself."""
+    work = _agent(tmp_path, _brief(tmp_db))
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "none"))
+
+    code, out = _run(work, SCANNED, "1")
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert "is not installed" in out
+    assert f"`{axcess_check.GET_BROWSER}`" in out
+
+
+def _on_three_pages(conn: sqlite3.Connection, rule: str, locator: str) -> tuple[str, list[str]]:
+    """The brief of a rule that failed on three pages, and the files of those
+    pages in the order the script checks them."""
+    names = ("shelf-a.html", "shelf-b.html", "shelf-c.html")
+    brief = _brief(conn, [(name, rule, locator, "critical", None) for name in names])
+    places = axcess_check.load_checks(brief)["places"]
+    return brief, [places[key]["page"].rsplit("/", 1)[-1] for key in ("1.1", "1.2", "1.3")]
+
+
+_NO_ALT = '<!doctype html><html lang="en"><title>Shelf</title><img src="assets/cover.png"></html>'
+_ALT = _NO_ALT.replace("<img ", '<img alt="A shop by the sea" ')
+
+
+def test_the_places_after_a_page_that_is_down_are_still_checked(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    site: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Found on the way in PR #99: the tab was still busy with the browser's
+    error page, so the next two places were not checked either."""
+    root, origin = site
+    brief, (first, second, third) = _on_three_pages(tmp_db, "image-alt", "img")
+    work = _agent(tmp_path, brief)
+    monkeypatch.setattr(_QuietHandler, "down", frozenset({f"/{first}"}))
+    (root / second).write_text(_NO_ALT, encoding="utf-8")
+    (root / third).write_text(_ALT, encoding="utf-8")
+
+    code, out = _run(work, origin, "1")
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert "NOT CHECKED check 1.1 (image-alt)" in out
+    assert "FAILED check 1.2 (image-alt)" in out
+    assert "PASSED check 1.3 (image-alt)" in out
+
+
+# A page that loads, and then runs a script that never ends.
+_STUCK = _NO_ALT.replace(
+    "</html>",
+    "<script>addEventListener('load', () => setTimeout(() => { for (;;) {} }, DELAY));</script>"
+    "</html>",
+)
+
+
+@pytest.mark.parametrize("delay", ["0", "600"])
+def test_a_page_whose_script_never_ends_does_not_hold_up_the_check(
+    tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str], delay: str
+) -> None:
+    """Nothing else can run on such a page, and the check waited for it forever.
+
+    After 600 ms the check is already waiting in the page. Playwright does not keep
+    its own time limits there.
+    """
+    root, origin = site
+    brief, (first, second, third) = _on_three_pages(tmp_db, "image-alt", "img")
+    work = _agent(tmp_path, brief)
+    stuck = _STUCK.replace("DELAY", delay)
+    for name, page in ((first, stuck), (second, _NO_ALT), (third, _ALT)):
+        (root / name).write_text(page, encoding="utf-8")
+
+    code, out = _run(work, origin, "1", "--timeout", "5")
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert "NOT CHECKED check 1.1 (image-alt)" in out
+    assert "FAILED check 1.2 (image-alt)" in out
+    assert "PASSED check 1.3 (image-alt)" in out
+
+
+# A page that is empty when it has loaded and is filled in later, as React and Vue do.
+_FILLED_LATER = """<!doctype html><html lang="en"><title>Shelf</title><main></main><script>
+addEventListener("load", () => setTimeout(() => {
+    document.querySelector("main").innerHTML = '<img src="assets/cover.png">';
+}, 300));
+</script></html>"""
+_NEVER_QUIET = _FILLED_LATER.replace(
+    "</script>",
+    "setInterval(() => { fetch('assets/cover.png'); document.title = Date.now(); }, 100);</script>",
+)
+
+
+def test_a_page_that_fills_itself_in_is_checked_when_it_is_full(
+    tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str]
+) -> None:
+    """The check ran as soon as a page had loaded. The image was not there yet, so the
+    whole page passed. A page that never goes quiet is checked after a while."""
+    root, origin = site
+    brief, (first, second, third) = _on_three_pages(tmp_db, "image-alt", "img")
+    work = _agent(tmp_path, brief)
+    fixed = _FILLED_LATER.replace("<img ", '<img alt="A shop by the sea" ')
+    for name, page in ((first, _FILLED_LATER), (second, _NEVER_QUIET), (third, fixed)):
+        (root / name).write_text(page, encoding="utf-8")
+
+    code, out = _run(work, origin, "1")
+
+    assert code == axcess_check.FAILED, out
+    assert "FAILED check 1.1 (image-alt)" in out
+    assert "FAILED check 1.2 (image-alt)" in out
+    assert "PASSED check 1.3 (image-alt)" in out
+
+    code, out = _run(work, origin, "1.1", "--whole-page")
+    assert code == axcess_check.FAILED, out
+
+
+def test_a_short_timeout_does_not_check_a_page_too_soon(
+    tmp_db: sqlite3.Connection, tmp_path: Path, site: tuple[Path, str]
+) -> None:
+    """PR #130 review: it cut the wait too, and the page passed before its image was there."""
+    root, origin = site
+    brief, (first, *_) = _on_three_pages(tmp_db, "image-alt", "img")
+    work = _agent(tmp_path, brief)
+    late = _NEVER_QUIET.replace("}, 300));", "}, 1800));")
+    assert late != _NEVER_QUIET
+    (root / first).write_text(late, encoding="utf-8")
+
+    code, out = _run(work, origin, "1.1", "--whole-page", "--timeout", "1")
+
+    assert code == axcess_check.FAILED, out
+
+
+# A page that loads, and then loads itself again.
+_RELOADS = _NO_ALT.replace(
+    "</html>",
+    "<script>addEventListener('load', () => setTimeout(() => location.reload(), 300));</script>"
+    "</html>",
+)
+
+
+def test_a_page_that_turns_into_an_error_page_is_not_checked(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    site: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #130 review: the page had answered 200 at first, so its error page passed.
+
+    The answer for the page that the rule ran in counts. A redirect on the way to
+    it does not, and an error in a frame does not either.
+    """
+    root, origin = site
+    brief, (first, second, third) = _on_three_pages(tmp_db, "image-alt", "img")
+    work = _agent(tmp_path, brief)
+    monkeypatch.setattr(_QuietHandler, "once", frozenset({f"/{first}"}))
+    monkeypatch.setattr(_QuietHandler, "moved", {f"/{second}": f"/{second}?"})
+    framed = _NO_ALT.replace("</html>", '<iframe title="Map" src="none.html"></iframe></html>')
+    for name, page in ((first, _RELOADS), (second, framed), (third, _ALT)):
+        (root / name).write_text(page, encoding="utf-8")
+
+    code, out = _run(work, origin, "1", "--whole-page")
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert "NOT CHECKED check 1.1 (image-alt)" in out
+    assert "HTTP status 404" in out
+    assert "FAILED check 1.2 (image-alt)" in out
+    assert "PASSED check 1.3 (image-alt)" in out
+
+
+# A site that shows a page of its own while it cannot be reached.
+_KEEPS_AN_OFFLINE_PAGE = """
+self.addEventListener("install", (event) => {
+    self.skipWaiting();
+    event.waitUntil(caches.open("site").then((cache) => cache.add("offline.html")));
+});
+self.addEventListener("fetch", (event) => {
+    if (event.request.mode !== "navigate") return;
+    event.respondWith(fetch(event.request).catch(() => caches.match("offline.html")));
+});
+"""
+_OFFLINE = '<!doctype html><html lang="en"><title>Offline</title><h1>You are offline</h1></html>'
+_NO_TITLE = (
+    '<!doctype html><html lang="en"><h1>Shelf</h1>'
+    '<script>navigator.serviceWorker.register("worker.js");</script></html>'
+)
+
+
+def test_a_sites_offline_page_is_not_checked_in_place_of_the_page(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    site: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The pages before it had set the offline page up, and the rule passes on it."""
+    root, origin = site
+    brief, (first, second, third) = _on_three_pages(tmp_db, "document-title", "html")
+    work = _agent(tmp_path, brief)
+    (root / "worker.js").write_text(_KEEPS_AN_OFFLINE_PAGE, encoding="utf-8")
+    (root / "offline.html").write_text(_OFFLINE, encoding="utf-8")
+    for name in (first, second):
+        (root / name).write_text(_NO_TITLE, encoding="utf-8")
+    monkeypatch.setattr(_QuietHandler, "down", frozenset({f"/{third}"}))
+
+    code, out = _run(work, origin, "1")
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert "NOT CHECKED check 1.3 (document-title)" in out
+    assert out.count("FAILED check") == 2, out
 
 
 _SIGN_IN = (

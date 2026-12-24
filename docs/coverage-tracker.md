@@ -247,6 +247,6 @@ Implementation map:
 | axe and Alfa integration | `src/audit/analyzer/axe.py`, `src/audit/analyzer/alfa.py`, `src/audit/alfa_runner/` |
 | Browser probes | `src/audit/analyzer/keyboard/`, `responsive/`, `focus/`, and `visual/` |
 | Click-through DOM states | `src/audit/analyzer/interaction/`, migrations `0026_interaction_runs.sql` and `0028_page_dom_states.sql` |
-| Durable method counters | migration `0020_method_coverage.sql` and `audit.web.server._methods_used` |
+| Durable method counters | migrations `0020_method_coverage.sql`, `0036_form_check_counts.sql`, `0038_markup_pipeline.sql` and `0058_focus_motion_counts.sql`, and `audit.web.server._methods_used` |
 | Desktop dependency gate | `src/audit/desktop_server.py` and `desktop/scripts/verify-packaged.cjs` |
 | False-discovery-rate corpus | `tests/quality/corpora/detection_precision_v1.json` |

@@ -100,6 +100,22 @@ def test_slow_request_reports_the_route_not_the_path(
     assert "/api/scans/1/" not in route
 
 
+def test_a_route_of_an_included_router_is_named_in_full(
+    seeded_db: tuple[Path, Path, int],
+    recorded_warnings: _RecordingLogger,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the prefix on ``include_router``, FastAPI 0.137 and later name it
+    without the ``/api``. The security log takes the name from the same place."""
+    monkeypatch.setenv("AUDIT_SLOW_REQUEST_MS", "0")
+    client = _client(seeded_db)
+
+    client.get("/api/protected-scans/1")
+
+    route = _slow_requests(recorded_warnings)[0]["route"]
+    assert route == "/api/protected-scans/{scan_id:int}"
+
+
 def test_unmatched_path_is_still_timed(
     seeded_db: tuple[Path, Path, int],
     recorded_warnings: _RecordingLogger,

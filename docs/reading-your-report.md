@@ -29,7 +29,7 @@ it never proves [WCAG](glossary.md#wcag) conformance or legal compliance.
 
 ## The report groups at a glance
 
-![Diagram of the three report groups in the How sure column. Mostly sure holds rule-engine failures from axe-core and Siteimprove Alfa, including problems found after clicking or after a configured search, and clear form errors, where a field is marked in error with no text that says what is wrong; confirm them on the page, fix, and rescan. Not sure holds browser checks, the keyboard trap check, form errors that are unclear, motion checks, text in images whose alt text is missing or does not match, AI checks, and Alfa "cannot tell" results; a person tests and records a decision. For information holds images whose alt text already matches and older records kept for history; no action is needed.](images/diagrams/report-groups.png)
+![Diagram of the four report groups in the How sure column. Mostly sure holds rule failures from axe-core and Siteimprove Alfa, including axe-core failures found after clicking or after a configured search, clear form errors, where a field is marked in error with no text that says what is wrong, fields named only by their placeholder text, and labels tied to no field; confirm them on the page, fix, and rescan. Measured holds what the browser measured with no AI: keyboard traps, sideways scrolling at phone width (reflow), a changed Tab order, and video, moving text, and sound with no way to stop them; check it on the page before you report it. Not sure holds text cut off when zoomed or spaced out, focus hidden behind a bar, form errors that are unclear, text in images whose alt text is missing or does not match, text that looks like a heading, AI checks, and axe-core and Alfa "cannot tell" results; a person tests and records a decision. For information holds images whose alt text already matches, titles that repeat the visible text, and older records kept for history; no action is needed.](images/diagrams/report-groups.png)
 
 Each [issue type](glossary.md#issue-type) lands in one report group,
 based on the check that found it and its result. Only rule-engine failures,
@@ -39,8 +39,7 @@ browser checks that measure the page with no AI are marked
 [Measured](glossary.md#measured); the glossary names the three that are not.
 Anything a model or a person has to judge is marked Not sure. The Issues table
 opens showing every issue type; a line over the table counts each kind, and
-**Show only Mostly sure and Measured** narrows it. (The diagram above predates
-Measured.) The app
+**Show only Mostly sure and Measured** narrows it. The app
 shows the report group in the Issues table's **How sure** column: how sure
 Axcess is that the issue type is a real problem.
 
@@ -215,7 +214,7 @@ check ran on it. An element that repeats on many pages, such as a menu,
 counts on each page in this table, but only once in the Issues table.
 
 Below the numbers, two closed rows open more detail. **What was checked**
-shows how many checks ran, such as "7 of 9 checks ran". It opens a table with
+shows how many checks ran, such as "10 of 14 checks ran". It opens a table with
 one row per check, such as Rule check (axe) and Click-Through, and the checks
 that ran come first. **Status** is one of Not selected, Waiting, Checking, Ran,
 Partly ran, Did not run, or Not recorded, with a check mark for Ran and Partly
@@ -225,8 +224,25 @@ about this check** opens its card on the Axcess website. The **Form error
 check** row also counts the forms it pressed, the forms it did not press
 (such as sign-in, payment or search forms, or a form a dialog covered), and
 the forms it could not judge
-because they tried to send themselves. The focus and visual checks have no
-row here. The second row, **What "Mostly sure", "Not sure"
+because they tried to send themselves.
+
+Three rows need a closer look:
+
+- **Focus check** counts a page only when the check finished there. "3 of 4
+  pages checked" means that it failed, or ran out of time, on one page.
+- **Motion and reading-order check** counts the same way, and has two counts.
+  The second is the pages whose reading order it compared. That part needs the
+  vision model.
+- **Document check** counts documents, not pages. Its link opens the
+  [Documents tab](#the-documents-tab), which says why a document could not be
+  checked.
+
+The focus check and the motion check say Not recorded in a report made before
+Axcess kept their counts, and in one started before that and continued later.
+What they found is still in the report, and the table still says how much. The
+closed row counts such checks apart: "6 of 14 checks ran, 1 not recorded".
+
+The second closed row, **What "Mostly sure", "Not sure"
 and the other labels mean**, explains the words in the **How sure** and **Where it shows**
 columns.
 
@@ -516,6 +532,11 @@ many repeats and unchecked occurrences are left out. If nothing is confirmed
 yet, both files list no issues. Nothing marked not a problem is in them, not
 even in a count.
 
+Both files say how the scan opened the pages. For example, "Chromium browser
+on 8 of 20 pages" means that a browser opened only 8 of them, so checks that
+need a browser did not run on the rest. This happens with **Fast scan**, and
+when the browser cannot open a page.
+
 | File | Best for | What it holds |
 | --- | --- | --- |
 | LSA audit report (Excel, `.xlsx`) | A tester's audit report for the College of Literature, Science, and the Arts (LSA), and an AI agent's skill, such as one that writes tickets | The college's own form, with one row for each issue type to report, and a sheet for an AI agent. See [LSA audit report](#lsa-audit-report). |
@@ -679,7 +700,7 @@ mentions them. Axcess fills in:
 | Coversheet | Scan date, site name and main web address, and the checks used. If an expert review records a purpose, it goes in Background. Tester(s), Login info and the other prompts are left for a person to answer. |
 | Test Plan | Each place a confirmed problem is, one row each: a page, or a page state reached by clicking (such as "Home, after clicking “Menu”"). URL or location gives the clicks, then the web address. The Description column is left empty for you. These rows are the choices in the Test column. The links to the team's two tutorials (how to choose sections, how to choose functions) are in their own cells above the instructions, because an Excel cell can hold only one link. |
 | Summary | A short summary of the scan, in the Narrative Summary box. The form's own counts are left as they are. |
-| Findings Issues | One row for each element with a confirmed problem. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
+| Findings Issues | One row for each element with a confirmed problem. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. When the scan checked WCAG 2.1, a problem with 2.4.11, which is new in WCAG 2.2, also says that WCAG 2.1 does not require it. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
 | Reference, Reference Impact | Nothing. They stay as the team wrote them. |
 | Info links | A sheet Axcess adds at the end: each WCAG criterion's number and its page on the W3C website. The Info column gets its links from here. |
 | Criterion lists | A sheet Axcess adds at the end: for each row of Findings Issues, the criteria in that row's Category. The Criterion drop-down list gets its choices from here. |

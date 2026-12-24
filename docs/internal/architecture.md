@@ -182,7 +182,8 @@ other checks are described in [Detection pipelines](detection-pipelines.md).
   crawl and gives each page a fresh `BrowserContext` at 1440 by 900. Login
   scans and the protected companion reuse the signed-in context instead, and
   login scans also reuse a fixed pool of tabs. It waits for `load`, then up to
-  2.5 seconds for network quiet by default.
+  2.5 seconds for network quiet by default. A page that crashes, or does not
+  answer for 10 minutes, is given up (`stuck_page`), so none holds the scan.
 - **`render_detect`**: `is_js_only(body)` spots script-only shells, and
   `is_challenge_response(status, body)` spots bot challenges, which need a
   403, 429, or 503 status and a known marker.
@@ -206,6 +207,13 @@ other checks are described in [Detection pipelines](detection-pipelines.md).
   content hash), upsert rows, and start OCR. While OCR runs, it records the
   inline SVG text. Then it waits for OCR and runs the vision model on the text
   candidates.
+- **`once.OncePerScan`** does that work once for each image in a run of a scan,
+  not once for each page that has it. It keeps downloads by address, OCR
+  readings by file, and the vision model's answers by file and the text around
+  the image. A page that asks while another page is doing the work waits for
+  it. A failure is not kept, so the next page tries again. Every page still
+  writes its own rows. A page that is stopped or fails ends the reads and
+  questions it started, and a page that waited for one does it itself.
 
 ### Analyze layer (`audit.analyzer.ocr` and `audit.analyzer.vlm`)
 
@@ -594,13 +602,20 @@ How it works:
    every tab; sessionStorage belongs to one tab, so each tab after the first
    is seeded with an in-memory copy of the first tab's. A copy can go stale
    when the site issues a new token, and its pages then load as the sign-in
-   page. So a sign-in page in a copied tab is loaded again in the first tab
-   before any check runs (`audit.crawler.tab_pool`): if the first tab shows
-   the real page, the scan closes the other tabs, finishes in the first tab
-   alone, and writes a note on the report ("How this scan ran",
-   `scans.scan_note`); if it shows a sign-in page too, the page is recorded
-   as one, as before. If the site ends the whole sign-in, every tab is
-   signed out and the scan reports its sign-in pages as it always did.
+   page. Any tab can be the stale one, the first too. So a sign-in page is
+   loaded again in every other tab, one after another, before any check runs
+   (`audit.crawler.tab_pool`): if one shows the real page, the scan closes
+   the other tabs, finishes in that one alone, and writes a note on the
+   report ("How this scan ran", `scans.scan_note`); if all show a sign-in
+   page, it is recorded as one. A tab that answers with an error proves
+   nothing, so the next one is asked. Each of these loads waits for the
+   scan's page requests per second (`HostLimiter.pace`). If the site ends
+   the whole sign-in, every tab is signed out and the scan reports its
+   sign-in pages as it always did.
+   A tab is lost when its page crashes or runs a script that never ends. It
+   is closed, no new one takes its place, and the scan goes on with the tabs
+   that are left. Without the last one the scan ends early, as if its browser
+   had closed, and a note on the report says why.
 6. The crawl starts where sign-in landed, and the scope still comes from the
    URL you typed.
 7. When the scan ends, `session.close()` shuts the browsers and deletes the
@@ -696,3 +711,7 @@ These downloads happen once, at setup:
 Nothing else is installed at scan time. axe-core 4.10.2 is bundled at
 `src/audit/web/static/axe.min.js`, the public suffix list comes from
 tldextract's bundled snapshot, and the Alfa runner fetches no packages.
+
+The review app asks its server even while the browser says that the computer is
+offline, because that server is on the same computer. `networkMode` in
+`src/audit/web/frontend/src/main.tsx` says why a hosted Axcess is the exception.

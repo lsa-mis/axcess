@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"><title>A page the motion check fails on</title>
+    <!-- Some video players replace this for every video on the page. -->
+    <script>
+      Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+        get() { throw new Error("replaced by the page"); },
+      });
+    </script>
+  </head>
+  <body>
+    <main>
+      <h1>A page the motion check fails on</h1>
+      <p><a href="./">Back to the start</a></p>
+      <video autoplay muted width="40" height="30"></video>
+    </main>
+  </body>
+</html>

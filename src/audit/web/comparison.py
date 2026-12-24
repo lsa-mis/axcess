@@ -11,12 +11,14 @@ import json
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import cache, lru_cache
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, Field
 
 from audit.analyzer.alfa_evidence import parse_evidence
 from audit.analyzer.forms import base as forms_base
+from audit.analyzer.visual.base import RULE_MEANINGFUL_SEQUENCE
 from audit.crawler import url_policy
 from audit.labels import CHECK_TYPES, CLICK_THROUGH_STATES
 from audit.wcag_version import stored_wcag_version
@@ -290,15 +292,19 @@ class _Group:
     outcomes: Counter[str] = field(default_factory=Counter)
     limitations: set[str] = field(default_factory=set)
 
-    def add(self, location: tuple[str, ...], status: str, outcome: str, link: EvidenceLink) -> None:
+    def add(
+        self, location: tuple[str, ...], status: str, outcome: str, label: str, url: str
+    ) -> None:
         self.locations[location] += 1
         self.signatures[(*location, status, outcome)] += 1
         self.pages.add(location[0])
         self.statuses[status] += 1
         if outcome:
             self.outcomes[outcome] += 1
-        if len(self.evidence) < 10 and link not in self.evidence:
-            self.evidence.append(link)
+        if len(self.evidence) < 10:
+            link = EvidenceLink(label=label, url=url)
+            if link not in self.evidence:
+                self.evidence.append(link)
 
     def snapshot(self) -> Snapshot:
         return Snapshot(
@@ -318,7 +324,7 @@ _FORMS_LEGACY_KEY = f"forms:{forms_base.RULE_LEGACY}"
 _FORMS_CLEAR_KEY = f"forms:{forms_base.RULE_CLEAR}"
 
 
-def _group_key(row: issues.IssueRow) -> str:
+def _group_key(row: issues.IssueRow | issues.IssueCount) -> str:
     """One Alfa or axe rule is one group whichever outcome it had, so a finding
     that moves between failed and cannot-tell is a change, not a new issue. The
     form error check's old rule and its clear rule are one group, so an old
@@ -338,6 +344,11 @@ def _compared_rows(conn: sqlite3.Connection, scan_id: int) -> list[issues.IssueR
 
 
 def _groups(conn: sqlite3.Connection, scan_id: int) -> dict[str, _Group]:
+    # An address comes with every occurrence on its page, and a shared header's
+    # evidence with every page: work out once what repeats. Of the evidence, the
+    # last few are enough, and keeping all of it can take over 100 MB.
+    normalized = cache(url_policy.normalize)
+    read_evidence = lru_cache(maxsize=256)(parse_evidence)
     grouped: dict[str, _Group] = {}
     ids: dict[tuple[str, int], str] = {}
     for row in _compared_rows(conn, scan_id):
@@ -378,7 +389,7 @@ def _groups(conn: sqlite3.Connection, scan_id: int) -> dict[str, _Group]:
         target = str(row["target_selector"])
         evidence = row["engine_evidence_json"]
         if group.pipeline == "alfa":
-            parsed, evidence_status = parse_evidence(evidence)
+            parsed, evidence_status = read_evidence(evidence)
             if evidence_status == "unavailable":
                 group.limitations.add("Stored Alfa evidence is incomplete or unavailable.")
             elif evidence_status in {"truncated", "recovered"}:
@@ -397,15 +408,13 @@ def _groups(conn: sqlite3.Connection, scan_id: int) -> dict[str, _Group]:
                     group.limitations.add(
                         "Legacy Alfa targets have no DOM location; repeated content may be merged."
                     )
-        page_url = url_policy.normalize(str(row["url_normalized"]))
+        page_url = normalized(str(row["url_normalized"]))
         group.add(
             (page_url, target, str(row["revealed_by"] or "")),
             str(row["status"]),
             str(row["engine_outcome"] or ""),
-            EvidenceLink(
-                label=f"Finding {row['id']} on {page_url}"[:300],
-                url=f"/scans/{scan_id}/pages/{row['page_id']}#finding-{row['id']}",
-            ),
+            f"Finding {row['id']} on {page_url}"[:300],
+            f"/scans/{scan_id}/pages/{row['page_id']}#finding-{row['id']}",
         )
 
     for entry in image_findings_queries.grouped_by_remediation(conn, scan_id):
@@ -417,16 +426,15 @@ def _groups(conn: sqlite3.Connection, scan_id: int) -> dict[str, _Group]:
             for occurrence in finding["occurrences"]:
                 group.add(
                     (
-                        url_policy.normalize(occurrence["page_url"]),
+                        normalized(occurrence["page_url"]),
                         finding["content_hash"],
                         str(occurrence["position"]),
                         str(occurrence["alt_text"] or ""),
                     ),
                     str(finding["status"]),
                     "",
-                    EvidenceLink(
-                        label=f"Image finding {finding['id']}", url=f"/findings/{finding['id']}"
-                    ),
+                    f"Image finding {finding['id']}",
+                    f"/findings/{finding['id']}",
                 )
     return grouped
 
@@ -437,9 +445,26 @@ _COUNTERS = {
     "semantic": "semantic_pages_analyzed",
     "keyboard": "keyboard_pages_probed",
     "responsive": "responsive_pages_probed",
+    "focus": "focus_pages_checked",
+    # The check's motion part. Its reading-order part has a count of its own.
+    "visual": "motion_pages_checked",
     "forms": "forms_pages_checked",
     "markup": "markup_pages_checked",
 }
+# The setting that says a report kept a check's page count. In a report
+# without it the count is zero, or leaves pages out, and says nothing.
+_COUNT_MARKS = {
+    "focus": "focus_visual_coverage_version",
+    "visual": "focus_visual_coverage_version",
+    "forms": "form_check_coverage_version",
+}
+# These count a page they were tried on, also when a time limit or an error
+# ended them early there, so a full count does not show that a problem is gone.
+_COUNTS_ATTEMPTS = {"keyboard", "responsive", "forms"}
+# These checks' settings are stored since the checks exist: a report without
+# the setting was made before the check, and never ran it.
+_ABSENT_IS_OFF = {"focus", "visual", "forms", "markup"}
+_READING_ORDER = f"visual:{RULE_MEANINGFUL_SEQUENCE}"
 _FLAGS = {
     "axe": "axe_enabled",
     "alfa": "alfa_enabled",
@@ -465,6 +490,13 @@ class _Note:
 
     def __str__(self) -> str:
         return f"Report #{self.scan_id}: {self.text}"
+
+
+def _was_off(pipeline: str, cfg: dict[str, Any]) -> bool:
+    """Whether the report's scan left this check out."""
+    flag = _FLAGS.get(pipeline)
+    setting = cfg.get(flag) if flag else True
+    return setting is False or (setting is None and pipeline in _ABSENT_IS_OFF)
 
 
 def _coverage(
@@ -515,10 +547,9 @@ def _coverage(
         flag = _FLAGS.get(pipeline)
         if flag and cfg.get(flag) is False:
             limitations.append(note(f"{pipeline} was disabled.", in_table=True))
-        elif pipeline == "markup" and flag and cfg.get(flag) is None:
-            # Reports made before the page code check existed never ran it.
-            limitations.append(note("markup was not run in this report.", in_table=True))
-        elif pipeline in {"focus", "visual", "forms"}:
+        elif flag and pipeline in _ABSENT_IS_OFF and cfg.get(flag) is None:
+            limitations.append(note(f"{pipeline} was not run in this report.", in_table=True))
+        elif pipeline in _COUNT_MARKS and not cfg.get(_COUNT_MARKS[pipeline]):
             limitations.append(
                 note(f"completed {pipeline} coverage was not recorded.", in_table=True)
             )
@@ -540,7 +571,14 @@ def _coverage(
                 limitations.append(
                     note(f"{pipeline} checked {checked} of {len(rows)} pages.", in_table=True)
                 )
-        if pipeline in {"keyboard", "responsive"} and not (flag and cfg.get(flag) is False):
+            compared = int(scan.get("reading_order_pages_checked") or 0)
+            if pipeline == "visual" and compared < len(rows):
+                # Its reading-order part needs a model, which can be off or
+                # fail, so that issue type alone has this limit.
+                by_pipeline[_READING_ORDER] = [
+                    note(f"The reading order was compared on {compared} of {_pages(len(rows))}.")
+                ]
+        if pipeline in _COUNTS_ATTEMPTS and not _was_off(pipeline, cfg):
             # The table marks these counts "tried" and explains the word.
             limitations.append(
                 note(
@@ -619,13 +657,14 @@ def _method_coverage(
     scan: dict[str, Any], pipeline: Pipeline, total: int, limitations: list[str]
 ) -> MethodCoverage:
     cfg = _config(scan)
-    flag = _FLAGS.get(pipeline)
-    # A report from before the page code check existed did not run it.
-    if flag and (cfg.get(flag) is False or (pipeline == "markup" and cfg.get(flag) is None)):
+    counted = pipeline in _COUNTERS and (
+        pipeline not in _COUNT_MARKS or bool(cfg.get(_COUNT_MARKS[pipeline]))
+    )
+    if _was_off(pipeline, cfg):
         state: Literal["complete", "incomplete", "unknown", "disabled"] = "disabled"
     elif (
-        pipeline not in _COUNTERS
-        or pipeline in {"keyboard", "responsive"}
+        not counted
+        or pipeline in _COUNTS_ATTEMPTS
         or (pipeline == "semantic" and not cfg.get("method_coverage_version"))
     ):
         state = "unknown"
@@ -633,7 +672,7 @@ def _method_coverage(
         state = "incomplete" if limitations else "complete"
     return MethodCoverage(
         state=state,
-        checked=int(scan.get(_COUNTERS[pipeline]) or 0) if pipeline in _COUNTERS else None,
+        checked=int(scan.get(_COUNTERS[pipeline]) or 0) if counted else None,
         total=total,
     )
 
@@ -747,6 +786,8 @@ def compare_reports(
                     *common,
                     *old_methods[group.pipeline],
                     *new_methods[group.pipeline],
+                    *old_methods.get(key, ()),
+                    *new_methods.get(key, ()),
                     *sorted(old.limitations if old else []),
                     *sorted(new.limitations if new else []),
                 ]
@@ -845,7 +886,7 @@ def _group_totals(groups: dict[str, _Group]) -> GroupTotals:
 
 def _totals(conn: sqlite3.Connection, scan_id: int) -> GroupTotals:
     """``_group_totals`` without reading every finding: the trend needs only counts."""
-    rows = _compared_rows(conn, scan_id)
+    rows = [row for row in issues.issue_counts(conn, scan_id) if row.pipeline in PIPELINES]
     return GroupTotals(
         groups=len({_group_key(row) for row in rows}),
         occurrences=sum(row.occurrence_count for row in rows),
