@@ -470,6 +470,8 @@ merge.
   you typed is there when you choose the same status again.
 - After you change a status, keyboard focus stays on its menu or button. It was
   lost while the status was saved.
+- **Keyboard shortcuts: Off** in Settings also turns off the number keys that
+  change the status on an image's page. No screen names a key that is off.
 - Public site: when search does not load, a link to all pages takes its place.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it

@@ -38,7 +38,10 @@ const STATUSES: FindingStatus[] = [
   "false_positive",
 ];
 
-// 0-5 shortcuts on the detail page for one-key status changes.
+// 0-5 shortcuts on the detail page for one-key status changes. They work, and
+// the page names them, only while Settings > Keyboard shortcuts is On: a
+// shortcut of one character must be possible to turn off (SC 2.1.4 Character
+// Key Shortcuts, Level A).
 const STATUS_KEY_MAP: Record<string, FindingStatus> = {
   "0": "new",
   "1": "reviewing",
@@ -60,9 +63,11 @@ export default function FindingDetailRoute() {
   });
   const [status, setStatus] = useState<FindingStatus | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const prefs = usePreferences();
+  const shortcutsOn = prefs.shortcuts === "on";
   // Settings > Session and message timing: 1.8s, five times that, or until
   // the reader dismisses it.
-  const toastMs = messageDuration(usePreferences().messageTiming, 1800);
+  const toastMs = messageDuration(prefs.messageTiming, 1800);
   const showToast = useCallback(
     (message: string) => {
       setToast(message);
@@ -100,6 +105,7 @@ export default function FindingDetailRoute() {
   }, [data?.status, id, save, showToast]);
 
   useEffect(() => {
+    if (!shortcutsOn) return;
     const onKey = (ev: KeyboardEvent) => {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
       // Not from behind a dialog: 0 and 1 need no reason, so they would save.
@@ -120,7 +126,7 @@ export default function FindingDetailRoute() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [attemptSave]);
+  }, [attemptSave, shortcutsOn]);
   const occurrences = useMemo(() => data?.occurrences ?? [], [data]);
   const resetKey = useMemo(
     () => occurrences.map((o) => `${o.page_id}:${o.page_url}`).join(","),
@@ -312,16 +318,18 @@ export default function FindingDetailRoute() {
               <span className="font-semibold text-fg">{STATUS_OPTION_LABEL[status ?? data.status]}:</span>{" "}
               {STATUS_HELP[status ?? data.status]}
             </p>
-            <p className="mt-2 text-2xs text-fg-muted">
-              Or press a number key:{" "}
-              {Object.entries(STATUS_KEY_MAP).map(([key, value], index) => (
-                <span key={key}>
-                  {index > 0 && ", "}
-                  <kbd>{key}</kbd> {STATUS_OPTION_LABEL[value]}
-                </span>
-              ))}
-              .
-            </p>
+            {shortcutsOn && (
+              <p className="mt-2 text-2xs text-fg-muted">
+                Or press a number key:{" "}
+                {Object.entries(STATUS_KEY_MAP).map(([key, value], index) => (
+                  <span key={key}>
+                    {index > 0 && ", "}
+                    <kbd>{key}</kbd> {STATUS_OPTION_LABEL[value]}
+                  </span>
+                ))}
+                .
+              </p>
+            )}
           </Card>
         </div>
       </div>

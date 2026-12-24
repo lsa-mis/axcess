@@ -397,12 +397,14 @@ function SearchAction({
   onSearch: () => void;
   className?: string;
 }) {
+  // Its key is named only while shortcuts are on, as on the sidebar's toggle.
+  const shortcutsOn = usePreferences().shortcuts === "on";
   return (
     <Button
       type="button"
       variant="secondary"
       onClick={onSearch}
-      title="Search everything (Cmd/Ctrl+K)"
+      title={"Search everything" + (shortcutsOn ? " (Cmd/Ctrl+K)" : "")}
       className={cn(SIDEBAR_TILE, className)}
     >
       <Search className="h-5 w-5 shrink-0" aria-hidden />
@@ -411,10 +413,10 @@ function SearchAction({
           (repo rule: Interface language rule 8). Collapsed, all of it is
           screen-reader-only. */}
       {collapsed ? (
-        <span className="sr-only">Search everything (Cmd+K)</span>
+        <span className="sr-only">Search everything{shortcutsOn && " (Cmd+K)"}</span>
       ) : (
         <span>
-          Search<span className="sr-only"> everything (Cmd+K)</span>
+          Search<span className="sr-only"> everything{shortcutsOn && " (Cmd+K)"}</span>
         </span>
       )}
     </Button>
