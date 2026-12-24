@@ -449,6 +449,11 @@ merge.
   the report had no saved copy of it.
 - Rule check (axe): a page that loads axe itself is checked with Axcess's own
   copy. Before, Axcess used the page's, which can have fewer rules.
+- Scans: a link that nothing can be loaded from, such as one that redirects to an
+  email address, is now listed under **Pages visited** as a page that could not
+  be loaded. It was counted as three pages and listed nowhere. A document like
+  that now says **Broken link**. One such address also no longer costs the scan
+  other links, search results or sitemaps.
 - New scan: when the site to start at was wrong, **Start scan** works right
   after you correct it. The old message could stop it once more.
 - AI features: an image that is too large for Axcess to read, more than 89
