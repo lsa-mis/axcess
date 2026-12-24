@@ -187,8 +187,8 @@ async def test_a_visit_that_ends_with_the_crash_is_no_result(fails: bool) -> Non
     assert await _nothing_runs_on(page)
 
 
-@pytest.mark.parametrize("ends_with", ["the crash", "its closed tab"])
-async def test_no_alfa_check_runs_on_for_a_page_given_up(ends_with: str) -> None:
+@pytest.mark.parametrize("ends_with", ["a result", "the crash", "its closed tab"])
+async def test_alfa_checks_go_on_only_for_a_page_that_is_kept(ends_with: str) -> None:
     """They run in the background, and a visit that ends hands them over. It can
     also end after its tab was closed, when a check takes that for its own error."""
     page = _Page()
@@ -197,16 +197,18 @@ async def test_no_alfa_check_runs_on_for_a_page_given_up(ends_with: str) -> None
     async def ends(_page: _Page) -> Any:
         if ends_with == "the crash":
             page.crash()
-        else:
+        elif ends_with == "its closed tab":
             page.stuck = True
             with contextlib.suppress(asyncio.CancelledError, RuntimeError):
                 await page.evaluate("a check")
         return SimpleNamespace(alfa_checks=AlfaPageChecks(load=check))
 
-    with pytest.raises(PageGivenUpError):
+    kept = ends_with == "a result"
+    with contextlib.nullcontext() if kept else pytest.raises(PageGivenUpError):
         await _end(page, _start(page, ends))
+    assert bool(check.cancelling()) is not kept
+    check.cancel()
     assert await _nothing_runs_on(page)
-    assert check.cancelled()
 
 
 async def test_a_page_goes_on_when_only_a_frame_in_it_crashed(
