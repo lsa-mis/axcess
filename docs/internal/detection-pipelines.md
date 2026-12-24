@@ -289,6 +289,8 @@ today.
   show as For information.
 - **Visual: the page's own pause button.** A video with one is not reported, and
   a control that may be one is named in a Not sure result (`pause_control.py`).
+  Its rules come from real pages, which are kept as a labeled set
+  (`tests/real_pages/motion_pages.py`).
 - **Undecided results stay apart.** What axe or Alfa failed and what it could
   not decide (axe's `incomplete`, Alfa's `cantTell`, both stored as
   `cant_tell`) are separate groups with separate issue keys. The undecided
@@ -340,9 +342,9 @@ relevant pull requests, pushes to `main`, a weekly schedule, and on demand. A
 second job there runs the form error check in a real browser, on labeled pages
 we wrote.
 
-**Real pages (`make real-pages`, on request).** It runs the form error and
-document checks on the labeled real pages and files in `tests/real_pages/`. It
-visits outside sites, so it never runs in CI. Every new check needs such a set:
+**Real pages (`make real-pages`, on request).** It runs the form error, motion
+and document checks on the labeled real pages and files in `tests/real_pages/`.
+It visits outside sites, so it never runs in CI. Every new check needs such a set:
 see [Building a check](../../AGENTS.md#building-a-check-real-pages-first).
 
 **Export goldens.** Pinned exports in `tests/unit/golden/` and API goldens in
