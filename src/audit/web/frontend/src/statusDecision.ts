@@ -10,11 +10,12 @@ const SHOWS_DECISIONS = [
   "a11y-by-rule",
   "a11y-drill",
   "a11y-rollup",
+  "confirmed-problems", // what the page inspector offers for "a repeat of"
   "export-options", // how large each file is, which follows from the answers
   "finding",
   "findings",
   "grouped-findings",
-  "issue-detail", // also holds the confirmed problems that others can repeat
+  "issue-detail",
   "issues",
 ];
 

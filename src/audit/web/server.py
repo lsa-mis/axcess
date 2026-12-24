@@ -113,6 +113,7 @@ from audit.protected.repository import (
 )
 from audit.protected.session import ManualAuthenticationSession
 from audit.protected.vaults import resolve_configured_protected_vault
+from audit.repeat_groups import ConfirmedProblem, confirmed_problems, to_choose_from
 from audit.scan_defaults import SIGN_IN_DEFAULTS
 from audit.suggest import repo as suggestion_repo
 from audit.suggest import service as suggest_service
@@ -305,6 +306,14 @@ class PageReviewsResponse(BaseModel):
     """The reviews on one page, as they are stored now."""
 
     reviews: list[occurrence_reviews.ReviewedOccurrence]
+
+
+class ConfirmedProblemsResponse(BaseModel):
+    """What the occurrences of one issue type can be repeats of, on every page."""
+
+    #: As in the issue type's details (``IssueDetail``), and so is the total.
+    confirmed: list[ConfirmedProblem]
+    total_confirmed: int
 
 
 class UndoReviewRequest(BaseModel):
@@ -3610,6 +3619,20 @@ def create_app(
         with get_conn() as conn, _saving_reviews(conn, scan_id):
             reviews = occurrence_reviews.page_reviews(conn, scan_id=scan_id, page_id=page_id)
         return PageReviewsResponse(reviews=list(reviews))
+
+    @app.get(
+        "/api/scans/{scan_id:int}/confirmed-problems", response_model=ConfirmedProblemsResponse
+    )
+    def api_confirmed_problems(scan_id: int, issue_key: str) -> ConfirmedProblemsResponse:
+        """One issue type's confirmed problems, for the page inspector each time it lists them.
+
+        The issue type's details have them too, but took 3 seconds on a large report.
+        """
+        with get_conn() as conn, _saving_reviews(conn, scan_id):
+            confirmed = confirmed_problems(conn, scan_id, issue_key)
+        return ConfirmedProblemsResponse(
+            confirmed=to_choose_from(confirmed), total_confirmed=len(confirmed)
+        )
 
     @app.put(
         "/api/scans/{scan_id:int}/pages/{page_id:int}/review",

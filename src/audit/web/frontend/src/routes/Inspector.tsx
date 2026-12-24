@@ -24,7 +24,7 @@ import { HIDDEN_CAUSE_TERMS } from "../../../../rules/hidden_at_load.js";
 import { IssueGuidance } from "../components/IssueEvidence";
 import { api } from "../api/client";
 import type {
-  IssueDetail,
+  ConfirmedProblems,
   PageEvidence,
   PageInspection,
   ReviewsSaved,
@@ -1211,13 +1211,16 @@ export default function InspectorRoute() {
   // The confirmed problems of the issue type, which others can be repeats of.
   // Opened for one element (``?selector=``), the issue type is that element's.
   // An older link can name it in short ("alfa:sia-r111"), so its occurrences
-  // say what it is.
+  // say what it is. The issue type's details have the problems too, but take up
+  // to 3 seconds on a large report. These are asked for again each time the
+  // list of them opens, since another window can have changed them, and a late
+  // answer would move the list under a press.
   const reviewedType = currentFindings[0]?.issue_key ?? issueKey ?? null;
-  const reviewedTypeQuery = issueDetailQuery(scan, reviewedType ?? "");
+  const confirmedKey = ["confirmed-problems", scan, reviewedType];
   const confirmed = useQuery({
-    ...reviewedTypeQuery,
+    queryKey: confirmedKey,
+    queryFn: () => api.getConfirmedProblems(scan, reviewedType ?? ""),
     enabled: reviewing && reviewedType !== null,
-    staleTime: 60_000,
     select: confirmedIn,
   });
   const facts = useMemo(() => pageOccurrences(pageEvidence), [pageEvidence]);
@@ -1338,13 +1341,12 @@ export default function InspectorRoute() {
     if (!titled) return;
     // A title of a problem on another page is not among this page's reviews.
     const titles = new Map(named.map(({ id, title }) => [id, title]));
-    queryClient.setQueryData<IssueDetail>(reviewedTypeQuery.queryKey, (was) =>
+    queryClient.setQueryData<ConfirmedProblems>(confirmedKey, (was) =>
       was && {
         ...was,
         confirmed: was.confirmed.map((one) => ({ ...one, title: titles.get(one.review_id) ?? one.title })),
       },
     );
-    void queryClient.invalidateQueries({ queryKey: ["issue-detail", scan], refetchType: "none" });
   };
   /** Show what another window has answered on this page since it was opened.
    *  When that cannot be read, the screen stays as it is until the next time. */
@@ -1882,7 +1884,7 @@ export default function InspectorRoute() {
             }
             onListOpen={() => {
               void readReviews();
-              if (confirmed.isError) void confirmed.refetch();
+              void confirmed.refetch();
             }}
             like={like}
             inPageState={acrossStates}
@@ -3255,7 +3257,7 @@ const ELSEWHERE_ID = "inspect-state-elsewhere";
 /** Letters of the last click the closed Page state box shows. */
 const BOX_NAME_LETTERS = 32;
 const NO_REVIEW: StoredReview = { decision: null, notes: "", title: "", repeat_of: null };
-const confirmedIn = ({ confirmed: problems, total_confirmed }: IssueDetail) => ({
+const confirmedIn = ({ confirmed: problems, total_confirmed }: ConfirmedProblems) => ({
   problems,
   which: total_confirmed > problems.length ? ("some" as const) : ("all" as const),
 });

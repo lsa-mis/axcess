@@ -212,8 +212,9 @@ class IssueDetail:
     # with verify_manual, which says what you should find.
     screen_reader_check: ScreenReaderCheck | None = None
     # What a person confirmed so far, on every page: what the inspector offers
-    # to choose from for "Yes, but a repeat of …". A very long list leaves some
-    # out (``to_choose_from``), and the total counts them too.
+    # to choose from for "Yes, but a repeat of …", which it asks for on its own
+    # (``api_confirmed_problems``). A very long list leaves some out
+    # (``to_choose_from``), and the total counts them too.
     confirmed: tuple[ConfirmedProblem, ...] = ()
     total_confirmed: int = 0
 

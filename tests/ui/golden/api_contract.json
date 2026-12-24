@@ -1431,6 +1431,75 @@
       ]
     }
   },
+  "GET /api/scans/{scan_id}/confirmed-problems (axe issue)": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "confirmed": [
+        {
+          "a11y_finding_ids": ["integer"],
+          "colors": "null",
+          "kind": "string",
+          "page_id": "integer",
+          "page_image_ids": [],
+          "page_title": "string",
+          "page_url": "string",
+          "repeats": {"[id]": "absent|integer"},
+          "review_id": "integer",
+          "review_ids": ["integer"],
+          "title": "string",
+          "words": "string"
+        }
+      ],
+      "total_confirmed": "integer"
+    }
+  },
+  "GET /api/scans/{scan_id}/confirmed-problems (image issue)": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "confirmed": [
+        {
+          "a11y_finding_ids": [],
+          "colors": "null",
+          "kind": "string",
+          "page_id": "integer",
+          "page_image_ids": ["integer"],
+          "page_title": "string",
+          "page_url": "string",
+          "repeats": {"[id]": "integer"},
+          "review_id": "integer",
+          "review_ids": ["integer"],
+          "title": "string",
+          "words": "string"
+        }
+      ],
+      "total_confirmed": "integer"
+    }
+  },
+  "GET /api/scans/{scan_id}/confirmed-problems (contrast issue)": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "confirmed": [
+        {
+          "a11y_finding_ids": ["integer"],
+          "colors": ["string"],
+          "kind": "string",
+          "page_id": "integer",
+          "page_image_ids": [],
+          "page_title": "string",
+          "page_url": "string",
+          "repeats": {},
+          "review_id": "integer",
+          "review_ids": ["integer"],
+          "title": "string",
+          "words": "string"
+        }
+      ],
+      "total_confirmed": "integer"
+    }
+  },
   "GET /api/scans/{scan_id}/evaluation": {
     "status": 200,
     "content_type": "application/json",

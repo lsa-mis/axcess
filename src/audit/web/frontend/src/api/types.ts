@@ -1929,6 +1929,8 @@ export interface ReviewsSaved {
 export interface PageReviews {
   reviews: (OccurrenceReview & OccurrenceId)[];
 }
+/** ``GET /api/scans/{id}/confirmed-problems``: as the issue type's details have them. */
+export type ConfirmedProblems = Pick<IssueDetail, "confirmed" | "total_confirmed">;
 /** The review as stored, and what else the save did. */
 export type SavedOccurrenceReview = OccurrenceReview & Required<ReviewsSaved> & { moved: MovedRepeats[] };
 

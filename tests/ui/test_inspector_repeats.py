@@ -427,6 +427,61 @@ async def test_the_list_has_what_another_window_confirmed_since(
     )
 
 
+async def test_the_list_has_what_another_window_did_on_other_pages(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Until the next answer here, it had the problems there were when the page
+    was opened, under the titles they had then (2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
+    page = await _open(new_page, live_server, page_id)
+    listed = _question(page).get_by_role("listitem")
+
+    async def the_list_has(*problems: str) -> None:
+        await _press(page, _repeat(page))
+        await expect(listed).to_have_text([f"“{name}”, on /about" for name in problems])
+        await page.keyboard.press("Escape")
+
+    await the_list_has()
+    _save(db_path, "team", "report", title="Grey links")
+    _save(db_path, "jobs", "report")
+    await the_list_has("Grey links", "Jobs")
+    _save(db_path, "team", "report", title="Menu links")
+    _save(db_path, "jobs", "not_a_problem")
+    await the_list_has("Menu links")
+
+
+async def test_the_keyboard_keeps_its_place_in_a_list_that_changes(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The open list can lose the problem that has the focus, when another window
+    took it back. A browser then leaves the focus on the page itself."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
+    for name in ("team", "jobs"):
+        _save(db_path, name, "report")
+    page = await _open(new_page, live_server, page_id)
+    heard = asyncio.Event()
+
+    async def wait(route: Any) -> None:
+        await heard.wait()
+        await route.continue_()
+
+    await page.route(re.compile("/confirmed-problems"), wait)
+    # The next one has the focus then, and the button when there is no other.
+    for gone, next_place in (("team", _problem(page, "“Jobs”")), ("jobs", _repeat(page))):
+        heard.clear()
+        _save(db_path, gone, "not_a_problem")
+        await _repeat(page).press("ArrowDown")
+        await expect(_problem(page, f"“{gone.capitalize()}”")).to_be_focused()
+        heard.set()
+        await expect(next_place).to_be_focused()
+        await page.keyboard.press("Escape")
+        await expect(_repeat(page)).to_be_focused()
+
+
 async def test_an_older_alfa_link_finds_the_pages_problems(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
@@ -1372,7 +1427,7 @@ async def test_every_part_passes_axe_and_is_easy_to_press(
 async def test_a_list_that_could_not_load_other_pages_says_so(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
-    """The problems on other pages come with the issue type. Without them the
+    """The problems on other pages are a request of their own. Without them the
     list still works for this page, says what is missing, and tries again."""
     db_path, _, scan_id = seeded_db
     page_id = seed_links(db_path, scan_id)
@@ -1380,8 +1435,8 @@ async def test_a_list_that_could_not_load_other_pages_says_so(
     _save(db_path, "team", "report")
     base, _ = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
-    details = re.compile(rf"/api/scans/{scan_id}/issues/axe")
-    await page.route(details, lambda route: route.abort())
+    others = re.compile(rf"/api/scans/{scan_id}/confirmed-problems")
+    await page.route(others, lambda route: route.abort())
     await page.goto(
         f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue=axe:{CONTRAST}",
         wait_until="networkidle",
@@ -1395,7 +1450,7 @@ async def test_a_list_that_could_not_load_other_pages_says_so(
     )
     await expect(failed).to_be_visible(timeout=15000)
     await page.keyboard.press("Escape")
-    await page.unroute(details)
+    await page.unroute(others)
     await _press(page, repeat)
     await expect(_problem(page, "“Team”")).to_be_visible()
     await expect(failed).to_have_count(0)

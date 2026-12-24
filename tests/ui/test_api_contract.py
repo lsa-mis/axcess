@@ -111,6 +111,18 @@ _ENDPOINTS: tuple[tuple[str, str], ...] = (
     ),
     ("GET /api/scans/{scan_id}/pages/{page_id}", "/api/scans/{scan}/pages/{page}"),
     ("GET /api/scans/{scan_id}/pages/{page_id}/reviews", "/api/scans/{scan}/pages/{page}/reviews"),
+    (
+        "GET /api/scans/{scan_id}/confirmed-problems (axe issue)",
+        "/api/scans/{scan}/confirmed-problems?issue_key={axe_issue}",
+    ),
+    (
+        "GET /api/scans/{scan_id}/confirmed-problems (image issue)",
+        "/api/scans/{scan}/confirmed-problems?issue_key={image_issue}",
+    ),
+    (
+        "GET /api/scans/{scan_id}/confirmed-problems (contrast issue)",
+        "/api/scans/{scan}/confirmed-problems?issue_key=axe%3Acolor-contrast-enhanced",
+    ),
     ("GET /api/scans/{scan_id}/evaluation", "/api/scans/{scan}/evaluation"),
     ("GET /api/scans/{scan_id}/evaluation (not saved)", "/api/scans/{baseline}/evaluation"),
     ("GET /api/scans/{scan_id}/manual-checks", "/api/scans/{scan}/manual-checks"),

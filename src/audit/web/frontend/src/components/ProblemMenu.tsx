@@ -53,6 +53,11 @@ import { Button } from "./ui";
  * - **Pointing at one, or moving to it by keyboard, outlines its elements in
  *   the saved page** (``onShow``), so a person sees what they would add to.
  *   Not on a touch screen, where a finger that points also presses.
+ * - **The open list can change**, when another window has confirmed a problem
+ *   or taken one back: the inspector asks each time it opens. When the one with
+ *   the focus goes, the focus moves to the first that is left, or else to the
+ *   button. A browser would leave it on the page itself, where the arrow keys
+ *   do nothing (SC 2.4.3 Focus Order, Level A).
  */
 export default function ProblemMenu({
   problems,
@@ -114,6 +119,12 @@ export default function ProblemMenu({
   }, [open]);
 
   const choices = problems.filter((problem) => problem !== itself);
+  const focusLost = open && focused !== null && !choices.some((problem) => problem.id === focused);
+  useEffect(() => {
+    if (!focusLost) return;
+    setFocused(null);
+    (panel.current?.querySelector("button") ?? button.current)?.focus();
+  }, [focusLost, panel, button]);
   const here = choices.filter((problem) => problem.page === null);
   const others = choices.filter((problem) => problem.page !== null);
   const none =

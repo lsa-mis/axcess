@@ -150,6 +150,32 @@ def test_a_pages_reviews_can_be_read_without_its_evidence(
     assert client.get(url).status_code == 403
 
 
+def test_the_confirmed_problems_can_be_read_without_the_rest(
+    client: TestClient, seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page inspector asks for them each time it lists them. The issue type's
+    details have them too, and took up to 3 seconds on a large report."""
+    db_path, _, scan_id = seeded_db
+    page_id, _ = _page_and_image(db_path, scan_id)
+    finding = _add_finding(db_path, scan_id, page_id)
+    _review(client, scan_id, page_id, a11y_finding_ids=[finding], decision="report")
+
+    def read(scan: int, issue_key: str = "axe:color-contrast") -> Any:
+        return client.get(f"/api/scans/{scan}/confirmed-problems", params={"issue_key": issue_key})
+
+    details = client.get(f"/api/scans/{scan_id}/issues/axe:color-contrast").json()
+    assert [one["page_id"] for one in details["confirmed"]] == [page_id]
+    assert read(scan_id).json() == {"confirmed": details["confirmed"], "total_confirmed": 1}
+
+    # Only this issue type's, and only in its own report.
+    nothing = {"confirmed": [], "total_confirmed": 0}
+    assert read(scan_id, "axe:link-name").json() == nothing
+    assert read(_another_report(db_path)).json() == nothing
+    assert read(99999).status_code == 404
+    monkeypatch.setattr(server, "_get_protected_scan_compat", lambda conn, scan_id: object())
+    assert read(scan_id).status_code == 403
+
+
 def test_the_answer_no_and_the_status_not_a_problem_are_one_fact(
     client: TestClient, seeded_db: tuple[Path, Path, int]
 ) -> None:

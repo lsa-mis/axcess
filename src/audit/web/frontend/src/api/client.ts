@@ -10,6 +10,7 @@ import type {
   A11yRollup,
   AbilityLabel,
   AlfaCapability,
+  ConfirmedProblems,
   ConformanceLabel,
   ComparisonCategory,
   ComparisonReport,
@@ -354,6 +355,11 @@ export const api = {
   /** Quick, unlike the page's evidence, which has them too. */
   getPageReviews: (scanId: number, pageId: number) =>
     request<PageReviews>(`/api/scans/${scanId}/pages/${pageId}/reviews`),
+  /** Quick, unlike the issue type's details, which have them too. */
+  getConfirmedProblems: (scanId: number, issueKey: string) =>
+    request<ConfirmedProblems>(
+      `/api/scans/${scanId}/confirmed-problems?${new URLSearchParams({ issue_key: issueKey })}`,
+    ),
   /** Save a person's review of the occurrences on one element of a page. */
   saveOccurrenceReview: (scanId: number, pageId: number, payload: OccurrenceReviewRequest) =>
     request<SavedOccurrenceReview>(`/api/scans/${scanId}/pages/${pageId}/review`, {
