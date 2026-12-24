@@ -67,6 +67,7 @@ from audit.labels import (
     PAGE_CHECK_TYPES,
     REVIEW_LANE_LABELS,
 )
+from audit.markdown_text import tags_as_text
 from audit.occurrence_reviews import ScanReviews
 from audit.web import issues as issues_mod
 from audit.web.image_inventory import SavedImage, images_on_page
@@ -644,7 +645,7 @@ def render_audit_report(
         "evaluation."
     )
     lines.append("")
-    return "\n".join(lines)
+    return tags_as_text("\n".join(lines))
 
 
 def _expert_evaluation_record(
@@ -1145,8 +1146,8 @@ def _wcag_coverage_matrix() -> list[str]:
 
 
 def _clean(text: str) -> str:
-    """Collapse whitespace + escape pipes so prose survives a Markdown cell."""
-    return " ".join(text.split()).replace("|", "\\|")
+    """Our own prose on one line, for a Markdown cell, with an element's name as code."""
+    return _strip_html(" ".join(text.split())).replace("|", "\\|")
 
 
 # ---------------------------------------------------------------------------
