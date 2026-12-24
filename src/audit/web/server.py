@@ -4801,35 +4801,8 @@ def create_app(
             # lookup used to consider `images` only, so every marked screenshot
             # 404'd while its file sat on disk.
             with get_conn() as conn:
-                if _protected_scan_table_exists(conn):
-                    shot = conn.execute(
-                        """
-                        SELECT 1
-                          FROM page_a11y_findings f
-                          JOIN pages p ON p.id = f.page_id
-                         WHERE (f.screenshot_hash = ? OR f.before_screenshot_hash = ?)
-                           AND NOT EXISTS (
-                               SELECT 1
-                                 FROM protected_scans ps
-                                WHERE ps.scan_id = p.scan_id
-                           )
-                         LIMIT 1
-                        """,
-                        (content_hash, content_hash),
-                    ).fetchone()
-                else:
-                    shot = conn.execute(
-                        """
-                        SELECT 1
-                          FROM page_a11y_findings f
-                          JOIN pages p ON p.id = f.page_id
-                         WHERE (f.screenshot_hash = ? OR f.before_screenshot_hash = ?)
-                         LIMIT 1
-                        """,
-                        (content_hash, content_hash),
-                    ).fetchone()
-            if shot is None:
-                raise HTTPException(status_code=404, detail="Blob not found")
+                if not _public_report_has_screenshot(conn, content_hash):
+                    raise HTTPException(status_code=404, detail="Blob not found")
             # `_store_screenshot` always writes PNG, and the store's layout is
             # derived from the hash, so the path needs no extra column.
             rel_path = f"{content_hash[:2]}/{content_hash}.png"
@@ -5200,6 +5173,32 @@ def _protected_scan_table_exists(conn: sqlite3.Connection) -> bool:
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'protected_scans'"
     ).fetchone()
     return row is not None
+
+
+def _public_report_has_screenshot(conn: sqlite3.Connection, content_hash: str) -> bool:
+    """Whether an occurrence has this screenshot, in a report that is not protected.
+
+    A page's evidence asks for each of its screenshots, so this must not read
+    the occurrences of every report. SQLite answers the OR from two indexes,
+    one for each side (0029, 0057).
+    """
+    not_protected = (
+        "AND NOT EXISTS (SELECT 1 FROM protected_scans ps WHERE ps.scan_id = p.scan_id)"
+        if _protected_scan_table_exists(conn)
+        else ""
+    )
+    found = conn.execute(
+        f"""
+        SELECT 1
+          FROM page_a11y_findings f
+          JOIN pages p ON p.id = f.page_id
+         WHERE (f.screenshot_hash = ? OR f.before_screenshot_hash = ?)
+           {not_protected}
+         LIMIT 1
+        """,  # noqa: S608, a fixed string or none
+        (content_hash, content_hash),
+    ).fetchone()
+    return found is not None
 
 
 def _get_protected_scan_compat(conn: sqlite3.Connection, *, scan_id: int) -> Any | None:

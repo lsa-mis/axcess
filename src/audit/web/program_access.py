@@ -155,10 +155,10 @@ def picture_is_shown(conn: sqlite3.Connection, content_hash: str) -> bool:
             UNION ALL
             SELECT 1 FROM page_a11y_findings f
               JOIN scans ON scans.id = f.scan_id
-             WHERE ? IN (f.screenshot_hash, f.before_screenshot_hash)
+             WHERE f.screenshot_hash = ? OR f.before_screenshot_hash = ?
              LIMIT 1
             """,
-            (content_hash, content_hash),
+            (content_hash, content_hash, content_hash),
         ).fetchone()
         is not None
     )
