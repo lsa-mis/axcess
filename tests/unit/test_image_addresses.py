@@ -11,6 +11,7 @@ every screen and export shows them.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import sqlite3
 from pathlib import Path
 from threading import Event
@@ -198,6 +199,35 @@ async def test_an_older_report_gets_what_a_scan_saves(tmp_db: sqlite3.Connection
     assert _saved(tmp_db, scan_id) == own
     # A second time there is nothing left to do.
     assert image_addresses.fill_report(tmp_db, scan_id) == 0
+
+
+# In Big5, the address is one Chinese letter. The same two bytes are "\xa9" in UTF-8.
+_BIG5 = b'<meta charset="big5"><img src="/\xc2\xa9.png" alt="Logo">'
+
+
+@pytest.mark.parametrize(
+    ("render_mode", "kept", "address"),
+    [
+        # Without a browser, a scan kept a page as its server sent it.
+        ("static", _BIG5, "https://one.example/\u7a62.png"),
+        # Now it keeps it in UTF-8, though the page still says Big5.
+        ("static", _BIG5.decode("big5").encode(), "https://one.example/\u7a62.png"),
+        # A browser always gave it in UTF-8. This is another page.
+        ("js", _BIG5, "https://one.example/\xa9.png"),
+    ],
+)
+async def test_an_older_page_is_read_in_the_encoding_its_scan_read_it_in(
+    tmp_db: sqlite3.Connection, render_mode: str, kept: bytes, address: str
+) -> None:
+    """PR #167 review: the wrong address was saved, and would have stayed."""
+    scan_id = await _scan(tmp_db, {"https://one.example/": '<img src="/logo.png" alt="Logo">'})
+    _forget(tmp_db, scan_id)
+    tmp_db.execute(
+        "UPDATE pages SET render_mode = ?, rendered_html = ?, html_hash = ?",
+        (render_mode, gzip.compress(kept), hashlib.sha256(_BIG5).hexdigest()),
+    )
+    assert image_addresses.fill_report(tmp_db, scan_id) == 1
+    assert _saved(tmp_db, scan_id) == [address]
 
 
 async def test_a_page_that_sent_the_scan_elsewhere_has_the_address_it_was_read_at(

@@ -158,6 +158,8 @@ _JAPANESE_SIGNS = ("\u301c\u2016\u2212\xa2\xa3\xac", "\uff5e\u2225\uff0d\uffe0\u
 _SWAPS = {
     "euc_jp": _JAPANESE_SIGNS,
     "iso2022_jp_ext": _JAPANESE_SIGNS,
+    # The bytes A0, FD, FE and FF on their own, which browsers cannot read.
+    "cp932": ("\uf8f0\uf8f1\uf8f2\uf8f3", "\N{REPLACEMENT CHARACTER}" * 4),
     "gb18030": ("\ue5e5\ue7c7", "\u3000\u1e3f"),
     "koi8-u": ("\u255d\u256c", "\u045e\u040e"),
 }
@@ -212,8 +214,8 @@ _RUSSIAN_WORDS = {
 def as_utf_8(page: bytes, content_type: str = "") -> bytes:
     """A page as its server sent it, in UTF-8, as a browser would save it.
 
-    For once, when the page arrives. Later, nothing says what encoding the
-    server named, or that a browser did not write these bytes.
+    For once, before anything reads the page. Then it is in UTF-8, though it can
+    still name the encoding it had, and nothing says which one the server named.
 
     The encoding is the one a browser goes by: what the first bytes show, then
     the server's ``content_type``, then what the page's code says, then a guess.

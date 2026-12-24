@@ -158,6 +158,8 @@ def test_a_sent_page_that_would_pass_as_utf_8_is_read_as_it_says() -> None:
         # A byte that stands for no letter.
         ("windows-1252", b"\xe2\x80\x9d", "\u00e2\u20ac\x9d"),
         ("windows-1253", b"\xaa\xe1", "\ufffd\u03b1"),
+        # The first of these four can also be half of a letter.
+        ("shift_jis", b"\xa0\xfd\xfe\xff \x81\xa0", "\ufffd\ufffd\ufffd\ufffd \u25a1"),
     ],
 )
 def test_each_letter_is_the_one_a_browser_reads(name: str, sent: bytes, text: str) -> None:
