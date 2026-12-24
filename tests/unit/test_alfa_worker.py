@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from audit.analyzer import alfa_worker
-from audit.analyzer.alfa import AlfaError
+from audit.analyzer.alfa import AlfaAvailability, AlfaError
 from audit.analyzer.alfa_worker import AlfaSnapshot, AlfaWorker, _parse_response
 
 
@@ -196,3 +198,55 @@ async def test_a_lane_that_gave_up_is_retired_but_never_the_last() -> None:
     for _ in range(3):
         assert await worker.evaluate(snap, level="AA") == "checked by lane 1"
     assert worker._live_lanes == 1
+
+
+# Stands in for worker.mjs: it says hello, then answers one check after the
+# other. Both take their time.
+_STAND_IN = """
+import json, sys, time
+time.sleep({hello_takes})
+print(json.dumps(dict(ready=True, protocol_version=1, snapshot_script="x")), flush=True)
+for line in sys.stdin:
+    asked = json.loads(line)
+    time.sleep(asked["snapshot"]["takes"])
+    counts = dict(failed=0, cantTell=0)
+    print(json.dumps(dict(
+        id=asked["id"], protocol_version=1, engine="alfa", status=200,
+        url=asked["snapshot"]["url"], outcome_counts=counts, findings=[],
+    )), flush=True)
+"""
+
+
+@pytest.mark.parametrize("while_it_starts", [False, True])
+async def test_a_check_nobody_waits_for_does_not_spoil_the_ones_after_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, while_it_starts: bool
+) -> None:
+    """A page that is given up cancels its checks. The answer to one of them
+    was read as the answer to the next check, and so on to the scan's end."""
+    stand_in = tmp_path / "worker.py"
+    stand_in.write_text(_STAND_IN.format(hello_takes=0.3 if while_it_starts else 0))
+    monkeypatch.setattr(alfa_worker, "availability", lambda: AlfaAvailability(True))
+    monkeypatch.setattr(alfa_worker, "_node_executable", lambda: sys.executable)
+    monkeypatch.setattr(alfa_worker, "_WORKER_PATH", stand_in)
+    monkeypatch.setattr(alfa_worker, "_RUNNER_DIR", tmp_path)
+
+    def page(name: str, takes: float) -> AlfaSnapshot:
+        url = f"https://example.test/{name}"
+        return AlfaSnapshot(url=url, payload=json.dumps({"url": url, "takes": takes}))
+
+    worker = AlfaWorker()
+    try:
+        # More often than it may stop by itself: these stops are not counted.
+        for _ in range(alfa_worker.MAX_RESTARTS + 1):
+            asked = worker._next_id
+            check = asyncio.create_task(worker.evaluate(page("given-up", 0.3), level="AA"))
+            async with asyncio.timeout(20):
+                while worker._process is None or (worker._next_id == asked and not while_it_starts):
+                    await asyncio.sleep(0.01)
+            check.cancel()
+            await asyncio.wait({check})
+        for name in ("next", "after"):
+            result = await worker.evaluate(page(name, 0), level="AA")
+            assert result.url == f"https://example.test/{name}"
+    finally:
+        await worker.close()

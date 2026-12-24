@@ -210,6 +210,9 @@ class AlfaWorker:
                 "The Alfa worker did not start within "
                 f"{_HANDSHAKE_TIMEOUT_S:.0f} seconds. Error output: {self._stderr_text() or 'none'}"
             ) from exc
+        except asyncio.CancelledError:
+            self._drop()
+            raise
         try:
             hello = json.loads(line)
         except json.JSONDecodeError as exc:
@@ -354,6 +357,9 @@ class AlfaWorker:
                     "The Alfa worker stopped while checking a page state. "
                     f"Error output: {self._stderr_text() or 'none'}"
                 ) from exc
+            except asyncio.CancelledError:
+                self._drop()
+                raise
         return _parse_response(line, request_id, private=self._private)
 
     async def close(self) -> None:
@@ -406,6 +412,21 @@ class AlfaWorker:
         if self._private:
             return "withheld in a sign-in scan"
         return " ".join(self._stderr_tail.decode("utf-8", errors="replace").split())[-1000:]
+
+    def _drop(self) -> None:
+        """Stop the worker, because nobody waits for its next line any more.
+
+        That happens when a page is given up in the middle of its check
+        (``AlfaPageChecks.cancel``). Read later, the line would be taken for
+        the answer to the next check, that one's answer for the next, and so
+        on: until 2026-12-24 every later check in this process failed. The
+        next check starts a new worker. This is not one of the unexpected
+        stops that :meth:`start` counts.
+        """
+        process, self._process = self._process, None
+        if process is not None and process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
 
     async def _kill(self) -> None:
         process = self._process

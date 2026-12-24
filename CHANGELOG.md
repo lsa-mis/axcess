@@ -442,6 +442,8 @@ merge.
   no copies keeps the addresses it had.
 - Page details: a drawing in the page code (SVG) no longer has **Open the
   image**, because it has no file to open.
+- Rule check (Alfa): when a scan could not finish a page, many pages after it
+  could go without this check. They are checked now.
 - Searching a report's images with text now looks only at that report's own
   pages. It also matched the alt text and the address the same file has in
   other reports.
