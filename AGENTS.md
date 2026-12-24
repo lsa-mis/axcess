@@ -449,6 +449,38 @@ Rules:
    `tests/ui/test_control_text_purpose.py` checks every screen and
    ignores `aria-label`.
 
+## Words in replies to the developer
+
+Decided by the developer on 2026-12-24, after a reply said "with the toggle
+on" and they had to ask which toggle.
+
+Replies, commit messages, pull requests and docs follow the same four
+standards and the same terms table as the interface (see "Interface
+language" and `docs/plain-language.md`). In addition:
+
+1. **Name the exact thing.** Never write "the toggle", "the button", "the
+   setting", "the page", "the check", "the limit", "the fix" or "this" when
+   the reader could ask "which one?". Give the name shown on screen, in
+   quotation marks, and say where it is: the "Let the buttons it presses
+   send anything" switch, on New scan, under "Open menus, tabs, and pop-up
+   windows (Click-Through)".
+2. **Name it in every reply that mentions it.** The developer may read one
+   reply on its own, so a name given in an earlier reply does not count.
+   Within one reply, a short name is fine after the full one, if only one
+   thing could be meant.
+3. **Copy names from the code, not from memory.** Look up the label (for New
+   scan, `src/audit/web/frontend/src/components/newScan/copy.ts`). For a
+   control on a scanned site, quote its own words and name the page: the
+   "Continue" button on the Cost Curves start page.
+4. **Do not make up names.** Do not use a word you coined while working, or
+   a name from the code, as if the developer knew it. Say what it does, and
+   put the code name in parentheses if they need it.
+
+| Do not write | Write |
+| --- | --- |
+| With the toggle on, Axcess goes through the homework. | When "Let the buttons it presses send anything" is on (New scan, under Click-Through), Axcess goes through the homework. |
+| It hit the limit. | Axcess stopped on "Classes in Connect" after 100 clicks, the most it makes on one page. |
+
 ## UX rationale and accessibility review
 
 The frontend's design decisions are recorded as comments beside the code
