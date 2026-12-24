@@ -23,6 +23,7 @@
         "start_address_sign_in": "boolean",
         "started_at": "string",
         "status": "string",
+        "waiting_for_bot_check": "boolean",
         "waiting_for_connection": "boolean"
       }
     ]
@@ -47,6 +48,7 @@
           "start_address_sign_in": "boolean",
           "started_at": "string",
           "status": "string",
+          "waiting_for_bot_check": "boolean",
           "waiting_for_connection": "boolean"
         },
         "most_recent_report": {
@@ -64,6 +66,7 @@
           "start_address_sign_in": "boolean",
           "started_at": "string",
           "status": "string",
+          "waiting_for_bot_check": "boolean",
           "waiting_for_connection": "boolean"
         },
         "most_recent_report_issue_count": "integer",
@@ -88,6 +91,7 @@
             "start_address_sign_in": "boolean",
             "started_at": "string",
             "status": "string",
+            "waiting_for_bot_check": "boolean",
             "waiting_for_connection": "boolean"
           }
         ],
@@ -191,6 +195,7 @@
       "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_bot_check": "boolean",
       "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
@@ -246,6 +251,7 @@
       "page_count": "integer",
       "previous_scan_id": "null",
       "progress": {
+        "bot_check": "null",
         "completed": "integer",
         "connection": "null",
         "discovered": "integer",
@@ -286,6 +292,7 @@
       "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_bot_check": "boolean",
       "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
@@ -376,6 +383,7 @@
       "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_bot_check": "boolean",
       "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }
@@ -459,6 +467,7 @@
       "start_address_sign_in": "boolean",
       "started_at": "string",
       "status": "string",
+      "waiting_for_bot_check": "boolean",
       "waiting_for_connection": "boolean",
       "wcag_version": "string"
     }

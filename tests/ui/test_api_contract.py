@@ -188,6 +188,11 @@ _UNPINNED_PATHS: dict[tuple[str, str], str] = {
         "time estimate, which this variant pins. tests/unit/test_scan_progress_stage.py "
         "pins the field's values and the UI test the page that reads them."
     ),
+    ("GET /api/scans/{scan_id}", "body.progress.bot_check"): (
+        "Set only while a running scan waits for a person at a bot check "
+        "(audit.crawler.bot_check_pause); left out for the reason above, and its "
+        "values pinned in the same test file."
+    ),
     **{
         (route, f"{path}.continue_sign_in"): (
             "Set only for a report cut off with a sign-in, and no seeded report is; "

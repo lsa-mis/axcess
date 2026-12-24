@@ -1148,6 +1148,28 @@
         }
       }
     },
+    "/api/scans/{scan_id}/bot-check/skip": {
+      "post": {
+        "summary": "Api Skip Bot Checks",
+        "description": "End a running scan's wait at a bot check, unpassed. The scan goes\non and does not wait at another (``audit.crawler.bot_check_pause``).",
+        "operationId": "api_skip_bot_checks_api_scans__scan_id__bot_check_skip_post",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "Successful Response", "content": {"application/json": {"schema": {}}}},
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
     "/api/scan-queue": {
       "get": {
         "summary": "Api Scan Queue",

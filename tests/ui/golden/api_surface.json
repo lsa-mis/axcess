@@ -512,6 +512,16 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/bot-check/skip",
+        "methods": ["POST"],
+        "name": "api_skip_bot_checks",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scan-queue",
         "methods": ["GET"],
         "name": "api_scan_queue",
@@ -1689,6 +1699,16 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/bot-check/skip",
+        "methods": ["POST"],
+        "name": "api_skip_bot_checks",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scan-queue",
         "methods": ["GET"],
         "name": "api_scan_queue",
@@ -2845,6 +2865,16 @@
         "path": "/api/scans/{scan_id:int}/cancel",
         "methods": ["POST"],
         "name": "api_cancel_scan",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/bot-check/skip",
+        "methods": ["POST"],
+        "name": "api_skip_bot_checks",
         "async": true,
         "params": {"path": ["scan_id"]},
         "request_param": null,
@@ -4022,6 +4052,16 @@
         "path": "/api/scans/{scan_id:int}/cancel",
         "methods": ["POST"],
         "name": "api_cancel_scan",
+        "async": true,
+        "params": {"path": ["scan_id"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/bot-check/skip",
+        "methods": ["POST"],
+        "name": "api_skip_bot_checks",
         "async": true,
         "params": {"path": ["scan_id"]},
         "request_param": null,
