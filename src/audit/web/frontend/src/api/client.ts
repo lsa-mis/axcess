@@ -7,7 +7,7 @@ import type {
   ScanSettingsSnapshot,
   A11yByRuleResponse,
   A11yRuleGroupFinding,
-  A11yDrillFinding,
+  A11yDrillPage,
   A11yRollup,
   AbilityLabel,
   AlfaCapability,
@@ -739,20 +739,18 @@ export const api = {
    * empty-string query param as "SC IS NULL," so we have to
    * distinguish: undefined → no filter, null → best-practice only.
    *
-   * Optional ``status`` narrows to a single triage state; pass
-   * empty/undefined for "all statuses."
+   * ``status`` narrows to a single triage state; pass "" for
+   * "all statuses." ``limit`` and ``offset`` say which rows.
    */
   getA11yFindings: (
     scanId: number,
     wcagSc: string | null | undefined,
-    status?: FindingStatus | "",
+    { status, limit, offset }: { status: FindingStatus | ""; limit: number; offset: number },
   ) => {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
     if (wcagSc !== undefined) params.set("wcag_sc", wcagSc ?? "");
     if (status) params.set("status", status);
-    return request<{ findings: A11yDrillFinding[] }>(
-      `/api/scans/${scanId}/a11y/findings?${params}`,
-    );
+    return request<A11yDrillPage>(`/api/scans/${scanId}/a11y/findings?${params}`);
   },
   /**
    * Update an axe finding's triage status. Mirrors `setStatus` for the

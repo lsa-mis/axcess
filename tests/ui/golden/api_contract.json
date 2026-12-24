@@ -1094,6 +1094,14 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "by_status": {
+        "accepted_risk": "integer",
+        "false_positive": "integer",
+        "in_progress": "integer",
+        "new": "integer",
+        "remediated": "integer",
+        "reviewing": "integer"
+      },
       "findings": [
         {
           "engine_evidence_json": "null",
@@ -1115,13 +1123,22 @@
           "wcag_level": "string",
           "wcag_sc": "string"
         }
-      ]
+      ],
+      "total": "integer"
     }
   },
   "GET /api/scans/{scan_id}/a11y/findings?wcag_sc=1.4.3": {
     "status": 200,
     "content_type": "application/json",
     "body": {
+      "by_status": {
+        "accepted_risk": "integer",
+        "false_positive": "integer",
+        "in_progress": "integer",
+        "new": "integer",
+        "remediated": "integer",
+        "reviewing": "integer"
+      },
       "findings": [
         {
           "engine_evidence_json": "string",
@@ -1146,7 +1163,8 @@
           "wcag_level": "string",
           "wcag_sc": "string"
         }
-      ]
+      ],
+      "total": "integer"
     }
   },
   "GET /api/scans/{scan_id}/pages/{page_id}": {

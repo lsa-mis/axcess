@@ -260,6 +260,20 @@ def findings_by_id(
     return [normalize_finding(dict(r)) for r in rows]
 
 
+#: The order of one criterion's list, as SQL. ``pipeline`` and ``id`` settle the
+#: ties, which SQLite leaves to the index it happens to read: a list that is read
+#: a page at a time must have each row exactly once.
+_WORST_FIRST = """
+            CASE a.impact
+              WHEN 'critical' THEN 0
+              WHEN 'serious' THEN 1
+              WHEN 'moderate' THEN 2
+              WHEN 'minor' THEN 3
+              ELSE 4
+            END,
+            p.url_normalized, a.pipeline, a.id"""
+
+
 def findings_for_sc(
     conn: sqlite3.Connection,
     scan_id: int,
@@ -269,7 +283,7 @@ def findings_for_sc(
     limit: int = 200,
     offset: int = 0,
 ) -> list[dict[str, Any]]:
-    """Drill-down list of individual violations for a single SC.
+    """Drill-down list of individual violations for a single SC, a page at a time.
 
     Used by the detail view when the operator clicks into an SC heading.
     Joined to ``pages`` so each row carries the page URL.
@@ -281,13 +295,8 @@ def findings_for_sc(
     """
     # Both `page_a11y_findings` and `pages` carry a `scan_id` column —
     # qualify the alias so the SQL doesn't go ambiguous after the JOIN.
-    clauses: list[str] = ["a.scan_id = ?"]
-    params: list[Any] = [scan_id]
-    if wcag_sc is None:
-        clauses.append("a.wcag_sc IS NULL")
-    else:
-        clauses.append("a.wcag_sc = ?")
-        params.append(wcag_sc)
+    clauses: list[str] = ["a.scan_id = ?", _sc_clause(wcag_sc)]
+    params: list[Any] = [scan_id, *([] if wcag_sc is None else [wcag_sc])]
     if status is not None and status in _STATUSES:
         clauses.append("a.status = ?")
         params.append(status)
@@ -305,17 +314,17 @@ def findings_for_sc(
                p.title AS page_title
           FROM page_a11y_findings a
           JOIN pages p ON p.id = a.page_id
-         WHERE {where}
-         ORDER BY
-            CASE a.impact
-              WHEN 'critical' THEN 0
-              WHEN 'serious' THEN 1
-              WHEN 'moderate' THEN 2
-              WHEN 'minor' THEN 3
-              ELSE 4
-            END,
-            p.url_normalized
-         LIMIT ? OFFSET ?
+         WHERE a.id IN (
+               -- The ids first, then their rows. Sorting whole rows, page code
+               -- included, took 0.57 seconds for the last of 36,127, not 0.07.
+               SELECT a.id
+                 FROM page_a11y_findings a
+                 JOIN pages p ON p.id = a.page_id
+                WHERE {where}
+                ORDER BY {_WORST_FIRST}
+                LIMIT ? OFFSET ?
+               )
+         ORDER BY {_WORST_FIRST}
         """  # noqa: S608
     rows = conn.execute(sql, tuple(params)).fetchall()
     return [normalize_finding(dict(r)) for r in rows]
@@ -480,17 +489,44 @@ def grouped_by_rule(
     )
 
 
-def by_status(conn: sqlite3.Connection, scan_id: int) -> dict[str, int]:
-    """Violation counts grouped by triage status, for the filter bar."""
+def _sc_clause(wcag_sc: str | None) -> str:
+    """The one criterion's rows: ``None`` is best practice (no criterion).
+
+    Shared by the drill-down list and its status counts, so the two always
+    count the same rows. Its one parameter, when there is one, is ``wcag_sc``.
+    """
+    return "a.wcag_sc IS NULL" if wcag_sc is None else "a.wcag_sc = ?"
+
+
+def by_status(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    *,
+    one_sc: bool = False,
+    wcag_sc: str | None = None,
+) -> dict[str, int]:
+    """Violation counts grouped by triage status, for the filter bar.
+
+    With ``one_sc``, only the rows of one criterion (``wcag_sc``, or best
+    practice when it is ``None``), as ``findings_for_sc`` lists them. The
+    status filter on one criterion showed the whole report's counts until
+    2026-12-09: "Reviewing 30" led to 8 occurrences.
+    """
     out: dict[str, int] = dict.fromkeys(_STATUSES, 0)
+    where = "a.scan_id = ?"
+    params: list[Any] = [scan_id]
+    if one_sc:
+        where += " AND " + _sc_clause(wcag_sc)
+        params += [] if wcag_sc is None else [wcag_sc]
+    # Only `where`, built from the fixed strings above, is put in the SQL.
     rows = conn.execute(
-        """
-        SELECT status, COUNT(*) AS n
-          FROM page_a11y_findings
-         WHERE scan_id = ?
-         GROUP BY status
-        """,
-        (scan_id,),
+        f"""
+        SELECT a.status, COUNT(*) AS n
+          FROM page_a11y_findings a
+         WHERE {where}
+         GROUP BY a.status
+        """,  # noqa: S608
+        tuple(params),
     ).fetchall()
     for row in rows:
         out[row["status"]] = int(row["n"])

@@ -1309,6 +1309,15 @@ export interface A11yDrillFinding extends AlfaEvidenceDisplay {
   page_title: string | null;
 }
 
+/** `GET /api/scans/{id}/a11y/findings`: one page of one criterion's list. */
+export interface A11yDrillPage {
+  findings: A11yDrillFinding[];
+  /** Every occurrence with the status asked for, not only this page's. */
+  total: number;
+  /** This criterion's occurrences in each status, whatever was asked for. */
+  by_status: Record<FindingStatus, number>;
+}
+
 export interface DiffEntry {
   content_hash: string;
   url_normalized: string;

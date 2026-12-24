@@ -36,6 +36,7 @@ import {
   Row,
   Table,
   TableBar,
+  TableFailed,
   TableHead,
   TableRegion,
   TableStatus,
@@ -353,10 +354,7 @@ function RuleGroupCard({
             }}
           >
             {rows.isError ? (
-              <p className="px-4 py-6 text-sm text-sev-critical" role="alert">
-                These occurrences could not load. Nothing in the saved report has changed. Reload the
-                page to try again.
-              </p>
+              <TableFailed noun="occurrences" />
             ) : !rows.data ? (
               <StatusMessage className="px-4 py-6 text-sm text-fg-muted">Loading occurrences…</StatusMessage>
             ) : (
