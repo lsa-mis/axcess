@@ -373,6 +373,11 @@ def _button(name: str, attributes: str = "", style: str = _ON_IT) -> str:
     return f'<button type="button" {attributes} style="{style}">{name}</button>'
 
 
+def _for_the_mouse(inside: str, attributes: str = "") -> str:
+    """Something on the video that shows the hand under the mouse, and that Tab skips."""
+    return _hero(f'<div {attributes} style="{_ON_IT};cursor:pointer">{inside}</div>')
+
+
 def _for_the_ear(words: str) -> str:
     return f'<span style="{HIDDEN_TEXT}">{words}</span>'
 
@@ -384,6 +389,18 @@ def _boxed(box: str, button: str = "width:90px;height:30px") -> str:
 
 _FAR = '<div style="height:900px"></div>'
 _HELP = '<section id="help">Press the space bar to pause the video.</section>'
+# A setting in a closed menu of wwu.edu, with its own markup. The page seen has no video.
+_SETTING = """
+<div style="display:none"><fieldset class="animation-selection">
+  <legend><h3 class="no-margin">Motion Animation</h3></legend>
+  <div class="radio">
+    <input id="animations-on" type="radio" name="animation-select" value="animations-on">
+    <label for="animations-on">Animations On</label></div>
+  <div class="radio">
+    <input id="animations-off" type="radio" name="animation-select" value="animations-off">
+    <label for="animations-off">Animations Off</label></div>
+</fieldset></div>
+"""
 
 WRITTEN = [
     # --- the button says which video it is for
@@ -480,6 +497,111 @@ WRITTEN = [
         ["keyboard"],
         id="a div for the mouse only that holds a volume slider",
     ),
+    pytest.param(
+        _for_the_mouse('<img alt="Pause video" width="20" height="20">'),
+        ["keyboard"],
+        id="a picture for the mouse only",
+    ),
+    pytest.param(
+        _hero(f'<div onclick="toggle()" style="{_ON_IT}">Pause</div>'),
+        ["keyboard"],
+        id="for the mouse only, and without the hand",
+    ),
+    pytest.param(
+        _hero(f'<a class="btn" style="{_ON_IT};cursor:pointer">Pause video</a>'),
+        ["keyboard"],
+        id="an a without a link, which Tab skips",
+    ),
+    pytest.param(
+        _hero(f'<a tabindex="0" style="{_ON_IT};cursor:pointer">Pause video</a>'),
+        ["clear"],
+        id="an a without a link, which Tab reaches",
+    ),
+    pytest.param(
+        _hero(f'<div tabindex="0" style="{_ON_IT}">Pause</div>'),
+        ["clear"],
+        id="a div without the hand, which Tab reaches",
+    ),
+    pytest.param(
+        _for_the_mouse("&#9632;", 'title="Stop video"'),
+        ["keyboard"],
+        id="for the mouse only, and only its title says it",
+    ),
+    pytest.param(
+        _for_the_mouse('<svg width="20" height="20"></svg><span hidden>Pause</span>'),
+        ["name"],
+        id="for the mouse only, and its words are hidden",
+    ),
+    pytest.param(_for_the_mouse("Play"), ["name"], id="Play, for the mouse only"),
+    pytest.param(
+        _for_the_mouse('<svg width="20" height="20"></svg>', 'class="play-button"'),
+        ["name"],
+        id="for the mouse only, and only its code says it",
+    ),
+    pytest.param(
+        _hero(f'<span class="btn-pause" style="{_ON_IT};cursor:pointer;opacity:0">x</span>'),
+        ["hidden"],
+        id="for the mouse only, and not visible",
+    ),
+    pytest.param(
+        _hero(
+            f'<div style="{_ON_IT}"><input type="checkbox" id="c">'
+            '<label for="c" style="cursor:pointer"><b>Pause announcements</b></label></div>'
+        ),
+        ["subject"],
+        id="a label with the hand is a part of its checkbox",
+    ),
+    pytest.param(
+        _hero(_button("<b>Pause announcements</b>", style=f"{_ON_IT};cursor:pointer")),
+        ["subject"],
+        id="a word in a button is a part of it",
+    ),
+    pytest.param(
+        _for_the_mouse(_button("Pause announcements", style="")),
+        ["subject"],
+        id="a box around a button that shows the hand",
+    ),
+    pytest.param(
+        _hero(f'<p style="{_ON_IT}">Pause</p>'), ["none"], id="nothing shows that it can be pressed"
+    ),
+    pytest.param(
+        '<div class="video-play" style="cursor:pointer">' + _hero("") + "</div>",
+        ["none"],
+        id="a box around the video that shows the hand",
+    ),
+    pytest.param(
+        _hero("")
+        + '<iframe title="Background video" style="width:300px;height:200px;cursor:pointer">'
+        + "</iframe>",
+        ["none"],
+        id="a frame with another video",
+    ),
+    pytest.param(
+        _for_the_mouse('<h2>Join the band</h2><a href="/band">Play with us</a>'),
+        ["none"],
+        id="a card that holds a link to another page",
+    ),
+    pytest.param(
+        _hero(
+            f'<a href="/film" style="{_ON_IT}"><span class="icon-play" style="cursor:pointer">'
+            "Play</span></a>"
+        ),
+        ["none"],
+        id="a sign in a link to another page",
+    ),
+    pytest.param(
+        _for_the_mouse('<h2 class="font-playfair">Our rooms</h2>'),
+        ["none"],
+        id="a card with the font Playfair",
+    ),
+    pytest.param(
+        _for_the_mouse(
+            "Our students play in the marching band, in two orchestras and in more than "
+            "thirty small groups."
+        ),
+        ["none"],
+        id="a longer text that shows the hand",
+    ),
     pytest.param(_hero(_button("Pause", style=HIDDEN_TEXT)), ["hidden"], id="only for the ear"),
     pytest.param(
         _hero(_button("Pause", style=f"{_ON_IT};visibility:hidden")),
@@ -498,6 +620,76 @@ WRITTEN = [
     ),
     pytest.param(
         _hero(_button("", style=f"{_ON_IT};opacity:0")), ["none"], id="no name, and not visible"
+    ),
+    pytest.param(
+        _hero("") + _button("Play", style="margin:20px;opacity:0"),
+        ["hidden"],
+        id="Play, under the video and not visible",
+    ),
+    pytest.param(_hero(_button("Play", "hidden")), ["hidden"], id="Play, with no place"),
+    pytest.param(
+        f"<div>{_hero('')}{_FAR}{_hero(_button('Play', 'hidden'))}</div>",
+        ["none", "hidden"],
+        id="Play, with no place, in the box of the second video",
+    ),
+    pytest.param(
+        _hero(_button("", 'class="btn-pause" hidden')),
+        ["hidden"],
+        id="only its code says it, and it has no place",
+    ),
+    pytest.param(
+        _hero(f"<span hidden>{_button('Menu')}</span>"), ["none"], id="Menu, with no place"
+    ),
+    pytest.param(
+        f"<main>{_hero('')}{_button('Play', 'hidden')}</main>",
+        ["none"],
+        id="Play, with no place, in the main part of the page",
+    ),
+    pytest.param(
+        _hero(_button("Pause", 'aria-controls="news"', f"{_ON_IT};opacity:0"))
+        + '<div id="news">First story</div>',
+        ["hidden"],
+        id="points to something else, and not visible",
+    ),
+    pytest.param(
+        _hero("") + "<header><button hidden>Pause animations</button></header>",
+        ["closed"],
+        id="Pause animations, in a closed menu",
+    ),
+    pytest.param(
+        _hero("")
+        + "<header><button hidden>Pause animations</button></header>"
+        + f"{_FAR}<button>Pause animations</button>",
+        ["elsewhere"],
+        id="Pause animations, in a closed menu and once more",
+    ),
+    pytest.param(
+        _hero("") + "<header><button hidden>Pause</button></header>",
+        ["none"],
+        id="Pause, in a closed menu",
+    ),
+    # --- a setting for every movement
+    pytest.param(_hero("") + _SETTING, ["closed"], id="Animations Off, in a closed menu"),
+    pytest.param(
+        _hero("") + f'{_FAR}<label><input type="radio" name="motion">Animations Off</label>',
+        ["elsewhere"],
+        id="a radio button in its own label",
+    ),
+    pytest.param(
+        _hero("") + f'{_FAR}<button role="switch" aria-checked="false">Reduce motion</button>',
+        ["elsewhere"],
+        id="Reduce motion, far from the video",
+    ),
+    pytest.param(
+        _hero(_button("Turn off animations")), ["subject"], id="Turn off animations, on the video"
+    ),
+    pytest.param(
+        _for_the_mouse("Disable animations"),
+        ["subject"],
+        id="Disable animations, on the video and for the mouse only",
+    ),
+    pytest.param(
+        _hero(_button("Kick-off video")), ["subject"], id="Kick-off video never clears a video"
     ),
     pytest.param(
         _hero(_button("Pause", style=f"{_ON_IT};clip:rect(1px 1px 1px 1px)")),
@@ -738,6 +930,7 @@ WRITTEN = [
         ["name"],
         id="only the title says pause",
     ),
+    pytest.param(_hero(_button("Film", 'title="Play"')), ["name"], id="only the title says Play"),
     pytest.param(
         _hero(_button("Pause", 'title="Pause slideshow"')),
         ["subject"],
@@ -848,6 +1041,11 @@ WRITTEN = [
         _hero(_button(f'<span aria-hidden="true">Slideshow</span>{_for_the_ear("Pause")}')),
         ["subject"],
         id="people see Slideshow, and its name is Pause",
+    ),
+    pytest.param(
+        _hero(_button("Slideshow", 'aria-label="Pause"')),
+        ["subject"],
+        id="people see only Slideshow, and its name is Pause",
     ),
     pytest.param(
         _hero(_button("Pause announcements", 'aria-label="Pause"')),
@@ -1089,6 +1287,43 @@ WRITTEN = [
         id="sound with a button nobody linked, and its words are hidden",
     ),
     pytest.param(
+        "<audio autoplay></audio>"
+        '<div style="cursor:pointer"><i class="fa fa-volume-up"></i>&nbsp;</div>',
+        ["elsewhere"],
+        id="sound with an icon for the mouse only, and only its code says it",
+    ),
+    pytest.param(
+        "<audio autoplay></audio><button hidden>Stop the music</button>",
+        ["closed"],
+        id="sound with a button nobody linked, in a closed menu",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio><button aria-controls="a" hidden>Play</button>',
+        ["hidden"],
+        id="sound with a button that is not visible",
+    ),
+    pytest.param(
+        '<audio autoplay></audio><div style="cursor:pointer">Mute</div>',
+        ["elsewhere"],
+        id="sound with a Mute for the mouse only, that nobody linked",
+    ),
+    pytest.param(
+        '<audio id="a" autoplay></audio>'
+        '<div aria-controls="a" style="cursor:pointer">Turn off the music</div>',
+        ["keyboard"],
+        id="sound with a Turn off for the mouse only",
+    ),
+    pytest.param(
+        '<audio autoplay></audio><div style="cursor:pointer">Sound on</div>',
+        ["elsewhere"],
+        id="sound with a Sound on for the mouse only",
+    ),
+    pytest.param(
+        '<audio autoplay></audio><div style="cursor:pointer">Music Therapy</div>',
+        ["none"],
+        id="sound on a page with a course about music",
+    ),
+    pytest.param(
         "<audio autoplay></audio><button>Search</button>", ["none"], id="sound with no button"
     ),
 ]
@@ -1130,7 +1365,7 @@ async def test_the_page_gets_nothing_of_ours(page: Page) -> None:
 
 async def test_the_words_for_every_reason() -> None:
     """Every reason has a sentence that names the control and says what to do."""
-    for why in ("keyboard", "hidden", "shows", "subject", "other", "name", "elsewhere"):
+    for why in ("keyboard", "hidden", "shows", "subject", "other", "name", "elsewhere", "closed"):
         text = what_was_found("video", {"why": why, "name": "Pause clip", "beside": True})
         assert text.startswith("A control named \u201cPause clip\u201d ")
         assert text.endswith("see whether the video stops.")
