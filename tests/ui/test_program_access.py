@@ -15,6 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from support.app_routes import every_route
 
 from audit.actions.catalogue import ACTIONS
 from audit.actions.client import ActionError, Problem, Server, run_action
@@ -182,7 +183,7 @@ def case(
 def _reads(case: Case) -> list[tuple[str, dict[str, Any], bool]]:
     """Every reading route: address, query, and whether it names the report."""
     asked = []
-    for route in case.app.routes:
+    for route in every_route(case.app):
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue
         if not route.path.startswith(("/api/", "/blobs/")):
@@ -202,7 +203,10 @@ def _reads(case: Case) -> list[tuple[str, dict[str, Any], bool]]:
             found = {**values, "scan_id": scan_id}
             return re.sub(r"\{(\w+)(?::\w+)?\}", lambda m: str(found.get(m.group(1), 1)), path)
 
-        draft = {"draft": "acknowledged"} if "/export" in route.path else {}
+        # A route that reads occurrences by number is asked for the hidden one.
+        draft = {"ids": case.ids["a11y_finding"]}
+        if "/export" in route.path:
+            draft["draft"] = "acknowledged"
         for scan_id in (case.public_id, HIDDEN_ID) if "{scan_id" in route.path else (0,):
             # A finding's number names its report too.
             names = scan_id == HIDDEN_ID or route.path.startswith("/api/findings/")
@@ -275,11 +279,15 @@ def test_the_list_says_how_many_are_left_out(case: Case) -> None:
 def test_a_program_cannot_change_one_either(case: Case) -> None:
     occurrence, image = case.ids["a11y_finding"], case.ids["finding"]
     new = {"status": "reviewing"}
+    many = range(10**9, 10**9 + 40_000)
     for method, address, body in [
         ("POST", f"/api/a11y-findings/{occurrence}/status", new),
         ("POST", f"/api/findings/{image}/status", new),
         ("POST", "/api/a11y-findings/bulk-status", {**new, "finding_ids": [occurrence]}),
         ("POST", "/api/findings/bulk-status", {**new, "finding_ids": [image]}),
+        # More than SQLite takes as values of one statement.
+        ("POST", "/api/a11y-findings/bulk-status", {**new, "finding_ids": [*many, occurrence]}),
+        ("POST", "/api/findings/bulk-status", {**new, "finding_ids": [*many, image]}),
         ("POST", f"/api/scans/{HIDDEN_ID}/cancel", None),
         ("POST", f"/api/scans/{HIDDEN_ID}/continue", None),
         ("DELETE", f"/api/scans/{HIDDEN_ID}", None),

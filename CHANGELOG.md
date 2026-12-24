@@ -32,8 +32,8 @@ merge.
   data from the page before. On the command line and for AI agents it
   is `minimize_browser`.
 - New scan: **Check that forms describe their errors** (WCAG 3.3.1 Error
-  Identification), on by default for public websites and never in sign-in
-  scans. It presses
+  Identification), on by default for public websites and off in sign-in scans
+  unless you turn it on. It presses
   each form's submit button once, with nothing typed, stops the form from
   being sent, and reports a form that marks fields in error without saying
   in words what is wrong, or shows a general error that names no field.
@@ -157,6 +157,23 @@ merge.
   menu, because they also hold results nobody has checked. You can still
   get them: see "Other files, for scripts and other tools" in the report
   guide.
+- A problem that shows only after two clicks or more: the LSA audit report,
+  Jira tickets, the written report, the CSV, the JSON and the `axcess` command
+  now name every control to click, in order. They named only the last one,
+  which is not on the page when it loads. When the scan saved only the last
+  one, they still do.
+- Jira tickets now say how sure Axcess is, in the words of the Issues table
+  (Mostly sure, Measured, Not sure or For information), and how to fix the
+  problem, in a few short steps. They used to call every result that is not
+  from axe or Alfa "Not sure", even one that Issues calls Mostly sure, and a
+  result that axe could not decide a failure. The CSV has both in two new
+  last columns, `how_sure` and `how_to_fix`, and the JSON in two new fields,
+  `review_lane` and `how_to_fix`.
+- The Jira ticket for an image on hundreds of pages was longer than Jira takes.
+  It now lists the pages that fit, and says how many more there are.
+- The CSV, the JSON, Jira tickets and the Markdown inventory now judge the alt
+  text of a drawing in the page code (SVG) as the Issues page does. They called
+  it adequate, whatever it said.
 - A new look for the whole app. Cards float on a softly tinted page with wide,
   faint shadows instead of grey outlines. Page titles are larger and bolder,
   and report numbers are bolder. Buttons have a quiet fill and no outline, and
@@ -190,6 +207,14 @@ merge.
   which sites can tell apart. This covers public scans, sign-in scans after
   you sign in, and the Google Drive download. It uses a little more memory
   and starts a little more slowly.
+- Scans check a page faster: 9 seconds instead of 11, in a test with 27 saved
+  pages of 11 websites. Occurrences that show together, such as the links of a
+  menu, are now cut out of one screenshot instead of one each. In the report,
+  each still has a screenshot of its own. For an element taller than the
+  window, it now shows where the element begins, unless the scan has just
+  clicked something: then it shows the part in view. A page with a stuck
+  frame (an iframe whose script never ends) no longer holds up the scan 30
+  seconds for each screenshot.
 - Page inspector: Issue guidance, Scan evidence, AI analysis assistant,
   Manual review and Element information are a row of buttons, each opening
   its drawer under the row, one at a time, instead of a stack of closed
@@ -288,6 +313,12 @@ merge.
   links open What changed. The desktop app now lets Axcess show its own
   pages in a frame, for Compare reports; other websites still cannot frame
   it.
+- **What changed** opens sooner on a site with large reports: for a report of
+  1,937 pages, in 2 seconds instead of 4.5, and in 1 second when you come back to
+  it. **Reports** opens sooner after Axcess starts. Axcess now counts a report's
+  issues once, and again only when the report changes. If a later scan reads an
+  image differently, an earlier report with that image now shows the new count on
+  **Reports**, as its issue list did.
 - Each place a problem appears is called an **occurrence** again, not an
   issue, everywhere you see or hear it: "Occurrences found" over the
   Issues table, the **Occurrences** column on Reports and in the Issues
@@ -442,48 +473,138 @@ merge.
   no copies keeps the addresses it had.
 - Page details: a drawing in the page code (SVG) no longer has **Open the
   image**, because it has no file to open.
+- Rule check (Alfa): when a scan could not finish a page, many pages after it
+  could go without this check. They are checked now.
 - Searching a report's images with text now looks only at that report's own
   pages. It also matched the alt text and the address the same file has in
   other reports.
+- **Pages visited** sorts a large report by **Issue occurrences** at once. It
+  took ten seconds for 2,520 pages. Screenshots also appear faster when Axcess
+  keeps many reports.
 - Page inspector: a page state whose name is very long opens. Axcess said that
   the report had no saved copy of it.
 - Rule check (axe): a page that loads axe itself is checked with Axcess's own
   copy. Before, Axcess used the page's, which can have fewer rules.
+- Scans: a link that nothing can be loaded from, such as one that redirects to an
+  email address, is now listed under **Pages visited** as a page that could not
+  be loaded. It was counted as three pages and listed nowhere. A document like
+  that now says **Broken link**. One such address also no longer costs the scan
+  other links, search results or sitemaps.
 - New scan: when the site to start at was wrong, **Start scan** works right
   after you correct it. The old message could stop it once more.
+- New scan: the motion check said that it finds flashing, which can cause
+  seizures. Axcess has never looked for flashing, so check for it yourself,
+  also on sites you scanned before. The texts for keyboard focus, documents,
+  zoom, images and AI review now say what those checks really find, too.
+- New scan: **What this scan will do** lists the reading-order check as not
+  included while the vision model is off, because it cannot run without it.
+- New scan: when Rule check (Alfa) is not available, the message says what to
+  do. In the desktop app, that is to install Axcess again.
 - AI features: an image that is too large for Axcess to read, more than 89
   million pixels, is no longer sent to the local AI model. **Suggest alt text**
   says that it is too large.
+- Scans: one image with an address that cannot be read, such as
+  `http://example.edu:port/logo.png`, no longer costs its page everything else.
+  The report showed the page as loaded, with no issues, and without its links
+  and documents. Now only that image is left out, and the scan's log says why.
+  A form with such an address no longer costs the page its links, nor a
+  background image its saved styles.
 - Scans: when a page is both in the sitemap and linked from deep in the site, the
   scan now follows its links. It could take them for too deep.
+- Scans: a page with thousands of links no longer holds up the whole scan and the
+  app window while Axcess reads it. One real page did, for almost three minutes.
+- Scans: a link with only a space as its class in the page code (`class=" "`) no
+  longer makes the scan give up on the page. None of the page's links were
+  followed, so other pages could be missing from the report. The AI review of
+  headings now also runs on a page where a heading has such a class.
 - Fix brief: its check no longer says that a page passed when the page sent the
   browser somewhere else, such as a sign-in page. It says that the page was not
   checked. It also checks pages whose address has a part like `#/menu`.
+- Fix brief: a page that is down, or whose script never ends, no longer changes
+  the check's answer for the next pages. The check waits until a page has filled
+  itself in, as the scan does. Before, it could pass a page that was still empty,
+  or one that had just turned into an error page. Without Playwright or its
+  browser, it says what to install. Before, it ended as if the fix had failed.
 - **What was checked** says so when what each check found could not load, and a
   search of the issues no longer makes those lines disappear.
+- **What was checked**: a page that a sign-in scan could not load no longer
+  counts as opened in a browser.
 - Desktop app on a Mac: the message about a new version can open the steps for
   the first launch.
+- Desktop app: **In progress**, **Fixed**, **Accepted risk** and **Not a
+  problem** are saved. They need a reason, and the desktop app could not ask
+  for one: the status did not change, and nothing said why. Axcess now asks in
+  a dialog of its own, in a browser too. If a save fails or you cancel, what
+  you typed is there when you choose the same status again.
+- After you change a status, keyboard focus stays on its menu or button. It was
+  lost while the status was saved.
+- **Keyboard shortcuts: Off** in Settings also turns off the number keys that
+  change the status on an image's page. No screen names a key that is off.
+- Keyboard shortcuts do nothing while a dialog is open. They acted on the page
+  behind it: Ctrl+K opened Search there and left it open.
+- Alt+1 to 3 no longer leave the page while you type. On a Mac they type
+  characters, such as "#" on a British keyboard. A shortcut held down acts once.
 - Public site: when search does not load, a link to all pages takes its place.
+- Jira export: an image on about a thousand pages or more no longer makes
+  the download fail.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it
   as a formula.
+- Excel exports with **Remove private details**: a long button name no longer
+  keeps the first half of an email address or a number.
 - ITS technical review: a page whose title or address has a character
   Excel cannot hold no longer makes the download fail.
+- ITS technical review: it now says how the scan opened the pages: in a Chromium
+  browser, in one for some pages only (and how many), or without one. It used to
+  say "in a Chromium browser" for every scan, also for a **Fast scan**. The LSA
+  audit report now counts the pages in the same way.
+- ITS technical review: when a scan checked WCAG 2.1, a problem with 2.4.11
+  (a focused control hidden behind something else) now says that WCAG 2.1 does
+  not require it. That criterion is new in WCAG 2.2.
+- ITS technical review: the sentence about the scan in **Testing tools** is no
+  longer a link to axe DevTools, a tool that Axcess does not use.
 - Written report: a result of the form error check now shows the right
   place. An image is listed only on its own report's pages, even when
   another report of the same site has the same image.
+- The `axcess` command: `axcess report export` now saves every kind of report
+  file. It stopped each time with "file: Field required". AI agents that use
+  `axcess mcp` could already save them.
 - Reports: the table's columns keep their widths from one page of sites to
   the next. They moved by up to 35px when a page had a longer address or a
   different rule check. The table also no longer has a scroll bar of its
   own going up and down.
+- A table that scrolls sideways goes as far as you scroll it, and stays at the
+  control you reach with Tab. In newer versions of Chrome, the scroll bar above
+  the table could pull it back.
 - Images and Pages visited have no empty space under their title.
 - **View larger image**, **Issue guidance**, **What do these terms mean?** and
   the other buttons that open a dialog open it each time you press them.
   Pressed again right after Escape, the dialog sometimes stayed shut.
+- Written report: **Page hotspots** names the pages with the most to fix.
+  It counted only the ten places each issue card lists at most, so in a large
+  report it left out most of the pages it is meant to show: in three real
+  reports, one of its ten pages was among the ten worst. It counts every open
+  occurrence now.
 - A page that answers with an error, such as 404 or 401, and sends no content
   keeps that status in the report. The full Chromium that scans now use says
   such a page failed to load, so a sign-in scan saved it with no status, and a
   public scan asked the site for it twice.
+- Sign-in scans: a page could be in the report as the site's sign-in page,
+  with the sign-in form's issues instead of its own. It happened when the
+  site signed out part of the scan. Axcess now loads such a page again with
+  every copy of the sign-in it holds, before it checks the page. If one copy
+  shows the real page, the scan goes on with that copy.
+- A scan no longer waits for ever on a page whose style sheets (CSS) load each
+  other, or on a style sheet that loads itself.
+- One page can no longer hold a scan for ever. A page that crashes, or does not
+  answer for 10 minutes, is given up, and the scan goes on with the next one.
+  When only a part from another site (an iframe) is stuck, the page around it
+  is still checked. **Stop scan** works at once while Axcess waits for such a
+  page.
+- Sign-in scans: after a page that crashed or stopped answering, the report
+  could say that other pages could not be loaded, though nothing was wrong with
+  them. Axcess now scans them. If it cannot open any more signed-in pages, the
+  scan ends early, and a note in the report says why.
 - On a narrow screen or at 400% zoom, moving through the Reports table with the
   Tab key no longer puts the focus behind the Site column. The table scrolls to
   show the whole button or link (WCAG 2.4.11).
@@ -495,9 +616,18 @@ merge.
   1.4.12).
 - Page inspector: **Show at full width** looks different when it is on (WCAG
   1.4.1).
+- Page inspector: **Copy element locator** now copies in the desktop app, and
+  when you open Axcess at another computer's `http://` address. There it only
+  showed and selected the locator.
 - A link to one occurrence on a page's details now tells a screen reader which
   occurrence it moved to, and a scan's status is read with its name (WCAG
   4.1.2).
+- Back, and **Go back** in a panel of Compare reports, return to your place on
+  a page you opened by its address too. They could go to the place of another
+  page, and such a page could open partway down.
+- After Back, keyboard focus is on the link you followed, not at the start of the
+  page. Reaching the eighth row of the Issues table again took 26 presses of Tab
+  (WCAG 2.4.3).
 - Older breadcrumbs, Coverage's occurrence links and the "pages with this image"
   buttons are 44 pixels tall.
 - Text fields are easier to see in the light theme: their outlines had less
@@ -510,6 +640,9 @@ merge.
   Windows High Contrast. They were never drawn.
 - The chosen report tab and the current page number now show in Windows High
   Contrast.
+- When a page of Axcess cannot open, for example right after an update, a message
+  stands in its place, with **Reload this page**. The menu stays. Before, the
+  whole window turned into an error text for developers.
 - Form error check: it now judges forms built from web components, whose
   fields and messages sit inside the component (shadow DOM). Before, such
   forms were not found at all. It also hears the browser's own message for
@@ -520,9 +653,20 @@ merge.
   even when the page is built from tables nested several levels deep. On
   W3C's BAD survey, sent empty, the red questions sat too deep in their
   layout tables, so the check saw no error at all.
+- **What was checked** also lists the Focus check, the Motion and reading-order
+  check, and the Document check, with how many pages or documents each one
+  checked. Before, a check that failed on every page looked like one that found
+  nothing. In reports you already have, the first two say Not recorded, beside
+  what they found. **Compare reports** uses these counts.
 - Inspector: a form the form error check flagged is now outlined in the
   page copy. For a form with long code, it said the form "may not appear
   here", though the form is on the page from the start.
+- Page inspector: a page of a large report opens at once. With 145,258
+  occurrences it took five seconds, and the inspector waited again after each
+  answer. Issues opens in 1.6 seconds there instead of 2.5.
+- **Export** opens sooner on a large report: in 1.8 seconds with 145,258
+  occurrences, where it took six. The LSA audit report, the ITS technical
+  review, the written report and the fix brief download sooner there too.
 - Form error check: it now presses each form as the page loaded it, by
   reloading the page before its first press. The other checks run first on
   the same page. The keyboard and focus checks move focus through every
@@ -532,23 +676,47 @@ merge.
 - Form error check: the scan's log now has one line per form with its
   result, its reason, and, for a form sent empty, the reply's status and
   title.
+- **Change status of all** works for more than 500 occurrences or images at once,
+  up to 100,000. Before, a larger rule could not be changed there at all. It also
+  says how many it is changing. The commands `axcess occurrence set-status-many`
+  and `axcess image set-status-many` take as many.
+- **Rule check issues by rule** opens faster for a large report. It loads the
+  occurrences on screen, not every one: with 145,258 of them, you can use it
+  after 0.9 seconds instead of 3.6.
+- **Rule check issues by WCAG criterion** lists every occurrence of a criterion, a
+  page at a time. The list stopped at 200 and said that was all, even for 36,127.
+  Its status filter counts that criterion only, not the whole report. The command
+  `axcess issue show` can go past 500 too, with `--offset`.
 - About: the desktop app now shows the version you are running, such as
   "Desktop preview 0.2.3". It always said 0.2.0, because the page took the
   number from the web part of the app, which each release does not change.
+- Axcess works while the computer has no internet. Reports said "No reports
+  yet", and **Save status** did nothing and said nothing until the connection
+  was back. When a status cannot be saved, Axcess now says so at once.
 - Stopping a scan: the page now says "Partial report", with "Review what
   the scan found", as soon as you press Stop. It said "No report was
   produced" for about 15 seconds, even when the scan had saved pages,
   because the page count was written only once the scan had wound down.
+- Scans: a line of a site's robots.txt that cannot be read, such as
+  `Disallow: https://[your-domain]/admin`, no longer ends the scan with no pages.
+  Axcess skips that line and follows the others.
 - Reports: a site's very first scan now shows while it runs. Starting it
   and going straight back to Reports showed "No reports yet" until the
   page was reloaded.
+- The first report you open in a window shows about a quarter of a second sooner,
+  with one message while it loads, not two.
 - Images, grouped by issue: each thumbnail links to its image's page, and
   a screen reader now reads that link as "Open image #12". It had no name.
+- Reports: while a scan runs, its row says how many pages it has so far. It said
+  0 until the scan ended.
 - Public site, Get started: the yellow note in the download card had grey
   text, below the 7:1 contrast the site keeps for text. It is dark now,
   like the same note everywhere else.
 - Issues and Reports: a filter chosen while the search box was still
   catching up with your typing could be lost. Both are kept now.
+- Issues: a filter or a search now narrows the table at once. On a report
+  with 2,520 pages, the old rows stayed for 2.5 seconds after a filter, and
+  for almost 50 seconds after a typed word.
 - Tabbing to a long table scrolled the page to the table's middle, away from
   its header row. Now its top comes into view, just under the top bar. A
   table that fits the screen is no longer a tab stop of its own, so Tab goes
@@ -558,6 +726,12 @@ merge.
   copy. Now an element styled `display: contents` is marked around what it
   holds, an option on its list box, and an image map area on the part of its
   image it covers. The table under the toolbar says where the box is.
+- A scan that runs while you change statuses, or save an answer in the page
+  inspector, keeps every result of the page it is saving. It could lose what a
+  click had shown on that page, or the page's documents.
+- Hosted Axcess behind a sign-in proxy: a signed request that changes something
+  works once, also when two copies of it arrive at the same moment. Both could
+  be accepted.
 - Inspector: an occurrence on the whole page (`<html>` or `<body>`, as for
   a missing page language) no longer draws a box around the whole saved
   copy, with its label off the top and the view scrolled to the middle.
@@ -566,6 +740,10 @@ merge.
 - Inspector: a flagged element taller than the view (a whole `<main>`, a
   long form) is scrolled so its top shows, a little below the edge, with
   the box's number above it. Centring it used to hide both.
+- An open report stays on screen when Axcess cannot load it again for a moment,
+  for example when the computer wakes up, and so does the Reports page. A short
+  message says that Axcess tries again. Before, an error took the place of the
+  page, and you lost your place and any issue notes that were not saved yet.
 - Inspector: a skip link placed off the screen until it has keyboard focus
   is shown where it appears with focus, and the box is drawn there. The box
   used to be off the screen with it. Axcess reads how the link looks with
@@ -574,20 +752,33 @@ merge.
   site), there is no box, and the table under the toolbar says the link is
   off the screen and that pages often show such a link only with keyboard
   focus. Something else off the screen gets no box, and the table says so.
+- Axcess in a browser (`make run`, or a server you share): after an update, the new
+  version opens. The browser could show the one it had kept, for days.
 - Inspector: a flagged link that wraps onto two lines gets a ring on each
   line, with the number on the first. One box used to cover both lines and
   the words beside them.
+- Page inspector: **Next element**, pressed while the saved copy was still
+  loading its pictures, keeps the element it went to. The box went back to the
+  first one, while the count and **Manual review** stayed on the other, so an
+  answer could be saved for an element that was not the one shown.
 - Inspector: a flagged element that a part of the page cuts off (a
   carousel slide out of view, a menu item that does not fit) is boxed only
   where it shows, and gets no box when none of it shows. The table under
   the toolbar says the part of the page around it hides it. The box used to
   be drawn over the slide or items beside it.
+- LSA audit report and ITS technical review: the scan date is the day it was on
+  your computer. It was the day in UTC, so a scan that ended in the evening in
+  Michigan had the next day's date.
 - Inspector: a flagged element inside a closed section (`<details>`) is
   shown: the inspector opens the section in the saved copy and says so. One
   that was not displayed in the saved copy, such as a button in a tab that
   was not open, gets no box, the view stays where it was, and the table
   says it was hidden. The box used to land at the top left, or somewhere
   near the section.
+- Guides and public site: the check that forms describe their errors can run in
+  a sign-in scan, where it is off unless you turn it on. They said it never
+  does. The README's picture and the site also show **Measured**, the fourth
+  answer in the **How sure** column.
 - Inspector: an occurrence inside a component's own page code (shadow DOM)
   or inside another page shown within this one (an iframe) is no longer
   pinned on a different element that looks the same. The saved copy keeps
@@ -595,15 +786,27 @@ merge.
   outlined. A page that draws on a drawing area (canvas) is said to show no
   drawing in the saved copy, which runs no scripts, and a flagged canvas
   says the same.
+- A screen you reload, open in a new tab, or open from a saved link shows about
+  a quarter of a second sooner.
 - On a phone, the Issues page scrolled sideways (to 615 pixels at 320):
   words kept for screen readers in the table were placed against the page,
   outside the table's scrolling box. They now stay inside it.
+- Written report (`axcess report export`, Markdown): it shows whole in every
+  viewer. Its coverage table named an element as a bare `<title>`, and a viewer
+  that passes HTML through hid everything after it, the issues too. An
+  element's name in a page's or a rule's text is now shown as text, here and
+  in the evidence inventory.
 - The breadcrumb's focus ring showed only its sides: the trail clips so a
   shortened name cannot spill, and it cut the ring off at the top and
   bottom. The whole ring now shows around the focused link.
+- AI features: after **Yes, remove AI features**, keyboard focus always goes to the
+  choice of AI models. Now and then it was lost, and Tab began at the top again.
 - An issue's page: the Pages with this issue table was inset from the page
   edges. It now spans the same width as the Issues table, lined up with
   the title.
+- Page inspector: a saved page keeps its look when a style sheet on another
+  server is redirected, or imports an address that cannot be read. Before, the
+  whole style sheet could be missing from it.
 - Inspector: on an app-style page that scrolls a panel of its own (a
   sidebar, a dialog) rather than the whole page, the flagged element is
   scrolled into view in that panel, and the numbered box stays on it as the
@@ -662,8 +865,21 @@ merge.
   the site at once. It stayed at 2, so every worker past two waited: on a
   test site 32 workers took 12.3 s against 14.5 s for 8, and now take 5.5 s.
   Page requests per second still paces the site.
+- Scans: an image that is on many pages, such as a logo, is downloaded, read
+  for text, and reviewed by the local image model once, not again on every
+  page. On 200 pages of a real report that is 504 downloads instead of 1,301,
+  and 8 reviews by the model instead of 412. The report is the same. The model
+  still reviews an image again on a page where its alt text, or the text around
+  it, is different.
 - New scan: on a narrow screen, the Scan type tabs' highlight covered half of
   the second tab's name. It now fits the selected tab.
+- New scan: after Back, the form is as you left it. It was empty, with every
+  setting at its default. Axcess keeps it until you reload or close the window.
+  It does not keep an address with a password in it, or a browser name you typed.
+  After "Scan again", the form no longer stays on "Loading the settings…". It did
+  when you chose the other tab, when you cancelled a sign-in that was waiting,
+  and, for a report made with a sign-in, when you went Back. Back now returns to
+  the page you came from.
 
 ## 0.60 - 2026-09-26
 

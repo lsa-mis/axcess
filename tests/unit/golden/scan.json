@@ -5,6 +5,10 @@
       "alt_adequacy": "missing",
       "content_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "has_svg_text": false,
+      "how_to_fix": [
+        "Best: use real text instead of the image.",
+        "Or add alt text with the same words the image shows."
+      ],
       "id": 1,
       "image_url": "http://example.com/banner.png",
       "mime": "image/png",
@@ -30,6 +34,7 @@
       "ocr_text": "BUY WIDGETS NOW",
       "priority_score": 9.099,
       "remediation_hint": "This image contains essential text but has no alt attribute. Replace it with real HTML text or add alt=\"\" plus visible text on the page. Minimum: set alt to the image's full visible text.",
+      "review_lane": "expert_review",
       "scan_id": 1,
       "severity": "critical",
       "status": "new",
@@ -42,6 +47,10 @@
       "alt_adequacy": "missing",
       "content_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
       "has_svg_text": true,
+      "how_to_fix": [
+        "Put the image's words in the alt text.",
+        "Already on the page, or only for looks? Use alt=\"\"."
+      ],
       "id": 3,
       "image_url": "inline-svg://http://example.com/#0",
       "mime": "image/svg+xml",
@@ -59,6 +68,7 @@
       "ocr_text": null,
       "priority_score": 3.693,
       "remediation_hint": "Image contains text but has no alt attribute. Add alt conveying the image's text, or mark it decorative with alt=\"\".",
+      "review_lane": "expert_review",
       "scan_id": 1,
       "severity": "minor",
       "status": "new",
@@ -71,6 +81,7 @@
       "alt_adequacy": "adequate",
       "content_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
       "has_svg_text": false,
+      "how_to_fix": [],
       "id": 2,
       "image_url": "http://example.com/logo.png",
       "mime": "image/png",
@@ -88,6 +99,7 @@
       "ocr_text": "Acme Corp",
       "priority_score": 1.693,
       "remediation_hint": "Good, logo alt names the brand. No action required.",
+      "review_lane": "informational",
       "scan_id": 1,
       "severity": "info",
       "status": "new",
@@ -125,5 +137,5 @@
     "started_at": "2026-04-22T12:00:00",
     "status": "completed"
   },
-  "schema_version": 5
+  "schema_version": 7
 }

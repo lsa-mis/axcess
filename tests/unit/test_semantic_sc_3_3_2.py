@@ -59,6 +59,12 @@ def test_extract_form_fields_skips_buttons_and_hidden() -> None:
     assert [f.control for f in fields] == ["input[type=text]"]
 
 
+def test_extract_form_fields_treats_a_class_of_only_spaces_as_no_class() -> None:
+    # It raised IndexError, so none of the page's fields were reviewed.
+    html = b'<input class="wide tall"><input class=" ">'
+    assert [f.selector for f in extract_form_fields(html)] == ["input.wide[ord=0]", "input[ord=1]"]
+
+
 def test_extract_form_fields_captures_describedby_instruction() -> None:
     fields = extract_form_fields((_FIXTURES / "clean_form.html").read_bytes())
     dob = next(f for f in fields if f.control == "input[type=text]")

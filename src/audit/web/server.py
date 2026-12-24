@@ -64,6 +64,7 @@ from audit.ai.state import effective_settings as effective_ai_settings
 from audit.ai.state import load_config as load_ai_config
 from audit.ai.state import semantic_model as ai_semantic_model
 from audit.analyzer.alfa import availability as alfa_availability
+from audit.analyzer.focus.probe import MAX_FOCUSABLE
 from audit.analyzer.model_registry import get_pick
 from audit.analyzer.semantic.registry import supported_criteria
 from audit.blob_store import BlobStore
@@ -80,7 +81,7 @@ from audit.crawler.search import SearchConfig, search_url_allowed
 from audit.crawler.user_agent import chosen_user_agent
 from audit.db.linked_files import reopen_for_continuing
 from audit.db.reports import end_scan, scan_coverage
-from audit.db.schema import connect
+from audit.db.schema import MAX_STATUS_CHANGES, connect
 from audit.exports.audit_report import render_audit_report
 from audit.exports.collector import DEFAULT_UI_BASE, ExportScan, collect_scan
 from audit.exports.csv_export import render_csv
@@ -188,10 +189,13 @@ from audit.web.linked_files_queries import (
     DocumentLinkStates,
     DocumentOnPage,
     ElementPlaceModel,
+    LinkedFileCounts,
     PageHiddenLinksModel,
     ScanDocumentResponse,
     ScanDocumentsResponse,
     StateLinksModel,
+    document_counts,
+    scan_recorded_linked_files,
 )
 from audit.web.local_sign_in import (
     SIGN_IN_KEEP_MINUTES,
@@ -1480,7 +1484,9 @@ def create_app(
         app.middleware("http")(_serialize_desktop_ai_changes)
         app.router.add_event_handler("startup", _start_ai_runtime)
         app.router.add_event_handler("shutdown", _stop_ai_runtime)
-        app.include_router(build_ai_router(ai_state["manager"]), prefix="/api")
+        # A router has its own prefix. The logs name a request by its route,
+        # and since FastAPI 0.137 that leaves out a prefix given here.
+        app.include_router(build_ai_router(ai_state["manager"]))
 
     @app.middleware("http")
     async def _require_protected_scan_access(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -1657,8 +1663,7 @@ def create_app(
             get_conn=get_conn,
             settings=settings,
             vault=resolved_protected_vault,
-        ),
-        prefix="/api",
+        )
     )
 
     @app.get("/health")
@@ -3892,8 +3897,27 @@ def create_app(
         with get_conn() as conn:
             _load_scan_or_404(conn, scan_id)
             coverage = a11y_queries.coverage(conn, scan_id)
-            groups = a11y_queries.grouped_by_rule(conn, scan_id, status=status if status else None)
+            groups = a11y_queries.grouped_by_rule(
+                conn, scan_id, ids_only=True, status=status if status else None
+            )
         return JSONResponse({"coverage": coverage, "groups": groups})
+
+    @app.get("/api/scans/{scan_id:int}/a11y/by-rule/findings")
+    def api_scan_a11y_by_rule_findings(
+        scan_id: int,
+        ids: Annotated[tuple[int, ...], Query(max_length=pages_queries.MAX_LIMIT)] = (),
+    ) -> JSONResponse:
+        """One page of a rule's table: the occurrences ``ids`` names, in that order.
+
+        The per-rule rollup has every id of a rule and no rows: with them, a
+        large report was 193 MB.
+        """
+        from audit.web import a11y_queries
+
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            rows = a11y_queries.findings_by_id(conn, scan_id, ids)
+        return JSONResponse({"findings": rows})
 
     @app.get("/api/scans/{scan_id:int}/a11y")
     def api_scan_a11y(scan_id: int) -> JSONResponse:
@@ -3939,9 +3963,13 @@ def create_app(
         Optional ``status`` filter mirrors the Jinja side, pass a
         status name to hide already-handled findings; omit (or pass
         empty) for all rows.
+
+        ``total`` is how many rows there are in all, whatever the limit:
+        the list ended at the 200th, and nothing said so.
         """
         from audit.web import a11y_queries
 
+        criterion = None if wcag_sc == "" else wcag_sc
         with get_conn() as conn:
             _load_scan_or_404(conn, scan_id)
             rows = a11y_queries.findings_for_sc(
@@ -3949,12 +3977,17 @@ def create_app(
                 scan_id,
                 # An empty-string query param means "best-practice (NULL SC)".
                 # `None` means "client didn't ask for a drill-down."
-                wcag_sc=None if wcag_sc == "" else wcag_sc,
+                wcag_sc=criterion,
                 status=status if status else None,
                 limit=limit,
                 offset=offset,
             )
-        return JSONResponse({"findings": rows})
+            # Every status of this criterion, whatever the filter, for the
+            # counts in its status filter.
+            counts = a11y_queries.by_status(conn, scan_id, one_sc=True, wcag_sc=criterion)
+        # A status that is not one filters nothing, as in the rows.
+        total = counts.get(status or "", sum(counts.values()))
+        return JSONResponse({"findings": rows, "total": total, "by_status": counts})
 
     @app.get("/api/findings/{finding_id:int}")
     def api_finding_detail(finding_id: int) -> JSONResponse:
@@ -4259,20 +4292,13 @@ def create_app(
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         return JSONResponse({"status": status, "updated": updated})
 
-    @app.post("/api/findings/bulk-status")
-    async def api_bulk_set_finding_status(
-        request: Request,
-        body: Annotated[dict[str, Any], Body()],
+    def _set_many_statuses(
+        request: Request, body: dict[str, Any], *, table: occurrence_reviews.StatusTable
     ) -> JSONResponse:
-        """Update many image-of-text findings at once.
+        """Give every occurrence, or image, that ``body`` names one status, or none of them.
 
-        Body: ``{"finding_ids": [1, 2, 3], "status": "accepted_risk"}``.
-
-        Designed for the grouped-by-issue view: every finding in a group
-        shares one remediation hint, so the natural operator move is
-        "all 96 of these are accepted_risk." A loop of per-row POSTs
-        works but burns a request per finding and produces N rerenders;
-        one transaction here is the right shape.
+        Its routes are not ``async``, so FastAPI runs them in a thread: the
+        largest rules take a second, and a running scan needs the event loop.
         """
         status = str(body.get("status") or "")
         if status not in _STATUS_OPTIONS:
@@ -4285,57 +4311,20 @@ def create_app(
             finding_ids = [int(x) for x in raw_ids]
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="finding_ids must be integers") from exc
-        if len(finding_ids) > 500:
+        if len(finding_ids) > MAX_STATUS_CHANGES:
             raise HTTPException(
-                status_code=400, detail="At most 500 findings can be updated at once"
+                status_code=400,
+                detail=f"No status was changed. Axcess can change {MAX_STATUS_CHANGES:,} "
+                f"at once, and this is {len(finding_ids):,}.",
             )
         with get_conn() as conn:
-            _require_protected_bulk_access(conn, request, settings, finding_ids, table="findings")
-            _refuse_sign_in_occurrences(conn, request, finding_ids, table="findings")
+            _require_protected_bulk_access(conn, request, settings, finding_ids, table=table)
+            _refuse_sign_in_occurrences(conn, request, finding_ids, table=table)
             try:
                 security_log.note(status=status, numbers=finding_ids, count=len(finding_ids))
                 updated = occurrence_reviews.set_status(
                     conn,
-                    table="findings",
-                    finding_ids=finding_ids,
-                    status=status,
-                    rationale=rationale,
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return JSONResponse({"status": status, "updated": updated})
-
-    @app.post("/api/a11y-findings/bulk-status")
-    async def api_bulk_set_a11y_finding_status(
-        request: Request,
-        body: Annotated[dict[str, Any], Body()],
-    ) -> JSONResponse:
-        """Update many WCAG axe findings at once. See bulk-findings doc."""
-        status = str(body.get("status") or "")
-        if status not in _STATUS_OPTIONS:
-            raise HTTPException(status_code=400, detail="Unknown status value")
-        rationale = body.get("rationale")
-        raw_ids = body.get("finding_ids") or []
-        if not isinstance(raw_ids, list):
-            raise HTTPException(status_code=400, detail="finding_ids must be a list")
-        try:
-            finding_ids = [int(x) for x in raw_ids]
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail="finding_ids must be integers") from exc
-        if len(finding_ids) > 500:
-            raise HTTPException(
-                status_code=400, detail="At most 500 findings can be updated at once"
-            )
-        with get_conn() as conn:
-            _require_protected_bulk_access(
-                conn, request, settings, finding_ids, table="page_a11y_findings"
-            )
-            _refuse_sign_in_occurrences(conn, request, finding_ids, table="page_a11y_findings")
-            try:
-                security_log.note(status=status, numbers=finding_ids, count=len(finding_ids))
-                updated = occurrence_reviews.set_status(
-                    conn,
-                    table="page_a11y_findings",
+                    table=table,
                     finding_ids=finding_ids,
                     status=status,
                     rationale=rationale,
@@ -4350,6 +4339,31 @@ def create_app(
                     detail="Database migrations are incomplete. Run `make migrate` and retry.",
                 ) from exc
         return JSONResponse({"status": status, "updated": updated})
+
+    @app.post("/api/findings/bulk-status")
+    def api_bulk_set_finding_status(
+        request: Request,
+        body: Annotated[dict[str, Any], Body()],
+    ) -> JSONResponse:
+        """Update many image-of-text findings at once.
+
+        Body: ``{"finding_ids": [1, 2, 3], "status": "accepted_risk"}``.
+
+        Designed for the grouped-by-issue view: every finding in a group
+        shares one remediation hint, so the natural operator move is
+        "all 96 of these are accepted_risk." A loop of per-row POSTs
+        works but burns a request per finding and produces N rerenders;
+        one transaction here is the right shape.
+        """
+        return _set_many_statuses(request, body, table="findings")
+
+    @app.post("/api/a11y-findings/bulk-status")
+    def api_bulk_set_a11y_finding_status(
+        request: Request,
+        body: Annotated[dict[str, Any], Body()],
+    ) -> JSONResponse:
+        """Update many WCAG axe findings at once. See bulk-findings doc."""
+        return _set_many_statuses(request, body, table="page_a11y_findings")
 
     @app.post("/api/a11y-findings/{finding_id:int}/status")
     async def api_set_a11y_finding_status(
@@ -4571,7 +4585,10 @@ def create_app(
                 "<code>cd src/audit/web/frontend && npm install && npm run build</code>.</p>",
                 status_code=503,
             )
-        return FileResponse(index, media_type="text/html")
+        # A browser asks for this page each time. With no rule it keeps the page
+        # for a tenth of the file's age (Chromium), and the page names the app's
+        # files: for days after an update, the old Axcess opened.
+        return FileResponse(index, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
     def collect_public_export_scan(
         conn: sqlite3.Connection, scan_id: int, request: Request
@@ -4602,8 +4619,8 @@ def create_app(
     ) -> str | bytes:
         """Render one export format, redact it if asked, then label drafts."""
         # The audit-report renderer needs the live connection so it
-        # can call the grouping helpers. The other renderers operate
-        # on the pre-collected `scan` only.
+        # can call the grouping helpers. The other renderers need only
+        # `scan`, which reads its occurrences from the same connection.
         rendered: str | bytes
         if fmt == "audit":
             # ``redact`` here and for the workbook: these two write sentences
@@ -4622,8 +4639,9 @@ def create_app(
             )
         elif fmt == "its":
             # The ITS team's own template. A redacted copy goes through the
-            # same workbook pass as the LSA audit report, below.
-            rendered = render_its_review(scan, conn=conn)
+            # same workbook pass as the LSA audit report, below. ``redact``
+            # here too, because it cuts the names of the clicked controls.
+            rendered = render_its_review(scan, conn=conn, redact=redact)
         elif fmt == "brief":
             # Redacted while it is built (scanned values only), so it skips
             # the whole-file pass below.
@@ -4636,7 +4654,7 @@ def create_app(
             # The scan's element locators are kept whole, so each still
             # finds its element; the notice in the file says so.
             rendered = redact_export(
-                rendered, export_format=fmt, locators=scan_locators(scan.a11y_findings)
+                rendered, export_format=fmt, locators=scan_locators(scan.element_targets)
             )
         return label_draft_export(rendered, export_format=fmt, readiness=readiness)
 
@@ -4792,35 +4810,8 @@ def create_app(
             # lookup used to consider `images` only, so every marked screenshot
             # 404'd while its file sat on disk.
             with get_conn() as conn:
-                if _protected_scan_table_exists(conn):
-                    shot = conn.execute(
-                        """
-                        SELECT 1
-                          FROM page_a11y_findings f
-                          JOIN pages p ON p.id = f.page_id
-                         WHERE (f.screenshot_hash = ? OR f.before_screenshot_hash = ?)
-                           AND NOT EXISTS (
-                               SELECT 1
-                                 FROM protected_scans ps
-                                WHERE ps.scan_id = p.scan_id
-                           )
-                         LIMIT 1
-                        """,
-                        (content_hash, content_hash),
-                    ).fetchone()
-                else:
-                    shot = conn.execute(
-                        """
-                        SELECT 1
-                          FROM page_a11y_findings f
-                          JOIN pages p ON p.id = f.page_id
-                         WHERE (f.screenshot_hash = ? OR f.before_screenshot_hash = ?)
-                         LIMIT 1
-                        """,
-                        (content_hash, content_hash),
-                    ).fetchone()
-            if shot is None:
-                raise HTTPException(status_code=404, detail="Blob not found")
+                if not _public_report_has_screenshot(conn, content_hash):
+                    raise HTTPException(status_code=404, detail="Blob not found")
             # `_store_screenshot` always writes PNG, and the store's layout is
             # derived from the hash, so the path needs no extra column.
             rel_path = f"{content_hash[:2]}/{content_hash}.png"
@@ -5191,6 +5182,32 @@ def _protected_scan_table_exists(conn: sqlite3.Connection) -> bool:
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'protected_scans'"
     ).fetchone()
     return row is not None
+
+
+def _public_report_has_screenshot(conn: sqlite3.Connection, content_hash: str) -> bool:
+    """Whether an occurrence has this screenshot, in a report that is not protected.
+
+    A page's evidence asks for each of its screenshots, so this must not read
+    the occurrences of every report. SQLite answers the OR from two indexes,
+    one for each side (0029, 0057).
+    """
+    not_protected = (
+        "AND NOT EXISTS (SELECT 1 FROM protected_scans ps WHERE ps.scan_id = p.scan_id)"
+        if _protected_scan_table_exists(conn)
+        else ""
+    )
+    found = conn.execute(
+        f"""
+        SELECT 1
+          FROM page_a11y_findings f
+          JOIN pages p ON p.id = f.page_id
+         WHERE (f.screenshot_hash = ? OR f.before_screenshot_hash = ?)
+           {not_protected}
+         LIMIT 1
+        """,  # noqa: S608, a fixed string or none
+        (content_hash, content_hash),
+    ).fetchone()
+    return found is not None
 
 
 def _get_protected_scan_compat(conn: sqlite3.Connection, *, scan_id: int) -> Any | None:
@@ -5633,9 +5650,22 @@ async def _run_local_login_background(
         if conn is not None:
             conn.close()
         tab_pool = made[0].tab_pool if made else None
-        if tab_pool is not None and tab_pool.fell_back:
-            _record_scan_note(db_path, run.scan_id, tab_fallback_note(tab_pool.size))
+        if tab_pool is not None:
+            notes = [tab_fallback_note(tab_pool.size)] if tab_pool.fell_back else []
+            if tab_pool.ran_out:
+                notes.append(TABS_LOST_NOTE)
+            if notes:
+                _record_scan_note(db_path, run.scan_id, " ".join(notes))
         await run.session.close()
+
+
+#: The scan note for a sign-in scan that lost its last tab
+#: (``audit.crawler.tab_pool``). Its status says that it ended early, not why.
+#: Plain words, no page address, and pages, not tabs, as in the note below.
+TABS_LOST_NOTE = (
+    "Axcess ended this sign-in scan early, because it could not open any more "
+    "signed-in pages. This happens when pages crash or stop answering."
+)
 
 
 def tab_fallback_note(tabs: int) -> str:
@@ -5936,7 +5966,7 @@ def _scan_progress(
         "leased": leased,
         "failed": failed,
         "images_seen": int(image_count),
-        "rendered_pages": int(rendered_by_mode.get("js", 0)),
+        "rendered_pages": pages_queries.opened_in_browser(conn, scan_id),
         "static_pages": int(rendered_by_mode.get("static", 0)),
         "eta": eta,
         # Set only while the scan waits for its site: the site's host, when
@@ -6163,6 +6193,16 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
     interaction_states = int(scan.get("interaction_states_total") or 0)
     forms_pages = int(scan.get("forms_pages_checked") or 0)
     markup_pages = int(scan.get("markup_pages_checked") or 0)
+    focus_pages = int(scan.get("focus_pages_checked") or 0)
+    motion_pages = int(scan.get("motion_pages_checked") or 0)
+    reading_order_pages = int(scan.get("reading_order_pages_checked") or 0)
+    # Scans before migration 0058 kept no counts for these two checks, and the
+    # hosted sign-in service still keeps none. Unlike the checks below, a count
+    # above zero proves nothing here: a report started before that migration and
+    # continued after it counts only its later pages.
+    focus_visual_counted = (
+        int(cfg.get("focus_visual_coverage_version") or 0) >= 1 and "protected_work_spec" not in cfg
+    )
     coverage_version = int(cfg.get("method_coverage_version") or 0)
     scan_status = str(scan.get("status") or "")
     page_count = int(scan.get("page_count") or 0)
@@ -6171,7 +6211,9 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         value = cfg.get(name)
         return bool(value) if value is not None else default
 
-    rendered = flag("js_eager")
+    # A scan that reads pages without a browser first still opens some in one, and
+    # runs the browser checks on them.
+    rendered = flag("js_eager") or coverage["rendered_pages"] > 0
     method_specs = [
         {
             "key": "search",
@@ -6295,6 +6337,26 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             "caveat": "It does not replace a full keyboard test by a person.",
         },
         {
+            "key": "focus",
+            "label": CHECK_LABEL["focus"],
+            # Its setting is stored since the check exists: absent, it never ran.
+            "enabled": (flag("focus_checks_enabled", default=False) and rendered)
+            or focus_pages > 0,
+            "checked_count": focus_pages,
+            "total_count": coverage["rendered_pages"],
+            "unit": "page",
+            "verb": "checked",
+            "coverage_known": focus_visual_counted,
+            "description": (
+                "Moves keyboard focus through each page to find controls that a sticky header "
+                "or footer hides, and controls that change the Tab order."
+            ),
+            "caveat": (
+                f"It tries up to {MAX_FOCUSABLE} controls on a page, and does not check for a "
+                "focus outline, the box that shows where the keyboard is."
+            ),
+        },
+        {
             "key": "responsive",
             "label": CHECK_LABEL["responsive"],
             "enabled": flag("responsive_checks_enabled", default=False) and rendered,
@@ -6307,6 +6369,26 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
                 "Checks narrow screens, 200% text, and wider text spacing for cut-off content."
             ),
             "caveat": "A person confirms whether cut-off content is a barrier.",
+        },
+        {
+            "key": "visual",
+            "label": CHECK_LABEL["visual"],
+            # As for the focus check: absent, it never ran.
+            "enabled": (flag("visual_checks_enabled", default=False) and rendered)
+            or motion_pages > 0,
+            "checked_count": motion_pages,
+            "total_count": coverage["rendered_pages"],
+            "unit": "page",
+            "verb": "checked",
+            "coverage_known": focus_visual_counted,
+            "description": (
+                "Finds video that plays by itself and scrolling text (marquee), and, with the "
+                "vision model, compares the reading order on screen with the page code."
+            ),
+            "caveat": (
+                "It does not look for flashing, which can cause seizures, and misses other "
+                "movement, such as a carousel."
+            ),
         },
         {
             "key": "interaction",
@@ -6366,19 +6448,53 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
                 "the first step of a form, and a person confirms each result."
             ),
         },
+        {
+            # Counted from the list the Documents tab shows, so the two agree.
+            "key": "documents",
+            "label": "Document check",
+            # Scans before migration 0039 never ran it and stored no setting. The
+            # hosted sign-in service stores the setting, and never runs it.
+            "enabled": scan_recorded_linked_files(scan.get("config_json"))
+            and "protected_work_spec" not in cfg,
+            "checked_count": coverage.get("documents_checked", 0),
+            "total_count": coverage.get("documents", 0),
+            "unit": "document",
+            "verb": "checked",
+            "description": (
+                "Lists the PDF, Word, Excel and other files the pages link to, and checks PDF, "
+                "Word (.docx) and PowerPoint (.pptx) files, Google Docs and Slides."
+            ),
+            "caveat": (
+                "A person must still check each document's reading order, image descriptions "
+                "(alt text) and table headers."
+            ),
+        },
     ]
 
     for method in method_specs:
         method.setdefault("coverage_known", True)
-        method.update(_method_result(method, scan_status=scan_status))
+        method.update(_method_result(method, coverage, scan_status=scan_status))
         if method["key"] == "interaction" and interaction_pages > 0:
             method["result"] = "; ".join(
                 [str(method["result"]), *_interaction_clauses(interaction_states, coverage)]
             )
         elif method["key"] == "interaction" and method["state"] == "not_run":
             method["result"] = "Selected, but no page checks were recorded"
-        elif method["key"] == "image" and method["state"] == "coverage_unknown":
-            method["result"] = "This kind of scan does not record which images it read"
+        elif method["state"] == "coverage_unknown" and "protected_work_spec" in cfg:
+            did = "images it read" if method["key"] == "image" else "pages it checked"
+            method["result"] = f"This kind of scan does not record which {did}"
+        elif method["key"] == "visual" and method["coverage_known"]:
+            method.update(
+                _with_reading_order(method, reading_order_pages, vision_model=flag("vlm_enabled"))
+            )
+        elif method["key"] == "documents" and method["enabled"] and method["checked_count"]:
+            clear = coverage.get("documents_with_clear_problems", 0)
+            found = (
+                f"clear accessibility problems found in {clear}"
+                if clear
+                else "no clear accessibility problems found"
+            )
+            method["result"] = f"{method['result']}; {found}"
         elif method["key"] == "forms" and forms_pages > 0:
             method["result"] = "; ".join([str(method["result"]), *_form_clauses(scan)])
         elif (
@@ -6420,6 +6536,30 @@ def _form_clauses(scan: dict[str, Any]) -> list[str]:
     return clauses
 
 
+def _with_reading_order(
+    method: dict[str, Any], compared: int, *, vision_model: bool
+) -> dict[str, str]:
+    """The Motion and reading-order check's state and result, both its parts said.
+
+    ``method`` counts the pages whose motion was checked. The reading order has
+    its own count (migration 0058): the model can be off, or fail on a page
+    whose motion was checked, and "3 pages checked" alone would claim both.
+    """
+    state, result = str(method["state"]), str(method["result"])
+    if not int(method["checked_count"]) + compared:
+        return {"state": state, "result": result}
+    if not vision_model:
+        off = "reading order not compared, because the vision model was off"
+        return {"state": state, "result": f"{result}; {off}"}
+    if not int(method["checked_count"]):
+        state = "running" if state == "waiting" else "partial"
+        result = "0 pages checked for motion"
+    elif state == "checked" and compared < int(method["checked_count"]):
+        state = "partial"
+    pages = "1 page" if compared == 1 else f"{compared} pages"
+    return {"state": state, "result": f"{result}; reading order compared on {pages}"}
+
+
 def _interaction_clauses(states: int, coverage: dict[str, int]) -> list[str]:
     """Say what the control sweep reached, and what it did not.
 
@@ -6451,7 +6591,9 @@ def _interaction_clauses(states: int, coverage: dict[str, int]) -> list[str]:
     return clauses
 
 
-def _method_result(method: dict[str, Any], *, scan_status: str) -> dict[str, str]:
+def _method_result(
+    method: dict[str, Any], coverage: dict[str, int], *, scan_status: str
+) -> dict[str, str]:
     """Return an honest, plain-language state and count label for one method."""
 
     if not method["enabled"]:
@@ -6475,7 +6617,16 @@ def _method_result(method: dict[str, Any], *, scan_status: str) -> dict[str, str
 
     if method["key"] == "image" and total == 0:
         return {"state": "checked", "result": "No images found to analyze"}
-    if checked == 0:
+    # The document check reads the links of every page that opened, so it ran when
+    # none of them leads to a document.
+    documents = method["key"] == "documents"
+    if documents and total == 0 and coverage.get("opened_pages"):
+        return {"state": "checked", "result": "No documents found to check"}
+    # A check can run and finish nothing: it could check no document it listed,
+    # or found hidden focus and then ran out of time, on every page. That reads
+    # "0 of 6 documents checked", not "Did not run".
+    unfinished = documents or (method["key"] == "focus" and coverage.get("focus_found"))
+    if checked == 0 and not (unfinished and total):
         return {
             "state": "not_run",
             "result": f"Selected, but no completed {verb} work recorded",
@@ -6492,12 +6643,6 @@ def _method_result(method: dict[str, Any], *, scan_status: str) -> dict[str, str
 def _scan_method_coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, int]:
     """Return scan-scoped, non-inferred counts used by the method ledger."""
 
-    pages = conn.execute(
-        "SELECT COUNT(*) AS pages, "
-        "SUM(CASE WHEN render_mode = 'js' THEN 1 ELSE 0 END) AS rendered "
-        "FROM pages WHERE scan_id = ?",
-        (scan_id,),
-    ).fetchone()
     images = conn.execute(
         "SELECT COUNT(DISTINCT pi.image_id) AS discovered, "
         "COUNT(DISTINCT CASE WHEN a.id IS NOT NULL THEN pi.image_id END) AS analyzed "
@@ -6507,6 +6652,20 @@ def _scan_method_coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, i
         "WHERE p.scan_id = ?",
         (scan_id,),
     ).fetchone()
+    focus_found = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM page_a11y_findings WHERE scan_id = ? AND pipeline = 'focus')",
+        (scan_id,),
+    ).fetchone()[0]
+    documents = LinkedFileCounts()
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='linked_files'"
+    ).fetchone():
+        documents = document_counts(conn, scan_id)
+    # The pages whose links were read: the site sent the page, not an error.
+    opened_pages = conn.execute(
+        "SELECT COUNT(*) FROM pages WHERE scan_id = ? AND status_code BETWEEN 200 AND 299",
+        (scan_id,),
+    ).fetchone()[0]
     search_states = 0
     search_attention = 0
     if conn.execute(
@@ -6547,13 +6706,18 @@ def _scan_method_coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, i
     return {
         "search_states": search_states,
         "search_attention": search_attention,
+        "focus_found": int(focus_found),
+        "documents": documents.total,
+        "documents_checked": documents.mostly_sure + documents.not_sure,
+        "documents_with_clear_problems": documents.mostly_sure,
+        "opened_pages": int(opened_pages),
         "interaction_controls": interaction["controls"],
         "interaction_operated": interaction["operated"],
         "interaction_blocked": interaction["blocked"],
         "interaction_limited_pages": interaction["limited_pages"],
         "interaction_dialogs_stuck": interaction["dialogs_stuck"],
-        "pages": int(pages["pages"] or 0),
-        "rendered_pages": int(pages["rendered"] or 0),
+        "pages": _saved_page_count(conn, scan_id),
+        "rendered_pages": pages_queries.opened_in_browser(conn, scan_id),
         "discovered_images": int(images["discovered"] or 0),
         "analyzed_images": int(images["analyzed"] or 0),
     }

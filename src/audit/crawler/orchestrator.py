@@ -85,9 +85,10 @@ from audit.db.schema import write_batch
 from audit.extractor.downloader import (
     ImageDownloader,
     ImageDownloaderProtocol,
+    OncePerScanDownloader,
     RetryingImageDownloader,
 )
-from audit.extractor.pipeline import OcrConfig, VlmConfig, process_page
+from audit.extractor.pipeline import OcrConfig, PageExtractionResult, VlmConfig, process_page
 from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES
 from audit.linked_files import formats as linked_file_formats
 from audit.linked_files.fetch import FileFetcher
@@ -523,12 +524,13 @@ class CrawlSummary:
     keyboard_traps_total: int = 0
     responsive_pages_probed: int = 0
     responsive_findings_total: int = 0
-    focus_pages_probed: int = 0
+    focus_pages_checked: int = 0
     focus_findings_total: int = 0
     markup_pages_checked: int = 0
     markup_findings_total: int = 0
     form_error_findings_total: int = 0
-    visual_pages_probed: int = 0
+    motion_pages_checked: int = 0
+    reading_order_pages_checked: int = 0
     visual_findings_total: int = 0
     interaction_pages_probed: int = 0
     # DOM states reached across the scan: clicks that changed the page.
@@ -752,7 +754,10 @@ async def run_crawl(
         js=js_holder,
         # An image whose download got no answer because the connection was
         # lost is downloaded again once it is back (audit.crawler.connection).
-        downloader=RetryingImageDownloader(downloader, connection.wait_if_lost),
+        # One that is on many pages is downloaded once.
+        downloader=OncePerScanDownloader(
+            RetryingImageDownloader(downloader, connection.wait_if_lost)
+        ),
         blob_store=blob_store,
         ocr=ocr_config,
         vlm=vlm_config,
@@ -1062,6 +1067,15 @@ def _config_json_taking_over(conn: sqlite3.Connection, scan_id: int, config: Cra
     if isinstance(stored, dict):
         for used in ("google_sign_in", "start_address_sign_in"):
             new[used] = new[used] or stored.get(used) is True
+        # A report begun before migration 0058 has pages its focus and motion
+        # counts leave out, so it goes on without this mark: "Not recorded",
+        # never the count of its later pages alone.
+        mark = "focus_visual_coverage_version"
+        if (
+            mark not in stored
+            and conn.execute("SELECT 1 FROM pages WHERE scan_id = ? LIMIT 1", (scan_id,)).fetchone()
+        ):
+            del new[mark]
     return json.dumps(new, sort_keys=True)
 
 
@@ -1184,6 +1198,9 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             # 1: the form error check's scan counts are kept (migration 0036),
             # so a zero is a count, not a missing record.
             "form_check_coverage_version": 1,
+            # 1: the same for the focus check and the Motion and reading-order
+            # check (migration 0058).
+            "focus_visual_coverage_version": 1,
             "interaction_safety_version": 1,
             "interaction_max_clicks": config.interaction_max_clicks,
             "interaction_max_repeated": config.interaction_max_repeated,
@@ -2076,7 +2093,7 @@ def _log_check_plan(
             broken(
                 "vision",
                 "The vision model is not reachable, or its model is not installed, so images "
-                "are not compared with their alt text by the model.",
+                "are not sorted by what their text is for.",
             )
     if not config.semantic_enabled:
         off("semantic")
@@ -2314,7 +2331,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                         "Browser-only crawling requires an injected browser fetcher."
                     )
                 try:
-                    result = await (await ctx.js.get()).fetch(url)
+                    result = await (await ctx.js.get()).fetch(url, pace=ctx.limiter.pace)
                     render_mode = "js"
                 except FetchError as exc:
                     # A closed browser is not this page failing (_worker),
@@ -2368,7 +2385,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
     if render_mode != "js" and ctx.js is not None and _should_escalate_to_js(ctx, result):
         try:
             js_fetcher = await ctx.js.get()
-            result = await js_fetcher.fetch(url)
+            result = await js_fetcher.fetch(url, pace=ctx.limiter.pace)
             render_mode = "js"
         except FetchError as exc:
             # A closed browser is not this page failing (_worker). Nor is a
@@ -2458,17 +2475,35 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
         and result.is_ok
         and page_id is not None
     ):
-        with live_progress.check("image"):
-            extraction = await process_page(
-                ctx.conn,
-                page_id=page_id,
-                scan_id=ctx.scan_id,
-                page_url=result.url,
-                body=result.body,
-                downloader=ctx.downloader,
-                ocr=ctx.ocr,
-                vlm=ctx.vlm,
+        try:
+            # Inside the ``try``: an error must leave this block, or the
+            # scan's progress page says "Done" for a check that failed.
+            with live_progress.check("image"):
+                extraction = await process_page(
+                    ctx.conn,
+                    page_id=page_id,
+                    scan_id=ctx.scan_id,
+                    page_url=result.url,
+                    body=result.body,
+                    downloader=ctx.downloader,
+                    ocr=ctx.ocr,
+                    vlm=ctx.vlm,
+                )
+        except Exception as exc:
+            # Costs the page its images and nothing else, like any other
+            # check that fails on a page. Until 2026-12-24 the error went on
+            # from here: the page was loaded three times, and the results of
+            # its other checks, its links and its documents were lost.
+            log_check_not_run(
+                ctx,
+                "image",
+                scope="page",
+                url=result.url,
+                reason=check_log.failure(
+                    "Reading the page's images", exc, protected=ctx.config.browser_only
+                ),
             )
+            extraction = PageExtractionResult(errors=1)
         ctx.summary.images_persisted += extraction.images_persisted
         ctx.summary.svg_text_hits += extraction.svg_text_hits
         ctx.summary.image_errors += extraction.errors
@@ -2557,6 +2592,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 page_id=page_id,
                 findings=result.focus_findings,
                 screenshots=result.screenshots,
+                ran=result.focus_check_ran,
             )
 
         # Page code check. Rows tagged ``pipeline='markup'``; the page is
@@ -2587,6 +2623,8 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 page_id=page_id,
                 findings=result.visual_findings,
                 screenshots=result.screenshots,
+                motion_ran=result.motion_check_ran,
+                reading_order_ran=result.reading_order_check_ran,
             )
 
         # Interaction probe. Unlike the probes above these are NOT tagged
@@ -3367,11 +3405,17 @@ def _batched_writes(
     Safe to apply only because every helper it decorates is synchronous.
     All workers share one connection, so a transaction left open across an
     `await` would swallow whatever the next worker wrote.
+
+    ``immediate``: a person can change the status of a large rule while the
+    scan runs, and that holds the database for up to a few seconds. A helper
+    that has read something in its transaction does not wait for it: SQLite
+    fails its first write at once ("database is locked"), and the page lost
+    those results.
     """
 
     @wraps(fn)
     def wrapper(ctx: _WorkerContext, /, *args: _P.args, **kwargs: _P.kwargs) -> _R:
-        with write_batch(ctx.conn):
+        with write_batch(ctx.conn, immediate=True):
             return fn(ctx, *args, **kwargs)
 
     return wrapper
@@ -3846,8 +3890,13 @@ def _persist_focus(
     page_id: int,
     findings: tuple[FocusFinding, ...],
     screenshots: Mapping[str, bytes],
+    ran: bool,
 ) -> None:
-    """Write focus-probe findings (SC 2.4.11) + bump the focus counters."""
+    """Write focus-probe findings (SC 2.4.11) and count the page (migration 0058).
+
+    The page counts only when the check gave an answer on it (``ran``), found
+    something or not. What a half-failed check found is still saved.
+    """
     for f in findings:
         try:
             repo.upsert_focus_finding(
@@ -3864,7 +3913,9 @@ def _persist_focus(
                 page_id=page_id,
                 error=str(exc),
             )
-    ctx.summary.focus_pages_probed += 1
+    if ran:
+        repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="focus")
+        ctx.summary.focus_pages_checked += 1
     ctx.summary.focus_findings_total += len(findings)
 
 
@@ -3951,8 +4002,11 @@ def _persist_visual(
     page_id: int,
     findings: tuple[VisualFinding, ...],
     screenshots: Mapping[str, bytes],
+    motion_ran: bool,
+    reading_order_ran: bool,
 ) -> None:
-    """Write visual (VLM) probe findings (SC 1.3.2) + bump the counters."""
+    """Write visual (VLM) probe findings (SC 1.3.2) and count the page for each
+    part of the check that gave an answer on it, as :func:`_persist_focus` does."""
     for f in findings:
         try:
             repo.upsert_visual_finding(
@@ -3969,7 +4023,12 @@ def _persist_visual(
                 page_id=page_id,
                 error=str(exc),
             )
-    ctx.summary.visual_pages_probed += 1
+    if motion_ran:
+        repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="motion")
+        ctx.summary.motion_pages_checked += 1
+    if reading_order_ran:
+        repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="reading_order")
+        ctx.summary.reading_order_pages_checked += 1
     ctx.summary.visual_findings_total += len(findings)
 
 

@@ -16,16 +16,24 @@ For a single page we:
 
 Download and OCR failures are logged and swallowed, we still want the page
 row and all the other images. Counts are surfaced via :class:`PageExtractionResult`.
+
+The downloads, the OCR readings and the vision model's answers are shared by the
+pages of a scan (:mod:`audit.extractor.once`). Each page still writes its own
+rows from them, so the report and its counts do not depend on which page did the
+work.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass, field
+from typing import Any
 
 from audit import check_log, image_addresses
+from audit.analyzer.ocr.base import OcrResult
 from audit.analyzer.ocr.pool import OcrPool
 from audit.analyzer.vlm.base import Classification, ClassifyContext, VlmProvider
 from audit.analyzer.vlm.ollama import VlmError
@@ -37,6 +45,7 @@ from audit.extractor.downloader import (
     ImageDownloadError,
 )
 from audit.extractor.html_images import ImageRef, extract_image_refs
+from audit.extractor.once import OncePerScan
 from audit.extractor.svg_text import find_inline_svg_text
 from audit.logging import get_logger
 
@@ -53,6 +62,8 @@ class OcrConfig:
     blob_store: BlobStore
     min_confidence: float
     min_word_count: int
+    # What was read in each file in this scan, by the file's content.
+    readings: OncePerScan[str, OcrResult] = field(default_factory=OncePerScan)
 
 
 @dataclass
@@ -60,6 +71,9 @@ class VlmConfig:
     """Wiring needed to run the VLM stage against OCR text-candidate images."""
 
     provider: VlmProvider
+    # What the model answered in this scan, by question (_question). A page that
+    # has the image with other alt text asks another question.
+    answers: OncePerScan[str, Classification] = field(default_factory=OncePerScan)
 
 
 @dataclass
@@ -84,11 +98,52 @@ async def process_page(
     ocr: OcrConfig | None = None,
     vlm: VlmConfig | None = None,
 ) -> PageExtractionResult:
-    """Extract, download, OCR, VLM-classify, and persist every image in ``body``."""
+    """Extract, download, OCR, VLM-classify, and persist every image in ``body``.
+
+    However the page ends, the reads and questions it started end first. One
+    left behind would go on after the scan has ended, and one that waits for
+    another page's read would start its own once that page stops.
+    """
+    started: list[asyncio.Task[Any]] = []
+    try:
+        return await _process_page(
+            conn,
+            started,
+            page_id=page_id,
+            scan_id=scan_id,
+            page_url=page_url,
+            body=body,
+            downloader=downloader,
+            ocr=ocr,
+            vlm=vlm,
+        )
+    finally:
+        for task in started:
+            task.cancel()
+        # A second stop during this wait goes on to the tasks, and does not cut
+        # the wait short.
+        await asyncio.gather(*started, return_exceptions=True)
+
+
+async def _process_page(
+    conn: sqlite3.Connection,
+    started: list[asyncio.Task[Any]],
+    *,
+    page_id: int,
+    scan_id: int,
+    page_url: str,
+    body: bytes,
+    downloader: ImageDownloaderProtocol,
+    ocr: OcrConfig | None,
+    vlm: VlmConfig | None,
+) -> PageExtractionResult:
+    """The work of :func:`process_page`. Each task goes in ``started`` as it starts."""
     result = PageExtractionResult()
     ocr_tasks: list[asyncio.Task[_OcrOutcome]] = []
     # Keep per-image context (ref + download) keyed on image_id so the VLM
-    # stage can fetch the bytes and build the ClassifyContext.
+    # stage can fetch the bytes and build the ClassifyContext. For a file that
+    # is on the page twice this is its last place: ``analyses`` keeps one answer
+    # for a file, so one about the first place would be overwritten at once.
     ctx_by_image: dict[int, _ImageWork] = {}
 
     refs = extract_image_refs(body, page_url)
@@ -132,7 +187,9 @@ async def process_page(
 
         if ocr is not None and _should_ocr(downloaded):
             ctx_by_image[image_id] = _ImageWork(ref=ref, downloaded=downloaded)
-            ocr_tasks.append(asyncio.create_task(_ocr_image(ocr, image_id, downloaded)))
+            read = asyncio.create_task(_ocr_image(ocr, image_id, downloaded))
+            started.append(read)
+            ocr_tasks.append(read)
 
     # Inline SVG text hits get positions after any downloaded images so their
     # page_images rows don't collide with the regular ones.
@@ -186,6 +243,7 @@ async def process_page(
         ):
             work = ctx_by_image[outcome.image_id]
             task = asyncio.create_task(_vlm_classify(vlm, ocr, outcome, work))
+            started.append(task)
             vlm_tasks.append((outcome, task))
         else:
             repo.upsert_analysis(
@@ -254,15 +312,31 @@ async def _vlm_classify(
     outcome: _OcrOutcome,
     work: _ImageWork,
 ) -> Classification:
-    """Read the blob and dispatch a VLM classify."""
-    image_bytes = ocr.blob_store.path_for(work.downloaded.blob_path).read_bytes()
+    """The model's answer about the image, asked once a scan for the same question."""
+    image = work.downloaded
     context = ClassifyContext(
         alt_text=work.ref.alt,
         figcaption=work.ref.figcaption,
         context_snippet=work.ref.context_snippet,
         ocr_text=outcome.text,
     )
-    return await vlm.provider.classify(image_bytes, work.downloaded.mime, context)
+
+    async def ask() -> Classification:
+        image_bytes = ocr.blob_store.path_for(image.blob_path).read_bytes()
+        return await vlm.provider.classify(image_bytes, image.mime, context)
+
+    return await vlm.answers.get(_question(image, context), ask)
+
+
+def _question(image: DownloadedImage, context: ClassifyContext) -> str:
+    """A digest of all that the model is asked with.
+
+    A scan keeps one for each answer, and nothing limits how long a caption is.
+    It is taken from JSON, where no alt text is not the same as an empty one, and
+    no field can run into the next.
+    """
+    asked = json.dumps([image.content_hash, image.mime, *astuple(context)])
+    return hashlib.sha256(asked.encode()).hexdigest()
 
 
 def _should_ocr(image: DownloadedImage) -> bool:
@@ -280,10 +354,13 @@ class _OcrOutcome:
 
 
 async def _ocr_image(cfg: OcrConfig, image_id: int, downloaded: DownloadedImage) -> _OcrOutcome:
-    """Read the blob, dispatch OCR, apply the text-candidate gate."""
+    """The text in the image, read once a scan, with the text-candidate gate applied."""
+
+    async def read() -> OcrResult:
+        return await cfg.pool.run(cfg.blob_store.path_for(downloaded.blob_path).read_bytes())
+
     try:
-        image_bytes = cfg.blob_store.path_for(downloaded.blob_path).read_bytes()
-        result = await cfg.pool.run(image_bytes)
+        result = await cfg.readings.get(downloaded.content_hash, read)
     except Exception as exc:
         check_log.not_run(
             "ocr",

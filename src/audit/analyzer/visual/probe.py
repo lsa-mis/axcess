@@ -7,8 +7,8 @@ the *visual* reading order in the screenshot matches that source order, CSS
 a screen-reader user hears a different, confusing sequence than a sighted
 user sees.
 
-Page-level: at most one finding per page. No-op (returns ``[]``) when no
-vision provider is available, so a crawl without Ollama just skips it.
+Page-level: at most one finding per page. No-op when no vision provider is
+available, so a crawl without Ollama just skips it.
 """
 
 from __future__ import annotations
@@ -151,6 +151,20 @@ Return ONLY this JSON (no prose):
 _MAX_BLOCKS = 60
 
 
+@dataclass(frozen=True)
+class VisualResult:
+    """What the visual checks found on one page, and which of them gave an answer.
+
+    The two are told apart because the reading order needs a vision model: it can
+    be off, or fail on a page whose motion was checked. A report counts a page only
+    for the part that worked on it.
+    """
+
+    findings: list[VisualFinding]
+    motion_checked: bool
+    reading_order_checked: bool
+
+
 @dataclass
 class VisualProbe:
     """Runs the visual-pipeline checks on a live page.
@@ -164,12 +178,14 @@ class VisualProbe:
     provider: OllamaVisionProvider | None = None
     max_blocks: int = _MAX_BLOCKS
 
-    async def run(self, page: Page) -> list[VisualFinding]:
+    async def run(self, page: Page) -> VisualResult:
         """Run both checks. Never raises, each is isolated."""
-        findings: list[VisualFinding] = []
+        # None: that part gave no answer.
+        motion: list[VisualFinding] | None = None
+        reading_order: list[VisualFinding] | None = None
         try:
-            findings.extend(await self._check_motion(page))
-        except Exception as exc:  # pragma: no cover - defensive
+            motion = await self._check_motion(page)
+        except Exception as exc:
             check_log.not_run(
                 "visual",
                 scope="page",
@@ -178,8 +194,8 @@ class VisualProbe:
                 reason=check_log.failure("The motion check", exc),
             )
         try:
-            findings.extend(await self._check_meaningful_sequence(page))
-        except Exception as exc:  # pragma: no cover - defensive
+            reading_order = await self._check_meaningful_sequence(page)
+        except Exception as exc:
             check_log.not_run(
                 "visual",
                 scope="page",
@@ -187,7 +203,11 @@ class VisualProbe:
                 url=check_log.url_of(page),
                 reason=check_log.failure("The visual reading order check", exc),
             )
-        return findings
+        return VisualResult(
+            findings=[*(motion or ()), *(reading_order or ())],
+            motion_checked=motion is not None,
+            reading_order_checked=reading_order is not None,
+        )
 
     async def _check_motion(self, page: Page) -> list[VisualFinding]:
         """SC 1.4.2 / 2.2.2, measured autoplay media and marquee leads."""
@@ -238,13 +258,15 @@ class VisualProbe:
             )
         return findings
 
-    async def _check_meaningful_sequence(self, page: Page) -> list[VisualFinding]:
-        """SC 1.3.2, visual reading order vs DOM order (VLM)."""
+    async def _check_meaningful_sequence(self, page: Page) -> list[VisualFinding] | None:
+        """SC 1.3.2, visual reading order vs DOM order (VLM). None when nothing
+        was compared: there is no model, it gave no answer on this page, or the
+        page has no text in the elements read here."""
         if self.provider is None:
-            return []
+            return None
         blocks: Any = await page.evaluate(_DOM_ORDER_JS, self.max_blocks)
         if not blocks:
-            return []
+            return None
         screenshot = await page.screenshot()
 
         numbered = "\n".join(f"{i}. {b}" for i, b in enumerate(blocks))
@@ -253,9 +275,12 @@ class VisualProbe:
             raw = await self.provider.describe_json(screenshot, prompt)
         except OllamaError as exc:
             log.warning("visual.vlm_failed", error=str(exc))
-            return []
+            return None
+        if not isinstance(raw.get("mismatch"), bool):
+            log.warning("visual.vlm_failed", error="the model did not answer the question")
+            return None
 
-        if not raw.get("mismatch"):
+        if not raw["mismatch"]:
             return []
 
         reason = raw.get("reason")

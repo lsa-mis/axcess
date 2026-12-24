@@ -29,6 +29,7 @@ Retained 1 critical, 1 minor, 1 informational image-analysis evidence record(s) 
 ## Top 3 image-analysis records
 
 ### [critical] Finding #1, priority 9.10
+- **Outcome:** Not sure: a person must decide; not a WCAG failure until then
 - **Review status:** new
 - **Classification:** essential
 - **Alt adequacy:** missing
@@ -42,6 +43,7 @@ Retained 1 critical, 1 minor, 1 informational image-analysis evidence record(s) 
 - **Review:** http://127.0.0.1:8765/findings/1
 
 ### [minor] Finding #3, priority 3.69
+- **Outcome:** Not sure: a person must decide; not a WCAG failure until then
 - **Review status:** new
 - **Alt adequacy:** missing
 - **Image:** inline-svg://http://example.com/#0
@@ -51,6 +53,7 @@ Retained 1 critical, 1 minor, 1 informational image-analysis evidence record(s) 
 - **Review:** http://127.0.0.1:8765/findings/3
 
 ### [info] Finding #2, priority 1.69
+- **Outcome:** For information: not a problem to fix
 - **Review status:** new
 - **Classification:** logo
 - **Alt adequacy:** adequate
@@ -64,8 +67,8 @@ Retained 1 critical, 1 minor, 1 informational image-analysis evidence record(s) 
 
 ## All image-analysis evidence
 
-| # | Status | Severity | Score | Classification | Adequacy | Image |
-| ---: | --- | --- | ---: | --- | --- | --- |
-| 1 | new | critical | 9.10 | essential | missing | http://example.com/banner.png |
-| 3 | new | minor | 3.69 | n/a | missing | inline-svg://http://example.com/#0 |
-| 2 | new | info | 1.69 | logo | adequate | http://example.com/logo.png |
+| # | Status | Outcome | Severity | Score | Classification | Adequacy | Image |
+| ---: | --- | --- | --- | ---: | --- | --- | --- |
+| 1 | new | Not sure: a person must decide; not a WCAG failure until then | critical | 9.10 | essential | missing | http://example.com/banner.png |
+| 3 | new | Not sure: a person must decide; not a WCAG failure until then | minor | 3.69 | n/a | missing | inline-svg://http://example.com/#0 |
+| 2 | new | For information: not a problem to fix | info | 1.69 | logo | adequate | http://example.com/logo.png |

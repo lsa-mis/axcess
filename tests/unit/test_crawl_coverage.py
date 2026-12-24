@@ -283,6 +283,19 @@ def test_discover_links_skips_addresses_built_in_code() -> None:
     assert discover_links(BASE, body) == [BASE + "whole.html"]
 
 
+def test_discover_links_skips_a_form_address_that_cannot_be_read() -> None:
+    """Until 2026-12-23 one of these lost every link of the page."""
+    body = b"""
+    <a href="a.html">A</a>
+    <form action="http://[site]/search"><button>Search</button></form>
+    <form action="b.html">
+      <button formaction="//[site]/c">Go to C</button>
+      <button formaction="d.html">Go to D</button>
+    </form>
+    """
+    assert discover_links(BASE, body) == [BASE + "a.html", BASE + "d.html"]
+
+
 def test_discover_links_follows_what_each_submit_button_sends() -> None:
     body = b"""
     <form action="results.html">

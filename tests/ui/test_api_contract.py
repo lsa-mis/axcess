@@ -36,6 +36,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from audit import coverage_matrix, evaluation, occurrence_reviews
+from audit.analyzer.interaction.base import StateCapture
 from audit.blob_store import BlobStore
 from audit.crawler import live_progress
 from audit.db import repo
@@ -95,6 +96,10 @@ _ENDPOINTS: tuple[tuple[str, str], ...] = (
     ("GET /api/findings/{finding_id}", "/api/findings/{finding}"),
     ("GET /api/scans/{scan_id}/a11y", "/api/scans/{scan}/a11y"),
     ("GET /api/scans/{scan_id}/a11y/by-rule", "/api/scans/{scan}/a11y/by-rule"),
+    (
+        "GET /api/scans/{scan_id}/a11y/by-rule/findings",
+        "/api/scans/{scan}/a11y/by-rule/findings?{rule_rows}",
+    ),
     (
         "GET /api/scans/{scan_id}/a11y/findings?wcag_sc=1.3.1",
         "/api/scans/{scan}/a11y/findings?wcag_sc=1.3.1",
@@ -470,6 +475,21 @@ def _add_a11y_evidence(conn: sqlite3.Connection, blob_dir: Path, scan_id: int) -
         revealed_by="Opened the Menu button",
         revealed_state_key="menu-open",
     )
+    # That state, saved with both clicks that reach it, so ``click_path`` is a
+    # list in this row and null in the others.
+    repo.replace_page_dom_states(
+        conn,
+        scan_id=scan_id,
+        page_id=home,
+        states=[
+            StateCapture(
+                state_key="menu-open",
+                revealed_by="Opened the Menu button",
+                path_labels=("Opened the Account button", "Opened the Menu button"),
+                html=gzip.compress(b"<!doctype html><html></html>"),
+            )
+        ],
+    )
     # Content outside a landmark: its card names the shared screen reader
     # steps, so the issue detail carries ``screen_reader_check``.
     repo.upsert_axe_violation(
@@ -843,6 +863,9 @@ def test_read_endpoint_shapes_match_golden(
     ids = _add_contract_evidence(db_path, blob_dir, scan_id)
     for pipeline in ("axe", "image", "alfa", "forms"):
         ids[f"{pipeline}_issue"] = _first_issue_key(client, scan_id, pipeline)
+    # One occurrence of each rule, so Alfa's evidence fields are pinned too.
+    rules = client.get(f"/api/scans/{scan_id}/a11y/by-rule").json()["groups"]
+    ids["rule_rows"] = "&".join(f"ids={rule['finding_ids'][0]}" for rule in rules)
 
     # A scan running in this process records each page's checks in memory
     # (audit.crawler.live_progress). Give the seeded running scan one tracked

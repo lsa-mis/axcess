@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from audit.actions import plain
 from audit.actions.web_address import with_scheme
+from audit.db.schema import MAX_STATUS_CHANGES
 from audit.labels import (
     AI_ISOLATION_REASON_LABEL,
     AI_RUNTIME_START_LABEL,
@@ -189,8 +190,9 @@ def _with_address(item: dict[str, Any], address: str) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 ReportNumber = Field(serialization_alias="scan_id", ge=1, description="The report's number.")
-#: Applied here, not by the server, so it is never sent.
+#: Applied here, not by the server, so these two are never sent.
 Limit = Field(default=50, ge=1, le=500, exclude=True, description="The most to show.")
+Offset = Field(default=0, ge=0, exclude=True, description="How many to pass over first.")
 
 StatusWord = Literal["new", "reviewing", "in-progress", "fixed", "accepted-risk", "not-a-problem"]
 HowSureWord = Literal["mostly-sure", "measured", "not-sure", "for-information"]
@@ -393,6 +395,7 @@ class IssueShow(ActionInput):
         description="The issue type's key (issue_key), from the list: axe:color-contrast.",
     )
     limit: int = Limit
+    offset: int = Offset
 
 
 class OccurrenceList(ActionInput):
@@ -448,7 +451,7 @@ class OccurrenceSetStatusMany(ActionInput):
     occurrences: list[int] = Field(
         serialization_alias="finding_ids",
         min_length=1,
-        max_length=500,
+        max_length=MAX_STATUS_CHANGES,
         description="The occurrences' numbers (occurrence_numbers), from an issue type.",
     )
     reason: str | None = Reason
@@ -697,7 +700,7 @@ class ImageSetStatusMany(ActionInput):
     images: list[int] = Field(
         serialization_alias="finding_ids",
         min_length=1,
-        max_length=500,
+        max_length=MAX_STATUS_CHANGES,
         description="The images' numbers (image_numbers), from an image issue type.",
     )
     reason: str | None = Reason
@@ -1062,7 +1065,14 @@ class ScanChoices(ActionInput):
         "Open menus, tabs and pop-up windows, and check what they show (Click-Through).",
     )
     keyboard_check: bool | None = _choice("skip_keyboard", "Check for keyboard traps.")
-    focus_check: bool | None = _choice("skip_focus", "Check that keyboard focus is never hidden.")
+    # What a check finds, and what its name suggests but it does not, is said
+    # here as on New scan (SWITCHES in components/newScan/copy.ts): an agent
+    # tells the person what a scan will look for from these words.
+    focus_check: bool | None = _choice(
+        "skip_focus",
+        "Check that keyboard focus is never hidden: that no sticky header or footer covers the "
+        "link, button or field it reaches. It does not check for a focus outline.",
+    )
     page_code_check: bool | None = _choice(
         "skip_markup", "Check the page code for problems the rule check misses."
     )
@@ -1079,8 +1089,9 @@ class ScanChoices(ActionInput):
     zoom_check: bool | None = _choice("skip_responsive", "Check narrow screens and zoom.")
     document_check: bool | None = _choice(
         "skip_documents",
-        "Check the documents the pages link to. Downloads each one once, also from other sites, "
-        "and keeps the result, not the file.",
+        "Check the documents the pages link to: PDF, Word (.docx) and PowerPoint (.pptx) files, "
+        "Google Docs and Google Slides. Other kinds are only listed. Downloads each one once, "
+        "also from other sites, and keeps the result, not the file.",
     )
     google_sign_in: bool | None = _choice(
         "google_sign_in",
@@ -1097,14 +1108,26 @@ class ScanChoices(ActionInput):
         "Download every document the pages link to, with no limit. A site with a large document "
         "library can take many hours.",
     )
-    image_text_check: bool | None = _choice("skip_ocr", "Read text inside images (OCR).")
+    image_text_check: bool | None = _choice(
+        "skip_ocr", "Read text inside images (OCR), and compare it with the alt text."
+    )
     ai_image_check: bool | None = _choice(
-        "skip_vlm", "Compare image text with alt text, with a local AI model. Slower."
+        "skip_vlm",
+        "Let a local AI model (vision model) sort the images with text by what the text is for. "
+        "The image text check compares it with the alt text even without this. Slower.",
     )
     ai_review: bool | None = _choice(
-        "skip_semantic", "Review wording with a local AI model. A person must confirm each result."
+        "skip_semantic",
+        "Review the wording of links, headings and form labels with a local AI model, and look "
+        "for a transcript near each audio player. A person must confirm each result.",
     )
-    motion_check: bool | None = _choice("skip_visual", "Check motion and animation.")
+    motion_check: bool | None = _choice(
+        "skip_visual",
+        "Check motion and animation: video that plays by itself without controls that Axcess "
+        "can recognize, and scrolling text (marquee). It does not look for flashing, which can "
+        "cause seizures, or for other movement. With the AI image check on, it also compares "
+        "the reading order on screen with the page code.",
+    )
     fast: bool | None = _choice(
         "static_only",
         "Fast scan: read page code without the browser. Most pages then miss the checks that "
@@ -1284,8 +1307,8 @@ class SignInOpen(ScanChoices):
     )
     image_text_check: bool | None = _sign_in_choice(
         "skip_ocr",
-        "Read text inside images (OCR). Choosing it allows Axcess to save images from signed-in "
-        "pages, and their text, on this computer.",
+        "Read text inside images (OCR), and compare it with the alt text. Choosing it allows "
+        "Axcess to save images from signed-in pages, and their text, on this computer.",
     )
     requests_per_second: float | None = _sign_in_choice(
         "rps", "Page requests per second.", ge=0.1, le=5
@@ -1646,6 +1669,8 @@ def _page(given: PageShow, answer: Any) -> Any:
             {
                 "occurrence": row["id"],
                 **{name: row[name] for name in _PAGE_OCCURRENCE_FIELDS},
+                # An Axcess older than this command (``--server``) does not send it.
+                "click_path": row.get("click_path"),
                 "has_screenshot": row["screenshot_hash"] is not None,
                 "has_screenshot_before": row["before_screenshot_hash"] is not None,
                 "app_address": occurrence_address(given.report, given.page, row["id"]),
@@ -1981,15 +2006,16 @@ def _issue(given: IssueShow, answer: Any) -> Any:
     numbers = answer["row"]["finding_ids"]
     # Named for the action that takes them: the two have numbers of their own.
     kind = "image_numbers" if row["pipeline"] == "image" else "occurrence_numbers"
+    shown = slice(given.offset, given.offset + given.limit)
     return {
         **answer,
         "row": row,
-        kind: numbers[: given.limit],
+        kind: numbers[shown],
         "total_numbers": len(numbers),
         "total_pages": len(pages),
         "pages": [
             _with_address(page, page_address(given.report, page["page_id"]))
-            for page in pages[: given.limit]
+            for page in pages[shown]
         ],
         "app_address": issue_address(given.report, given.issue),
     }
@@ -1998,6 +2024,8 @@ def _issue(given: IssueShow, answer: Any) -> Any:
 def _occurrence_list(given: OccurrenceList, answer: Any) -> Any:
     return {
         "report": given.report,
+        # Not sent by an Axcess older than this command (``--server``).
+        "total": answer.get("total"),
         "occurrences": [
             _with_address(row, occurrence_address(given.report, row["page_id"], row["id"]))
             for row in answer["findings"]
@@ -2730,6 +2758,7 @@ ACTIONS: tuple[Action[Any], ...] = (
             "occurrences[].html_snippet",
             "occurrences[].engine_evidence_json",
             "occurrences[].revealed_by",
+            "occurrences[].click_path",
             "occurrences[].page_url",
             "occurrences[].page_title",
         ),
@@ -2866,6 +2895,7 @@ ACTIONS: tuple[Action[Any], ...] = (
             "occurrences[].target_selector",
             "occurrences[].failure_summary",
             "occurrences[].revealed_by",
+            "occurrences[].click_path",
             "occurrences[].revealed_state_key",
             "images[].src_url_canonical",
             "images[].alt_text",

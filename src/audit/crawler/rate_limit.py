@@ -74,3 +74,12 @@ class HostLimiter:
         async with sem:
             await bucket.take()
             yield
+
+    async def pace(self, url: str) -> None:
+        """Wait for a token only, before one more request in a turn.
+
+        Never :meth:`throttle` inside a turn: once every place of the host is
+        taken by a caller that waits for a second one, all wait for ever.
+        """
+        _sem, bucket = await self._get(self.host_of(url))
+        await bucket.take()

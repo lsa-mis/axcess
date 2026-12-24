@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from audit import occurrence_reviews
 from audit.db import repo
-from audit.db.schema import connect
+from audit.db.schema import connect, write_batch
 
 _MIGRATIONS = Path(__file__).resolve().parents[2] / "src" / "audit" / "db" / "migrations"
 
@@ -204,6 +205,57 @@ def test_a11y_status_history_supports_workflow_notes_and_decisions(
         "actor": "user",
         "note": "Cookie: <redacted>\nConfirmed against rendered DOM.",
     }
+
+
+def test_a_large_rule_changes_whole_or_not_at_all(tmp_db: sqlite3.Connection) -> None:
+    """One rule of a real report had 50,005 occurrences. SQLite takes at most
+    32,766 values in a statement, and each occurrence was one until 2026-12-24."""
+    scan_id, _, first = _seed_findings(tmp_db)
+    page_id = tmp_db.execute("SELECT page_id FROM page_a11y_findings").fetchone()["page_id"]
+    with write_batch(tmp_db):
+        tmp_db.executemany(
+            "INSERT INTO page_a11y_findings (page_id, scan_id, rule_id, help, target_selector, "
+            "target_hash) VALUES (?, ?, 'label', 'Labels', '#x', ?)",
+            [(page_id, scan_id, f"many-{n}") for n in range(33_000)],
+        )
+    ids = [int(row["id"]) for row in tmp_db.execute("SELECT id FROM page_a11y_findings")]
+    repo.bulk_set_a11y_findings_status(tmp_db, finding_ids=[first], status="reviewing")
+
+    def change(status: str) -> int:
+        return occurrence_reviews.set_status(
+            tmp_db,
+            table="page_a11y_findings",
+            finding_ids=ids,
+            status=status,
+            rationale="Checked by hand.",
+        )
+
+    def count(query: str) -> list[tuple[object, ...]]:
+        return [tuple(row) for row in tmp_db.execute(query)]
+
+    assert change("false_positive") == len(ids)
+    statuses = "SELECT status, COUNT(*) FROM page_a11y_findings GROUP BY status"
+    assert count(statuses) == [("false_positive", len(ids))]
+    history = (
+        "SELECT from_status, to_status, COUNT(*) FROM a11y_finding_history "
+        "GROUP BY from_status, to_status ORDER BY from_status, to_status"
+    )
+    changes = [("new", "false_positive", len(ids) - 1), ("new", "reviewing", 1)]
+    changes.append(("reviewing", "false_positive", 1))
+    assert count(history) == changes
+    answers = "SELECT decision, COUNT(*) FROM occurrence_reviews GROUP BY decision"
+    assert count(answers) == [("not_a_problem", len(ids))]
+
+    # The last one cannot change, so none does, and nothing says they did.
+    tmp_db.execute(
+        f"CREATE TRIGGER refuse BEFORE UPDATE ON page_a11y_findings WHEN old.id = {ids[-1]} "
+        "BEGIN SELECT RAISE(ABORT, 'refused'); END"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="refused"):
+        change("remediated")
+    assert count(statuses) == [("false_positive", len(ids))]
+    assert count(history) == changes
+    assert count(answers) == [("not_a_problem", len(ids))]
 
 
 def test_a11y_history_migration_forward_and_rollback(tmp_path: Path) -> None:

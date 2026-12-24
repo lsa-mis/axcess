@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shlex
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -35,6 +37,7 @@ from audit.actions.files import chosen, downloads, downloads_folder
 from audit.actions.plain import text
 from audit.config import Settings
 from audit.crawler.search import SearchConfig
+from audit.db.schema import MAX_STATUS_CHANGES
 from audit.labels import document_reason
 from audit.scan_defaults import SCAN_DEFAULTS, SIGN_IN_DEFAULTS
 from audit.web.ai_api import SAMPLING_RANGES, UseMyModelRequest
@@ -76,8 +79,6 @@ def test_each_action_is_described_once() -> None:
     assert {name.split(" ")[0] for name in names} == set(GROUPS)
     for action in ACTIONS:
         assert action.summary.endswith(".")
-        shared = {"as_json", "server", "yes", "to"}
-        assert not shared & set(action.input.model_fields), action.name
         for name, field in action.input.model_fields.items():
             assert field.description, f"{action.name}: {name}"
 
@@ -534,6 +535,63 @@ def test_every_command_has_help_json_and_server() -> None:
         )
 
 
+def _examples(action: Action[Any]) -> list[list[str]]:
+    """How the developer guide's table types ``action``, without ``axcess``."""
+    guide = Path(__file__).parents[2] / "docs/internal/developer-guide.md"
+    rows = re.findall(r"^\| (`axcess .+?) \|", guide.read_text(encoding="utf-8"), re.MULTILINE)
+    typed = [shlex.split(code) for code in re.findall(r"`(?:axcess )?(.+?)`", " ".join(rows))]
+    found = [words for words in typed if " ".join(words[:2]) == action.name]
+    assert found, "The developer guide has no example of it."
+    return found
+
+
+@pytest.mark.parametrize("action", ACTIONS, ids=lambda action: action.name)
+def test_a_command_works_as_the_guide_types_it(
+    axcess: Callable[..., Any],
+    action: Action[Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("FILE").touch()  # ``ai add-my-model FILE``
+    yes = [] if action.confirm is None else ["--yes"]
+    for words in _examples(action):
+        done = axcess(*words, *yes, answer=_answer(404, {"detail": "x"}))
+        # Only the server's answer ends so: what was typed was understood and sent.
+        assert done.exit_code == Problem.NOT_FOUND, done.output
+
+
+@pytest.mark.parametrize(
+    "action",
+    [action for action in ACTIONS if action.saves_file or action.picture],
+    ids=lambda action: action.name,
+)
+def test_a_command_that_saves_a_file_saves_it(
+    axcess: Callable[..., Any], action: Action[Any], tmp_path: Path
+) -> None:
+    """Typed, as a person does it. ``report export`` refused every file for two
+    weeks, and the tests that ran its action without the command all passed."""
+    folder = tmp_path / "saved"
+    folder.mkdir()
+    # Where a picture is looked up first: an occurrence on its page, or an image.
+    seen = {"id": 40, "before_screenshot_hash": None, "screenshot_focused": False}
+    looked_up = {
+        "a11y_findings": [{**seen, "screenshot_hash": "a" * 64}],
+        "image": {"content_hash": "a" * 64, "has_svg_text": False},
+    }
+
+    def server(request: httpx.Request) -> httpx.Response:
+        if action.fill is not None and request.url.path.startswith("/api/"):
+            return httpx.Response(200, json=looked_up)
+        return _file()(request)
+
+    for times in (1, 2):
+        done = axcess(*_examples(action)[0], "--to", str(folder), answer=server)
+        assert done.exit_code == 0, done.output
+        # The second time too: no file is ever replaced.
+        assert [file.read_bytes() for file in folder.iterdir()] == [b"a,b\n"] * times
+
+
 # ------------------------------------------------------------ pages, documents
 
 
@@ -647,6 +705,30 @@ def test_why_a_document_was_not_checked(document: dict[str, Any], said: str) -> 
 # --------------------------------------------------------- occurrences, images
 
 
+@pytest.mark.parametrize(
+    ("sent", "said"),
+    [
+        ({"total": 2}, "There are more occurrences: 2 in all. To see them, add --offset 1."),
+        # ``--server`` can name an Axcess from before it sent how many there are.
+        ({}, "There may be more. To see them, add --offset 1."),
+    ],
+)
+def test_a_part_of_the_occurrences_is_not_said_to_be_all(sent: dict[str, int], said: str) -> None:
+    row = {
+        "id": 4,
+        "page_id": 2,
+        "page_url": "https://a.test/",
+        "help": "Add a label",
+        "status": "new",
+        "revealed_by": None,
+        "target_selector": "#a",
+    }
+    action = _action("occurrence list")
+    given = {"report": 3, "limit": 1}
+    result = _run(action.name, _answer(200, {"findings": [row], **sent}), **given)
+    assert said in list(action.lines(action.input(**given), result))
+
+
 def test_several_statuses_are_sent_at_once_and_what_did_not_change_is_said() -> None:
     sent: list[Any] = []
 
@@ -661,6 +743,25 @@ def test_several_statuses_are_sent_at_once_and_what_did_not_change_is_said() -> 
     lines = list(action.lines(action.input(occurrences=[7, 8], status="fixed"), result))
     assert lines[0] == "Changed to Fixed: 1 occurrence."
     assert lines[1].startswith("Not changed: 1.")
+
+
+@pytest.mark.parametrize(
+    ("name", "what"),
+    [("occurrence set-status-many", "occurrences"), ("image set-status-many", "images")],
+)
+def test_as_many_statuses_as_the_app_changes_at_once(name: str, what: str) -> None:
+    """The command and the MCP tools stopped at 500, as the server did."""
+    sent: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.extend(json.loads(request.content)["finding_ids"])
+        return httpx.Response(200, json={"updated": len(sent), "status": "reviewing"})
+
+    numbers = list(range(1, MAX_STATUS_CHANGES + 1))
+    assert _run(name, handler, **{what: numbers}, status="reviewing")["updated"] == len(numbers)
+    assert sent == numbers
+    with pytest.raises(ValidationError, match="at most 100000 items"):
+        _run(name, handler, **{what: [*numbers, 0]}, status="reviewing")
 
 
 @pytest.mark.parametrize("name", ["occurrence set-status-many", "image set-status-many"])

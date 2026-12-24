@@ -59,7 +59,7 @@ import sqlite3
 from typing import Any
 
 from audit.image_addresses import address_sql
-from audit.synthesizer.alt_compare import AltAdequacy, compare, worst
+from audit.synthesizer.alt_compare import AltAdequacy, compare, text_shown, worst
 
 _SEVERITY_RANK = {"critical": 0, "major": 1, "minor": 2, "info": 3}
 
@@ -192,6 +192,11 @@ def image_issue_key(classification: str | None, alt_adequacy: str | None) -> str
     return f"image:{classification or 'unclassified'}_{alt_adequacy or 'unknown'}"
 
 
+def alt_text_matches(issue_key: str) -> bool:
+    """Whether a key is of images whose alt text says the same as the image."""
+    return issue_key.endswith("_adequate")
+
+
 def issue_keys_for_images(
     conn: sqlite3.Connection, scan_id: int, image_ids: list[int]
 ) -> dict[int, str]:
@@ -302,11 +307,8 @@ def _load_findings_by_image(
     for r in rows:
         occurrences = occurrences_by_image.get(int(r["image_id"]), [])
         ocr_text = r["ocr_text"] or ""
-        # Mirror the synthesizer: prefer OCR, fall back to the SVG
-        # snippet when the image is an inline SVG.
-        visible_text = ocr_text
-        if not visible_text and bool(r["has_svg_text"]) and occurrences:
-            visible_text = occurrences[0].get("context_snippet") or ""
+        snippet = occurrences[0]["context_snippet"] if occurrences else None
+        visible_text = text_shown(ocr_text, snippet, drawing=bool(r["has_svg_text"]))
         adequacy = (
             worst([compare(occ["alt_text"], visible_text) for occ in occurrences])
             if occurrences

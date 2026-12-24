@@ -11,14 +11,23 @@ and redaction there.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
+import sys
+from contextlib import nullcontext, redirect_stdout
 from datetime import UTC, datetime
+from io import BytesIO, TextIOWrapper
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from markdown_it import MarkdownIt
 from support.rich_scan import dom_finding
 
+from audit.crawler import js_fetcher
+from audit.crawler.orchestrator import CrawlConfig
 from audit.db import repo
 from audit.exports import axcess_check, fix_brief
 from audit.exports.collector import collect_scan
@@ -179,10 +188,8 @@ def test_the_cut_short_notice_offers_no_other_file(
 def test_total_size_cap_stops_adding_issue_types(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The fixed part (header and the check script) is about 15,000 characters
-    # since the script checks element identity, HTTP status and axe-core's
-    # incomplete results; the cap leaves room for a few issue types on top.
-    cap = 19_000
+    # Room for the fixed part, which holds the script, and a few issue types.
+    cap = len(fix_brief.CHECK_SCRIPT) + 6_300
     monkeypatch.setattr(fix_brief, "MAX_BRIEF_CHARS", cap)
     scan_id = _scan(tmp_db)
     page = _page(tmp_db, scan_id, "https://shop.example/")
@@ -764,11 +771,16 @@ def test_a_page_that_sent_the_scan_on_is_checked_where_it_ended(
     assert brief.count("the page sent the scan to another address") == 2
 
 
+def test_the_check_takes_no_room_from_the_issue_types() -> None:
+    """The brief of a large report held fewer of them once the check had grown."""
+    assert fix_brief.MAX_BRIEF_CHARS - len(fix_brief.CHECK_SCRIPT) >= 107_000
+
+
 def test_the_checks_data_counts_toward_the_size_cap(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Room for the fixed part (about 17,000 characters) and a few issue types.
-    cap = 21_000
+    # Room for the fixed part, which holds the script, and a few issue types.
+    cap = len(fix_brief.CHECK_SCRIPT) + 13_100
     monkeypatch.setattr(fix_brief, "MAX_BRIEF_CHARS", cap)
     scan_id = _scan(tmp_db)
     for number in range(30):
@@ -956,13 +968,128 @@ def test_axe_incomplete_results_are_not_checked_never_passed() -> None:
 
 
 def test_an_error_response_is_not_checked() -> None:
+    """The first answer, or a later one if the page has reloaded itself."""
+
     class Response:
         def __init__(self, status: int) -> None:
             self.status = status
 
-    assert axcess_check.response_problem(Response(200)) is None
-    assert axcess_check.response_problem(Response(204)) is None
+    # None: an old browser does not say how the page that is open was answered.
+    assert axcess_check.response_problem(Response(200), None) is None
+    assert axcess_check.response_problem(Response(204), None) is None
+    assert axcess_check.response_problem(Response(503), 200) is None
     for status in (404, 500, 301, 403):
-        problem = axcess_check.response_problem(Response(status))
-        assert problem is not None and str(status) in problem
-    assert axcess_check.response_problem(None) is not None
+        for first, now in ((status, None), (200, status)):
+            problem = axcess_check.response_problem(Response(first), now)
+            assert problem is not None and str(status) in problem
+    assert axcess_check.response_problem(None, None) is not None
+
+
+def test_the_check_waits_for_a_page_as_the_scan_does() -> None:
+    """The script in the brief has to work alone, so it holds copies of these."""
+    assert axcess_check._SETTLE_JS == js_fetcher._SETTLE_JS
+    assert axcess_check._SETTLE_QUIET_MS == js_fetcher._SETTLE_QUIET_MS
+    assert axcess_check._SETTLE_MAX_MS == js_fetcher._SETTLE_MAX_MS
+    scan = CrawlConfig(seed_url="https://shop.example/")
+    assert scan.js_idle_timeout_ms == axcess_check._NETWORK_MAX_MS
+
+
+# An error that Python shows by itself ends in exit code 1, which means "failed".
+
+
+def _check_with(
+    launch: AsyncMock, conn: sqlite3.Connection, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> int:
+    """The exit code of a check of two places, with ``launch`` to start the browser."""
+    scan_id = _scan(conn)
+    for path in ("", "about"):
+        page = _page(conn, scan_id, f"https://shop.example/{path}")
+        _finding(conn, scan_id, page, "image-alt", target="img")
+    brief, axe = folder / "fix-brief.md", folder / "axe.min.js"
+    brief.write_text(_brief(conn, scan_id), encoding="utf-8")
+    axe.write_text("", encoding="utf-8")
+    playwright = SimpleNamespace(chromium=SimpleNamespace(launch=launch))
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: nullcontext(playwright))
+    return axcess_check.main([str(brief), "1", "--axe", str(axe)])
+
+
+def test_a_browser_that_has_ended_is_not_a_failed_check(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    browser = AsyncMock()
+    browser.new_page.side_effect = RuntimeError("Target page, context or browser has been closed")
+
+    code = _check_with(AsyncMock(return_value=browser), tmp_db, tmp_path, monkeypatch)
+
+    assert code == axcess_check.NOT_CHECKED
+    printed = capsys.readouterr().out
+    assert "NOT CHECKED check 1.1 (image-alt)" in printed
+    assert "NOT CHECKED check 1.2 (image-alt)" in printed
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (
+            "BrowserType.launch: Executable doesn't exist at /none",
+            "is not installed. With the same Python, run `python -m playwright install chromium`.",
+        ),
+        (
+            "BrowserType.launch: Host system is missing dependencies",
+            "could not start. BrowserType.launch: Host system is missing dependencies",
+        ),
+    ],
+)
+def test_a_check_without_a_browser_is_not_a_failed_check(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: str,
+    said: str,
+) -> None:
+    launch = AsyncMock(side_effect=RuntimeError(error))
+
+    assert _check_with(launch, tmp_db, tmp_path, monkeypatch) == axcess_check.NOT_CHECKED
+    assert capsys.readouterr().out == f"NOT CHECKED: Playwright's browser (Chromium) {said}\n"
+
+
+def test_a_check_without_playwright_is_not_a_failed_check(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setitem(sys.modules, "playwright.async_api", None)
+
+    assert axcess_check.main(["fix-brief.md", "1"]) == axcess_check.NOT_CHECKED
+    printed = capsys.readouterr().out
+    assert printed.startswith("NOT CHECKED: Playwright is not installed.")
+    # The commands of the brief's own list.
+    section = "\n".join(fix_brief._how_to_check_section())
+    for command in (axcess_check.GET_PLAYWRIGHT, axcess_check.GET_BROWSER):
+        assert f"`{command}`" in printed
+        assert f"`{command}`" in section
+
+
+def test_checks_that_were_changed_are_not_a_failed_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checks = {"format": axcess_check.FORMAT, "places": [{"id": "1.1"}]}
+    brief = tmp_path / "fix-brief.md"
+    brief.write_text(f"```untrusted-data\n{json.dumps(checks)}\n```\n", encoding="utf-8")
+
+    assert axcess_check.main([str(brief), "1"]) == axcess_check.NOT_CHECKED
+    assert capsys.readouterr().out.startswith("NOT CHECKED: ")
+
+
+def test_a_character_the_output_lacks_is_not_a_failed_check() -> None:
+    """On Windows, a program that reads the output gets it in cp1252."""
+    output = TextIOWrapper(BytesIO(), encoding="cp1252")
+
+    with redirect_stdout(output):
+        code = axcess_check.main(["\u9996.md", "1"])
+
+    assert code == axcess_check.NOT_CHECKED
+    output.seek(0)
+    assert "\\u9996.md" in output.read()
