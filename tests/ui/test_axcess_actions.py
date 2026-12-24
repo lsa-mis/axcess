@@ -25,6 +25,7 @@ from . import test_fix_suggestions as suggestions
 from ._fake_ai import FakeLlamaRuntime, use_fake_ai
 from ._fake_google_sign_in import FakeGoogleSession
 from ._fake_sign_in import SIGN_IN_BODY, FakeSignInSession, local_client
+from ._inspector_case import seed
 from ._seed_evidence import add_form_error_finding, add_screenshot_finding
 from .conftest import through
 from .test_documents_route import _seed_documents
@@ -401,6 +402,34 @@ def test_occurrences_are_counted_and_changed_together(
     assert lines[1].startswith("Not changed: 1.")
     counted, _ = _do(client, "occurrence counts", report=scan_id)
     assert counted["by_status"]["remediated"] == 1
+
+
+def test_a_long_list_is_read_a_part_at_a_time(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """``--limit`` ends at 500, and "issue show" had no way to the ones after it."""
+    db_path, _, scan_id = seeded_db
+    seed(db_path, scan_id, "<p>Saved.</p>", "many-case", [(f"#n{n}", "<a></a>") for n in range(7)])
+    parts = [
+        _do(client, "issue show", report=scan_id, issue="axe:many-case", limit=3, offset=offset)[0]
+        for offset in (0, 3, 6)
+    ]
+    assert [len(part["occurrence_numbers"]) for part in parts] == [3, 3, 1]
+    assert len({number for part in parts for number in part["occurrence_numbers"]}) == 7
+    # An image that is on two pages.
+    banner = {"report": scan_id, "issue": "image:essential_missing", "limit": 1}
+    first, lines = _do(client, "issue show", **banner)
+    assert "There are more pages: 2 in all. To see them, add --offset 1." in lines
+    second, lines = _do(client, "issue show", **banner, offset=1)
+    assert first["pages"][0]["page_url"] != second["pages"][0]["page_url"]
+    assert not [line for line in lines if line.startswith(("There are more", "Images:"))]
+
+    these = {"report": scan_id, "criterion": "4.1.2", "limit": 3}
+    listed, lines = _do(client, "occurrence list", **these)
+    assert (len(listed["occurrences"]), listed["total"]) == (3, 7)
+    assert "There are more occurrences: 7 in all. To see them, add --offset 3." in lines
+    _, lines = _do(client, "occurrence list", **these, offset=4)
+    assert not [line for line in lines if line.startswith("There ")]
 
 
 def test_images_are_listed_shown_and_changed_together(

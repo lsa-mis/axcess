@@ -14,7 +14,8 @@ import {
   Select,
   SeverityChip,
   StatCard,
-  StatusChip, StatusMessage } from "../components/ui";
+  StatusChip } from "../components/ui";
+import StatusChangeMessage from "../components/StatusChangeMessage";
 import { withoutUserinfo } from "../components/ReportCrumb";
 import type {
   FindingStatus,
@@ -316,11 +317,13 @@ function BulkStatusBar({
 }) {
   const qc = useQueryClient();
   const [target, setTarget] = useState<FindingStatus>("reviewing");
+  // The ids go with the change: these are the ones the dialog named, and the
+  // list can be another by the time it is answered (a new filter, a reload).
   const mutation = useMutation({
-    mutationFn: ({ next, rationale }: { next: FindingStatus; rationale: string }) =>
+    mutationFn: ({ ids, next, rationale }: { ids: number[]; next: FindingStatus; rationale: string }) =>
       kind === "image"
-        ? api.bulkSetStatus(findingIds, next, rationale || undefined)
-        : api.bulkSetA11yStatus(findingIds, next, rationale || undefined),
+        ? api.bulkSetStatus(ids, next, rationale || undefined)
+        : api.bulkSetA11yStatus(ids, next, rationale || undefined),
     onSuccess: () => {
       // The grouped view's counts and status breakdowns, and the per-finding
       // detail page and the flat table, which share state with this view.
@@ -332,11 +335,11 @@ function BulkStatusBar({
     mutation.reset();
     const rationale = await requestStatusRationale(
       target,
-      `${findingIds.length === 1 ? "1 image" : `all ${findingIds.length} images`} in “${groupLabel}”`,
+      `${findingIds.length === 1 ? "1 image" : `all ${findingIds.length.toLocaleString()} images`} in “${groupLabel}”`,
       findingIds,
     );
     if (rationale === null) return;
-    mutation.mutate({ next: target, rationale });
+    mutation.mutate({ ids: findingIds, next: target, rationale });
   };
 
   return (
@@ -359,13 +362,14 @@ function BulkStatusBar({
       >
         {mutation.isPending
           ? "Changing…"
-          : `Change status of all ${findingIds.length}`}
+          : `Change status of all ${findingIds.length.toLocaleString()}`}
       </Button>
-      {mutation.isSuccess && (
-        <StatusMessage as="span" className="text-xs text-fg-subtle">
-          Status changed for {mutation.data?.updated ?? 0}
-        </StatusMessage>
-      )}
+      <StatusChangeMessage
+        count={mutation.variables?.ids.length ?? 0}
+        noun="image"
+        changing={mutation.isPending}
+        changed={mutation.data?.updated}
+      />
       {mutation.isError && (
         <span className="text-xs text-sev-critical" role="alert">
           {mutation.error instanceof Error

@@ -3367,11 +3367,17 @@ def _batched_writes(
     Safe to apply only because every helper it decorates is synchronous.
     All workers share one connection, so a transaction left open across an
     `await` would swallow whatever the next worker wrote.
+
+    ``immediate``: a person can change the status of a large rule while the
+    scan runs, and that holds the database for up to a few seconds. A helper
+    that has read something in its transaction does not wait for it: SQLite
+    fails its first write at once ("database is locked"), and the page lost
+    those results.
     """
 
     @wraps(fn)
     def wrapper(ctx: _WorkerContext, /, *args: _P.args, **kwargs: _P.kwargs) -> _R:
-        with write_batch(ctx.conn):
+        with write_batch(ctx.conn, immediate=True):
             return fn(ctx, *args, **kwargs)
 
     return wrapper

@@ -1,6 +1,6 @@
 import AlfaEvidenceNote from "../components/AlfaEvidenceNote";
 import ImpactChip from "../components/ImpactChip";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, ExternalLink, Info } from "lucide-react";
 import { api } from "../api/client";
@@ -16,10 +16,11 @@ import {
   StatCard, StatusMessage } from "../components/ui";
 import { withoutUserinfo } from "../components/ReportCrumb";
 import type {
+  A11yDrillPage,
   A11ySCGroup,
   FindingStatus,
 } from "../api/types";
-import { PagedTable, usePagedRows } from "../components/TablePagination";
+import { PagedTable } from "../components/TablePagination";
 import {
   Cell,
   ColumnHeader,
@@ -27,12 +28,14 @@ import {
   Table,
   TableBar,
   TableEmpty,
+  TableFailed,
   TableHead,
   TableRegion,
   TableStatus,
 } from "../components/table/Table";
 import { ActiveFilters, FilterMenu, activeFilterItems, type FilterGroup } from "../components/table/FilterMenu";
 import { decisionsChanged, requestStatusRationale } from "../statusDecision";
+import { usePagedQuery } from "../hooks/usePagedQuery";
 import { useScanQuery } from "../hooks/useScanQuery";
 import { CHECK_LABEL, OPENS_NEW_WINDOW, REVIEW_TYPE_LABEL, STATUS_LABEL, STATUS_OPTION_LABEL } from "../lib/terms";
 
@@ -67,6 +70,9 @@ export default function A11yRoute() {
   const { scanId } = useParams<{ scanId: string }>();
   const id = Number(scanId);
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  // Links out of the list return here, to the same page and status.
+  const here = `${location.pathname}${location.search}`;
   const wcagSc = params.get("wcag_sc"); // null = roll-up, string = drill-down
   // Empty string = "all statuses", same convention the backend uses.
   // Cast through unknown because the param is free-form until validated.
@@ -81,9 +87,19 @@ export default function A11yRoute() {
     queryFn: () => api.getA11yRollup(id),
     enabled: Number.isFinite(id),
   });
-  const { data: drill, isLoading: drillLoading } = useQuery({
-    queryKey: ["a11y-drill", id, wcagSc, status],
-    queryFn: () => api.getA11yFindings(id, wcagSc, status || undefined),
+  // The server sends one page of the list, how many there are in all, and how
+  // many have each status. It sent the first 200 until 2026-12-24, and this
+  // screen said "200 occurrences" for a criterion with 36,127: the others were
+  // out of reach. Rejected: every number at once, as Rule check issues by rule
+  // has for "Change status of all". No control here changes them all. The pager
+  // is every table's (SC 3.2.4 Consistent Identification, Level AA).
+  const drill = usePagedQuery({
+    list: ["a11y-drill", id, wcagSc],
+    view: [status],
+    load: (limit, offset) => api.getA11yFindings(id, wcagSc, { status, limit, offset }),
+    // The counts are of every status, so the total is right as soon as one is chosen.
+    total: ({ by_status }) =>
+      status ? by_status[status] : Object.values(by_status).reduce((sum, count) => sum + count, 0),
     enabled: Number.isFinite(id) && wcagSc !== null,
   });
 
@@ -91,6 +107,7 @@ export default function A11yRoute() {
     const next = new URLSearchParams(params);
     if (value) next.set("status", value);
     else next.delete("status");
+    next.delete("page");
     setParams(next);
   };
 
@@ -174,12 +191,11 @@ export default function A11yRoute() {
         <DrillDownView
           scanId={id}
           wcagSc={wcagSc}
-          drill={drill?.findings ?? []}
-          loading={drillLoading}
+          drill={drill}
           group={rollup.groups.find((g) => g.wcag_sc === wcagSc) ?? null}
           status={status}
           onStatusFilterChange={setStatusParam}
-          statusCounts={rollup.by_status}
+          backTo={here}
         />
       ) : rollup.groups.length === 0 ? (
         <EmptyState
@@ -314,26 +330,24 @@ function SCGroupCard({ scanId, group }: { scanId: number; group: A11ySCGroup }) 
 function DrillDownView({
   scanId,
   wcagSc,
-  drill,
-  loading,
+  drill: { query, pagination },
   group,
   status,
   onStatusFilterChange,
-  statusCounts,
+  backTo,
 }: {
   scanId: number;
   wcagSc: string;
-  drill: import("../api/types").A11yDrillFinding[];
-  loading: boolean;
+  drill: ReturnType<typeof usePagedQuery<A11yDrillPage>>;
   group: A11ySCGroup | null;
   status: FindingStatus | "";
   onStatusFilterChange: (value: FindingStatus | "") => void;
-  statusCounts: Record<FindingStatus, number>;
+  backTo: string;
 }) {
-  // A new SC or status filter starts the table over at page 1.
-  const paged = usePagedRows(drill, { resetKey: `${wcagSc}|${status}` });
+  const { total } = pagination;
   // The option labels carry the count so the triager can see at a glance
-  // how many occurrences sit in each status before choosing.
+  // how many occurrences sit in each status before choosing. They are this
+  // criterion's own, as the list is, not the whole report's.
   const filters: FilterGroup[] = [
     {
       key: "status",
@@ -344,7 +358,7 @@ function DrillDownView({
         ...STATUS_OPTIONS.map((s) => ({
           value: s,
           label: STATUS_OPTION_LABEL[s],
-          count: statusCounts[s] ?? 0,
+          count: query.data?.by_status[s],
         })),
       ],
     },
@@ -356,8 +370,8 @@ function DrillDownView({
           {wcagSc ? `WCAG ${wcagSc}` : "Best practice (no WCAG criterion)"}
           {group && (
             <span className="ml-2 text-sm font-normal text-fg-muted">
-              · {group.violation_count} occurrence
-              {group.violation_count !== 1 ? "s" : ""} on {group.page_count}{" "}
+              · {group.violation_count.toLocaleString()} occurrence
+              {group.violation_count !== 1 ? "s" : ""} on {group.page_count.toLocaleString()}{" "}
               page{group.page_count !== 1 ? "s" : ""}
               {group.wcag_level && ` · Level ${group.wcag_level}`}
             </span>
@@ -376,7 +390,7 @@ function DrillDownView({
           emptied the table is still there to undo. */}
       <Card>
         <PagedTable
-          pagination={{ label: "Occurrences", noun: "occurrences", ...paged }}
+          pagination={{ label: "Occurrences", noun: "occurrences", ...pagination }}
           top={(pager) => (
             <TableBar
               pager={pager}
@@ -391,12 +405,16 @@ function DrillDownView({
             </TableBar>
           )}
         >
-          <TableStatus>
-            {loading
-              ? "Loading…"
-              : `${drill.length.toLocaleString()} ${drill.length === 1 ? "occurrence" : "occurrences"}, most serious impact first.`}
-          </TableStatus>
-          {loading ? null : drill.length === 0 ? (
+          {!query.isError && (
+            <TableStatus>
+              {query.data
+                ? `${total.toLocaleString()} ${total === 1 ? "occurrence" : "occurrences"}, most serious impact first.`
+                : "Loading…"}
+            </TableStatus>
+          )}
+          {query.isError ? (
+            <TableFailed noun="occurrences" />
+          ) : !query.data ? null : total === 0 ? (
             <TableEmpty>
               No occurrences
               {status && (
@@ -416,7 +434,7 @@ function DrillDownView({
               {!status && <> for this WCAG criterion.</>}
             </TableEmpty>
           ) : (
-            <TableRegion label="Rule check occurrences table">
+            <TableRegion label="Rule check occurrences table" busy={query.isPlaceholderData}>
               <Table
                 caption={`Rule check occurrences for ${wcagSc ? `WCAG ${wcagSc}` : "best practice"}, most serious impact first`}
               >
@@ -431,8 +449,8 @@ function DrillDownView({
                   </tr>
                 </TableHead>
                 <tbody>
-                  {paged.pageRows.map((f, index) => (
-                    <Row key={f.id} index={(paged.page - 1) * paged.pageSize + index}>
+                  {query.data.findings.map((f, index) => (
+                    <Row key={f.id} index={(pagination.page - 1) * pagination.pageSize + index}>
                       <Cell>
                         <code className="font-mono text-xs text-fg">
                           {f.rule_id}
@@ -467,14 +485,14 @@ function DrillDownView({
                           snippet={f.html_snippet}
                           origin="Rule check issues by WCAG criterion"
                           context={f.rule_id}
-                          backTo={`/scans/${scanId}/a11y?wcag_sc=${wcagSc}`}
+                          backTo={backTo}
                         />
                       </Cell>
                       <Cell>
                         {/* The code, not the locator: why, ElementCode in components/ui.tsx. */}
                         <ElementCode snippet={f.html_snippet} />
                         <AlfaEvidenceNote evidence={f} />
-                        <Link className="report-link inline-flex min-h-target items-center text-xs" to={pageEvidencePath({ scanId, pageId: f.page_id, origin: "Rule check issues by WCAG criterion", backTo: `/scans/${scanId}/a11y?wcag_sc=${wcagSc}`, hash: `#finding-${f.id}` })}>Open the evidence for this occurrence</Link>
+                        <Link className="report-link inline-flex min-h-target items-center text-xs" to={pageEvidencePath({ scanId, pageId: f.page_id, origin: "Rule check issues by WCAG criterion", backTo, hash: `#finding-${f.id}` })}>Open the evidence for this occurrence</Link>
                         {f.failure_summary && (
                           <div className="mt-1 text-2xs text-fg-muted">
                             {f.failure_summary}

@@ -27,6 +27,7 @@ program that wants to get around it.
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from collections.abc import Sequence
@@ -127,12 +128,11 @@ def any_made_with_sign_in(
     table: Literal["findings", "page_a11y_findings"],
 ) -> bool:
     """Whether one of these occurrences is in a report made with a sign-in."""
-    marks = ",".join("?" for _ in finding_ids)
     return (
         conn.execute(
             f"SELECT 1 FROM main.scans WHERE ({_MADE_WITH_SIGN_IN}) AND id IN "  # noqa: S608
-            f"(SELECT scan_id FROM {table} WHERE id IN ({marks})) LIMIT 1",
-            tuple(finding_ids),
+            f"(SELECT scan_id FROM {table} WHERE id IN (SELECT value FROM json_each(?))) LIMIT 1",
+            (json.dumps(list(finding_ids)),),
         ).fetchone()
         is not None
     )

@@ -383,6 +383,68 @@ async def test_a_whole_rule_names_how_many_and_is_sent_once(
         assert _saved(seeded_db[0], finding) == [("remediated", REASON)]
 
 
+async def test_a_large_rule_is_changed_whole_and_says_how_many(
+    live_server: tuple[str, int],
+    seeded_db: tuple[Path, Path, int],
+    new_page: Any,
+    choose_option: Choose,
+    choose_filter: Callable[..., Awaitable[None]],
+) -> None:
+    """The server took 500 at most until 2026-12-24, so a rule with more could
+    not be changed at all. The line that says it is under way is in the page
+    before it has words, or a screen reader may not read them out."""
+    base, scan_id = live_server
+    many = [(f"#n{n}", "<button></button>") for n in range(1_234)]
+    seed(seeded_db[0], scan_id, CAPTURE, RULE, many)
+    with sqlite3.connect(seeded_db[0]) as conn:
+        conn.execute(
+            "UPDATE page_a11y_findings SET status = 'reviewing'"
+            " WHERE rule_id = ? AND target_selector IN ('#n0', '#n1')",
+            (RULE,),
+        )
+    page = await _open(new_page, f"{base}/app/scans/{scan_id}/a11y/by-rule")
+    answer = asyncio.Event()
+
+    async def wait(route: Any) -> None:
+        await answer.wait()
+        await route.continue_()
+
+    await page.route("**/bulk-status", wait)
+    opener = page.get_by_role("button", name="Change status of all 1,234", exact=True)
+    line = await opener.evaluate_handle("b => b.parentElement.querySelector('[role=status]')")
+    says = "([line, words]) => line.textContent === words"
+    assert await page.evaluate(says, [line, ""])
+
+    await choose_option(page, "New status for all:", "remediated")
+    await opener.click()
+    question = f"Change status of all 1,234 occurrences of “{RULE}” to Fixed?"
+    await expect(page.get_by_role("dialog", name=question, exact=True)).to_be_visible()
+    await give_a_reason(page, REASON)
+    changing = "Changing the status of 1,234 occurrences…"
+    await page.wait_for_function(says, arg=[line, changing])
+    # A filter chosen meanwhile leaves two in the list. The change is for all.
+    await choose_filter(page, "Status", "reviewing", menu="Filter issues")
+    rows = page.locator("table").first.locator("tbody tr")
+    await expect(rows).to_have_count(2)
+    assert await page.evaluate(says, [line, changing])
+    await page.go_back()
+    await expect(rows).not_to_have_count(2)
+    answer.set()
+    await page.wait_for_function(says, arg=[line, "Status changed for 1,234"])
+
+    conn = sqlite3.connect(seeded_db[0])
+    try:
+        saved = conn.execute(
+            "SELECT a.status, h.note, COUNT(*) FROM page_a11y_findings a "
+            "JOIN a11y_finding_history h ON h.finding_id = a.id WHERE a.rule_id = ? "
+            "GROUP BY a.status, h.note",
+            (RULE,),
+        ).fetchall()
+    finally:
+        conn.close()
+    assert saved == [("remediated", REASON, 1_234)]
+
+
 async def test_two_groups_of_one_rule_keep_their_own_words(
     live_server: tuple[str, int],
     seeded_db: tuple[Path, Path, int],
