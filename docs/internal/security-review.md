@@ -129,6 +129,9 @@ instead.
    - npm: change the version in the folder's `package.json`, then run
      `npm install` there. In `desktop/`, add `--allow-git=all`.
    - A package that another one brings in: `npm update NAME`.
+   - Alfa: after any change, also run `npm dedupe --package-lock-only` in
+     `src/audit/alfa_runner/`. With two copies of a package, Alfa misses problems
+     and does not say so. A unit test checks this.
 
    Then run the checks in AGENTS.md, "Verification", and merge.
 
