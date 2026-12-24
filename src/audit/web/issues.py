@@ -1056,7 +1056,8 @@ def _evidence_version(conn: sqlite3.Connection, scan_id: int) -> int:
 
     A new occurrence has a new id, and a scan writes its end time last. What
     Axcess knows of an image is kept once for every report that has it, so a
-    later scan can move the image to another issue type in this report too. A
+    later scan can move the image to another issue type in this report too. An
+    image counts at every place it is shown, so its places count here too. A
     status changes no count, so it is not looked at.
     """
     occurrences = conn.execute(
@@ -1071,7 +1072,12 @@ def _evidence_version(conn: sqlite3.Connection, scan_id: int) -> int:
         "LEFT JOIN analyses a ON a.image_id = i.id WHERE f.scan_id = ? ORDER BY f.id, a.id",
         (scan_id,),
     )
-    return hash((tuple(occurrences), *map(tuple, images)))
+    places = conn.execute(
+        "SELECT COUNT(*), MAX(pi.id) "
+        "FROM page_images pi JOIN pages p ON p.id = pi.page_id WHERE p.scan_id = ?",
+        (scan_id,),
+    ).fetchone()
+    return hash((tuple(occurrences), tuple(places), *map(tuple, images)))
 
 
 def review_counts(conn: sqlite3.Connection, scan_id: int, rows: list[IssueRow]) -> dict[str, int]:

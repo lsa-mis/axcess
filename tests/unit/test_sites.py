@@ -190,6 +190,23 @@ def test_an_image_a_later_scan_classifies_again_is_counted_again(
     assert sorted(after) == _of_the_list(tmp_db, scan_id)
 
 
+def test_an_image_in_one_more_place_is_counted_there_too(tmp_db: sqlite3.Connection) -> None:
+    """A report that is continued can meet an image again, and learn nothing new of it."""
+    scan_id = seed_rich_scan(tmp_db)
+    before = issues.issue_counts(tmp_db, scan_id)
+    tmp_db.execute(
+        "INSERT INTO page_images (page_id, image_id, position) "
+        "SELECT pi.page_id, pi.image_id, 99 FROM page_images pi "
+        "JOIN findings f ON f.image_id = pi.image_id WHERE f.scan_id = ? LIMIT 1",
+        (scan_id,),
+    )
+    after = issues.issue_counts(tmp_db, scan_id)
+    assert sum(count.occurrence_count for count in after) == (
+        sum(count.occurrence_count for count in before) + 1
+    )
+    assert sorted(after) == _of_the_list(tmp_db, scan_id)
+
+
 def test_a_report_still_being_saved_is_counted_again(tmp_db: sqlite3.Connection) -> None:
     scan_id = seed_rich_scan(tmp_db)
     tmp_db.execute(
