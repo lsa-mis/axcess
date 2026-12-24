@@ -638,6 +638,9 @@ merge.
 - About: the desktop app now shows the version you are running, such as
   "Desktop preview 0.2.3". It always said 0.2.0, because the page took the
   number from the web part of the app, which each release does not change.
+- Axcess works while the computer has no internet. Reports said "No reports
+  yet", and **Save status** did nothing and said nothing until the connection
+  was back. When a status cannot be saved, Axcess now says so at once.
 - Stopping a scan: the page now says "Partial report", with "Review what
   the scan found", as soon as you press Stop. It said "No report was
   produced" for about 15 seconds, even when the scan had saved pages,

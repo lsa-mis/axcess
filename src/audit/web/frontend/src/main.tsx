@@ -13,9 +13,29 @@ import "./styles.css";
 // render, so a dark-theme reader never sees a flash of the light one.
 applyPreferences(getPreferences());
 
-// Defaults for every query in the app. These are the app's main data-fetching
-// knobs, so they are worth stating rather than leaving to be inferred:
+// Defaults for every query and every save in the app. These are the app's main
+// data-fetching knobs, so they are worth stating rather than leaving to be
+// inferred:
 //
+//   networkMode           Whether a request waits while the browser says that
+//                         this computer is offline, so has no network at all. A
+//                         server on this computer needs none: ask it anyway
+//                         ("always"). By default the library holds every request
+//                         back, and no screen can tell. Reports said "No reports
+//                         yet", and a running scan never came to say that it
+//                         waits for the connection.
+//                         A server on another computer (docs/hosting.md) is out
+//                         of reach then, so there the library's way stays: an
+//                         open report stays open, and loads again when the
+//                         network is back. With "always" the first failed
+//                         refresh took the report's place, and the reader lost
+//                         theirs.
+//                         A save is sent at once everywhere, so that a failed
+//                         one says so. Held back, "Save status" did nothing,
+//                         said nothing, and the change was lost with the window
+//                         (W3C COGA, "Making Content Usable", patterns "Provide
+//                         Feedback" and "Avoid Data Loss and Timeouts",
+//                         https://www.w3.org/TR/coga-usable/).
 //   retry: 1              The API is local. A failure is usually a real error
 //                         worth showing, not a flaky network worth hiding, so
 //                         retry once and then surface it.
@@ -28,13 +48,16 @@ applyPreferences(getPreferences());
 // Views that need fresher data than this set their own options. ScanDetail
 // polls while a scan is running, and the protected identity context opts out
 // of caching entirely.
+const SERVER_ON_THIS_COMPUTER = ["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname);
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
+      networkMode: SERVER_ON_THIS_COMPUTER ? "always" : "online",
       retry: 1,
       staleTime: 5_000,
       refetchOnWindowFocus: false,
     },
+    mutations: { networkMode: "always" },
   },
 });
 
