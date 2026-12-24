@@ -225,15 +225,20 @@ export default function NewScanRoute() {
     // Not while a card is shown: switching tabs would leave the card.
     if (!snapshot || appliedFrom.current === snapshot.scan_id || inCard || inGoogleCard) return;
     if (snapshot.mode !== mode) {
-      // A link that named the wrong tab: move to the scan's own tab first.
-      setSearchParams((previous) => {
-        const params = new URLSearchParams(previous);
-        params.delete("scan");
-        params.delete("sign_in");
-        if (snapshot.mode === "login") params.set("mode", "login");
-        else params.delete("mode");
-        return params;
-      });
+      // A link that named the wrong tab: move to the scan's own tab first. The
+      // address is replaced, since the reader did not make this move: Back came
+      // to the wrong tab again and stayed there, on "Loading the settings".
+      setSearchParams(
+        (previous) => {
+          const params = new URLSearchParams(previous);
+          params.delete("scan");
+          params.delete("sign_in");
+          if (snapshot.mode === "login") params.set("mode", "login");
+          else params.delete("mode");
+          return params;
+        },
+        { replace: true },
+      );
       return;
     }
     appliedFrom.current = snapshot.scan_id;

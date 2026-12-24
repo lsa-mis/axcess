@@ -279,3 +279,28 @@ async def test_the_settings_of_a_report_to_scan_again_come_first(
     await _leave(page)
     await _back(page)
     await expect(_address(page)).to_have_value(_SITE)
+
+
+async def test_back_from_scan_again_on_a_sign_in_report_returns_to_reports(
+    live_server: tuple[str, int], seeded_db: tuple[Any, Any, int], new_page: Any
+) -> None:
+    """The link names no tab, so New scan moves to the sign-in tab. That is not a step
+    of the reader's: Back came to the other tab, on "Loading the settings" for ever."""
+    from audit.crawler.orchestrator import CrawlConfig
+
+    base, _ = live_server
+    site = "https://portal.example.test/courses/"
+    config = CrawlConfig(seed_url=site, browser_only=True, resumable=False, max_depth=4)
+    scan_id = _insert_scan(seeded_db[0], seed_url=site, config=config, status="interrupted")
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(f"{base}/app/scans", wait_until="networkidle")
+    await page.get_by_role("link", name=re.compile(rf"^Scan again.*#{scan_id}$")).click()
+    copied = page.get_by_text(f"Axcess copied the settings from scan {scan_id}")
+    await expect(copied).to_be_visible()
+    await expect(_address(page)).to_have_value(site)
+
+    await page.go_back()
+    await expect(page.get_by_role("heading", level=1)).to_have_text("Reports")
+    await page.go_forward()
+    await expect(copied).to_be_visible()
+    await expect(_address(page)).to_have_value(site)
