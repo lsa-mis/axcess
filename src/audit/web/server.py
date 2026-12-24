@@ -4581,7 +4581,10 @@ def create_app(
                 "<code>cd src/audit/web/frontend && npm install && npm run build</code>.</p>",
                 status_code=503,
             )
-        return FileResponse(index, media_type="text/html")
+        # A browser asks for this page each time. With no rule it keeps the page
+        # for a tenth of the file's age (Chromium), and the page names the app's
+        # files: for days after an update, the old Axcess opened.
+        return FileResponse(index, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
     def collect_public_export_scan(
         conn: sqlite3.Connection, scan_id: int, request: Request
