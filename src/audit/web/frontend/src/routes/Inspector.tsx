@@ -80,10 +80,10 @@ import type { MarkLook } from "../lib/markLook";
 import type { InspectorDrawer } from "../lib/preferences";
 import {
   belongsTo,
-  changedOccurrence,
   confirmedProblems,
   elementReview,
   includedAtOnce,
+  occurrenceById,
   occurrenceKey,
   occurrencesOf,
   pageOccurrences,
@@ -1225,7 +1225,7 @@ export default function InspectorRoute() {
     occurrences: [...facts.values()].filter((one) => one.issue_key === reviewedType),
     reviewOf,
     elements: pageElements,
-    reported: confirmed.data ?? [],
+    reported: confirmed.data?.problems ?? [],
     seedUrl: scanData?.seed_url ?? "",
     drafts: titleDrafts,
   }).sort((a, b) => Number(b.kind === currentFacts?.kind) - Number(a.kind === currentFacts?.kind));
@@ -1299,16 +1299,15 @@ export default function InspectorRoute() {
   const reviewSaved = (sent: OccurrenceReviewRequest, stored: SavedOccurrenceReview) => {
     setSavedReviews((reviews) => {
       const next = { ...reviews };
-      const was = (key: string) => next[key] ?? openedReviews[key] ?? NO_REVIEW;
       for (const change of stored.changed) {
-        if (change.page_id !== page) continue;
-        const { key } = changedOccurrence(change);
-        next[key] = { ...was(key), ...change.after, id: change.review_id };
+        const { key } = occurrenceById(change);
+        // Another page reads its own when it opens.
+        if (!(key in openedReviews)) continue;
+        next[key] = { ...(next[key] ?? openedReviews[key] ?? NO_REVIEW), ...change.after, id: change.review_id };
       }
-      if (typeof sent.notes === "string") {
-        for (const { key } of occurrencesOf({ a11yIds: sent.a11y_finding_ids, imageIds: sent.page_image_ids })) {
-          next[key] = { ...was(key), notes: stored.notes };
-        }
+      for (const review of [...stored.named, ...stored.kept]) {
+        const { key } = occurrenceById(review);
+        if (key in openedReviews) next[key] = review;
       }
       return next;
     });
@@ -1318,7 +1317,7 @@ export default function InspectorRoute() {
     void queryClient.invalidateQueries({ queryKey: ["page-evidence", scan], refetchType: "none" });
     if (sent.title === undefined) return;
     // A title of a problem on another page is not among this page's reviews.
-    const titles = new Map(stored.changed.map(({ review_id, after }) => [review_id, after.title]));
+    const titles = new Map(stored.named.map(({ id, title }) => [id, title]));
     queryClient.setQueryData<IssueDetail>(reviewedTypeQuery.queryKey, (was) =>
       was && {
         ...was,
@@ -1334,12 +1333,15 @@ export default function InspectorRoute() {
     const draft = notesDrafts[element.key];
     return draft && draft.text.trim() !== (storedReview(element)?.notes ?? "") ? [place + 1] : [];
   });
-  // The same for titles, by what they say.
+  // The same for titles, by what they say. Only a confirmed problem has one, so
+  // when it is not one any more its draft is not waiting to be saved. It stays
+  // for "Undo answer".
   const unsavedTitles = problems.filter(({ typed, title, words }) => {
     const text = typed?.trim();
     return text !== undefined && text !== title && text !== (title || words);
   });
-  const saveFailed = [...Object.values(notesDrafts), ...Object.values(titleDrafts)].some((draft) => draft.failure);
+  const saveFailed =
+    Object.values(notesDrafts).some(({ failure }) => failure) || problems.some(({ id }) => titleDrafts[id]?.failure);
 
   // The counts beside the question: every element of the page, as the stepper
   // counts them.
@@ -1838,7 +1840,9 @@ export default function InspectorRoute() {
             answered={answered}
             facts={currentFacts}
             problems={problems}
-            elsewhere={confirmed.data || reviewedType === null ? "ready" : confirmed.isError ? "failed" : "loading"}
+            elsewhere={
+              confirmed.data?.which ?? (reviewedType === null ? "all" : confirmed.isError ? "failed" : "loading")
+            }
             onLoadElsewhere={() => void confirmed.refetch()}
             like={like}
             inPageState={acrossStates}
@@ -3200,7 +3204,10 @@ const ELSEWHERE_ID = "inspect-state-elsewhere";
 /** Letters of the last click the closed Page state box shows. */
 const BOX_NAME_LETTERS = 32;
 const NO_REVIEW: StoredReview = { decision: null, notes: "", title: "", repeat_of: null };
-const confirmedIn = (detail: IssueDetail) => detail.confirmed;
+const confirmedIn = ({ confirmed: problems, total_confirmed }: IssueDetail) => ({
+  problems,
+  which: total_confirmed > problems.length ? ("some" as const) : ("all" as const),
+});
 /** How soon after a press another one is the second of a double press. */
 const DOUBLE_PRESS_MS = 500;
 /** The drafts with one of them changed or, when it is done with, left out. */

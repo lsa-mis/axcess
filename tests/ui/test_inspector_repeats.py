@@ -15,6 +15,7 @@ them, is in test_inspector_outlines.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import sqlite3
 from pathlib import Path
@@ -23,6 +24,7 @@ from urllib.parse import quote
 
 import pytest
 
+from audit import repeat_groups
 from audit.db.schema import connect
 from audit.occurrence_reviews import Decision, save_review, set_status
 
@@ -221,7 +223,8 @@ async def test_an_included_element_keeps_its_notes_and_its_own_answer(
 ) -> None:
     """One of the two others has notes, and the other got an answer from a list
     while this page was open. Neither is written over, and only what the press
-    changed is counted, and undone."""
+    changed is counted, and undone. The answer from the list shows here from then
+    on: this one was still "to check" (2026-12-23)."""
     db_path = seeded_db[0]
     page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
     notes = _notes(page)
@@ -242,7 +245,7 @@ async def test_an_included_element_keeps_its_notes_and_its_own_answer(
         conn.close()
 
     await _press(page, _answer(page, YES))
-    await expect(_said(page)).to_contain_text("Saved 2 elements as “Partners”.")
+    await expect(_said(page)).to_have_text("Saved 2 elements as “Partners”. 3 checked, 2 to check.")
     assert _stored(db_path) == {
         "partners": "confirmed",
         "news": "repeats partners",
@@ -250,9 +253,26 @@ async def test_an_included_element_keeps_its_notes_and_its_own_answer(
     }
     assert ("#news", "repeat", "Written before anyone answered.") in _reviews(db_path)
     await _press(page, _undo(page))
-    await expect(_said(page)).to_contain_text("Answer undone.")
+    await expect(_said(page)).to_have_text("Answer undone. 1 checked, 4 to check.")
     assert _stored(db_path) == {"contact": "not a problem"}
     assert ("#news", None, "Written before anyone answered.") in _reviews(db_path)
+
+
+async def test_an_answer_given_somewhere_else_meanwhile_shows_too(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The first one was confirmed in another window after this page was opened.
+    The same answer here changes nothing that is stored, so nothing came back,
+    and the page still showed it as not checked (2026-12-23)."""
+    db_path = seeded_db[0]
+    page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
+    await _question(page).get_by_role("checkbox").uncheck()
+    _save(db_path, "partners", "report")
+    await _press(page, _answer(page, YES))
+    await expect(_said(page)).to_have_text("Saved element 1 as “Partners”. 1 checked, 4 to check.")
+    await expect(element_status(page)).to_contain_text("Flagged element 2 of 5")
+    await _press(page, _repeat(page))
+    await expect(_problem(page, "“Partners”")).to_be_visible()
 
 
 async def test_the_list_saves_nothing_until_one_is_pressed(
@@ -391,6 +411,29 @@ async def test_a_repeat_of_a_problem_on_another_page(
     )
 
 
+async def test_a_very_long_list_says_what_it_leaves_out(
+    live_server: tuple[str, int],
+    seeded_db: tuple[Path, Path, int],
+    new_page: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The oldest problems that nothing repeats. The list ended without a word,
+    so a person could not tell why one was not in it (2026-12-23)."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
+    for link in ("team", "jobs"):
+        _save(db_path, link, "report")
+    monkeypatch.setattr(repeat_groups, "MAX_CONFIRMED_PROBLEMS", 1)
+    page = await _open(new_page, live_server, page_id)
+    question = _question(page)
+    await _press(page, _repeat(page))
+    elsewhere = question.get_by_role("list", name="On other pages")
+    await expect(elsewhere.get_by_role("listitem")).to_have_text(["“Jobs”, on /about"])
+    left_out = question.get_by_text("Older problems without repeats are not listed.", exact=True)
+    await expect(left_out).to_be_visible()
+
+
 async def test_a_title_is_used_everywhere_and_saves_by_itself(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
@@ -506,6 +549,36 @@ async def test_a_title_that_could_not_be_saved_is_kept_and_asked_about(
     assert _stored(db_path)["partners"] == "confirmed as “Grey links”"
 
 
+async def test_a_title_that_was_not_saved_waits_only_while_its_problem_is_one(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """After a "no" there is nothing left to name, but "Not saved yet" stayed on
+    the drawer's button, with no way to be rid of it (2026-12-23). "Undo answer"
+    brings the problem back, and what was typed with it."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    _save(db_path, "partners", "report")
+    page = await _open(new_page, live_server, page_id)
+    drawer = _drawer_button(page, "Manual review")
+    await page.route("**/review", lambda route: route.abort())
+    await _press(page, _rename(page))
+    await expect(_title(page)).to_be_focused()
+    await page.keyboard.type("Grey links")
+    await page.keyboard.press("Enter")
+    await expect(drawer).to_have_accessible_name(NOT_SAVED)
+    await page.unroute("**/review")
+
+    await _press(page, _answer(page, NO))
+    await expect(_said(page)).to_contain_text("Saved element 1 as not a problem.")
+    await expect(drawer).to_have_accessible_name("Manual review")
+    await _press(page, _undo(page))
+    await expect(_said(page)).to_contain_text("Answer undone.")
+    await expect(drawer).to_have_accessible_name(NOT_SAVED)
+    await _panel(page).get_by_role("button", name="Save title again", exact=True).click()
+    await expect(drawer).to_have_accessible_name("Manual review")
+    assert _stored(db_path) == {"partners": "confirmed as “Grey links”"}
+
+
 async def test_repeats_follow_their_problem_and_undo_puts_all_of_it_back(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
@@ -568,6 +641,48 @@ async def test_repeats_follow_their_problem_and_undo_puts_all_of_it_back(
     )
     assert _stored(db_path) == {"contact": "not a problem"}
     await undo()
+
+
+async def test_a_slow_undo_says_that_it_is_saving(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """It can take several saves: here the problem, its repeat on this page and
+    the one on another. None of them is slow by itself, but together they are,
+    and nothing said that the press had been taken (2026-12-23)."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    seed_links(db_path, scan_id, MORE_LINKS, nth_page=1)
+    _save(db_path, "partners", "report")
+    for link in ("news", "team"):
+        _save(db_path, link, "repeat", of="partners")
+    before = _stored(db_path)
+    page = await _open(new_page, live_server, page_id)
+    said = _said(page)
+    await _press(page, _answer(page, NO))
+    await expect(said).to_contain_text("Its 2 repeats are back to check.")
+    assert _stored(db_path) == {"partners": "not a problem"}
+
+    saves = []
+
+    async def slow(route: Any) -> None:
+        saves.append(route.request.url)
+        await asyncio.sleep(0.4)
+        await route.continue_()
+
+    await page.route("**/review", slow)
+    await said.evaluate(
+        """status => {
+            window.__said = [];
+            new MutationObserver(() => window.__said.push(status.textContent)).observe(
+                status, { childList: true, characterData: true, subtree: true },
+            );
+        }"""
+    )
+    await _press(page, _undo(page))
+    await expect(said).to_contain_text("Answer undone.")
+    assert "Saving…" in await page.evaluate("window.__said")
+    assert len(saves) == 3
+    assert _stored(db_path) == before
 
 
 async def test_a_repeat_from_before_says_nothing_of_what_until_someone_does(

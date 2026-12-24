@@ -37,6 +37,7 @@
 import type { ElementPlace, ImageLocator } from "../api/types";
 import { hiddenAtLoad, withoutMotion, type HiddenAtLoad } from "../../../../rules/hidden_at_load.js";
 import {
+  BOX_OUT,
   CHECKED,
   CHECKED_LINE,
   checkMark,
@@ -48,6 +49,7 @@ import {
   LAYER,
   POINTED,
   RING,
+  RING_WIDTH,
   setStyles,
 } from "./markLook";
 
@@ -481,7 +483,7 @@ export function focusInCopy(el: Element): boolean {
   return el.ownerDocument.activeElement === el;
 }
 
-function isWholePage(el: Element): boolean {
+export function isWholePage(el: Element): boolean {
   return el === el.ownerDocument.documentElement || el === el.ownerDocument.body;
 }
 
@@ -604,10 +606,10 @@ export function spotlight(
     const top = Math.min(...pieces.map((piece) => piece.top));
     const width = Math.max(...pieces.map((piece) => piece.left + piece.width)) - left;
     const height = Math.max(...pieces.map((piece) => piece.top + piece.height)) - top;
-    const pad = 4;
+    const pad = BOX_OUT;
     const ring = {
       border: `3px solid ${checked ? CHECKED_LINE : CURRENT_LINE}`,
-      "box-shadow": `0 0 0 3px ${RING}`,
+      "box-shadow": `0 0 0 ${RING_WIDTH}px ${RING}`,
     };
     const single = pieces.length === 1;
     // One piece: the box is the ring. Several (a wrapped link): the box is
@@ -1016,8 +1018,8 @@ function hidesUntilFocused(el: Element): boolean {
   return isOffScreen(el) || (style.clip !== "auto" && style.clip !== "") || style.clipPath !== "none";
 }
 
-/** Elements a keyboard can reach, for "focus-unread". */
-const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]";
+/** Elements a keyboard can reach: links and controls. */
+export const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]";
 
 /** Set on an element while it is shown with its focus styles. */
 const FOCUS_STYLED = "data-axcess-focus-style";

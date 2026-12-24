@@ -22,6 +22,7 @@ import pytest
 from ._inspector_case import (
     CONTRAST,
     DOC,
+    RINGED,
     element_status,
     highlight_key,
     open_inspector,
@@ -287,15 +288,68 @@ async def _mixed(
     return page
 
 
+async def _drag(page: Any, start: tuple[float, float], end: tuple[float, float]) -> None:
+    """Press the pointer down at one place in the window, and let it go at another.
+
+    Not with ``page.mouse``. When the button is held, its ``move`` first waits for
+    a timer in every frame, in case the page starts to drag something, and no
+    timer runs in the saved copy. It never came back, and the whole run was
+    stopped at its time limit (2026-12-23).
+    """
+    client = await page.context.new_cdp_session(page)
+
+    async def mouse(kind: str, x: float, y: float, *, held: bool, clicks: int = 0) -> None:
+        await client.send(
+            "Input.dispatchMouseEvent",
+            {
+                "type": kind,
+                "x": x,
+                "y": y,
+                "button": "left",
+                "buttons": int(held),
+                "clickCount": clicks,
+            },
+        )
+
+    (left, top), (right, bottom) = start, end
+    await mouse("mouseMoved", left, top, held=False)
+    await mouse("mousePressed", left, top, held=True, clicks=1)
+    for step in range(1, 6):
+        x, y = left + (right - left) * step / 5, top + (bottom - top) * step / 5
+        await mouse("mouseMoved", x, y, held=True)
+    await mouse("mouseReleased", right, bottom, held=False, clicks=1)
+    await client.detach()
+
+
 async def _select_words(page: Any) -> None:
     """Drag over the first words of the paragraph, as to copy them."""
     box = await _copy(page).locator("#hours").bounding_box()
     assert box
-    await page.mouse.move(box["x"] + 4, box["y"] + 12)
-    await page.mouse.down()
-    await page.mouse.move(box["x"] + 160, box["y"] + 12, steps=5)
-    await page.mouse.up()
+    await _drag(page, (box["x"] + 4, box["y"] + 12), (box["x"] + 160, box["y"] + 12))
     assert await page.evaluate(f"() => {DOC}.getSelection().toString().length > 5")
+
+
+async def _watch_presses(page: Any) -> None:
+    """From now on, note each press that is left to the saved page (``_left``).
+
+    It ends there: a link that is followed takes the saved copy away, with the
+    live site in its place.
+    """
+    await page.evaluate(
+        f"""() => {{
+            window.__left = [];
+            {DOC}.defaultView.addEventListener('click', (event) => {{
+                if (!event.defaultPrevented) window.__left.push(event.target.id);
+                event.preventDefault();
+            }});
+        }}"""
+    )
+
+
+async def _left(page: Any) -> list[str]:
+    """What was pressed there and left to the page, by id."""
+    left: list[str] = await page.evaluate("window.__left")
+    return left
 
 
 async def test_enter_on_a_flagged_element_opens_its_review(
@@ -336,13 +390,12 @@ async def test_what_does_not_count_as_pressing_an_outline(
     away = await _copy(page).locator("#plain").bounding_box()
     topic = await _copy(page).locator("#topic").bounding_box()
     assert away and topic
-    await page.mouse.move(topic["x"] + 20, topic["y"] + 10)
-    await page.mouse.down()
-    await page.mouse.move(away["x"] + 200, away["y"] - 30, steps=5)
-    await page.mouse.up()
+    await _drag(page, (topic["x"] + 20, topic["y"] + 10), (away["x"] + 200, away["y"] - 30))
     # What is not flagged: another link, and the empty space where the last line
     # of a flagged one ends.
+    await _watch_presses(page)
     await _copy(page).locator("#plain").click()
+    assert await _left(page) == ["plain"]
     await _step(page, "Previous element").click()
     await expect(place).to_contain_text("Flagged element 2 of 3")
     [first, last] = await page.evaluate(LINES)
@@ -350,6 +403,178 @@ async def test_what_does_not_count_as_pressing_an_outline(
     await page.wait_for_timeout(500)
     await expect(place).to_contain_text("Flagged element 2 of 3")
     await expect(review).to_have_attribute("aria-expanded", "false")
+
+
+# Two of one kind, each larger than the 44px that a press may miss by.
+WIDE = [
+    f'<p id="{name}" class="note" style="width:300px;height:60px;margin:0 0 60px">Open daily.</p>'
+    for name in ("first", "second")
+]
+
+
+async def test_what_is_drawn_round_an_element_takes_a_press_too(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The box round the current one is outside its edge, and so is a ring. A
+    press on them did nothing, and showed no hand (2026-12-23)."""
+    base, scan_id = live_server
+    capture = f"<!doctype html><html><body style='margin:40px'>{''.join(WIDE)}</body></html>"
+    findings = [("#first", WIDE[0]), ("#second", WIDE[1])]
+    page_id = seed(seeded_db[0], scan_id, capture, "wide-case", findings)
+    page = await open_inspector(new_page, base, scan_id, page_id, "wide-case")
+    await settled(page)
+    first = await _copy(page).locator("#first").bounding_box()
+    assert first
+    middle = first["y"] + first["height"] / 2
+    # Past the box is the page.
+    await page.mouse.click(first["x"] - 12, middle)
+    await page.wait_for_timeout(500)
+    await expect(_drawer_button(page, "Manual review")).to_have_attribute("aria-expanded", "false")
+    await page.mouse.click(first["x"] - 6, middle)
+    await _is_at(page, 1, 2)
+
+    # A "yes" would include the other one, so it has a ring now.
+    await rings_round(page, "second")
+    await settled(page)
+    await _copy(page).locator("#second").scroll_into_view_if_needed()
+    second = await _copy(page).locator("#second").bounding_box()
+    assert second
+    await page.mouse.click(second["x"] + 100, second["y"] + second["height"] + 3)
+    await _is_at(page, 2, 2)
+
+
+# A flagged link of 24px with other things 4px from each of its sides: a link,
+# one that has no address, a list box, and plain words.
+def _box(left: int, top: int) -> str:
+    return f'style="position:absolute;left:{left}px;top:{top}px;width:24px;height:24px"'
+
+
+SMALL = [
+    '<a id="home" href="/home">Home</a>',
+    f'<a id="map" href="/map" {_box(200, 100)}>M</a>',
+]
+CROWDED_CAPTURE = (
+    f"<!doctype html><html><body style='margin:0;height:300px'>{''.join(SMALL)}"
+    f'<a id="site" href="/site" {_box(228, 100)}>S</a><a id="old" {_box(172, 100)}>O</a>'
+    f'<select id="topic" {_box(200, 72)}><option>All</option></select>'
+    f'<span id="words" {_box(200, 128)}>words</span></body></html>'
+)
+
+
+async def test_a_small_one_takes_no_press_meant_for_what_is_beside_it(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """It takes presses round it, up to 44px across, so that it is easy to hit
+    (SC 2.5.5 Target Size (Enhanced), Level AAA). It took those on the next link
+    too, so that link's own place opened the review of this one (2026-12-23)."""
+    base, scan_id = live_server
+    findings = [("#home", SMALL[0]), ("#map", SMALL[1])]
+    page_id = seed(seeded_db[0], scan_id, CROWDED_CAPTURE, "small-case", findings)
+    page = await open_inspector(new_page, base, scan_id, page_id, "small-case")
+    await settled(page)
+    await _watch_presses(page)
+    # Each of these is 6px from the flagged link.
+    await _copy(page).locator("#site").click(position={"x": 2, "y": 12})
+    await _copy(page).locator("#old").click(position={"x": 22, "y": 12})
+    assert await _left(page) == ["site", "old"]
+    # A list box opens on the press down, so that is what must be left alone.
+    opens = await page.evaluate(
+        f"""() => {{
+            const box = {DOC}.getElementById('topic');
+            const at = box.getBoundingClientRect();
+            return box.dispatchEvent(new MouseEvent('mousedown', {{
+                bubbles: true, cancelable: true, clientX: at.left + 12, clientY: at.bottom - 2,
+            }}));
+        }}"""
+    )
+    assert opens is True
+    await expect(element_status(page)).to_contain_text("Flagged element 1 of 2")
+    review = _drawer_button(page, "Manual review")
+    await expect(review).to_have_attribute("aria-expanded", "false")
+
+    # Nothing there to press but the flagged link.
+    await _copy(page).locator("#words").click(position={"x": 12, "y": 2})
+    await _is_at(page, 2, 2)
+    assert await _left(page) == ["site", "old"]
+
+
+async def test_a_page_that_is_flagged_as_a_whole_takes_no_press(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Everything is in it, and it has no outline. So Enter on any control, or a
+    screen reader's press on any words, opened the review (2026-12-23)."""
+    base, scan_id = live_server
+    capture = (
+        "<!doctype html><html><head><title>Whole page</title></head><body>"
+        "<h1 id='top'>Opening hours</h1><button id='more'>Show more</button></body></html>"
+    )
+    page_id = seed(seeded_db[0], scan_id, capture, "whole-case", [("html", "<html>")])
+    page = await open_inspector(new_page, base, scan_id, page_id, "whole-case")
+    await settled(page)
+    await _watch_presses(page)
+    await _tab_into_copy(page)
+    await expect(_copy(page).locator("#more")).to_be_focused()
+    await page.keyboard.press("Enter")
+    # A screen reader's press has no place, as one made by a script has none.
+    await page.evaluate(f"() => {DOC}.getElementById('top').click()")
+    assert await _left(page) == ["more", "top"]
+    await expect(_drawer_button(page, "Manual review")).to_have_attribute("aria-expanded", "false")
+
+
+# Two of one kind in a panel that scrolls, the second of them far below.
+IN_PANEL = [f'<button id="{name}" class="save">Save</button>' for name in ("near", "far")]
+PANEL_CAPTURE = (
+    "<!doctype html><html><body style='margin:0'>"
+    "<div id='panel' style='height:200px;overflow:auto;position:relative'>"
+    f"{IN_PANEL[0]}<p style='margin:6000px 0 0'>{IN_PANEL[1]}</p></div></body></html>"
+)
+
+
+async def test_the_marks_follow_what_a_panel_scrolls_into_view(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """One that is far from the view is not measured in every frame, so that
+    hundreds of them cost little. So when a panel inside the page brings it into
+    view, that has to be noticed at once (2026-12-23)."""
+    base, scan_id = live_server
+    findings = [("#near", IN_PANEL[0]), ("#far", IN_PANEL[1])]
+    page_id = seed(seeded_db[0], scan_id, PANEL_CAPTURE, "panel-case", findings)
+    page = await open_inspector(new_page, base, scan_id, page_id, "panel-case")
+    await open_manual_review(page)
+    await settled(page)
+    # A "yes" would include it, but the panel hides it, and its ring.
+    await expect(_question(page).get_by_role("checkbox")).to_be_checked()
+    await rings_round(page)
+
+    frames = await page.evaluate(
+        f"""async () => {{
+            const far = {DOC}.getElementById('far');
+            let [measured, frames] = [false, 0];
+            far.getBoundingClientRect = () => {{
+                measured = true;
+                return Element.prototype.getBoundingClientRect.call(far);
+            }};
+            for (let i = 0; i < 30; i += 1) {{
+                await new Promise(requestAnimationFrame);
+                frames += measured;
+                measured = false;
+            }}
+            delete far.getBoundingClientRect;
+            return frames;
+        }}"""
+    )
+    # Its full look comes once in 60 frames.
+    assert frames <= 1
+
+    ringed = await page.evaluate(
+        f"""async () => {{
+            {DOC}.getElementById('panel').scrollTop = 6000;
+            await new Promise(requestAnimationFrame);
+            await new Promise(requestAnimationFrame);
+            return ({RINGED})();
+        }}"""
+    )
+    assert ringed == ["far"]
 
 
 async def test_a_double_press_on_an_outline_is_one_press(

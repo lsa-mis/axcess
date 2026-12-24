@@ -767,6 +767,43 @@ async def test_closing_the_section_right_after_an_answer_leaves_no_gap(
     assert await heading.bounding_box() == before
 
 
+async def test_the_room_an_answer_made_goes_once_the_reader_is_past_it(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """The first element has a note above the section, and the second has none, so
+    the page makes up for it at its top. That was still there after the section
+    was closed (2026-12-23). It cannot go at once: everything would move up, also
+    the button that closed it."""
+    base, scan_id = live_server
+    away = ONE.replace(">", ' style="position:absolute;left:-9999px">', 1)
+    findings = [("#one", away), *THREE_FINDINGS[1:]]
+    page_id = seed(seeded_db[0], scan_id, THREE.replace(ONE, away), RULE, findings)
+    page = await open_inspector(new_page, base, scan_id, page_id, RULE)
+    await page.set_viewport_size({"width": 1280, "height": 600})
+    await open_manual_review(page)
+    await expect(box_note(page)).to_be_visible()
+    top = "document.querySelector('h1').getBoundingClientRect().top + scrollY"
+    before = await page.evaluate(top)
+    await _press(page, _answer(page, YES))
+    await expect(_place(page)).to_contain_text("Flagged element 2 of 3")
+    await expect(box_note(page)).to_be_hidden()
+    assert await page.evaluate(top) > before + 10
+
+    close = _drawer_button(page, "Manual review")
+    at = await close.bounding_box()
+    await close.click()
+    await expect(_panel(page)).to_be_hidden()
+    await page.wait_for_timeout(300)
+    assert await close.bounding_box() == at
+    # Down past it, and back to the top: the page starts where it did.
+    await page.mouse.wheel(0, 400)
+    await page.wait_for_function(f"before => Math.abs({top} - before) < 1", arg=before)
+    assert await page.evaluate("scrollY") > 0
+    await page.mouse.wheel(0, -1000)
+    await page.wait_for_function("scrollY === 0")
+    assert await page.evaluate(top) == pytest.approx(before, abs=1)
+
+
 @pytest.mark.parametrize("width", [1280, 1024])
 async def test_the_section_keeps_its_height_from_one_answer_to_the_next(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any, width: int

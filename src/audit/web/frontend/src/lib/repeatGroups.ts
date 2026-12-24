@@ -17,6 +17,7 @@ import type {
   ConfirmedProblem,
   MeasuredColors,
   OccurrenceFacts,
+  OccurrenceId,
   OccurrenceReviewRequest,
   PageEvidence,
   ReviewChange,
@@ -66,6 +67,11 @@ export type Problem = {
   page: string | null;
 };
 
+/** Which problems on other pages are here to choose from: all of them, all but
+ *  the oldest of very many (``IssueDetail.confirmed``), or none, as they are
+ *  still loading or could not be loaded. */
+export type Elsewhere = "all" | "some" | "loading" | "failed";
+
 /** The longest title (``MAX_TITLE_LENGTH`` in ``src/audit/element_words.py``). */
 export const MAX_TITLE = 60;
 /** The most occurrences one review names, and the most it includes as repeats
@@ -85,11 +91,11 @@ export function occurrencesOf({ a11yIds, imageIds }: Pick<ReviewElement, "a11yId
   ];
 }
 
-/** The occurrence that a save changed. */
-export function changedOccurrence(change: ReviewChange): ReviewElement {
+/** The occurrence that a saved review, or a change to one, is about. */
+export function occurrenceById({ a11y_finding_id, page_image_id }: OccurrenceId): ReviewElement {
   return occurrencesOf({
-    a11yIds: change.a11y_finding_id === null ? [] : [change.a11y_finding_id],
-    imageIds: change.page_image_id === null ? [] : [change.page_image_id],
+    a11yIds: a11y_finding_id === null ? [] : [a11y_finding_id],
+    imageIds: page_image_id === null ? [] : [page_image_id],
   })[0];
 }
 
@@ -319,14 +325,14 @@ export function savesToUndo({
   }));
   const groups = new Map<string, ReviewChange[]>();
   for (const change of changed) {
-    if (own.has(changedOccurrence(change).key)) continue;
+    if (own.has(occurrenceById(change).key)) continue;
     const group = [change.page_id, change.before.decision, change.before.repeat_of].join();
     groups.set(group, [...(groups.get(group) ?? []), change]);
   }
   const others = [...groups.values()].flatMap((group) =>
     Array.from({ length: Math.ceil(group.length / NAMED_AT_ONCE) }, (_, turn): ReviewSave => {
       const some = group.slice(turn * NAMED_AT_ONCE, (turn + 1) * NAMED_AT_ONCE);
-      return { pageId: some[0].page_id, review: saveOf(some.map(changedOccurrence), some[0].before) };
+      return { pageId: some[0].page_id, review: saveOf(some.map(occurrenceById), some[0].before) };
     }),
   );
   const confirmed = ({ review }: ReviewSave) => review.decision === "report";

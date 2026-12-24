@@ -1174,8 +1174,11 @@ export interface IssueDetail {
   /** Numbered screen reader steps for each computer, when the issue type has them. */
   screen_reader_check: ScreenReaderCheck | null;
   /** What a person confirmed so far, on every page, oldest first: what others
-   *  can be a repeat of. */
+   *  can be a repeat of. Of a very long list, the oldest without repeats are
+   *  left out. */
   confirmed: ConfirmedProblem[];
+  /** How many there are, with those left out. */
+  total_confirmed: number;
 }
 
 /** A text color and the background color behind it, as "#rrggbb". */
@@ -1867,13 +1870,15 @@ export interface OccurrenceReview extends ReviewState {
   notes: string;
   updated_at: string;
 }
-/** What one save did to one occurrence's review, on this page or another. */
-export interface ReviewChange {
-  review_id: number;
-  page_id: number;
-  /** The occurrence: one of the two, the other is null. */
+/** An occurrence, by its ID: one of the two, the other is null. */
+export interface OccurrenceId {
   a11y_finding_id: number | null;
   page_image_id: number | null;
+}
+/** What one save did to one occurrence's review, on this page or another. */
+export interface ReviewChange extends OccurrenceId {
+  review_id: number;
+  page_id: number;
   before: ReviewState;
   after: ReviewState;
 }
@@ -1895,6 +1900,11 @@ export interface OccurrenceReviewRequest {
 }
 /** The review as stored, and every review in the report that the save changed. */
 export interface SavedOccurrenceReview extends OccurrenceReview {
+  /** Each occurrence the save named, as it is stored now. One that said this
+   *  already, from another window, is not among the changed ones. */
+  named: (OccurrenceReview & OccurrenceId)[];
+  /** Those it was asked to include that had an answer by then: they keep it. */
+  kept: (OccurrenceReview & OccurrenceId)[];
   changed: ReviewChange[];
 }
 

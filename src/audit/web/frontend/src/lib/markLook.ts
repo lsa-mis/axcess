@@ -35,6 +35,10 @@ export const FLAGGED_LINE = "#be001e";
 export const CHECKED_LINE = "#00796b";
 export const CURRENT_LINE = "#00274c";
 export const RING = "#ffcb05";
+/** How wide the ring is, and how far outside the current element its box is, with
+ *  the box's line inside that. A press on them counts too (``flaggedAt``). */
+export const RING_WIDTH = 3;
+export const BOX_OUT = 4;
 export const DIM = "rgba(0, 39, 76, 0.3)";
 
 /** Over everything in the page, in this order: the dimming, the marks on the

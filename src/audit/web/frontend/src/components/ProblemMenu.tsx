@@ -3,7 +3,7 @@ import { Check, ChevronDown, Repeat2 } from "lucide-react";
 import { useFloatingList } from "../hooks/useFloatingList";
 import { cn } from "../lib/cn";
 import { ONE_PRESS } from "../lib/onePress";
-import { problemName, type Problem } from "../lib/repeatGroups";
+import { problemName, type Elsewhere, type Problem } from "../lib/repeatGroups";
 import { REVIEW_ANSWER_HELP, REVIEW_ANSWER_LABEL, REVIEW_REPEAT_OF } from "../lib/terms";
 import BreakableUrl from "./BreakableUrl";
 import { Button } from "./ui";
@@ -84,8 +84,8 @@ export default function ProblemMenu({
   /** The element the reader is on. The list closes when it changes. */
   about: string;
   disabled: boolean;
-  /** The problems on other pages: a slow or failed load is said in the list. */
-  elsewhere: "ready" | "loading" | "failed";
+  /** Which problems on other pages are here: the list says when some are not. */
+  elsewhere: Elsewhere;
   /** Whether a press counts yet (ElementReview). */
   ready: () => boolean;
   onOpen: () => void;
@@ -123,6 +123,8 @@ export default function ProblemMenu({
   const failed =
     elsewhere === "failed" &&
     "Axcess could not load the problems confirmed on other pages. To try again, close this list and open it again.";
+  // Which ones, not how many: a person who misses one can tell if it is that.
+  const older = elsewhere === "some" && "Older problems without repeats are not listed.";
 
   const list = (key: string, heading: string | null, some: Problem[]) =>
     some.length > 0 && (
@@ -232,7 +234,7 @@ export default function ProblemMenu({
       >
         {list("here", others.length > 0 ? "On this page" : null, here)}
         {list("others", "On other pages", others)}
-        {say(waiting || failed || none)}
+        {say(waiting || failed || none || older)}
       </div>
     </div>
   );

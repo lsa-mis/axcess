@@ -11,8 +11,8 @@ import { useHeldInPlace } from "../hooks/useHeldInPlace";
 import { counted } from "../lib/counted";
 import { ONE_PRESS } from "../lib/onePress";
 import {
-  changedOccurrence,
   likeness,
+  occurrenceById,
   occurrenceIds,
   occurrencesOf,
   problemName,
@@ -20,6 +20,7 @@ import {
   problemOf,
   repeatsMoved,
   savesToUndo,
+  type Elsewhere,
   type Problem,
   type ReviewedOccurrence,
   type ReviewElement,
@@ -320,8 +321,8 @@ export default function ElementReview({
   facts: OccurrenceFacts | undefined;
   /** Every confirmed problem of the issue type, the likeliest for this element first. */
   problems: Problem[];
-  /** Those on other pages are still loading, or could not be loaded. */
-  elsewhere: "ready" | "loading" | "failed";
+  /** Which of those on other pages are among them. */
+  elsewhere: Elsewhere;
   onLoadElsewhere: () => void;
   /** The elements a "yes" can include as repeats; none once there is an answer. */
   like: ReviewElement[];
@@ -472,30 +473,26 @@ export default function ElementReview({
   };
 
   /** Run one press: say when its save is slow, and why when it fails. */
-  async function run(failed: string, work: (save: typeof put) => Promise<void>, then?: () => Promise<void>) {
+  async function run(failed: string, work: () => Promise<void>, then?: () => Promise<void>) {
     if (!ready()) return;
     saving.current = true;
-    const save: typeof put = async (...review) => {
-      const slow = window.setTimeout(
-        () =>
-          setOutcome((last) => ({
-            ...last,
-            at: onScreen.current,
-            text: () => "Saving…",
-            error: false,
-            counted: false,
-          })),
-        SLOW_MS,
-      );
-      try {
-        return await put(...review);
-      } finally {
-        window.clearTimeout(slow);
-      }
-    };
+    const slow = window.setTimeout(
+      () =>
+        setOutcome((last) => ({
+          ...last,
+          at: onScreen.current,
+          text: () => "Saving…",
+          error: false,
+          counted: false,
+        })),
+      SLOW_MS,
+    );
     try {
-      // Also after a failure, which can have stored some of it.
-      await work(save).finally(onAnswered);
+      await work().finally(() => {
+        window.clearTimeout(slow);
+        // Also after a failure, which can have stored some of it.
+        onAnswered();
+      });
       await then?.();
       settle();
     } catch (error) {
@@ -555,12 +552,12 @@ export default function ElementReview({
     const since = Date.now();
     return run(
       "Axcess could not save your answer.",
-      async (save) => {
+      async () => {
         // From the press on: the counts can take a second line.
         holdInPlace(button);
         setPressing({ at: element.key, answer: value, of, more: like.length });
         const includes = occurrenceIds(others);
-        const review = await save({
+        const review = await put({
           ...occurrenceIds([element]),
           decision: value,
           notes: text,
@@ -571,7 +568,7 @@ export default function ElementReview({
         // Not what the reader typed meanwhile, which is still to be saved.
         onDraftChange(element.key, (was) => (was?.text === draft?.text ? undefined : was));
         // One that got an answer somewhere else by now has kept it.
-        const changed = new Set(review.changed.map((change) => changedOccurrence(change).key));
+        const changed = new Set(review.changed.map((change) => occurrenceById(change).key));
         const count = 1 + others.filter((one) => occurrencesOf(one).some(({ key }) => changed.has(key))).length;
         const what = !many ? "" : count === 1 ? `element ${index + 1} ` : `${counted(count, "element")} `;
         const moved = itsRepeats(review.changed, value === "repeat");
@@ -613,8 +610,8 @@ export default function ElementReview({
   const undoAnswer = () => {
     const undo = outcome?.undo;
     if (!undo) return;
-    return run("Axcess could not undo your answer.", async (save) => {
-      for (const { pageId: onPage, review } of savesToUndo({ pageId, ...undo })) await save(review, onPage);
+    return run("Axcess could not undo your answer.", async () => {
+      for (const { pageId: onPage, review } of savesToUndo({ pageId, ...undo })) await put(review, onPage);
       if (undo.emptied) onDraftChange(undo.element.key, (was) => was ?? { text: "" });
       setOutcome({ at: undo.element.key, text: () => "Answer undone.", counted: true });
       go(undo.element);
@@ -623,8 +620,8 @@ export default function ElementReview({
   };
 
   const clearAnswer = () =>
-    run("Axcess could not clear your answer.", async (save) => {
-      const { changed } = await save({ ...occurrenceIds([element]), decision: null });
+    run("Axcess could not clear your answer.", async () => {
+      const { changed } = await put({ ...occurrenceIds([element]), decision: null });
       const moved = itsRepeats(changed);
       setOutcome({
         at: element.key,

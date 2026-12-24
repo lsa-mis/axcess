@@ -34,6 +34,10 @@ const movedBy = ({ control, top }: Hold) => control.getBoundingClientRect().top 
  * is not shown has no place, and the page made room for it at the top, over
  * 500px of nothing.
  *
+ * Room that is left then goes once the reader has scrolled past it, where
+ * nobody sees it go. Not at once: at the top of the page everything would move
+ * up, also the button that was just pressed to close the section.
+ *
  * Rejected: empty room right above the control, which is a hole in the middle
  * of the page; the same sections above for every element, some of them with
  * nothing to say; and scrolling alone, which was here first and could do
@@ -73,9 +77,21 @@ export function useHeldInPlace(
     const letGo = () => {
       if (held.current && Math.abs(movedBy(held.current)) >= 1) held.current = null;
     };
+    // At the end of a scroll, not during it: correcting one stops it.
+    const clearRoom = () => {
+      const room = roomAbove.current;
+      if (held.current || !room?.offsetHeight || room.getBoundingClientRect().bottom > 0) return;
+      const top = window.scrollY - room.offsetHeight;
+      room.style.height = "";
+      window.scrollTo({ top, behavior: "instant" });
+    };
     window.addEventListener("scroll", letGo, { passive: true });
-    return () => window.removeEventListener("scroll", letGo);
-  }, []);
+    window.addEventListener("scrollend", clearRoom);
+    return () => {
+      window.removeEventListener("scroll", letGo);
+      window.removeEventListener("scrollend", clearRoom);
+    };
+  }, [roomAbove]);
 
   return (control) => {
     held.current = { control, top: control.getBoundingClientRect().top, until: Date.now() + SETTLES_MS };
