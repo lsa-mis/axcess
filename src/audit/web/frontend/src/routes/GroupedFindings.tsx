@@ -352,7 +352,8 @@ function BulkStatusBar({
         type="button"
         variant="primary"
         onClick={onApply}
-        disabled={mutation.isPending || findingIds.length === 0}
+        busy={mutation.isPending}
+        disabled={findingIds.length === 0}
       >
         {mutation.isPending
           ? "Changing…"

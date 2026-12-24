@@ -463,6 +463,8 @@ merge.
   search of the issues no longer makes those lines disappear.
 - Desktop app on a Mac: the message about a new version can open the steps for
   the first launch.
+- After you change a status, keyboard focus stays on its menu or button. It was
+  lost while the status was saved.
 - Public site: when search does not load, a link to all pages takes its place.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it

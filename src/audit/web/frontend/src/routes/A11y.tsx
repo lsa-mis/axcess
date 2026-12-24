@@ -541,7 +541,7 @@ function StatusCell({
           if (rationale === null) return;
           mutation.mutate({ next: next as FindingStatus, rationale });
         }}
-        disabled={mutation.isPending}
+        busy={mutation.isPending}
         options={STATUS_OPTIONS.map((s) => ({ value: s, label: STATUS_OPTION_LABEL[s] }))}
       />
       {mutation.isError ? (

@@ -288,11 +288,18 @@ export default function FindingDetailRoute() {
                 onChange={(next) => setStatus(next as FindingStatus)}
                 options={STATUSES.map((s) => ({ value: s, label: STATUS_OPTION_LABEL[s] }))}
               />
+              {/* `busy`, not `disabled`, also with nothing new to save. A saved
+                  status makes the button unavailable at once, so it lost focus
+                  each time it did its work, and "Status not changed" after a
+                  cancelled reason was never said (heard with Orca,
+                  2026-12-08). It looks as it did, and Tab now stops on it,
+                  where it says it is not available (SC 2.4.3 Focus Order,
+                  Level A). */}
               <Button
                 variant="primary"
                 size="lg"
                 onClick={() => status && attemptSave(status)}
-                disabled={save.isPending || status === data.status}
+                busy={save.isPending || status === data.status}
               >
                 Save status
               </Button>
