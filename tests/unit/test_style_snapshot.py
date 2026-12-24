@@ -299,9 +299,11 @@ def test_a_redirected_sheet_in_a_circle_is_read_once() -> None:
         }
     )
 
-    text = asyncio.run(ss.SheetCache().get(request, first))  # type: ignore[arg-type]
+    async def run() -> str | None:
+        async with asyncio.timeout(5):
+            return await ss.SheetCache().get(request, first)  # type: ignore[arg-type]
 
-    assert text == "i{color:blue}\np{color:red}"
+    assert asyncio.run(run()) == "i{color:blue}\np{color:red}"
     assert request.calls == [first, last, part]
 
 
