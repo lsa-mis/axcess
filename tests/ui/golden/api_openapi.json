@@ -4155,6 +4155,7 @@
             "title": "Alfa Cant Tell Total",
             "default": 0
           },
+          "ai_unanswered": {"type": "boolean", "title": "Ai Unanswered", "default": false},
           "findings": {
             "items": {"$ref": "#/components/schemas/ProtectedIndexFinding"},
             "type": "array",

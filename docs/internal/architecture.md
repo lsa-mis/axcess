@@ -174,6 +174,9 @@ other checks are described in [Detection pipelines](detection-pipelines.md).
     finding look new.
   - `is_blocked` and `is_excluded` apply the sign-out and delete blocklist and
     the operator's exclusions.
+  - `link_refusal(url, scope)` puts these checks together, and leaves out
+    documents too. The app's own scans and the companion of a hosted sign-in
+    scan both ask it before they open a link.
 - **`robots`** caches robots.txt per origin for an hour. A network error or a
   4xx allows everything, and a 5xx disallows everything. `Crawl-delay` is
   parsed, but nothing calls `crawl_delay()`.

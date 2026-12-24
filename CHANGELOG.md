@@ -744,6 +744,31 @@ merge.
 - Hosted Axcess behind a sign-in proxy: a signed request that changes something
   works once, also when two copies of it arrive at the same moment. Both could
   be accepted.
+- Hosted Axcess behind a sign-in proxy: scans with the helper app start. They
+  stopped before the sign-in window opened, because the helper app refused what
+  the server sent it. Use the same version of Axcess for the server and the helper
+  app: an older helper app still does not start a scan.
+- Hosted Axcess behind a sign-in proxy: a scan no longer opens links that sign out,
+  delete or remove something. It did so as the person who had signed in. It also
+  leaves out links to documents, such as PDF and Word files. A sign-out link or a
+  Word file ended the whole scan. All other scans left these links out already. If
+  the sign-in ends on such a page, the scan starts from the website address instead.
+- Hosted Axcess behind a sign-in proxy: a page that adds an anchor to its own
+  address, such as `#overview` on a page with tabs, no longer ends the whole scan as
+  failed. Links with an anchor, such as `help#contact`, are now followed too.
+- Hosted Axcess behind a sign-in proxy: one page that is too large, or a missing
+  local AI service, no longer ends the whole scan as failed. The scan goes on
+  without it. Axcess keeps a note of the reason, now also for a page that crashed
+  or stopped answering.
+- Hosted Axcess behind a sign-in proxy: a report says what its scan could not
+  check, and so do its redacted summary and the helper app's last message. They
+  give the number of pages for each reason, such as a page that is too large,
+  Alfa that could not run, or no AI help. Before, nothing said that a page was
+  missing.
+- Hosted Axcess behind a sign-in proxy: a problem with WCAG 1.4.10, 1.4.12 or
+  2.4.11 no longer ends the whole scan as failed. For this, update the helper app
+  too. The redacted summary now names 1.4.10 to 1.4.13 and 2.4.11 in its list of
+  manual checks. It called them "Unavailable".
 - Inspector: an occurrence on the whole page (`<html>` or `<body>`, as for
   a missing page language) no longer draws a box around the whole saved
   copy, with its label off the top and the view scrolled to the middle.

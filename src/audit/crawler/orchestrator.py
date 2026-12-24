@@ -89,7 +89,6 @@ from audit.extractor.downloader import (
 from audit.extractor.pipeline import OcrConfig, PageExtractionResult, VlmConfig, process_page
 from audit.html_tree import HTMLParser
 from audit.labels import CLICK_THROUGH, CLICK_THROUGH_STATES
-from audit.linked_files import formats as linked_file_formats
 from audit.linked_files.fetch import FileFetcher
 from audit.linked_files.google import download_with_button
 from audit.linked_files.tracker import DEFAULT_MAX_DOWNLOADS, GoogleFiles, LinkedFileTracker
@@ -2923,6 +2922,16 @@ async def _consider_url(
     ``_queue_sitemap_pages`` queues the ones still not visited once the links
     run out (links first, the sitemap fills in).
     """
+    # a11y-crawler filters at link discovery and again at enqueue; those
+    # are one step here, so the check sits at the single point where a
+    # discovered link becomes a queued job.
+    refused = url_policy.link_refusal(
+        normalized,
+        ctx.scope,
+        allow_subdomains=ctx.config.allow_subdomains,
+        blocked_patterns=ctx.config.blocked_url_patterns,
+        excluded_scopes=ctx.config.excluded_scopes,
+    )
     # A link whose address names a document (a .pdf, .docx, a Google
     # file) is not a page: the crawl does not fetch it. The document
     # check (when on) downloads and checks it in the background, and it
@@ -2932,26 +2941,16 @@ async def _consider_url(
     # An address with no extension that answers with a file's
     # Content-Type is still fetched, and recognised then. The same holds
     # for a document a sitemap lists, so it is not counted as a page found.
-    if linked_file_formats.classify_url(normalized) is not None:
-        log.debug("crawl.link_refused", url=normalized, source=source, reason="document")
+    if refused in ("document", "out_of_scope"):
+        log.debug("crawl.link_refused", url=normalized, source=source, reason=refused)
         return False
-    if not url_policy.is_in_scope(
-        normalized, ctx.scope, allow_subdomains=ctx.config.allow_subdomains
-    ):
-        log.debug("crawl.link_refused", url=normalized, source=source, reason="out_of_scope")
-        return False
-    # a11y-crawler filters at link discovery and again at enqueue; those
-    # are one step here, so the check sits at the single point where a
-    # discovered link becomes a queued job.
-    if url_policy.is_blocked(normalized, ctx.config.blocked_url_patterns) or url_policy.is_excluded(
-        normalized, ctx.config.excluded_scopes
-    ):
+    if refused is not None:
         # Counted here, not only at lease time: a link refused before it
         # is ever queued is the common case (a sign-out control sits in
         # the header of every page), and a summary that reported zero
         # would tell the operator the blocklist had done nothing.
         ctx.summary.pages_skipped_blocked += 1
-        log.info("crawl.link_refused", url=normalized, source=source, reason="blocklist")
+        log.info("crawl.link_refused", url=normalized, source=source, reason=refused)
         known = crawl_coverage.note_known(
             ctx.conn, scan_id=ctx.scan_id, url=normalized, depth=depth, via=via
         )

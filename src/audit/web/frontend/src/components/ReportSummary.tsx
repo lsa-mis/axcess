@@ -5,11 +5,9 @@ import type { IssueRow, ScanDetail } from "../api/types";
 import MethodCoverageLedger, { checksNotRecorded, methodsRan } from "./MethodCoverageLedger";
 import { Card, Disclosure } from "./ui";
 import { cn } from "../lib/cn";
-import { CLICK_THROUGH_STATES_LABEL, unvisitedPagesText } from "../lib/labels";
+import { CLICK_THROUGH_STATES_LABEL, pages, unvisitedPagesText } from "../lib/labels";
 import { SCAN_END_LABEL } from "../lib/terms";
 import { NUMBERS } from "./newScan/copy";
-
-const pages = (n: number) => `${n.toLocaleString()} ${n === 1 ? "page" : "pages"}`;
 
 /**
  * How the scan ended, with the page limit's number when it stopped there:
