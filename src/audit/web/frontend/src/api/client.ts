@@ -8,13 +8,10 @@ import type {
   A11yByRuleResponse,
   A11yDrillFinding,
   A11yRollup,
-  AbilityLabel,
   AlfaCapability,
-  ConformanceLabel,
   ComparisonCategory,
   ComparisonReport,
   SiteHistory,
-  FindingType,
   IssueDetail,
   EvaluationRecord,
   ManualChecksResponse,
@@ -801,33 +798,11 @@ export const api = {
     );
   },
   /**
-   * Unified Issues table, one row per issue across both pipelines.
-   * Filter args are flat strings (comma-separated for the multi-value
-   * ones if we ever need that; today the backend takes single values).
+   * Unified Issues table, one row per issue across both pipelines: every
+   * row, which the screens filter and sort (routes/Issues.tsx). The route's
+   * own filters are for the `axcess` command and AI agents.
    */
-  listIssues: (
-    scanId: number,
-    filters: {
-      // conformance, review_lane and finding_type take one value or a
-      // comma-separated list ("A,AA"); the server splits them.
-      conformance?: ConformanceLabel | "" | (string & {});
-      responsibility?: string;
-      abilities?: AbilityLabel | "";
-      status?: FindingStatus | "";
-      review_lane?: "likely_barrier" | "measured" | "expert_review" | "informational" | "" | (string & {});
-      finding_type?: FindingType | "" | (string & {});
-      q?: string;
-      sort?: string;
-    } = {},
-  ) => {
-    const params = new URLSearchParams();
-    for (const [k, v] of Object.entries(filters)) {
-      if (v) params.set(k, v);
-    }
-    return request<IssuesResponse>(
-      `/api/scans/${scanId}/issues?${params}`,
-    );
-  },
+  listIssues: (scanId: number) => request<IssuesResponse>(`/api/scans/${scanId}/issues`),
   /**
    * Coverage & feature tracker data, what's shipped vs. planned across
    * every detection pipeline. Served from the same source of truth as

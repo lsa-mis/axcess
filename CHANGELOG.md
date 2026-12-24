@@ -549,6 +549,9 @@ merge.
   like the same note everywhere else.
 - Issues and Reports: a filter chosen while the search box was still
   catching up with your typing could be lost. Both are kept now.
+- Issues: a filter or a search now narrows the table at once. On a report
+  with 2,520 pages, the old rows stayed for 2.5 seconds after a filter, and
+  for almost 50 seconds after a typed word.
 - Tabbing to a long table scrolled the page to the table's middle, away from
   its header row. Now its top comes into view, just under the top bar. A
   table that fits the screen is no longer a tab stop of its own, so Tab goes

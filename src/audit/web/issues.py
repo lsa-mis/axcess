@@ -460,6 +460,10 @@ def filter_and_sort(
     scan-wide facet counts can build the projection once and filter twice,
     rather than running the scan-wide grouping queries for each.
 
+    The Issues page has every row and filters them itself by the same rules
+    (``filterRows`` in ``routes/Issues.tsx``), so change the two together;
+    ``tests/ui/test_issue_filter_menu.py`` compares them.
+
     Pure: ``rows`` is not mutated, and each step returns a new list.
     """
     if conformance:
