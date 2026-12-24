@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from audit.crawler.fetcher import FetchError
 from audit.crawler.js_fetcher import JsFetcher
 from audit.crawler.tab_pool import TabPool
 
 APP = "https://app.example.test"
+#: A real page with a password field of its own.
+CHANGE_PASSWORD = f"{APP}/account/change-password"
+#: What can go wrong with a load that says nothing about the tab's sign-in.
+TROUBLES = ["error page", "empty error", "no answer"]
 
 
 @dataclass
@@ -21,7 +27,7 @@ class _Response:
     headers: dict[str, str] = field(default_factory=lambda: {"content-type": "text/html"})
 
 
-@dataclass
+@dataclass(eq=False)
 class _Page:
     goto_calls: list[str] = field(default_factory=list)
     closed: bool = False
@@ -132,18 +138,34 @@ class _SignedInTab(_Page):
 
     signed_in: bool = True
     holds: dict[str, _Hold] = field(default_factory=dict)
+    #: What goes wrong with the tab's first loads (``TROUBLES``).
+    troubles: list[str] = field(default_factory=list)
+    trouble: str | None = None
 
     async def goto(self, url: str, *, timeout: int, wait_until: str) -> _Response | None:
         response = await super().goto(url, timeout=timeout, wait_until=wait_until)
         if url in self.holds:
             self.holds[url].started.set()
             await self.holds[url].may_end.wait()
+        self.trouble = self.troubles.pop(0) if self.troubles else None
+        if self.trouble == "error page":
+            return _Response(url, status=503)
+        if self.trouble == "empty error":  # what Playwright does without content
+            request = SimpleNamespace(is_navigation_request=lambda: True, frame=self.main_frame)
+            for _event, listener in self.listeners:
+                listener(SimpleNamespace(url=url, status=503, headers={}, request=request))
+            raise RuntimeError("net::ERR_HTTP_RESPONSE_CODE_FAILURE")
+        if self.trouble == "no answer":
+            raise TimeoutError("Timeout 30000ms exceeded.")
         return response
 
     async def content(self) -> str:
-        if self.signed_in:
+        if self.trouble:
+            return "<html><title>Error</title><body></body></html>"
+        if self.signed_in and self.url != CHANGE_PASSWORD:
             return await super().content()
-        return '<html><title>Sign in</title><body><input type="password"></body></html>'
+        title = "Change password" if self.signed_in else "Sign in"
+        return f'<html><title>{title}</title><body><input type="password"></body></html>'
 
     async def close(self, *, run_before_unload: bool = False) -> None:
         await super().close()
@@ -232,3 +254,109 @@ async def test_a_sign_in_page_every_tab_shows_is_kept() -> None:
     assert b"Sign in" in result.body
     assert [len(tab.goto_calls) for tab in tabs] == [1, 1, 1], "one load in each tab"
     assert not pool.fell_back and not any(tab.closed for tab in tabs)
+
+
+@pytest.mark.asyncio
+async def test_the_sign_in_page_of_a_tab_the_scan_has_left_is_not_kept() -> None:
+    """Not even when the tab the scan goes on in was asked before.
+
+    "Change password" has a password field, so it looks like a sign-in page in
+    the tab that works too. A signed-out tab is asked next, and is still loading
+    it when the scan falls back.
+    """
+    hold = _Hold()
+    works = _SignedInTab()
+    loading = _SignedInTab(signed_in=False, holds={CHANGE_PASSWORD: hold})
+    fetcher, pool = _with_copies(works, loading, _SignedInTab(signed_in=False))
+
+    async with asyncio.timeout(10):
+        last = asyncio.create_task(fetcher.fetch(CHANGE_PASSWORD))
+        await hold.started.wait()
+        await fetcher.fetch(f"{APP}/page")
+        assert pool.fell_back and not last.done()
+        hold.may_end.set()
+        result = await last
+
+    assert b"Change password" in result.body, "the page as the tab that works shows it"
+    assert works.goto_calls == [CHANGE_PASSWORD, f"{APP}/page", CHANGE_PASSWORD]
+
+
+async def _saved(fetcher: JsFetcher) -> str:
+    """What a scan saves for a page: the real one, a sign-in page or an error."""
+    try:
+        result = await fetcher.fetch(f"{APP}/page")
+    except FetchError:
+        return "no answer"
+    if result.status_code != 200:
+        return "error page" if result.body else "empty error"
+    return "real page" if b"pooled" in result.body else "sign-in page"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trouble", TROUBLES)
+async def test_an_error_does_not_prove_that_a_tab_is_signed_in(trouble: str) -> None:
+    """Or the scan goes on in a signed-out tab, or gives the page up."""
+    signed_out = _SignedInTab(signed_in=False)
+    with_error = _SignedInTab(signed_in=False, troubles=[trouble])
+    works = _SignedInTab()
+    fetcher, pool = _with_copies(signed_out, with_error, works)
+
+    assert await _saved(fetcher) == "real page"
+    assert pool.fell_back and not works.closed
+    assert signed_out.closed and with_error.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("times", [1, 2])
+@pytest.mark.parametrize("trouble", TROUBLES)
+async def test_a_tab_with_an_error_is_asked_once_more_after_the_others(
+    trouble: str, times: int
+) -> None:
+    """It can be the one that works. An error it gives again is the page's own."""
+    works = _SignedInTab(troubles=[trouble] * times)
+    tabs = [_SignedInTab(signed_in=False), works, _SignedInTab(signed_in=False)]
+    fetcher, pool = _with_copies(*tabs)
+
+    assert await _saved(fetcher) == ("real page" if times == 1 else trouble)
+    assert [len(tab.goto_calls) for tab in tabs] == [1, 2, 1]
+    assert pool.fell_back is (times == 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trouble", TROUBLES)
+async def test_an_error_on_the_first_load_is_kept(trouble: str) -> None:
+    """No tab showed a sign-in page, so there is nothing to ask the others."""
+    tabs = [_SignedInTab(troubles=[trouble]), _SignedInTab()]
+    fetcher, _ = _with_copies(*tabs)
+
+    assert await _saved(fetcher) == trouble
+    assert [len(tab.goto_calls) for tab in tabs] == [1, 0]
+
+
+@pytest.mark.asyncio
+async def test_an_extra_load_waits_for_the_request_limit_with_its_tab_in_hand() -> None:
+    """The first load of a page has its turn already (``HostLimiter.throttle``).
+
+    A turn taken while every tab is busy would be spent before the load starts.
+    """
+    home = f"{APP}/home"
+    hold = _Hold()
+    busy = _SignedInTab(signed_in=False, holds={home: hold})
+    other = _SignedInTab(signed_in=False)
+    fetcher, _ = _with_copies(busy, other)
+    turns: list[str] = []
+
+    async def pace(url: str) -> None:
+        turns.append(url)
+
+    async with asyncio.timeout(10):
+        first = asyncio.create_task(fetcher.fetch(home, pace=pace))
+        await hold.started.wait()
+        second = asyncio.create_task(fetcher.fetch(f"{APP}/page", pace=pace))
+        for _ in range(100):  # long enough to load its page and look for another tab
+            await asyncio.sleep(0)
+        assert other.goto_calls == [f"{APP}/page"] and turns == []
+        hold.may_end.set()
+        await asyncio.gather(first, second)
+
+    assert sorted(turns) == [home, f"{APP}/page"], "one turn for each second load"

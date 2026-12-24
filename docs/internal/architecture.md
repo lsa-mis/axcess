@@ -584,9 +584,11 @@ How it works:
    (`audit.crawler.tab_pool`): if one shows the real page, the scan closes
    the other tabs, finishes in that one alone, and writes a note on the
    report ("How this scan ran", `scans.scan_note`); if all show a sign-in
-   page, it is recorded as one. If the site ends the whole sign-in, every
-   tab is signed out and the scan reports its sign-in pages as it always
-   did.
+   page, it is recorded as one. A tab that answers with an error proves
+   nothing, so the next one is asked. Each of these loads waits for the
+   scan's page requests per second (`HostLimiter.pace`). If the site ends
+   the whole sign-in, every tab is signed out and the scan reports its
+   sign-in pages as it always did.
 6. The crawl starts where sign-in landed, and the scope still comes from the
    URL you typed.
 7. When the scan ends, `session.close()` shuts the browsers and deletes the
