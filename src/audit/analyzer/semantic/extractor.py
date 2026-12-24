@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass, field
 
 from audit.extractor.places import Place, Places
-from audit.html_tree import HTMLParser, Node, css_in_turn, find_by_id
+from audit.html_tree import HTMLParser, Node, css_in_turn, find_by_id, link_attribute
 
 # How deep up the ancestor chain we capture context for an element.
 # GenA11y's paper uses 5; the value is in one place so a future tuning
@@ -96,7 +96,7 @@ def extract_links(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> list[
 
     out: list[LinkRecord] = []
     for idx, anchor in enumerate(css_in_turn(tree, *_LINK_SELECTORS)):
-        href_raw = anchor.attributes.get("href")
+        href_raw = link_attribute(anchor, "href")
         if href_raw is None:
             # `<a name="...">` placeholder anchors aren't navigation
             # targets and don't carry SC 2.4.4 obligations.
@@ -117,7 +117,7 @@ def extract_links(body: bytes, *, ancestor_depth: int = ANCESTOR_DEPTH) -> list[
                 accessible_name=name,
                 accessible_name_source=source,
                 aria_label=anchor.attributes.get("aria-label"),
-                title=anchor.attributes.get("title"),
+                title=link_attribute(anchor, "title"),
                 ancestors=_ancestor_texts(anchor, depth=ancestor_depth),
                 snippet=_truncated_html(anchor, limit=_SNIPPET_LIMIT),
             )
@@ -175,7 +175,7 @@ def _accessible_name(node: Node) -> tuple[str, str]:
         if text:
             return text, "svg-title"
 
-    title = node.attributes.get("title")
+    title = link_attribute(node, "title")
     if title and title.strip():
         return _collapse(title), "title"
 
@@ -235,18 +235,11 @@ def _stable_selector(node: Node, ordinal: int) -> str:
 
 
 def _truncated_html(node: Node, *, limit: int) -> str:
-    """Best-effort outerHTML, capped to ``limit`` chars.
+    """The element's outerHTML, capped to ``limit`` chars.
 
     Used in the model prompt and the persisted ``html_snippet`` field.
-    On a page with a ``<frameset>`` the parser can cut a letter in two, and
-    ``node.html`` then raises ``UnicodeDecodeError``. We swallow it and
-    return an empty snippet rather than crash the analyzer: such a page
-    shouldn't lose its links entirely.
     """
-    try:
-        raw = node.html or ""
-    except UnicodeDecodeError:
-        return ""
+    raw = node.html or ""
     if len(raw) <= limit:
         return raw
     return raw[:limit] + "…"

@@ -53,7 +53,7 @@ from audit.crawler.js_fetcher import RenderedPageTooLargeError
 from audit.crawler.render_detect import looks_like_authentication_page
 from audit.extractor.html_images import extract_image_refs
 from audit.extractor.svg_text import find_inline_svg_text
-from audit.html_tree import HTMLParser
+from audit.html_tree import HTMLParser, link_attribute
 from audit.protected.egress import EgressViolation, ProtectedEgressPolicy
 from audit.protected.local_ai import ProtectedLocalOllama
 from audit.protected.models import (
@@ -788,7 +788,7 @@ class _ProtectedBrowserCrawler:
             return ()
         children: list[str] = []
         for anchor in tree.css("a[href]"):
-            href = anchor.attributes.get("href")
+            href = link_attribute(anchor, "href")
             if not href:
                 continue
             try:

@@ -31,7 +31,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 
-from audit.html_tree import HTMLParser, Node, css_in_turn
+from audit.html_tree import HTMLParser, Node, css_in_turn, link_attribute
 
 # location = '…', location.href = '…', location.assign('…'),
 # location.replace('…') and window.open('…'), with a literal address. The
@@ -74,12 +74,11 @@ def discover_links(base_url: str, body: bytes | str) -> list[str]:
 def _addresses(node: Node) -> list[str]:
     out: list[str] = []
     tag = node.tag
-    attrs = node.attributes
     if tag in ("a", "area"):
-        href = attrs.get("href")
+        href = link_attribute(node, "href")
         if href and not href.lower().startswith("javascript:"):
             out.append(href)
-    onclick = attrs.get("onclick")
+    onclick = node.attributes.get("onclick")
     if onclick:
         out.extend(match.group("url") for match in _ONCLICK_URL.finditer(onclick))
     if tag == "form":

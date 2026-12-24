@@ -64,6 +64,12 @@ def test_prepare_marks_each_link_with_the_file_it_reaches() -> None:
     assert "<style>nav{display:none}<\\/style></style></head>" in html
 
 
+def test_prepare_marks_a_link_drawn_in_an_svg() -> None:
+    body = b'<svg><a xlink:href="/files/map.pdf"><text>Map</text></a></svg>'
+    _, counts = hidden_links.prepare(body, "https://a.test/", {FILE: 7}, "")
+    assert counts == {7: 1}
+
+
 def test_prepare_keeps_the_pages_own_doctype() -> None:
     # An older one has a browser lay the page out by older rules, as in the scan.
     old = '<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">'

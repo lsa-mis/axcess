@@ -203,8 +203,8 @@ def _figcaption_for(node: Node) -> str | None:
     while parent is not None:
         if parent.tag == "figure":
             cap = parent.css_first("figcaption")
-            if cap is None:  # selectolax 0.4.7's type hints leave this out
-                return None  # type: ignore[unreachable]
+            if cap is None:
+                return None
             text = (cap.text() or "").strip()
             return text or None
         parent = parent.parent

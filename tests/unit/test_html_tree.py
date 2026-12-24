@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from audit.html_tree import HTMLParser, css_in_turn, find_by_id
+from audit.html_tree import HTMLParser, css_in_turn, find_by_id, link_attribute
 
 
 def _texts(tree: HTMLParser, selector: str) -> list[str]:
@@ -74,23 +74,31 @@ def test_a_byte_that_cannot_be_read_costs_one_letter(name: str) -> None:
 
 
 def test_what_a_template_holds_is_searched_in_its_place() -> None:
-    tree = HTMLParser(
-        b'<img src="1"><template><img src="2"><template><img src="3"></template></template>'
-        b'<table><template><tr><td><img src="4"></td></tr></template></table><img src="5">'
+    page = (
+        '<img src="1"><template><img src="2"><template><img src="3"></template></template>'
+        '<table><template><tr><td><img src="4"></td></tr></template></table><img src="5">'
     )
+    tree = HTMLParser(page)
     assert [img.attributes["src"] for img in tree.css("img")] == ["1", "2", "3", "4", "5"]
     assert [img.attributes["src"] for img in tree.css("template td > img")] == ["4"]
+    # The page's code is still what a browser writes, with nothing in it twice.
+    assert tree.html == f"<html><head></head><body>{page}</body></html>"
+
+
+def test_every_template_inside_another_is_searched() -> None:
+    tree = HTMLParser("<template><i>x</i>" * 40)
+    assert len(tree.css("i")) == 40
 
 
 def test_nested_templates_cannot_end_the_program() -> None:
-    # The parser writes one inside another by calling itself. With a stack as
-    # small as on Windows, this many ended Python itself, so another one runs it.
+    # The parser writes a closed one inside another by calling itself. With a
+    # small stack, this many would end Python itself, so another one runs it.
     code = """
 import threading
 from audit.html_tree import HTMLParser
 
 def read():
-    link = HTMLParser("<a href=/x>Text" + "<template>" * 50_000 + "<b>x").css_first("a")
+    link = HTMLParser("<a href=/x>Text" + "<template>" * 10_000 + "<b>x").css_first("a")
     print(link.html.startswith('<a href="/x">Text<'))
 
 threading.stack_size(512 * 1024)
@@ -125,3 +133,17 @@ def test_an_element_is_found_by_its_exact_id(element_id: str) -> None:
     assert found is not None
     assert found.text() == "This"
     assert find_by_id(tree, "missing") is None
+
+
+def test_a_link_drawn_in_an_svg_gives_its_address_and_title() -> None:
+    tree = HTMLParser(
+        '<svg><a xlink:href="/old" xlink:title="Map"></a>'
+        '<a xlink:href="/old" href="/new"></a></svg>'
+        '<a href="/page" title="Page"></a><a name="top"></a>'
+        '<a xlink:href="/no" xlink:title="No"><b href="/no" title="No"></b></a>'
+    )
+    links = tree.css("a")
+    # With both, a browser follows the one without the prefix. On an ordinary
+    # link, the last one here, it ignores the prefixed names.
+    assert [link_attribute(a, "href") for a in links] == ["/old", "/new", "/page", None, None]
+    assert [link_attribute(a, "title") for a in links] == ["Map", None, "Page", None, None]

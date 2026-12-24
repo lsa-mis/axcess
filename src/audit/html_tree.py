@@ -2,13 +2,13 @@
 
 Import :class:`HTMLParser` and :class:`Node` from here, never from selectolax.
 The engine is Lexbor, which builds the tree a browser builds from the same
-code. selectolax's older engine, Modest, is gone from its version 1.0. This
-keeps the three things Axcess relied on that Lexbor leaves to its caller:
+code. This keeps the four things Axcess relies on that it leaves to its caller:
 
-* a page is read in the encoding it is written in (Lexbor reads only UTF-8);
+* a page is read in the encoding it is written in ("Encodings" below);
 * what a ``<template>`` holds is searched like the rest of the page;
 * matches can be listed selector by selector (:func:`css_in_turn`), the order
-  that the numbers in stored reports count in.
+  that the numbers in stored reports count in;
+* a link in an SVG drawing is read like any other (:func:`link_attribute`).
 """
 
 from __future__ import annotations
@@ -19,17 +19,14 @@ import re
 from selectolax.lexbor import LexborHTMLParser
 from selectolax.lexbor import LexborNode as Node
 
-__all__ = ["HTMLParser", "Node", "css_in_turn", "find_by_id"]
+__all__ = ["HTMLParser", "Node", "css_in_turn", "find_by_id", "link_attribute"]
 
 
 class HTMLParser(LexborHTMLParser):
     """One page's code, as a tree to search."""
 
     def __init__(self, page: bytes | str) -> None:
-        text = _text_of(page) if isinstance(page, bytes) else page
-        if text.lower().count("<template") > _MOST_TEMPLATES:
-            text = _TEMPLATE_TAG.sub(r"<\1x-template", text)
-        super().__init__(text)
+        super().__init__(_text_of(page) if isinstance(page, bytes) else page)
         _open_templates(self)
 
 
@@ -55,19 +52,17 @@ def find_by_id(root: HTMLParser | Node, element_id: str) -> Node | None:
     return root.css_first(f'[id="{quoted}"]')
 
 
-# --------------------------------------------------------------------
-# Templates.
-# --------------------------------------------------------------------
+def link_attribute(link: Node, name: str) -> str | None:
+    """A link's ``href`` or ``title``, which an SVG drawing may write as ``xlink:href``.
 
-# Templates a page may hold. The parser writes out one inside another by
-# calling itself, so a page of about 8,000 nested ones would end the whole
-# program. With more than this, a page's templates become plain elements.
-_MOST_TEMPLATES = 4000
-_TEMPLATE_TAG = re.compile("<(/?)template", re.IGNORECASE)
-
-# How many templates inside one another are opened. Each level doubles what
-# an element's code repeats (see below), so a page cannot ask for many.
-_TEMPLATE_DEPTH = 3
+    On an ordinary link a browser ignores that name, and ``[href]`` does not
+    match it there.
+    """
+    attributes = link.attributes
+    drawn = f"xlink:{name}"
+    if name not in attributes and drawn in attributes and link.css_first(f"[{name}]") == link:
+        return attributes[drawn]
+    return attributes.get(name)
 
 
 def _open_templates(tree: LexborHTMLParser) -> None:
@@ -75,21 +70,26 @@ def _open_templates(tree: LexborHTMLParser) -> None:
 
     The parser keeps it apart, as a browser does. Axcess reads it: a script
     can show it later, a browser shows it at once with ``shadowrootmode``, and
-    the numbers in stored reports count the elements in it. The parser also
-    keeps the part it had, so a template's own code then holds it twice.
+    the numbers in stored reports count the elements in it.
+
+    Open every one. The parser writes out a closed template inside another by
+    calling itself, and thousands of them would end the whole program.
     """
-    for _ in range(_TEMPLATE_DEPTH):
-        closed = [node for node in tree.css("template") if node.first_child is None]
-        if not closed:
-            return
-        for node in closed:
-            code = node.html or ""
-            node.inner_html = code[code.index(">") + 1 : code.rindex("</")]
+    contents = tree.template_fragments()
+    for content in contents:  # The list grows: a template can hold another.
+        contents += content.template_fragments()
+        if (template := content.parent) is not None:
+            for child in content.iter(include_text=True):
+                template.insert_child(child, move=True)
 
 
 # --------------------------------------------------------------------
 # Encodings.
 # --------------------------------------------------------------------
+
+# selectolax can look for a page's encoding itself (``encoding=True``). That
+# reads only the first 1,024 bytes, garbles a page the scan saved as UTF-8 with
+# an older ``<meta>`` tag, and lets a page pick any of Python's codecs.
 
 _MARKS = {
     codecs.BOM_UTF8: "utf-8-sig",

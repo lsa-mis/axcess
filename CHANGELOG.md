@@ -434,6 +434,10 @@ merge.
 
 ### Fixed
 
+- AI review: a form field that must be filled in is now given to the AI model
+  as required, however the page writes it. The most common way was missed.
+- Pages in the older Japanese encodings Shift_JIS and ISO-2022-JP are now read
+  with the right letters.
 - The address of an image is now the one its own page has for it, on every
   screen and in every export. Axcess keeps a file that several sites share
   once, so it used to give the address where a scan first found it, often on

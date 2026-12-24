@@ -2814,8 +2814,8 @@ def _extract_title(body: bytes) -> str | None:
     except Exception:  # selectolax can raise on exotic inputs
         return None
     node = tree.css_first("title")
-    if node is None:  # selectolax 0.4.7's type hints leave this out
-        return None  # type: ignore[unreachable]
+    if node is None:
+        return None
     text = (node.text() or "").strip()
     return text or None
 

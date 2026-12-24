@@ -154,7 +154,7 @@ them.
 | --- | --- | --- | --- |
 | `playwright` | Drives the scan browser, and decides its Chromium version (item 1) | 1.58.0 | 1.65.3 |
 | `httpx` | Downloads pages, images and documents | 0.28.1 | 0.29.0 |
-| `selectolax` | Reads page code (HTML) | 0.4.7 | 1.0.2 (major) |
+| `selectolax` | Reads page code (HTML) | 1.0.2 | Up to date |
 | `beautifulsoup4` | Reads the page code of one occurrence, for AI suggestions | 4.14.3 | 4.15.0 |
 | `pillow` | Opens images | 13.0.0 | Up to date |
 | `pytesseract` | Hands images to Tesseract, which reads the text in them | 0.3.13 | Up to date |
@@ -398,5 +398,6 @@ and `@types/sarif` 2.1.7, `colorjs.io` 0.6.1, `fsevents` 2.3.2, `playwright-core
 
 | Date | What was checked | What changed |
 | --- | --- | --- |
+| 24 December 2026 | `selectolax` only | Upgraded from 0.4.7 to 1.0.2, a major version. It dropped the engine Axcess used, so pages are now read in one place, `src/audit/html_tree.py`. |
 | 23 December 2026 | Every package in the six lock files, against the OSV and npm advisory lists. The programs outside them, by hand. | This file started. The same day, on `manual-review-pills`: seven packages upgraded (f2bbc8a9), and Electron (baf73b86). |
 | 4 December 2026 | Finding H5 of the OWASP review | Seven packages upgraded, among them Pillow and Starlette. The CI check and Dependabot's settings added (da7c1130). |
