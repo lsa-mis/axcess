@@ -584,7 +584,7 @@ named under [Measured](#measured) that are not yet trusted. The
 [form error check](#form-error-check)'s clear failures are
 [Mostly sure](#mostly-sure), and its unclear ones Not sure. The
 [motion check](#motion-check) marks a video Not sure when it cannot tell
-whether a button pauses it.
+whether a button pauses it, or whether the video starts by itself.
 
 ### Motion check
 
@@ -592,6 +592,8 @@ A check for video that plays by itself, and for scrolling text (marquee), with
 no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
 **Check motion and animation**.
 
+- A video starts by itself when its page code says so (`autoplay`), or when a
+  script starts it before anyone presses a key or scrolls.
 - A video with a pause button is not reported. The button must say pause or
   stop, and people must be able to see it and reach it with the Tab key. It
   must be on or beside the video, or linked to it in the page code
@@ -600,15 +602,19 @@ no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
 - Sometimes something else on the page may pause the video. Then the result is
   marked [Not sure](#not-sure) and names it. For example, the Tab key does not
   reach it, or its name does not say pause. Press it to find out.
+- Sometimes a video is first found playing after Axcess has moved through the
+  page for its other checks, such as the keyboard check. That may have started
+  it, so the result is marked Not sure. Open the page, and see whether the
+  video starts when nobody asks for it.
 - Scrolling text is marked [For information](#for-information), because Axcess
   does not measure how long it moves. Check it yourself.
 - It does not look for flashing. Content that flashes more than three times in
   a second can cause a seizure (WCAG 2.3.1), so check for it yourself.
-- It misses other movement, such as a carousel, an animated picture (GIF), an
-  embedded YouTube video, or a video that a script starts.
-- It misses a silent video further down a page. The browser plays one only
-  while it is in view, and the check looks at the page from its top. Scroll
-  down and look for yourself.
+- It misses other movement, such as a carousel, an animated picture (GIF), or an
+  embedded YouTube video.
+- It misses a video further down a page that starts only when you scroll to it,
+  as most silent ones do. The check looks at the page from its top. Scroll down
+  and look for yourself.
 - It misses most sound that plays by itself (WCAG 1.4.2), because the scan's
   browser blocks sound until a page gets a key press or a click.
   [axe-core](#axe-core) looks for it in the page code.

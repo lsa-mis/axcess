@@ -138,11 +138,11 @@ button, both in a real browser, so it is measured on its own too.
 run on request with `make real-pages`; AGENTS.md, "real pages first"). A scan
 opens each page with the checks that run before the motion check, and a
 screenshot of each video was looked at. On 2026-12-24, 14 scored videos on 13
-sites:
+sites, before the check looked at videos that a script starts:
 
 | Videos | Reported as a failure | Not reported |
 | --- | --- | --- |
-| 9 with no way to pause them | 7 | 2: a script starts them, and the check looks only at a video with `autoplay` |
+| 9 with no way to pause them | 7 | 2: a script starts them, and the check looked only at a video with `autoplay` |
 | 5 with a working pause button | 0 | 5: the check found the button of 3. A script starts the other 2, so it did not look at them |
 
 So precision is 100% (7 of 7) and recall 78% (7 of 9). An outside source says
@@ -157,6 +157,11 @@ Before that day the check reported every video it looked at as a failure, the 3
 with a working button too. It also lost a video at the top of a long page,
 because the keyboard check, which runs first, leaves the page scrolled down.
 
+The check now also judges a video that a script starts. On saved copies of
+those four pages, with no visit and with the checks in a scan's order, it
+reports the 2 that fail and finds the button of the other 2. The live pages
+have not been scanned with it yet, so the numbers above are the old check's.
+
 Small and not independent. The rules for what counts as a pause button were
 made from these same pages, by the developer's agent, not by experts. The 3
 buttons it found are on 2 sites. With 7 reports, the false-discovery rate could
@@ -164,7 +169,7 @@ still be as high as 35% (95% upper bound). The set has no video with sound and
 none further down a page, where the check does not see it.
 
 Second, as regression tests only: `tests/integration/test_pause_control.py` runs
-the button finder on 15 cut-down copies of real pages and on 34 pages we wrote.
+the button finder on 15 cut-down copies of real pages and on 38 pages we wrote.
 
 The efficiency and scale gates exercise the durable local evidence path:
 SQLite writes followed by the same unified issue projection used by the report

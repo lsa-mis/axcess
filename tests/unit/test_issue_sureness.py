@@ -127,7 +127,8 @@ def test_each_measured_rule_lands_in_measured(
     [
         ("semantic", "semantic:2.4.4", "failed"),
         ("visual", "visual-meaningful-sequence", "failed"),
-        # Measured playing, beside a control that only a press can judge.
+        # Measured playing, beside a control that only a press can judge, or
+        # started, maybe, by the scan's own keys.
         ("visual", visual_base.RULE_MOTION_UNCLEAR, "failed"),
         ("visual", visual_base.RULE_AUTOPLAY_AUDIO_UNCLEAR, "failed"),
         ("protected_image", "protected-image-of-text", "failed"),
@@ -172,7 +173,10 @@ def test_no_button_and_an_unclear_button_are_two_issues(
     rows = {row.issue_key: row for row in issues_mod.list_issues(tmp_db, scan_id)}
     sure, not_sure = rows[f"visual:{clear}"], rows[f"visual:{unclear}"]
     assert not_sure.title == visual_base.UNCLEAR_TITLES[unclear] != sure.title
-    assert "A person presses it" in not_sure.evidence_summary
+    # Both reasons for it, and that a person settles them.
+    assert "whether a control on the page stops it" in not_sure.evidence_summary
+    assert "whether it starts when nobody asks for it" in not_sure.evidence_summary
+    assert "what a person does to find out" in not_sure.evidence_summary
     assert not_sure.fix_steps == sure.fix_steps
 
 

@@ -21,7 +21,9 @@ that did it right was reported as a failure.
                  control that shows only under the mouse
   ``subject``    its name or its place says that it stops something else, or does
                  not say what (olympicfoods.co.uk has "Pause slideshow" on the
-                 same background video)
+                 same background video). A name that holds the video's own does
+                 say it: "Pause the product walkthrough" is for the video that
+                 github.com names "Product walkthrough" for screen readers.
   ``other``      another moving video is nearer to it
   ``name``       it is on or beside the video and has no name, or a name such
                  as "Play" that does not say it can pause
@@ -77,6 +79,16 @@ PAUSE_CONTROL_JS = r"""
   const BARE = ['play', 'toggle', 'and', 'or', 'the', 'this', 'button'];
   const aboutVideo = name => VIDEO.test(name) || name.toLowerCase().split(/[^\p{L}]+/u)
     .every(word => !word || BARE.includes(word) || STOPS.test(word));
+  // The name a page gives the media itself. Not its text, which is for browsers
+  // that cannot play it.
+  const titleOf = media => squash(byIds(media, media.getAttribute('aria-labelledby'))
+      .map(n => n.textContent).join(' ')) ||
+    squash(media.getAttribute('aria-label')) || squash(media.getAttribute('title'));
+  const words = s => ` ${s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `;
+  const saysItsName = (says, media) => {
+    const title = words(titleOf(media));
+    return title.trim() !== '' && words(says).includes(title);
+  };
   // A button that starts and stops can keep one name, whatever the video does.
   // "Toggle navigation" is a menu.
   const MAY_STOP = new RegExp('(^|[^a-z])((auto)?play|playback|resume)([^a-z]|$)|^toggle$|' +
@@ -165,6 +177,7 @@ PAUSE_CONTROL_JS = r"""
     const says = name + ' ' + (el.getAttribute('title') || '');
     const isAudio = media.tagName === 'AUDIO';
     const stops = STOPS.test(says) || (isAudio && SILENCES.test(says));
+    const named = saysItsName(says, media);
     const face = faces(el).find(seen);
     if (targets.includes(media) && stops) {
       return !face ? 'hidden' : reachable(el) ? null : 'keyboard';
@@ -189,9 +202,9 @@ PAUSE_CONTROL_JS = r"""
       }
       if (!face) return 'hidden';
       if (!reachable(el)) return 'keyboard';
-      if (!aboutVideo(name)) return 'subject';
+      if (!named && !aboutVideo(name)) return 'subject';
       // "Pause" alone, on a slideshow that lies over the video, is the slideshow's.
-      if (!VIDEO.test(says) && above(el).some(n => n.matches(SHOW))) return 'subject';
+      if (!named && !VIDEO.test(says) && above(el).some(n => n.matches(SHOW))) return 'subject';
       const here = steps(el, media), room = gap(media, face);
       return others.some(m => {
         const there = steps(el, m);
@@ -202,7 +215,7 @@ PAUSE_CONTROL_JS = r"""
     }
     // Far from this video, a name must say what it stops, and no other video may
     // be beside it.
-    return stops && VIDEO.test(says) && !others.some(m => gap(m, face || el) <= NEAR)
+    return stops && (named || VIDEO.test(says)) && !others.some(m => gap(m, face || el) <= NEAR)
       ? 'elsewhere' : undefined;
   };
   const pauseControl = (media, others, everyMedia, controls) => {
@@ -236,9 +249,14 @@ _WHY = {
 }
 
 
+def thing_of(kind: str) -> str:
+    """What to call it in a sentence: "video" or "sound"."""
+    return "sound" if kind == "audio" else kind
+
+
 def what_was_found(kind: str, control: dict[str, Any]) -> str:
     """What may stop this video or sound, and what a person does to find out."""
-    thing = "sound" if kind == "audio" else kind
+    thing = thing_of(kind)
     name = str(control.get("name") or "").strip()
     it = f"A control named \u201c{name}\u201d" if name else "A control with no name"
     why = "{it} is on or beside the {thing}."

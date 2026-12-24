@@ -233,9 +233,13 @@ export const SWITCHES = {
   // away, because the switch's name still suggests it and a wrong guess can
   // hurt someone (AGENTS.md, Interface language rule 4: never drop a safety
   // fact); and a list of every movement it misses, too long to be read. The
-  // two examples are the ones many sites have. Video further down a page is
-  // named because it looks as if it is covered: the browser plays a silent
-  // video only while it is in view, and the check looks at the page's top.
+  // two examples are the ones many sites have. Video that starts only when you
+  // scroll to it is named because it looks as if it is covered: the check looks
+  // at the page from its top. Most silent video further down a page is like
+  // that, because the browser holds it until it is in view.
+  // Rejected: "(autoplay)" after "plays by itself", the words until 2026-12-24.
+  // The check also finds a video that a script starts, and its page code does
+  // not say autoplay.
   // "That the keyboard can reach" is the button the check looks for
   // (analyzer/visual/pause_control.py). One that only a mouse can press does
   // not count, because WCAG 2.2 SC 2.1.1 Keyboard, Level A, asks for more. The
@@ -254,7 +258,7 @@ export const SWITCHES = {
   motion: {
     label: "Check motion and animation",
     hint:
-      "Finds video that plays by itself (autoplay) with no pause button that the keyboard can reach, and scrolling text (marquee). It does not press the button, so check that it works. It does not look for flashing, which can cause seizures. It also misses other movement, such as a carousel or an embedded YouTube video, and video further down a page. Check those yourself. With the vision model on, it also compares the reading order on screen with the page code.",
+      "Finds video that plays by itself with no pause button that the keyboard can reach, and scrolling text (marquee). It does not press the button, so check that it works. It does not look for flashing, which can cause seizures. It also misses other movement, such as a carousel or an embedded YouTube video, and video that starts only when you scroll to it. Check those yourself. With the vision model on, it also compares the reading order on screen with the page code.",
   },
   static_only: {
     label: "Fast scan",

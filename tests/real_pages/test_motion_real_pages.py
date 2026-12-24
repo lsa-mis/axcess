@@ -118,22 +118,25 @@ async def _scan(conn: sqlite3.Connection, video: RealVideo) -> dict[str, Any]:
     row |= {"predicted": "not found", "why": "", "control": ""}
     original = probe.moving_content
 
-    async def moving_content(page: Any) -> list[dict[str, Any]]:
-        items = await original(page)
+    async def moving_content(page: Any, playing: Any = None) -> list[dict[str, Any]]:
+        items = await original(page, playing)
         found = await page.evaluate(_WHICH, [video.selector, [i["selector"] for i in items]])
         if found is None:
             return items
         await page.screenshot(path=_OUT / f"motion-{video.id}.png")
+        row["starts"] = "autoplay" if found["autoplay"] else "script"
         if found["item"] < 0:
-            script = "a script starts it, so the check does not look at it"
-            row.update(predicted="nothing", why="it did not move" if found["autoplay"] else script)
+            row.update(predicted="nothing", why="it did not move for long enough")
             return items
-        control = items[found["item"]].get("control") or {}
+        item = items[found["item"]]
+        control = item["control"]
         row.update(
             predicted=_SAYS[control["answer"]],
             why=control.get("why", ""),
             control=control.get("name", ""),
         )
+        if row["predicted"] == "fail" and not item["by_itself"]:
+            row.update(predicted="unclear", why="a check may have started it")
         return items
 
     probe.moving_content = moving_content

@@ -8,12 +8,15 @@ extraction path uses Playwright with a fake provider returning canned JSON.
 from __future__ import annotations
 
 import base64
+import io
+import wave
 from pathlib import Path
 from typing import Any
 
 import pytest
 import pytest_asyncio
 
+from audit.analyzer.focus.probe import FocusProbe
 from audit.analyzer.keyboard import KeyboardProbe
 from audit.analyzer.ollama_base import OllamaError
 from audit.analyzer.visual import VisualProbe
@@ -25,6 +28,7 @@ from audit.analyzer.visual.base import (
     RULE_MOTION_UNCLEAR,
     VisualFinding,
 )
+from audit.crawler.js_fetcher import JsFetcher
 
 
 class _FakeVision:
@@ -309,6 +313,136 @@ async def test_a_video_is_found_after_the_keyboard_check_left_it_behind(  # type
     assert found.rule_id == RULE_MOTION_NO_PAUSE
     # The checks that come next find the page as they did before.
     assert await page.evaluate(where) == before
+
+
+# Many sites start a video with a script, and its code has no autoplay to see. Until
+# 2026-12-24 the check did not look at one: maversystem.com, whose own statement says
+# that the video cannot be paused, got no result.
+_IN_VIEW = "new IntersectionObserver(([seen]) => { if (seen.isIntersecting) media.play() })"
+_STARTS = {
+    "as it loads": "media.play()",  # maversystem.com, studentsunionucl.org, nasa.gov
+    "in view": f"{_IN_VIEW}.observe(media)",  # github.com
+    "with a key": "addEventListener('keydown', () => media.play(), {once: true})",
+}
+
+
+def _started_by_script(tag: str, starts: str, *, top: int = 0, button: str = "") -> str:
+    """A page that is long enough for the keyboard check to scroll."""
+    clip = _clip(tag, "tide-gauge.webm" if tag == "video" else "harbor-chime.wav")
+    muted = "muted playsinline" if tag == "video" else ""
+    links = "".join(f'<p style="margin:90px"><a href="#{n}">Show {n}</a></p>' for n in range(30))
+    return f"""<!doctype html><html lang=en><title>A video</title><body style="margin:0">
+        <div style="height:{top}px"></div>
+        <{tag} loop {muted} src="{clip}" style="width:400px;height:200px"></{tag}>{button}
+        {links}<script>const media = document.querySelector('{tag}'); {_STARTS[starts]};</script>
+        </body></html>"""
+
+
+@pytest.mark.parametrize(
+    ("tag", "starts", "button", "expected"),
+    [
+        ("video", "as it loads", "", RULE_MOTION_NO_PAUSE),
+        ("video", "in view", "", RULE_MOTION_NO_PAUSE),
+        ("video", "as it loads", "<button>Pause video</button>", None),
+        # Nobody asked for these. A visitor's own first key would start them too, or it
+        # was only the scan's: a person has to look.
+        ("video", "with a key", "", RULE_MOTION_UNCLEAR),
+        ("audio", "with a key", "", RULE_AUTOPLAY_AUDIO_UNCLEAR),
+        ("video", "with a key", "<button>Pause video</button>", None),
+    ],
+)
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_scan_judges_media_that_a_script_starts(  # type: ignore[no-untyped-def]
+    browser, tag: str, starts: str, button: str, expected: str | None
+) -> None:
+    """In the order of a scan: the keyboard and the focus check act on the page first."""
+    context = await browser.new_context(viewport={"width": 1440, "height": 900})
+
+    async def answer(route: Any) -> None:
+        await route.fulfill(
+            content_type="text/html", body=_started_by_script(tag, starts, button=button)
+        )
+
+    try:
+        await context.route("**/*", answer)
+        fetcher = JsFetcher(
+            user_agent="test",
+            shared_context=context,
+            keyboard_probe=KeyboardProbe(max_focusable=10),
+            focus_probe=FocusProbe(),
+            visual_probe=VisualProbe(),
+        )
+        found = (await fetcher.fetch("http://page.test/")).visual_findings
+    finally:
+        await context.close()
+    assert [f.rule_id for f in found] == ([expected] if expected else [])
+    thing = "video" if tag == "video" else "sound"
+    for finding in found:
+        assert finding.failure_summary.startswith("Runtime playback measurement:")
+        assert (f"see whether the {thing} starts when nobody asks for it" in str(finding)) == (
+            starts == "with a key"
+        )
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_video_that_a_check_started_is_not_reported(page) -> None:  # type: ignore[no-untyped-def]
+    """github.com has a second video, further down, that plays once it is in view. The
+    keyboard check scrolls to it, and it plays on after the page is back at its top."""
+    await page.set_content(_started_by_script("video", "in view", top=2000))
+    probe = VisualProbe()
+    playing = await probe.what_plays(page)
+    await KeyboardProbe(max_focusable=10).run(page)
+    where = "() => [document.querySelector('video').paused, scrollY > 2500]"
+    assert await page.evaluate(where) == [False, True]
+    assert (await probe.run(page, playing)).findings == []
+    # Without the note, it would be one that started by itself.
+    assert [f.rule_id for f in (await probe.run(page)).findings] == [RULE_MOTION_NO_PAUSE]
+
+
+@pytest.mark.parametrize(("seconds", "expected"), [(5, []), (6, [RULE_MOTION_NO_PAUSE])])
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_clip_that_a_script_plays_once_may_last_five_seconds(  # type: ignore[no-untyped-def]
+    page, seconds: int, expected: list[str]
+) -> None:
+    """apple.com's home page plays one of five seconds, and WCAG 2.2.2 allows that."""
+    file = io.BytesIO()
+    with wave.open(file, "wb") as sound:  # Silence of the right length, with no file to keep.
+        sound.setnchannels(1)
+        sound.setsampwidth(1)
+        sound.setframerate(8000)
+        sound.writeframes(b"\x80" * 8000 * seconds)
+    clip = f"data:audio/wav;base64,{base64.b64encode(file.getvalue()).decode()}"
+    await page.set_content(
+        f"""<!doctype html><html lang=en><body>
+        <video muted src="{clip}" style="width:400px;height:200px"></video>
+        <script>document.querySelector('video').play()</script></body></html>"""
+    )
+    await page.wait_for_function("() => document.querySelector('video').currentTime > 0")
+    found = (await VisualProbe().run(page)).findings
+    assert [f.rule_id for f in found] == expected
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_page_that_moved_on_has_nothing_noted(page) -> None:  # type: ignore[no-untyped-def]
+    """It loaded another document after the note was taken. Whether its video started by
+    itself is not known, so a person has to look."""
+    probe = VisualProbe()
+    playing = await probe.what_plays(page)
+    await page.goto("about:blank")
+    await page.set_content(_started_by_script("video", "as it loads"))
+    await page.wait_for_function("() => document.querySelector('video').currentTime > 0")
+    result = await probe.run(page, playing)
+    assert result.motion_checked
+    assert [f.rule_id for f in result.findings] == [RULE_MOTION_UNCLEAR]
+
+
+@pytest.mark.asyncio
+async def test_a_page_that_cannot_say_what_plays_stops_nothing() -> None:
+    class _BrokenPage:
+        async def evaluate_handle(self, _script: str) -> object:
+            raise RuntimeError("the page went away")
+
+    assert await VisualProbe().what_plays(_BrokenPage()) == []  # type: ignore[arg-type]
 
 
 class _RuntimeMediaPage:

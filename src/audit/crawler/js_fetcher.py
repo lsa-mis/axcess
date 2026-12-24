@@ -935,6 +935,17 @@ class JsFetcher:
                 with live_progress.check("markup"):
                     markup_findings = await self._markup_probe.run(page)
                 markup_check_ran = True
+            # The next two checks move through the page as a person with a
+            # keyboard does, and a page can start a video because of that. So
+            # the motion check, which comes after them, has to know which ones
+            # were already playing: those started by themselves.
+            playing = None
+            if (
+                self._visual_probe is not None
+                and 200 <= status < 300
+                and "text/html" in headers.get("content-type", "text/html")
+            ):
+                playing = await self._visual_probe.what_plays(page)
             # Keyboard probe (SC 2.1.2) runs *after* axe because it
             # presses keys and alters focus, axe needs a quiet DOM.
             # Same gating as axe (success page, HTML content). Probe
@@ -969,7 +980,7 @@ class JsFetcher:
                 and "text/html" in headers.get("content-type", "text/html")
             ):
                 with live_progress.check("visual"):
-                    visual = await self._visual_probe.run(page)
+                    visual = await self._visual_probe.run(page, playing)
 
             if self._capture_screenshots:
                 # A sign-in scan's tab may have had such a page before this one.

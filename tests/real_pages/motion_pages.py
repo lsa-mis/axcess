@@ -50,7 +50,7 @@ class RealVideo:
 
 
 _LOOKED = "Every control and Tab stop on the page was looked at; none stops it."
-_BY_SCRIPT = " A script starts it (no autoplay attribute), so the check does not look at it."
+_BY_SCRIPT = " A script starts it (no autoplay attribute)."
 
 PAGES: list[RealVideo] = [
     # ------------------------------------------------------------- fail

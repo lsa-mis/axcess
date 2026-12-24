@@ -666,6 +666,10 @@ merge.
   and Axcess cannot tell, the result is now marked Not sure and names it. For
   example, a pause button that works with the mouse, but that the Tab key does
   not reach.
+- Motion check: it now finds a video that a script starts. Many sites start
+  the video at the top of a page that way, and the page code says nothing about
+  it, so the check did not look at one. When only a key press or scrolling by
+  Axcess may have started the video, the result is marked Not sure and says so.
 - Motion check: a video at the top of a long page is no longer missed. The
   keyboard check runs first and leaves the page scrolled down, and the browser
   stops a silent video that is out of view. The check now looks from the top.

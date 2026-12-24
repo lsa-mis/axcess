@@ -8645,15 +8645,18 @@ semantic_criteria:
     wcag_level: "A"
     abilities_affected: [vision, hearing, cognition]
     what_happening: >-
-      The motion and reading-order check looks at audio set to start by itself
-      (<code>&lt;audio autoplay&gt;</code>). It reports the audio when it is
-      really playing, is not muted, and lasts more than 3 seconds or has no
-      set end. The audio has no <code>controls</code> attribute, and Axcess
-      found no stop button for it. That is a button people can see and reach
-      with the Tab key, linked to the audio with <code>aria-controls</code>.
-      Its name must include a word such as pause, stop, mute, sound or
-      volume. If something else on the page may stop the audio, the
-      occurrence names it. Axcess does not press it, so a person must.
+      The motion and reading-order check looks at audio that starts by
+      itself, because the page code says so (<code>&lt;audio
+      autoplay&gt;</code>) or because a script starts it. It reports the
+      audio when it is really playing, is not muted, and lasts more than 3
+      seconds or has no set end. The audio has no <code>controls</code>
+      attribute, and Axcess found no stop button for it. That is a button
+      people can see and reach with the Tab key, linked to the audio with
+      <code>aria-controls</code>. Its name must include a word such as pause,
+      stop, mute, sound or volume. If something else on the page may stop the
+      audio, the occurrence names it. Axcess does not press it, so a person
+      must. If Axcess may have started the audio itself, by moving through the
+      page for its other checks, the occurrence says so.
     why_matters: >-
       Sound that starts by itself can drown out a screen reader's speech, so
       screen reader users may not hear the page. This is worse for people who
@@ -8664,8 +8667,8 @@ semantic_criteria:
     effort: under_15m
     fix_steps:
       - >-
-        Best: remove <code>autoplay</code> and let people start the sound, for
-        example <code>&lt;audio controls
+        Best: remove <code>autoplay</code>, or the script that starts the
+        sound, and let people start it, for example <code>&lt;audio controls
         src="intro.mp3"&gt;&lt;/audio&gt;</code>.
       - >-
         If the sound must start by itself, keep it under 3 seconds. Or put a
@@ -8677,8 +8680,9 @@ semantic_criteria:
     fix_options:
       - label: "Play sound only when people ask"
         approach: >-
-          Remove autoplay and show a play button or the browser's own
-          controls, so sound starts only when someone chooses it.
+          Remove autoplay, or the script that starts the sound. Show a play
+          button or the browser's own controls, so sound starts only when
+          someone chooses it.
         watch_out: >-
           Browsers often block sound that starts by itself anyway, so a page
           that depends on autoplay may be silent for some people. A play
@@ -8704,8 +8708,8 @@ semantic_criteria:
       and lasts more than 3 seconds, find its control with the keyboard. Check
       that it can pause or stop the sound, or turn it down separately from the
       computer's volume. It should be easy to reach, such as near the start of
-      the page. Also check sound from videos and scripts, which this check
-      does not cover.
+      the page. Also check sound from videos, and sound that a script plays
+      with no audio element in the page code. This check does not cover them.
     verify_automated: >-
       Scan again with Check motion and animation turned on, and see if the
       audio is still found.
@@ -8722,14 +8726,17 @@ semantic_criteria:
     abilities_affected: [cognition, vision]
     what_happening: >-
       The motion and reading-order check reports two kinds of moving content.
-      The first is a visible video set to start by itself (<code>&lt;video
-      autoplay&gt;</code>) that Axcess measured playing. It lasts more than 5
+      The first is a visible video that Axcess measured playing and that
+      starts by itself, because the page code says so (<code>&lt;video
+      autoplay&gt;</code>) or because a script starts it. It lasts more than 5
       seconds or has no set end. It has no <code>controls</code> attribute,
       and Axcess found no pause button for it. That is a button named pause
       or stop that people can see and reach with the Tab key. It must be on
       or beside the video, or linked to it with <code>aria-controls</code>.
       If something else on the page may pause the video, the occurrence names
-      it. Axcess does not press it, so a person must. The second is any
+      it. Axcess does not press it, so a person must. If Axcess may have
+      started the video itself, by moving through the page for its other
+      checks, the occurrence says so. The second is any
       <code>&lt;marquee&gt;</code> (scrolling text). A person must check how
       long it moves and whether it has a control.
     why_matters: >-
@@ -8754,7 +8761,7 @@ semantic_criteria:
       - >-
         Or show the browser's own video controls by adding the
         <code>controls</code> attribute. Or do not start the video by itself:
-        remove <code>autoplay</code>.
+        remove <code>autoplay</code>, or the script that starts it.
       - >-
         Replace a <code>&lt;marquee&gt;</code> with text that does not move,
         or give it a pause button.
@@ -8780,8 +8787,9 @@ semantic_criteria:
           it.
       - label: "Do not play the motion by itself"
         approach: >-
-          Remove autoplay, so the video plays only when someone starts it. Or
-          make the motion stop within 5 seconds.
+          Remove autoplay, or the script that starts the video, so it plays
+          only when someone starts it. Or make the motion stop within 5
+          seconds.
         watch_out: >-
           A short clip set to repeat (loop) keeps moving, so it still needs a
           pause control. Axcess reads only the clip's length, so it does not
@@ -8793,8 +8801,8 @@ semantic_criteria:
       you start it again. It is not a problem if nothing else is shown with
       the motion, or if the motion is essential to the activity. Look for other
       motion too. Axcess does not check animations made with CSS, carousels,
-      animated GIFs, videos started by a script, or a silent video further down
-      the page.
+      animated GIFs, or a video further down the page that starts only when you
+      scroll to it.
     verify_automated: >-
       Scan again with Check motion and animation turned on, and see if the
       video or marquee is still found.

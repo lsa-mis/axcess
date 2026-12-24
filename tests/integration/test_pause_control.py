@@ -152,7 +152,7 @@ LEHIGH = f"""
 NASA = f"""
 <figure class="hds-media-inner hds-media-ratio-cover hds-background-video is-playing"
   style="position:relative;width:608px;height:342px;margin:80px auto">
-  <video class="hds-video-background" autoplay loop muted playsinline preload="metadata"
+  <video class="hds-video-background" alt loop muted playsinline preload="metadata"
     style="{FILL}"></video>
   <button type="button" class="hds-background-video__toggle" aria-pressed="true"
     aria-label="Pause background video"
@@ -180,10 +180,12 @@ DEARBORN = f"""
 """
 
 # Two videos of one page. The first has a row of controls 37 pixels under it, and
-# a button that does not say "video". The second shows its button under the mouse.
+# a button that says the video's own name, which only screen readers get. The second
+# shows its button under the mouse.
 GITHUB = f"""
+<h2 id="_R_95_" class="visually-hidden" style="{HIDDEN_TEXT}">Product walkthrough</h2>
 <div class="Product__media" style="position:relative;width:1138px;margin:0 auto;height:880px">
-  <video class="HeroSequence__video" autoplay muted playsinline
+  <video class="HeroSequence__video" aria-labelledby="_R_95_" muted playsinline
     style="position:absolute;top:0;width:1138px;height:767px"></video>
   <div class="HeroPagination" style="position:absolute;top:804px;left:130px">
     <button type="button" class="HeroPagination__chapters_button">Review changes</button>
@@ -196,7 +198,8 @@ GITHUB = f"""
 </div>
 <div class="Showcase__videoContainer" style="position:relative;width:1054px;height:500px;
   margin:700px auto 0">
-  <video class="Showcase__video" autoplay loop muted playsinline style="{FILL}"></video>
+  <video class="Showcase__video" aria-label="GitHub Copilot desktop interface" muted playsinline
+    style="{FILL}"></video>
   <div class="Showcase__playback" style="position:absolute;right:16px;bottom:16px;opacity:0">
     <button type="button" class="PlayButton" aria-label="Pause video">
       <svg aria-hidden="true" width="16" height="16"><path d="M5 2H6z"/></svg></button>
@@ -321,7 +324,8 @@ MAVERSYSTEM = f"""
   <a href="#elige" data-dot style="display:block;width:6px;height:6px"></a></nav>
 <main id="main" tabindex="-1"><section class="hero" id="hero"
   style="position:relative;height:836px">
-  <video class="hero-video" id="heroVideo" autoplay muted loop playsinline style="{FILL}"></video>
+  <video class="hero-video" id="heroVideo" muted loop playsinline preload="none"
+    aria-hidden="true" style="{FILL}"></video>
   <a href="maversystem-sistemas-videovigilancia.html" style="position:absolute;left:772px;
     top:37px">Sistemas de videovigilancia</a>
   <a class="btn-primary btn-uc" href="#formulario" style="position:absolute;left:141px;top:632px">
@@ -348,7 +352,7 @@ REAL_PAGES = [
         ["subject"],
         id="olympicfoods.co.uk without its own button",
     ),
-    pytest.param(GITHUB, ["subject", "hidden"], id="github.com"),
+    pytest.param(GITHUB, ["clear", "hidden"], id="github.com"),
     pytest.param(PINECAST, ["elsewhere"], id="pinecast.com"),
     pytest.param(SILMAASEMA, ["none"], id="silmaasema.fi"),
     pytest.param(GOBELINS, ["none"], id="gobelins.fr"),
@@ -458,6 +462,28 @@ WRITTEN = [
     ),
     # --- it stops something else
     pytest.param(_hero(_button("Pause announcements")), ["subject"], id="Pause announcements"),
+    pytest.param(
+        _hero(_button("Pause the product walkthrough")), ["subject"], id="a name nobody explains"
+    ),
+    pytest.param(
+        _hero(
+            _button("Pause the product walkthrough"),
+            video='autoplay muted aria-label="Product walkthrough"',
+        ),
+        ["clear"],
+        id="the name of the video",
+    ),
+    pytest.param(
+        _hero(_button("Pause the tour"), video='autoplay muted title="Our"'),
+        ["subject"],
+        id="only letters of the video's name",
+    ),
+    pytest.param(
+        _hero("", video='autoplay muted title="Campus tour"')
+        + _button("Stop campus tour", style="margin:70px"),
+        ["elsewhere"],
+        id="the name of the video, from far away",
+    ),
     pytest.param(
         _hero(f'<div class="swiper">{_button("Pause")}</div>'),
         ["subject"],
