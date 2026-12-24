@@ -64,6 +64,7 @@ from audit.ai.state import effective_settings as effective_ai_settings
 from audit.ai.state import load_config as load_ai_config
 from audit.ai.state import semantic_model as ai_semantic_model
 from audit.analyzer.alfa import availability as alfa_availability
+from audit.analyzer.focus.probe import MAX_FOCUSABLE
 from audit.analyzer.model_registry import get_pick
 from audit.analyzer.semantic.registry import supported_criteria
 from audit.blob_store import BlobStore
@@ -188,10 +189,13 @@ from audit.web.linked_files_queries import (
     DocumentLinkStates,
     DocumentOnPage,
     ElementPlaceModel,
+    LinkedFileCounts,
     PageHiddenLinksModel,
     ScanDocumentResponse,
     ScanDocumentsResponse,
     StateLinksModel,
+    document_counts,
+    scan_recorded_linked_files,
 )
 from audit.web.local_sign_in import (
     SIGN_IN_KEEP_MINUTES,
@@ -6189,6 +6193,16 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
     interaction_states = int(scan.get("interaction_states_total") or 0)
     forms_pages = int(scan.get("forms_pages_checked") or 0)
     markup_pages = int(scan.get("markup_pages_checked") or 0)
+    focus_pages = int(scan.get("focus_pages_checked") or 0)
+    motion_pages = int(scan.get("motion_pages_checked") or 0)
+    reading_order_pages = int(scan.get("reading_order_pages_checked") or 0)
+    # Scans before migration 0058 kept no counts for these two checks, and the
+    # hosted sign-in service still keeps none. Unlike the checks below, a count
+    # above zero proves nothing here: a report started before that migration and
+    # continued after it counts only its later pages.
+    focus_visual_counted = (
+        int(cfg.get("focus_visual_coverage_version") or 0) >= 1 and "protected_work_spec" not in cfg
+    )
     coverage_version = int(cfg.get("method_coverage_version") or 0)
     scan_status = str(scan.get("status") or "")
     page_count = int(scan.get("page_count") or 0)
@@ -6197,7 +6211,9 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
         value = cfg.get(name)
         return bool(value) if value is not None else default
 
-    rendered = flag("js_eager")
+    # A scan that reads pages without a browser first still opens some in one, and
+    # runs the browser checks on them.
+    rendered = flag("js_eager") or coverage["rendered_pages"] > 0
     method_specs = [
         {
             "key": "search",
@@ -6321,6 +6337,26 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
             "caveat": "It does not replace a full keyboard test by a person.",
         },
         {
+            "key": "focus",
+            "label": CHECK_LABEL["focus"],
+            # Its setting is stored since the check exists: absent, it never ran.
+            "enabled": (flag("focus_checks_enabled", default=False) and rendered)
+            or focus_pages > 0,
+            "checked_count": focus_pages,
+            "total_count": coverage["rendered_pages"],
+            "unit": "page",
+            "verb": "checked",
+            "coverage_known": focus_visual_counted,
+            "description": (
+                "Moves keyboard focus through each page to find controls that a sticky header "
+                "or footer hides, and controls that change the Tab order."
+            ),
+            "caveat": (
+                f"It tries up to {MAX_FOCUSABLE} controls on a page, and does not check for a "
+                "focus outline, the box that shows where the keyboard is."
+            ),
+        },
+        {
             "key": "responsive",
             "label": CHECK_LABEL["responsive"],
             "enabled": flag("responsive_checks_enabled", default=False) and rendered,
@@ -6333,6 +6369,26 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
                 "Checks narrow screens, 200% text, and wider text spacing for cut-off content."
             ),
             "caveat": "A person confirms whether cut-off content is a barrier.",
+        },
+        {
+            "key": "visual",
+            "label": CHECK_LABEL["visual"],
+            # As for the focus check: absent, it never ran.
+            "enabled": (flag("visual_checks_enabled", default=False) and rendered)
+            or motion_pages > 0,
+            "checked_count": motion_pages,
+            "total_count": coverage["rendered_pages"],
+            "unit": "page",
+            "verb": "checked",
+            "coverage_known": focus_visual_counted,
+            "description": (
+                "Finds video that plays by itself and scrolling text (marquee), and, with the "
+                "vision model, compares the reading order on screen with the page code."
+            ),
+            "caveat": (
+                "It does not look for flashing, which can cause seizures, and misses other "
+                "movement, such as a carousel."
+            ),
         },
         {
             "key": "interaction",
@@ -6392,19 +6448,53 @@ def _methods_used(scan: dict[str, Any], coverage: dict[str, int]) -> list[dict[s
                 "the first step of a form, and a person confirms each result."
             ),
         },
+        {
+            # Counted from the list the Documents tab shows, so the two agree.
+            "key": "documents",
+            "label": "Document check",
+            # Scans before migration 0039 never ran it and stored no setting. The
+            # hosted sign-in service stores the setting, and never runs it.
+            "enabled": scan_recorded_linked_files(scan.get("config_json"))
+            and "protected_work_spec" not in cfg,
+            "checked_count": coverage.get("documents_checked", 0),
+            "total_count": coverage.get("documents", 0),
+            "unit": "document",
+            "verb": "checked",
+            "description": (
+                "Lists the PDF, Word, Excel and other files the pages link to, and checks PDF, "
+                "Word (.docx) and PowerPoint (.pptx) files, Google Docs and Slides."
+            ),
+            "caveat": (
+                "A person must still check each document's reading order, image descriptions "
+                "(alt text) and table headers."
+            ),
+        },
     ]
 
     for method in method_specs:
         method.setdefault("coverage_known", True)
-        method.update(_method_result(method, scan_status=scan_status))
+        method.update(_method_result(method, coverage, scan_status=scan_status))
         if method["key"] == "interaction" and interaction_pages > 0:
             method["result"] = "; ".join(
                 [str(method["result"]), *_interaction_clauses(interaction_states, coverage)]
             )
         elif method["key"] == "interaction" and method["state"] == "not_run":
             method["result"] = "Selected, but no page checks were recorded"
-        elif method["key"] == "image" and method["state"] == "coverage_unknown":
-            method["result"] = "This kind of scan does not record which images it read"
+        elif method["state"] == "coverage_unknown" and "protected_work_spec" in cfg:
+            did = "images it read" if method["key"] == "image" else "pages it checked"
+            method["result"] = f"This kind of scan does not record which {did}"
+        elif method["key"] == "visual" and method["coverage_known"]:
+            method.update(
+                _with_reading_order(method, reading_order_pages, vision_model=flag("vlm_enabled"))
+            )
+        elif method["key"] == "documents" and method["enabled"] and method["checked_count"]:
+            clear = coverage.get("documents_with_clear_problems", 0)
+            found = (
+                f"clear accessibility problems found in {clear}"
+                if clear
+                else "no clear accessibility problems found"
+            )
+            method["result"] = f"{method['result']}; {found}"
         elif method["key"] == "forms" and forms_pages > 0:
             method["result"] = "; ".join([str(method["result"]), *_form_clauses(scan)])
         elif (
@@ -6446,6 +6536,30 @@ def _form_clauses(scan: dict[str, Any]) -> list[str]:
     return clauses
 
 
+def _with_reading_order(
+    method: dict[str, Any], compared: int, *, vision_model: bool
+) -> dict[str, str]:
+    """The Motion and reading-order check's state and result, both its parts said.
+
+    ``method`` counts the pages whose motion was checked. The reading order has
+    its own count (migration 0058): the model can be off, or fail on a page
+    whose motion was checked, and "3 pages checked" alone would claim both.
+    """
+    state, result = str(method["state"]), str(method["result"])
+    if not int(method["checked_count"]) + compared:
+        return {"state": state, "result": result}
+    if not vision_model:
+        off = "reading order not compared, because the vision model was off"
+        return {"state": state, "result": f"{result}; {off}"}
+    if not int(method["checked_count"]):
+        state = "running" if state == "waiting" else "partial"
+        result = "0 pages checked for motion"
+    elif state == "checked" and compared < int(method["checked_count"]):
+        state = "partial"
+    pages = "1 page" if compared == 1 else f"{compared} pages"
+    return {"state": state, "result": f"{result}; reading order compared on {pages}"}
+
+
 def _interaction_clauses(states: int, coverage: dict[str, int]) -> list[str]:
     """Say what the control sweep reached, and what it did not.
 
@@ -6477,7 +6591,9 @@ def _interaction_clauses(states: int, coverage: dict[str, int]) -> list[str]:
     return clauses
 
 
-def _method_result(method: dict[str, Any], *, scan_status: str) -> dict[str, str]:
+def _method_result(
+    method: dict[str, Any], coverage: dict[str, int], *, scan_status: str
+) -> dict[str, str]:
     """Return an honest, plain-language state and count label for one method."""
 
     if not method["enabled"]:
@@ -6501,7 +6617,16 @@ def _method_result(method: dict[str, Any], *, scan_status: str) -> dict[str, str
 
     if method["key"] == "image" and total == 0:
         return {"state": "checked", "result": "No images found to analyze"}
-    if checked == 0:
+    # The document check reads the links of every page that opened, so it ran when
+    # none of them leads to a document.
+    documents = method["key"] == "documents"
+    if documents and total == 0 and coverage.get("opened_pages"):
+        return {"state": "checked", "result": "No documents found to check"}
+    # A check can run and finish nothing: it could check no document it listed,
+    # or found hidden focus and then ran out of time, on every page. That reads
+    # "0 of 6 documents checked", not "Did not run".
+    unfinished = documents or (method["key"] == "focus" and coverage.get("focus_found"))
+    if checked == 0 and not (unfinished and total):
         return {
             "state": "not_run",
             "result": f"Selected, but no completed {verb} work recorded",
@@ -6527,6 +6652,20 @@ def _scan_method_coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, i
         "WHERE p.scan_id = ?",
         (scan_id,),
     ).fetchone()
+    focus_found = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM page_a11y_findings WHERE scan_id = ? AND pipeline = 'focus')",
+        (scan_id,),
+    ).fetchone()[0]
+    documents = LinkedFileCounts()
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='linked_files'"
+    ).fetchone():
+        documents = document_counts(conn, scan_id)
+    # The pages whose links were read: the site sent the page, not an error.
+    opened_pages = conn.execute(
+        "SELECT COUNT(*) FROM pages WHERE scan_id = ? AND status_code BETWEEN 200 AND 299",
+        (scan_id,),
+    ).fetchone()[0]
     search_states = 0
     search_attention = 0
     if conn.execute(
@@ -6567,6 +6706,11 @@ def _scan_method_coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, i
     return {
         "search_states": search_states,
         "search_attention": search_attention,
+        "focus_found": int(focus_found),
+        "documents": documents.total,
+        "documents_checked": documents.mostly_sure + documents.not_sure,
+        "documents_with_clear_problems": documents.mostly_sure,
+        "opened_pages": int(opened_pages),
         "interaction_controls": interaction["controls"],
         "interaction_operated": interaction["operated"],
         "interaction_blocked": interaction["blocked"],

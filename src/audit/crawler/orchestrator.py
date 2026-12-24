@@ -524,12 +524,13 @@ class CrawlSummary:
     keyboard_traps_total: int = 0
     responsive_pages_probed: int = 0
     responsive_findings_total: int = 0
-    focus_pages_probed: int = 0
+    focus_pages_checked: int = 0
     focus_findings_total: int = 0
     markup_pages_checked: int = 0
     markup_findings_total: int = 0
     form_error_findings_total: int = 0
-    visual_pages_probed: int = 0
+    motion_pages_checked: int = 0
+    reading_order_pages_checked: int = 0
     visual_findings_total: int = 0
     interaction_pages_probed: int = 0
     # DOM states reached across the scan: clicks that changed the page.
@@ -1066,6 +1067,15 @@ def _config_json_taking_over(conn: sqlite3.Connection, scan_id: int, config: Cra
     if isinstance(stored, dict):
         for used in ("google_sign_in", "start_address_sign_in"):
             new[used] = new[used] or stored.get(used) is True
+        # A report begun before migration 0058 has pages its focus and motion
+        # counts leave out, so it goes on without this mark: "Not recorded",
+        # never the count of its later pages alone.
+        mark = "focus_visual_coverage_version"
+        if (
+            mark not in stored
+            and conn.execute("SELECT 1 FROM pages WHERE scan_id = ? LIMIT 1", (scan_id,)).fetchone()
+        ):
+            del new[mark]
     return json.dumps(new, sort_keys=True)
 
 
@@ -1188,6 +1198,9 @@ def config_json_for_scan(config: CrawlConfig) -> str:
             # 1: the form error check's scan counts are kept (migration 0036),
             # so a zero is a count, not a missing record.
             "form_check_coverage_version": 1,
+            # 1: the same for the focus check and the Motion and reading-order
+            # check (migration 0058).
+            "focus_visual_coverage_version": 1,
             "interaction_safety_version": 1,
             "interaction_max_clicks": config.interaction_max_clicks,
             "interaction_max_repeated": config.interaction_max_repeated,
@@ -2579,6 +2592,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 page_id=page_id,
                 findings=result.focus_findings,
                 screenshots=result.screenshots,
+                ran=result.focus_check_ran,
             )
 
         # Page code check. Rows tagged ``pipeline='markup'``; the page is
@@ -2609,6 +2623,8 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                 page_id=page_id,
                 findings=result.visual_findings,
                 screenshots=result.screenshots,
+                motion_ran=result.motion_check_ran,
+                reading_order_ran=result.reading_order_check_ran,
             )
 
         # Interaction probe. Unlike the probes above these are NOT tagged
@@ -3874,8 +3890,13 @@ def _persist_focus(
     page_id: int,
     findings: tuple[FocusFinding, ...],
     screenshots: Mapping[str, bytes],
+    ran: bool,
 ) -> None:
-    """Write focus-probe findings (SC 2.4.11) + bump the focus counters."""
+    """Write focus-probe findings (SC 2.4.11) and count the page (migration 0058).
+
+    The page counts only when the check gave an answer on it (``ran``), found
+    something or not. What a half-failed check found is still saved.
+    """
     for f in findings:
         try:
             repo.upsert_focus_finding(
@@ -3892,7 +3913,9 @@ def _persist_focus(
                 page_id=page_id,
                 error=str(exc),
             )
-    ctx.summary.focus_pages_probed += 1
+    if ran:
+        repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="focus")
+        ctx.summary.focus_pages_checked += 1
     ctx.summary.focus_findings_total += len(findings)
 
 
@@ -3979,8 +4002,11 @@ def _persist_visual(
     page_id: int,
     findings: tuple[VisualFinding, ...],
     screenshots: Mapping[str, bytes],
+    motion_ran: bool,
+    reading_order_ran: bool,
 ) -> None:
-    """Write visual (VLM) probe findings (SC 1.3.2) + bump the counters."""
+    """Write visual (VLM) probe findings (SC 1.3.2) and count the page for each
+    part of the check that gave an answer on it, as :func:`_persist_focus` does."""
     for f in findings:
         try:
             repo.upsert_visual_finding(
@@ -3997,7 +4023,12 @@ def _persist_visual(
                 page_id=page_id,
                 error=str(exc),
             )
-    ctx.summary.visual_pages_probed += 1
+    if motion_ran:
+        repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="motion")
+        ctx.summary.motion_pages_checked += 1
+    if reading_order_ran:
+        repo.increment_scan_method_coverage(ctx.conn, scan_id=ctx.scan_id, method="reading_order")
+        ctx.summary.reading_order_pages_checked += 1
     ctx.summary.visual_findings_total += len(findings)
 
 

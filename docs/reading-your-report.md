@@ -209,7 +209,7 @@ check ran on it. An element that repeats on many pages, such as a menu,
 counts on each page in this table, but only once in the Issues table.
 
 Below the numbers, two closed rows open more detail. **What was checked**
-shows how many checks ran, such as "7 of 9 checks ran". It opens a table with
+shows how many checks ran, such as "10 of 14 checks ran". It opens a table with
 one row per check, such as Rule check (axe) and Click-Through, and the checks
 that ran come first. **Status** is one of Not selected, Waiting, Checking, Ran,
 Partly ran, Did not run, or Not recorded, with a check mark for Ran and Partly
@@ -219,8 +219,25 @@ about this check** opens its card on the Axcess website. The **Form error
 check** row also counts the forms it pressed, the forms it did not press
 (such as sign-in, payment or search forms, or a form a dialog covered), and
 the forms it could not judge
-because they tried to send themselves. The focus and visual checks have no
-row here. The second row, **What "Mostly sure", "Not sure"
+because they tried to send themselves.
+
+Three rows need a closer look:
+
+- **Focus check** counts a page only when the check finished there. "3 of 4
+  pages checked" means that it failed, or ran out of time, on one page.
+- **Motion and reading-order check** counts the same way, and has two counts.
+  The second is the pages whose reading order it compared. That part needs the
+  vision model.
+- **Document check** counts documents, not pages. Its link opens the
+  [Documents tab](#the-documents-tab), which says why a document could not be
+  checked.
+
+The focus check and the motion check say Not recorded in a report made before
+Axcess kept their counts, and in one started before that and continued later.
+What they found is still in the report, and the table still says how much. The
+closed row counts such checks apart: "6 of 14 checks ran, 1 not recorded".
+
+The second closed row, **What "Mostly sure", "Not sure"
 and the other labels mean**, explains the words in the **How sure** and **Where it shows**
 columns.
 

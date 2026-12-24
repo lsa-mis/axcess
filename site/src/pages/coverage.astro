@@ -154,10 +154,22 @@ const CHECK_CARDS: [string, string, string, string][] = [
     "It only looks for traps. Test the rest of keyboard use yourself.",
   ],
   [
+    "focus",
+    "Focus check",
+    "Moves keyboard focus through each page, forward and back, to find controls that a sticky header or footer hides completely. It also finds elements that change the normal Tab order. On by default.",
+    "It tries up to 150 controls on a page. A slow page it cannot finish in 15 seconds is not counted as checked. It does not check for a focus outline, the box that shows where the keyboard is. Look for that yourself.",
+  ],
+  [
     "responsive",
     "Zoom and layout check",
     "Finds sideways scrolling at 320 pixels wide, and text cut off at 200% zoom or with wider text spacing.",
     "A person confirms whether cut-off content is a real problem.",
+  ],
+  [
+    "visual",
+    "Motion and reading-order check",
+    "Finds video that plays by itself without controls that Axcess can recognize, and scrolling text (marquee). With the vision model on, it also compares the reading order on screen with the page code. It runs only when you turn it on.",
+    "It does not look for flashing, which can cause seizures. It misses other movement, such as a carousel, and most sound that plays by itself. A person confirms each result.",
   ],
   [
     "interaction",
@@ -170,6 +182,12 @@ const CHECK_CARDS: [string, string, string, string][] = [
     "Form error check",
     "Presses each form's submit button once, with nothing typed, and checks that the form says in words what is wrong. By default it stops the form from being sent; you can let it send empty forms to a site you own or a test site. On by default for public websites; off by default in a sign-in scan, where it presses each form as you.",
     "It never presses sign-in, payment, search or delete forms, checks only the first step of a form, and a person confirms each result. It is not yet tested on enough real forms to count toward coverage.",
+  ],
+  [
+    "documents",
+    "Document check",
+    "Lists the PDF, Word, Excel and other files the pages link to, in the report's Documents tab. It checks PDF, Word (.docx) and PowerPoint (.pptx) files, Google Docs and Google Slides for problems such as an image with no alt text or no language set. On by default.",
+    "It does not check Excel files, Google Sheets or older Office files (.doc, .ppt). A person must still check each document's reading order, image descriptions (alt text) and table headers.",
   ],
 ];
 
@@ -341,11 +359,6 @@ const headings = [
       ))
     }
   </div>
-  <p>
-    Two more checks add occurrences to the report but have no row in that table yet: the Focus check, which is on
-    by default, and the Motion and reading-order check, which runs only when you turn it on. The comparison table
-    below says what they look for.
-  </p>
 
   <h2 id="groups">How sure Axcess is about each issue</h2>
   <p>

@@ -225,9 +225,9 @@ images (OCR)** stays on, because it needs no model. The same switches are off
 by default on the command line.
 
 If the AI service isn't reachable when a scan starts, Axcess logs a warning
-and continues without those checks. The report's "What this scan actually checked"
-list shows whether the vision model and the wording check ran. The motion
-check has no row there, so note it separately when it was off.
+and continues without those checks. The report's **What was checked** table shows
+whether the vision model, the wording check, and the motion and reading-order
+check ran.
 
 AI fix suggestions are off by default and also need the AI service. When
 they are on and it is not reachable, the page details show one note saying so;
