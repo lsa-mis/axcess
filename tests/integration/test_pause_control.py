@@ -417,6 +417,24 @@ WRITTEN = [
         ["keyboard"],
         id="points to the video and is switched off",
     ),
+    pytest.param(
+        _hero("", video='id="v" autoplay muted')
+        + '<button aria-controls="v">Pause the product walkthrough</button>',
+        ["clear"],
+        id="points to the video, with a name of its own",
+    ),
+    pytest.param(
+        _hero("", video='id="v" autoplay muted')
+        + '<button aria-controls="v">Pause slideshow</button>',
+        ["subject"],
+        id="points to the video, and the name is about a slideshow",
+    ),
+    pytest.param(
+        _hero("", video='id="v" autoplay muted')
+        + '<button aria-controls="v">How to pause the video</button>',
+        ["shows"],
+        id="points to the video, and the name is about help text",
+    ),
     # --- on or beside the video
     pytest.param(
         _hero("") + _button("Pause", style="margin:60px"), ["clear"], id="60 pixels under"
@@ -512,7 +530,7 @@ WRITTEN = [
             _button("How to pause the product walkthrough"),
             video='autoplay muted aria-label="Product walkthrough"',
         ),
-        ["subject"],
+        ["shows"],
         id="help that says the name of the video",
     ),
     pytest.param(
@@ -537,13 +555,41 @@ WRITTEN = [
         id="a video whose name sounds like help",
     ),
     pytest.param(
-        _hero(_button("How to pause the video")), ["subject"], id="a button that opens help text"
+        _hero(
+            _button("Pause How we work", 'title="Pause How we work"'),
+            video='autoplay muted title="How we work"',
+        ),
+        ["clear"],
+        id="the same, with the name in the title too",
+    ),
+    pytest.param(
+        _hero(_button("Pause video of our campus"), video='autoplay muted title="Video"'),
+        ["clear"],
+        id="a video that is called Video",
+    ),
+    pytest.param(
+        _hero(_button("How to pause the video")), ["shows"], id="a button that opens help text"
     ),
     pytest.param(_hero(_button("Stop 5")), ["subject"], id="the fifth stop of a tour"),
     pytest.param(
         _hero(f'<div class="swiper">{_button("Pause")}</div>'),
         ["subject"],
         id="a slideshow's Pause",
+    ),
+    pytest.param(
+        _hero(f'<div aria-label="Campus slideshow">{_button("Pause")}</div>'),
+        ["subject"],
+        id="a slideshow's Pause, by the label",
+    ),
+    pytest.param(
+        _hero(f'<div id="home-carousel">{_button("Pause")}</div>'),
+        ["subject"],
+        id="a slideshow's Pause, by the id",
+    ),
+    pytest.param(
+        _hero(f'<div class="sticker">{_button("Pause")}</div>'),
+        ["clear"],
+        id="a sticker, no ticker",
     ),
     pytest.param(
         _hero(f'<div class="swiper">{_button("Pause background video")}</div>'),
