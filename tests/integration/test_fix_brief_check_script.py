@@ -46,11 +46,15 @@ SCANNED = "http://127.0.0.1:8799"
 class _QuietHandler(SimpleHTTPRequestHandler):
     #: Addresses that send the browser on, for a test to fill in.
     moved: ClassVar[dict[str, str]] = {}
+    #: Addresses that are down: the connection closes without an answer.
+    down: ClassVar[frozenset[str]] = frozenset()
 
     def log_message(self, format: str, *args: object) -> None:
         return
 
     def do_GET(self) -> None:
+        if self.path in self.down:
+            return
         to = self.moved.get(self.path)
         if to is None:
             super().do_GET()
@@ -346,6 +350,83 @@ def test_an_error_page_is_not_checked(
 
     assert code == axcess_check.NOT_CHECKED, out
     assert "HTTP status 404" in out
+
+
+def _on_three_pages(conn: sqlite3.Connection, rule: str, locator: str) -> tuple[str, list[str]]:
+    """The brief of a rule that failed on three pages, and the files of those
+    pages in the order the script checks them."""
+    names = ("shelf-a.html", "shelf-b.html", "shelf-c.html")
+    brief = _brief(conn, [(name, rule, locator, "critical", None) for name in names])
+    places = axcess_check.load_checks(brief)["places"]
+    return brief, [places[key]["page"].rsplit("/", 1)[-1] for key in ("1.1", "1.2", "1.3")]
+
+
+_NO_ALT = '<!doctype html><html lang="en"><title>Shelf</title><img src="assets/cover.png"></html>'
+_ALT = _NO_ALT.replace("<img ", '<img alt="A shop by the sea" ')
+
+
+def test_the_places_after_a_page_that_is_down_are_still_checked(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    site: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Found on the way in PR #99: the tab was still busy with the browser's
+    error page, so the next two places were not checked either."""
+    root, origin = site
+    brief, (first, second, third) = _on_three_pages(tmp_db, "image-alt", "img")
+    work = _agent(tmp_path, brief)
+    monkeypatch.setattr(_QuietHandler, "down", frozenset({f"/{first}"}))
+    (root / second).write_text(_NO_ALT, encoding="utf-8")
+    (root / third).write_text(_ALT, encoding="utf-8")
+
+    code, out = _run(work, origin, "1")
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert "NOT CHECKED check 1.1 (image-alt)" in out
+    assert "FAILED check 1.2 (image-alt)" in out
+    assert "PASSED check 1.3 (image-alt)" in out
+
+
+# A site that shows a page of its own while it cannot be reached.
+_KEEPS_AN_OFFLINE_PAGE = """
+self.addEventListener("install", (event) => {
+    self.skipWaiting();
+    event.waitUntil(caches.open("site").then((cache) => cache.add("offline.html")));
+});
+self.addEventListener("fetch", (event) => {
+    if (event.request.mode !== "navigate") return;
+    event.respondWith(fetch(event.request).catch(() => caches.match("offline.html")));
+});
+"""
+_OFFLINE = '<!doctype html><html lang="en"><title>Offline</title><h1>You are offline</h1></html>'
+_NO_TITLE = (
+    '<!doctype html><html lang="en"><h1>Shelf</h1>'
+    '<script>navigator.serviceWorker.register("worker.js");</script></html>'
+)
+
+
+def test_a_sites_offline_page_is_not_checked_in_place_of_the_page(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    site: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The pages before it had set the offline page up, and the rule passes on it."""
+    root, origin = site
+    brief, (first, second, third) = _on_three_pages(tmp_db, "document-title", "html")
+    work = _agent(tmp_path, brief)
+    (root / "worker.js").write_text(_KEEPS_AN_OFFLINE_PAGE, encoding="utf-8")
+    (root / "offline.html").write_text(_OFFLINE, encoding="utf-8")
+    for name in (first, second):
+        (root / name).write_text(_NO_TITLE, encoding="utf-8")
+    monkeypatch.setattr(_QuietHandler, "down", frozenset({f"/{third}"}))
+
+    code, out = _run(work, origin, "1")
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert "NOT CHECKED check 1.3 (document-title)" in out
+    assert out.count("FAILED check") == 2, out
 
 
 _SIGN_IN = (

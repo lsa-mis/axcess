@@ -266,7 +266,6 @@ def run(args: argparse.Namespace) -> int:
     worst = PASSED
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
-        page = browser.new_page(viewport=checks["viewport"])
         for place in places:
             label = f"check {place['id']} ({place['rule']})"
             if place["after_click"]:
@@ -280,29 +279,33 @@ def run(args: argparse.Namespace) -> int:
             url = with_origin(place["page"], args.origin)
             whole_page = bool(args.whole_page or not place["locator_exact"])
             try:
-                # A blank page first: between two "#/" routes on one address the
-                # browser loads nothing, so there is no response to check.
-                page.goto("about:blank")
-                response = page.goto(url, wait_until="load", timeout=args.timeout * 1000)
-                problem = response_problem(response)
-                if problem is not None:
-                    print(f"NOT CHECKED {label}: {url} was not checked: {problem}.")
-                    worst = max(worst, NOT_CHECKED)
-                    continue
-                page.evaluate(axe_source)
-                version = page.evaluate("() => window.axe.version")
-                outcome = page.evaluate(
-                    _RUN_RULE, [place["rule"], None if whole_page else place["locator"]]
-                )
-                opened = page.url
-                if not same_page(opened, url):
-                    print(
-                        f"NOT CHECKED {label}: {url} sent the browser to another address "
-                        f"on {site_of(opened)}. It is not shown in full, because it can "
-                        "hold private details."
+                # Each place gets a new tab with nothing kept from the place before, and no
+                # service worker, as a public scan opens its pages. One tab for all gave
+                # wrong answers: it was still busy with the browser's error page after a page
+                # that cannot be loaded, it loaded nothing between two "#/" routes, and a
+                # site's offline page was checked in place of one that is down. Some sites
+                # also reload when their service worker starts, in the middle of the check.
+                with browser.new_page(viewport=checks["viewport"], service_workers="block") as page:
+                    response = page.goto(url, wait_until="load", timeout=args.timeout * 1000)
+                    problem = response_problem(response)
+                    if problem is not None:
+                        print(f"NOT CHECKED {label}: {url} was not checked: {problem}.")
+                        worst = max(worst, NOT_CHECKED)
+                        continue
+                    page.evaluate(axe_source)
+                    version = page.evaluate("() => window.axe.version")
+                    outcome = page.evaluate(
+                        _RUN_RULE, [place["rule"], None if whole_page else place["locator"]]
                     )
-                    worst = max(worst, NOT_CHECKED)
-                    continue
+                    opened = page.url
+                    if not same_page(opened, url):
+                        print(
+                            f"NOT CHECKED {label}: {url} sent the browser to another address "
+                            f"on {site_of(opened)}. It is not shown in full, because it can "
+                            "hold private details."
+                        )
+                        worst = max(worst, NOT_CHECKED)
+                        continue
             except Exception as error:  # any failure means "not checked"
                 print(f"NOT CHECKED {label}: {url} could not be checked: {error}")
                 worst = max(worst, NOT_CHECKED)

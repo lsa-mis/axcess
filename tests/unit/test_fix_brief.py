@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from contextlib import nullcontext
 from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from markdown_it import MarkdownIt
@@ -767,8 +770,8 @@ def test_a_page_that_sent_the_scan_on_is_checked_where_it_ended(
 def test_the_checks_data_counts_toward_the_size_cap(
     tmp_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Room for the fixed part (about 17,000 characters) and a few issue types.
-    cap = 21_000
+    # Room for the fixed part, which holds the script, and a few issue types.
+    cap = len(fix_brief.CHECK_SCRIPT) + 13_100
     monkeypatch.setattr(fix_brief, "MAX_BRIEF_CHARS", cap)
     scan_id = _scan(tmp_db)
     for number in range(30):
@@ -966,3 +969,39 @@ def test_an_error_response_is_not_checked() -> None:
         problem = axcess_check.response_problem(Response(status))
         assert problem is not None and str(status) in problem
     assert axcess_check.response_problem(None) is not None
+
+
+class _EndedBrowser:
+    """A browser that has ended: Playwright raises when a new tab is asked for."""
+
+    def new_page(self, **_options: object) -> None:
+        raise RuntimeError("Target page, context or browser has been closed")
+
+    def close(self) -> None:
+        return
+
+
+def test_a_browser_that_has_ended_is_not_a_failed_check(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An error Python shows by itself ends in exit code 1, which means "failed"."""
+    scan_id = _scan(tmp_db)
+    for path in ("", "about"):
+        page = _page(tmp_db, scan_id, f"https://shop.example/{path}")
+        _finding(tmp_db, scan_id, page, "image-alt", target="img")
+    (tmp_path / "fix-brief.md").write_text(_brief(tmp_db, scan_id), encoding="utf-8")
+    (tmp_path / "axe.min.js").write_text("", encoding="utf-8")
+    playwright = SimpleNamespace(chromium=SimpleNamespace(launch=_EndedBrowser))
+    monkeypatch.setattr("playwright.sync_api.sync_playwright", lambda: nullcontext(playwright))
+
+    code = axcess_check.main(
+        [str(tmp_path / "fix-brief.md"), "1", "--axe", str(tmp_path / "axe.min.js")]
+    )
+
+    assert code == axcess_check.NOT_CHECKED
+    printed = capsys.readouterr().out
+    assert "NOT CHECKED check 1.1 (image-alt)" in printed
+    assert "NOT CHECKED check 1.2 (image-alt)" in printed

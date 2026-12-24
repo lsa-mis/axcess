@@ -459,6 +459,9 @@ merge.
 - Fix brief: its check no longer says that a page passed when the page sent the
   browser somewhere else, such as a sign-in page. It says that the page was not
   checked. It also checks pages whose address has a part like `#/menu`.
+- Fix brief: a page that cannot be loaded no longer takes the next places with
+  it. The check said **NOT CHECKED** for them too. On a site with an offline page
+  of its own, it could even say that a page passed while that page was down.
 - **What was checked** says so when what each check found could not load, and a
   search of the issues no longer makes those lines disappear.
 - Desktop app on a Mac: the message about a new version can open the steps for

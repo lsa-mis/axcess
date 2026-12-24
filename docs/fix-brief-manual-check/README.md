@@ -134,7 +134,8 @@ The same before-and-after run is a test, so it stays true:
 the site, fails before the fix, passes after, keeps the unfixed places
 failing, and checks the "not checked" answers (after a click, element gone,
 another axe-core version, a 404 page, a locator that matches two elements, an
-"incomplete" result) and that a changed locator still fails.
+"incomplete" result), that a changed locator still fails, and that a page that
+is down changes no answer but its own.
 
 The sample brief and the run log here were recorded before the PR #60 review
 changes (2026-11-06), so the script copied into the sample is the earlier
