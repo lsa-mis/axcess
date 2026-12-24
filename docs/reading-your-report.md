@@ -510,6 +510,11 @@ many repeats and unchecked occurrences are left out. If nothing is confirmed
 yet, both files list no issues. Nothing marked not a problem is in them, not
 even in a count.
 
+Both files say how the scan opened the pages. For example, "Chromium browser
+on 8 of 20 pages" means that a browser opened only 8 of them, so checks that
+need a browser did not run on the rest. This happens with **Fast scan**, and
+when the browser cannot open a page.
+
 | File | Best for | What it holds |
 | --- | --- | --- |
 | LSA audit report (Excel, `.xlsx`) | A tester's audit report for the College of Literature, Science, and the Arts (LSA), and an AI agent's skill, such as one that writes tickets | The college's own form, with one row for each issue type to report, and a sheet for an AI agent. See [LSA audit report](#lsa-audit-report). |
@@ -673,7 +678,7 @@ mentions them. Axcess fills in:
 | Coversheet | Scan date, site name and main web address, and the checks used. If an expert review records a purpose, it goes in Background. Tester(s), Login info and the other prompts are left for a person to answer. |
 | Test Plan | Each place a confirmed problem is, one row each: a page, or a page state reached by clicking (such as "Home, after clicking “Menu”"). URL or location gives the clicks, then the web address. The Description column is left empty for you. These rows are the choices in the Test column. The links to the team's two tutorials (how to choose sections, how to choose functions) are in their own cells above the instructions, because an Excel cell can hold only one link. |
 | Summary | A short summary of the scan, in the Narrative Summary box. The form's own counts are left as they are. |
-| Findings Issues | One row for each element with a confirmed problem. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
+| Findings Issues | One row for each element with a confirmed problem. Issue notes are the notes you saved in Axcess, as written; an element saved without notes gets the issue's name. When the scan checked WCAG 2.1, a problem with 2.4.11, which is new in WCAG 2.2, also says that WCAG 2.1 does not require it. Test is the page or page state it is in. An issue's rows sit together. Category, Criterion, Impact and "Most affects" use the team's own wording. |
 | Reference, Reference Impact | Nothing. They stay as the team wrote them. |
 | Info links | A sheet Axcess adds at the end: each WCAG criterion's number and its page on the W3C website. The Info column gets its links from here. |
 | Criterion lists | A sheet Axcess adds at the end: for each row of Findings Issues, the criteria in that row's Category. The Criterion drop-down list gets its choices from here. |

@@ -499,6 +499,8 @@ merge.
   checked. It also checks pages whose address has a part like `#/menu`.
 - **What was checked** says so when what each check found could not load, and a
   search of the issues no longer makes those lines disappear.
+- **What was checked**: a page that a sign-in scan could not load no longer
+  counts as opened in a browser.
 - Desktop app on a Mac: the message about a new version can open the steps for
   the first launch.
 - Desktop app: **In progress**, **Fixed**, **Accepted risk** and **Not a
@@ -516,6 +518,15 @@ merge.
   keeps the first half of an email address or a number.
 - ITS technical review: a page whose title or address has a character
   Excel cannot hold no longer makes the download fail.
+- ITS technical review: it now says how the scan opened the pages: in a Chromium
+  browser, in one for some pages only (and how many), or without one. It used to
+  say "in a Chromium browser" for every scan, also for a **Fast scan**. The LSA
+  audit report now counts the pages in the same way.
+- ITS technical review: when a scan checked WCAG 2.1, a problem with 2.4.11
+  (a focused control hidden behind something else) now says that WCAG 2.1 does
+  not require it. That criterion is new in WCAG 2.2.
+- ITS technical review: the sentence about the scan in **Testing tools** is no
+  longer a link to axe DevTools, a tool that Axcess does not use.
 - Written report: a result of the form error check now shows the right
   place. An image is listed only on its own report's pages, even when
   another report of the same site has the same image.

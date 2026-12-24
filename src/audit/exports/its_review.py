@@ -78,7 +78,9 @@ What each sheet receives:
   the team tracks, fixes and verifies each barrier on its own row. Issue
   notes are the notes the auditor saved in Axcess, as written; a reported
   element saved without notes gets the issue's plain-language title, so no
-  row is blank. An element carrying several occurrences of one issue (the
+  row is blank. When the scan checked WCAG 2.1 and the criterion is new in
+  WCAG 2.2, a second paragraph says that WCAG 2.1 does not require it.
+  An element carrying several occurrences of one issue (the
   inspector saves one review for all of them) is one row. An issue's rows
   sit together, in the app's priority order, and each row's Test is the
   page or page state it is in. Category, Criterion, Impact and "Most
@@ -120,6 +122,7 @@ from urllib.parse import quote, urlsplit
 
 import yaml
 from openpyxl import load_workbook
+from openpyxl.cell.cell import Cell
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -136,7 +139,7 @@ from audit.exports.redaction import redact_field, redact_url
 from audit.labels import CHECK_LABEL
 from audit.local_time import local_time
 from audit.logging import get_logger
-from audit.web import issues
+from audit.web import issues, pages_queries
 
 log = get_logger(__name__)
 
@@ -205,7 +208,7 @@ _LINK_COLOR = "FF1155CC"
 # wider font and may cut off the note's last lines: LibreOffice with a
 # fallback font needed about 200.
 _PLAN_NOTE_HEIGHT = 150.0
-# Text colour of the note once it is no longer a link: black, as in the
+# Text colour of a cell once it is no longer a link: black, as in the
 # team's Google Sheet.
 _TEXT_COLOR = "FF000000"
 
@@ -378,6 +381,15 @@ def _put_link(ws: Worksheet, coordinate: str, text: str, url: str) -> None:
     """Write ``text`` linked to ``url``, in the cell's own template style."""
     _put_text(ws, coordinate, text)
     ws[coordinate].hyperlink = _link_address(url)
+
+
+def _remove_link(cell: Cell) -> None:
+    """Take the template's link off a cell, and its look: blue and underlined."""
+    cell.hyperlink = None
+    font = copy(cell.font)
+    font.u = None
+    font.color = _TEXT_COLOR
+    cell.font = font
 
 
 def _scan_date(scan: ExportScan) -> datetime | None:
@@ -705,7 +717,42 @@ def _severity(row: issues.IssueRow) -> str | None:
     return None
 
 
-def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
+def _how_opened(conn: sqlite3.Connection, scan: ExportScan, *, browser: str) -> str:
+    """How the scan opened its pages: ``browser``, on how many, or without one.
+
+    This file and the LSA audit report both say it, each with its own words
+    for ``browser``.
+
+    It counts pages, because the scan's settings do not tell. A fast scan
+    still opens the pages that need scripts, and a normal scan keeps the page
+    code of a page its browser could not open: in one report, 681 of 1,081
+    pages. "Chromium browser" alone would claim browser checks those pages
+    never had (AGENTS.md, Interface language rule 5). The numbers are the
+    ones "What was checked" gives for "Opened in a browser". Rejected: only
+    the number not opened, which hides how much of the scan that is.
+
+    A linked file, such as a PDF, and a page that did not load are not pages
+    read without a browser. When no page was read at all, there is nothing to
+    say.
+    """
+    opened = pages_queries.opened_in_browser(conn, scan.id)
+    read = opened + pages_queries.read_without_browser(conn, scan.id)
+    if not read:
+        return ""
+    # Until 2026-12-07, Alfa opened the pages that a scan read without a
+    # browser in a Chromium of its own, and only its page count shows it. That
+    # count has the pages the scan's browser opened too, so the two are not
+    # added. If Alfa failed on one of those, this says too few, never too many.
+    opened = max(opened, scan.alfa_pages_scanned)
+    if not opened:
+        return "without a browser"
+    if opened >= read:
+        return browser
+    (visited,) = conn.execute("SELECT COUNT(*) FROM pages WHERE scan_id = ?", (scan.id,)).fetchone()
+    return f"{browser} on {opened:,} of {visited:,} pages"
+
+
+def _scan_tools_text(conn: sqlite3.Connection, scan: ExportScan, pipelines: Iterable[str]) -> str:
     """What scanned the site, in a sentence or two: the scan, then its checks.
 
     ``pipelines`` are the checks behind the issue types the caller lists. A
@@ -713,9 +760,6 @@ def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
     scan records that; any other check is named only when it is in
     ``pipelines``, because nothing else in a scan says it ran. Each check has
     its interface name (``_CHECK_LABEL``), rule checks first.
-
-    For a scan run as New scan's "Fast scan without a browser" it still says
-    "in a Chromium browser" (reported to the developer, December 2026).
     """
     checks: list[str] = []
     if scan.axe_pages_scanned:
@@ -726,10 +770,11 @@ def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
         label = _CHECK_LABEL.get(pipeline)
         if label and label not in checks:
             checks.append(label)
-    tools = (
-        f"Axcess automated scan, WCAG {scan.wcag_version} Level {scan.axe_level}, "
-        "in a Chromium browser."
+    scanned = (
+        f"Axcess automated scan, WCAG {scan.wcag_version} Level {scan.axe_level}",
+        _how_opened(conn, scan, browser="in a Chromium browser"),
     )
+    tools = ", ".join(filter(None, scanned)) + "."
     if checks:
         tools += " Checks with results: " + ", ".join(checks) + "."
     return tools
@@ -737,6 +782,7 @@ def _scan_tools_text(scan: ExportScan, pipelines: Iterable[str]) -> str:
 
 def _fill_coversheet(
     ws: Worksheet,
+    conn: sqlite3.Connection,
     scan: ExportScan,
     scan_day: datetime | None,
     evaluation_record: dict[str, Any],
@@ -752,9 +798,12 @@ def _fill_coversheet(
     # Login info (B18) is left for the team. A sign-in scan is an ordinary
     # report with no record that it signed in, so the scan cannot say.
 
-    tools = _scan_tools_text(scan, (item.issue.pipeline for item in rows))
+    tools = _scan_tools_text(conn, scan, (item.issue.pipeline for item in rows))
     tools += "\nAdd the screen readers, browsers and tools the team used for manual testing."
     _put_text(ws, "B19", tools)
+    # The form suggests tools here, and links the cell to one of them: axe
+    # DevTools. Axcess does not use it, so its own sentence must not open it.
+    _remove_link(ws["B19"])
 
 
 def _places(rows: list[_Row]) -> list[_Place]:
@@ -783,15 +832,11 @@ def _fix_test_plan_note(ws: Worksheet) -> None:
     alone (WCAG 2.2 SC 1.3.3 Sensory Characteristics, Level A).
     """
     note = ws["A3"]
-    note.hyperlink = None
-    # The cell's own font is still the link's (blue, underlined). Google
+    # With the link goes the cell's own font (blue, underlined). Google
     # Sheets gives it to every part of the note that does not set its own
     # colour and underline, so the whole note looked like a link; Excel and
     # LibreOffice ignore it there.
-    cell_font = copy(note.font)
-    cell_font.u = None
-    cell_font.color = _TEXT_COLOR
-    note.font = cell_font
+    _remove_link(note)
     if isinstance(note.value, CellRichText):
         parts: list[str | TextBlock] = []
         for part in note.value:
@@ -1061,7 +1106,12 @@ def _fill_findings(
         sc = row.wcag_sc or ""
         _put_text(ws, f"B{r}", names[(item.place.page_id, item.place.state_key)])
         # The auditor's own notes, as saved; with none, what the problem is.
-        _put_text(ws, f"C{r}", item.notes.strip() or plain_text(row.title))
+        # The LSA audit report's words for a criterion that WCAG 2.1 does not
+        # have follow them, in a paragraph of their own, so nobody takes them
+        # for the auditor's. Rejected: the Severity or Criterion cell. The
+        # Summary's counts and the row's formulas look for their exact text.
+        notes = item.notes.strip() or plain_text(row.title)
+        _put_text(ws, f"C{r}", "\n\n".join(filter(None, (notes, issues.wcag21_short_note(row)))))
         _put_text(ws, f"D{r}", ref.category.get(sc) or _EXTRA_CATEGORY.get(sc))
         criterion = _criterion_text(row, ref)
         _put_text(ws, f"E{r}", criterion)
@@ -1155,7 +1205,8 @@ def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection, redact: boo
     places = _places(rows)
     names = _test_names(places, redact=redact)
 
-    _fill_coversheet(wb[_COVER], scan, scan_day, evaluation.get_evaluation(conn, scan.id), rows)
+    evaluated = evaluation.get_evaluation(conn, scan.id)
+    _fill_coversheet(wb[_COVER], conn, scan, scan_day, evaluated, rows)
     _fix_test_plan_note(wb[_PLAN])
     _fill_test_plan(wb[_PLAN], places, names)
     links = _understanding_links()

@@ -5959,7 +5959,7 @@ def _scan_progress(
         "leased": leased,
         "failed": failed,
         "images_seen": int(image_count),
-        "rendered_pages": int(rendered_by_mode.get("js", 0)),
+        "rendered_pages": pages_queries.opened_in_browser(conn, scan_id),
         "static_pages": int(rendered_by_mode.get("static", 0)),
         "eta": eta,
         # Set only while the scan waits for its site: the site's host, when
@@ -6515,12 +6515,6 @@ def _method_result(method: dict[str, Any], *, scan_status: str) -> dict[str, str
 def _scan_method_coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, int]:
     """Return scan-scoped, non-inferred counts used by the method ledger."""
 
-    pages = conn.execute(
-        "SELECT COUNT(*) AS pages, "
-        "SUM(CASE WHEN render_mode = 'js' THEN 1 ELSE 0 END) AS rendered "
-        "FROM pages WHERE scan_id = ?",
-        (scan_id,),
-    ).fetchone()
     images = conn.execute(
         "SELECT COUNT(DISTINCT pi.image_id) AS discovered, "
         "COUNT(DISTINCT CASE WHEN a.id IS NOT NULL THEN pi.image_id END) AS analyzed "
@@ -6575,8 +6569,8 @@ def _scan_method_coverage(conn: sqlite3.Connection, scan_id: int) -> dict[str, i
         "interaction_blocked": interaction["blocked"],
         "interaction_limited_pages": interaction["limited_pages"],
         "interaction_dialogs_stuck": interaction["dialogs_stuck"],
-        "pages": int(pages["pages"] or 0),
-        "rendered_pages": int(pages["rendered"] or 0),
+        "pages": _saved_page_count(conn, scan_id),
+        "rendered_pages": pages_queries.opened_in_browser(conn, scan_id),
         "discovered_images": int(images["discovered"] or 0),
         "analyzed_images": int(images["analyzed"] or 0),
     }

@@ -1123,6 +1123,17 @@ def wcag21_note(row: IssueRow) -> str:
     return _WCAG21_FOCUS_NOTE if _is_wcag21_best_practice(row) else ""
 
 
+def wcag21_short_note(row: IssueRow) -> str:
+    """:func:`wcag21_note` in a few words, for a row of an Excel file, or "".
+
+    The row names the criterion and can say Critical, so without the reason
+    it reads as a failure of the version the scan checked.
+    """
+    if not _is_wcag21_best_practice(row):
+        return ""
+    return f"Best practice: WCAG 2.1 does not require {row.wcag_sc}"
+
+
 def _with_wcag21_note(text: str | None) -> str:
     return f"{text} {_WCAG21_FOCUS_NOTE}" if text else _WCAG21_FOCUS_NOTE
 
