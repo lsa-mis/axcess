@@ -143,6 +143,11 @@ export default function ScanDetailRoute() {
   }
 
   if (isReport(data)) {
+    // The status may be a copy saved before the scan went on (Continue scan,
+    // or a scan that carried on by itself): leaving on it opened Issues in
+    // the middle of a run, where nothing says that it runs (2026-12-24). So
+    // the report opens only once the server has said that the scan ended.
+    if (isFetching) return <div className="text-fg-muted">Loading the scan…</div>;
     return <Navigate replace to={`/scans/${data.id}/issues`} />;
   }
 

@@ -1,5 +1,6 @@
 """Reports navigation and table semantics, with an entirely intercepted browser origin."""
 
+import asyncio
 import re
 from pathlib import Path
 from typing import Any
@@ -1001,6 +1002,96 @@ async def test_scans_cut_off_that_need_a_sign_in_get_a_bar_with_continue_scan(
     assert len(sent) == 1
     violations = await _run_axe(page)
     assert not violations, _render_violations(violations)
+
+
+async def test_a_report_opens_on_its_progress_while_its_scan_runs(new_page: Any) -> None:
+    """A report with pages opens on Issues once its scan has ended, and on its
+    progress while the scan runs: also when the browser still holds a copy
+    from before the scan went on, as right after Continue scan (the
+    developer's report, 2026-12-24)."""
+    if not (DIST / "index.html").exists():
+        pytest.skip("Build the frontend first")
+    url = "https://unfinished.example/"
+    status = "interrupted"
+    progress_now = {
+        "stage": "scanning",
+        "discovered": 20,
+        "completed": 14,
+        "pending": 5,
+        "leased": 1,
+        "failed": 0,
+        "images_seen": 0,
+        "rendered_pages": 14,
+        "static_pages": 0,
+        "eta": {
+            "state": "estimating",
+            "min_seconds": None,
+            "max_seconds": None,
+            "based_on_pages": 0,
+        },
+        "recent_pages": [],
+        "in_flight_pages": [],
+    }
+
+    def site() -> dict[str, Any]:
+        cut_off = status == "interrupted"
+        return _site_with(
+            {**_scan(91, status, site=url), "page_count": 14, "can_continue": cut_off}
+        )
+
+    async def sites(route: Any) -> None:
+        await route.fulfill(json=[site()])
+
+    async def detail(route: Any) -> None:
+        running = status == "running"
+        # As slow as a real answer can be: the old copy shows meanwhile.
+        await asyncio.sleep(0.3)
+        await route.fulfill(
+            json={
+                "id": 91,
+                "seed_url": url,
+                "status": status,
+                "started_at": "2026-12-12 14:02:00",
+                "finished_at": None,
+                "page_count": 14,
+                "methods_used": [],
+                "coverage": {"unvisited": None, "page_limit": 100},
+                "continuing": None if running else _continue_options(),
+                "progress": progress_now if running else None,
+            }
+        )
+
+    async def continue_scan(route: Any) -> None:
+        nonlocal status
+        status = "running"
+        await route.fulfill(status=202, json={"scan_id": 91})
+
+    page = await _open_reports(new_page, [site()])
+    await page.route("**/api/sites", sites)
+    await page.route("**/api/scans/91", detail)
+    await page.route("**/api/scans/91/continue", continue_scan)
+    opened: list[str] = []
+    page.on("framenavigated", lambda frame: opened.append(frame.url))
+    progress = re.compile(r"/scans/91$")
+
+    await page.get_by_role("button", name=re.compile(r"^Continue scan")).first.click()
+    await page.get_by_role("dialog").get_by_role("button", name="Continue scan").click()
+    await page.wait_for_url(progress)
+    await playwright_async.expect(
+        page.get_by_role("heading", name="Scan in progress", exact=True)
+    ).to_be_visible()
+    await page.go_back()
+
+    # The report's own row, with pages saved already.
+    await page.get_by_role("button", name=re.compile("unfinished.example")).first.click()
+    link = page.get_by_role("link", name="Open Report #91")
+    await playwright_async.expect(link).to_have_attribute("href", progress)
+    assert not any("/issues" in address for address in opened), opened
+
+    # Ended: the same address opens the report.
+    status = "completed"
+    await page.goto(page.url.split("/scans", 1)[0] + "/scans/91")
+    await page.wait_for_url(re.compile(r"/scans/91/issues"))
 
 
 async def test_a_scan_waiting_for_its_connection_says_so_on_reports(new_page: Any) -> None:

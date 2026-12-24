@@ -987,7 +987,11 @@ function ScanRow({
           "Report #N" is the one way into a scan's report. A scan that saved
           pages goes straight to its Issues page, however it ended; any other
           goes to its scan page, which shows progress or says why nothing was
-          saved (ScanDetail). An "All issues" link
+          saved (ScanDetail). A running scan always goes there, also one that
+          has saved pages already (Continue scan adds to a report that has
+          some): the Issues page does not say that the scan still runs, and
+          "Open latest scan" and "View progress" go to the same place (the
+          developer's report, 2026-12-24). An "All issues" link
           sat in Actions until user testing (2026-10-29): for a completed
           scan it opened the same page as this link, two controls for one
           job (W3C COGA, "Making Content Usable": one way to do one thing).
@@ -1001,7 +1005,7 @@ function ScanRow({
         className={cn(SCAN_ROW_HEADER, piece("start"))}
       >
         <Link
-          to={isReport(scan) ? `/scans/${scan.id}/issues` : `/scans/${scan.id}`}
+          to={scan.status !== "running" && isReport(scan) ? `/scans/${scan.id}/issues` : `/scans/${scan.id}`}
           className="report-link inline-flex min-h-target items-center px-1 font-semibold"
           title={withoutUserinfo(scan.seed_url)}
         >
