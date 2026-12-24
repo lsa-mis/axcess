@@ -129,7 +129,7 @@ export function elementReview(occurrences: ReviewedOccurrence[]): StoredReview |
   return {
     ...reviews[0],
     decision: answered ? reviews[0].decision : null,
-    // One of another issue type on the same element repeats nothing.
+    // They can differ: the ``axcess`` command can answer one of them alone.
     repeat_of: reviews.find((review) => review.repeat_of !== null)?.repeat_of ?? null,
     notes: reviews.find((review) => review.notes)?.notes ?? "",
   };

@@ -1160,12 +1160,13 @@ async def test_a_yes_includes_only_elements_with_the_same_results(
     }
 
 
-async def test_a_yes_does_not_include_another_issue_type(
+async def test_an_older_link_opens_the_review_of_one_rule(
     live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
 ) -> None:
-    """An older link lists each element with this code, and every rule it breaks. A
-    "yes" saved the second rule of one as a repeat of nothing. That left the
-    reports, though nobody had looked at it (2026-12-24)."""
+    """It does not say which row it is for. The review was for every rule that an
+    element with this code breaks, and an answer was saved for the second one too,
+    as a repeat of nothing. That left the reports, though nobody had looked at it
+    (2026-12-24)."""
     base, _ = live_server
     db_path, _, scan_id = seeded_db
     code = "<button>More</button>"
@@ -1183,11 +1184,27 @@ async def test_a_yes_does_not_include_another_issue_type(
     )
     await open_manual_review(page)
     include = _question(page).get_by_role("checkbox")
-    await expect(include).to_have_accessible_name("If yes, include 1 more like this one")
-    await expect(include).to_have_accessible_description("Element 3")
+    await expect(include).to_have_accessible_name("If yes, include 2 more like this one")
+    await expect(include).to_have_accessible_description("Elements 2 and 3")
     await _press(page, _answer(page, YES))
-    await expect(_said(page)).to_have_text("Saved 2 elements as “More”. 2 checked, 1 to check.")
-    assert _stored(db_path) == {news[1:]: "confirmed", hours[1:]: f"repeats {news[1:]}"}
+    await expect(_said(page)).to_have_text("Saved 3 elements as “More”. All 3 checked.")
+    repeats = f"repeats {news[1:]}"
+    assert _stored(db_path) == {
+        news[1:]: "confirmed",
+        both[1:]: repeats,
+        hours[1:]: repeats,
+    }
+    conn = sqlite3.connect(db_path)
+    try:
+        reviewed = conn.execute(
+            """
+            SELECT DISTINCT f.rule_id FROM occurrence_reviews r
+              JOIN page_a11y_findings f ON f.id = r.a11y_finding_id
+            """
+        ).fetchall()
+    finally:
+        conn.close()
+    assert reviewed == [("fault-case",)]
 
 
 async def test_a_row_of_one_rule_opens_the_review_of_that_rule(

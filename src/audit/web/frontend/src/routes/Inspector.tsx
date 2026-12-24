@@ -88,7 +88,6 @@ import {
   pageOccurrences,
   problemName,
   problemOf,
-  type PageOccurrence,
   type ReviewedOccurrence,
   type ReviewElement,
   type StoredReview,
@@ -190,9 +189,10 @@ export default function InspectorRoute() {
   // ?issue= path this is every finding of the issue (an issue can have several
   // occurrences on one page); for a direct selector/snippet it is that one
   // finding. Only these are highlighted, not other issues on the page: when
-  // several rules failed on the element, the one of the row that was opened. The
-  // review was for all of them and listed the first one's problems, so a repeat
-  // of one was saved for the others too, of no problem at all (2026-12-23).
+  // several rules failed on the element, the one of the row that was opened, or
+  // the first where an older link does not say which row. The review was for all
+  // of them and listed the first one's problems, so a repeat of one was saved for
+  // the others too, of no problem at all (2026-12-23).
   const currentFindings = useMemo(() => {
     if (!pageEvidence) return [];
     if (issueKey) {
@@ -205,8 +205,8 @@ export default function InspectorRoute() {
         (directSelector && f.target_selector === directSelector) ||
         (directSnippet && f.html_snippet === directSnippet),
     );
-    const opened = found.find(({ id }) => String(id) === directOccurrence);
-    return opened ? found.filter((f) => f.issue_key === opened.issue_key) : found;
+    const opened = found.find(({ id }) => String(id) === directOccurrence) ?? found[0];
+    return found.filter((f) => f.issue_key === opened.issue_key);
   }, [pageEvidence, issueKey, directSelector, directSnippet, directOccurrence]);
 
   // The images to outline on this page, which carry no selector: an Images
@@ -1233,16 +1233,12 @@ export default function InspectorRoute() {
     select: confirmedIn,
   });
   const facts = useMemo(() => pageOccurrences(pageEvidence), [pageEvidence]);
-  /** What the scan recorded about an element: for this issue type, when it has several. */
-  const factsOf = (element: ReviewElement | undefined): PageOccurrence | undefined => {
-    const on = element ? occurrencesOf(element).flatMap(({ key }) => facts.get(key) ?? []) : [];
-    return on.find((one) => one.issue_key === reviewedType) ?? on[0];
-  };
   /** The kinds of all the results on an element. It can have several: two pieces
    *  of text in one paragraph, or the files of one image. */
   const kindsOn = (element: ReviewElement) =>
     [...new Set(occurrencesOf(element).map(({ key }) => facts.get(key)?.kind ?? key))].sort().join();
-  const currentFacts = factsOf(currentReviewElement);
+  // What the scan recorded about the element the reader is on: its first result.
+  const currentFacts = currentReviewElement && facts.get(occurrencesOf(currentReviewElement)[0]?.key);
   // Those of the same kind as this element first: it most likely repeats one.
   const problems = confirmedProblems({
     pageId: page,
