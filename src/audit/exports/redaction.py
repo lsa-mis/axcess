@@ -54,6 +54,7 @@ import html
 import io
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable
 from functools import lru_cache
 from typing import Any
@@ -104,14 +105,17 @@ REDACTION_CSV_VALUE = "Redacted (best effort)"
 
 # --- Text patterns ---------------------------------------------------------
 
-# A URL ends at whitespace, a quote, an angle bracket, or the brackets that
-# close a Markdown link, so "[text](https://x/?a=1)" keeps its ")". Brackets
-# that open and close inside the URL are a part of it: "?ids[]=1&token=a(b)c".
-_URL = re.compile(
-    r"https?://(?:[^\s\"'<>()\[\]]++|\([^\s\"'<>()\[\]]*+\)|\[[^\s\"'<>()\[\]]*+\])+",
-    re.IGNORECASE,
-)
-_EMAIL = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
+_LINK_START = re.compile(r"https?://", re.IGNORECASE)
+# What can end a link in a text. :func:`_link_end` tells when a bracket or a
+# single quote does.
+_LINK_STOP = re.compile(r"[\s\"'<>()\[\]]")
+_BRACKET = re.compile(r"[()\[\]]")
+_OPENS = {")": "(", "]": "["}  # A closing bracket, and the one that opens it.
+# A text that is a link and nothing else, such as a cell of a table.
+_ONLY_A_LINK = re.compile(r"https?://[^\s\"<>]+", re.IGNORECASE)
+# From the first character an address can have, not from each "." or "-" in
+# it, so a long value without an "@" is read once.
+_EMAIL = re.compile(r"(?i)(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
 _SSN = re.compile(r"(?<![\d-])\d{3}-\d{2}-\d{4}(?![\d-])")
 _PHONE = re.compile(
     r"(?<![\d.-])(?:\+?1[ .-]?)?(?:\(\d{3}\)\s?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\d|[.-]\d)"
@@ -284,7 +288,7 @@ def _cut_named_secret(part: str) -> str:
     """
 
     for name in _NAME_IN_ADDRESS.finditer(part):
-        if name.end() < len(part) and is_sensitive_key(name[1]):
+        if name.end() < len(part) and is_sensitive_key(_NESTED_PERCENT.sub("%", name[1])):
             return part[: name.end()] + REDACTED
     return part
 
@@ -341,6 +345,62 @@ def redact_url(url: str) -> str:
         # its pages there, so each side of the "?" is read again by itself.
         fragment = "?".join(_redact_query(part) for part in fragment.split("?"))
     return f"{scheme}{authority}{path}{query_sep}{query}{hash_sep}{fragment}"
+
+
+def _count_bracket(bracket: str, opened: Counter[str]) -> bool:
+    """Count a bracket. False when it closes none of those opened so far."""
+
+    if bracket not in _OPENS:
+        opened[bracket] += 1
+    elif opened[_OPENS[bracket]]:
+        opened[_OPENS[bracket]] -= 1
+    else:
+        return False
+    return True
+
+
+def _link_end(text: str, start: int, around: Counter[str]) -> int:
+    """Where the link that starts at ``start`` ends in a text.
+
+    Whitespace, a double quote or an angle bracket ends it. So does the mark
+    that closes one from before the link: the ")" of "[text](https://x/?a=1)",
+    where ``around`` counts the brackets that are open, or a single quote when
+    one stands right before the link. Any other bracket or single quote is a
+    part of it: "?ids[]=1&token=a(b)c", "?q=women's+health". The punctuation of
+    a sentence at its end is not.
+    """
+
+    in_quotes = text[max(start - 1, 0) : start] == "'"
+    inside: Counter[str] = Counter()
+    end = len(text)
+    for stop in _LINK_STOP.finditer(text, start):
+        mark = stop[0]
+        if _BRACKET.match(mark):
+            ends = not _count_bracket(mark, inside) and around[_OPENS[mark]] > 0
+        else:
+            ends = mark != "'" or in_quotes
+        if ends:
+            end = stop.start()
+            break
+    return start + len(text[start:end].rstrip("'.,;:!?"))
+
+
+def _redact_links(text: str) -> str:
+    """Redact every link in a text."""
+
+    if _ONLY_A_LINK.fullmatch(text):
+        return redact_url(text)
+    done: list[str] = []
+    around: Counter[str] = Counter()
+    position = 0
+    while (link := _LINK_START.search(text, position)) is not None:
+        before = text[position : link.start()]
+        for bracket in _BRACKET.findall(before):
+            _count_bracket(bracket, around)
+        end = _link_end(text, link.start(), around)
+        done += [before, redact_url(text[link.start() : end])]
+        position = end
+    return "".join([*done, text[position:]])
 
 
 def _redact_attribute(match: re.Match[str]) -> str:
@@ -441,8 +501,7 @@ def redact_text(text: str) -> str:
         result = _BRACKET_ATTRIBUTE.sub(_redact_bracket_attribute, result)
     if '"name' in result and '"value' in result:
         result = _JSON_ATTRIBUTE.sub(_redact_json_attribute, result)
-    result = _URL.sub(lambda m: redact_url(m.group(0)), result)
-    return _redact_patterns(result)
+    return _redact_patterns(_redact_links(result))
 
 
 def _is_structured(value: str) -> bool:
@@ -770,7 +829,7 @@ def _redact_formula(formula: str, redactor: _Redactor) -> str:
     """
 
     def outside(part: str) -> str:
-        return _redact_patterns(_URL.sub(lambda m: redact_url(m.group(0)), part))
+        return _redact_patterns(_redact_links(part))
 
     out: list[str] = []
     position = 0

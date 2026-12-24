@@ -199,6 +199,7 @@ def test_a_route_after_the_hash_is_redacted_like_an_address(route: str, redacted
         ("/login?next=/me?token=abc&x=1", "/login?next=/me?token=[redacted]&x=1"),
         ("/login?next=%2Fme%3Ftoken%3Dabc&x=1", "/login?next=%2Fme%3Ftoken%3D[redacted]&x=1"),
         ("/login?next=%252Fme%253Ftoken%253Dabc", "/login?next=%252Fme%253Ftoken%253D[redacted]"),
+        ("/login?next=%2Fme%3Ft%256Fken%3Dabc", "/login?next=%2Fme%3Ft%256Fken%3D[redacted]"),
         ("/login?next=%2Fme%3Femail%3Djane%2540example.com", "/login?next=[redacted]"),
         # An audio player on a real page. Only a part of its address is encoded.
         (
@@ -245,9 +246,17 @@ def test_harmless_url_keeps_its_exact_encoding(link: str) -> None:
 
 def test_a_very_long_address_is_read_once() -> None:
     """A page can have an address of any length, so none of these may take long."""
-    for link in ("?x=" + "?" * 40_000, "?x=%" + "25" * 40_000, "?" + "a" * 80_000, ";" * 80_000):
+    for link in (
+        "?x=" + "?" * 40_000,
+        "?x=%" + "25" * 40_000,
+        "?" + "a" * 80_000,
+        ";" * 80_000,
+        "?x=" + "ab.cd-" * 14_000 + "%2525",
+        "?x=" + "(" * 40_000 + ")" * 40_000,
+    ):
         started = time.perf_counter()
         redact_url(f"https://example.com/{link}")
+        redact_text(f"See https://example.com/{link} for more.")
         assert time.perf_counter() - started < 2
 
 
@@ -263,10 +272,13 @@ def test_markdown_link_keeps_its_closing_bracket() -> None:
         ("/#/me?token=first?second(third)&tab=1", "/#/me?token=[redacted]&tab=1"),
         ("/list?ids[]=1&ids[]=2&token=abc", "/list?ids[]=1&ids[]=2&token=[redacted]"),
         ("/wiki/Page_(help)?token=abc", "/wiki/Page_(help)?token=[redacted]"),
+        ("/wiki/Page_(help_(v2))?token=a(b(c)d)e", "/wiki/Page_(help_(v2))?token=[redacted]"),
+        ("/me?token=first(second&tab=1", "/me?token=[redacted]&tab=1"),
+        ("/search?q=women's+health&token=abc", "/search?q=women's+health&token=[redacted]"),
         ("/wiki/Page_(help)#more", "/wiki/Page_(help)#more"),
     ],
 )
-def test_brackets_inside_a_link_do_not_end_it(link: str, redacted: str) -> None:
+def test_brackets_and_quotes_inside_a_link_do_not_end_it(link: str, redacted: str) -> None:
     """In a text too, where a link has no clear end (PR #112 review)."""
     link, redacted = f"https://example.com{link}", f"https://example.com{redacted}"
     assert redact_text(link) == redacted
@@ -275,6 +287,36 @@ def test_brackets_inside_a_link_do_not_end_it(link: str, redacted: str) -> None:
     exported = redact_export(f"page_url\n{link}\n", export_format="csv")
     assert isinstance(exported, str)
     assert list(csv.reader(io.StringIO(exported)))[1][0] == redacted
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "(see {})",
+        "[{}]",
+        "[{0}]({0})",
+        "* [a]({0}), [b]({0}): two links.",
+        "'{}'",
+        "<{}>",
+        'at "{}".',
+        "See {}.",
+        "'Go to {}', it says.",
+    ],
+)
+def test_the_marks_around_a_link_stay(text: str) -> None:
+    link = "https://example.com/Page_(help)?tab=[1]&token="
+    assert redact_text(text.format(f"{link}abc")) == text.format(f"{link}[redacted]")
+
+
+def test_a_closing_bracket_ends_a_link_only_when_it_closes_one_before_it() -> None:
+    link, redacted = (
+        f"https://example.com/me?token={token}&tab=1" for token in ("a)b]c'd", "[redacted]")
+    )
+    assert redact_text(link) == redacted
+    assert redact_text(f"(Sign in.) See {link} (or ask).") == f"(Sign in.) See {redacted} (or ask)."
+    # A "]" does not close a "(", nor the other way round.
+    link = "https://example.com/me?ids[=1&token="
+    assert redact_text(f"(see {link}abc)") == f"(see {link}[redacted])"
 
 
 # --- Formats -------------------------------------------------------------------
