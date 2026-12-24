@@ -411,9 +411,10 @@ async def test_a_video_that_a_check_started_is_not_reported(page) -> None:  # ty
     await page.set_content(_started_by_script("video", "in view", top=2000))
     probe = VisualProbe()
     playing = await probe.what_plays(page)
-    await KeyboardProbe(max_focusable=10).run(page)
-    where = "() => [document.querySelector('video').paused, scrollY > 2500]"
-    assert await page.evaluate(where) == [False, True]
+    # Scrolled to here, and not by the keyboard check: that can be past the video before
+    # the browser has drawn it, and then nothing starts it.
+    await page.evaluate("() => scrollTo(0, 2000)")
+    await page.wait_for_function("() => document.querySelector('video').currentTime > 0")
     assert (await probe.run(page, playing)).findings == []
     # Without the note, it would be one that started by itself.
     assert [f.rule_id for f in (await probe.run(page)).findings] == [RULE_MOTION_NO_PAUSE]
