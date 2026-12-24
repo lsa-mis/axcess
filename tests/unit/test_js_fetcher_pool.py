@@ -18,6 +18,8 @@ APP = "https://app.example.test"
 CHANGE_PASSWORD = f"{APP}/account/change-password"
 #: What can go wrong with a load that says nothing about the tab's sign-in.
 TROUBLES = ["error page", "empty error", "no answer"]
+#: An error page that looks like a sign-in page, so another tab is always asked.
+ERROR_LIKE_SIGN_IN = "error page with a password field"
 
 
 @dataclass
@@ -148,7 +150,7 @@ class _SignedInTab(_Page):
             self.holds[url].started.set()
             await self.holds[url].may_end.wait()
         self.trouble = self.troubles.pop(0) if self.troubles else None
-        if self.trouble == "error page":
+        if self.trouble in ("error page", ERROR_LIKE_SIGN_IN):
             return _Response(url, status=503)
         if self.trouble == "empty error":  # what Playwright does without content
             request = SimpleNamespace(is_navigation_request=lambda: True, frame=self.main_frame)
@@ -161,7 +163,8 @@ class _SignedInTab(_Page):
 
     async def content(self) -> str:
         if self.trouble:
-            return "<html><title>Error</title><body></body></html>"
+            box = '<input type="password">' if self.trouble == ERROR_LIKE_SIGN_IN else ""
+            return f"<html><title>Error</title><body>{box}</body></html>"
         if self.signed_in and self.url != CHANGE_PASSWORD:
             return await super().content()
         title = "Change password" if self.signed_in else "Sign in"
@@ -288,6 +291,8 @@ async def _saved(fetcher: JsFetcher) -> str:
     except FetchError:
         return "no answer"
     if result.status_code != 200:
+        if b"password" in result.body:
+            return ERROR_LIKE_SIGN_IN
         return "error page" if result.body else "empty error"
     return "real page" if b"pooled" in result.body else "sign-in page"
 
@@ -308,7 +313,7 @@ async def test_an_error_does_not_prove_that_a_tab_is_signed_in(trouble: str) -> 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("times", [1, 2])
-@pytest.mark.parametrize("trouble", TROUBLES)
+@pytest.mark.parametrize("trouble", [*TROUBLES, ERROR_LIKE_SIGN_IN])
 async def test_a_tab_with_an_error_is_asked_once_more_after_the_others(
     trouble: str, times: int
 ) -> None:
