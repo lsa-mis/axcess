@@ -579,13 +579,14 @@ How it works:
    every tab; sessionStorage belongs to one tab, so each tab after the first
    is seeded with an in-memory copy of the first tab's. A copy can go stale
    when the site issues a new token, and its pages then load as the sign-in
-   page. So a sign-in page in a copied tab is loaded again in the first tab
-   before any check runs (`audit.crawler.tab_pool`): if the first tab shows
-   the real page, the scan closes the other tabs, finishes in the first tab
-   alone, and writes a note on the report ("How this scan ran",
-   `scans.scan_note`); if it shows a sign-in page too, the page is recorded
-   as one, as before. If the site ends the whole sign-in, every tab is
-   signed out and the scan reports its sign-in pages as it always did.
+   page. Any tab can be the stale one, the first too. So a sign-in page is
+   loaded again in every other tab, one after another, before any check runs
+   (`audit.crawler.tab_pool`): if one shows the real page, the scan closes
+   the other tabs, finishes in that one alone, and writes a note on the
+   report ("How this scan ran", `scans.scan_note`); if all show a sign-in
+   page, it is recorded as one. If the site ends the whole sign-in, every
+   tab is signed out and the scan reports its sign-in pages as it always
+   did.
 6. The crawl starts where sign-in landed, and the scope still comes from the
    URL you typed.
 7. When the scan ends, `session.close()` shuts the browsers and deletes the

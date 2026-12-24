@@ -1,4 +1,4 @@
-"""The signed-in tab pool: lending tabs, and falling back to the first."""
+"""The signed-in tab pool: lending tabs, and falling back to one."""
 
 from __future__ import annotations
 
@@ -47,43 +47,61 @@ async def test_lends_every_tab_and_waits_when_none_is_free() -> None:
 
 
 @pytest.mark.asyncio
-async def test_primary_waits_for_the_first_tab_only() -> None:
+async def test_a_tab_already_asked_is_not_lent_while_another_is_in_use() -> None:
     pool, tabs = _pool(3)
-    held = await pool.acquire(primary=True)
-    assert held is tabs[0]
+    assert [await pool.acquire() for _ in tabs] == tabs
+    await pool.release(tabs[0])
 
-    waiting = asyncio.create_task(pool.acquire(primary=True))
+    waiting = asyncio.create_task(pool.acquire(tabs[:2]))
     await asyncio.sleep(0)
-    assert not waiting.done(), "another tab is free, but only the first will do"
-    await pool.release(held)
+    assert not waiting.done(), "a tab is free, but it was asked already"
+    await pool.release(tabs[1])
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    await pool.release(tabs[2])
+    assert await asyncio.wait_for(waiting, 1) is tabs[2]
+
+
+@pytest.mark.asyncio
+async def test_a_wait_ends_with_the_tab_left_when_the_others_close() -> None:
+    """Or a worker would wait for ever for a tab the scan no longer uses."""
+    pool, tabs = _pool(2)
+    assert [await pool.acquire() for _ in tabs] == tabs
+    waiting = asyncio.create_task(pool.acquire(tabs[:1]))
+    await asyncio.sleep(0)
+
+    await pool.fall_back(tabs[0])
+    await pool.release(tabs[1])
+    await pool.release(tabs[0])
+
     assert await asyncio.wait_for(waiting, 1) is tabs[0]
 
 
 @pytest.mark.asyncio
-async def test_fall_back_closes_copies_now_or_when_returned() -> None:
+@pytest.mark.parametrize("kept", [0, 1])
+async def test_fall_back_closes_the_other_tabs_now_or_when_returned(kept: int) -> None:
+    """Any tab can be the one that still works, the first or another."""
     pool, tabs = _pool(3)
-    busy = await pool.acquire()  # a worker holds a copy mid-page
-    assert busy is tabs[0]
-    busy = await pool.acquire()
-    assert busy is tabs[1]
+    assert [await pool.acquire(), await pool.acquire()] == tabs[:2]  # two workers, mid-page
+    left, busy = tabs[kept], tabs[1 - kept]
 
-    assert await pool.fall_back() is True
-    assert await pool.fall_back() is False, "reported once"
-    assert pool.fell_back and pool.copied_session, "a copy in use is still a copy"
-    assert tabs[2].closed, "an idle copy closes at once"
-    assert not tabs[1].closed, "a copy in use finishes its page first"
+    assert await pool.fall_back(left) is True
+    assert await pool.fall_back(busy) is False, "the first one counts, and is reported once"
+    assert pool.fell_back and pool.copied_session, "a tab in use still holds a copy"
+    assert tabs[2].closed, "an idle tab closes at once"
+    assert not busy.closed, "a tab in use finishes its page first"
 
-    await pool.release(tabs[1])
-    assert tabs[1].closed
-    await pool.release(tabs[0])
-    assert not tabs[0].closed
-    # From now on every page gets the first tab.
-    assert await pool.acquire() is tabs[0]
+    await pool.release(busy)
+    assert busy.closed
+    await pool.release(left)
+    assert not left.closed
+    # From now on every page gets the tab that was kept.
+    assert await pool.acquire() is left
     waiting = asyncio.create_task(pool.acquire())
     await asyncio.sleep(0)
     assert not waiting.done()
-    await pool.release(tabs[0])
-    assert await asyncio.wait_for(waiting, 1) is tabs[0]
+    await pool.release(left)
+    assert await asyncio.wait_for(waiting, 1) is left
 
 
 def test_needs_a_tab() -> None:

@@ -732,8 +732,8 @@ class ManualAuthenticationSession:
         the managed companion can continue using its original browser. Opens
         ``count`` tabs. sessionStorage belongs to a tab, so each one is seeded
         with its own copy of the sign-in tab's; ``scan_tabs_copied`` records
-        that, so the fetcher checks a copy's sign-in pages against the first
-        tab (``audit.crawler.tab_pool``).
+        that, so the fetcher checks a sign-in page in one tab against the
+        others (``audit.crawler.tab_pool``).
         """
         if self._state is not ManualAuthState.AUTHENTICATED or self._playwright is None:
             raise ManualAuthenticationError("Confirm sign-in before starting the headless scan.")
@@ -861,8 +861,8 @@ class ManualAuthenticationSession:
         memory-only and are destroyed together at session close.
         If sign-in uses sessionStorage, the sign-in tab is kept as the first
         tab and each other tab is seeded with a copy of its sessionStorage
-        (``scan_tabs_copied``); the fetcher checks a copy's sign-in pages
-        against the first tab (``audit.crawler.tab_pool``).
+        (``scan_tabs_copied``); the fetcher checks a sign-in page in one tab
+        against the others (``audit.crawler.tab_pool``).
         """
 
         if self._state is not ManualAuthState.AUTHENTICATED:

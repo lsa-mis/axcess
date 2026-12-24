@@ -486,8 +486,9 @@ merge.
   public scan asked the site for it twice.
 - Sign-in scans: a page could be in the report as the site's sign-in page,
   with the sign-in form's issues instead of its own. It happened when the
-  site signed out part of the scan while other pages were still loading.
-  Axcess now loads such a page again before it checks it.
+  site signed out part of the scan. Axcess now loads such a page again with
+  every copy of the sign-in it holds, before it checks the page. If one copy
+  shows the real page, the scan goes on with that copy.
 - On a narrow screen or at 400% zoom, moving through the Reports table with the
   Tab key no longer puts the focus behind the Site column. The table scrolls to
   show the whole button or link (WCAG 2.4.11).

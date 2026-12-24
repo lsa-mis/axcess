@@ -150,7 +150,7 @@ class _SignedInTab(_Page):
 
 
 def _with_copies(*tabs: _SignedInTab) -> tuple[JsFetcher, TabPool]:
-    """A sign-in scan's fetcher: every tab after the first holds a copy of its sign-in."""
+    """A sign-in scan's fetcher: the tabs hold copies of one sign-in."""
     fetcher = JsFetcher(
         user_agent="test",
         shared_context=_Context(),  # type: ignore[arg-type]
@@ -199,16 +199,36 @@ async def test_a_copy_still_loading_at_the_fall_back_is_checked_too(copies: int)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fell_back", [False, True])
-async def test_the_first_tab_is_never_judged_as_a_copy(fell_back: bool) -> None:
-    """Copies are compared with it, so a sign-in page there is kept, and loaded once."""
-    first, copy = _SignedInTab(signed_in=False), _SignedInTab()
-    fetcher, pool = _with_copies(first, copy)
-    if fell_back:
-        await pool.fall_back()
+@pytest.mark.parametrize("works", [1, 2, 3])
+async def test_the_scan_goes_on_in_the_tab_that_still_works(works: int) -> None:
+    """The site ends every tab's sign-in but one, and the first tab's is not that one.
 
-    result = await fetcher.fetch(f"{APP}/page")
+    The first tab's sign-in page is not believed either, nor is one that a
+    second signed-out tab shows too. Until 2026-12-23 the first tab was
+    trusted: all its pages were saved as the site's sign-in page.
+    """
+    tabs = [_SignedInTab(signed_in=i == works) for i in range(4)]
+    fetcher, pool = _with_copies(*tabs)
+
+    pages = [f"{APP}/page", f"{APP}/next"]
+    results = [await fetcher.fetch(page) for page in pages]
+
+    assert all(b"pooled" in result.body for result in results), "the real pages"
+    assert pool.fell_back and pool.size == 4
+    assert [i for i, tab in enumerate(tabs) if not tab.closed] == [works]
+    # Each tab was asked once, and the next page went straight to the one left.
+    assert [tab.goto_calls for tab in tabs[:works]] == [pages[:1]] * works
+    assert tabs[works].goto_calls == pages
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_page_every_tab_shows_is_kept() -> None:
+    """The page really is one, or the whole sign-in has ended: no tab is at fault."""
+    tabs = [_SignedInTab(signed_in=False) for _ in range(3)]
+    fetcher, pool = _with_copies(*tabs)
+
+    result = await fetcher.fetch(f"{APP}/account/password")
 
     assert b"Sign in" in result.body
-    assert first.goto_calls == [f"{APP}/page"] and not copy.goto_calls
-    assert pool.fell_back is fell_back
+    assert [len(tab.goto_calls) for tab in tabs] == [1, 1, 1], "one load in each tab"
+    assert not pool.fell_back and not any(tab.closed for tab in tabs)

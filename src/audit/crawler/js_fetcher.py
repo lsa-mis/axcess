@@ -73,8 +73,8 @@ if TYPE_CHECKING:
 log = get_logger(__name__)
 
 
-class _CopiedTabSignedOutError(Exception):
-    """A tab holding a copied session loaded a sign-in page; check in the first tab."""
+class _AskAnotherTabError(Exception):
+    """A tab holding a copied session loaded a sign-in page; check in another tab."""
 
 
 _DEFAULT_VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
@@ -394,9 +394,9 @@ class JsFetcher:
         if shared_pages and shared_context is None:
             raise ValueError("shared_pages requires shared_context")
         self._shared_pages = shared_pages
-        # ``copied_session``: the tabs after the first start from a copy of
-        # its sessionStorage, so a sign-in page in one of them is checked in
-        # the first tab before it is believed (``audit.crawler.tab_pool``).
+        # ``copied_session``: the tabs hold copies of the sign-in tab's
+        # sessionStorage, so a sign-in page in one of them is checked in
+        # the others before it is believed (``audit.crawler.tab_pool``).
         self.tab_pool: TabPool | None = (
             TabPool(shared_pages, copied_session=copied_session) if shared_pages else None
         )
@@ -499,17 +499,17 @@ class JsFetcher:
 
         Raises :class:`FetchError` on navigation failure or timeout.
 
-        A sign-in page in a tab holding a copied session is not believed: the
-        page is loaded again in the first tab, before any check runs on it,
-        and if that tab shows the real page the scan falls back to the first
-        tab alone (``audit.crawler.tab_pool``).
+        A sign-in page in a tab holding a copied session is not believed until
+        the other tabs show it too: the page is loaded again in each, before
+        any check runs on it, and if one shows the real page the scan falls
+        back to that tab alone (``audit.crawler.tab_pool``).
         """
-        try:
-            return await self._fetch(url, primary=False)
-        except _CopiedTabSignedOutError:
-            return await self._fetch(url, primary=True)
+        asked: list[Page] = []  # The tabs that showed a sign-in page for it.
+        while True:
+            with contextlib.suppress(_AskAnotherTabError):
+                return await self._fetch(url, asked)
 
-    async def _fetch(self, url: str, *, primary: bool) -> FetchResult:
+    async def _fetch(self, url: str, asked: list[Page]) -> FetchResult:
         if self._browser is None and self._shared_context is None:
             raise RuntimeError("JsFetcher used outside its async context")
         ctx: BrowserContext | None = None
@@ -535,7 +535,7 @@ class JsFetcher:
         alfa_handed_over = False
         try:
             if self.tab_pool is not None:
-                page = await self.tab_pool.acquire(primary=primary)
+                page = await self.tab_pool.acquire(asked)
                 pooled_page = True
             else:
                 if self._windows is not None:
@@ -610,19 +610,21 @@ class JsFetcher:
             if pooled_page and pool is not None and pool.copied_session:
                 # Before any check runs, so nothing is measured or kept from
                 # a page that only a stale copy of the session would show.
-                # Which tab loaded the page decides, never whether the scan
+                # Which tabs showed the page decides, never whether the scan
                 # has fallen back since: a copy can still be loading its page
                 # at that moment. Until 2026-12-23 that page went unchecked,
                 # and a sign-in page there was saved as the site's page.
                 on_sign_in = looks_like_authentication_page(
                     page.url, html.encode("utf-8", errors="replace")
                 )
-                if on_sign_in and page is not pool.primary:
-                    raise _CopiedTabSignedOutError
-                if primary and not on_sign_in:
-                    # The first tab shows the real page where a copy showed
-                    # a sign-in page: the copy was signed out.
-                    await pool.fall_back()
+                if on_sign_in:
+                    asked.append(page)
+                    if pool.others(asked):
+                        raise _AskAnotherTabError
+                elif asked:
+                    # This tab shows the real page where the ones before
+                    # it showed a sign-in page: they were signed out.
+                    await pool.fall_back(page)
             status = resp.status
             headers = resp.headers
             # The CSS of the document just serialized, read before any probe
