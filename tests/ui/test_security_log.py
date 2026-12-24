@@ -165,8 +165,32 @@ def test_an_answer_is_recorded_because_it_can_change_a_status(record: Record) ->
         "decision": "not_a_problem",
         "occurrences": [987654],
         "images_on_page": [],
+        "repeat_of": None,
+        "repeats": [],
+        "repeat_images_on_page": [],
+        "repeat_count": 0,
     }
     assert "typed-notes" not in record.text
+
+
+def test_an_answer_that_includes_repeats_says_which_and_how_many(record: Record) -> None:
+    """One yes can include 500 others. Of a list, the record keeps the first 50 numbers."""
+    review = f"/api/scans/{record.scan_id}/pages/1/review"
+    others = list(range(987001, 987061))
+    answer = {
+        "decision": "repeat",
+        "a11y_finding_ids": [987654],
+        "repeat_of": 321,
+        "repeat_a11y_finding_ids": others,
+        "repeat_page_image_ids": [987100],
+    }
+    record.ask("PUT", review, PROGRAM, json=answer)
+    title = {"a11y_finding_ids": [987654], "title": "typed-title"}
+    record.ask("PUT", review, PROGRAM, json=title)
+    repeat, _ = record.events
+    assert (repeat["decision"], repeat["repeat_of"], repeat["repeat_count"]) == ("repeat", 321, 61)
+    assert (repeat["repeats"], repeat["repeat_images_on_page"]) == (others[:50], [987100])
+    assert "typed-title" not in record.text
 
 
 def test_manual_checks_and_the_expert_review(record: Record) -> None:

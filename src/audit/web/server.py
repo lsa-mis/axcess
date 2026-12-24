@@ -3572,6 +3572,8 @@ def create_app(
                 repeat_of=body.repeat_of,
                 repeats=body.repeat_a11y_finding_ids,
                 repeat_images_on_page=body.repeat_page_image_ids,
+                # The record keeps only the first 50 numbers of a list.
+                repeat_count=len(body.repeat_a11y_finding_ids) + len(body.repeat_page_image_ids),
             )
             try:
                 saved = occurrence_reviews.save_review(
