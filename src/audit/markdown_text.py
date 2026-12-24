@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import re
 
-#: A "<" that can open a tag, or what can hold one without harm: a code span, a
-#: character with a backslash before it, and an address in angle brackets.
+#: A "<" that can open a tag, or what may hold one and stays as it is: a code
+#: span, a character with a backslash before it, and an address in angle
+#: brackets.
 _TAG = re.compile(
-    r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\\.|\]\(<[^<>]*>\)|<https?://[^<>\s]*>"
-    r"|(?P<tag><)(?=[A-Za-z/!?])"
+    r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\\.|<https?://[^<>\s]*>|(?P<tag><)(?=[A-Za-z/!?])"
 )
 
 
@@ -19,13 +19,8 @@ def tags_as_text(markdown: str) -> str:
     <iframe>") or a rule ("a non-empty <title> element"), and a viewer that
     passes HTML through acts on it: a bare ``<title>`` hides all that follows.
     This runs once over the finished file, so no line of it can be forgotten.
+
+    The exports write no block of code either, so a line of a page's text that
+    looks like the start of one ends nothing here.
     """
-    lines = markdown.split("\n")
-    fence = ""
-    for number, line in enumerate(lines):
-        start = line.lstrip()[:3]
-        if start in ("```", "~~~") and fence in ("", start):
-            fence = "" if fence else start
-        elif not fence and "<" in line:
-            lines[number] = _TAG.sub(lambda found: "\\<" if found["tag"] else found[0], line)
-    return "\n".join(lines)
+    return _TAG.sub(lambda found: "\\<" if found["tag"] else found[0], markdown)

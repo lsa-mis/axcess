@@ -1127,7 +1127,7 @@ def _wcag_coverage_matrix() -> list[str]:
     for c in covered:
         lines.append(
             f"| {c.sc} | {c.name} | {c.level} | {lbl[c.method]} "
-            f"| {_clean(c.automated_check)} | {_clean(c.manual_check)} |"
+            f"| {_clean(_strip_html(c.automated_check))} | {_clean(_strip_html(c.manual_check))} |"
         )
     lines.append("")
 
@@ -1141,13 +1141,13 @@ def _wcag_coverage_matrix() -> list[str]:
     lines.append("| SC | Criterion | Lvl | What to test |")
     lines.append("|---|---|---|---|")
     for c in manual:
-        lines.append(f"| {c.sc} | {c.name} | {c.level} | {_clean(c.manual_check)} |")
+        lines.append(f"| {c.sc} | {c.name} | {c.level} | {_clean(_strip_html(c.manual_check))} |")
     return lines
 
 
 def _clean(text: str) -> str:
-    """Our own prose on one line, for a Markdown cell, with an element's name as code."""
-    return _strip_html(" ".join(text.split())).replace("|", "\\|")
+    """Collapse whitespace + escape pipes so prose survives a Markdown cell."""
+    return " ".join(text.split()).replace("|", "\\|")
 
 
 # ---------------------------------------------------------------------------

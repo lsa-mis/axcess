@@ -23,19 +23,19 @@ from audit.markdown_text import tags_as_text
         ("5 < 6, a <3 and I\u2009<\u2009you", "5 < 6, a <3 and I\u2009<\u2009you"),
         (r"Done already: \<b>", r"Done already: \<b>"),
         ("Code: `<b>` and ``a ` <b>``", "Code: `<b>` and ``a ` <b>``"),
-        ("[Home](<https://example.org/a b>)", "[Home](<https://example.org/a b>)"),
+        ("[Home](<https://example.org/a_(b)>)", "[Home](<https://example.org/a_(b)>)"),
         ("See <https://example.org/>", "See <https://example.org/>"),
         # A backtick on its own starts no code.
         ("It`s <b>", r"It`s \<b>"),
+        # The end of a link, without its start.
+        ("Use ](<title>) here", r"Use ](\<title>) here"),
+        # No export writes a block of code: one in a page's text hides nothing.
+        ("```one line```\n<title>", "```one line```\n\\<title>"),
+        ("````\n```\n````\n<title>", "````\n```\n````\n\\<title>"),
     ],
 )
 def test_a_tag_outside_code_is_shown_as_text(line: str, shown: str) -> None:
     assert tags_as_text(line) == shown
-
-
-def test_a_block_of_code_is_left_alone() -> None:
-    block = "```html\n<b>\n~~~\n<i>\n```"
-    assert tags_as_text(f"<b>\n{block}\n<b>") == f"\\<b>\n{block}\n\\<b>"
 
 
 @pytest.mark.parametrize("export", ["written report", "evidence inventory"])
@@ -61,3 +61,12 @@ def test_no_page_or_rule_can_hide_the_rest_of_the_file(
     prose = re.sub(r"^```.*?^```", "", report, flags=re.DOTALL | re.MULTILINE)
     prose = re.sub(r"(`+).+?\1|\]\(<[^>]*>\)|\\<", "", prose)
     assert re.findall(r"</?[a-zA-Z][^>]*>", prose) == []
+
+
+def test_the_words_of_an_expert_stay_as_typed(tmp_db: sqlite3.Connection) -> None:
+    scan_id = seed_rich_scan(tmp_db)
+    tmp_db.execute("UPDATE manual_check_results SET rationale = 'Use <strong>, not <b>'")
+
+    report = render_audit_report(collect_scan(tmp_db, scan_id), conn=tmp_db)
+
+    assert r"| Use \<strong>, not \<b> |" in report
