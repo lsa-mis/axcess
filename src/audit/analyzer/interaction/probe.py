@@ -620,6 +620,8 @@ class _Budget:
     #: for the same button in another: Google Sites' embeds all have the
     #: address about:blank and the same markup.
     frame: str = ""
+    #: Frames axe has read with the page, each with the address it showed.
+    frames_checked: set[tuple[Frame, str]] = field(default_factory=set)
     #: Addresses of the pages gone through in this tab after a press opened
     #: them (``_explore_view``). Each once: "Next" and "Previous" would
     #: otherwise lead round in a circle.
@@ -755,6 +757,7 @@ class InteractionProbe:
             alfa_checks=alfa_checks if self.alfa is not None else None,
             use_axe=use_axe and self.axe is not None,
             sends=Sends(self.may_send) if self.may_send is not None else None,
+            frames_checked={(frame, frame.url) for frame in page.frames},
         )
         found: list[RevealedViolation] = []
         evaluated = False
@@ -839,8 +842,6 @@ class InteractionProbe:
         budget: _Budget,
         found: list[RevealedViolation],
         *,
-        label: str,
-        state_key: str,
         path_labels: tuple[str, ...],
         shot: ShotFn | None,
     ) -> None:
@@ -861,17 +862,7 @@ class InteractionProbe:
         try:
             # Its frames first: a control of the page can lead to the next
             # question, and that site shows an error page on the way back.
-            await self._explore_frames(page.page, budget, found, opened_by=(label, state_key))
-            # Axe is in those frames now, so its run on the page reads them too
-            # and names each element by its frame first: the same issues again.
-            if self.axe is not None and budget.use_axe:
-                with contextlib.suppress(AxeError):
-                    budget.seen_hashes.update(
-                        v.target_hash
-                        for v in await self.axe.run(
-                            page, self.level, self.version, include_incomplete=True
-                        )
-                    )
+            await self._explore_frames(page.page, budget, found)
             await self._explore(
                 page, budget, found, pinned=page.url, depth=0, fresh_only=False, shot=shot
             )
@@ -881,12 +872,7 @@ class InteractionProbe:
             budget.halted = False
 
     async def _explore_frames(
-        self,
-        page: Page,
-        budget: _Budget,
-        found: list[RevealedViolation],
-        *,
-        opened_by: tuple[str, str] | None = None,
+        self, page: Page, budget: _Budget, found: list[RevealedViolation]
     ) -> None:
         """Sweep each frame on the page the same way, after the page itself.
 
@@ -897,15 +883,11 @@ class InteractionProbe:
         without this a site built there showed no controls at all. Frames
         nested in frames are in ``page.frames`` too.
 
-        The load-state rule check reads only the page, not its frames, so
-        each frame is read once here before anything is clicked. That result
-        is the frame's baseline, as the page's load-state result is the
-        page's: what was in the frame before any click was not revealed by
-        one, and is not reported as if it were.
-
-        ``opened_by`` is the control (name and state) that opened this page,
-        when one did: then the press did reveal what its frames hold, and it
-        is reported.
+        What a frame held before any click is already reported, by the check
+        of the page or page state it appeared in (``AxeAnalyzer.run`` with
+        ``frames``). It is read again here, by itself, as the baseline for
+        the clicks inside it: that check named each element by its frame
+        first, so the two would not match.
         """
         outer = budget.frame
         for index, frame in enumerate(page.frames):
@@ -925,17 +907,12 @@ class InteractionProbe:
                 # them: a frame's load-time cant_tell rows would otherwise all
                 # look revealed by the first click inside it.
                 if self.axe is not None and budget.use_axe:
-                    for violation in await self.axe.run(
-                        frame, self.level, self.version, include_incomplete=True
-                    ):
-                        if opened_by and violation.target_hash not in budget.seen_hashes:
-                            label, state_key = opened_by
-                            found.append(
-                                RevealedViolation(
-                                    violation=violation, revealed_by=label, state_key=state_key
-                                )
-                            )
-                        budget.seen_hashes.add(violation.target_hash)
+                    budget.seen_hashes.update(
+                        v.target_hash
+                        for v in await self.axe.run(
+                            frame, self.level, self.version, include_incomplete=True
+                        )
+                    )
             except Exception as exc:
                 log.debug("interaction.frame_skipped", error_type=type(exc).__name__)
                 continue
@@ -1444,8 +1421,6 @@ class InteractionProbe:
                     page,
                     budget,
                     found,
-                    label=label,
-                    state_key=state_key,
                     path_labels=path_labels,
                     shot=shot,
                 )
@@ -1617,8 +1592,18 @@ class InteractionProbe:
         await self._submit_alfa(page, budget, label, state_key)
         if self.axe is None or not budget.use_axe:
             return
+        # A frame this press brought in (a dialog's player, a question's graph
+        # tool) is part of the state it opened. The others are not read again.
+        new_frames = {(frame, frame.url) for frame in page.page.frames} - budget.frames_checked
+        budget.frames_checked |= new_frames
         try:
-            violations = await self.axe.run(page, self.level, self.version, include_incomplete=True)
+            violations = await self.axe.run(
+                page,
+                self.level,
+                self.version,
+                include_incomplete=True,
+                frames=bool(new_frames),
+            )
         except AxeError as exc:
             # No address: the probe does not know whether this is a sign-in
             # scan. The reason itself follows the analyzer's privacy setting.

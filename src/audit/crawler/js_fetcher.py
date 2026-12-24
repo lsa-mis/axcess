@@ -61,7 +61,9 @@ if TYPE_CHECKING:
     from playwright.async_api import (
         Browser,
         BrowserContext,
+        FrameLocator,
         HttpCredentials,
+        Locator,
         Page,
         Playwright,
         Response,
@@ -670,6 +672,7 @@ class JsFetcher:
                             level=self._axe_level,
                             version=self._wcag_version,
                             include_incomplete=True,
+                            frames=True,
                         )
                         axe_checked = True
                     except AxeError as exc:
@@ -1199,8 +1202,8 @@ class JsFetcher:
         not cover the focus ring.
         """
         try:
-            loc = page.locator(selector).first
-            if await loc.count() == 0:
+            loc = await _find_element(page, selector)
+            if loc is None:
                 return None
             box = await loc.bounding_box()
             if box is None or box["width"] < 2 or box["height"] < 2:
@@ -1272,6 +1275,25 @@ _CSP_META = re.compile(r"<meta\b[^>]*http-equiv\s*=\s*[\"']?content-security-pol
 _STYLE_BLOCK = re.compile(r"<style\b[^>]*>[\s\S]*?</style>", re.I)
 _LINK_TAG = re.compile(r"<link\b[^>]*>", re.I)
 _REL = re.compile(r"\brel\s*=\s*(\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.I)
+
+
+async def _find_element(within: Page | FrameLocator, selector: str) -> Locator | None:
+    """The element at ``selector``, in a frame too; None when it is not there.
+
+    Axe names an element in a frame by the frame's locator, then its own,
+    joined with " > " (``axe._flatten``). No CSS selector reaches into a
+    frame, so when the whole matches nothing, a first part that is a frame
+    says where to look for the rest.
+    """
+    found = within.locator(selector).first
+    if await found.count():
+        return found
+    parts = selector.split(" > ")
+    for cut in range(1, len(parts)):
+        outer = " > ".join(parts[:cut])
+        if await within.locator(outer).and_(within.locator("iframe, frame")).count():
+            return await _find_element(within.frame_locator(outer), " > ".join(parts[cut:]))
+    return None
 
 
 def _saved_state_document(html: str, styles: StyleSnapshot | None) -> str:

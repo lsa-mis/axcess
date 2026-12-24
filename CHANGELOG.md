@@ -415,6 +415,12 @@ merge.
 
 ### Fixed
 
+- Issues inside a frame (another page shown within the page, such as an
+  embedded tool or video) are now reported on the page that shows it. The
+  axe check read only the page itself: a frame's issues were reported only
+  when pressing something in it brought them up. Frames from other sites
+  count too. A new report can list more issues than an older one of the same
+  site for this reason.
 - Click-Through presses links that run a script instead of naming a page
   (`href="javascript:void(0)"`). It skipped them, so a scan could miss every
   page behind one, such as a class listed in a course site's menu.

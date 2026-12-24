@@ -38,6 +38,8 @@ Usage::
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -46,7 +48,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from audit import check_log
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion
@@ -200,6 +202,11 @@ def _sc_sort_key(sc: str) -> tuple[int, int, int]:
         return (99, 99, 99)
 
 
+#: How long one frame may take to accept axe, and to answer it. Axe's own
+#: default for the answer is a minute, for a frame that may never answer.
+_FRAME_SETUP_S = 5.0
+_FRAME_WAIT_MS = 15_000
+
 _VERSION_BANNER = re.compile(r"axe v(\d+\.\d+\.\d+)")
 
 
@@ -313,8 +320,17 @@ class AxeAnalyzer:
         version: WcagVersion = LEGACY_WCAG_VERSION,
         *,
         include_incomplete: bool = False,
+        frames: bool = False,
     ) -> list[AxeViolation]:
         """Inject axe into ``page`` (or one of its frames) and return the flattened violations.
+
+        ``frames`` also checks every frame shown in it, other sites' frames
+        included: what a frame shows is part of the page a person meets, so
+        its issues are the page's (the developer, 2026-12-24). Axe names each
+        element by its frame first ("#tool > .button") and leaves out rules
+        about a whole page, such as its title. Off by default: a check of
+        every frame after each press would spend the page's time on frames
+        the press did not change.
 
         ``include_incomplete`` also returns axe's "incomplete" results (what
         axe's own tools call "needs review") with ``outcome="cant_tell"``.
@@ -368,6 +384,8 @@ class AxeAnalyzer:
                     "Adding axe-core to the page", exc, protected=self.suppress_diagnostics
                 )
             ) from exc
+        if frames:
+            await self._prepare_frames(page)
         tags = tags_for_level(level, version)
         # axe.run returns the full result object; we keep `violations`, and
         # `incomplete` when asked. `passes` and `inapplicable` stay in the
@@ -375,16 +393,26 @@ class AxeAnalyzer:
         # gives us the WCAG-tagged subset of axe's rule set.
         try:
             raw: dict[str, list[dict[str, Any]]] = await page.evaluate(
-                """async ([tags, withIncomplete]) => {
-                    const r = await window.axe.run(document, {
+                """async ([tags, withIncomplete, frames, frameWaitTime]) => {
+                    const check = (iframes) => window.axe.run(document, {
                         runOnly: { type: 'tag', values: tags },
+                        iframes,
+                        frameWaitTime,
+                        // "This frame was not checked": only true to say
+                        // where the frames were meant to be.
+                        rules: iframes ? {} : { 'frame-tested': { enabled: false } },
                     });
+                    // One frame that does not answer fails axe's whole run:
+                    // then the page itself is still checked.
+                    const r = frames
+                        ? await check(true).catch(() => check(false))
+                        : await check(false);
                     return {
                         violations: r.violations,
                         incomplete: withIncomplete ? r.incomplete : [],
                     };
                 }""",
-                [tags, include_incomplete],
+                [tags, include_incomplete, frames, _FRAME_WAIT_MS],
             )
         except Exception as exc:
             # The caller logs it, with its own scope (page or page state),
@@ -397,6 +425,29 @@ class AxeAnalyzer:
         found = list(_flatten(raw.get("violations") or []))
         found.extend(_flatten(raw.get("incomplete") or [], outcome="cant_tell"))
         return found
+
+    async def _prepare_frames(self, page: Page | Frame) -> None:
+        """Put axe in ``page`` and every frame inside it, so they can answer it.
+
+        Axe talks between frames by message and by default only within one
+        site, which would leave out most embedded tools. A frame that cannot
+        take axe in time is reported by axe as not checked ("frame-tested").
+        """
+
+        async def prepare(frame: Frame) -> None:
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(_FRAME_SETUP_S):
+                    if not await frame.evaluate("() => typeof window.axe?.run === 'function'"):
+                        await frame.evaluate(self.axe_source)
+                    await frame.evaluate(
+                        "() => window.axe.configure({ allowedOrigins: ['<unsafe_all_origins>'] })"
+                    )
+
+        def inside(frame: Frame) -> list[Frame]:
+            return [frame, *(deeper for child in frame.child_frames for deeper in inside(child))]
+
+        top = cast("Frame", getattr(page, "main_frame", page))
+        await asyncio.gather(*(prepare(frame) for frame in inside(top)))
 
 
 def _flatten(
