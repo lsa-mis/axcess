@@ -454,19 +454,23 @@ async def test_a_short_clip_is_reported_only_when_it_repeats(  # type: ignore[no
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_slides_outside_the_window_are_not_judged(page) -> None:  # type: ignore[no-untyped-def]
-    """asalaser.com plays the videos of all its slides at the same time. Three that nobody
-    could see were reported as failures, and Pause Slide stops every one of them."""
-    slide = f'''<div class="slick-slide" style="flex:0 0 100%"><video class="covervid-video"
-        autoplay muted loop playsinline src="{_clip("video", "tide-gauge.webm")}"
-        style="width:100%;height:400px"></video></div>'''
+async def test_only_the_slide_that_shows_is_judged(page) -> None:  # type: ignore[no-untyped-def]
+    """asalaser.com plays the videos of all its slides at the same time. The videos of the
+    hidden ones reach into the window, where their slide cuts them off. Three were reported
+    as failures, though nobody can see them and Pause Slide stops every one of them."""
+    slide = f'''<div class="slick-slide" style="flex:0 0 1440px;height:600px;overflow:hidden">
+        <video class="covervid-video" autoplay muted loop playsinline
+        src="{_clip("video", "tide-gauge.webm")}"
+        style="position:relative;left:561px;width:1458px;height:820px"></video></div>'''
+    await page.set_viewport_size({"width": 1440, "height": 900})
     await page.set_content(
         f"""<!doctype html><html lang=en><body style="margin:0">
         <div style="position:relative;overflow:hidden">
-          <div class="slick-track" style="display:flex;transform:translateX(-100%)">
-            {slide * 3}</div>
+          <div class="slick-track"
+            style="display:flex;transform:translateX(-1440px);transition:transform 600ms">
+            {slide * 4}</div>
           <button id="togglePlay" aria-label="Pause Slide"
-            style="position:absolute;right:20px;bottom:20px">&#10074;&#10074;</button>
+            style="position:absolute;left:1354px;top:520px">&#10074;&#10074;</button>
         </div>
         <script>for (const video of document.querySelectorAll('video')) video.play()</script>
         </body></html>"""
@@ -474,9 +478,12 @@ async def test_slides_outside_the_window_are_not_judged(page) -> None:  # type: 
     await page.wait_for_function(
         "() => [...document.querySelectorAll('video')].every(m => m.currentTime > 0)"
     )
-    (found,) = (await VisualProbe().run(page)).findings
-    assert found.rule_id == RULE_MOTION_UNCLEAR
-    assert "div:nth-of-type(2)" in found.target_selector
+    assert [f.rule_id for f in (await VisualProbe().run(page)).findings] == [RULE_MOTION_UNCLEAR]
+    # While one slide goes and the next one comes, parts of both show.
+    await page.evaluate(
+        "() => document.querySelector('.slick-track').style.transform = 'translateX(-2880px)'"
+    )
+    assert [f.rule_id for f in (await VisualProbe().run(page)).findings] == [RULE_MOTION_UNCLEAR]
 
 
 @pytest.mark.asyncio(loop_scope="module")

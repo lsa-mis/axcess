@@ -676,7 +676,8 @@ merge.
   of 5 seconds or less was left out, though one that starts again without end
   moves for as long as the page is open.
 - Motion check: a slideshow can play the videos of all its slides at the same
-  time. The ones outside the window, which nobody sees, are no longer reported.
+  time. Only the slide it shows is judged now. The videos of hidden slides were
+  reported too.
 - Motion check: a video at the top of a long page is no longer missed. The
   keyboard check runs first and leaves the page scrolled down, and the browser
   stops a silent video that is out of view. The check now looks from the top.

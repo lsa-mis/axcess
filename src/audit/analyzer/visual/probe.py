@@ -114,7 +114,13 @@ async (before) => {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   const start = new Map(everyMedia.map((media) => [media, Number(media.currentTime || 0)]));
-  await new Promise((resolve) => setTimeout(resolve, 350));
+  // Once more while a slideshow goes from one slide to the next: parts of both show, and
+  // its button is beside one of them only.
+  const places = () => everyMedia.map((media) => media.getBoundingClientRect().left).join();
+  for (let i = 0, last; i < 5 && last !== places(); i++) {
+    last = places();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  }
   // A clip that repeats may have gone back to its start in between.
   const advanced = (media) => {
     const by = Number(media.currentTime || 0) - start.get(media);
@@ -122,14 +128,26 @@ async (before) => {
   };
   const active = (media) => !media.paused && !media.ended && media.readyState >= 2 &&
     advanced(media) > 0.05;
-  // A slideshow can play the videos of all its slides, with the ones it does not show
-  // to the left or the right of the window (asalaser.com).
+  // How much of a video's width the page shows. A slideshow can play the videos of all its
+  // slides, and cuts off the ones beside the slide it shows (asalaser.com).
+  const shownWidth = (media) => {
+    let left = 0, right = innerWidth;
+    for (let box = media; box && !box.matches('body, html');) {
+      const {overflowX, position} = getComputedStyle(box);
+      if (box === media || overflowX !== 'visible') {
+        const edges = box.getBoundingClientRect();
+        left = Math.max(left, edges.left);
+        right = Math.min(right, edges.right);
+      }
+      box = ['absolute', 'fixed'].includes(position) ? box.offsetParent : box.parentElement;
+    }
+    return right - left;
+  };
   const visible = (media) => {
     const rect = media.getBoundingClientRect();
     const style = getComputedStyle(media);
-    return rect.width > 2 && rect.height > 2 && rect.right > 0 && rect.left < innerWidth &&
-      style.display !== 'none' && style.visibility !== 'hidden' &&
-      Number(style.opacity || 1) > 0;
+    return shownWidth(media) > 2 && rect.height > 2 && style.display !== 'none' &&
+      style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
   };
   const moving = everyMedia.filter((m) => m.tagName === 'VIDEO' && active(m) && visible(m));
   const candidates = everyMedia.filter((media) => {
