@@ -49,7 +49,7 @@ MARKER = r"(?:\[redacted[A-Za-z ]*\]|(?:<|%3C)redacted[a-z-]*(?:>|%3E))"
 # none, nor does the one in "</a>".
 _WORD = r"[\w%./~+-]*+"
 _URL_START = re.compile(
-    rf"https?://|(?<![\w%./<~@+-])(?:{_WORD}(?:\?|(?<!&)#|;(?=\w{{0,20}}sess\w{{0,20}}=))|\.{{0,2}}/)",
+    rf"https?://|(?<![\w%./<~@+-])(?:{_WORD}(?:\?|(?<!&)#|;(?=[\w.]{{0,20}}sess\w{{0,20}}=))|\.{{0,2}}/)",
     re.IGNORECASE,
 )
 # What can end it. An "attribute" is one of an element locator, which can start like a
@@ -112,10 +112,12 @@ def _user_pattern(and_sign: str, site_end: str) -> re.Pattern[str]:
     # "+", because "https://@example.org" has no user name. One can start with an "@". With
     # a space or an "&" in it, only one with a password counts: "https://intranet by @me".
     # So it does in a bare address. An element locator is none, "//svg:a[@id]", nor is
-    # what stands in front of a whole address: "//https:".
+    # what stands in front of a whole address: "//https://".
     with_password = rf"{_AT}?(?={until(_AT, _COLON)}*{_COLON}){until(_AT)}+"
-    is_bare = rf"(?(bare)(?!https?{_COLON}|{until(_AT, bracket)}*{bracket})|)"
-    user = rf"(?:(?(bare)(?!)|{until(site_end)}+)|(?!{site}{site_end}){is_bare}{with_password})"
+    whole = rf"\w*+{_COLON}(?:/|%(?:25)*2F){{2}}"
+    is_bare = rf"(?(bare)(?!{whole}|{until(_AT, bracket)}*{bracket})|)"
+    # A marker in the place of the two is still a user name, so that a value goes whole.
+    user = rf"(?:(?(bare){MARKER}|{until(site_end)}+)|(?!{site}{site_end}){is_bare}{with_password})"
     return re.compile(rf"{_ADDRESS}{user}(?P<at>{_AT})", re.IGNORECASE)
 
 
@@ -172,9 +174,11 @@ _ATTRIBUTE = re.compile(
 _TAG = re.compile(r"<[A-Za-z](?:\"[^\"]*+(?:\"|\Z)|'[^']*+(?:'|\Z)|[^<>\"']++)*+(?:>|\Z)")
 # A character in an attribute's value that is written by its name or its number:
 # "&amp;", "&#38;". A name without a ";" is none where a letter, a digit or a "="
-# comes next, so "&region=us" stays, although "&reg" is a name.
+# comes next, so "&region=us" stays, although "&reg" is a name. A number can have any
+# count of zeros in front. The highest one of a character has seven digits.
 _NAMED_CHARACTER = re.compile(
-    r"&(?:#(?:\d++|[xX][\da-fA-F]++);?|([A-Za-z][A-Za-z\d]*+(?:;|(?!=))))"
+    r"&(?:#(?:0*+(?P<number>\d{1,7})(?!\d)|[xX][\da-fA-F]++);?"
+    r"|(?P<name>[A-Za-z][A-Za-z\d]*+(?:;|(?!=))))"
 )
 # The same attribute written as a locator-shaped label, as Alfa's structured
 # target is shown: [value="..."], or [@value="..."] in an XPath. Its value ends at
@@ -405,9 +409,13 @@ def each_attribute(
 def _as_read(value: str) -> str:
     """An attribute's value without named characters, as the browser reads it."""
 
-    return _NAMED_CHARACTER.sub(
-        lambda sign: html5.get(sign[1], sign[0]) if sign[1] else html.unescape(sign[0]), value
-    )
+    def read(sign: re.Match[str]) -> str:
+        if sign["name"]:
+            return html5.get(sign["name"], sign[0])
+        # Without the zeros: Python stops at a number with more than 4,300 digits.
+        return html.unescape(f"&#{sign['number']};" if sign["number"] else sign[0])
+
+    return _NAMED_CHARACTER.sub(read, value)
 
 
 def _in_code(

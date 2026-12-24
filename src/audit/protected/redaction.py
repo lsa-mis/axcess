@@ -132,8 +132,9 @@ def _redact_query_part(part: str) -> str:
         safe_item = address
     else:
         safe_item = _redact_patterns(item)
-    # A value with nothing to hide keeps its exact characters.
-    safe_value = value if safe_item == item else quote_plus(safe_item)
+    # A value with nothing to hide keeps its exact characters. "replace" is for half a
+    # character, which a script can leave in a link and UTF-8 does not have.
+    safe_value = value if safe_item == item else quote_plus(safe_item, errors="replace")
     return f"{_redact_patterns(name)}{sep}{safe_value}"
 
 

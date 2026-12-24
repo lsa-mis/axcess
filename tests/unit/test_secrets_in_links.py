@@ -48,17 +48,15 @@ both_redactors = pytest.mark.parametrize(
         ("/login?next=https%3A%252F%252Fjane%3Aa%26b%40localhost%2Fme", "/login?next={}"),
         ("/go/https:%2F/jane:abc@localhost/me", "/go/https:%2F/{}@localhost/me"),
         # An address without "https:".
-        ("/login?next=//jane:abc@localhost/me", "/login?next=//{}@localhost/me"),
-        ("/login?next=//jane:a&b@localhost/me", "/login?next=//{}@localhost/me"),
-        (
-            "/login?next=%2F%2Fjane%3Aa%26b%40localhost%2Fme",
-            "/login?next=%2F%2F{}%40localhost%2Fme",
-        ),
-        (
-            "/login?next=%252F%252Fjane%253Aabc%2540localhost",
-            "/login?next=%252F%252F{}%2540localhost",
-        ),
+        ("/login?next=//jane:abc@localhost/me", "/login?next={}"),
+        ("/login?next=//jane:a&b@localhost/me", "/login?next={}"),
+        ("/login?next=%2F%2Fjane%3Aa%26b%40localhost%2Fme", "/login?next={}"),
+        ("/login?next=%252F%252Fjane%253Aabc%2540localhost", "/login?next={}"),
+        # Its "@" is not the first one, or stands behind what is no address.
+        ("/login?next=//jane:a@bc:d@localhost/me", "/login?next={}"),
+        ("/login?next=//http%3A%2540jane%3Aabc%40localhost", "/login?next={}"),
         ("/login?next=//https%3A%2F%2F%2540jane%3Aabc%40localhost", "/login?next={}"),
+        ("/login?next=//ftp%3A%2F%2F%2540jane%3Aabc%40localhost", "/login?next={}"),
         # In a path, where it has no name. Its site stays. The third and the
         # fourth are encoded only in part.
         ("/go/https://jane:a&b$c@localhost/me", "/go/https://{}@localhost/me"),
@@ -144,7 +142,7 @@ def test_an_at_sign_in_the_next_value_is_not_a_password(redactor: ModuleType, ma
     [
         "Open /reset?token={}, then ../me?tab=1&code={} or reset?token={} to go on.",
         "Open [the report](#token={}) or report.html#token={} to go on.",
-        "Open report.html;jsessionid={} to go on.",
+        "Open report.html;jsessionid={} or report.html;ASP.NET_SessionId={} to go on.",
         # Not the start of an attribute, as "[@" is in an element locator.
         "Open https://example.com/?q=[@jane]&token={} or /list?q=[@jane]&token={} to go on.",
         # Element locators, with spaces or cut short.
@@ -228,6 +226,20 @@ def test_an_attribute_that_no_list_has_is_read_as_a_browser_reads_it(
     safe = safe.replace("{}", marker)
     assert redactor.redact_text(code) == safe
     assert redactor.redact_text(safe) == safe
+
+
+@both_redactors
+def test_a_character_with_a_very_long_number_stops_no_redactor(
+    redactor: ModuleType, marker: str
+) -> None:
+    """Python reads a number of 4,300 digits at most. A page can have a longer one."""
+    code = '<a title="jane&#{};example.org" href="/reset?a=1&#{};token=abc">'
+    safe = redactor.redact_text(code.format("0" * 4_400 + "64", "0" * 4_400 + "38"))
+    assert "jane" not in safe
+    assert "abc" not in safe
+    # No character has this number, so it stays as it is written.
+    safe = redactor.redact_text(code.format("9" * 4_400, "9" * 4_400).replace(";token", "&token"))
+    assert "abc" not in safe
 
 
 @both_redactors
@@ -416,6 +428,13 @@ def test_a_list_of_links_is_read_link_by_link(redactor: ModuleType, marker: str)
     safe = hide(evidence)["value"]
     assert safe.startswith(f"/a.png?token={marker} 1x, /b.png 2x, ")
     assert "1234" not in safe
+
+
+def test_half_a_character_does_not_stop_the_redactor_of_the_model() -> None:
+    link = "https://example.com/?to=jane@example.org+\ud83d&tab=1"
+    assert model.redact_page_link(link) == (
+        "https://example.com/?to=%3Credacted-email%3E+%3F&tab=1"
+    )
 
 
 def test_the_model_is_not_given_a_password_with_a_closing_bracket() -> None:
