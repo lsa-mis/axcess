@@ -82,15 +82,21 @@ class FetchResult:
     responsive_findings: tuple[ResponsiveFinding, ...] = field(default=())
     # SC 2.4.11 Focus Not Obscured, live-page focus probe results. Same
     # population rules: JsFetcher only, default on, ``--skip-focus`` disables.
+    # ``ran`` says the check gave an answer on this page (``FocusResult``), so
+    # a page with nothing found counts and a page where it failed does not.
     focus_findings: tuple[FocusFinding, ...] = field(default=())
+    focus_check_ran: bool = False
     # Page code check results (``pipeline='markup'``). JsFetcher only, run
     # right after axe; default on, ``--skip-markup`` disables. ``ran`` says
     # the check ran on this page, so a page with nothing found still counts.
     markup_findings: tuple[MarkupFinding, ...] = field(default=())
     markup_check_ran: bool = False
     # SC 1.3.2 Meaningful Sequence, visual (VLM) probe. JsFetcher only;
-    # no-op without a vision model. ``--skip-visual`` disables.
+    # no-op without a vision model. ``--skip-visual`` disables. Its two parts
+    # say apart whether they gave an answer here (``VisualResult``).
     visual_findings: tuple[VisualFinding, ...] = field(default=())
+    motion_check_ran: bool = False
+    reading_order_check_ran: bool = False
     # Violations reachable only by operating a control (opening a menu,
     # expanding a form). Same population rules as the probes above;
     # opt-in via ``--interaction``. Each carries the accessible name of

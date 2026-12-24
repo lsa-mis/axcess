@@ -86,10 +86,11 @@ async def test_reports_mismatch(page) -> None:  # type: ignore[no-untyped-def]
     provider = _FakeVision(
         {"mismatch": True, "reason": "submit before fields", "confidence": "high"}
     )
-    findings = await VisualProbe(provider=provider).run(page)  # type: ignore[arg-type]
+    result = await VisualProbe(provider=provider).run(page)  # type: ignore[arg-type]
     assert provider.calls == 1  # it screenshotted + extracted blocks + asked
-    assert len(findings) == 1
-    f = findings[0]
+    assert (result.motion_checked, result.reading_order_checked) == (True, True)
+    assert len(result.findings) == 1
+    f = result.findings[0]
     assert f.rule_id == RULE_MEANINGFUL_SEQUENCE
     assert f.criterion_sc == "1.3.2"
     assert f.impact == "serious"  # high confidence
@@ -100,16 +101,35 @@ async def test_reports_mismatch(page) -> None:  # type: ignore[no-untyped-def]
 @pytest.mark.asyncio(loop_scope="module")
 async def test_no_finding_when_order_is_fine(page) -> None:  # type: ignore[no-untyped-def]
     provider = _FakeVision({"mismatch": False, "reason": "", "confidence": "high"})
-    findings = await VisualProbe(provider=provider).run(page)  # type: ignore[arg-type]
-    assert findings == []
+    result = await VisualProbe(provider=provider).run(page)  # type: ignore[arg-type]
+    assert result.findings == []
+    assert result.reading_order_checked  # nothing found is an answer
     assert provider.calls == 1
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [OllamaError("daemon down"), {"note": "not the question asked"}],
+    ids=["down", "other"],
+)
 @pytest.mark.asyncio(loop_scope="module")
-async def test_vlm_error_is_swallowed(page) -> None:  # type: ignore[no-untyped-def]
-    provider = _FakeVision(OllamaError("daemon down"))
-    findings = await VisualProbe(provider=provider).run(page)  # type: ignore[arg-type]
-    assert findings == []
+async def test_a_model_that_gives_no_answer_is_no_result(page, answer: Any) -> None:  # type: ignore[no-untyped-def]
+    """No finding, and no page counted: the reading order was not compared.
+    The motion part needs no model, so its answer still counts."""
+    result = await VisualProbe(provider=_FakeVision(answer)).run(page)  # type: ignore[arg-type]
+    assert result.findings == []
+    assert (result.motion_checked, result.reading_order_checked) == (True, False)
+
+
+@pytest.mark.asyncio
+async def test_a_page_the_motion_part_failed_on_is_not_counted() -> None:
+    class _BrokenPage:
+        async def evaluate(self, _script: str, *_args: object) -> object:
+            raise RuntimeError("the page went away")
+
+    result = await VisualProbe(provider=None).run(_BrokenPage())  # type: ignore[arg-type]
+    assert result.findings == []
+    assert (result.motion_checked, result.reading_order_checked) == (False, False)
 
 
 # ---- SC 2.2.2 motion check (deterministic, no provider needed) -----------
@@ -125,8 +145,9 @@ _MOTION_HTML = """<!doctype html><html lang=en><body>
 async def test_motion_flags_autoplay_and_marquee(page) -> None:  # type: ignore[no-untyped-def]
     await page.set_content(_MOTION_HTML)
     # provider=None: the deterministic 2.2.2 check still runs (no VLM needed).
-    findings = await VisualProbe(provider=None).run(page)
-    motion = [f for f in findings if f.rule_id == RULE_MOTION_NO_PAUSE]
+    result = await VisualProbe(provider=None).run(page)
+    assert (result.motion_checked, result.reading_order_checked) == (True, False)
+    motion = [f for f in result.findings if f.rule_id == RULE_MOTION_NO_PAUSE]
     # Neither missing video resource played. Only marquee remains as a review lead.
     assert len(motion) == 1
     assert motion[0].target_selector == "marquee"
@@ -171,5 +192,4 @@ async def test_runtime_media_uses_distinct_wcag_criteria() -> None:
 @pytest.mark.asyncio(loop_scope="module")
 async def test_motion_clean_page_no_findings(page) -> None:  # type: ignore[no-untyped-def]
     # The default fixture (_HTML) has no autoplay/marquee → no motion findings.
-    findings = await VisualProbe(provider=None).run(page)
-    assert findings == []
+    assert (await VisualProbe(provider=None).run(page)).findings == []

@@ -33,7 +33,7 @@ from audit.analyzer.alfa import AlfaError
 from audit.analyzer.alfa_states import FOCUS_SCREENSHOT_RULES, AlfaPageChecks, alfa_xpath
 from audit.analyzer.alfa_worker import AlfaWorker
 from audit.analyzer.axe import AxeAnalyzer, AxeError, AxeViolation, Level
-from audit.analyzer.focus import FocusFinding, FocusProbe
+from audit.analyzer.focus import FocusProbe, FocusResult
 from audit.analyzer.forms import ErrorIdentificationProbe, FormFinding
 from audit.analyzer.interaction import (
     InteractionProbe,
@@ -43,7 +43,7 @@ from audit.analyzer.interaction import (
 from audit.analyzer.keyboard import KeyboardProbe, KeyboardTrap
 from audit.analyzer.markup import MarkupFinding, MarkupProbe
 from audit.analyzer.responsive import ResponsiveFinding, ResponsiveProbe
-from audit.analyzer.visual import VisualFinding, VisualProbe
+from audit.analyzer.visual import VisualProbe, VisualResult
 from audit.crawler import live_progress
 from audit.crawler.fetcher import FetchError, FetchResult
 from audit.crawler.frame_snapshot import SavedFrame, capture_frames
@@ -725,25 +725,25 @@ class JsFetcher:
             # injects CSS, so every read-only/quiet-DOM consumer must
             # already be done. Probe never raises; restores viewport.
             # Focus probe runs before the viewport-mutating responsive probe.
-            focus_findings: list[FocusFinding] = []
+            focus = FocusResult(findings=[], checked=False)
             if (
                 self._focus_probe is not None
                 and 200 <= status < 300
                 and "text/html" in headers.get("content-type", "text/html")
             ):
                 with live_progress.check("focus"):
-                    focus_findings = await self._focus_probe.run(page)
+                    focus = await self._focus_probe.run(page)
 
             # Visual (VLM) probe, screenshots, so also before the responsive
             # probe mutates the viewport.
-            visual_findings: list[VisualFinding] = []
+            visual = VisualResult(findings=[], motion_checked=False, reading_order_checked=False)
             if (
                 self._visual_probe is not None
                 and 200 <= status < 300
                 and "text/html" in headers.get("content-type", "text/html")
             ):
                 with live_progress.check("visual"):
-                    visual_findings = await self._visual_probe.run(page)
+                    visual = await self._visual_probe.run(page)
 
             # Interaction probe, clicks controls and re-runs axe on each
             # state a click reveals. Given the load-state violations as a
@@ -813,9 +813,9 @@ class JsFetcher:
                     all_findings: list[Any] = [
                         *axe_violations,
                         *keyboard_traps,
-                        *focus_findings,
+                        *focus.findings,
                         *markup_findings,
-                        *visual_findings,
+                        *visual.findings,
                         *responsive_findings,
                         # Revealed findings whose element outlived the sweep --
                         # content appended to the page rather than shown in a
@@ -942,10 +942,13 @@ class JsFetcher:
                 axe_checked=axe_checked,
                 keyboard_traps=tuple(keyboard_traps),
                 responsive_findings=tuple(responsive_findings),
-                focus_findings=tuple(focus_findings),
+                focus_findings=tuple(focus.findings),
+                focus_check_ran=focus.checked,
                 markup_findings=tuple(markup_findings),
                 markup_check_ran=markup_check_ran,
-                visual_findings=tuple(visual_findings),
+                visual_findings=tuple(visual.findings),
+                motion_check_ran=visual.motion_checked,
+                reading_order_check_ran=visual.reading_order_checked,
                 interaction_findings=interaction.findings,
                 interaction_states=interaction.states,
                 interaction_captures=interaction.captures,
