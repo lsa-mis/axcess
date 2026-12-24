@@ -577,6 +577,10 @@ merge.
 - Inspector: a flagged link that wraps onto two lines gets a ring on each
   line, with the number on the first. One box used to cover both lines and
   the words beside them.
+- Page inspector: **Next element**, pressed while the saved copy was still
+  loading its pictures, keeps the element it went to. The box went back to the
+  first one, while the count and **Manual review** stayed on the other, so an
+  answer could be saved for an element that was not the one shown.
 - Inspector: a flagged element that a part of the page cuts off (a
   carousel slide out of view, a menu item that does not fit) is boxed only
   where it shows, and gets no box when none of it shows. The table under
