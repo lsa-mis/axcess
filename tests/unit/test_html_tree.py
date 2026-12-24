@@ -213,6 +213,32 @@ def test_a_sent_page_that_names_no_encoding_is_read_by_its_letters(text: str, co
         assert as_utf_8(page.encode(codec), content_type).decode() == page
 
 
+@pytest.mark.parametrize(
+    ("place", "name", "codec", "text"),
+    [
+        ("<!-- {} -->", "windows-1255", "cp1255", "\u05e9\u05dc\u05d5\u05dd"),
+        ("<script>document.write('{}')</script>", "euc-kr", "cp949", "Web\uc18c\uc2dd"),
+        ("<textarea>{}</textarea>", "iso-8859-2", "iso8859-2", "\u0141\u00f3d\u017a"),
+        # The letters come first: these are in UTF-8, or do not fit the tag.
+        ("<!-- {} -->", "windows-1251", "utf-8", "caf\u00e9"),
+        ("<!-- {} -->", "windows-1251", "cp1252", "caf\u00e9"),
+        ("<!-- {} -->", "euc-kr", "cp1252", "na\u00efve"),
+    ],
+)
+def test_a_tag_that_browsers_skip_helps_only_with_the_guess(
+    place: str, name: str, codec: str, text: str
+) -> None:
+    page = place.format(f'<meta charset="{name}">') + f'<a href="/{text}">{text}</a>'
+    assert as_utf_8(page.encode(codec), "text/html").decode() == page
+
+
+@pytest.mark.parametrize("codec", ["utf-8", "cp1255"])
+def test_in_xhtml_every_tag_helps_only_with_the_guess(codec: str) -> None:
+    """Browsers go by the server and the XML declaration there, or read UTF-8."""
+    page = '<meta charset="windows-1255"/><p>\u05e9\u05dc\u05d5\u05dd</p>'
+    assert as_utf_8(page.encode(codec), "application/xhtml+xml").decode() == page
+
+
 def test_a_damaged_page_in_utf_8_stays_in_utf_8() -> None:
     page = "<p>D\u00e9j\u00e0 vu</p>".encode()
     # One stray byte, and a page cut off in the middle of a letter.

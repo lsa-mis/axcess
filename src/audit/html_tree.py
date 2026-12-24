@@ -193,6 +193,12 @@ _JAPANESE = re.compile(rb"\x1b(?:\([IJ]|\$[@B])([\x21-\x7e]++)(?=\x1b)")
 # One parameter of a server's ``Content-Type``. A value in quotes can hold a ``;``.
 _PARAMETER = re.compile(r""";\s*([^\s;=]*)=\s*("(?:\\.|[^"\\])*"?|[^;]*)""")
 
+# A ``<meta>`` tag wherever it stands, as in a comment or a script.
+_ANY_TAG = re.compile(rb"<meta\s[^<>]*>", re.IGNORECASE)
+
+# A letter of another script right after a plain one, as in "caf\u0439".
+_MIXED = re.compile("[A-Za-z][\u0370-\u1fff\u2c00-\ufffd]")
+
 # In the older ``<meta>`` tag, which browsers read less strictly than a header.
 _CHARSET = re.compile(r"charset\s*=\s*[\"']?([^\s;\"']+)", re.IGNORECASE)
 
@@ -333,8 +339,8 @@ def _codec_in_header(content_type: str) -> str | None:
 def _codec_in_page(page: bytes, xhtml: bool = False) -> str | None:
     """The encoding a page's own code names, the first that a browser knows.
 
-    In its ``<meta>`` tags, then in its XML declaration. In XHTML, the
-    declaration comes first.
+    In its ``<meta>`` tags, then in its XML declaration. In XHTML, browsers go
+    by the declaration alone.
 
     The parser finds the tags, so one in a comment or a script does not count. One in
     a ``<template>`` or a ``<frameset>`` does: browsers look for it before they build
@@ -345,14 +351,14 @@ def _codec_in_page(page: bytes, xhtml: bool = False) -> str | None:
     tree = LexborHTMLParser(code, is_fragment=True)
     _open_templates(tree)
     names = []
-    for meta in tree.css("meta"):
+    for meta in [] if xhtml else tree.css("meta"):
         says = meta.attributes
         names.append(says.get("charset") or "")
         older = (says.get("http-equiv") or "").strip().lower() == "content-type"
         if older and (named := _CHARSET.search(says.get("content") or "")):
             names.append(named[1])
     if declared := _XML_DECLARATION.match(code):
-        names.insert(0 if xhtml else len(names), declared[1])
+        names.append(declared[1])
     for name in names:
         if codec := _CODECS.get(name.strip().lower()):
             # In UTF-16 this could not have been read, so browsers take UTF-8.
@@ -361,13 +367,18 @@ def _codec_in_page(page: bytes, xhtml: bool = False) -> str | None:
 
 
 def _guess(page: bytes) -> str:
-    """The encoding of a page that nothing names.
+    """The encoding of a page that names none where browsers look.
 
     UTF-8, if most letters can be read in it: a page can hold a stray byte, or
-    be cut in the middle of a letter. Russian, if most stand together in its
-    words: browsers guess that too, and so did the engine before this one. If
-    not, windows-1252, which browsers fall back to: the letters of Western
-    Europe, which stand alone between plain ones.
+    be cut in the middle of a letter.
+
+    If not, what a tag names that browsers do not count, such as one in a comment.
+    They guess more languages than this can. Most letters have to fit it: a page
+    with "caf\xe9" is not Russian.
+
+    Then Russian, if most letters stand together in its words: browsers guess that
+    too, and so did the engine before this one. If not, windows-1252, which browsers
+    fall back to: the letters of Western Europe, which stand alone between plain ones.
     """
     text = page.decode("utf-8", "replace")
     # A page can also hold that sign itself: "\N{REPLACEMENT CHARACTER}".
@@ -375,6 +386,11 @@ def _guess(page: bytes) -> str:
     letters = len(text) - len(text.encode("ascii", "ignore"))
     if 2 * lost <= letters:
         return "utf-8"
+    hidden = _codec_in_page(b"".join(_ANY_TAG.findall(page)))
+    if hidden and hidden != "utf-8":
+        text = _read(page, hidden)
+        if 2 * len(_MIXED.findall(text)) <= len(text) - len(text.encode("ascii", "ignore")):
+            return hidden
     for codec, pattern in _RUSSIAN_WORDS.items():
         words = pattern.findall(page)
         # The letters of cp866 are signs in a Western page, and "\xa0" a fixed space.
