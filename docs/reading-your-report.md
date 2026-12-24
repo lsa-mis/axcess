@@ -151,7 +151,8 @@ tokens are taken out.
 **To change an answer:**
 
 - **Undo answer** takes back the last one, with everything it included, and
-  returns you to that element. An answer given since in another window stays.
+  returns you to that element. An answer given since in another window stays,
+  and so does a status.
 - For an older one, step to its element with the arrow buttons, or press its
   outline. Then choose another answer, or **Clear answer**.
 

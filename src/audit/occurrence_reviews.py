@@ -154,6 +154,10 @@ class ReviewChange:
     after: ReviewState
     #: Which answer it has after the save. An undo takes back this one only.
     answer_id: str
+    #: For one that was "not a problem", which is a status too: the last change
+    #: of its status, after the save. An undo sets that status again only if
+    #: nothing has changed it since.
+    status_change_id: int | None
 
 
 @dataclass(frozen=True)
@@ -209,7 +213,7 @@ class UndoneSave:
 
     #: Every review in the report that it changed.
     changed: tuple[ReviewChange, ...] = ()
-    #: Those with a newer answer than that save's. They keep it.
+    #: Those with a newer answer than that save's, or a newer status. They keep it.
     kept: tuple[ReviewedOccurrence, ...] = ()
 
 
@@ -396,6 +400,7 @@ def save_review(
         moved = _moved(
             conn, [now for one, now in after.items() if one in followers and one not in named]
         )
+        changed = _changes(conn, scan_id, before, after)
         saved = _read(conn, *_reviews_of(named))
         left_alone = _read(conn, *_reviews_of(kept))
     reviews = saved.findings or saved.images
@@ -403,7 +408,7 @@ def save_review(
         **asdict(reviews[min(reviews)]),
         named=_each(saved),
         kept=_each(left_alone),
-        changed=_changes(before, after),
+        changed=changed,
         moved=moved,
     )
 
@@ -416,7 +421,8 @@ def undo_save(
     Only where the answer is still that save's. One given since, in another
     window, in a list or with the command, is newer, so it stays, also when it
     says the same. So do notes written since, and a title, which is no part of
-    an answer.
+    an answer. "Not a problem" is a status too, so it does not come back where a
+    list has set another status since.
 
     What was there before may not fit any more: another window can have taken
     back the problem that a repeat names, or made that one a repeat of this
@@ -434,6 +440,11 @@ def undo_save(
         if not now:
             raise ReviewError("There is nothing to undo.")
         back = {one: it for one, it in now.items() if it.answer_id == wanted[it.id].answer_id}
+        noes = [one for one, it in back.items() if wanted[it.id].before.decision == "not_a_problem"]
+        statuses = _status_changes(conn, scan_id, noes)
+        for one in noes:
+            if statuses.get(one) != wanted[back[one].id].status_change_id:
+                del back[one]
         repeated = _repeated_before(conn, scan_id, {one: wanted[it.id] for one, it in back.items()})
         # Besides the ones it puts back, this can only change their repeats.
         numbers = {it.id for it in back.values()}
@@ -462,7 +473,8 @@ def undo_save(
         # A newer repeat of a problem that this took back has moved on with the rest.
         newer = {one for one in now.keys() - back.keys() if after[one].state == now[one].state}
         left_alone = _read(conn, *_reviews_of(newer))
-    return UndoneSave(changed=_changes(before, after), kept=_each(left_alone))
+        changed_back = _changes(conn, scan_id, before, after)
+    return UndoneSave(changed=changed_back, kept=_each(left_alone))
 
 
 def _repeated_before(
@@ -518,8 +530,13 @@ def _moved(conn: sqlite3.Connection, repeats: Iterable[_Stored]) -> tuple[MovedR
 
 
 def _changes(
-    before: Mapping[_Occurrence, _Stored], after: Mapping[_Occurrence, _Stored]
+    conn: sqlite3.Connection,
+    scan_id: int,
+    before: Mapping[_Occurrence, _Stored],
+    after: Mapping[_Occurrence, _Stored],
 ) -> tuple[ReviewChange, ...]:
+    noes = [one for one, was in before.items() if was.state.decision == "not_a_problem"]
+    statuses = _status_changes(conn, scan_id, noes)
     changed = []
     for (column, occurrence), now in after.items():
         was = before.get((column, occurrence))
@@ -531,6 +548,7 @@ def _changes(
             before=was.state if was else ReviewState(),
             after=now.state,
             answer_id=now.answer_id,
+            status_change_id=statuses.get((column, occurrence)),
         )
         if change.before != change.after:
             changed.append(change)
@@ -839,6 +857,39 @@ def _statuses_follow_answers(
         (scan_id, json.dumps(page_image_ids)),
     ).fetchall()
     _set_statuses(conn, "findings", answered)
+
+
+def _status_changes(
+    conn: sqlite3.Connection, scan_id: int, occurrences: Collection[_Occurrence]
+) -> dict[_Occurrence, int]:
+    """The last change of the status of each of these, by an answer or in a list."""
+    if not occurrences:
+        return {}
+    findings = conn.execute(
+        """
+        SELECT finding_id, MAX(id)
+          FROM a11y_finding_history
+         WHERE change_type = 'status_change'
+           AND finding_id IN (SELECT value FROM json_each(?))
+         GROUP BY finding_id
+        """,
+        (json.dumps(_ids("a11y_finding_id", occurrences)),),
+    )
+    images = conn.execute(
+        """
+        SELECT pi.id, MAX(h.id)
+          FROM page_images pi
+          JOIN findings f ON f.image_id = pi.image_id AND f.scan_id = ?
+          JOIN finding_history h ON h.finding_id = f.id AND h.change_type = 'status_change'
+         WHERE pi.id IN (SELECT value FROM json_each(?))
+         GROUP BY pi.id
+        """,
+        (scan_id, json.dumps(_ids("page_image_id", occurrences))),
+    )
+    return {
+        **{("a11y_finding_id", int(one)): int(last) for one, last in findings},
+        **{("page_image_id", int(one)): int(last) for one, last in images},
+    }
 
 
 def _set_statuses(

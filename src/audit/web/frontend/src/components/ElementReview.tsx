@@ -152,11 +152,12 @@ const TYPING_PAUSE_MS = 1000;
  *   person's stored data can be reversed, checked or confirmed). It takes back
  *   everything the press changed: the elements it included, the repeats that
  *   moved, also on other pages, and the notes Axcess suggested, but nothing
- *   the reader wrote, and no answer given since in another window. The server
- *   does it in one step (``undo_save`` in ``src/audit/occurrence_reviews.py``),
- *   so it sees those. It is there until the next press or step. After that,
- *   an answer can be changed by pressing another one, or taken away with
- *   "Clear answer". Only one of the two shows for one element.
+ *   the reader wrote, and no answer or status given since in another window.
+ *   The server does it in one step (``undo_save`` in
+ *   ``src/audit/occurrence_reviews.py``), so it sees those. It is there until
+ *   the next press or step. After that, an answer can be changed by pressing
+ *   another one, or taken away with "Clear answer". Only one of the two shows
+ *   for one element.
  * - A second answer in the moment before the next element opens does nothing,
  *   and neither does Enter held down: nobody has seen the next element yet.
  *   "Undo answer", "Clear answer" and "Change title" are about the answer just
@@ -684,8 +685,8 @@ export default function ElementReview({
           undone.kept.length === 0
             ? "Answer undone."
             : undone.changed.length > 0
-              ? "Answer undone, except where there is a newer answer."
-              : "Not undone: there is a newer answer.",
+              ? "Answer undone, except where there is a newer answer or status."
+              : "Not undone: there is a newer answer or status.",
         counted: true,
       });
       go(of);

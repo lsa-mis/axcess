@@ -322,7 +322,7 @@ class UndoReviewResponse(BaseModel):
 
     #: Every review in the report that it changed.
     changed: list[occurrence_reviews.ReviewChange]
-    #: Those that got another answer since. They keep it.
+    #: Those that got another answer, or another status, since. They keep it.
     kept: list[occurrence_reviews.ReviewedOccurrence]
 
 
@@ -3656,7 +3656,7 @@ def create_app(
 
     @app.post("/api/scans/{scan_id:int}/reviews/undo", response_model=UndoReviewResponse)
     def api_undo_occurrence_review(scan_id: int, body: UndoReviewRequest) -> UndoReviewResponse:
-        """Put back all that one saved review changed, except where an answer is newer."""
+        """Put back all that one saved review changed, but for what is newer."""
         with get_conn() as conn, _saving_reviews(conn, scan_id):
             security_log.note(review_count=len(body.changed))
             undone = occurrence_reviews.undo_save(conn, scan_id=scan_id, changed=body.changed)

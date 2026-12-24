@@ -255,6 +255,7 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
         "before": nothing,
         "after": {**nothing, "decision": "repeat", "repeat_of": problem["id"]},
         "answer_id": problem["changed"][1]["answer_id"],
+        "status_change_id": None,
     }
     repeat = {"decision": "repeat", "repeat_of": problem["id"]}
     _review(client, scan_id, about, a11y_finding_ids=[menu], **repeat)
@@ -481,6 +482,7 @@ def test_a_database_that_is_behind_asks_for_its_migrations(
         "before": {},
         "after": {"decision": "report"},
         "answer_id": "",
+        "status_change_id": None,
     }
     resp = client.post(f"/api/scans/{scan_id}/reviews/undo", json={"changed": [change]})
     assert resp.status_code == 503, resp.text

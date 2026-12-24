@@ -144,6 +144,12 @@ class _Report:
             rationale="Looked at in a list.",
         )
 
+    def status(self, occurrence: int) -> str:
+        row = self.conn.execute(
+            "SELECT status FROM page_a11y_findings WHERE id = ?", (occurrence,)
+        ).fetchone()
+        return str(row[0])
+
     def undo(self, changed: Collection[ReviewChange]) -> UndoneSave:
         return undo_save(self.conn, scan_id=self.scan_id, changed=changed)
 
@@ -1010,10 +1016,7 @@ def test_an_undo_puts_back_all_that_a_save_changed(report: _Report) -> None:
     }
     assert undone.kept == ()
     assert reviews_for_scan(report.conn, report.scan_id).findings[first].title == "Names"
-    [status] = report.conn.execute(
-        "SELECT status FROM page_a11y_findings WHERE id = ?", (first,)
-    ).fetchone()
-    assert status == "new"
+    assert report.status(first) == "new"
 
 
 def test_an_undo_leaves_every_newer_answer(report: _Report) -> None:
@@ -1054,6 +1057,83 @@ def test_an_undo_leaves_a_newer_answer_that_says_the_same(report: _Report) -> No
         report.set_status(first, status)
     report.undo(saved.changed)
     assert report.answers()[first] == ("not_a_problem", None)
+
+
+@pytest.mark.parametrize("statuses", [["remediated"], ["remediated", "new"]])
+def test_an_undo_leaves_a_status_set_since(report: _Report, statuses: list[str]) -> None:
+    """A "no" is a status too, "Not a problem". A list set "Fixed" after the
+    "yes", and the undo wrote "Not a problem" over it (2026-12-24)."""
+    home = report.page("Home")
+    first, second = report.flag(home, "A"), report.flag(home, "B")
+    report.save(home, [first], "not_a_problem")
+    saved = report.save(home, [first], "report", include=[second])
+    # Nothing newer: the answer is back, and its status with it.
+    report.undo(saved.changed)
+    assert report.answers() == {first: ("not_a_problem", None)}
+    assert report.status(first) == "false_positive"
+
+    saved = report.save(home, [first], "report", include=[second])
+    for status in statuses:
+        report.set_status(first, status)
+    undone = report.undo(saved.changed)
+    assert (report.answers(), report.status(first)) == ({first: ("report", None)}, statuses[-1])
+    assert [one.a11y_finding_id for one in undone.kept] == [first]
+    # The one that it included has no newer one.
+    assert [one.a11y_finding_id for one in undone.changed] == [second]
+
+
+def test_an_undo_that_sets_no_status_works_after_one_is_set(report: _Report) -> None:
+    """A fix that is in progress does not say whether the "yes" was right."""
+    home = report.page("Home")
+    first = report.flag(home, "A")
+    saved = report.save(home, [first], "report")
+    report.set_status(first, "in_progress")
+    assert report.undo(saved.changed).kept == ()
+    assert (report.answers(), report.status(first)) == ({}, "in_progress")
+
+
+def test_an_undo_leaves_the_status_of_an_image_set_since(tmp_db: sqlite3.Connection) -> None:
+    """An image has one status, "Not a problem" once each place it is in says so."""
+    scan_id = seed_rich_scan(tmp_db)
+    [image, finding] = tmp_db.execute(
+        "SELECT f.image_id, f.id FROM findings f JOIN images i ON i.id = f.image_id "
+        "WHERE f.scan_id = ? AND i.src_url_canonical LIKE '%/banner.png'",
+        (scan_id,),
+    ).fetchone()
+    places = tmp_db.execute(
+        "SELECT page_id, id FROM page_images WHERE image_id = ? ORDER BY id", (image,)
+    ).fetchall()
+
+    def save(place: tuple[int, int], decision: Decision) -> SavedReview:
+        page_id, page_image_id = place
+        return save_review(
+            tmp_db,
+            scan_id=scan_id,
+            page_id=page_id,
+            a11y_finding_ids=[],
+            page_image_ids=[page_image_id],
+            decision=decision,
+            notes=None,
+        )
+
+    def now() -> tuple[str, list[str | None]]:
+        images = reviews_for_scan(tmp_db, scan_id).images
+        [status] = tmp_db.execute("SELECT status FROM findings WHERE id = ?", (finding,)).fetchone()
+        return status, [images[one].decision for _, one in places]
+
+    first = places[0]
+    for place in places:
+        save(place, "not_a_problem")
+    saved = save(first, "report")
+    set_status(tmp_db, table="findings", finding_ids=[finding], status="reviewing", rationale=None)
+    undone = undo_save(tmp_db, scan_id=scan_id, changed=saved.changed)
+    assert now() == ("reviewing", ["report", "not_a_problem"])
+    assert [one.page_image_id for one in undone.kept] == [first[1]]
+    # That status is older than this "yes", so the "no" from before it is back.
+    save(first, "not_a_problem")
+    saved = save(first, "report")
+    undo_save(tmp_db, scan_id=scan_id, changed=saved.changed)
+    assert now() == ("false_positive", ["not_a_problem", "not_a_problem"])
 
 
 def test_an_undo_of_the_same_answer_again_takes_back_only_its_notes(report: _Report) -> None:

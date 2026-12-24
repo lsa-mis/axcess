@@ -1884,6 +1884,10 @@ export interface ReviewChange extends OccurrenceId {
   /** Which answer it has after the save. An undo takes back this one only, and
    *  not a newer one that says the same. */
   answer_id: string;
+  /** For one that was "not a problem", which is a status too: the last change
+   *  of its status, after the save. An undo sets that status again only if
+   *  nothing has changed it since. */
+  status_change_id: number | null;
 }
 /** Repeats of a problem that a save took back, and what they say now. */
 export interface MovedRepeats {

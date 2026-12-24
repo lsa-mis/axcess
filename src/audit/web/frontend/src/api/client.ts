@@ -360,7 +360,7 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
-  /** Put back what one save changed, as it said it, but for newer answers. */
+  /** Put back what one save changed, as it said it, but for what is newer. */
   undoOccurrenceReview: (scanId: number, changed: ReviewChange[]) =>
     request<ReviewsSaved>(`/api/scans/${scanId}/reviews/undo`, {
       method: "POST",

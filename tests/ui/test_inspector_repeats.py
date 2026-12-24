@@ -346,7 +346,7 @@ async def test_an_undo_leaves_what_was_answered_somewhere_else_since(
     _save(db_path, "contact", "not_a_problem")
     await _press(page, _undo(page))
     await expect(said).to_have_text(
-        "Answer undone, except where there is a newer answer. 2 checked, 3 to check."
+        "Answer undone, except where there is a newer answer or status. 2 checked, 3 to check."
     )
     await expect(place).to_contain_text("Flagged element 1 of 5")
     assert _stored(db_path) == {
@@ -363,7 +363,9 @@ async def test_an_undo_leaves_what_was_answered_somewhere_else_since(
     await expect(place).to_contain_text("Flagged element 5 of 5")
     _save(db_path, "map", "not_a_problem")
     await _press(page, _undo(page))
-    await expect(said).to_have_text("Not undone: there is a newer answer. 3 checked, 2 to check.")
+    await expect(said).to_have_text(
+        "Not undone: there is a newer answer or status. 3 checked, 2 to check."
+    )
     await expect(place).to_contain_text("Flagged element 3 of 5")
     await expect(_answer(page, NO)).to_have_attribute("aria-current", "true")
     assert _stored(db_path)["map"] == "not a problem"
@@ -385,7 +387,7 @@ async def test_an_undo_leaves_a_newer_answer_that_says_the_same(
     _save(db_path, "news", "repeat", of="partners")
     await _press(page, _undo(page))
     await expect(_said(page)).to_have_text(
-        "Not undone: there is a newer answer. 2 checked, 3 to check."
+        "Not undone: there is a newer answer or status. 2 checked, 3 to check."
     )
     await expect(element_status(page)).to_contain_text("Flagged element 1 of 5")
     await expect(_answer(page, YES)).to_have_attribute("aria-current", "true")
