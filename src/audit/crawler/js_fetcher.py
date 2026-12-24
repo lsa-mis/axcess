@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Self, cast
 from urllib.parse import urlsplit
 
 from PIL import Image, ImageDraw
+from playwright.async_api import Error as PlaywrightError
 
 from audit import check_log
 from audit.analyzer.alfa import AlfaError
@@ -304,6 +305,17 @@ def _for_seconds(seconds: float) -> Callable[[], bool]:
     return lambda: loop.time() < deadline
 
 
+def _same_page(address: str, other: str) -> bool:
+    """Whether two addresses differ at most after their path: a bot check may
+    add its own query to the page's address and leave it there."""
+    one, two = urlsplit(address), urlsplit(other)
+    return (one.scheme, one.netloc.lower(), one.path or "/") == (
+        two.scheme,
+        two.netloc.lower(),
+        two.path or "/",
+    )
+
+
 def _is_bot_check(answer: Response, body: bytes) -> bool:
     """Whether a page's answer, with the page's code as it is now, is a bot check."""
     return is_challenge_response(answer.status, body, header=bot_check_from_headers(answer.headers))
@@ -506,6 +518,8 @@ class JsFetcher:
         # What each of those tabs refused, and the popups it left open.
         self._guards: dict[Page, PageGuard] = {}
         self._popups: dict[Page, list[Page]] = {}
+        # The tab in front of the person at a bot check (``_on_screen``).
+        self._asking: Page | None = None
         # Closes a tab that crashed or froze, in every kind of scan.
         self._tab_watch = TabWatch()
         # Asks the person to pass a bot check; None in a scan with no window.
@@ -578,6 +592,10 @@ class JsFetcher:
             self._popups[page] = popups
             # Functions of our own: Playwright takes no built-in method.
             page.on("popup", lambda popup: popups.append(popup))
+            if self._asking is not None:
+                # A new tab opens in front, over the check a person is at.
+                with contextlib.suppress(PlaywrightError):
+                    await self._asking.bring_to_front()
             return page
 
         tabs = [await open_tab() for _ in range(max(self._tabs, 1))]
@@ -642,7 +660,7 @@ class JsFetcher:
         return browser is not None and not browser.is_connected()
 
     async def _past_bot_check(
-        self, page: Page, resp: Response, answers: list[Response]
+        self, page: Page, url: str, resp: Response, answers: list[Response]
     ) -> Response:
         """The page's answer once a bot check on it has gone, or the check's.
 
@@ -656,8 +674,8 @@ class JsFetcher:
             return resp
         pause = self._bot_check_pause
         passes = pause.passes if pause is not None else 0
-        cleared = await _bot_check_cleared(
-            page, answers, waiting=_for_seconds(BOT_CHECK_WAIT_SECONDS)
+        cleared = await self._page_after_check(
+            page, url, answers, waiting=_for_seconds(BOT_CHECK_WAIT_SECONDS)
         )
         if cleared is not None or pause is None:
             return cleared or resp
@@ -665,12 +683,11 @@ class JsFetcher:
             if pause.passes != passes:
                 # Passed in another tab while this one waited its turn: the
                 # window's session is let in now, so ask the site again.
-                again = await page.reload(timeout=self._nav_timeout_ms, wait_until="load")
-                resp = again or resp
+                resp = await self._load_again(page, url) or resp
                 if not _is_bot_check(resp, await _page_bytes(page)):
                     return resp
-                cleared = await _bot_check_cleared(
-                    page, answers, waiting=_for_seconds(BOT_CHECK_WAIT_SECONDS)
+                cleared = await self._page_after_check(
+                    page, url, answers, waiting=_for_seconds(BOT_CHECK_WAIT_SECONDS)
                 )
                 if cleared is not None:
                     return cleared
@@ -683,11 +700,40 @@ class JsFetcher:
             )
             with pause.ask(page.url, service):
                 async with self._on_screen(page):
-                    cleared = await _bot_check_cleared(page, answers, waiting=lambda: pause.asks)
+                    cleared = await self._page_after_check(
+                        page, url, answers, waiting=lambda: pause.asks
+                    )
             if cleared is None:
                 return resp
             pause.passed()
             return cleared
+
+    async def _page_after_check(
+        self, page: Page, url: str, answers: list[Response], *, waiting: Callable[[], bool]
+    ) -> Response | None:
+        """The answer for ``url`` once the bot check in its tab has gone.
+
+        None when ``waiting`` turned false first. The tab is in front of a
+        person, who can open another address in it. That is not the check
+        passed: until 2026-12-24 whatever they opened was saved as this page.
+        So a tab that ends up at another address loads ``url`` again, and if
+        the check is still there the wait goes on. A site that sends the page
+        on after its check costs one more load, and shows the same page.
+        """
+        while True:
+            cleared = await _bot_check_cleared(page, answers, waiting=waiting)
+            if cleared is None or _same_page(page.url, url):
+                return cleared
+            with contextlib.suppress(PlaywrightError):
+                again = await self._load_again(page, url)
+                if again is not None and not _is_bot_check(again, await _page_bytes(page)):
+                    return again
+
+    async def _load_again(self, page: Page, url: str) -> Response | None:
+        """Load ``url`` in a tab that may be at it already, or anywhere else."""
+        answer = await page.goto(url, timeout=self._nav_timeout_ms, wait_until="load")
+        # None for an address that differs from the tab's only after its "#".
+        return answer or await page.reload(timeout=self._nav_timeout_ms, wait_until="load")
 
     @contextlib.asynccontextmanager
     async def _on_screen(self, page: Page) -> AsyncIterator[None]:
@@ -699,11 +745,11 @@ class JsFetcher:
         """
         minimizer = self._minimizer
         tasks: set[asyncio.Task[None]] = set()
-        showing = True
+        self._asking = page
 
         async def front() -> None:
             # Not once the check is over: it would raise a minimized window.
-            if showing:
+            if self._asking is page:
                 with contextlib.suppress(Exception):
                     await page.bring_to_front()
 
@@ -727,7 +773,7 @@ class JsFetcher:
             minimizer = None
             raise
         finally:
-            showing = False
+            self._asking = None
             page.context.remove_listener("page", opened)
             # Before any check reads the page: a minimized window does not
             # draw its front tab.
@@ -816,7 +862,7 @@ class JsFetcher:
                     raise FetchError("Browser navigation returned no document response.")
                 # While the answers are still noted: a bot check that clears
                 # loads the real page with an answer of its own.
-                resp = await self._past_bot_check(page, resp, answers)
+                resp = await self._past_bot_check(page, url, resp, answers)
             except Exception as exc:
                 empty = _empty_error_answer(exc, answers, url)
                 if empty is not None:

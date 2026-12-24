@@ -288,6 +288,27 @@ def _own_titles() -> dict[str, str]:
     return {name: f"Page /{name}" for name in ["", *(f"p{n}" for n in range(PAGES))]}
 
 
+def test_another_address_opened_in_the_checks_tab_is_not_saved_as_the_page(
+    tmp_db: sqlite3.Connection, site: _Site, browsers: list[Any]
+) -> None:
+    """It was: the report then held another page's content (2026-12-24)."""
+    site.checked = lambda path: path not in {"/", "/p-elsewhere"}
+
+    async def person(scan_id: int) -> None:
+        wait = live_progress.bot_check(scan_id)
+        assert wait is not None
+        (context,) = browsers[0].contexts
+        page = next(tab for tab in context.pages if tab.url == wait["url"])
+        await page.goto(f"{site.address}p-elsewhere")
+        # Back at the check, which is still to be passed.
+        await page.get_by_role("button", name="I am human").click()
+
+    summary = _scan(tmp_db, site, minimized=False, person=person)
+
+    assert summary.status == "completed"
+    assert _titles(tmp_db) == _own_titles()
+
+
 def test_closing_only_the_checks_tab_does_not_cost_its_page(
     tmp_db: sqlite3.Connection, site: _Site, browsers: list[Any]
 ) -> None:
