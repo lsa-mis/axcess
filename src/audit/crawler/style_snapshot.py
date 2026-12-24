@@ -424,6 +424,11 @@ class _Sheet:
     #: The other rules, with absolute addresses.
     rules: str
 
+    @property
+    def size(self) -> int:
+        """Characters kept. A sheet can be nothing but imports."""
+        return len(self.rules) + sum(len(str(item)) for item in self.imports)
+
 
 class SheetCache:
     """Cross-origin sheets fetched during one scan, keyed by URL.
@@ -503,7 +508,7 @@ class SheetCache:
         sheet: _Sheet | None = None
         try:
             sheet = await self._fetch(request, url)
-            size = len(sheet.rules) if sheet else 0
+            size = sheet.size if sheet else 0
             if self._bytes + size <= self._max_bytes:
                 self._done[url] = sheet
                 self._bytes += size

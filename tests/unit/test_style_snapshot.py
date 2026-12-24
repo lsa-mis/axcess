@@ -333,6 +333,22 @@ def test_pages_that_share_an_import_share_its_request() -> None:
     assert request.calls.count(base) == 1
 
 
+def test_a_sheet_of_nothing_but_imports_counts_towards_the_memory_limit() -> None:
+    urls = [f"https://cdn.test/{number}.css" for number in range(3)]
+    base = "https://cdn.test/base.css"
+    request = _Request(dict.fromkeys(urls, (200, '@import "base.css";')) | {base: (200, "i{}")})
+    # Room for one of them and the sheet they import.
+    cache = ss.SheetCache(max_bytes=50)
+
+    async def run() -> None:
+        for _ in range(2):
+            for url in urls:
+                assert await cache.get(request, url) == "i{}"  # type: ignore[arg-type]
+
+    asyncio.run(run())
+    assert [request.calls.count(url) for url in (base, *urls)] == [1, 1, 2, 2]
+
+
 def test_a_sheet_that_imports_itself_is_fetched_once() -> None:
     url = "https://cdn.test/site.css"
     request = _Request({url: (200, '@import "site.css";\np{color:red}')})
