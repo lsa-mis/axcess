@@ -192,6 +192,11 @@ def image_issue_key(classification: str | None, alt_adequacy: str | None) -> str
     return f"image:{classification or 'unclassified'}_{alt_adequacy or 'unknown'}"
 
 
+def alt_text_matches(issue_key: str) -> bool:
+    """Whether a key is of images whose alt text says the same as the image."""
+    return issue_key.endswith("_adequate")
+
+
 def issue_keys_for_images(
     conn: sqlite3.Connection, scan_id: int, image_ids: list[int]
 ) -> dict[int, str]:

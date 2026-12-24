@@ -35,6 +35,7 @@ from audit.actions.files import chosen, downloads, downloads_folder
 from audit.actions.plain import text
 from audit.config import Settings
 from audit.crawler.search import SearchConfig
+from audit.db.schema import MAX_STATUS_CHANGES
 from audit.labels import document_reason
 from audit.scan_defaults import SCAN_DEFAULTS, SIGN_IN_DEFAULTS
 from audit.web.ai_api import SAMPLING_RANGES, UseMyModelRequest
@@ -647,6 +648,30 @@ def test_why_a_document_was_not_checked(document: dict[str, Any], said: str) -> 
 # --------------------------------------------------------- occurrences, images
 
 
+@pytest.mark.parametrize(
+    ("sent", "said"),
+    [
+        ({"total": 2}, "There are more occurrences: 2 in all. To see them, add --offset 1."),
+        # ``--server`` can name an Axcess from before it sent how many there are.
+        ({}, "There may be more. To see them, add --offset 1."),
+    ],
+)
+def test_a_part_of_the_occurrences_is_not_said_to_be_all(sent: dict[str, int], said: str) -> None:
+    row = {
+        "id": 4,
+        "page_id": 2,
+        "page_url": "https://a.test/",
+        "help": "Add a label",
+        "status": "new",
+        "revealed_by": None,
+        "target_selector": "#a",
+    }
+    action = _action("occurrence list")
+    given = {"report": 3, "limit": 1}
+    result = _run(action.name, _answer(200, {"findings": [row], **sent}), **given)
+    assert said in list(action.lines(action.input(**given), result))
+
+
 def test_several_statuses_are_sent_at_once_and_what_did_not_change_is_said() -> None:
     sent: list[Any] = []
 
@@ -661,6 +686,25 @@ def test_several_statuses_are_sent_at_once_and_what_did_not_change_is_said() -> 
     lines = list(action.lines(action.input(occurrences=[7, 8], status="fixed"), result))
     assert lines[0] == "Changed to Fixed: 1 occurrence."
     assert lines[1].startswith("Not changed: 1.")
+
+
+@pytest.mark.parametrize(
+    ("name", "what"),
+    [("occurrence set-status-many", "occurrences"), ("image set-status-many", "images")],
+)
+def test_as_many_statuses_as_the_app_changes_at_once(name: str, what: str) -> None:
+    """The command and the MCP tools stopped at 500, as the server did."""
+    sent: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.extend(json.loads(request.content)["finding_ids"])
+        return httpx.Response(200, json={"updated": len(sent), "status": "reviewing"})
+
+    numbers = list(range(1, MAX_STATUS_CHANGES + 1))
+    assert _run(name, handler, **{what: numbers}, status="reviewing")["updated"] == len(numbers)
+    assert sent == numbers
+    with pytest.raises(ValidationError, match="at most 100000 items"):
+        _run(name, handler, **{what: [*numbers, 0]}, status="reviewing")
 
 
 @pytest.mark.parametrize("name", ["occurrence set-status-many", "image set-status-many"])

@@ -6,6 +6,7 @@ import inspect
 import os
 import sqlite3
 from collections.abc import Callable, Iterator
+from datetime import UTC
 from pathlib import Path
 
 import pytest
@@ -217,6 +218,15 @@ def migrate_db(
             conn.execute(f"PRAGMA {name} = {value}")
 
     return migrate
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _this_computer_is_in_utc() -> Iterator[None]:
+    """A file names the day in this computer's own time zone, and the recorded
+    files were made in UTC. A test of another zone sets its own."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr("audit.local_time.ZONE", UTC)
+        yield
 
 
 @pytest.fixture

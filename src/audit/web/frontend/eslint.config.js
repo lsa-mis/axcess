@@ -108,6 +108,19 @@ export default tseslint.config(
           message: "use StatusMessage from components/ui.tsx: Orca with Firefox skips text put straight into role=\"status\"",
         },
       ],
+      // The desktop app is Electron, which has no prompt(): the call throws.
+      // Until 2026-12-23 four screens asked for a reason with it, so there
+      // the statuses that need one were never saved, and nothing said so.
+      // alert() and confirm() do work in Electron.
+      "no-restricted-globals": [
+        "error",
+        {
+          globals: [
+            { name: "prompt", message: "the desktop app (Electron) has no prompt(): ask in a <dialog>, as components/StatusReasonDialog.tsx does" },
+          ],
+          checkGlobalObject: true,
+        },
+      ],
     },
   },
   // The shared components are where the raw elements live.

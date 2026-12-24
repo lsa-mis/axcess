@@ -1274,7 +1274,8 @@ export interface A11yRuleGroup {
   page_count: number;
   status_breakdown: Record<FindingStatus, number>;
   engine_outcomes: { failed: number; cant_tell: number };
-  findings: A11yRuleGroupFinding[];
+  /** Every occurrence, in table order. Its row: `api.getA11yByRuleFindings`. */
+  finding_ids: number[];
 }
 
 export interface A11yByRuleResponse {
@@ -1312,6 +1313,15 @@ export interface A11yDrillFinding extends AlfaEvidenceDisplay {
   page_id: number;
   page_url: string;
   page_title: string | null;
+}
+
+/** `GET /api/scans/{id}/a11y/findings`: one page of one criterion's list. */
+export interface A11yDrillPage {
+  findings: A11yDrillFinding[];
+  /** Every occurrence with the status asked for, not only this page's. */
+  total: number;
+  /** This criterion's occurrences in each status, whatever was asked for. */
+  by_status: Record<FindingStatus, number>;
 }
 
 export interface DiffEntry {

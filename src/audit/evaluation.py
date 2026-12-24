@@ -530,7 +530,7 @@ def get_page_evidence(
     finding_ok, image_ok = suggestable(
         conn,
         scan_id,
-        finding_ids=[int(f["id"]) for f in findings],
+        rules=[(str(f["pipeline"]), str(f["rule_id"])) for f in findings],
         image_issue_keys=[image["issue_key"] for image in images],
     )
     for finding, can in zip(findings, finding_ok, strict=True):

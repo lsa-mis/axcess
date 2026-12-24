@@ -34,7 +34,13 @@ async def test_report_links_and_review_lanes(
     payload = await response.json()
     template = payload["rows"][0]
     rows = [
-        {**template, "issue_key": lane, "title": title, "review_lane": lane}
+        {
+            **template,
+            "issue_key": lane,
+            "title": title,
+            "review_lane": lane,
+            "conformance": "A",
+        }
         for lane, title in [
             ("likely_barrier", "Named control failure"),
             ("expert_review", "Contrast calculation needs review"),
@@ -44,17 +50,8 @@ async def test_report_links_and_review_lanes(
     payload.update(rows=rows, total_unfiltered=3)
 
     async def issues(route: Any) -> None:
-        query = parse_qs(urlparse(route.request.url).query)
-        needle = query.get("q", [""])[0].lower()
-        # Comma-separated, as the page sends several checked values.
-        lanes = {lane for lane in query.get("review_lane", [""])[0].split(",") if lane}
-        shown = [
-            row
-            for row in rows
-            if needle in row["title"].lower() and (not lanes or row["review_lane"] in lanes)
-        ]
         await asyncio.sleep(0.05)
-        await route.fulfill(json={**payload, "rows": shown})
+        await route.fulfill(json=payload)
 
     await page.route(f"**/api/scans/{scan_id}/issues*", issues)
     # The report's own URL used to be its Overview tab. It opens on the
@@ -112,6 +109,7 @@ async def test_report_links_and_review_lanes(
     ).to_be_visible()
     await playwright_async.expect(search).to_be_focused()
     await page.wait_for_url("**q=Contrast*")
+    await playwright_async.expect(issues.locator("tbody tr")).to_have_count(1)
     # A pending search must preserve a filter changed during its debounce,
     # and the filter must not drop the term still sitting in the box.
     await search.fill("Decorative")
@@ -706,12 +704,10 @@ async def test_issue_table_finding_types_help_text_and_middle_alignment(
     lanes = {"likely_barrier": 3, "measured": 0, "expert_review": 1, "informational": 1}
 
     async def issues(route: Any) -> None:
-        wanted = parse_qs(urlparse(route.request.url).query).get("finding_type", [""])[0]
-        shown = [row for row in rows if not wanted or wanted in row["finding_types"]]
         await route.fulfill(
             json={
                 **payload,
-                "rows": shown,
+                "rows": rows,
                 "total_unfiltered": len(rows),
                 "finding_type_counts": counts,
                 "review_lane_counts": lanes,
@@ -862,7 +858,6 @@ async def test_issue_table_finding_types_help_text_and_middle_alignment(
     # offers the detailed view the old bottom-of-report button led to.
     await choose_filter(page, "Where it shows", "click_through")
     await page.wait_for_url("**finding_type=click_through*")
-    # The URL changes before the filtered response lands, so wait for the rows.
     issue_rows = table.locator("tbody th[scope='row']")
     await playwright_async.expect(issue_rows).to_have_count(2)
     shown = await issue_rows.all_inner_texts()
@@ -1006,50 +1001,56 @@ async def test_pager_under_the_table_turns_the_page_and_returns_focus_to_the_top
     assert not violations, _render_violations(violations)
 
 
-async def _fail_the_whole_list(page: Any, scan_id: int) -> None:
-    """Answer the unfiltered issue list with an error, and let a search through."""
+async def _fail_the_list(page: Any, scan_id: int) -> None:
+    """Answer the issue list with an error from now on."""
 
     async def answer(route: Any) -> None:
-        if "q=" in route.request.url:
-            await route.continue_()
-        else:
-            await route.fulfill(status=500, json={"detail": "The database is busy"})
+        await route.fulfill(status=500, json={"detail": "The database is busy"})
 
-    await page.route(f"**/api/scans/{scan_id}/issues?*", answer)
+    await page.route(f"**/api/scans/{scan_id}/issues*", answer)
 
 
-async def test_what_was_checked_says_when_what_was_found_could_not_load(
+async def test_a_filtered_link_shows_what_each_check_found_or_says_it_could_not_load(
     live_server: tuple[str, int], new_page: Any
 ) -> None:
     """The "Found" lines never go missing without a word (PR #29 review).
 
-    They count the whole report. A filtered table does not hold that, so a
-    second request asks for it, and that one can fail on its own.
+    They count the whole report. A filtered table used to hold only its own
+    rows, so a second request asked for the rest, and that one could fail on
+    its own. One list now serves both: the lines are there with any filter, or
+    the page says that the list could not load.
     """
     base, scan_id = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
-    await _fail_the_whole_list(page, scan_id)
-
-    await page.goto(f"{base}/app/scans/{scan_id}/issues?q=a", wait_until="networkidle")
-    await page.get_by_role("button", name="What was checked", exact=True).click()
-
     checked = page.get_by_role("region", name="What was checked", exact=True)
+
+    async def found(query: str) -> list[str]:
+        await page.goto(f"{base}/app/scans/{scan_id}/issues{query}", wait_until="networkidle")
+        await page.get_by_role("button", name="What was checked", exact=True).click()
+        await playwright_async.expect(checked).to_contain_text("Found:")
+        return await checked.get_by_text(re.compile("^Found:")).all_inner_texts()
+
+    whole = await found("")
+    # A search that leaves no row: the lines still count the whole report.
+    assert await found("?q=no-such-issue-type") == whole
     await playwright_async.expect(
-        checked.get_by_text("What each check found could not load.")
-    ).to_be_visible()
-    await playwright_async.expect(checked).not_to_contain_text("Found:")
-    # The table loaded, so the page is not replaced by its own error.
-    await playwright_async.expect(
-        page.get_by_role("heading", name="Issues", exact=True, level=1)
+        page.get_by_text("No issues match these filters.")
     ).to_be_visible()
     violations = await _run_axe(page)
     assert not violations, _render_violations(violations)
 
+    await _fail_the_list(page, scan_id)
+    await page.goto(f"{base}/app/scans/{scan_id}/issues?q=a", wait_until="networkidle")
+    await playwright_async.expect(
+        page.get_by_text("Nothing in the saved report has changed.").first
+    ).to_be_visible()
+    await playwright_async.expect(checked).to_have_count(0)
 
-async def test_a_search_keeps_what_each_check_found(
+
+async def test_a_search_keeps_the_table_and_what_each_check_found(
     live_server: tuple[str, int], new_page: Any
 ) -> None:
-    """The whole table's rows are still in hand after a search narrows it."""
+    """The whole report's rows are still in hand after a search narrows the table."""
     base, scan_id = live_server
     page = await new_page(viewport={"width": 1280, "height": 900})
     await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
@@ -1057,12 +1058,47 @@ async def test_a_search_keeps_what_each_check_found(
     checked = page.get_by_role("region", name="What was checked", exact=True)
     await playwright_async.expect(checked).to_contain_text("Found:")
 
-    await _fail_the_whole_list(page, scan_id)
-    async with page.expect_response(lambda response: "q=a" in response.url):
-        await page.get_by_role("searchbox").first.fill("a")
+    await _fail_the_list(page, scan_id)
+    await page.get_by_role("searchbox").first.fill("logo")
+    await page.wait_for_url("**q=logo*")
 
+    rows = page.get_by_role("table", name="Accessibility issue types").locator("tbody tr")
+    await playwright_async.expect(rows).to_have_count(1)
     await playwright_async.expect(checked).to_contain_text("Found:")
     await playwright_async.expect(checked).not_to_contain_text("could not load")
+
+
+async def test_the_table_stays_when_search_everything_cannot_load_the_list_again(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Search (Cmd+K) asks for the page's own list again once it is 5 seconds old.
+
+    When that failed, an error card took the place of the loaded table.
+    """
+    base, scan_id = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.clock.install()
+    await page.goto(f"{base}/app/scans/{scan_id}/issues", wait_until="networkidle")
+    table = page.get_by_role("table", name="Accessibility issue types")
+    loaded = await table.locator("tbody tr").all_inner_texts()
+    assert loaded
+
+    await _fail_the_list(page, scan_id)
+    await page.clock.fast_forward(6_000)
+    failed = f"**/api/scans/{scan_id}/issues"
+    async with page.expect_response(failed):
+        await page.keyboard.press("ControlOrMeta+k")
+    search = page.get_by_role("dialog", name="Search everything")
+    await playwright_async.expect(search).to_be_visible()
+    # It tries once more, a second later, and then gives up.
+    async with page.expect_response(failed):
+        await page.clock.fast_forward(2_000)
+    await page.wait_for_timeout(300)
+    await page.keyboard.press("Escape")
+
+    await playwright_async.expect(search).to_have_count(0)
+    await playwright_async.expect(page.get_by_text("could not load")).to_have_count(0)
+    assert await table.locator("tbody tr").all_inner_texts() == loaded
 
 
 async def _breadcrumb(page: Any) -> list[dict[str, Any]]:

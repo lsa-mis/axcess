@@ -11,7 +11,6 @@ otherwise carry terminal codes that move the cursor or forge a line of output.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from audit.labels import (
@@ -49,6 +48,7 @@ from audit.labels import (
     SUGGESTION_OPTION_LABEL,
     SUGGESTION_STATUS_LABEL,
 )
+from audit.local_time import local_time
 
 if TYPE_CHECKING:
     from audit.actions import catalogue
@@ -114,13 +114,8 @@ def _when(value: str | None) -> str:
     """A stored time, which is UTC, in this computer's own time."""
     if not value:
         return "Not recorded"
-    try:
-        moment = datetime.fromisoformat(value)
-    except ValueError:
-        return text(value)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone().strftime("%Y-%m-%d %H:%M")
+    moment = local_time(value)
+    return moment.strftime("%Y-%m-%d %H:%M") if moment else text(value)
 
 
 def _scan_status(report: dict[str, Any]) -> str:
@@ -150,6 +145,13 @@ def _statuses(counts: dict[str, int]) -> str:
 def _shown(shown: int, total: int, what: str) -> Iterator[str]:
     if shown < total:
         yield f"Shown: the first {shown:,} of {total:,} {what}. To see more, add --limit."
+
+
+def _more(offset: int, shown: int, total: int, what: str) -> Iterator[str]:
+    """For a list that can also start further on, so that none of it is out of reach."""
+    seen = offset + shown
+    if seen < total:
+        yield f"There are more {what}: {total:,} in all. To see them, add --offset {seen}."
 
 
 # ------------------------------------------------------------------ reports
@@ -434,11 +436,12 @@ def issue(given: catalogue.IssueShow, result: Any) -> Iterator[str]:
             f"Page: {text(page['page_url'])}{title} "
             f"({_count(page['occurrence_count'], 'occurrence')}) {page['app_address']}"
         )
-    yield from _shown(len(result["pages"]), result["total_pages"], "pages")
+    yield from _more(given.offset, len(result["pages"]), result["total_pages"], "pages")
     if row["pipeline"] == "image":
         numbers = [f"#{number}" for number in result["image_numbers"]]
-        yield f"Images: {', '.join(numbers)}"
-        yield from _shown(len(numbers), result["total_numbers"], "images")
+        if numbers:
+            yield f"Images: {', '.join(numbers)}"
+        yield from _more(given.offset, len(numbers), result["total_numbers"], "images")
         yield "To change an image's status: axcess image set-status"
     else:
         criterion = f" --criterion {row['wcag_sc']}" if row["wcag_sc"] else ""
@@ -461,7 +464,9 @@ def occurrence_list(given: catalogue.OccurrenceList, result: Any) -> Iterator[st
             f"({STATUS_LABEL.get(row['status'], text(row['status']))}{_after_clicks(row)}) "
             f"at {text(row['target_selector'])} on {text(row['page_url'])} {row['app_address']}"
         )
-    if len(rows) == given.limit:
+    if result["total"] is not None:
+        yield from _more(given.offset, len(rows), result["total"], "occurrences")
+    elif len(rows) == given.limit:
         yield f"There may be more. To see them, add --offset {given.offset + given.limit}."
     yield PAGE_TEXT_NOTICE
 
@@ -665,9 +670,7 @@ def page_list(given: catalogue.PageList, result: Any) -> Iterator[str]:
             f"{_count(row['image_count'], 'image')}, "
             f"{_count(row['page_state_count'], 'page state')}) {row['app_address']}"
         )
-    seen = given.offset + len(result["pages"])
-    if seen < result["total"]:
-        yield f"There are more. To see them, add --offset {seen}."
+    yield from _more(given.offset, len(result["pages"]), result["total"], "pages")
     yield PAGE_TEXT_NOTICE
 
 
@@ -957,9 +960,7 @@ def image_list(given: catalogue.ImageList, result: Any) -> Iterator[str]:
             f"({_alt(row['alt_text'])}{_inside(row)}, on {_count(row['page_count'], 'page')}). "
             f"{_alt_verdict(row)} {row['app_address']}"
         )
-    seen = given.offset + len(result["images"])
-    if seen < result["total"]:
-        yield f"There are more: {result['total']:,} in all. To see them, add --offset {seen}."
+    yield from _more(given.offset, len(result["images"]), result["total"], "images")
     yield f"To see one: axcess image show {given.report} {result['images'][0]['image_id']}"
     yield PAGE_TEXT_NOTICE
 

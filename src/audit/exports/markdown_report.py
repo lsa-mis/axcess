@@ -59,10 +59,9 @@ def render_markdown(scan: ExportScan, *, generated_at: datetime | None = None) -
         f"(evaluated {scan.alfa_pages_scanned} of {scan.page_count} pages)"
     )
     alfa_total = scan.alfa_failed_total + scan.alfa_cant_tell_total
-    alfa_evidence = sum(1 for finding in scan.a11y_findings if finding.pipeline == "alfa")
-    if alfa_total > alfa_evidence:
+    if alfa_total > scan.alfa_saved_total:
         lines.append(
-            f"- **Alfa evidence limitation:** {alfa_evidence} actionable outcome record(s) "
+            f"- **Alfa evidence limitation:** {scan.alfa_saved_total} actionable outcome record(s) "
             f"are retained for {alfa_total} reported outcome(s); per-page evidence may be capped."
         )
     if scan.error_count:

@@ -187,6 +187,12 @@ def _page_rows(
     # (idx_a11y_page, idx_page_images_page, the page_dom_states primary
     # key), and each repeats the scan_id bound: a child row is only counted
     # when it belongs to this scan as well as to this page.
+    #
+    # The "+" keeps SQLite from using an index on that scan_id. It would: such
+    # an index holds all that a count needs, so it looks cheaper than the one on
+    # page_id, and then every page reads the rows of the whole report. Sorting
+    # 2,520 pages by their 145,258 occurrences took 10 s, and takes 0.05 s. A
+    # "+" changes no value: https://www.sqlite.org/optoverview.html, 8.1.
     rows = conn.execute(
         f"""
         SELECT p.id AS page_id,
@@ -194,11 +200,11 @@ def _page_rows(
                p.title AS title,
                p.status_code AS status_code,
                (SELECT COUNT(*) FROM page_a11y_findings a
-                 WHERE a.page_id = p.id AND a.scan_id = p.scan_id) AS occurrence_count,
+                 WHERE a.page_id = p.id AND +a.scan_id = p.scan_id) AS occurrence_count,
                (SELECT COUNT(*) FROM page_images pi
                  WHERE pi.page_id = p.id) AS image_count,
                (SELECT COUNT(*) FROM page_dom_states d
-                 WHERE d.page_id = p.id AND d.scan_id = p.scan_id) AS page_state_count
+                 WHERE d.page_id = p.id AND +d.scan_id = p.scan_id) AS page_state_count
           FROM pages p
          WHERE p.scan_id = ?
          ORDER BY {order_by}, p.url_normalized COLLATE NOCASE ASC, p.id ASC

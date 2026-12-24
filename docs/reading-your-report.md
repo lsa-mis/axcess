@@ -482,7 +482,8 @@ Every occurrence starts with the [status](glossary.md#status) New. Then use:
 - **Not a problem (false positive)** when it is not a real problem.
 
 The last four need a reason, which the app saves in the occurrence's history
-but does not show again.
+but does not show again. You can cancel to look at the evidence first: what you
+typed is there when you choose the same status again, until you save another.
 
 **Not a problem** and the answer **No, not a problem** in the page inspector
 are one decision: each sets the other. So you can also

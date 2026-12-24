@@ -28,6 +28,15 @@ def test_a_check_that_did_not_run_says_where_and_why() -> None:
     ]
 
 
+def test_a_very_long_address_is_cut() -> None:
+    """Such as a picture's data put where its address belongs."""
+    with capture_logs() as logs:
+        url = "https://example.edu/" + "A" * 1_000_000
+        check_log.not_run("image", scope="image", url=url, reason="The address is too long.")
+
+    assert logs[0]["url"] == url[:2048]
+
+
 def test_a_check_the_person_turned_off_is_info() -> None:
     with capture_logs() as logs:
         check_log.not_run("ocr", scope="scan", reason="Turned off.", chosen=True)

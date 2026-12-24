@@ -380,11 +380,13 @@ def test_a_second_server_on_the_same_reports_ends_with_its_own_code(
     monkeypatch.setattr(desktop_server, "exit_cleanly_on_terminate", lambda: None)
     served: list[Any] = []
     monkeypatch.setattr(desktop_server, "_serve", served.append)
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = int(probe.getsockname()[1])
+    # Two ports the computer says are free, not one and the number after it.
+    with socket.socket() as first, socket.socket() as second:
+        first.bind(("127.0.0.1", 0))
+        second.bind(("127.0.0.1", 0))
+        port, other_port = int(first.getsockname()[1]), int(second.getsockname()[1])
     with (
-        launched(get_settings(), host="127.0.0.1", port=port + 1),
+        launched(get_settings(), host="127.0.0.1", port=other_port),
         pytest.raises(SystemExit) as ended,
     ):
         desktop_server.main(["--port", str(port)])

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 import pytest
@@ -115,7 +114,7 @@ async def test_issue_table_filters_are_keyboard_operable(
     await playwright_async.expect(filters).to_have_attribute("aria-expanded", "false")
 
 
-async def test_cancelled_legacy_rationale_prompt_keeps_the_persisted_status(
+async def test_cancelled_legacy_rationale_keeps_the_persisted_status(
     live_server: tuple[str, int],
     new_page: Any,
     choose_option: Any,
@@ -127,10 +126,11 @@ async def test_cancelled_legacy_rationale_prompt_keeps_the_persisted_status(
     status = page.get_by_role("combobox", name="Change status to:")
     persisted = await status.get_attribute("data-value")
     await choose_option(page, "Change status to:", "in_progress")
-    page.once(
-        "dialog",
-        lambda dialog: asyncio.create_task(dialog.dismiss()),
-    )
-    await page.get_by_role("button", name="Save status", exact=True).click()
+    save = page.get_by_role("button", name="Save status", exact=True)
+    await save.click()
+    await page.get_by_role("button", name="Cancel status change", exact=True).click()
     await page.get_by_text("Status not changed", exact=True).wait_for()
     assert await status.get_attribute("data-value") == persisted
+    # Nothing is left to save, but the button that asked still gets focus back.
+    await playwright_async.expect(save).to_be_disabled()
+    await playwright_async.expect(save).to_be_focused()

@@ -366,6 +366,7 @@ def list_issues(
     finding_type: str | Sequence[str] | None = None,
     sort: str = "priority_desc",
     open_locations_first: bool = False,
+    rule: tuple[str, str] | None = None,
 ) -> list[IssueRow]:
     """Build the unified issues list with optional filters.
 
@@ -401,6 +402,12 @@ def list_issues(
     Reviewing, In progress) come before closed ones. The fix brief asks for
     it, so a coding agent is never shown only places that are already fixed.
     The Issues view keeps the default, the first places found.
+
+    ``rule``, a pipeline and its rule id, builds that rule's rows only, from
+    its own occurrences. What shows one issue type asks for this: a report can
+    have over 100,000 occurrences, and reading them all takes seconds.
+    ``image`` gives every image row, whatever the id: they are read together,
+    and there are few.
     """
     rules = _load_rules()
 
@@ -412,9 +419,13 @@ def list_issues(
             rules,
             wcag_version=_scan_wcag_version(conn, scan_id),
             open_locations_first=open_locations_first,
+            rule=rule,
         )
     )
-    rows.extend(_image_issue_rows(conn, scan_id, rules, open_locations_first=open_locations_first))
+    if rule is None or rule[0] == "image":
+        rows.extend(
+            _image_issue_rows(conn, scan_id, rules, open_locations_first=open_locations_first)
+        )
 
     return filter_and_sort(
         rows,
@@ -459,6 +470,10 @@ def filter_and_sort(
     pass, split out so a caller that needs both the filtered rows and
     scan-wide facet counts can build the projection once and filter twice,
     rather than running the scan-wide grouping queries for each.
+
+    The Issues page has every row and filters them itself by the same rules
+    (``filterRows`` in ``routes/Issues.tsx``), so change the two together;
+    ``tests/ui/test_issue_filter_menu.py`` compares them.
 
     Pure: ``rows`` is not mutated, and each step returns a new list.
     """
@@ -552,14 +567,26 @@ def get_issue_detail(
       * ``url``                      , alphabetical by URL
       * ``status``                   , pages with un-triaged findings first
 
-    Builds the scan's issue list to resolve ``issue_key``. A caller that
-    already holds that list -- an export walking every issue, the API
-    answering a list and a detail together -- must pass it to
-    :func:`detail_for_row` instead, or the projection is rebuilt once per
-    issue and the walk becomes quadratic.
+    Builds the rows of the rule that ``issue_key`` names. A caller that
+    already holds the scan's issue list -- an export walking every issue, the
+    API answering a list and a detail together -- must pass it to
+    :func:`detail_for_row` instead, or every occurrence is read twice.
     """
-    rows = list_issues(conn, scan_id)
+    rows = list_issues(conn, scan_id, rule=_rule_of_key(issue_key))
     return detail_for_row(conn, scan_id, rows, issue_key, sort=sort)
+
+
+def _rule_of_key(issue_key: str) -> tuple[str, str]:
+    """The pipeline and the stored rule id that an issue key names."""
+    pipeline, _, rule_id = issue_key.partition(":")
+    if pipeline == "axe":
+        rule_id = axe_rule_id(issue_key)
+    elif pipeline == "alfa":
+        rule_id, _outcome = _alfa_rule_and_outcome(issue_key)
+    elif pipeline == "semantic":
+        # The one pipeline whose stored rule id is the whole key.
+        rule_id = issue_key
+    return pipeline, rule_id
 
 
 def detail_for_row(
@@ -572,10 +599,10 @@ def detail_for_row(
 ) -> IssueDetail | None:
     """Build the detail view for ``issue_key`` from an already-built issue list.
 
-    Same result as :func:`get_issue_detail`, without re-running the scan-wide
-    grouping queries. ``rows`` must be the unfiltered list for ``scan_id``:
-    a filtered list can hide the row that ``issue_key`` names and turn a
-    valid detail request into a 404.
+    Same result as :func:`get_issue_detail`, without re-running the grouping
+    queries. ``rows`` must be the unfiltered list for ``scan_id``, or all the
+    rows of the rule that ``issue_key`` names: a filtered list can hide that
+    row and turn a valid detail request into a 404.
     """
     row = next((r for r in rows if r.issue_key == issue_key), None)
     if row is None:
@@ -605,15 +632,8 @@ def detail_for_row(
 
     # Help URL preference: YAML card → the row itself (the list builder
     # already resolved the per-finding URL, dequeuniversity for axe,
-    # the WCAG Understanding pages for the dynamic probes) → for axe,
-    # one last look at the grouped data.
+    # the WCAG Understanding pages for the dynamic probes).
     help_url: str | None = meta.get("help_url") or row.help_url
-    if row.pipeline == "axe" and not help_url:
-        rule_id = axe_rule_id(row.issue_key)
-        groups = a11y_queries.grouped_by_rule(conn, scan_id)
-        match = next((g for g in groups if g["rule_id"] == rule_id), None)
-        if match:
-            help_url = match.get("help_url") or None
 
     # The card first; else what the row itself carries (an Alfa rule or an
     # older observation with no card has its own description and steps).
@@ -1162,6 +1182,24 @@ def _with_wcag21_note(text: str | None) -> str:
     return f"{text} {_WCAG21_FOCUS_NOTE}" if text else _WCAG21_FOCUS_NOTE
 
 
+def nothing_to_fix(conn: sqlite3.Connection, scan_id: int, pipeline: str, rule_id: str) -> bool:
+    """Whether a rule's row in this report is only a record (``informational``).
+
+    The page inspector asks this for every rule on a page, so it must not read
+    the occurrences of a rule that has thousands. Three pipelines can have such
+    a row: the page code check, whose rules say so themselves, and the keyboard
+    and motion checks, for what they recorded before they could measure the
+    problem. Those two have few occurrences, so their row is built and asked.
+    """
+    if pipeline == "markup":
+        markup_rule = markup_base.rule_for(rule_id)
+        return markup_rule is not None and markup_rule.review_lane == "informational"
+    return pipeline in {"keyboard", "visual"} and any(
+        row.review_lane == "informational"
+        for row in list_issues(conn, scan_id, rule=(pipeline, rule_id))
+    )
+
+
 def _axe_issue_rows(
     conn: sqlite3.Connection,
     scan_id: int,
@@ -1170,6 +1208,7 @@ def _axe_issue_rows(
     wcag_version: WcagVersion,
     groups: Iterable[dict[str, Any]] | None = None,
     open_locations_first: bool = False,
+    rule: tuple[str, str] | None = None,
 ) -> list[IssueRow]:
     """One row per ``rule_id`` group from the page_a11y_findings table.
 
@@ -1182,7 +1221,7 @@ def _axe_issue_rows(
     :func:`page_check_types` names those checks.
     """
     if groups is None:
-        groups = a11y_queries.grouped_by_rule(conn, scan_id)
+        groups = a11y_queries.grouped_by_rule(conn, scan_id, rule=rule)
     out: list[IssueRow] = []
     axe_rules_meta = rules.get("axe_rules", {})
     semantic_meta = rules.get("semantic_criteria", {})
@@ -1709,12 +1748,13 @@ def _image_issue_rows(
         cls = g.get("classification") or "unclassified"
         adequacy = g.get("alt_adequacy") or "unknown"
         key = f"{cls}_{adequacy}"
+        issue_key = image_findings_queries.image_issue_key(cls, adequacy)
         meta = image_meta.get(key, {})
         # An unclassified image does not support a criterion-level claim. An
         # apparently adequate alternative is evidence of a checked image, not
         # an accessibility failure. Preserve both as visible evidence without
         # assigning an invented WCAG 1.4.5 failure.
-        is_informational = adequacy == "adequate"
+        is_informational = image_findings_queries.alt_text_matches(issue_key)
         is_unclassified = cls == "unclassified"
         wcag_sc = meta.get("wcag_sc") if (not is_informational and not is_unclassified) else None
         wcag_level = meta.get("wcag_level") if wcag_sc else None
@@ -1751,7 +1791,7 @@ def _image_issue_rows(
         out.append(
             IssueRow(
                 pipeline="image",
-                issue_key=image_findings_queries.image_issue_key(cls, adequacy),
+                issue_key=issue_key,
                 title=meta.get("title") or _humanize_image_title(cls, adequacy),
                 conformance=conformance,
                 wcag_sc=wcag_sc,

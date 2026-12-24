@@ -25,6 +25,7 @@ import pytest
 from audit.db.schema import connect
 from audit.occurrence_reviews import set_status
 
+from ._dialogs import give_a_reason
 from ._inspector_case import box_note, open_inspector, open_manual_review, seed
 from .test_accessibility_axe import _AXE_TAGS, _AXE_TEXT, _render_violations
 from .test_fix_suggestions import GOOD_ANSWER
@@ -296,9 +297,6 @@ async def test_no_and_the_status_not_a_problem_are_one_fact(
 
     page = await new_page(viewport={"width": 1280, "height": 900})
 
-    async def give_a_reason(dialog: Any) -> None:
-        await dialog.accept("It has a name.")
-
     async def open_from_the_list(finding: int) -> None:
         name = re.compile(rf"opens in the page inspector, occurrence {finding}$")
         await page.get_by_role("link", name=name).click()
@@ -310,7 +308,6 @@ async def test_no_and_the_status_not_a_problem_are_one_fact(
         # On screen, not in the page code: that holds every option.
         await expect(box).to_have_text(status, use_inner_text=True)
 
-    page.on("dialog", give_a_reason)
     await page.goto(f"{base}/app/scans/{scan_id}/a11y?wcag_sc=4.1.2", wait_until="networkidle")
     await page.evaluate("window.__sameDocument = true")
     await status_shows(one, "New")
@@ -329,6 +326,7 @@ async def test_no_and_the_status_not_a_problem_are_one_fact(
 
     # The status sets the answer.
     await choose_option(page, f"Status for occurrence {two}", "false_positive")
+    await give_a_reason(page, "It has a name.")
     await status_shows(two, "Not a problem (false positive)")
     await open_from_the_list(two)
     await expect(_answer(page, NO)).to_have_attribute("aria-current", "true")
