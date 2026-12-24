@@ -26,6 +26,7 @@ import { useSwipeNavigation } from "../hooks/useSwipeNavigation";
 import { dialogIsOpen } from "../hooks/useModalDialog";
 import { setPreference, usePreferences } from "../hooks/usePreferences";
 import PreferenceEffects from "./PreferenceEffects";
+import RefreshFailedNotice from "./RefreshFailedNotice";
 import ShortcutsDialog from "./ShortcutsDialog";
 import { OPENS_NEW_WINDOW } from "../lib/terms";
 import { isTyping } from "../lib/typing";
@@ -228,7 +229,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
           {routeLabel} page loaded
         </div>
         <main id="main" tabIndex={-1} className="min-w-0 px-4 py-5 sm:px-6">
-          <div className="mx-auto min-w-0 max-w-[1440px]">{children}</div>
+          <div className="mx-auto min-w-0 max-w-[1440px]">
+            <RefreshFailedNotice />
+            {children}
+          </div>
         </main>
         <PreferenceEffects />
       </div>
@@ -270,7 +274,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
             tabIndex={-1}
             className="min-w-0 flex-1 overflow-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-10"
           >
-            <div className="mx-auto min-w-0 max-w-[1440px]">{children}</div>
+            <div className="mx-auto min-w-0 max-w-[1440px]">
+              <RefreshFailedNotice />
+              {children}
+            </div>
           </main>
         </div>
       </div>

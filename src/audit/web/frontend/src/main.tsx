@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App, { Screens } from "./App";
 import ScreenProblem from "./components/ScreenProblem";
 import { getPreferences } from "./hooks/usePreferences";
+import { keepOpenReports } from "./hooks/reportRefresh";
 import { applyPreferences } from "./lib/preferences";
 import { installPaneHistory } from "./lib/framed";
 import "./styles.css";
@@ -60,6 +61,7 @@ const queryClient = new QueryClient({
     mutations: { networkMode: "always" },
   },
 });
+keepOpenReports(queryClient);
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root container");

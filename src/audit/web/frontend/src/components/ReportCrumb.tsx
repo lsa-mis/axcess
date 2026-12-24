@@ -497,13 +497,16 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
   // record on every report page, and one that was not partitioned by
   // proxy identity.
   const scanQuery = useScanQuery(typeof match?.scanId === "number" ? match.scanId : 0);
+  // The trail is outside the gate, so it looks at the error itself: once the
+  // server says no, the site's name goes with the report (hooks/reportRefresh.ts).
+  const scan = scanQuery.error ? undefined : scanQuery.data;
   const listRef = useRef<HTMLOListElement | null>(null);
   const [cap, setCap] = useState<number | null>(null);
-  const trailText = trail.map((crumb) => crumb.label).join("\n") + (scanQuery.data?.seed_url ?? "");
+  const trailText = trail.map((crumb) => crumb.label).join("\n") + (scan?.seed_url ?? "");
   useLongestFirstCap(listRef, trailText, setCap);
   if (!match) return null;
 
-  const seedUrl = scanQuery.data?.seed_url;
+  const seedUrl = scan?.seed_url;
   // A route with no report yet (New scan) has no report crumb: the trail is
   // Reports and then the page itself.
   const report =
@@ -516,8 +519,8 @@ export default function ReportCrumb({ compact = false }: { compact?: boolean }) 
           // Reports, searched for this site and with its scans open, the
           // same address as searching and opening it there by hand.
           siteTo: `/scans?${new URLSearchParams({
-            q: siteLabel(scanQuery.data?.site_url ?? ""),
-            open: withoutUserinfo(scanQuery.data?.site_url ?? ""),
+            q: siteLabel(scan?.site_url ?? ""),
+            open: withoutUserinfo(scan?.site_url ?? ""),
           })}`,
           id: match.scanId,
         };
