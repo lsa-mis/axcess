@@ -498,6 +498,9 @@ merge.
 - A link to one occurrence on a page's details now tells a screen reader which
   occurrence it moved to, and a scan's status is read with its name (WCAG
   4.1.2).
+- Back, and **Go back** in a panel of Compare reports, return to your place on
+  a page you opened by its address too. They could go to the place of another
+  page, and such a page could open partway down.
 - Older breadcrumbs, Coverage's occurrence links and the "pages with this image"
   buttons are 44 pixels tall.
 - Text fields are easier to see in the light theme: their outlines had less

@@ -13,8 +13,9 @@ import { useLocation, useNavigationType } from "react-router";
  * browser's own restoration cannot do this for an app that draws its page
  * after the address changes, so it is turned off (`manual`) and done here:
  *
- * - A new page (a link, pushed) starts at the top, as before: opening a
- *   short page from a long one must not land the reader partway down it.
+ * - A new page (a link, pushed, or an address opened) starts at the top, as
+ *   before: opening a short page from a long one must not land the reader
+ *   partway down it.
  * - Back and Forward (POP) return to the entry's saved offset, retried for
  *   a moment while the page's content arrives and grows tall enough.
  * - A replaced entry on the same page (a sort, a search, a row opened, kept
@@ -29,7 +30,12 @@ import { useLocation, useNavigationType } from "react-router";
 export function useScrollRestoration(): void {
   const location = useLocation();
   const type = useNavigationType();
-  const keyRef = useRef(location.key);
+  // Every page opened by its address has the same key, "default", in the
+  // panels of Compare reports too. Saved under that one name, a page started
+  // where another one had been scrolled to, and Back returned to the wrong
+  // place. Its address tells them apart.
+  const key = location.key === "default" ? location.pathname + location.search + location.hash : location.key;
+  const keyRef = useRef(key);
   const pathRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -42,12 +48,14 @@ export function useScrollRestoration(): void {
   useLayoutEffect(() => {
     const previousKey = keyRef.current;
     const previousPath = pathRef.current;
-    keyRef.current = location.key;
+    keyRef.current = key;
     pathRef.current = location.pathname;
     const samePage = previousPath === location.pathname;
 
+    // At the top, though this tab may have left the same address further down.
+    if (previousPath === null && openedAfresh()) save(key, 0);
     if (type === "POP") {
-      const saved = read(location.key);
+      const saved = read(key);
       if (saved !== null) return restore(saved);
       if (!samePage) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
       return;
@@ -55,11 +63,17 @@ export function useScrollRestoration(): void {
     if (samePage) {
       // The view changed in place: carry the offset to the new entry.
       const offset = read(previousKey) ?? window.scrollY;
-      save(location.key, offset);
+      save(key, offset);
       return;
     }
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-  }, [location.key, location.pathname, type]);
+  }, [key, location.pathname, type]);
+}
+
+/** Whether the browser opened this page anew: not a reload, and not Back or Forward from another site. */
+function openedAfresh(): boolean {
+  const [visit] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  return visit?.type === "navigate";
 }
 
 const STORE = "axcess-scroll";
