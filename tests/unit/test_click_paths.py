@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import gzip
 import io
+import json
 import sqlite3
 from typing import Any
 
@@ -21,15 +22,16 @@ from audit import click_paths, evaluation
 from audit.actions import catalogue, plain
 from audit.analyzer.interaction.base import StateCapture
 from audit.db import repo
-from audit.exports.audit_report import render_audit_report
+from audit.exports.audit_report import _md_literal, render_audit_report
 from audit.exports.collector import collect_scan
 from audit.exports.csv_export import render_csv
 from audit.exports.jira_export import render_jira_csv
 from audit.exports.json_export import to_payload
+from audit.exports.redaction import redact_export
 from audit.web import a11y_queries
 
-# A name a page could give a control: a formula, a table's edge, a tag, quotes.
-_HOSTILE = '=HYPERLINK("https://attacker.example") | <b>“More”</b>'
+# A name a page could give a control: a formula, a table's edge, a tag, quotes, a link.
+_HOSTILE = '=HYPERLINK("https://attacker.example") | <b>“More”</b> **[Courses](help)**'
 # 278 letters. The scan cuts a name at 300.
 _LONG = " ".join(["Every course in the department"] * 9)
 
@@ -165,24 +167,60 @@ def test_a_ticket_names_every_click(
     assert f"**To reproduce:** {step}\n" in about
 
 
+def _written_about(conn: sqlite3.Connection, scan_id: int, element: str, *, redact: bool) -> str:
+    """What the written report says to click for one element.
+
+    It lists a page's locations up to a number, so the others are marked fixed.
+    """
+    conn.execute(
+        "UPDATE page_a11y_findings SET status = CASE target_selector WHEN ? "
+        "THEN 'new' ELSE 'remediated' END",
+        (element,),
+    )
+    report = render_audit_report(collect_scan(conn, scan_id), conn=conn, redact=redact)
+    if redact:
+        report = str(redact_export(report, export_format="audit"))
+    [line] = [line for line in report.splitlines() if "**Seen after:**" in line]
+    return line.partition(" **Seen after:** ")[2]
+
+
 def test_the_written_report_names_every_click(tmp_db: sqlite3.Connection, scan_id: int) -> None:
-    # A page's locations are listed up to a number, so ask for one at a time.
     for element, words in {
         "#one": '"Menu"',
         "#three": '"Menu", then "Courses", then "Filter"',
-        # The format's own escape for its tables.
-        "#hostile": '"Menu", then "=HYPERLINK("https://attacker.example") \\| <b>“More”</b>"',
+        # Markdown then shows the name as it is on the page.
+        "#hostile": '"Menu", then "=HYPERLINK("https://attacker.example") \\| \\<b>“More”\\</b> '
+        '\\*\\*\\[Courses\\](help)\\*\\*"',
         "#not-saved": '"Show more"',
         "#older-report": '"Older button"',
     }.items():
-        tmp_db.execute(
-            "UPDATE page_a11y_findings SET status = CASE target_selector WHEN ? "
-            "THEN 'new' ELSE 'remediated' END",
-            (element,),
-        )
-        report = render_audit_report(collect_scan(tmp_db, scan_id), conn=tmp_db)
-        [seen] = [line for line in report.splitlines() if "**Seen after:**" in line]
-        assert f" **Seen after:** activating {words} on this page." in seen, element
+        seen = _written_about(tmp_db, scan_id, element, redact=False)
+        assert seen.startswith(f"activating {words} on this page."), element
+
+
+@pytest.mark.parametrize(
+    ("name", "written"),
+    [
+        ("Q&A, C# (new)", "Q&A, C# (new)"),
+        ("*New* snake_case ~~gone~~", r"\*New\* snake\_case \~\~gone\~\~"),
+        ("`code` \\ &lt;b&gt; &#42;", r"\`code\` \\ \&lt;b\&gt; \&#42;"),
+        ("Two\r\n\n# lines", "Two # lines"),
+    ],
+)
+def test_markdown_shows_a_name_as_it_is_on_the_page(name: str, written: str) -> None:
+    assert _md_literal(name) == written
+
+
+def test_a_redacted_written_report_takes_a_whole_address_out_of_a_name(
+    tmp_db: sqlite3.Connection, scan_id: int
+) -> None:
+    """With a backslash in it, only the end of this address looks like one."""
+    tmp_db.execute(
+        "UPDATE page_dom_states SET path_labels = ? WHERE state_key = 'state #three'",
+        (json.dumps(["jane_doe@example.test", "Courses", "Filter"]),),
+    )
+    seen = _written_about(tmp_db, scan_id, "#three", redact=True)
+    assert seen.startswith(r'activating "\[redacted email\]", then "Courses", then "Filter" on')
 
 
 def test_the_app_and_the_command_get_every_click(tmp_db: sqlite3.Connection, scan_id: int) -> None:

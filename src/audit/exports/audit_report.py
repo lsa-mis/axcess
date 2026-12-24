@@ -1934,7 +1934,7 @@ def _format_location(loc: IssueLocation) -> str:
     detail = f" **Observed evidence:** {loc.detail}" if loc.detail else ""
     # Without this, a click-revealed instance reads as if it were on the page
     # at load, and whoever checks it reports "not reproducible".
-    clicks = _md_escape(click_paths.in_a_sentence(loc.clicks))
+    clicks = _md_literal(click_paths.in_a_sentence(loc.clicks))
     seen = f" **Seen after:** activating {clicks} on this page." if clicks else ""
     return f"- **Page:** {page}. **Location on page:** {loc.description}.{target}{seen}{detail}"
 
@@ -2210,6 +2210,19 @@ def plain_text(text: str) -> str:
 def _md_escape(text: str) -> str:
     """Minimal Markdown table-cell escaping (pipe + newline → spaces)."""
     return text.replace("|", "\\|").replace("\n", " ").strip()
+
+
+# What Markdown reads as emphasis, code, a link, a tag, a strike-through, a
+# table's edge or a character's name (``&amp;``). The "&" of "Q&A" is none.
+_MD_MARKUP = re.compile(r"[\\`*_\[\]<~|]|&(?=#?\w+;)")
+
+
+def _md_literal(text: str) -> str:
+    """Text a scanned page wrote, on one line, so that Markdown shows it as it is.
+
+    Redact it first: a backslash inside an address hides a part of the address.
+    """
+    return _MD_MARKUP.sub(r"\\\g<0>", " ".join(text.split()))
 
 
 def _short(text: str, limit: int) -> str:
