@@ -604,6 +604,8 @@ export default function NewScanRoute() {
     const params = new URLSearchParams(searchParams);
     params.delete("scan");
     params.delete("sign_in");
+    // A report's settings stay in the form that is left here (selectMode).
+    params.delete("from");
     params.set("mode", "login");
     return `/scans/new?${params.toString()}`;
   })();

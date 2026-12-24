@@ -288,6 +288,31 @@ async def test_the_settings_of_a_report_to_scan_again_come_first(
     await expect(_address(page)).to_have_value(_SITE)
 
 
+async def test_the_link_to_set_up_sign_in_scans_leaves_the_report_behind(
+    live_server: tuple[str, int], seeded_db: tuple[Any, Any, int], new_page: Any
+) -> None:
+    """Where sign-in scans are not set up, this link opens the other tab, in place of a press."""
+    from audit.crawler.orchestrator import CrawlConfig
+
+    base, _ = live_server
+    site = "https://recover.example.test/docs/"
+    config = CrawlConfig(seed_url=site, max_depth=4)
+    scan_id = _insert_scan(seeded_db[0], seed_url=site, config=config, status="interrupted")
+    page = await new_page(viewport={"width": 1280, "height": 900})
+
+    async def not_set_up(route: Any) -> None:
+        await route.fulfill(json={"available": False, "local_available": False, "reason": "No."})
+
+    await page.route("**/api/capabilities/protected-scans", not_set_up)
+    await page.goto(f"{base}/app/scans/new?from={scan_id}", wait_until="networkidle")
+    about_the_report = page.get_by_text(re.compile("settings from scan"))
+    await expect(about_the_report).to_have_count(1)
+    await page.get_by_role("link", name="See how to set up sign-in scans").click()
+    sign_in = page.get_by_role("tab", name=re.compile("^Site with a sign-in"))
+    await expect(sign_in).to_have_attribute("aria-selected", "true")
+    await expect(about_the_report).to_have_count(0)
+
+
 async def test_back_from_scan_again_on_a_sign_in_report_returns_to_reports(
     live_server: tuple[str, int], seeded_db: tuple[Any, Any, int], new_page: Any
 ) -> None:
