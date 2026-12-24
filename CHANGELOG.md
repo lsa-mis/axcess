@@ -741,6 +741,9 @@ merge.
   leaves out links to documents, such as PDF and Word files. A sign-out link or a
   Word file ended the whole scan. All other scans left these links out already. If
   the sign-in ends on such a page, the scan starts from the website address instead.
+- Hosted Axcess behind a sign-in proxy: a page that adds an anchor to its own
+  address, such as `#overview` on a page with tabs, no longer ends the whole scan as
+  failed. Links with an anchor, such as `help#contact`, are now followed too.
 - Hosted Axcess behind a sign-in proxy: one page that is too large, or a missing
   local AI service, no longer ends the whole scan as failed. The scan goes on
   without it. Axcess keeps a note of the reason, now also for a page that crashed

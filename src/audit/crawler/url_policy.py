@@ -156,6 +156,17 @@ def _spa_route_fragment(fragment: str) -> str:
     return ""
 
 
+def without_anchor(url: str) -> str:
+    """``url`` without the part that names a place on the page (``#contact``).
+
+    A route of a single-page application (``#/projects``) stays, because it is a
+    page of its own. Nothing else in the address changes, unlike in ``normalize``.
+    """
+    address, _, fragment = url.partition("#")
+    route = _spa_route_fragment(fragment).partition("#")[0]
+    return f"{address}#{route}" if route else address
+
+
 SubdomainRule = Literal["start_host", "registrable_domain"]
 """Which hosts "Follow links to subdomains" reaches.
 

@@ -427,6 +427,10 @@ Word file. `blocked_url_patterns` and `excluded_scopes` in the work item can add
 to these, and cannot take any away. A link that changes something under another
 word, such as `?action=delete`, is still opened.
 
+The companion takes an anchor such as `#contact` off every page address before it
+checks it, and never keeps it, because a sign-in can leave a token there. A route
+such as `#/projects` stays: it is a page of its own.
+
 Downloads, service workers, and WebSockets are blocked in both phases. Popups
 are kept during sign-in, because single sign-on often opens one, and closed
 once scanning starts. This is risk reduction, not proof of non-destructive

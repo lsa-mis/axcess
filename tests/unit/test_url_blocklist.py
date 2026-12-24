@@ -156,6 +156,13 @@ def test_a_hosted_sign_in_scan_starts_only_where_that_rule_lets_it(
     assert _hosted_scan(landed_on)._entry_url == (landed_on if why is None else COURSE)
 
 
+@pytest.mark.parametrize("anchor", ["latest", "how-to/delete"])
+@pytest.mark.parametrize("page", ["reports", "#/reports"])
+def test_a_hosted_sign_in_scan_starts_on_a_page_without_its_anchor(page: str, anchor: str) -> None:
+    """Its policy refuses an address with one, so the scan would end at once."""
+    assert _hosted_scan(f"{COURSE}{page}#{anchor}")._entry_url == f"{COURSE}{page}"
+
+
 def test_the_service_can_add_to_what_a_hosted_scan_leaves_out_but_not_take_away() -> None:
     page = _links("archive/7", "admin/users", "logout", "reports")
 

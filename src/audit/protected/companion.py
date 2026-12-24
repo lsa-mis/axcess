@@ -27,7 +27,7 @@ import stat
 import warnings
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, TypeVar, cast
 from urllib.parse import urljoin, urlsplit
@@ -505,8 +505,10 @@ class _ProtectedBrowserCrawler:
         # The seed is not checked. The auditor chose it, and the sign-in window
         # has opened it already.
         self._entry_url = work.seed_url
-        if entry_url is not None and self._may_open(entry_url):
-            self._entry_url = url_policy.normalize(entry_url)
+        if entry_url is not None:
+            landed_on = url_policy.without_anchor(entry_url)
+            if self._may_open(landed_on):
+                self._entry_url = url_policy.normalize(landed_on)
         self._max_pages = min(_config_int(work.config, "max_pages", 100), _MAX_PAGES)
         self._max_depth = min(_config_int(work.config, "max_depth", 10), _MAX_DEPTH)
         self._seconds_between_pages = 1.0 / _config_float(work.config, "rps", 1.0)
@@ -569,7 +571,10 @@ class _ProtectedBrowserCrawler:
                     await asyncio.sleep(self._seconds_between_pages)
                     try:
                         result = await fetcher.fetch(url)
-                        self._validate_page_result(requested_url=url, result=result)
+                        result = self._validate_page_result(requested_url=url, result=result)
+                        # After a redirect, a link to a place on the page itself, such as
+                        # "Skip to content", would open the page a second time.
+                        seen.add(result.url)
                     except RenderedPageTooLargeError:
                         # Do not turn an oversized document into Python-side
                         # report evidence or misreport it as expired MFA.
@@ -690,10 +695,19 @@ class _ProtectedBrowserCrawler:
                 await alfa.close()
         return stats
 
-    def _validate_page_result(self, *, requested_url: str, result: FetchResult) -> None:
+    def _page_address(self, url: str) -> str:
+        """The address of a page as the scan keeps it, once the policy lets it through.
+
+        Without its anchor: a page with tabs adds one to its own address, and a
+        sign-in can leave a token there, so the policy refuses every address that
+        has one. That ended the whole scan (until 2026-12-24).
+        """
+        return self._target_policy.validate_page_url(url_policy.without_anchor(url)).url
+
+    def _validate_page_result(self, *, requested_url: str, result: FetchResult) -> FetchResult:
         try:
             self._target_policy.validate_page_url(requested_url)
-            self._target_policy.validate_page_url(result.url)
+            return replace(result, url=self._page_address(result.url))
         except EgressViolation as exc:
             raise UnsafeProtectedNavigationError(
                 "The protected browser attempted to leave the approved target scope."
@@ -788,7 +802,7 @@ class _ProtectedBrowserCrawler:
             if not href:
                 continue
             try:
-                candidate = self._target_policy.validate_page_url(urljoin(base_url, href)).url
+                candidate = self._page_address(urljoin(base_url, href))
             except (EgressViolation, ValueError):
                 continue
             if self._may_open(candidate):
