@@ -46,7 +46,8 @@ async def test_one_message_stays_until_the_report_shows(
         await page.goto(
             f"{base}/app/scans/{scan_id}/issues?{ALL_HOW_SURE}", wait_until="domcontentloaded"
         )
-        message = main.get_by_role("status")
+        # By its words: a screen can hold another message area that is empty.
+        message = main.get_by_role("status").filter(has_text="Loading")
         await playwright_async.expect(message).to_have_text("Loading report…")
         first = await message.element_handle()
         send_record.set()
