@@ -153,6 +153,11 @@ export default function NewScanRoute() {
     params.delete("scan");
     params.delete("sign_in");
     params.delete("google_sign_in");
+    // The chosen tab, pressed while its form is shown, changes nothing. The
+    // press added a step to the history that looked the same, so Back seemed
+    // not to work, and it closed the open groups and moved focus to the address
+    // box. On a card it goes on, to ask what is waiting (below).
+    if (next === mode && !inCard && !inGoogleCard) return;
     setEndNotice(null);
     if (next === "login") {
       params.set("mode", "login");

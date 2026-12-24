@@ -157,6 +157,13 @@ async def test_back_between_the_tabs_returns_to_what_was_entered_in_each(
     await pages.click()
     await _depth(page).fill("3")
 
+    # The chosen tab, pressed: the form stays as it is, with no step to go Back through.
+    steps = await page.evaluate("history.length")
+    await public.click()
+    assert await page.evaluate("history.length") == steps
+    await expect(public).to_be_focused()
+    await expect(_depth(page)).to_have_value("3")
+
     # Chosen anew, a tab has its own defaults, and the address.
     await sign_in.click()
     await expect(owner_allows).to_be_visible()
