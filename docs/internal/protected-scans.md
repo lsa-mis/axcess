@@ -357,7 +357,9 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
 
    After a new sign-in the run starts over at the first page and comes to the same
    pages again. So the report counts the pages that could not be checked in the
-   latest run only, and the companion's last message is about its own run.
+   latest run only, and the companion's last message is about its own run. A page
+   that was checked counts once, also towards the page limit, however many addresses
+   lead to it.
 
    Every other page that does not load counts as an ended sign-in, and stops the
    run. That includes a link to a file that the browser downloads, such as a Word
