@@ -34,6 +34,21 @@ the instruction planted in the scanned page.
    `scan_1_DRAFT_REDACTED.fix-brief.md`.
 4. Stopped the local server.
 
+`audit crawl` was removed on 2026-12-10. To repeat step 2 today, point
+`AUDIT_DATA_DIR`, `AUDIT_DB_PATH`, `AUDIT_BLOB_DIR` and `AUDIT_LOG_DIR` at the
+scratch folder, then run:
+
+```bash
+uv run axcess scan start http://127.0.0.1:8799/index.html --max-pages 5 \
+  --no-click-through --no-image-text-check --no-page-code-check \
+  --no-form-check --no-document-check
+```
+
+The last three options turn off checks that this scan did not have. The command
+makes the database itself, so `yoyo apply` is not needed. Without
+`AUDIT_DATA_DIR` it uses the Axcess that is already running, and the report goes
+into that one's database.
+
 ## How the brief was used
 
 A separate Claude Code agent (a fresh subagent with no knowledge of the site)
