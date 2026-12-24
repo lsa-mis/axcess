@@ -6,6 +6,7 @@ import type {
   ScanDocumentResponse,
   ScanSettingsSnapshot,
   A11yByRuleResponse,
+  A11yRuleGroupFinding,
   A11yDrillFinding,
   A11yRollup,
   AbilityLabel,
@@ -722,6 +723,13 @@ export const api = {
     if (status) params.set("status", status);
     return request<A11yByRuleResponse>(
       `/api/scans/${scanId}/a11y/by-rule?${params}`,
+    );
+  },
+  /** One page of a rule's rows, by their ids. */
+  getA11yByRuleFindings: (scanId: number, ids: number[]) => {
+    const params = new URLSearchParams(ids.map((id) => ["ids", String(id)]));
+    return request<{ findings: A11yRuleGroupFinding[] }>(
+      `/api/scans/${scanId}/a11y/by-rule/findings?${params}`,
     );
   },
   /**

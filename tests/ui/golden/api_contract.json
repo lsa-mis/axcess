@@ -1042,27 +1042,7 @@
       "groups": [
         {
           "engine_outcomes": {"cant_tell": "integer", "failed": "integer"},
-          "findings": [
-            {
-              "engine_evidence_json": "null|string",
-              "engine_evidence_status": "absent|string",
-              "engine_outcome": "string",
-              "failure_summary": "string",
-              "html_snippet": "string",
-              "id": "integer",
-              "manual_review_hint": "absent|string",
-              "page_id": "integer",
-              "page_title": "string",
-              "page_url": "string",
-              "pipeline": "string",
-              "revealed_by": "null|string",
-              "screenshot_hash": "null|string",
-              "status": "string",
-              "target_display": "absent|string",
-              "target_hash": "string",
-              "target_selector": "string"
-            }
-          ],
+          "finding_ids": ["integer"],
           "help": "string",
           "help_url": "string",
           "impact": "null|string",
@@ -1082,6 +1062,30 @@
           "wcag_level": "null|string",
           "wcag_sc": "null|string",
           "wcag_scs": "null|string"
+        }
+      ]
+    }
+  },
+  "GET /api/scans/{scan_id}/a11y/by-rule/findings": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "findings": [
+        {
+          "engine_evidence_json": "null|string",
+          "engine_evidence_status": "absent|string",
+          "engine_outcome": "string",
+          "failure_summary": "string",
+          "html_snippet": "string",
+          "id": "integer",
+          "manual_review_hint": "absent|string",
+          "page_id": "integer",
+          "page_title": "string",
+          "page_url": "string",
+          "pipeline": "string",
+          "status": "string",
+          "target_display": "absent|string",
+          "target_selector": "string"
         }
       ]
     }

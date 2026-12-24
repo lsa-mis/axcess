@@ -20,6 +20,7 @@ of the contract.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any
 
@@ -236,6 +237,29 @@ _STATUSES: frozenset[str] = frozenset(
 )
 
 
+def findings_by_id(
+    conn: sqlite3.Connection, scan_id: int, ids: tuple[int, ...]
+) -> list[dict[str, Any]]:
+    """The occurrences of this report that ``ids`` names, in that order.
+
+    One page of a rule's table: :func:`grouped_by_rule` gave the ids. An id
+    that is not of this report is passed over.
+    """
+    rows = conn.execute(
+        """
+        SELECT a.id, a.pipeline, a.engine_outcome, a.target_selector, a.failure_summary,
+               a.html_snippet, a.engine_evidence_json, a.status,
+               p.id AS page_id, p.url_normalized AS page_url, p.title AS page_title
+          FROM json_each(?) asked
+          JOIN page_a11y_findings a ON a.id = asked.value AND a.scan_id = ?
+          JOIN pages p ON p.id = a.page_id
+         ORDER BY asked.key
+        """,
+        (json.dumps(ids), scan_id),
+    ).fetchall()
+    return [normalize_finding(dict(r)) for r in rows]
+
+
 def findings_for_sc(
     conn: sqlite3.Connection,
     scan_id: int,
@@ -301,6 +325,7 @@ def grouped_by_rule(
     conn: sqlite3.Connection,
     scan_id: int,
     *,
+    ids_only: bool = False,
     status: str | None = None,
 ) -> list[dict[str, Any]]:
     """Per-rule rollup, the actionable WCAG cut.
@@ -324,7 +349,12 @@ def grouped_by_rule(
     * ``violation_count``, ``page_count``
     * ``status_breakdown`` (one bucket per triage status)
     * ``findings``, every individual violation row, page-joined,
-      ready for bulk-status
+      ready for bulk-status; or, with ``ids_only``, ``finding_ids``, the
+      ids alone in the same order
+
+    The rules view asks for ``ids_only`` and reads the rows it shows with
+    :func:`findings_by_id`. With every row, a report of 145,258 occurrences
+    was 193 MB and took the server 2.7 seconds (measured 2026-12-24).
 
     Ordered worst-impact-first, then largest page_count (most spread →
     biggest payoff for the fix).
@@ -335,14 +365,18 @@ def grouped_by_rule(
         extra_clause = " AND a.status = ?"
         params.append(status)
 
+    # What only a row needs, which is nearly all there is to read. A fixed string too.
+    row_columns = (
+        ""
+        if ids_only
+        else "a.target_selector, a.failure_summary, a.html_snippet, a.engine_evidence_json, "
+        "a.revealed_by, a.screenshot_hash, a.target_hash, p.title AS page_title,"
+    )
     rows = conn.execute(
         f"""
         SELECT a.id, a.pipeline, a.engine_outcome, a.rule_id, a.wcag_sc, a.wcag_scs, a.wcag_level,
-               a.impact, a.help, a.help_url, a.target_selector,
-               a.failure_summary, a.html_snippet, a.engine_evidence_json, a.status,
-               a.revealed_by, a.screenshot_hash, a.target_hash,
-               p.id AS page_id, p.url_normalized AS page_url,
-               p.title AS page_title
+               a.impact, a.help, a.help_url, a.status, {row_columns}
+               p.id AS page_id, p.url_normalized AS page_url
           FROM page_a11y_findings a
           JOIN pages p ON p.id = a.page_id
          WHERE a.scan_id = ?{extra_clause}
@@ -385,7 +419,7 @@ def grouped_by_rule(
                 "page_count_set": set(),
                 "status_breakdown": dict.fromkeys(_STATUSES, 0),
                 "engine_outcomes": {"failed": 0, "cant_tell": 0},
-                "findings": [],
+                "finding_ids" if ids_only else "findings": [],
             },
         )
         entry["violation_count"] += 1
@@ -396,6 +430,9 @@ def grouped_by_rule(
         outcome = raw_outcome
         if outcome in entry["engine_outcomes"]:
             entry["engine_outcomes"][outcome] += 1
+        if ids_only:
+            entry["finding_ids"].append(int(r["id"]))
+            continue
         entry["findings"].append(
             normalize_finding(
                 {

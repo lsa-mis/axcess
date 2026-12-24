@@ -202,7 +202,10 @@ def _reads(case: Case) -> list[tuple[str, dict[str, Any], bool]]:
             found = {**values, "scan_id": scan_id}
             return re.sub(r"\{(\w+)(?::\w+)?\}", lambda m: str(found.get(m.group(1), 1)), path)
 
-        draft = {"draft": "acknowledged"} if "/export" in route.path else {}
+        # A route that reads occurrences by number is asked for the hidden one.
+        draft = {"ids": case.ids["a11y_finding"]}
+        if "/export" in route.path:
+            draft["draft"] = "acknowledged"
         for scan_id in (case.public_id, HIDDEN_ID) if "{scan_id" in route.path else (0,):
             # A finding's number names its report too.
             names = scan_id == HIDDEN_ID or route.path.startswith("/api/findings/")

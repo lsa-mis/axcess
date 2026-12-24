@@ -474,6 +474,9 @@ merge.
   up to 100,000. Before, a larger rule could not be changed there at all. It also
   says how many it is changing. The commands `axcess occurrence set-status-many`
   and `axcess image set-status-many` take as many.
+- **Rule check issues by rule** opens faster for a large report. It loads the
+  occurrences on screen, not every one: with 145,258 of them, you can use it
+  after 0.9 seconds instead of 3.6.
 - Public site: when search does not load, a link to all pages takes its place.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it

@@ -3892,8 +3892,27 @@ def create_app(
         with get_conn() as conn:
             _load_scan_or_404(conn, scan_id)
             coverage = a11y_queries.coverage(conn, scan_id)
-            groups = a11y_queries.grouped_by_rule(conn, scan_id, status=status if status else None)
+            groups = a11y_queries.grouped_by_rule(
+                conn, scan_id, ids_only=True, status=status if status else None
+            )
         return JSONResponse({"coverage": coverage, "groups": groups})
+
+    @app.get("/api/scans/{scan_id:int}/a11y/by-rule/findings")
+    def api_scan_a11y_by_rule_findings(
+        scan_id: int,
+        ids: Annotated[tuple[int, ...], Query(max_length=pages_queries.MAX_LIMIT)] = (),
+    ) -> JSONResponse:
+        """One page of a rule's table: the occurrences ``ids`` names, in that order.
+
+        The per-rule rollup has every id of a rule and no rows: with them, a
+        large report was 193 MB.
+        """
+        from audit.web import a11y_queries
+
+        with get_conn() as conn:
+            _load_scan_or_404(conn, scan_id)
+            rows = a11y_queries.findings_by_id(conn, scan_id, ids)
+        return JSONResponse({"findings": rows})
 
     @app.get("/api/scans/{scan_id:int}/a11y")
     def api_scan_a11y(scan_id: int) -> JSONResponse:

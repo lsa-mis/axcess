@@ -1274,7 +1274,8 @@ export interface A11yRuleGroup {
   page_count: number;
   status_breakdown: Record<FindingStatus, number>;
   engine_outcomes: { failed: number; cant_tell: number };
-  findings: A11yRuleGroupFinding[];
+  /** Every occurrence, in table order. Its row: `api.getA11yByRuleFindings`. */
+  finding_ids: number[];
 }
 
 export interface A11yByRuleResponse {

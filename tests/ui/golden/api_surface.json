@@ -807,6 +807,16 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/a11y/by-rule/findings",
+        "methods": ["GET"],
+        "name": "api_scan_a11y_by_rule_findings",
+        "async": false,
+        "params": {"path": ["scan_id"], "query": ["ids"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/a11y",
         "methods": ["GET"],
         "name": "api_scan_a11y",
@@ -1965,6 +1975,16 @@
       },
       {
         "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/a11y/by-rule/findings",
+        "methods": ["GET"],
+        "name": "api_scan_a11y_by_rule_findings",
+        "async": false,
+        "params": {"path": ["scan_id"], "query": ["ids"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
         "path": "/api/scans/{scan_id:int}/a11y",
         "methods": ["GET"],
         "name": "api_scan_a11y",
@@ -3104,6 +3124,16 @@
         "name": "api_scan_a11y_by_rule",
         "async": false,
         "params": {"path": ["scan_id"], "query": ["status"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/a11y/by-rule/findings",
+        "methods": ["GET"],
+        "name": "api_scan_a11y_by_rule_findings",
+        "async": false,
+        "params": {"path": ["scan_id"], "query": ["ids"]},
         "request_param": null,
         "background_tasks_param": null
       },
@@ -4262,6 +4292,16 @@
         "name": "api_scan_a11y_by_rule",
         "async": false,
         "params": {"path": ["scan_id"], "query": ["status"]},
+        "request_param": null,
+        "background_tasks_param": null
+      },
+      {
+        "type": "APIRoute",
+        "path": "/api/scans/{scan_id:int}/a11y/by-rule/findings",
+        "methods": ["GET"],
+        "name": "api_scan_a11y_by_rule_findings",
+        "async": false,
+        "params": {"path": ["scan_id"], "query": ["ids"]},
         "request_param": null,
         "background_tasks_param": null
       },
