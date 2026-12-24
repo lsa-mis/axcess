@@ -14,8 +14,11 @@ An image has a number instead of a locator, its place among the images of the
 page. So it is looked up itself, and its words are not: the text in a picture is
 in no page's code.
 
-Few pages have an editor (2 in 100 of 11,500 saved copies, 2026-12-24), and a copy is
-read as a page only when it has the words that make one.
+A scan can read a page twice. It keeps what it found both times, but only the last
+copy. So what this copy does not have may have been in an editor that is gone.
+
+Few pages have an editor (2 in 100 of 11,500 saved copies, 2026-12-24). A copy is read
+as a page when it has the words that make one, or when a row asks for a ``look``.
 """
 
 from __future__ import annotations
@@ -23,15 +26,19 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import Any
 
 # The other parser (``selectolax.parser``) takes seconds to cut thousands of
 # editors out of a page, and an editable table has as many.
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
+from audit.db.schema import has_column
 from audit.element_words import element_title, is_typed_in
+from audit.extractor.html_images import ImageElement
 from audit.extractor.places import in_editor
+from audit.extractor.svg_text import SvgElement
+from audit.image_addresses import file_address
 from audit.logging import get_logger
 
 log = get_logger(__name__)
@@ -47,19 +54,21 @@ _LABELLED = "[aria-label], [alt], [title], [placeholder], input[value]"
 def typed_findings(conn: sqlite3.Connection, finding_ids: Collection[int]) -> set[int]:
     """Those of these rule-check occurrences whose words somebody typed, or may have.
 
-    On a page with an editor that is also one whose words the saved copy does not
-    have at all: they may have been typed after the copy was saved.
+    May have: the saved copy does not have its words at all. That counts on a page
+    with an editor, and where the scan read the page again after it found the element.
 
     Without a saved copy nobody can tell, and the words stay. Nearly all of them
     are the page's own, a problem needs a name, and the element's code in the same
     report has them anyway.
     """
     typed: set[int] = set()
-    query = (
-        "SELECT id, page_id, revealed_state_key AS state_key, target_selector, html_snippet "
-        "FROM page_a11y_findings WHERE id IN (SELECT value FROM json_each(?))"
-    )
-    for (code, _address), rows in _with_an_editor(conn, query, finding_ids):
+    query = """
+        SELECT f.id, f.page_id, f.revealed_state_key AS state_key, f.target_selector,
+               f.html_snippet, f.created_at < p.fetched_at AS look
+          FROM page_a11y_findings f JOIN pages p ON p.id = f.page_id
+         WHERE f.id IN (SELECT value FROM json_each(?))
+        """
+    for (code, _address), rows in _copies_to_read(conn, query, finding_ids):
         in_editors, elsewhere = _said(code)
         for row in rows:
             title = element_title(str(row["target_selector"] or ""), str(row["html_snippet"] or ""))
@@ -72,28 +81,50 @@ def typed_findings(conn: sqlite3.Connection, finding_ids: Collection[int]) -> se
 def typed_images(conn: sqlite3.Connection, page_image_ids: Collection[int]) -> set[int]:
     """Those of these images on a page that are in an editor, or may be.
 
-    May be: the page has an editor, and the saved copy has another image, or none,
-    at this one's place. Without a saved copy nobody can tell, as above.
+    May be: nothing says that the saved copy has this same image at its place.
+    Without a saved copy nobody can tell, as above. Nor can they where the image's
+    own address is not known and the page has no editor.
     """
     # ``evaluation`` imports the modules that import this one.
     from audit.evaluation import images_on_copy
 
-    query = (
-        "SELECT id, page_id, NULL AS state_key, position, alt_text, context_snippet "
-        "FROM page_images WHERE id IN (SELECT value FROM json_each(?))"
-    )
-    return {
+    address = "src_url" if has_column(conn, "page_images", "src_url") else "NULL"
+    # All images of each page, because two files can have one address at one place.
+    # The file changed between two readings, and the copy does not say which it is.
+    query = f"""
+        SELECT id, page_id, NULL AS state_key, position, alt_text, context_snippet,
+               {address} IS NOT NULL AS look,
+               CASE COUNT(*) OVER (PARTITION BY page_id, position, {address})
+                    WHEN 1 THEN {address} END AS address
+          FROM page_images
+         WHERE page_id IN (SELECT page_id FROM page_images
+                            WHERE id IN (SELECT value FROM json_each(?)))
+        """  # noqa: S608, a fixed expression
+    typed = {
         int(row["id"])
-        for copy, rows in _with_an_editor(conn, query, page_image_ids)
+        for copy, rows in _copies_to_read(conn, query, page_image_ids)
         for row, element in zip(rows, images_on_copy(*copy, rows), strict=True)
-        if element is None or element.in_editor
+        if element is None or element.in_editor or not _same_image(row, element)
     }
+    return typed.intersection(page_image_ids)
 
 
-def _with_an_editor(
+def _same_image(row: Mapping[str, Any], element: ImageElement | SvgElement) -> bool:
+    """Whether what the copy has at an image's place is that image, not another like it.
+
+    The page can have changed since the image was found, and many images have the
+    same alt text, or none.
+    """
+    if isinstance(element, SvgElement):  # It has no address.
+        return bool(row["alt_text"] == element.alt_context)
+    return bool(row["address"] == file_address(element.url))
+
+
+def _copies_to_read(
     conn: sqlite3.Connection, query: str, ids: Collection[int]
 ) -> Iterator[tuple[tuple[bytes, str], list[dict[str, Any]]]]:
-    """Each saved copy that can have an editor, and those of these rows that are on it.
+    """Each saved copy that can have an editor, or has a row that asks for a ``look``,
+    with those of these rows that are on it.
 
     A database from before the copies (migrations not yet applied) has none.
     """
@@ -105,7 +136,9 @@ def _with_an_editor(
             on_copy[int(row["page_id"]), str(row["state_key"] or "")].append(dict(row))
         for (page_id, state_key), rows in on_copy.items():
             copy = saved_copy(conn, page_id, state_key)
-            if copy is not None and _can_have_an_editor(copy[0]):
+            if copy is not None and (
+                any(row["look"] for row in rows) or _can_have_an_editor(copy[0])
+            ):
                 yield copy, rows
     except sqlite3.OperationalError as exc:
         log.warning("typed_text.unreadable", error=str(exc))

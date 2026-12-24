@@ -18,6 +18,7 @@ from audit.analyzer.interaction.base import StateCapture
 from audit.db import repo
 from audit.extractor.html_images import extract_image_refs
 from audit.extractor.svg_text import find_inline_svg_text
+from audit.image_addresses import drawing_address, file_address
 from audit.repeat_groups import load_facts
 from audit.typed_text import typed_findings, typed_images
 
@@ -27,6 +28,7 @@ HEADING = f"<h2>{SAYS}</h2>"
 EDITOR = f'<div contenteditable="true">{HEADING}</div>'
 WHAT_IT_IS = "Heading level 2"
 IMAGE = f'<img src="/a.png" alt="{SAYS}">'
+TWO = '<img src="/a.png" alt="Our logo"><img src="/b.png" alt="Our logo">'
 ALFA = json.dumps({"type": "text", "data": SAYS, "path": "/html[1]/body[1]/div[1]/h2[1]/text()[1]"})
 
 
@@ -60,11 +62,13 @@ def _title(
     target: str = "h2",
     in_state: str | None = None,
     state_copy: str | None = None,
+    read_again: bool = False,
 ) -> str:
     """What an element with this code is named by, on a page with this saved copy.
 
     With ``in_state``, it was flagged in that page state. The page has one state
-    with a copy, "open", if ``state_copy`` is given.
+    with a copy, "open", if ``state_copy`` is given. With ``read_again``, the scan
+    read the page once more since then, and the copy is of that time.
     """
     scan_id, page_id = _page(conn, copy)
     if state_copy is not None:
@@ -89,30 +93,32 @@ def _title(
     conn.execute(
         "UPDATE page_a11y_findings SET revealed_state_key = ? WHERE id = ?", (in_state, number)
     )
+    if read_again:
+        conn.execute("UPDATE pages SET fetched_at = datetime(fetched_at, '+1 minute')")
     facts, _images = load_facts(conn, scan_id, finding_ids=[number])
     return facts[number].words
 
 
 def _image_titles(
-    conn: sqlite3.Connection, code: str, copy: str | None, *, read: str = ""
+    conn: sqlite3.Connection, code: str, copy: str | None, *, read: str = "", then: str = ""
 ) -> list[str]:
     """What the images on a page with this code are named by, on this saved copy of it.
 
     In the order and at the places that a scan stores. ``read``: the text it read
-    in each picture.
+    in each picture. ``then``: a change to the database after the scan.
     """
     scan_id, page_id = _page(conn, copy)
     refs = extract_image_refs(code.encode(), ADDRESS)
     drawings = find_inline_svg_text(code.encode())
-    found = [(ref.position, ref.url, ref.alt, None) for ref in refs] + [
-        (len(refs) + one.position, one.visible_text, one.alt_context, one.visible_text)
-        for one in drawings
+    found = [(ref.position, file_address(ref.url), ref.alt, None) for ref in refs] + [
+        (len(refs) + n, drawing_address(ADDRESS, n), one.alt_context, one.visible_text)
+        for n, one in enumerate(drawings)
     ]
-    for position, file, alt_text, drawn in found:
+    for position, address, alt_text, drawn in found:
         image_id = repo.upsert_image(
             conn,
-            content_hash=file,
-            src_url=file,
+            content_hash=drawn or address,
+            src_url=address,
             mime="image/png",
             bytes_len=None,
             width=None,
@@ -129,6 +135,7 @@ def _image_titles(
             role=None,
             context_snippet=drawn,
             position=position,
+            src_url=address,
         )
         if read:
             repo.upsert_analysis(
@@ -147,6 +154,7 @@ def _image_titles(
             "SELECT id FROM page_images WHERE page_id = ? ORDER BY position", (page_id,)
         )
     ]
+    conn.execute(then)
     _findings, images = load_facts(conn, scan_id, page_image_ids=numbers)
     return [images[number].words for number in numbers]
 
@@ -268,6 +276,15 @@ def test_words_stay_where_nothing_says_that_they_were_typed(
     assert _title(tmp_db, copy, "", target=ALFA) == SAYS
 
 
+def test_words_that_are_gone_when_the_page_is_read_again_may_have_been_typed(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """The editor can be gone too. The scan keeps what it found before (2026-12-24)."""
+    assert _title(tmp_db, "<h2>Write to us</h2>", read_again=True) == WHAT_IT_IS
+    assert _title(tmp_db, "<h2>Write to us</h2>", "", target=ALFA, read_again=True) == "Text"
+    assert _title(tmp_db, HEADING, read_again=True) == SAYS
+
+
 @pytest.mark.parametrize("read", ["", "Loan 4711"], ids=["no text in it", "text in it"])
 @pytest.mark.parametrize(
     ("code", "titles"),
@@ -303,19 +320,80 @@ def test_an_image_that_somebody_put_in_an_editor_has_no_name(
 def test_an_image_that_is_not_at_its_place_can_be_in_an_editor(
     tmp_db: sqlite3.Connection,
 ) -> None:
-    for copy in (EDITOR, f'{EDITOR}<img src="/a.png" alt="Our logo">'):
+    """The page has changed since, and can have had one before."""
+    for copy in (EDITOR, f'{EDITOR}<img src="/a.png" alt="Our logo">', HEADING):
         assert _image_titles(tmp_db, IMAGE, copy) == ["Image"]
+
+
+@pytest.mark.parametrize(
+    ("before", "now"),
+    [
+        ('<img src="/a.png">', '<img src="/b.png">'),
+        (IMAGE, f'<img src="/b.png" alt="{SAYS}">'),
+        (f'<svg aria-label="{SAYS}"><text>N</text></svg>', "<svg><text>N</text></svg>"),
+    ],
+    ids=["no alt text", "the same alt text", "a drawing"],
+)
+def test_another_image_can_be_at_the_place_of_one_from_an_editor(
+    tmp_db: sqlite3.Connection, before: str, now: str
+) -> None:
+    """A scan can read a page twice, and keeps the images of both times. The new one
+    outside the editor then gave the old one its name back (2026-12-24)."""
+    code = f'<div contenteditable="">{before}</div>'
+    for editor in ('<div contenteditable=""></div>', ""):
+        assert _image_titles(tmp_db, code, now + editor, read="Loan 4711") == ["Image"]
+
+
+def test_the_image_that_the_saved_copy_has_at_a_place_keeps_its_name(
+    tmp_db: sqlite3.Connection,
+) -> None:
+    """The scan has one from each time. The address says which of them is there now."""
+    copy = '<img src="/b.png" alt="Our logo">'
+    then = "UPDATE page_images SET position = 0"
+    for editor in (EDITOR, ""):
+        assert _image_titles(tmp_db, TWO, copy + editor, then=then) == ["Image", "Our logo"]
+
+
+@pytest.mark.parametrize(
+    ("then", "editor", "title"),
+    [
+        ("UPDATE page_images SET src_url = NULL", EDITOR, "Image"),
+        ("UPDATE page_images SET src_url = NULL", "", "Our logo"),
+        ("ALTER TABLE page_images DROP COLUMN src_url", EDITOR, "Image"),
+        ("ALTER TABLE page_images DROP COLUMN src_url", "", "Our logo"),
+        ("UPDATE page_images SET src_url = ''", "", "Image"),
+        (
+            "UPDATE page_images SET position = 0, src_url = (SELECT MIN(src_url) FROM page_images)",
+            "",
+            "Image",
+        ),
+    ],
+    ids=[
+        "not saved yet, an editor",
+        "not saved yet, no editor",
+        "an older database, an editor",
+        "an older database, no editor",
+        "not in the code",
+        "two files with one address",
+    ],
+)
+def test_an_image_whose_own_address_does_not_tell(
+    tmp_db: sqlite3.Connection, then: str, editor: str, title: str
+) -> None:
+    """One that is not known yet costs a name only on a page with an editor. Else no
+    image in an older report had a name until the server has filled them in."""
+    assert _image_titles(tmp_db, TWO, TWO + editor) == ["Our logo", "Our logo"]
+    assert _image_titles(tmp_db, TWO, TWO + editor, then=then) == [title, title]
 
 
 def test_an_image_keeps_its_name_where_nothing_says_that_somebody_put_it_there(
     tmp_db: sqlite3.Connection,
 ) -> None:
     in_editor = f'<div contenteditable="">{IMAGE}</div>'
-    for code, copy in ((IMAGE, IMAGE), (IMAGE, HEADING), (in_editor, None)):
+    for code, copy in ((IMAGE, IMAGE), (in_editor, None)):
         assert _image_titles(tmp_db, code, copy) == [SAYS]
-    assert _image_titles(tmp_db, '<img src="/a.png">', HEADING, read="OPEN  9 TO 5") == [
-        "OPEN 9 TO 5"
-    ]
+    sign = '<img src="/a.png">'
+    assert _image_titles(tmp_db, sign, sign, read="OPEN  9 TO 5") == ["OPEN 9 TO 5"]
 
 
 def test_a_page_state_has_a_copy_of_its_own(tmp_db: sqlite3.Connection) -> None:

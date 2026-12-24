@@ -54,6 +54,7 @@ class SvgElement:
 
     place: Place | None
     visible_text: str
+    alt_context: str | None
     in_editor: bool
 
 
@@ -65,7 +66,10 @@ def locate_inline_svg_text(body: bytes) -> dict[int, SvgElement]:
     places = Places(tree, root=tree.body)
     return {
         position: SvgElement(
-            place=places.of(node, "svg"), visible_text=visible, in_editor=in_editor(node)
+            place=places.of(node, "svg"),
+            visible_text=visible,
+            alt_context=_accessible_name(node),
+            in_editor=in_editor(node),
         )
         for position, node, visible in _walk_hits(tree)
     }
