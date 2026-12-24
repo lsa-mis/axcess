@@ -552,6 +552,9 @@ merge.
 - Page inspector: a page of a large report opens at once. With 145,258
   occurrences it took five seconds, and the inspector waited again after each
   answer. Issues opens in 1.6 seconds there instead of 2.5.
+- **Export** opens sooner on a large report: in 1.8 seconds with 145,258
+  occurrences, where it took six. The LSA audit report, the ITS technical
+  review, the written report and the fix brief download sooner there too.
 - Form error check: it now presses each form as the page loaded it, by
   reloading the page before its first press. The other checks run first on
   the same page. The keyboard and focus checks move focus through every
