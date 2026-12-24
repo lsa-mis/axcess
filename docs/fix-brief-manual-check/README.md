@@ -134,11 +134,12 @@ The same before-and-after run is a test, so it stays true:
 `tests/integration/test_fix_brief_check_script.py` serves a temporary copy of
 the site, fails before the fix, passes after, keeps the unfixed places
 failing, and checks the "not checked" answers (after a click, element gone,
-another axe-core version, a 404 page, a locator that matches two elements, an
-"incomplete" result), that a changed locator still fails, that a page that
-fills itself in after it has loaded is checked when it is full, that a page
-that is down, or whose script never ends, changes no answer but its own, and
-that a check without a browser is "not checked", not "failed".
+another axe-core version, a 404 page, a page that turns into one after it has
+loaded, a locator that matches two elements, an "incomplete" result), that a
+changed locator still fails, that a page that fills itself in after it has
+loaded is checked when it is full, that a page that is down, or whose script
+never ends, changes no answer but its own, and that a check without a browser
+is "not checked", not "failed".
 
 The sample brief and the run log here were recorded before the PR #60 review
 changes (2026-11-06), so the script copied into the sample is the earlier

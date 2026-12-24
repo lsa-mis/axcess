@@ -91,7 +91,8 @@ _FENCE = re.compile(r"^(`{3,})untrusted-data\n(.*?)\n\1$", re.MULTILINE | re.DOT
 # rule, and says for each element axe-core reported whether it is that same
 # element (``===`` on the element itself, through axe-core's ``elementRef``).
 # ``count`` is how many elements the locator matches, or -1 if it is not a
-# valid locator in this browser.
+# valid locator in this browser. ``status`` is the HTTP status of the page that
+# the rule ran in, or None in a Chromium older than 109.
 _RUN_RULE = """async ([rule, locator]) => {
     let saved = null;
     let count = null;
@@ -115,6 +116,7 @@ _RUN_RULE = """async ([rule, locator]) => {
     })));
     return {
         version: window.axe.version,
+        status: performance.getEntriesByType('navigation')[0]?.responseStatus,
         count,
         failing: nodes(result.violations),
         unsure: nodes(result.incomplete),
@@ -194,17 +196,21 @@ def target_text(target: list[Any]) -> str:
     return " ".join(text.split())
 
 
-def response_problem(response: Any) -> str | None:
+def response_problem(response: Any, status: int | None) -> str | None:
     """Why a page's response cannot be checked, or None if it can.
 
     Playwright does not treat an error page as a failure: a 404 or 500 page
     loads like any other. Checking it would check the error page, and a rule
     such as ``html-has-lang`` could pass there.
+
+    ``response`` is the answer when the page was opened. The page can have
+    reloaded itself since then, and be an error page now. So ``status`` counts
+    first: the one of the page that the rule ran in.
     """
 
     if response is None:
         return "the browser got no response for it"
-    status = int(response.status)
+    status = int(status or response.status)
     if not 200 <= status < 300:
         return f"it answered with HTTP status {status}, not the page"
     return None
@@ -315,11 +321,6 @@ async def run(args: argparse.Namespace) -> int:
                     viewport=checks["viewport"], service_workers="block"
                 ) as page:
                     response = await page.goto(url, wait_until="load", timeout=limit)
-                    problem = response_problem(response)
-                    if problem is not None:
-                        print(f"NOT CHECKED {label}: {url} was not checked: {problem}.")
-                        worst = max(worst, NOT_CHECKED)
-                        continue
                     with suppress(Exception):  # some pages never stop asking for more
                         await page.wait_for_load_state(
                             "networkidle", timeout=min(_NETWORK_MAX_MS, limit)
@@ -330,6 +331,11 @@ async def run(args: argparse.Namespace) -> int:
                     await evaluate(page, axe_source, None, limit)
                     wanted = [place["rule"], None if whole_page else place["locator"]]
                     outcome = await evaluate(page, _RUN_RULE, wanted, limit)
+                    problem = response_problem(response, outcome["status"])
+                    if problem is not None:
+                        print(f"NOT CHECKED {label}: {url} was not checked: {problem}.")
+                        worst = max(worst, NOT_CHECKED)
+                        continue
                     opened = page.url
                     if not same_page(opened, url):
                         print(

@@ -461,9 +461,9 @@ merge.
   checked. It also checks pages whose address has a part like `#/menu`.
 - Fix brief: a page that is down, or whose script never ends, no longer changes
   the check's answer for the next pages. The check waits until a page has filled
-  itself in, as the scan does. Before, it could pass a page that was still empty.
-  Without Playwright or its browser, it says what to install. Before, it ended as
-  if the fix had failed.
+  itself in, as the scan does. Before, it could pass a page that was still empty,
+  or one that had just turned into an error page. Without Playwright or its
+  browser, it says what to install. Before, it ended as if the fix had failed.
 - **What was checked** says so when what each check found could not load, and a
   search of the issues no longer makes those lines disappear.
 - Desktop app on a Mac: the message about a new version can open the steps for

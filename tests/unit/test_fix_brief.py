@@ -963,16 +963,21 @@ def test_axe_incomplete_results_are_not_checked_never_passed() -> None:
 
 
 def test_an_error_response_is_not_checked() -> None:
+    """The first answer, or a later one if the page has reloaded itself."""
+
     class Response:
         def __init__(self, status: int) -> None:
             self.status = status
 
-    assert axcess_check.response_problem(Response(200)) is None
-    assert axcess_check.response_problem(Response(204)) is None
+    # None: an old browser does not say how the page that is open was answered.
+    assert axcess_check.response_problem(Response(200), None) is None
+    assert axcess_check.response_problem(Response(204), None) is None
+    assert axcess_check.response_problem(Response(503), 200) is None
     for status in (404, 500, 301, 403):
-        problem = axcess_check.response_problem(Response(status))
-        assert problem is not None and str(status) in problem
-    assert axcess_check.response_problem(None) is not None
+        for first, now in ((status, None), (200, status)):
+            problem = axcess_check.response_problem(Response(first), now)
+            assert problem is not None and str(status) in problem
+    assert axcess_check.response_problem(None, None) is not None
 
 
 def test_the_check_waits_for_a_page_as_the_scan_does() -> None:

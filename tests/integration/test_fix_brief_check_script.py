@@ -48,6 +48,8 @@ class _QuietHandler(SimpleHTTPRequestHandler):
     moved: ClassVar[dict[str, str]] = {}
     #: Addresses that are down: the connection closes without an answer.
     down: ClassVar[frozenset[str]] = frozenset()
+    #: Addresses whose page is there for one visit. After that they answer 404.
+    once: ClassVar[frozenset[str]] = frozenset()
 
     def log_message(self, format: str, *args: object) -> None:
         return
@@ -58,6 +60,8 @@ class _QuietHandler(SimpleHTTPRequestHandler):
         to = self.moved.get(self.path)
         if to is None:
             super().do_GET()
+            if self.path in self.once:
+                Path(self.translate_path(self.path)).unlink(missing_ok=True)
             return
         self.send_response(302)
         self.send_header("Location", to)
@@ -467,6 +471,43 @@ def test_a_page_that_fills_itself_in_is_checked_when_it_is_full(
 
     code, out = _run(work, origin, "1.1", "--whole-page")
     assert code == axcess_check.FAILED, out
+
+
+# A page that loads, and then loads itself again.
+_RELOADS = _NO_ALT.replace(
+    "</html>",
+    "<script>addEventListener('load', () => setTimeout(() => location.reload(), 300));</script>"
+    "</html>",
+)
+
+
+def test_a_page_that_turns_into_an_error_page_is_not_checked(
+    tmp_db: sqlite3.Connection,
+    tmp_path: Path,
+    site: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #130 review: the page had answered 200 at first, so its error page passed.
+
+    The answer for the page that the rule ran in counts. A redirect on the way to
+    it does not, and an error in a frame does not either.
+    """
+    root, origin = site
+    brief, (first, second, third) = _on_three_pages(tmp_db, "image-alt", "img")
+    work = _agent(tmp_path, brief)
+    monkeypatch.setattr(_QuietHandler, "once", frozenset({f"/{first}"}))
+    monkeypatch.setattr(_QuietHandler, "moved", {f"/{second}": f"/{second}?"})
+    framed = _NO_ALT.replace("</html>", '<iframe title="Map" src="none.html"></iframe></html>')
+    for name, page in ((first, _RELOADS), (second, framed), (third, _ALT)):
+        (root / name).write_text(page, encoding="utf-8")
+
+    code, out = _run(work, origin, "1", "--whole-page")
+
+    assert code == axcess_check.NOT_CHECKED, out
+    assert "NOT CHECKED check 1.1 (image-alt)" in out
+    assert "HTTP status 404" in out
+    assert "FAILED check 1.2 (image-alt)" in out
+    assert "PASSED check 1.3 (image-alt)" in out
 
 
 # A site that shows a page of its own while it cannot be reached.
