@@ -207,6 +207,13 @@ other checks are described in [Detection pipelines](detection-pipelines.md).
   content hash), upsert rows, and start OCR. While OCR runs, it records the
   inline SVG text. Then it waits for OCR and runs the vision model on the text
   candidates.
+- **`once.OncePerScan`** does that work once for each image in a run of a scan,
+  not once for each page that has it. It keeps downloads by address, OCR
+  readings by file, and the vision model's answers by file and the text around
+  the image. A page that asks while another page is doing the work waits for
+  it. A failure is not kept, so the next page tries again. Every page still
+  writes its own rows. A page that is stopped or fails ends the reads and
+  questions it started, and a page that waited for one does it itself.
 
 ### Analyze layer (`audit.analyzer.ocr` and `audit.analyzer.vlm`)
 

@@ -37,6 +37,7 @@ src/audit/
     html_images.py            extract_image_refs(body, base_url)
     svg_text.py               find_inline_svg_text(body)
     downloader.py             ImageDownloader and DownloadedImage
+    once.py                   OncePerScan: each image's work done once, not once a page
     pipeline.py               process_page: per-page image glue
 
   analyzer/
