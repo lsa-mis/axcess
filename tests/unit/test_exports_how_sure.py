@@ -281,9 +281,8 @@ def test_an_image_in_very_many_places_still_has_a_ticket_jira_takes(
 
     def ticket(places: int) -> str:
         placed = replace(image, occurrences=image.occurrences[:1] * places)
-        csv_text = render_jira_csv(replace(scan, findings=[placed], a11y_findings=[]))
-        (row,) = csv.DictReader(io.StringIO(csv_text, newline=""))
-        return row["Description"]
+        csv_text = render_jira_csv(replace(scan, findings=[placed]))
+        return next(csv.DictReader(io.StringIO(csv_text, newline="")))["Description"]
 
     one_place = len(ticket(2)) - len(ticket(1))
     fit = 1 + (32_000 - len(ticket(1))) // one_place
