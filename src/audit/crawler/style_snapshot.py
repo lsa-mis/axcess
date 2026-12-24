@@ -423,6 +423,8 @@ def concatenate(sheets: list[tuple[str, str]]) -> str:
 class _Sheet:
     """One sheet as its site sends it, apart from the sheets it imports."""
 
+    #: Where it came from in the end, after any redirect.
+    address: str
     #: Each ``@import``: its absolute address and its conditions, in order.
     imports: list[tuple[str, list[dict[str, str]]]]
     #: The other rules, with absolute addresses.
@@ -468,26 +470,28 @@ class SheetCache:
         self,
         request: APIRequestContext,
         url: str,
-        importers: tuple[str, ...],
+        importers: tuple[tuple[str, str], ...],
         sheets: Iterator[int],
     ) -> str | None:
         """The sheet with each import's text in place of its ``@import``.
 
-        ``importers`` are the sheets whose ``@import`` led here. An import of
-        one of them, or of the sheet itself, is skipped, as in a browser:
+        ``importers`` are the sheets whose ``@import`` led here, each with the
+        address asked for and the one it came from. An import of one of them,
+        or of the sheet itself, by either address, is skipped, as in a browser:
         those rules are already being read, further out. ``sheets`` counts
         them all: eight that import each other would become 13,700.
         """
         if next(sheets) > MAX_SHEETS or (sheet := await self._sheet(request, url)) is None:
             return None
+        above = (*importers, (url, sheet.address))
         pieces: list[str] = []
         size = 0
         for address, conditions in sheet.imports:
-            if address == url or address in importers:
+            if any(address in addresses for addresses in above):
                 continue
             if len(importers) >= _MAX_IMPORT_DEPTH:
                 return None
-            inner = await self._whole(request, address, (*importers, url), sheets)
+            inner = await self._whole(request, address, above, sheets)
             if inner is None:
                 return None
             # Before they are joined: one large sheet can be imported often.
@@ -577,6 +581,7 @@ class SheetCache:
             return None
         imports, rest = split_imports(body.decode("utf-8", errors="replace"))
         return _Sheet(
+            url,
             # An import that is no address is left out, as in a browser.
             [(target, how) for href, how in imports if (target := _join(url, href))],
             absolutize_urls(rest, url),

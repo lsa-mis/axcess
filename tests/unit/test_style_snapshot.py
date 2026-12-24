@@ -285,6 +285,26 @@ def test_a_redirected_sheet_finds_its_images_and_imports_where_it_led() -> None:
     assert text == 'b{color:red}\na{background:url("https://cdn.test/lib@2/css/a.png")}'
 
 
+def test_a_redirected_sheet_in_a_circle_is_read_once() -> None:
+    """A browser skips an import of a sheet further out, by either address: the
+    one that was asked for, and the one the sheet came from in the end."""
+    first, last = "https://cdn.test/lib/site.css", "https://cdn.test/lib@2/css/site.css"
+    part = "https://cdn.test/lib@2/css/part.css"
+    circle = '@import "site.css" layer(theme);@import "/lib/site.css" layer(theme);'
+    request = _Request(
+        {
+            first: (302, last),
+            last: (200, f'{circle}@import "part.css";\np{{color:red}}'),
+            part: (200, f"{circle}\ni{{color:blue}}"),
+        }
+    )
+
+    text = asyncio.run(ss.SheetCache().get(request, first))  # type: ignore[arg-type]
+
+    assert text == "i{color:blue}\np{color:red}"
+    assert request.calls == [first, last, part]
+
+
 def test_an_import_or_a_redirect_that_is_no_address_costs_nothing_else() -> None:
     request = _Request(
         {
