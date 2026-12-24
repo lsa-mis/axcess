@@ -13,6 +13,7 @@ from audit.element_words import (
     image_title,
     opening_tag,
     recorded_target,
+    tag_and_classes,
 )
 
 
@@ -42,6 +43,11 @@ from audit.element_words import (
         ("", "Part of the page"),
         ('<html lang="">', "The whole page"),
         ('<body class="home"><h1>Welcome</h1></body>', "The whole page"),
+        # A ">" inside a value is not the end of the tag.
+        ('<button aria-label="Go > next">Next</button>', "Go > next"),
+        ('<p data-when="width > 0">Visible words</p>', "Visible words"),
+        ("<a class='a > b' href='/'>It's here</a>", "It's here"),
+        ("<p><!-- don't show > this -->Words</p>", "Words"),
     ],
 )
 def test_an_elements_title(code: str, title: str) -> None:
@@ -58,6 +64,8 @@ def test_an_elements_title(code: str, title: str) -> None:
         ('<button aria-label="Close the me', "Close the me…"),
         ('<div>Hi <script>var a = "b', "Hi"),
         ("<p>Hi</", "Hi"),
+        ('<p>Hi <b data-when="1 > ', "Hi"),
+        ("<p>Hi <!-- the menu, for", "Hi"),
     ],
 )
 def test_code_that_was_cut_off_is_never_a_title(code: str, title: str) -> None:
@@ -66,12 +74,48 @@ def test_code_that_was_cut_off_is_never_a_title(code: str, title: str) -> None:
     assert "<" not in describe_element("main > *", code)
 
 
-def test_a_list_of_classes_that_was_cut_off_is_still_read() -> None:
-    """Without it, two elements of one tag would be one kind, whatever their classes are."""
-    assert opening_tag('<div id="a" class="flex gap-2 to-') == (
-        "div",
-        {"id": "a", "class": "flex gap-2 to-"},
-    )
+@pytest.mark.parametrize(
+    ("code", "made_of"),
+    [
+        ('<a class="more  big" href="/">Read more</a>', ["a", "big", "more"]),
+        ('<A CLASS="menu\n      item" href="/">Home</A>', ["a", "item", "menu"]),
+        ('<a href="/">Home</a>', ["a"]),
+        ('<a title="A > B" class="menu">Home</a>', ["a", "menu"]),
+        # Cut off after its classes: they are all there.
+        ('<a class="more" href="/a-very-long-ad', ["a", "more"]),
+        # Cut off before them, or inside them: nobody can say what they are.
+        ('<a href="/a-very-long-ad', None),
+        ('<a href="/" class="mor', None),
+        ('<a href="/"', None),
+        ("", None),
+    ],
+)
+def test_what_an_element_is_made_of(code: str, made_of: list[str] | None) -> None:
+    """None is "not known", never "no classes": that made two different elements one kind."""
+    assert tag_and_classes("main > *", code) == made_of
+
+
+@pytest.mark.parametrize(
+    ("attributes", "made_of"),
+    [
+        ([("class", "icon big"), ("href", "/")], ["a", "big", "icon"]),
+        ([("href", "/")], ["a"]),
+        # Alfa's record has room for two, and for 120 characters of each.
+        ([("id", "menu"), ("href", "/")], None),
+        ([("href", "/"), ("class", "flex gap-2 to…")], None),
+    ],
+)
+def test_what_an_element_that_alfa_recorded_is_made_of(
+    attributes: list[tuple[str, str]], made_of: list[str] | None
+) -> None:
+    listed = [{"name": name, "value": value} for name, value in attributes]
+    recorded = {"type": "element", "name": "a", "attributes": listed}
+    assert tag_and_classes(json.dumps(recorded), "") == made_of
+
+
+def test_what_alfa_records_without_a_tag() -> None:
+    assert tag_and_classes('{"type": "text", "data": "Hi"}', "") == ["text"]
+    assert tag_and_classes("{not JSON", "") is None
 
 
 def test_a_long_title_ends_after_a_whole_word() -> None:
@@ -157,6 +201,10 @@ def test_how_the_exports_describe_an_element(selector: str, code: str, described
 def test_the_opening_tag_and_its_attributes() -> None:
     code = '  <IMG  SRC="a.png" Alt=\'Tom &amp; Jo\' hidden> <b class="x">'
     assert opening_tag(code) == ("img", {"src": "a.png", "alt": "Tom & Jo"})
-    # The scan cuts long code, so the tag can have no end.
-    assert opening_tag('<a href="/" class="x"') == ("a", {"href": "/", "class": "x"})
+    assert opening_tag('<a title="1 > 0" class="menu\nitem">') == (
+        "a",
+        {"title": "1 > 0", "class": "menu\nitem"},
+    )
+    # The scan cuts long code, so the tag, or its last value, can have no end.
+    assert opening_tag('<a href="/" class="x y-') == ("a", {"href": "/", "class": "x y-"})
     assert opening_tag("no code") == ("", {})

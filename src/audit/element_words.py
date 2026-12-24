@@ -8,12 +8,14 @@ Three uses, one reading of the element's code:
   while no person has given it one ("Partners"). The page inspector's
   "a repeat of" drop-down and the LSA audit report show the same words,
   because both ask here.
-* :func:`opening_tag`: its tag and attributes, for telling whether two
+* :func:`tag_and_classes`: what it is made of, for telling whether two
   elements are the same kind (:mod:`audit.repeat_groups`).
 
 The code can stop anywhere, even inside a tag: some checks keep only the first
 240 to 600 characters of an element. A tag, a value or a script that was cut
-off ends where the code does, so no code is ever read as words.
+off ends where the code does, so no code is ever read as words. A ">" inside a
+value does not end its tag: a browser writes that one as "&gt;", but the parser
+that the AI checks use does not.
 
 Page text comes out of here. It is untrusted, like the code it came from.
 """
@@ -28,9 +30,11 @@ from typing import Any
 #: The longest title a person can give a problem, and so the longest made here.
 MAX_TITLE_LENGTH = 60
 
-_OPENING = re.compile(r"<\s*([a-zA-Z][\w:-]*)\b")
-_ATTRIBUTE = re.compile(r"([\w:-]+)\s*=\s*(['\"])(.*?)(?:\2|\Z)")
-_TAG = re.compile(r"<[^>]*(?:>|\Z)")
+#: What a tag holds after its name: values in quotation marks, and the rest.
+_IN_TAG = r"""(?:[^>"']|"[^"]*(?:"|\Z)|'[^']*(?:'|\Z))*"""
+_OPENING = re.compile(rf"<\s*([a-zA-Z][\w:-]*)\b({_IN_TAG})(>|\Z)")
+_ATTRIBUTE = re.compile(r"([\w:-]+)\s*=\s*(['\"])(.*?)(\2|\Z)", re.DOTALL)
+_TAG = re.compile(rf"<!--.*?(?:-->|\Z)|<{_IN_TAG}(?:>|\Z)", re.DOTALL)
 #: Code a browser never shows as text.
 _NOT_TEXT = re.compile(r"<(script|style|template)\b.*?(?:</\1\s*>|\Z)", re.IGNORECASE | re.DOTALL)
 _INNER_ALT = re.compile(r"\balt\s*=\s*(['\"])(.*?)\1", re.IGNORECASE)
@@ -82,12 +86,21 @@ def opening_tag(snippet: str) -> tuple[str, dict[str, str]]:
     found = _OPENING.search(snippet)
     if found is None:
         return "", {}
-    end = snippet.find(">", found.end())
-    opening = snippet[found.end() : end if end >= 0 else len(snippet)]
-    return found.group(1).lower(), {
+    return found[1].lower(), {
         name.lower(): html.unescape(value.strip())
-        for name, _quote, value in _ATTRIBUTE.findall(opening)
+        for name, _quote, value, _end in _ATTRIBUTE.findall(found[2])
     }
+
+
+def _classes_in(snippet: str) -> str | None:
+    """The classes in the tag that starts ``snippet``, or None when it stops before they end."""
+    found = _OPENING.search(snippet)
+    if found is None:
+        return None
+    for name, _quote, value, end in _ATTRIBUTE.findall(found[2]):
+        if name.lower() == "class":
+            return html.unescape(value) if end else None
+    return "" if found[3] else None
 
 
 def recorded_target(selector: str) -> dict[str, Any] | None:
@@ -115,6 +128,36 @@ def recorded_attributes(target: dict[str, Any]) -> dict[str, str]:
         for item in (listed if isinstance(listed, list) else [])
         if isinstance(item, dict) and item.get("name")
     }
+
+
+#: How many of an element's attributes Alfa's record keeps. It ends a value that
+#: it cut in "…" (``alfa_runner/evidence.mjs``).
+_ATTRIBUTES_RECORDED = 2
+
+
+def _classes_recorded(target: dict[str, Any]) -> str | None:
+    """The classes in what :func:`recorded_target` gives, or None when some can be missing."""
+    attributes = recorded_attributes(target)
+    classes = attributes.get("class")
+    if classes is None:
+        return "" if len(attributes) < _ATTRIBUTES_RECORDED else None
+    return None if classes.endswith("…") else classes
+
+
+def tag_and_classes(selector: str, html_snippet: str) -> list[str] | None:
+    """An element's tag, then its classes in order: what two of one kind share.
+
+    None when the scan did not keep all of that. What was left out can be the
+    difference between a menu and a footer, so nobody can say what it is like.
+    """
+    target = recorded_target(selector)
+    if target is None:
+        tag, classes = opening_tag(html_snippet)[0], _classes_in(html_snippet)
+    else:
+        # A piece of text and the whole page have a type, and no tag.
+        tag = str(target.get("name") or target.get("type") or "").lower()
+        classes = _classes_recorded(target)
+    return [tag, *sorted(classes.split())] if tag and classes is not None else None
 
 
 def _recorded_text(target: dict[str, Any]) -> str:
