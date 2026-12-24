@@ -54,7 +54,7 @@ from typing import Any
 from audit.db.schema import has_column
 from audit.element_words import element_title, image_title, tag_and_classes
 from audit.logging import get_logger
-from audit.typed_text import typed_findings
+from audit.typed_text import typed_findings, typed_images
 from audit.web.image_findings_queries import issue_keys_for_images
 
 log = get_logger(__name__)
@@ -170,6 +170,7 @@ def load_facts(
         """,  # noqa: S608, a fixed column
         (scan_id, json.dumps(list(page_image_ids))),
     ).fetchall()
+    typed = typed_images(conn, [int(row["id"]) for row in placed]) if words else set()
     keys = issue_keys_for_images(conn, scan_id, sorted({int(row["image_id"]) for row in placed}))
     images = {}
     for row in placed:
@@ -178,7 +179,9 @@ def load_facts(
             issue_key=key,
             kind=_kind(key, str(row["content_hash"])),
             colors=None,
-            words=image_title(row["alt_text"], row["text_in_image"]) if words else "",
+            words=image_title(row["alt_text"], row["text_in_image"], typed=row["id"] in typed)
+            if words
+            else "",
         )
     return findings, images
 

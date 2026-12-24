@@ -240,6 +240,7 @@ def test_an_images_title() -> None:
     assert image_title("A red bus", "ROUTE 9") == "A red bus"
     assert image_title(" ", "BUY  WIDGETS\nNOW") == "BUY WIDGETS NOW"
     assert image_title(None, None) == "Image"
+    assert image_title("A red bus", "ROUTE 9", typed=True) == "Image"
 
 
 @pytest.mark.parametrize(

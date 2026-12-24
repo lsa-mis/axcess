@@ -1376,6 +1376,27 @@ def test_a_problem_is_not_named_by_what_somebody_typed(tmp_db: sqlite3.Connectio
     assert "\n2. “Link”, 1 repeat\n" in _overview(book)[0]["Page Link / Locations"]
 
 
+def test_an_image_in_an_editor_does_not_name_its_problem(tmp_db: sqlite3.Connection) -> None:
+    """The text in a picture that somebody put there did, and its alt text (2026-12-24)."""
+    scan_id = _scan_with_an_image_on_pages(tmp_db, 1)
+    image = '<img src="/sale.png">'
+    _keep_code(tmp_db, "https://example.org/p0", f"{image}<div contenteditable>{image}</div>")
+    page_id, on_page, in_editor = tmp_db.execute(
+        "SELECT page_id, MIN(id), MAX(id) FROM page_images"
+    ).fetchone()
+
+    def named(problem: int, repeat: int) -> str:
+        one = {"scan_id": scan_id, "page_id": page_id, "a11y_finding_ids": [], "notes": None}
+        saved = save_review(tmp_db, **one, page_image_ids=[problem], decision="report")
+        save_review(tmp_db, **one, page_image_ids=[repeat], decision="repeat", repeat_of=saved.id)
+        [row] = _overview(_book(_render(tmp_db, scan_id)))
+        [name] = re.findall("“(.*)”, 1 repeat", row["Page Link / Locations"])
+        return str(name)
+
+    assert named(on_page, repeat=in_editor) == "SALE ENDS FRIDAY"
+    assert named(in_editor, repeat=on_page) == "Image"
+
+
 # --- AI agent data -----------------------------------------------------------
 
 

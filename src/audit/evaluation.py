@@ -13,6 +13,7 @@ import json
 import sqlite3
 import zlib
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from typing import Any
 
@@ -20,8 +21,8 @@ from audit import coverage_matrix, occurrence_reviews
 from audit.analyzer.alfa_evidence import normalize_finding
 from audit.analyzer.alfa_states import screenshot_focused
 from audit.analyzer.semantic.extractor import locate_ordinals
-from audit.extractor.html_images import locate_image_refs
-from audit.extractor.svg_text import locate_inline_svg_text
+from audit.extractor.html_images import ImageElement, locate_image_refs
+from audit.extractor.svg_text import SvgElement, locate_inline_svg_text
 from audit.image_addresses import address_sql
 from audit.labels import MANUAL_RESULT_LABEL
 from audit.repeat_groups import load_facts
@@ -634,52 +635,61 @@ def _add_element_places(body: bytes, findings: list[dict[str, Any]]) -> None:
             }
 
 
-def _add_image_locators(body: bytes, base_url: str, images: list[dict[str, Any]]) -> None:
-    """Say which element of the saved copy each image occurrence came from.
+def images_on_copy(
+    body: bytes, base_url: str, images: Sequence[Mapping[str, Any]]
+) -> list[ImageElement | SvgElement | None]:
+    """The element of the saved copy that each image occurrence came from.
 
-    Running the extractor's own walk over the saved copy again gives back
-    each stored position's element. The inspector finds that element by its
-    index among elements of its kind and checks the count and the attribute
-    before outlining it. An occurrence gets no locator when the copy and the
-    stored occurrence disagree; the inspector then says it could not find it
-    rather than guess.
+    Running the extractor's own walk over the saved copy again gives back each
+    stored position's element. None when the copy and the stored occurrence
+    disagree, never a guess.
     """
-    if not images:
-        return
     refs = locate_image_refs(body, base_url)
     svgs = locate_inline_svg_text(body)
+    found: list[ImageElement | SvgElement | None] = []
     for image in images:
         position = int(image["position"])
         # The extractor stores inline SVG hits after every image reference.
         if position < len(refs):
             element = refs[position]
-            if element.alt != image["alt_text"]:
-                continue
-            if element.place is None:
-                # A <noscript> or <template> copy (in practice the no-script
-                # fallback of a lazy-loaded image): not in the copy shown.
-                image["hidden_in_copy"] = True
-            else:
-                image["locator"] = {
-                    "kind": element.tag,
-                    "index": element.place.index,
-                    "total": element.place.total,
-                    "candidate": element.candidate,
-                    "text": None,
-                }
-        elif (svg := svgs.get(position - len(refs))) is not None:
-            if svg.visible_text != image["context_snippet"]:
-                continue
-            if svg.place is None:
-                image["hidden_in_copy"] = True
-            else:
-                image["locator"] = {
-                    "kind": "svg",
-                    "index": svg.place.index,
-                    "total": svg.place.total,
-                    "candidate": None,
-                    "text": svg.visible_text,
-                }
+            found.append(element if element.alt == image["alt_text"] else None)
+        else:
+            svg = svgs.get(position - len(refs))
+            same = svg is not None and svg.visible_text == image["context_snippet"]
+            found.append(svg if same else None)
+    return found
+
+
+def _add_image_locators(body: bytes, base_url: str, images: list[dict[str, Any]]) -> None:
+    """Say where in the saved copy each image occurrence is.
+
+    The inspector finds the element by its index among elements of its kind and
+    checks the count and the attribute before outlining it. One that the copy
+    does not have at its place gets no locator; the inspector then says it could
+    not find it rather than guess.
+    """
+    if not images:
+        return
+    for image, element in zip(images, images_on_copy(body, base_url, images), strict=True):
+        if element is None:
+            continue
+        if element.place is None:
+            # A <noscript> or <template> copy (in practice the no-script
+            # fallback of a lazy-loaded image): not in the copy shown.
+            image["hidden_in_copy"] = True
+            continue
+        kind, candidate, text = (
+            (element.tag, element.candidate, None)
+            if isinstance(element, ImageElement)
+            else ("svg", None, element.visible_text)
+        )
+        image["locator"] = {
+            "kind": kind,
+            "index": element.place.index,
+            "total": element.place.total,
+            "candidate": candidate,
+            "text": text,
+        }
 
 
 def _scan_config(conn: sqlite3.Connection, scan_id: int) -> dict[str, Any]:

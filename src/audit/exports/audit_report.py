@@ -72,7 +72,7 @@ from audit.labels import (
 )
 from audit.occurrence_reviews import ScanReviews
 from audit.repeat_groups import TEXT_IN_IMAGE
-from audit.typed_text import typed_findings
+from audit.typed_text import typed_findings, typed_images
 from audit.web import issues as issues_mod
 from audit.web.image_inventory import SavedImage, images_on_page
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
@@ -1756,6 +1756,7 @@ def _locations_for_ids(
             """,  # noqa: S608, fixed column names, and placeholders are int-only
             tuple(sample),
         ).fetchall()
+        typed = typed_images(conn, [int(r["page_image_id"]) for r in db_rows])
         for r in db_rows:
             pos = r["position"]
             says = [str(r[name] or "") for name in ("alt_text", "text_in_image")]
@@ -1774,7 +1775,7 @@ def _locations_for_ids(
                     detail=None,
                     finding_id=int(r["finding_id"]),
                     status=str(r["status"] or "new"),
-                    words=image_title(*says),
+                    words=image_title(*says, typed=r["page_image_id"] in typed),
                     page_image_id=int(r["page_image_id"]) if placements else None,
                     suggested_alt=(suggestions.get(int(r["image_id"]), "") if suggestions else ""),
                     image_file=r["image_file"] or None,

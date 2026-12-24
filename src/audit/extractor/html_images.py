@@ -16,7 +16,7 @@ from urllib.parse import urljoin
 
 from selectolax.parser import HTMLParser, Node
 
-from audit.extractor.places import Place, Places
+from audit.extractor.places import Place, Places, in_editor
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,7 @@ class ImageElement:
     place: Place | None
     candidate: str
     alt: str | None
+    in_editor: bool
 
 
 def extract_image_refs(body: bytes, base_url: str) -> list[ImageRef]:
@@ -89,6 +90,7 @@ def locate_image_refs(body: bytes, base_url: str) -> dict[int, ImageElement]:
             place=places.of(node, "img" if is_img else "picture > source"),
             candidate=candidate,
             alt=_alt_text(node),
+            in_editor=in_editor(node),
         )
     return out
 

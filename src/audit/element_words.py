@@ -228,9 +228,14 @@ def title_from(*words: str | None) -> str:
     return _cut_at_word(said, MAX_TITLE_LENGTH)
 
 
-def image_title(alt_text: str | None, text_in_image: str | None) -> str:
-    """An image's alt text, or the text in it, or "Image"."""
-    return title_from(alt_text, text_in_image) or _NAMELESS["img"]
+def image_title(alt_text: str | None, text_in_image: str | None, *, typed: bool = False) -> str:
+    """An image's alt text, or the text in it, or "Image".
+
+    ``typed``: it is in a field, or may be, so somebody put it there and typed its
+    alt text. It then counts as saying nothing, as in :func:`element_title`.
+    """
+    says = () if typed else (alt_text, text_in_image)
+    return title_from(*says) or _NAMELESS["img"]
 
 
 def is_typed_in(tag: str, attrs: dict[str, str]) -> bool:
