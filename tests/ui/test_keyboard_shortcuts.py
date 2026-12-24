@@ -158,5 +158,9 @@ async def test_a_key_held_down_acts_once(live_server: tuple[str, int], new_page:
     await hold("1")
     await expect(page.get_by_text("Status changed to Reviewing", exact=True)).to_be_visible()
     assert len(sent) == 1
+    await hold("Digit2", "Alt")
+    await expect(page).to_have_url(f"{base}/app/about")
+    await page.go_back()
+    await expect(page).to_have_url(f"{base}/app/findings/1")
     await hold("k", "ControlOrMeta")
     await expect(page.get_by_role("dialog", name="Search everything")).to_be_visible()

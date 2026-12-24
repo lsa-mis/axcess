@@ -131,7 +131,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // whose assistive tech wants the keys. None of it reaches behind a dialog
   // (dialogIsOpen says why). Search is one too: its own key closes it.
   // A key held down acts once: until 2026-12-23 the sidebar and Search then
-  // came and went many times a second.
+  // came and went many times a second, and Back stayed on the page that Alt+1
+  // opened, once for each repeat.
   useEffect(() => {
     if (!shortcutsOn || FRAMED) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -165,7 +166,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         const to = PLACE_SHORTCUTS[event.code];
         if (to && !isTyping(event.target)) {
           event.preventDefault();
-          navigate(to);
+          if (!event.repeat) navigate(to);
         }
         return;
       }
