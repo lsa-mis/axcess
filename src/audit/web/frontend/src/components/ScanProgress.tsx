@@ -30,7 +30,7 @@ import type {
 import ReportHeader from "./ReportHeader";
 import { siteLabel, withoutUserinfo } from "./ReportCrumb";
 import { Cell, ColumnHeader, Row, RowHeader, Table, TableHead, TableRegion } from "./table/Table";
-import { Button, Card, relativeTime, StatusMessage } from "./ui";
+import { Button, Card, LinkButton, relativeTime, StatusMessage } from "./ui";
 import { useAddressFlag } from "../hooks/useAddressFlag";
 import { cn } from "../lib/cn";
 import { CLICK_THROUGH } from "../lib/labels";
@@ -124,7 +124,20 @@ export default function ScanProgressView({
       <ReportHeader
         scanId={scan.id}
         canCompare={false}
+        progressPage
         title="Scan in progress"
+        // The report so far, for a person who does not want to wait for the
+        // end: a scan opens here from every link, because its numbers still
+        // change (the developer's choice, 2026-12-24), and the report's
+        // pages say so (StillScanningNote). In the header's action place,
+        // where the report's own pages keep theirs, and not beside Stop
+        // scan, where a slip would end the scan. Only once a page is saved:
+        // before that the report is empty.
+        actions={
+          scan.page_count > 0 && (
+            <LinkButton to={`/scans/${scan.id}/issues`}>See the issues found so far</LinkButton>
+          )
+        }
         meta={
           <>
             <span className="font-semibold text-fg">{site}</span>

@@ -1080,6 +1080,10 @@ async def test_a_report_opens_on_its_progress_while_its_scan_runs(new_page: Any)
     await playwright_async.expect(
         page.get_by_role("heading", name="Scan in progress", exact=True)
     ).to_be_visible()
+    # The report so far is one button away, once a page is saved.
+    await playwright_async.expect(
+        page.get_by_role("link", name="See the issues found so far", exact=True)
+    ).to_have_attribute("href", re.compile(r"/scans/91/issues$"))
     await page.go_back()
 
     # The report's own row, with pages saved already.

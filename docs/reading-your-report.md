@@ -190,6 +190,16 @@ that could not be loaded reads "Not checked" in those columns, because no
 check ran on it. An element that repeats on many pages, such as a menu,
 counts on each page in this table, but only once in the Issues table.
 
+### While the scan still runs
+
+A report whose scan is running opens on the scan's progress page. Once a
+page is saved, **See the issues found so far** there opens the report. While
+the scan runs, every page of the report has a **Scanning** label and the note
+"This scan is still running, so these numbers will change." **View
+progress** goes back to the progress page. The numbers do not move while you
+read. When the scan ends, the page loads the final results once and says so.
+An export made before then holds only what was found so far.
+
 ### Continue scan: visit the pages and check the documents left
 
 When the scan found pages it did not visit, or documents it did not check,
