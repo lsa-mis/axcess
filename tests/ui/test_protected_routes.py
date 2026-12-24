@@ -801,7 +801,8 @@ def test_pairing_is_one_time_hashed_and_mtls_is_bound_to_the_exact_scan(
             method="GET",
             path=work_path_a,
             fingerprint=fingerprint_a,
-        ),
+        )
+        | {COMPANION_VERSION_HEADER: str(COMPANION_VERSION)},
     )
     assert granted_work.status_code == 200
     assert granted_work.json()["scan_id"] == scan_a
