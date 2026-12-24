@@ -406,6 +406,8 @@ _SETTING = """
 </fieldset></div>
 """
 
+_MATCHES = '<input name="matches">'
+
 WRITTEN = [
     # --- the button says which video it is for
     pytest.param(
@@ -1504,6 +1506,22 @@ WRITTEN = [
     pytest.param(
         "<audio autoplay></audio><button>Search</button>", ["none"], id="sound with no button"
     ),
+    # A field takes the place of a property of its form: form.matches is this field.
+    pytest.param(
+        _hero("") + f"<form>{_MATCHES}<button>Search</button></form>",
+        ["none"],
+        id="a form with a field called matches, and no button for the video",
+    ),
+    pytest.param(
+        f"<form>{_MATCHES}{_hero(_button('Pause'))}</form>",
+        ["clear"],
+        id="a form with a field called matches around the video and its button",
+    ),
+    pytest.param(
+        _for_the_mouse(f"Pause video<form>{_MATCHES}</form>"),
+        ["keyboard"],
+        id="a form with a field called matches in what a person presses",
+    ),
 ]
 
 
@@ -1527,6 +1545,36 @@ async def test_a_button_inside_a_web_component_counts(
         </script>""",
     )
     assert found == [["clear", "Pause"]]
+
+
+@pytest.mark.parametrize(
+    ("body", "inside", "expected"),
+    [
+        (
+            _hero("") + _FAR + '<x-part title="Pause video" style="cursor:pointer"></x-part>',
+            '<button><svg width="20" height="20"></svg></button>',
+            "elsewhere",
+        ),
+        (
+            _hero(f'<div tabindex="0" style="{_ON_IT}"><x-part></x-part></div>'),
+            '<a href="/band">Play with us</a>',
+            "none",
+        ),
+    ],
+    ids=["it has the words for its button", "a card around it"],
+)
+async def test_a_web_component_and_what_is_in_it(
+    page: Page, body: str, inside: str, expected: str
+) -> None:
+    """The component is no box around its own button. What holds the component is one."""
+    found = await _judge(
+        page,
+        body
+        + f"""<script>
+        document.querySelector('x-part').attachShadow({{mode: 'open'}}).innerHTML = '{inside}';
+        </script>""",
+    )
+    assert [answer for answer, _name in found] == [expected]
 
 
 async def test_an_unclear_result_names_the_control_nearest_to_a_sure_answer(page: Page) -> None:

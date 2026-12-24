@@ -96,11 +96,23 @@ from typing import Any
 # keep their buttons.
 PAUSE_CONTROL_JS = r"""
   const squash = s => (s || '').replace(/\s+/g, ' ').trim();
+  // Works a fact about an element out once. A page has many buttons and many videos, and it
+  // stands still while the script looks.
+  const once = fact => {
+    const known = new Map();
+    return el => known.has(el) ? known.get(el) : known.set(el, fact(el)).get(el);
+  };
   const up = n => n.assignedSlot || n.parentElement || n.getRootNode().host || null;
-  const above = el => { const out = []; for (let n = el; n; n = up(n)) out.push(n); return out; };
+  // A form with a field called "matches" has lost the matches() that all rules below use.
+  const usable = el => typeof el.matches === 'function';
+  const above = el => {
+    const out = [];
+    for (let n = el; n; n = up(n)) if (usable(n)) out.push(n);
+    return out;
+  };
   const everything = (root, out = []) => {
     for (const el of root.querySelectorAll('*')) {
-      out.push(el);
+      if (usable(el)) out.push(el);
       if (el.shadowRoot) everything(el.shadowRoot, out);
     }
     return out;
@@ -138,10 +150,12 @@ PAUSE_CONTROL_JS = r"""
     if (own !== null) return silent ? '' : ` ${own} `;
     const parts = el.shadowRoot ? el.shadowRoot.childNodes
       : el.matches('slot') ? el.assignedNodes({flatten: true}) : el.childNodes;
+    const inside = all || pointedTo ? n => wordsOf(n, all, pointedTo) : shownWords;
     const words = [...parts].map(n => n.nodeType === 3 ? (silent ? '' : n.data)
-      : n.nodeType === 1 && (all || !n.matches(QUIET)) ? wordsOf(n, all, pointedTo) : '').join('');
+      : usable(n) && (all || !n.matches(QUIET)) ? inside(n) : '').join('');
     return style.display === 'inline' && !el.matches('br') ? words : ` ${words} `;
   };
+  const shownWords = once(el => wordsOf(el));
 
   const letters = words => new RegExp('(^|[^\\p{L}])(' + words + ')($|[^\\p{L}])', 'iu');
   const STOPS = letters('(?<!un[- ])pauses?|stops?|pausa|paus|pauze|pauza|stopp|pausieren|' +
@@ -293,16 +307,17 @@ PAUSE_CONTROL_JS = r"""
     } else crop(-scrollX, Infinity, -scrollY, Infinity);
     return [across, down];
   };
-  const seen = el => el.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
-    shownPart(el).every(([from, to]) => to - from > 1);
+  const seen = once(el => el.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
+    shownPart(el).every(([from, to]) => to - from > 1));
   // An "a" without a link says that its tabIndex is 0, and the Tab key skips it.
   const reachable = el => el.tabIndex >= 0 && el.checkVisibility({visibilityProperty: true}) &&
     !el.matches(':disabled, [aria-disabled=true], a:not([href], [tabindex])') &&
     !above(el).some(n => n.matches('[inert]'));
 
+  const edgesOf = once(el => el.getBoundingClientRect());
   // Pixels between two elements; 0 when they touch or overlap.
   const gap = (a, b) => {
-    const p = a.getBoundingClientRect(), q = b.getBoundingClientRect();
+    const p = edgesOf(a), q = edgesOf(b);
     return Math.hypot(Math.max(p.left - q.right, q.left - p.right, 0),
       Math.max(p.top - q.bottom, q.top - p.bottom, 0));
   };
@@ -331,20 +346,26 @@ PAUSE_CONTROL_JS = r"""
   // label of one, is a part of it. What holds a link, a real button, a frame or the video
   // itself is a card or a box around them.
   const pressable = () => {
-    const found = new Set();
-    for (const el of everything(document)) {
+    const all = everything(document), found = new Set(), boxes = new Set();
+    // A web component is no box around its own button: it can have the words for it.
+    const over = n => n && (n.parentElement || over(n.getRootNode().host));
+    for (const el of all.filter(n => n.matches(REAL + ', a[href], video, audio, iframe'))) {
+      for (let n = el; n && !boxes.has(n); n = over(n)) boxes.add(n);
+    }
+    for (const el of all) {
       if (isReal(el) || el.matches(SLIDER)) found.add(el);
-      else if (el.tabIndex >= 0 || el.onclick || getComputedStyle(el).cursor === 'pointer') {
+      else if (!boxes.has(el) &&
+        (el.tabIndex >= 0 || el.onclick || getComputedStyle(el).cursor === 'pointer')) {
         const isPart = above(el).some(n => found.has(n) || leadsAway(n) ||
           (n.matches('label') && n.control && n.control !== el));
-        const isBox = [el, ...everything(el)].some(n => leadsAway(n) || isReal(n) ||
-          n.matches('video, audio, iframe'));
-        if (isPart || isBox) continue;
-        const name = nameOf(el), code = codeOf(el);
+        if (isPart) continue;
+        const name = nameOf(el);
+        if (name.length > LONG) continue;
+        const code = codeOf(el);
         const sign = CODE.test(code) || (!name && SOUND.test(code)) ||
           [name, unseen(el), squash(el.getAttribute('title')), noteOn(el)]
             .some(text => mayStop(text) || quiets(text) || aboutSound(text));
-        if (sign && name.length <= LONG) found.add(el);
+        if (sign) found.add(el);
       }
     }
     return [...found];

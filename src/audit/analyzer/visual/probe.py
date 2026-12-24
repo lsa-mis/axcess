@@ -61,13 +61,8 @@ _DOM_ORDER_JS = """
 # is SC 1.4.2. Whether the page has a way to stop it is ``pause_control``'s to
 # say. Marquee remains a manual-review lead because its duration and any custom
 # control still require page-context review.
-_MOTION_JS = (
-    r"""
-async () => {
-"""
-    + ELEMENT_PATH_JS
-    + PAUSE_CONTROL_JS
-    + r"""
+_LOOK_JS = r"""
+const look = async (everyMedia, byItself) => {
   // The short form reports have always had, when it names this element alone. Of
   // two videos on a page one can have a button, so "video" would point at the wrong one.
   const cssPath = (el) => {
@@ -77,16 +72,6 @@ async () => {
       : first ? `${tag}.${CSS.escape(first)}` : tag;
     return document.querySelectorAll(short).length === 1 ? short : elementPath(el, true);
   };
-  const everyMedia = [...document.querySelectorAll('video, audio')];
-  // Look at the page from its top, as it opens, and put it back afterwards. A scan
-  // gets here after the keyboard check, which leaves the page at its last Tab stop,
-  // and a browser stops a silent video that is out of view: on oldvic.ac.uk nothing
-  // moved any more. scroll(), because old libraries put their own scrollTo() on
-  // every element.
-  const byItself = everyMedia.filter((media) => media.hasAttribute('autoplay'));
-  const scrolled = [...new Set(byItself.flatMap(above))].filter((box) => box.scrollTop > 0)
-    .map((box) => [box, box.scrollTop]);
-  for (const [box] of scrolled) box.scroll({top: 0, behavior: 'instant'});
   const stopped = (media) => {
     const rect = media.getBoundingClientRect();
     return media.paused && !media.ended && media.readyState >= 2 && rect.width > 2 &&
@@ -141,8 +126,31 @@ async () => {
         'or repeats, and that no custom pause, stop, or hide control is available',
     });
   }
-  for (const [box, top] of scrolled) box.scroll({top, behavior: 'instant'});
   return out;
+};
+"""
+
+# Looks at the page from its top, as it opens, and puts it back afterwards, also when the
+# look fails: other checks come next. A scan gets here after the keyboard check, which leaves
+# the page at its last Tab stop, and a browser stops a silent video that is out of view: on
+# oldvic.ac.uk nothing moved any more. scroll(), because old libraries put their own scrollTo()
+# on every element.
+_MOTION_JS = (
+    "async () => {"
+    + ELEMENT_PATH_JS
+    + PAUSE_CONTROL_JS
+    + _LOOK_JS
+    + r"""
+  const everyMedia = [...document.querySelectorAll('video, audio')];
+  const byItself = everyMedia.filter((media) => media.hasAttribute('autoplay'));
+  const scrolled = [...new Set(byItself.flatMap(above))].filter((box) => box.scrollTop > 0)
+    .map((box) => [box, box.scrollTop]);
+  try {
+    for (const [box] of scrolled) box.scroll({top: 0, behavior: 'instant'});
+    return await look(everyMedia, byItself);
+  } finally {
+    for (const [box, top] of scrolled) box.scroll({top, behavior: 'instant'});
+  }
 }
 """
 )
