@@ -1083,18 +1083,17 @@ async def test_the_table_stays_when_search_everything_cannot_load_the_list_again
     loaded = await table.locator("tbody tr").all_inner_texts()
     assert loaded
 
-    asked: list[str] = []
-    page.on("requestfinished", lambda request: asked.append(request.url))
     await _fail_the_list(page, scan_id)
     await page.clock.fast_forward(6_000)
-    await page.keyboard.press("ControlOrMeta+k")
+    failed = f"**/api/scans/{scan_id}/issues"
+    async with page.expect_response(failed):
+        await page.keyboard.press("ControlOrMeta+k")
     search = page.get_by_role("dialog", name="Search everything")
     await playwright_async.expect(search).to_be_visible()
-    # It tries twice, a second apart, before it gives up.
-    for tries in (1, 2):
-        while len([url for url in asked if url.endswith(f"/scans/{scan_id}/issues")]) < tries:
-            await page.wait_for_timeout(50)
+    # It tries once more, a second later, and then gives up.
+    async with page.expect_response(failed):
         await page.clock.fast_forward(2_000)
+    await page.wait_for_timeout(300)
     await page.keyboard.press("Escape")
 
     await playwright_async.expect(search).to_have_count(0)
