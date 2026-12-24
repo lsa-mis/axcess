@@ -159,6 +159,7 @@ function AiSetupPage({
       null,
   );
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [focusChoice, setFocusChoice] = useState(false);
   // "Change the AI models" opens by itself only while a download is under
   // way, paused or stopped, so its progress and next step are in sight.
   const [changeOpen, setChangeOpen] = useState(
@@ -248,19 +249,11 @@ function AiSetupPage({
   });
   const remove = useMutation({
     mutationFn: api.removeAi,
-    onSuccess: async () => {
+    onSuccess: () => {
       setConfirmRemove(false);
       setModelsMessage("AI features removed.");
+      setFocusChoice(true);
       refresh();
-      // The Remove button is gone now, so focus moves to the size choice,
-      // the next thing to act on, instead of falling back to the page top
-      // (WCAG 2.2 SC 2.4.3 Focus Order, Level A). Only once the new plan is
-      // here: with nothing set up, the choice leaves "Change the AI models"
-      // and is drawn again, which would drop focus set any earlier.
-      await queryClient.refetchQueries({ queryKey: ["ai-plan"] });
-      requestAnimationFrame(() =>
-        document.querySelector<HTMLInputElement>(`input[name="${headingId}-tier"]:checked`)?.focus(),
-      );
     },
     onError: () => setModelsMessage("AI features could not be removed. Try again."),
   });
@@ -294,6 +287,18 @@ function AiSetupPage({
   // The chosen size is the private setup in use and every file is here, so
   // there is nothing to download (see the rationale at the button).
   const setUp = aiIsSetUp(plan);
+  // After "Yes, remove AI features" that button is gone, so focus moves to the
+  // size choice, the next thing to act on, instead of falling back to the page
+  // top (WCAG 2.2 SC 2.4.3 Focus Order, Level A). Only once the page shows that
+  // nothing is set up: the choice then leaves "Change the AI models" and is
+  // drawn again, which drops focus set any earlier. Rejected: the first frame
+  // after the new plan has come. That can be before the page is drawn from it,
+  // and then focus was lost (2026-12-24).
+  useEffect(() => {
+    if (!focusChoice || setUp) return;
+    setFocusChoice(false);
+    document.querySelector<HTMLInputElement>(`input[name="${headingId}-tier"]:checked`)?.focus();
+  }, [focusChoice, setUp, headingId]);
   const chosenIsSetUp =
     chosenTier !== undefined &&
     chosenTier.installed &&

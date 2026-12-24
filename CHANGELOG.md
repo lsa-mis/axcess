@@ -454,6 +454,8 @@ merge.
 - AI features: an image that is too large for Axcess to read, more than 89
   million pixels, is no longer sent to the local AI model. **Suggest alt text**
   says that it is too large.
+- AI features: after **Yes, remove AI features**, keyboard focus always goes to the
+  choice of AI models. Now and then it was lost, and Tab began at the top again.
 - Scans: when a page is both in the sitemap and linked from deep in the site, the
   scan now follows its links. It could take them for too deep.
 - Fix brief: its check no longer says that a page passed when the page sent the
