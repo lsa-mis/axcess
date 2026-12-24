@@ -60,8 +60,8 @@ def typed_findings(conn: sqlite3.Connection, finding_ids: Collection[int]) -> se
     """Those of these rule-check occurrences whose words somebody typed, or may have.
 
     May have: on a page with an editor, nothing that was saved has its words at all. Or
-    the scan read the page again after it first found the element. The page can say the
-    words itself by now, and that does not tell whether they were in an editor then
+    the scan read the page again and has not found the element since. The page can say
+    the words itself by now, and that does not tell whether they were in an editor then
     (2026-12-24).
 
     A page state can have no copy of its own: one in a frame never has. Its words are
@@ -74,8 +74,8 @@ def typed_findings(conn: sqlite3.Connection, finding_ids: Collection[int]) -> se
     # ``evaluation`` imports the modules that import this one.
     from audit.evaluation import saved_copy, saved_frames
 
-    # Not ``<=``: one occurrence in five is stored in the same second as its page. What an
-    # earlier reading found is dated before that second (``upsert_page``).
+    # Not ``<=``: one occurrence in five is stored in the same second as its page. What
+    # only an earlier reading found is dated before that second (``upsert_page``).
     query = """
         SELECT f.id, f.scan_id, f.page_id, f.target_selector, f.html_snippet,
                f.created_at < p.fetched_at AS read_again,

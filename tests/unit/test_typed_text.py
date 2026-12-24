@@ -10,7 +10,8 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
 import pytest
 from support.rich_scan import dom_finding
@@ -331,6 +332,58 @@ def test_a_second_reading_in_the_same_second_is_a_later_one(
     page_id = _read(tmp_db, 1, HEADING)
     before, now = 1, _flag(tmp_db, 1, page_id, HEADING, "main > h2")
     assert typed_findings(tmp_db, [before, now]) == {before}
+
+
+@pytest.mark.parametrize(
+    ("store", "also"),
+    [
+        (repo.upsert_axe_violation, {"rule_id": "x", "wcag_sc": None, "impact": None}),
+        (
+            repo.upsert_keyboard_finding,
+            {"rule_id": "x", "wcag_sc": None, "impact": None, "criterion_sc": None},
+        ),
+        (repo.upsert_semantic_finding, {"criterion_sc": "1.3.1", "impact": None}),
+        (
+            repo.upsert_alfa_finding,
+            {
+                "rule_id": "x",
+                "wcag_sc": None,
+                "engine_outcome": "failed",
+                "engine_evidence_json": "{}",
+            },
+        ),
+    ],
+    ids=["axe", "browser", "semantic", "alfa"],
+)
+def test_an_element_found_again_is_of_the_second_reading(
+    tmp_db: sqlite3.Connection, store: Callable[..., int], also: dict[str, Any]
+) -> None:
+    """Its code is from then too. It kept the date of the first one, so its title lost
+    the page's own words (2026-12-24)."""
+    scan_id, page_id = _page(tmp_db, HEADING)
+
+    def find() -> int:
+        return store(
+            tmp_db,
+            page_id=page_id,
+            scan_id=scan_id,
+            wcag_scs=None,
+            wcag_level=None,
+            help="Headings",
+            help_url="",
+            target_selector="h2",
+            failure_summary="",
+            html_snippet=HEADING,
+            target_hash="1",
+            **also,
+        )
+
+    number = find()
+    tmp_db.execute("UPDATE page_a11y_findings SET created_at = datetime('now', '-1 hour')")
+    _read(tmp_db, scan_id, HEADING)
+    assert typed_findings(tmp_db, [number]) == {number}
+    assert find() == number
+    assert typed_findings(tmp_db, [number]) == set()
 
 
 @pytest.mark.parametrize("in_state", [None, "open"], ids=["the page", "a page state"])
