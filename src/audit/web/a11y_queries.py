@@ -302,6 +302,7 @@ def grouped_by_rule(
     scan_id: int,
     *,
     status: str | None = None,
+    rule: tuple[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Per-rule rollup, the actionable WCAG cut.
 
@@ -328,12 +329,17 @@ def grouped_by_rule(
 
     Ordered worst-impact-first, then largest page_count (most spread →
     biggest payoff for the fix).
+
+    ``rule``, a pipeline and its rule id, reads that rule's rows only.
     """
     extra_clause = ""
     params: list[Any] = [scan_id]
     if status and status in _STATUSES:
         extra_clause = " AND a.status = ?"
         params.append(status)
+    if rule is not None:
+        extra_clause += " AND a.pipeline = ? AND a.rule_id = ?"
+        params.extend(rule)
 
     rows = conn.execute(
         f"""
@@ -347,7 +353,7 @@ def grouped_by_rule(
           JOIN pages p ON p.id = a.page_id
          WHERE a.scan_id = ?{extra_clause}
          ORDER BY a.pipeline, a.rule_id, p.url_normalized
-        """,  # noqa: S608, extra_clause is one of two fixed strings
+        """,  # noqa: S608, extra_clause is built from fixed strings
         tuple(params),
     ).fetchall()
 
