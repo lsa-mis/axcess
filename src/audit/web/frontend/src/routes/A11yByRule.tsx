@@ -427,10 +427,12 @@ function RuleBulkBar({
       api.bulkSetA11yStatus(findingIds, next, rationale || undefined),
     onSuccess: () => decisionsChanged(qc),
   });
-  const onApply = () => {
-    const rationale = requestStatusRationale(
+  const onApply = async () => {
+    mutation.reset();
+    const rationale = await requestStatusRationale(
       target,
-      `all ${findingIds.length} occurrences of "${ruleId}"`,
+      `${findingIds.length === 1 ? "1 occurrence" : `all ${findingIds.length} occurrences`} of “${ruleId}”`,
+      findingIds,
     );
     if (rationale === null) return;
     mutation.mutate({ next: target, rationale });
@@ -451,7 +453,8 @@ function RuleBulkBar({
         type="button"
         variant="primary"
         onClick={onApply}
-        disabled={mutation.isPending || findingIds.length === 0}
+        busy={mutation.isPending}
+        disabled={findingIds.length === 0}
       >
         {mutation.isPending
           ? "Changing…"

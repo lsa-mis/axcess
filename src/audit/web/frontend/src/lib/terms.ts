@@ -65,6 +65,14 @@ export const STATUS_HELP: Record<FindingStatus, string> = {
   false_positive: "Someone checked it and found it is not a real problem (a false positive).",
 };
 
+/** What a good reason says, for each status that needs one (StatusReasonDialog). */
+export const STATUS_REASON_HINT: Partial<Record<FindingStatus, string>> = {
+  in_progress: "Say how you know it is a real problem, and what the plan is.",
+  remediated: "Say what was changed, and how you checked it.",
+  accepted_risk: "Say why your team chose not to fix it for now.",
+  false_positive: "Say what you checked, and why it is not a real problem.",
+};
+
 /** The same statuses as choices, where the longer form helps the decision. */
 export const STATUS_OPTION_LABEL: Record<FindingStatus, string> = {
   ...STATUS_LABEL,

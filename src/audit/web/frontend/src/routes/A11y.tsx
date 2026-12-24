@@ -530,10 +530,12 @@ function StatusCell({
         id={`status-${findingId}`}
         label={`Status for occurrence ${findingId}`}
         value={current}
-        onChange={(next) => {
-          const rationale = requestStatusRationale(
+        onChange={async (next) => {
+          mutation.reset();
+          const rationale = await requestStatusRationale(
             next as FindingStatus,
             `occurrence #${findingId}`,
+            [findingId],
           );
           // Declining the rationale leaves the value where it was. The select
           // is controlled, so React restores it on the next render without the
@@ -541,7 +543,7 @@ function StatusCell({
           if (rationale === null) return;
           mutation.mutate({ next: next as FindingStatus, rationale });
         }}
-        disabled={mutation.isPending}
+        busy={mutation.isPending}
         options={STATUS_OPTIONS.map((s) => ({ value: s, label: STATUS_OPTION_LABEL[s] }))}
       />
       {mutation.isError ? (
