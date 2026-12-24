@@ -286,10 +286,13 @@ export interface ScanMethodCoverage {
     | "image"
     | "semantic"
     | "keyboard"
+    | "focus"
     | "responsive"
+    | "visual"
     | "interaction"
     | "forms"
     | "markup"
+    | "documents"
     | "search";
   label: string;
   /** Kept for compatibility: means selected/configured, not completed. */
@@ -298,7 +301,7 @@ export interface ScanMethodCoverage {
   result: string;
   checked_count: number;
   total_count: number;
-  unit: "page" | "image" | "state";
+  unit: "page" | "image" | "state" | "document";
   verb: "rendered" | "checked" | "analyzed" | "reviewed";
   coverage_known: boolean;
   description: string;

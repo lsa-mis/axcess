@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { AlertOctagon } from "lucide-react";
 import type { IssueRow, ScanDetail } from "../api/types";
-import MethodCoverageLedger, { methodsRan } from "./MethodCoverageLedger";
+import MethodCoverageLedger, { checksNotRecorded, methodsRan } from "./MethodCoverageLedger";
 import { Card, Disclosure } from "./ui";
 import { cn } from "../lib/cn";
 import { CLICK_THROUGH_STATES_LABEL, unvisitedPagesText } from "../lib/labels";
@@ -396,7 +396,7 @@ export function ReportCoverageNote({
       title="What was checked"
       meta={
         <span className="tabular-nums">
-          {ran} of {scan.methods_used.length} checks ran
+          {ran} of {scan.methods_used.length} checks ran{checksNotRecorded(scan.methods_used)}
         </span>
       }
     >
