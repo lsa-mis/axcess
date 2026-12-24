@@ -626,58 +626,140 @@ def test_only_a_repeat_names_a_problem_and_only_a_problem_has_a_title() -> None:
         review(report=2, page=5, decision="repeat", occurrence=[7], title="Menu links")
 
 
-def _reviewed(**saved: Any) -> Handler:
-    """The server's answer to a review, for occurrence #7."""
-    review = {"id": 31, "notes": "", "title": "", "repeat_of": None, "updated_at": "", **saved}
-    changed = [
-        {"a11y_finding_id": number, "page_image_id": None, "after": {"decision": decision}}
-        for number, decision in saved.get("changed", [])
+def _reviewed(*named: dict[str, Any], changed: Any = ()) -> Handler:
+    """The server's answer to a review: each occurrence named, and what else changed."""
+    reviews = [
+        {
+            "id": 31,
+            "a11y_finding_id": 7,
+            "page_image_id": None,
+            "notes": "",
+            "title": "",
+            "repeat_of": None,
+            "updated_at": "",
+            **review,
+        }
+        for review in named
     ]
-    return _answer(200, {**review, "changed": changed})
+    changes = [
+        {"review_id": number, "after": {"decision": decision, "repeat_of": problem}}
+        for number, decision, problem in changed
+    ]
+    return _answer(200, {**reviews[0], "named": reviews, "kept": [], "changed": changes})
 
 
 @pytest.mark.parametrize(
     ("decision", "saved", "said"),
     [
-        ("problem", {"decision": "report"}, ["Occurrence #7: Checked: confirmed, problem #31"]),
-        (
-            "problem",
-            {"decision": "report", "title": "Menu links"},
-            ["Occurrence #7: Checked: confirmed, problem #31, “Menu links”"],
-        ),
+        ("problem", {"decision": "report"}, "confirmed, problem #31"),
         # The number is the one to give for --repeat-of.
-        (
-            "repeat",
-            {"id": 40, "decision": "repeat", "repeat_of": 31},
-            ["Occurrence #7: Checked: a repeat of problem #31"],
-        ),
-        ("repeat", {"id": 40, "decision": "repeat"}, ["Occurrence #7: Checked: a repeat"]),
-        # Its repeats followed it: the page shows each, and so does this.
-        (
-            "not-a-problem",
-            {
-                "decision": "not_a_problem",
-                "changed": [(7, "not_a_problem"), (8, "repeat"), (9, "repeat"), (10, None)],
-            },
-            [
-                "Occurrence #7: Checked: not a problem",
-                "Moved to another problem: 2 repeats",
-                "To check again: 1 repeat",
-            ],
-        ),
+        ("repeat", {"id": 40, "decision": "repeat", "repeat_of": 31}, "a repeat of problem #31"),
+        ("repeat", {"id": 40, "decision": "repeat"}, "a repeat"),
     ],
 )
-def test_a_review_says_which_problem_and_what_became_of_its_repeats(
-    decision: str, saved: dict[str, Any], said: list[str]
-) -> None:
+def test_a_review_says_which_problem(decision: str, saved: dict[str, Any], said: str) -> None:
     given = {"report": 2, "page": 5, "decision": decision, "occurrence": [7]}
     if saved.get("repeat_of"):
         given["repeat_of"] = saved["repeat_of"]
+    lines, _ = _review_lines(_reviewed(saved), **given)
+    assert lines[0] == f"Occurrence #7: Checked: {said}"
+    assert lines[1].startswith("In the app: ")
+    assert len(lines) == 2
+
+
+def _review_lines(handler: Handler, **given: Any) -> tuple[list[str], Any]:
     action = _action("page review")
-    result = _run("page review", _reviewed(**saved), **given)
-    lines = list(action.lines(action.input(**given), result))
-    assert lines[:-1] == said
-    assert lines[-1].startswith("In the app: ")
+    result = _run("page review", handler, **given)
+    return list(action.lines(action.input(**given), result)), result
+
+
+@pytest.mark.parametrize(
+    ("decision", "saved", "changed", "said"),
+    [
+        (
+            "not-a-problem",
+            "not_a_problem",
+            [(32, "repeat", 29), (33, "repeat", 29), (34, None, None)],
+            ["Moved to another problem: 2 repeats", "To check again: 1 repeat"],
+        ),
+        # Without --repeat-of it names no problem, so they name none either.
+        (
+            "repeat",
+            "repeat",
+            [(32, "repeat", None), (33, "repeat", None)],
+            ["With no problem number now: 2 repeats"],
+        ),
+    ],
+)
+def test_a_review_says_what_became_of_its_repeats(
+    decision: str, saved: str, changed: list[tuple[int, str | None, int | None]], said: list[str]
+) -> None:
+    """They followed it: the page shows each, and so does this."""
+    lines, result = _review_lines(
+        _reviewed({"decision": saved}, changed=[(31, saved, None), *changed]),
+        report=2,
+        page=5,
+        decision=decision,
+        occurrence=[7],
+    )
+    assert lines[1:-1] == said
+    assert len(changed) == (
+        result["repeats_moved"]
+        + result["repeats_without_problem"]
+        + result["repeats_to_check_again"]
+    )
+
+
+def test_a_review_of_several_gives_each_one_its_own_number_and_notes() -> None:
+    """A repeat that names the number of another one would be counted at the wrong problem."""
+    lines, result = _review_lines(
+        _reviewed(
+            {"decision": "report", "title": "Menu links", "notes": "Too pale.\nSee it."},
+            {"id": 32, "a11y_finding_id": 8, "decision": "report", "notes": "Too pale.\nSee it."},
+            {"id": 35, "a11y_finding_id": None, "page_image_id": 7, "decision": "report"},
+        ),
+        report=2,
+        page=5,
+        decision="problem",
+        occurrence=[7, 8],
+        image_on_page=[7],
+    )
+    assert lines[:4] == [
+        "Occurrence #7: Checked: confirmed, problem #31, “Menu links”",
+        "Occurrence #8: Checked: confirmed, problem #32",
+        "Notes: Too pale. See it.",
+        "Image on page #7: Checked: confirmed, problem #35",
+    ]
+    assert [
+        (one["occurrence"], one["image_on_page"], one["problem"]) for one in result["answers"]
+    ] == [
+        (7, None, 31),
+        (8, None, 32),
+        (None, 7, 35),
+    ]
+    # A title and suggested notes start with the element's own words.
+    assert lines[-1] == plain.PAGE_TEXT_NOTICE
+    data = _action("page review").as_data(result)
+    assert {"answers[].title", "answers[].notes"} <= set(data["untrusted"]["fields"])
+
+
+@pytest.mark.parametrize(
+    ("action", "fields"),
+    [
+        ("issue show", {"confirmed[].title"}),
+        (
+            "page show",
+            {
+                "occurrences[].review.title",
+                "occurrences[].review.notes",
+                "images[].review.title",
+                "images[].review.notes",
+            },
+        ),
+    ],
+)
+def test_what_a_person_saved_is_named_as_page_text_too(action: str, fields: set[str]) -> None:
+    assert fields <= set(_action(action).page_text)
 
 
 def test_documents_that_were_not_looked_for_are_not_called_none() -> None:

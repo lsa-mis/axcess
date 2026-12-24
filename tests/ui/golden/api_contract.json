@@ -545,6 +545,7 @@
         "why_matters": "string"
       },
       "screen_reader_check": "null",
+      "total_confirmed": "integer",
       "verify_automated": "string",
       "verify_manual": "string",
       "why_matters": "string"
@@ -634,6 +635,7 @@
         "why_matters": "string"
       },
       "screen_reader_check": "null",
+      "total_confirmed": "integer",
       "verify_automated": "string",
       "verify_manual": "string",
       "why_matters": "string"
@@ -730,6 +732,7 @@
         "why_matters": "string"
       },
       "screen_reader_check": "null",
+      "total_confirmed": "integer",
       "verify_automated": "string",
       "verify_manual": "string",
       "why_matters": "string"
@@ -839,6 +842,7 @@
         ],
         "title": "string"
       },
+      "total_confirmed": "integer",
       "verify_automated": "string",
       "verify_manual": "string",
       "why_matters": "string"
@@ -935,6 +939,7 @@
         "why_matters": "string"
       },
       "screen_reader_check": "null",
+      "total_confirmed": "integer",
       "verify_automated": "string",
       "verify_manual": "string",
       "why_matters": "string"
@@ -1031,6 +1036,7 @@
         "why_matters": "string"
       },
       "screen_reader_check": "null",
+      "total_confirmed": "integer",
       "verify_automated": "string",
       "verify_manual": "string",
       "why_matters": "string"

@@ -4014,6 +4014,16 @@
           "title": {"type": "string", "title": "Title"},
           "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
           "updated_at": {"type": "string", "title": "Updated At"},
+          "named": {
+            "items": {"$ref": "#/components/schemas/ReviewedOccurrence"},
+            "type": "array",
+            "title": "Named"
+          },
+          "kept": {
+            "items": {"$ref": "#/components/schemas/ReviewedOccurrence"},
+            "type": "array",
+            "title": "Kept"
+          },
           "changed": {
             "items": {"$ref": "#/components/schemas/ReviewChange"},
             "type": "array",
@@ -4021,9 +4031,9 @@
           }
         },
         "type": "object",
-        "required": ["id", "decision", "notes", "title", "repeat_of", "updated_at", "changed"],
+        "required": ["id", "decision", "notes", "title", "repeat_of", "updated_at", "named", "kept", "changed"],
         "title": "OccurrenceReviewResponse",
-        "description": "The review as stored: notes and title are trimmed and redacted."
+        "description": "The review as stored: notes and title are trimmed and redacted.\n\nThat of the first occurrence the save named. ``named`` has each one's."
       },
       "OpenLink": {
         "properties": {"path": {"type": "string", "title": "Path"}},
@@ -4269,6 +4279,34 @@
         "type": "object",
         "title": "ReviewState",
         "description": "What a review says, but for its notes."
+      },
+      "ReviewedOccurrence": {
+        "properties": {
+          "id": {"type": "integer", "title": "Id"},
+          "decision": {
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
+            "title": "Decision"
+          },
+          "notes": {"type": "string", "title": "Notes"},
+          "title": {"type": "string", "title": "Title"},
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "updated_at": {"type": "string", "title": "Updated At"},
+          "a11y_finding_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "A11Y Finding Id"},
+          "page_image_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Page Image Id"}
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "decision",
+          "notes",
+          "title",
+          "repeat_of",
+          "updated_at",
+          "a11y_finding_id",
+          "page_image_id"
+        ],
+        "title": "ReviewedOccurrence",
+        "description": "The review of one occurrence as it is stored now, and which occurrence that is."
       },
       "RuleCount": {
         "properties": {

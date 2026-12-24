@@ -31,7 +31,12 @@ from audit.occurrence_reviews import (
     save_review,
     set_status,
 )
-from audit.repeat_groups import confirmed_problems, finding_issue_key, load_facts
+from audit.repeat_groups import (
+    confirmed_problems,
+    finding_issue_key,
+    load_facts,
+    to_choose_from,
+)
 from audit.web import issues
 
 MIGRATIONS = Path(__file__).parents[2] / "src/audit/db/migrations"
@@ -193,6 +198,32 @@ def test_another_check_is_one_kind_for_one_message_tag_and_classes(report: _Repo
     assert len(set(report.kinds(first, *others))) == 5
     facts, _images = load_facts(report.conn, report.scan_id, finding_ids=[first])
     assert facts[first].colors is None
+
+
+def test_an_element_cut_off_before_its_classes_is_like_no_other(report: _Report) -> None:
+    """Some checks keep only the start of its code. A guess would offer a footer's
+    link as a repeat of a menu's, ticked."""
+    home, about = report.page("Home"), report.page("About")
+    address = "/" + "x" * 300
+
+    def flag(page_id: int, target: str, code: str) -> int:
+        message = "This element is wider than the page"
+        return report.flag(
+            page_id, "", rule="reflow", message=message, target=target, code=code[:240]
+        )
+
+    menu = flag(home, "nav > a", f'<a href="{address}" class="menu">')
+    footer = flag(home, "footer > a", f'<a href="{address}" class="footer">')
+    assert len(set(report.kinds(menu, footer))) == 2
+    # The same element on the next page is still its kind.
+    assert report.kinds(menu) == report.kinds(
+        flag(about, "nav > a", f'<a href="{address}" class="menu">')
+    )
+    # Classes that come before the cut are known.
+    first, second = (
+        flag(home, target, f'<a class="more" href="{address}">') for target in ("#a", "#b")
+    )
+    assert report.kinds(first) == report.kinds(second)
 
 
 def test_an_alfa_element_is_told_apart_by_what_alfa_recorded(report: _Report) -> None:
@@ -374,13 +405,26 @@ def test_two_results_on_one_element_are_one_problem(report: _Report) -> None:
     assert (problem.title, problem.repeats) == ("Names", {home: 2})
 
 
-def test_a_long_list_keeps_the_latest(report: _Report, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(repeat_groups, "MAX_CONFIRMED_PROBLEMS", 2)
+def test_a_long_list_keeps_the_latest_and_each_one_that_is_repeated(
+    report: _Report, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repeat can always say what it repeats, and what is left out is counted."""
+    monkeypatch.setattr(repeat_groups, "MAX_CONFIRMED_PROBLEMS", 3)
     home = report.page("Home")
-    for words in ("First", "Second", "Third"):
-        report.save(home, [report.flag(home, words)], "report")
-    listed = confirmed_problems(report.conn, report.scan_id, CONTRAST)
-    assert [problem.words for problem in listed] == ["Second", "Third"]
+    for words in ("First", "Second", "Third", "Fourth", "Fifth"):
+        include = [report.flag(home, "Again")] if words == "Second" else []
+        report.save(home, [report.flag(home, words)], "report", include=include)
+
+    problems = confirmed_problems(report.conn, report.scan_id, CONTRAST)
+    assert len(problems) == 5
+    assert [one.words for one in to_choose_from(problems)] == ["Second", "Fourth", "Fifth"]
+    assert to_choose_from(problems[:3]) == problems[:3]
+    detail = issues.get_issue_detail(report.conn, report.scan_id, CONTRAST)
+    assert detail is not None
+    assert (list(detail.confirmed), detail.total_confirmed) == (to_choose_from(problems), 5)
+    # More than the list should hold, and each of them is repeated: none is left out.
+    monkeypatch.setattr(repeat_groups, "MAX_CONFIRMED_PROBLEMS", 0)
+    assert [one.words for one in to_choose_from(problems)] == ["Second"]
 
 
 @pytest.mark.parametrize("state", ["missing", "before 0056"])
@@ -404,6 +448,7 @@ def test_one_yes_can_include_others_as_its_repeats(report: _Report) -> None:
     saved = report.save(home, [first], "report", notes="Too pale.", include=[second, third])
 
     assert (saved.decision, saved.repeat_of, saved.notes) == ("report", None, "Too pale.")
+    assert saved.kept == ()
     assert report.answers() == {
         first: ("report", None),
         second: ("repeat", saved.id),
@@ -462,6 +507,12 @@ def test_an_answer_someone_gave_is_never_overwritten_by_including_it(report: _Re
     assert report.problem(confirmed) == other
     reviews = reviews_for_scan(report.conn, report.scan_id).findings
     assert reviews[noted].notes == "Look at this one again."
+    # The page did not know of these two answers, so it is told.
+    assert {one.a11y_finding_id: one.decision for one in saved.kept} == {
+        confirmed: "report",
+        rejected: "not_a_problem",
+    }
+    assert [one.a11y_finding_id for one in saved.named] == [first]
 
 
 def test_a_repeat_of_no_problem_in_particular_is_still_one(report: _Report) -> None:
@@ -554,6 +605,54 @@ def test_what_cannot_be_saved_changes_nothing(tmp_db: sqlite3.Connection) -> Non
     refused("at most 500 repeats", home, [third], "report", include=many)
     with pytest.raises(ReviewScopeError):
         report.save(home, [third], "report", include=[theirs])
+
+
+def test_a_save_says_how_each_occurrence_it_names_is_stored_now(report: _Report) -> None:
+    """Each confirmed problem has a number of its own, for its repeats to name."""
+    home = report.page("Home")
+    first, second = report.flag(home, "A"), report.flag(home, "B")
+    outside = report.flag(home, "C", rule="region", message="Outside any landmark")
+
+    saved = report.save(home, [second, first], "report", title="Names")
+    assert {one.a11y_finding_id: one.id for one in saved.named} == {
+        first: report.problem(first),
+        second: report.problem(second),
+    }
+    assert {(one.decision, one.title, one.page_image_id) for one in saved.named} == {
+        ("report", "Names", None)
+    }
+    # Given again, in another window: nothing changes, and it still says all of it.
+    again = report.save(home, [first, second], "report")
+    assert (again.changed, {one.id for one in again.named}) == ((), {one.id for one in saved.named})
+    # They can differ: one of another issue type repeats no problem in particular.
+    third = report.flag(home, "D")
+    problem = report.problem(first)
+    saved = report.save(home, [third, outside], "repeat", repeat_of=problem)
+    assert {one.a11y_finding_id: one.repeat_of for one in saved.named} == {
+        third: problem,
+        outside: None,
+    }
+
+
+def test_a_save_reads_no_more_in_a_report_with_more_answers(report: _Report) -> None:
+    """A scan waits while a save runs, and a report can hold thousands of answers."""
+    home = report.page("Home")
+    problem = report.save(home, [report.flag(home, "A")], "report").id
+
+    def steps(occurrence: int) -> int:
+        """How much work SQLite did for one answer."""
+        done: list[None] = []
+        report.conn.set_progress_handler(lambda: done.append(None), 20)
+        try:
+            report.save(home, [occurrence], "repeat", repeat_of=problem)
+        finally:
+            report.conn.set_progress_handler(None, 0)
+        return len(done)
+
+    few = steps(report.flag(home, "B"))
+    for _ in range(200):
+        report.save(home, [report.flag(home, "More")], "report")
+    assert steps(report.flag(home, "C")) < few * 1.5
 
 
 # --- Its title -------------------------------------------------------------------

@@ -137,14 +137,32 @@ class ReviewChange:
 
 
 @dataclass(frozen=True)
-class SavedReview(OccurrenceReview):
-    """The review as stored, and every review in the report that the save changed.
+class ReviewedOccurrence(OccurrenceReview):
+    """The review of one occurrence as it is stored now, and which occurrence that is."""
 
-    That is more than the occurrences it named: those it included as repeats,
-    and the repeats that followed a problem somewhere else, also on other
-    pages. A screen shows what became of them, and can put each one back.
+    a11y_finding_id: int | None
+    page_image_id: int | None
+
+
+@dataclass(frozen=True)
+class SavedReview(OccurrenceReview):
+    """The review as stored: that of the first occurrence the save named.
+
+    ``named`` has one for each of them, changed or not, because they can
+    differ: each confirmed problem has a number of its own, and an answer that
+    was already there, given in another window, changes nothing.
+
+    ``kept`` has those it was asked to include as repeats and left alone: they
+    got an answer somewhere else after the screen that asks had opened.
+
+    ``changed`` has every review in the report that the save changed. That is
+    more than the occurrences it named: those it included as repeats, and the
+    repeats that followed a problem somewhere else, also on other pages. A
+    screen shows what became of them, and can put each one back.
     """
 
+    named: tuple[ReviewedOccurrence, ...] = ()
+    kept: tuple[ReviewedOccurrence, ...] = ()
     changed: tuple[ReviewChange, ...] = ()
 
 
@@ -274,27 +292,36 @@ def save_review(
             a11y_finding_ids=_ids("a11y_finding_id", (*named, *others)),
             page_image_ids=_ids("page_image_id", (*named, *others)),
         )
-        # Notes are saved as a person types, and change nothing else.
-        notes_only = decision == KEEP and title is None
-        before = {} if notes_only else _stored(conn, scan_id)
+        # What this can change, as it is now: the occurrences it is about, and
+        # the repeats of a problem that it takes back. Not the whole report,
+        # which can hold thousands of answers: a scan waits while a save runs.
+        before = _stored(conn, *_reviews_of([*named, *others]))
+        taken_back = [
+            was.id for one, was in before.items() if one in named and was.state.decision == "report"
+        ]
+        if decision in (KEEP, "report"):
+            taken_back = []
+        before |= _stored(
+            conn, "r.repeat_of IN (SELECT value FROM json_each(?))", json.dumps(taken_back)
+        )
         problems: dict[_Occurrence, int] = {}
         if repeat_of is not None:
-            problems = {
-                one: stored.id
-                for one, stored in before.items()
-                if stored.id == repeat_of and stored.state.decision == "report"
-            }
+            repeated = _stored(
+                conn, "r.id = ? AND r.scan_id = ? AND r.decision = 'report'", repeat_of, scan_id
+            )
+            problems = dict.fromkeys(repeated, repeat_of)
             if not problems:
                 raise ReviewError("A repeat must be of a confirmed problem in this report.")
             if not named.isdisjoint(problems):
                 raise ReviewError("A problem cannot be a repeat of itself.")
         _write(conn, scan_id, page_id, named, decision=decision, notes=safe_notes)
         if decision == "report":
-            problems = {one: now.id for one, now in _stored(conn, scan_id).items() if one in named}
+            problems = {one: now.id for one, now in _stored(conn, *_reviews_of(named)).items()}
         included = {
             one for one in others if one not in before or before[one].state.decision is None
         }
         _write(conn, scan_id, page_id, included, decision="repeat", notes=None)
+        kept = set(others) - included
         if decision == "repeat":
             included |= named
         repeats = _same_issue_type(conn, scan_id, problems, included)
@@ -314,23 +341,17 @@ def save_review(
                 a11y_finding_ids=_ids("a11y_finding_id", named),
                 page_image_ids=_ids("page_image_id", named),
             )
-        if decision not in (KEEP, "report"):
-            _move_repeats_on(
-                conn,
-                scan_id,
-                [
-                    stored.id
-                    for one, stored in before.items()
-                    if one in named and stored.state.decision == "report"
-                ],
-            )
-        after = {} if notes_only else _stored(conn, scan_id)
-        # Read one back. What was left as it was can differ from one named
-        # occurrence to the next, and the first one's stands for the save.
-        column, first = min(named)
-        found = _read(conn, f"r.{column} = ?", (first,))
-        review = (found.findings or found.images)[first]
-    return SavedReview(**asdict(review), changed=_changes(before, after))
+        _move_repeats_on(conn, scan_id, taken_back)
+        after = _stored(conn, *_reviews_of({*named, *others, *before}))
+        saved = _read(conn, *_reviews_of(named))
+        left_alone = _read(conn, *_reviews_of(kept))
+    reviews = saved.findings or saved.images
+    return SavedReview(
+        **asdict(reviews[min(reviews)]),
+        named=_each(saved),
+        kept=_each(left_alone),
+        changed=_changes(before, after),
+    )
 
 
 @dataclass(frozen=True)
@@ -338,6 +359,19 @@ class _Stored:
     id: int
     page_id: int
     state: ReviewState
+
+
+def _each(reviews: ScanReviews) -> tuple[ReviewedOccurrence, ...]:
+    return (
+        *(
+            ReviewedOccurrence(**asdict(review), a11y_finding_id=one, page_image_id=None)
+            for one, review in reviews.findings.items()
+        ),
+        *(
+            ReviewedOccurrence(**asdict(review), a11y_finding_id=None, page_image_id=one)
+            for one, review in reviews.images.items()
+        ),
+    )
 
 
 def _changes(
@@ -371,13 +405,28 @@ def _ids(column: str, occurrences: Iterable[_Occurrence]) -> list[int]:
     return sorted(one for of, one in occurrences if of == column)
 
 
-def _stored(conn: sqlite3.Connection, scan_id: int) -> dict[_Occurrence, _Stored]:
-    """Every review of the report, oldest first, by the occurrence it is about."""
+def _reviews_of(occurrences: Collection[_Occurrence]) -> tuple[str, str, str]:
+    """Picks the reviews of these occurrences: a clause on ``r``, and its two values."""
+    return (
+        "r.a11y_finding_id IN (SELECT value FROM json_each(?)) "
+        "OR r.page_image_id IN (SELECT value FROM json_each(?))",
+        json.dumps(_ids("a11y_finding_id", occurrences)),
+        json.dumps(_ids("page_image_id", occurrences)),
+    )
+
+
+def _stored(conn: sqlite3.Connection, where: str, *values: Any) -> dict[_Occurrence, _Stored]:
+    """The reviews that ``where`` picks, oldest first, by the occurrence each is about."""
     stored: dict[_Occurrence, _Stored] = {}
     for row in conn.execute(
-        "SELECT id, page_id, a11y_finding_id, page_image_id, decision, title, repeat_of "
-        "FROM occurrence_reviews WHERE scan_id = ? ORDER BY id",
-        (scan_id,),
+        f"""
+        SELECT r.id, r.page_id, r.a11y_finding_id, r.page_image_id, r.decision, r.title,
+               r.repeat_of
+          FROM occurrence_reviews r
+         WHERE {where}
+         ORDER BY r.id
+        """,  # noqa: S608, a fixed clause
+        values,
     ):
         one: _Occurrence = (
             ("a11y_finding_id", row[2]) if row[2] is not None else ("page_image_id", row[3])
@@ -483,12 +532,15 @@ def _move_repeats_on(conn: sqlite3.Connection, scan_id: int, gone: Collection[in
     are back to "not checked yet", because what they were the same as is not
     there, and a report must not count them.
     """
-    stored = _stored(conn, scan_id)
-    named = {now.state.repeat_of for now in stored.values() if now.state.decision == "repeat"}
-    left = {one: now for one, now in stored.items() if now.id in gone and now.id in named}
+    left = _stored(
+        conn,
+        "r.id IN (SELECT value FROM json_each(?)) AND EXISTS ("
+        "SELECT 1 FROM occurrence_reviews its WHERE its.repeat_of = r.id)",
+        json.dumps(list(gone)),
+    )
     if not left:
         return
-    confirmed = {one: now for one, now in stored.items() if now.state.decision == "report"}
+    confirmed = _stored(conn, "r.scan_id = ? AND r.decision = 'report'", scan_id)
     facts = _facts(conn, scan_id, [*left, *confirmed])
     for problem, was in left.items():
         decision, repeat_of = was.state.decision, was.state.repeat_of
@@ -729,7 +781,7 @@ def reviews_for_page(
     conn: sqlite3.Connection, *, scan_id: int, page_id: int
 ) -> tuple[dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
     """This page's reviews, keyed by rule-check finding id and by page image id."""
-    reviews = _read(conn, "r.scan_id = ? AND r.page_id = ?", (scan_id, page_id))
+    reviews = _read(conn, "r.scan_id = ? AND r.page_id = ?", scan_id, page_id)
     return (
         {one: asdict(review) for one, review in reviews.findings.items()},
         {one: asdict(review) for one, review in reviews.images.items()},
@@ -738,10 +790,10 @@ def reviews_for_page(
 
 def reviews_for_scan(conn: sqlite3.Connection, scan_id: int) -> ScanReviews:
     """Every review of one report, for the counts and exports that need them all."""
-    return _read(conn, "r.scan_id = ?", (scan_id,))
+    return _read(conn, "r.scan_id = ?", scan_id)
 
 
-def _read(conn: sqlite3.Connection, where: str, values: tuple[int, ...]) -> ScanReviews:
+def _read(conn: sqlite3.Connection, where: str, *values: Any) -> ScanReviews:
     """The reviews that ``where`` picks, in the order they were first saved.
 
     A repeat names its problem only while that is a confirmed one. An older

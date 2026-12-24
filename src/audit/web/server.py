@@ -279,7 +279,10 @@ class OccurrenceReviewRequest(BaseModel):
 
 
 class OccurrenceReviewResponse(BaseModel):
-    """The review as stored: notes and title are trimmed and redacted."""
+    """The review as stored: notes and title are trimmed and redacted.
+
+    That of the first occurrence the save named. ``named`` has each one's.
+    """
 
     id: int
     decision: occurrence_reviews.Decision | None
@@ -287,6 +290,10 @@ class OccurrenceReviewResponse(BaseModel):
     title: str
     repeat_of: int | None
     updated_at: str
+    #: Each occurrence that the save named, as it is stored now, changed or not.
+    named: list[occurrence_reviews.ReviewedOccurrence]
+    #: Those it was asked to include that had an answer by then: they keep it.
+    kept: list[occurrence_reviews.ReviewedOccurrence]
     #: Every review in the report that this save changed, the ones it named
     #: included.
     changed: list[occurrence_reviews.ReviewChange]

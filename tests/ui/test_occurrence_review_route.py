@@ -233,6 +233,48 @@ def test_a_problem_its_title_and_its_repeats_on_two_pages(
     assert stored is not None and (stored["decision"], stored["repeat_of"]) == (None, None)
 
 
+def test_a_save_says_how_each_occurrence_is_stored_now(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """Also when nothing changed: another window, or the command, answered first."""
+    db_path, _, scan_id = seeded_db
+    page_id, image_id = _page_and_image(db_path, scan_id)
+    first, second = (_add_finding(db_path, scan_id, page_id, one) for one in ("#a", "#b"))
+    url = f"/api/scans/{scan_id}/pages/{page_id}/review"
+    body = {
+        "a11y_finding_ids": [first, second],
+        "page_image_ids": [image_id],
+        "decision": "report",
+        "notes": "Too pale.",
+    }
+    saved = client.put(url, json=body).json()
+    named = {(one["a11y_finding_id"], one["page_image_id"]): one for one in saved["named"]}
+    assert set(named) == {(first, None), (second, None), (None, image_id)}
+    assert len({one["id"] for one in named.values()}) == 3
+    assert {(one["decision"], one["notes"]) for one in named.values()} == {("report", "Too pale.")}
+    assert saved["id"] == named[(first, None)]["id"]
+    assert len(saved["changed"]) == 3
+
+    again = client.put(url, json=body).json()
+    assert again["changed"] == []
+    assert [one["id"] for one in again["named"]] == [one["id"] for one in saved["named"]]
+
+    # So it does for one to include that has an answer by then, and keeps it.
+    third = _add_finding(db_path, scan_id, page_id, "#c")
+    body = {
+        "a11y_finding_ids": [third],
+        "decision": "report",
+        "repeat_a11y_finding_ids": [first],
+        "repeat_page_image_ids": [image_id],
+    }
+    saved = client.put(url, json=body).json()
+    assert [one["a11y_finding_id"] for one in saved["named"]] == [third]
+    assert [
+        (one["a11y_finding_id"], one["page_image_id"], one["decision"]) for one in saved["kept"]
+    ] == [(first, None, "report"), (None, image_id, "report")]
+    assert len(saved["changed"]) == 1
+
+
 def test_a_repeat_must_name_a_problem_confirmed_in_its_own_report(
     client: TestClient, seeded_db: tuple[Path, Path, int]
 ) -> None:

@@ -49,7 +49,7 @@ from audit.analyzer.markup import base as markup_base
 from audit.labels import DEFAULT_REVIEW_LANES, FINDING_TYPES, PAGE_CHECK_TYPES, FindingType
 from audit.logging import get_logger
 from audit.occurrence_reviews import OccurrenceReview, reviews_for_scan
-from audit.repeat_groups import ConfirmedProblem, confirmed_problems
+from audit.repeat_groups import ConfirmedProblem, confirmed_problems, to_choose_from
 from audit.wcag_version import WcagVersion, stored_wcag_version
 from audit.web import a11y_queries, image_findings_queries
 from audit.web.screen_reader_checks import ScreenReaderCheck, check_for
@@ -212,8 +212,10 @@ class IssueDetail:
     # with verify_manual, which says what you should find.
     screen_reader_check: ScreenReaderCheck | None = None
     # What a person confirmed so far, on every page: what the inspector offers
-    # to choose from for "Yes, but a repeat of …".
+    # to choose from for "Yes, but a repeat of …". A very long list leaves some
+    # out (``to_choose_from``), and the total counts them too.
     confirmed: tuple[ConfirmedProblem, ...] = ()
+    total_confirmed: int = 0
 
 
 @dataclass(frozen=True)
@@ -620,6 +622,7 @@ def detail_for_row(
     description = meta.get("what_happening")
     if description and _is_wcag21_best_practice(row):
         description = _with_wcag21_note(description)
+    confirmed = confirmed_problems(conn, scan_id, row.issue_key)
     return IssueDetail(
         row=row,
         pages=pages,
@@ -652,7 +655,8 @@ def detail_for_row(
         acceptance=meta.get("acceptance") or row.acceptance,
         help_url=help_url,
         screen_reader_check=check_for(meta.get("screen_reader_check")),
-        confirmed=tuple(confirmed_problems(conn, scan_id, row.issue_key)),
+        confirmed=tuple(to_choose_from(confirmed)),
+        total_confirmed=len(confirmed),
     )
 
 

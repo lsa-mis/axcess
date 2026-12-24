@@ -9,7 +9,8 @@ and the LSA audit report must agree on is worked out here, once:
 * :func:`load_facts`: an occurrence's issue type, its kind, its two colors
   when the problem is contrast, and its own words, which name a confirmed
   problem until a person gives it a title.
-* :func:`confirmed_problems`: the list a person chooses from.
+* :func:`confirmed_problems`, and :func:`to_choose_from`: the list a person
+  chooses from.
 
 **The same kind** is a suggestion, never a decision. The inspector offers to
 include elements of the same kind with an answer, and shows which ones before
@@ -19,7 +20,10 @@ anyone presses anything. What counts as the same:
   elements are. One fix in the site's colors usually settles all of them.
 * Any other check: the same message, about the same tag with the same
   classes. The message alone is too loose: on one site, 52 elements "outside
-  any landmark" gave 6 messages for 30 different kinds of element.
+  any landmark" gave 6 messages for 30 different kinds of element. When the
+  scan did not keep all the classes, because the element's code is long, an
+  element is like no other: only the same one, on another page or after a
+  click, is its kind.
 * An image: the same image file.
 
 Words and page titles here are the page's own text, so they are untrusted.
@@ -36,21 +40,14 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from audit.element_words import (
-    element_title,
-    image_title,
-    opening_tag,
-    recorded_attributes,
-    recorded_target,
-)
+from audit.element_words import element_title, image_title, tag_and_classes
 from audit.logging import get_logger
 from audit.web.image_findings_queries import issue_keys_for_images
 
 log = get_logger(__name__)
 
-#: The most confirmed problems of one issue type to choose from. The latest
-#: ones are kept: they are the likeliest to be repeated on the next page.
-MAX_CONFIRMED_PROBLEMS = 200
+#: The most confirmed problems of one issue type to choose from.
+MAX_CONFIRMED_PROBLEMS = 500
 
 #: The text last read in an image (``images i``), for a query's columns.
 TEXT_IN_IMAGE = """(SELECT a.ocr_text FROM analyses a
@@ -167,12 +164,7 @@ def _finding_facts(row: Mapping[str, Any]) -> Facts:
     if colors is not None:
         kind = _kind(key, *colors)
     else:
-        target = recorded_target(selector)
-        if target is None:
-            tag, attributes = opening_tag(snippet)
-        else:
-            tag, attributes = str(target.get("name") or ""), recorded_attributes(target)
-        kind = _kind(key, message, tag.lower(), *sorted(attributes.get("class", "").split()))
+        kind = _kind(key, message, *(tag_and_classes(selector, snippet) or (selector, snippet)))
     return Facts(issue_key=key, kind=kind, colors=colors, words=element_title(selector, snippet))
 
 
@@ -188,8 +180,7 @@ def confirmed_problems(
     """The problems a person confirmed for one issue type of a report, oldest first.
 
     One for each element, as the inspector shows them: the same page, page
-    state, locator and code. An image is one for each place it is in. At most
-    :data:`MAX_CONFIRMED_PROBLEMS`.
+    state, locator and code. An image is one for each place it is in.
 
     Reviews are extra to a report, so a database whose review table is missing
     or out of date (migrations not yet applied) gives none.
@@ -267,4 +258,15 @@ def confirmed_problems(
                 repeats=dict(by_page),
             )
         )
-    return problems[-MAX_CONFIRMED_PROBLEMS:]
+    return problems
+
+
+def to_choose_from(problems: list[ConfirmedProblem]) -> list[ConfirmedProblem]:
+    """These problems, without the oldest when they are more than a list should hold.
+
+    One with repeats always stays: a repeat has to say what it repeats. Of the
+    others the latest stay, the likeliest to be repeated on the next page.
+    """
+    without_repeats = [problem.review_id for problem in problems if not problem.repeats]
+    left_out = set(without_repeats[: max(0, len(problems) - MAX_CONFIRMED_PROBLEMS)])
+    return [problem for problem in problems if problem.review_id not in left_out]

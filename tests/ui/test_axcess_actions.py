@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from support.gguf import gguf
 from typer.main import get_command
 
+from audit import repeat_groups
 from audit.actions import command
 from audit.actions.catalogue import ACTIONS, FILE_BY_WORD, ScanStart
 from audit.actions.client import ActionError, Picture, Problem, Server, run_action
@@ -299,7 +300,10 @@ def test_pages_are_listed_shown_and_reviewed(
         image_on_page=[image],
         notes="Seen",
     )
-    assert f"Occurrence #{occurrence}: Checked: confirmed, problem #{saved['problem']}" in lines
+    problem, another = (one["problem"] for one in saved["answers"])
+    assert problem != another
+    assert f"Occurrence #{occurrence}: Checked: confirmed, problem #{problem}" in lines
+    assert f"Image on page #{image}: Checked: confirmed, problem #{another}" in lines
     shown, _ = _do(client, "page show", report=scan_id, page=number)
     (reviewed,) = [row for row in shown["occurrences"] if row["occurrence"] == occurrence]
     assert (reviewed["review"]["decision"], reviewed["review"]["notes"]) == ("report", "Seen")
@@ -334,7 +338,10 @@ def test_pages_are_listed_shown_and_reviewed(
 
 
 def test_a_repeat_is_of_a_problem_that_the_issue_lists(
-    client: TestClient, seeded_db: tuple[Path, Path, int], occurrence: int
+    client: TestClient,
+    seeded_db: tuple[Path, Path, int],
+    occurrence: int,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The number to give for a repeat is where a person or an agent looks for it."""
     db_path, _, scan_id = seeded_db
@@ -371,12 +378,14 @@ def test_a_repeat_is_of_a_problem_that_the_issue_lists(
             **more,
         )
 
-    problem = review(occurrence, "problem", title="Fields in the form")[0]["problem"]
+    saved, _ = review(occurrence, "problem", title="Fields in the form")
+    problem = saved["answers"][0]["problem"]
     _, lines = review(second, "repeat", repeat_of=problem)
     assert f"Occurrence #{second}: Checked: a repeat of problem #{problem}" in lines
 
     issue, lines = _do(client, "issue show", report=scan_id, issue="axe:label")
     (listed,) = issue["confirmed"]
+    assert issue["total_confirmed"] == 1
     assert (listed["problem"], listed["title"], listed["repeats"]) == (
         problem,
         "Fields in the form",
@@ -402,6 +411,17 @@ def test_a_repeat_is_of_a_problem_that_the_issue_lists(
     with pytest.raises(ActionError, match="confirmed problem in this report") as caught:
         review(second, "repeat", repeat_of=problem)
     assert caught.value.problem == Problem.WRONG_INPUT
+
+    # The server lists only so many. More of them do not come with --limit.
+    for number in (occurrence, second):
+        review(number, "problem")
+    _, lines = _do(client, "issue show", report=scan_id, issue="axe:label", limit=1)
+    assert "Shown: the first 1 of 2 confirmed problems. To see more, add --limit." in lines
+    monkeypatch.setattr(repeat_groups, "MAX_CONFIRMED_PROBLEMS", 1)
+    issue, lines = _do(client, "issue show", report=scan_id, issue="axe:label")
+    assert (issue["total_confirmed"], issue["confirmed_not_listed"]) == (2, 1)
+    assert "Not listed: 1 older problem without repeats" in lines
+    assert not any("confirmed problems. To see more" in line for line in lines)
 
 
 def test_page_code_comes_from_the_saved_copy(

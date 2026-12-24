@@ -1744,25 +1744,32 @@ def _page_code(given: PageCode, answer: Any) -> Any:
 
 
 def _page_review(given: PageReview, answer: Any) -> Any:
-    named = {("a11y_finding_id", number) for number in given.occurrence or []} | {
-        ("page_image_id", number) for number in given.image_on_page or []
-    }
-    followed = [
-        change["after"]["decision"]
-        for change in answer["changed"]
-        if not named & {(name, change[name]) for name in ("a11y_finding_id", "page_image_id")}
-    ]
+    named = {review["id"] for review in answer["named"]}
+    followed = [change["after"] for change in answer["changed"] if change["review_id"] not in named]
+    repeats = [after for after in followed if after["decision"] == "repeat"]
+    moved = [after for after in repeats if after["repeat_of"] is not None]
     return {
         "report": given.report,
         "page_id": given.page,
         "occurrences": given.occurrence or [],
         "images_on_page": given.image_on_page or [],
-        # Named for the input that takes it.
-        "problem": answer["id"] if answer["decision"] == "report" else None,
-        **{name: value for name, value in answer.items() if name not in {"id", "changed"}},
-        # What became of the repeats of a problem that is no longer one.
-        "repeats_moved": followed.count("repeat"),
-        "repeats_to_check_again": followed.count(None),
+        **{name: answer[name] for name in ("decision", "notes", "updated_at")},
+        # One for each of them, because each confirmed problem has a number of
+        # its own, named for the input that takes it.
+        "answers": [
+            {
+                "occurrence": review["a11y_finding_id"],
+                "image_on_page": review["page_image_id"],
+                "problem": review["id"] if review["decision"] == "report" else None,
+                **{name: review[name] for name in ("decision", "notes", "title", "repeat_of")},
+            }
+            for review in answer["named"]
+        ],
+        # What became of the repeats of a problem that is no longer one. Those of
+        # one that became a repeat without a problem (no --repeat-of) have none.
+        "repeats_moved": len(moved),
+        "repeats_without_problem": len(repeats) - len(moved),
+        "repeats_to_check_again": len(followed) - len(repeats),
         "app_address": inspector_address(given.report, given.page),
     }
 
@@ -2041,7 +2048,6 @@ def _issue(given: IssueShow, answer: Any) -> Any:
             _with_address(page, page_address(given.report, page["page_id"]))
             for page in pages[: given.limit]
         ],
-        "total_confirmed": len(answer["confirmed"]),
         "confirmed": [
             {
                 # Named for the input of "page review" that takes it.
@@ -2052,6 +2058,8 @@ def _issue(given: IssueShow, answer: Any) -> Any:
             }
             for problem in answer["confirmed"][: given.limit]
         ],
+        # Those the server leaves out of a very long list, whatever the limit is.
+        "confirmed_not_listed": answer["total_confirmed"] - len(answer["confirmed"]),
         "app_address": issue_address(given.report, given.issue),
     }
 
@@ -2633,6 +2641,8 @@ _NO_AI_HERE = (
 _FILL_SIGN_IN = ("/api/local-sign-ins/current", _the_waiting_one)
 _FILL_GOOGLE_SIGN_IN = ("/api/google-sign-ins/current", _the_waiting_one)
 _SUGGESTION_PAGE_TEXT = ("answer",)
+#: What a person saves in a review. Both boxes start with the element's own words.
+_QUOTES_THE_PAGE = ("notes", "title")
 _NO_DOCUMENT = "Report #{report} has no document #{document}, or there is no such report."
 _NOT_ON_PAGE = "Report #{report} has no document #{document} on page #{page}."
 _REPORT_PAGE_TEXT = ("seed_url", "site_url", "failure_reason", "blocked", "progress")
@@ -2772,6 +2782,7 @@ ACTIONS: tuple[Action[Any], ...] = (
             "row.locations",
             "pages[].page_url",
             "pages[].page_title",
+            "confirmed[].title",
             "confirmed[].words",
             "confirmed[].page_url",
             "confirmed[].page_title",
@@ -2931,9 +2942,11 @@ ACTIONS: tuple[Action[Any], ...] = (
             "occurrences[].failure_summary",
             "occurrences[].revealed_by",
             "occurrences[].revealed_state_key",
+            *(f"occurrences[].review.{name}" for name in _QUOTES_THE_PAGE),
             "images[].src_url_canonical",
             "images[].alt_text",
             "images[].ocr_text",
+            *(f"images[].review.{name}" for name in _QUOTES_THE_PAGE),
         ),
     ),
     Action(
@@ -2972,6 +2985,7 @@ ACTIONS: tuple[Action[Any], ...] = (
         "Nothing was changed.",
         result=_page_review,
         lines=plain.page_review,
+        page_text=("notes", *(f"answers[].{name}" for name in _QUOTES_THE_PAGE)),
     ),
     Action(
         name="page export",

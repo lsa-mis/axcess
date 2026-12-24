@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from itertools import groupby
 from typing import TYPE_CHECKING, Any
 
 from audit.labels import (
@@ -450,7 +451,12 @@ def issue(given: catalogue.IssueShow, result: Any) -> Iterator[str]:
             f"Confirmed problem #{problem['problem']}: “{title}”{repeats}, "
             f"on {text(problem['page_url'])} {problem['app_address']}"
         )
-    yield from _shown(len(result["confirmed"]), result["total_confirmed"], "confirmed problems")
+    not_listed = result["confirmed_not_listed"]
+    yield from _shown(
+        len(result["confirmed"]), result["total_confirmed"] - not_listed, "confirmed problems"
+    )
+    if not_listed:
+        yield f"Not listed: {_count(not_listed, 'older problem')} without repeats"
     if result["confirmed"]:
         which = "--image-on-page" if row["pipeline"] == "image" else "--occurrence"
         yield (
@@ -772,18 +778,24 @@ def page_code(_given: catalogue.PageCode, result: Any) -> Iterator[str]:
 
 
 def page_review(_given: catalogue.PageReview, result: Any) -> Iterator[str]:
-    answer = _answer({**result, "id": result["problem"]})
-    for number in result["occurrences"]:
-        yield f"Occurrence #{number}: {answer}"
-    for number in result["images_on_page"]:
-        yield f"Image on page #{number}: {answer}"
-    if result["notes"]:
-        yield f"Notes: {_one_line(result['notes'])}"
+    # Notes that several share are said once, under the last of them.
+    for notes, alike in groupby(result["answers"], key=lambda one: one["notes"]):
+        for one in alike:
+            what, number = "Occurrence", one["occurrence"]
+            if number is None:
+                what, number = "Image on page", one["image_on_page"]
+            yield f"{what} #{number}: {_answer({**one, 'id': one['problem']})}"
+        if notes:
+            yield f"Notes: {_one_line(notes)}"
     if result["repeats_moved"]:
         yield f"Moved to another problem: {_count(result['repeats_moved'], 'repeat')}"
+    if result["repeats_without_problem"]:
+        yield f"With no problem number now: {_count(result['repeats_without_problem'], 'repeat')}"
     if result["repeats_to_check_again"]:
         yield f"To check again: {_count(result['repeats_to_check_again'], 'repeat')}"
     yield f"In the app: {result['app_address']}"
+    if any(one["notes"] or (one["problem"] and one["title"]) for one in result["answers"]):
+        yield PAGE_TEXT_NOTICE
 
 
 # ---------------------------------------------------------------- documents
