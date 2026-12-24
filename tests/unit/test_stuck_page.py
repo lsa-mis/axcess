@@ -309,6 +309,6 @@ async def test_the_companion_goes_on_after_a_page_given_up() -> None:
 
     stats = await crawler.crawl()
 
-    assert (stats.pages_indexed, stats.pages_failed) == (2, 1)
+    assert (stats.pages_indexed, stats.left_out.pages["page_stopped_answering"]) == (2, 1)
     indexed = CompanionEvent.PAGE_INDEXED
     assert told == [indexed, CompanionEvent.PAGE_GIVEN_UP, indexed]

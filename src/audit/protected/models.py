@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import UTC, datetime
 from enum import Enum, StrEnum
 from typing import Any, Literal
@@ -479,15 +480,17 @@ class ProtectedAuditEvent(BaseModel):
         return value
 
 
-#: A companion takes work only from a service that has this same number. Raise it
-#: for an event that is new in ``CompanionEvent``, because an older service refuses
-#: that event, which ends the scan. Raise it too when an older companion must not
-#: scan any more.
+#: The service gives work only to a companion that sends this same number. Raise it
+#: for an event that is new in ``CompanionEvent`` and for a field that is new in
+#: ``ProtectedPageIndex``, because an older service refuses them, which ends the
+#: scan. Raise it too when an older companion must not scan any more.
 #:
 #: 2 (2026-12-24): the companion leaves out the links that
 #: ``url_policy.link_refusal`` names. One from before opens delete links as the
-#: person who signed in. It does not know this field, so it refuses the work.
-COMPANION_VERSION = 2
+#: person who signed in. It sends no number, so it gets no work.
+#: 3 (2026-12-24): ``PAGE_ERROR``, ``PAGE_NOT_HTML`` and ``ai_unanswered``.
+COMPANION_VERSION = 3
+COMPANION_VERSION_HEADER = "X-Axcess-Companion-Version"
 
 
 class CompanionEvent(Enum):
@@ -521,6 +524,11 @@ class CompanionEvent(Enum):
     PAGE_TOO_LARGE = ("companion.page_skipped", None, {"reason": "rendered_content_too_large"})
     #: It crashed, or did not answer for too long (``crawler.stuck_page``).
     PAGE_GIVEN_UP = ("companion.page_skipped", None, {"reason": "page_stopped_answering"})
+    #: The site answered with an error, such as "not found".
+    PAGE_ERROR = ("companion.page_skipped", None, {"reason": "error_status"})
+    #: A file that the browser shows, such as a PDF. Its address did not name it,
+    #: or the companion would not have opened it (``url_policy.link_refusal``).
+    PAGE_NOT_HTML = ("companion.page_skipped", None, {"reason": "not_html"})
     ALFA_UNAVAILABLE = ("companion.alfa_unavailable", None, {"page": "omitted"})
     AI_NOT_ON_THIS_COMPUTER = ("companion.local_ai_disabled", None, {"reason": "loopback_required"})
     AI_SOCKET_MISSING = ("companion.local_ai_disabled", None, {"reason": "socket_unavailable"})
@@ -534,6 +542,51 @@ class CompanionEvent(Enum):
         self.event_type = event_type
         self.status = status
         self.details = details or {}
+
+    @property
+    def reason(self) -> str | None:
+        return self.details.get("reason")
+
+
+class ProtectedLeftOut(BaseModel):
+    """What a hosted sign-in scan could not check: counts and fixed reasons only.
+
+    The report, its redacted download and the companion's last message say it, in
+    the words of ``audit.labels.left_out_lines``.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    #: Pages that could not be checked, for each reason that an event can give.
+    pages: dict[str, int]
+    #: Pages that were checked, but not by Alfa.
+    pages_without_alfa: int
+    #: Pages whose images were checked without AI help, and why.
+    pages_without_ai: int
+    ai_off_reason: str | None
+    #: Pages with an image about which the AI service gave no usable answer.
+    pages_ai_unanswered: int
+
+    @classmethod
+    def in_one_run(
+        cls, sent: Counter[CompanionEvent], *, ai_unanswered: int = 0
+    ) -> ProtectedLeftOut:
+        """Counted from how often the companion sent each event in one run.
+
+        ``ai_unanswered`` counts the page records that say so.
+        """
+        ai_off = next((e for e in sent if e.event_type == "companion.local_ai_disabled"), None)
+        return cls(
+            pages={
+                str(event.reason): sent[event]
+                for event in CompanionEvent
+                if event.event_type == "companion.page_skipped"
+            },
+            pages_without_alfa=sent[CompanionEvent.ALFA_UNAVAILABLE],
+            pages_without_ai=sent[CompanionEvent.PAGE_INDEXED] if ai_off else 0,
+            ai_off_reason=ai_off.reason if ai_off else None,
+            pages_ai_unanswered=ai_unanswered,
+        )
 
 
 class ProtectedIndexPipeline(StrEnum):
@@ -631,6 +684,8 @@ class ProtectedPageIndex(BaseModel):
     alfa_evaluated: bool = False
     alfa_failed_total: int = Field(default=0, ge=0, le=100_000)
     alfa_cant_tell_total: int = Field(default=0, ge=0, le=100_000)
+    #: The AI service was asked about an image, and gave no usable answer.
+    ai_unanswered: bool = False
     findings: tuple[ProtectedIndexFinding, ...] = Field(default=(), max_length=250)
 
     @field_validator("page_key")

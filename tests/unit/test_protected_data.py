@@ -24,6 +24,7 @@ from audit.protected.crypto import (
 )
 from audit.protected.models import (
     AgentEnrollmentCreate,
+    CompanionEvent,
     DataClassification,
     ProtectedArtifactCreate,
     ProtectedArtifactType,
@@ -48,6 +49,7 @@ from audit.protected.repository import (
     decrypt_protected_artifact,
     destroy_protected_scan_key,
     find_active_protected_scan_by_seed_locator,
+    get_protected_left_out,
     get_protected_scan,
     get_protected_work_spec,
     purge_expired_protected_data,
@@ -1083,6 +1085,7 @@ def test_protected_page_index_is_idempotent_by_opaque_page_key(
         status_code=200,
         axe_evaluated=True,
         axe_violations_total=1,
+        ai_unanswered=True,
         findings=(
             ProtectedIndexFinding(
                 pipeline=ProtectedIndexPipeline.AXE,
@@ -1106,7 +1109,7 @@ def test_protected_page_index_is_idempotent_by_opaque_page_key(
     second_page_id = record_protected_page_index(
         tmp_db,
         scan_id=scan_id,
-        page=page,
+        page=page.model_copy(update={"ai_unanswered": False}),  # The first result stays.
         actor_subject="wolverineid:auditor",
         enrollment_id=claimed.id,
     )
@@ -1125,6 +1128,50 @@ def test_protected_page_index_is_idempotent_by_opaque_page_key(
         )
         == 1
     )
+    assert get_protected_left_out(tmp_db, scan_id=scan_id).pages_ai_unanswered == 1
+
+
+def test_what_two_runs_left_out_counts_each_page_once(tmp_db: sqlite3.Connection) -> None:
+    """After a new sign-in the scan starts over, and comes to the same pages again."""
+    scan_id, _vault = _protected_scan(tmp_db)
+
+    def note(event_type: str, details: dict[str, str]) -> None:
+        record_protected_audit_event(
+            tmp_db,
+            scan_id=scan_id,
+            actor_subject="wolverineid:auditor",
+            event_type=event_type,
+            details=details,
+        )
+
+    first = [
+        CompanionEvent.CRAWL_STARTED,
+        CompanionEvent.AI_SOCKET_MISSING,
+        CompanionEvent.PAGE_INDEXED,
+        CompanionEvent.PAGE_TOO_LARGE,
+        CompanionEvent.PAGE_ERROR,  # In the second run it answers, and is checked.
+    ]
+    second = [
+        CompanionEvent.CRAWL_STARTED,
+        CompanionEvent.PAGE_TOO_LARGE,
+        CompanionEvent.PAGE_INDEXED,
+        CompanionEvent.PAGE_INDEXED,
+    ]
+    for event in first + second:
+        note(event.event_type, event.details)
+    note("companion.page_skipped", {"reason": "of a later version"})
+    # Three pages are saved, and Alfa checked two of them. It was not chosen.
+    tmp_db.execute("UPDATE scans SET page_count = 3, alfa_pages_scanned = 2")
+
+    left_out = get_protected_left_out(tmp_db, scan_id=scan_id)
+    assert {reason: count for reason, count in left_out.pages.items() if count} == {
+        "rendered_content_too_large": 1
+    }
+    assert (left_out.pages_without_ai, left_out.ai_off_reason) == (1, "socket_unavailable")
+    assert left_out.pages_without_alfa == 0
+
+    tmp_db.execute("UPDATE scans SET config_json = json_object('alfa_enabled', json('true'))")
+    assert get_protected_left_out(tmp_db, scan_id=scan_id).pages_without_alfa == 1
 
 
 def _index_finding(criterion: str) -> ProtectedIndexFinding:

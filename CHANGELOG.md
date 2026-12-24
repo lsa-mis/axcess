@@ -754,6 +754,11 @@ merge.
   local AI service, no longer ends the whole scan as failed. The scan goes on
   without it. Axcess keeps a note of the reason, now also for a page that crashed
   or stopped answering.
+- Hosted Axcess behind a sign-in proxy: a report says what its scan could not
+  check, and so do its redacted summary and the helper app's last message. They
+  give the number of pages for each reason, such as a page that is too large,
+  Alfa that could not run, or no AI help. Before, nothing said that a page was
+  missing.
 - Hosted Axcess behind a sign-in proxy: a problem with WCAG 1.4.10, 1.4.12 or
   2.4.11 no longer ends the whole scan as failed. For this, update the helper app
   too. The redacted summary now names 1.4.10 to 1.4.13 and 2.4.11 in its list of

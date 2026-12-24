@@ -333,10 +333,12 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
    compatible aliases for installations that already use the main Axcess CLI.
 
    Install the same version of Axcess on the service and on the auditor's
-   computer. The service sends its `COMPANION_VERSION`
-   (`src/audit/protected/models.py`) with the work, and the companion starts only
-   when its own is the same. So a companion from before 2026-12-24 gets no scan:
-   it would open links that sign out, delete or remove.
+   computer. The companion sends its `COMPANION_VERSION`
+   (`src/audit/protected/models.py`) when it asks for the scan, in the header
+   `X-Axcess-Companion-Version`. The proxy has to pass that header on. The service
+   refuses every other version, before it hands out the scan or holds it for 90
+   seconds. So a companion from before 2026-12-24 gets no scan: it would open links
+   that sign out, delete or remove.
 
 5. Complete the application sign-in and MFA yourself in the visible browser.
    When the browser has returned to an approved application origin, press
@@ -353,10 +355,25 @@ Do not set `AUDIT_PROTECTED_ALLOW_LOCAL_KMS` or
    re-verification, it stops with `authentication_required`, closes the
    session, and requires a new manual sign-in before any continuation.
 
-   A page that is too large, crashes or stops answering does not stop the run:
-   it is skipped. If the local AI service is not on the auditor's computer, the
-   run goes on without AI help. The table `protected_audit_events` keeps the
-   reason, but the report does not show it.
+   The run goes on without a page that is too large, crashes, stops answering,
+   answers with an error, or is a file that the browser shows, such as a PDF at an
+   address that does not name it. It also goes on without Alfa on a page where Alfa
+   cannot run, and without AI help when the auditor's computer has no local AI
+   service. The same goes when that service gives no usable answer about an image:
+   it is not running, does not have the model, takes too long, or answers in another
+   form. The report, its redacted summary and the companion's last message count
+   these pages for each reason. They never name one.
+
+   After a new sign-in the run starts over at the first page and comes to the same
+   pages again. So the report counts the pages that could not be checked in the
+   latest run only, and the companion's last message is about its own run. A page
+   counts once, with its first result, however many addresses lead to it. Only a page
+   that is too large, crashes or stops answering counts for each address, because the
+   companion does not learn where that address led.
+
+   Every other page that does not load counts as an ended sign-in, and stops the
+   run. That includes a file that the browser downloads from an address that does
+   not name it. An address that names a document is not opened at all.
 7. Review the protected report through the proxy-authorized UI. Public list,
    token-only, normal export, diff, MCP/chat, webhook, and external-model paths
    must not be used for protected evidence. After a report is completed and

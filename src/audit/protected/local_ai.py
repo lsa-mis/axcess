@@ -112,7 +112,8 @@ class ProtectedLocalOllama:
         """Return a bounded signal or ``None`` without exposing model errors.
 
         The raw target image and model response never leave this method.  The
-        caller must explicitly discard the image bytes after this call.
+        caller must explicitly discard the image bytes after this call.  The
+        report tells ``None`` as "no usable answer" from the AI service.
         """
         if not image or len(image) > _MAX_IMAGE_BYTES:
             return None
