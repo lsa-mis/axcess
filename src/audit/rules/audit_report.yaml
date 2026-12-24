@@ -8803,8 +8803,8 @@ semantic_criteria:
       you start it again. It is not a problem if nothing else is shown with
       the motion, or if the motion is essential to the activity. Look for other
       motion too. Axcess does not check animations made with CSS, carousels,
-      animated GIFs, or a video further down the page that starts only when you
-      scroll to it.
+      animated GIFs, YouTube or Vimeo videos, or a video further down the page
+      that starts only when you scroll to it.
     verify_automated: >-
       Scan again with Check motion and animation turned on, and see if the
       video or marquee is still found.

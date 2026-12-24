@@ -134,7 +134,7 @@ PAUSE_CONTROL_JS = r"""
   const titleOf = media => labelledBy(media) || squash(media.getAttribute('aria-label')) ||
     squash(media.getAttribute('title'));
   // What a name says besides that: "Pause the" of "Pause the product walkthrough".
-  // The video's own name can hold any word, and be a question ("Why we work here?").
+  // The video's own name can hold any word, and be a question ("Why work here?").
   const besides = (text, media) => {
     const own = titleOf(media).split(/[^\p{L}\p{N}?]+/u).filter(Boolean)
       .map(word => word.replaceAll('?', '\\?')).join('[^\\p{L}\\p{N}?]+');

@@ -596,6 +596,9 @@ no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
   script starts it before anyone presses a key or scrolls.
 - A video of 5 seconds or less is reported only when it repeats. WCAG allows
   movement that stops within 5 seconds.
+- A slideshow can play the videos of all its slides at the same time. Axcess
+  judges only the one in the slide that shows. Look at the other slides
+  yourself.
 - A video with a pause button is not reported. The button must say pause or
   stop, and people must be able to see it and reach it with the Tab key. It
   must be on or beside the video, or linked to it in the page code
@@ -614,7 +617,7 @@ no way to pause it (WCAG 2.2.2). In the app it runs only when you turn on
 - It does not look for flashing. Content that flashes more than three times in
   a second can cause a seizure (WCAG 2.3.1), so check for it yourself.
 - It misses other movement, such as a carousel, an animated picture (GIF), or an
-  embedded YouTube video.
+  embedded YouTube or Vimeo video.
 - It misses a video further down a page that starts only when you scroll to it,
   as most silent ones do. The check looks at the page from its top. Scroll down
   and look for yourself.
