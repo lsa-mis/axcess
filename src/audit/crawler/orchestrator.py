@@ -14,7 +14,6 @@ import asyncio
 import contextlib
 import functools
 import gzip
-import hashlib
 import json
 import sqlite3
 from collections.abc import Callable, Mapping
@@ -2771,7 +2770,7 @@ def _record_page(
     depth: int,
 ) -> int | None:
     title = _extract_title(result.body) if result and result.is_html else None
-    html_hash = hashlib.sha256(result.body).hexdigest() if result and result.body else None
+    html_hash = result.html_hash if result and result.body else None
     # Persist the rendered document so the inspector can open instantly instead
     # of re-launching a browser. Only HTML bodies are kept; non-HTML (a PDF) or
     # over-bound pages leave the column NULL and fall back to on-demand render.
@@ -3183,9 +3182,10 @@ def _fetched_duplicate(ctx: _WorkerContext, url: str, result: FetchResult) -> st
             return landed_on
     if not (result.is_ok and result.is_html and result.body):
         return None
-    digest = hashlib.sha256(result.body).hexdigest()
     key = _loose_key(url)
-    for other in crawl_coverage.pages_with_hash(ctx.conn, scan_id=ctx.scan_id, html_hash=digest):
+    for other in crawl_coverage.pages_with_hash(
+        ctx.conn, scan_id=ctx.scan_id, html_hash=result.html_hash
+    ):
         if other != url and _loose_key(other) == key:
             return other
     return None

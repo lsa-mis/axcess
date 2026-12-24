@@ -8,8 +8,9 @@ made to, raise :class:`FetchError`.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urljoin
@@ -82,6 +83,8 @@ class FetchResult:
     content_type: str
     body: bytes
     retry_after: float | None
+    # Set by ``in_utf_8``, for ``html_hash``: SHA-256 of what the server sent.
+    sent_hash: str | None = None
     axe_violations: tuple[AxeViolation, ...] = field(default=())
     # Whether axe checked this page: True, False when it was asked and failed
     # (the log says why), None when the fetcher does not say (older fakes and
@@ -186,11 +189,27 @@ class FetchResult:
 
     @property
     def is_html(self) -> bool:
-        return _is_html(self.content_type)
+        return self.content_type.split(";", 1)[0].strip().lower() in _HTML_CONTENT_TYPES
 
     @property
     def is_ok(self) -> bool:
         return 200 <= self.status_code < 300
+
+    @property
+    def html_hash(self) -> str:
+        """The same for two addresses that gave the same page.
+
+        Not of a ``body`` put into UTF-8: a scan can be continued that an older
+        version began, and that one stored the hash of what the server sent.
+        """
+        return self.sent_hash or hashlib.sha256(self.body).hexdigest()
+
+    def in_utf_8(self) -> FetchResult:
+        """This answer as a scan keeps it: a page in UTF-8, like the copy a browser gives."""
+        if not self.is_html:
+            return self
+        body = as_utf_8(self.body, self.content_type)
+        return replace(self, body=body, sent_hash=self.html_hash)
 
 
 class StaticFetcher:
@@ -212,14 +231,14 @@ class StaticFetcher:
         except REQUEST_FAILED as exc:
             raise FetchError(f"{url}: {exc}") from exc
 
-        content_type = resp.headers.get("content-type", "")
+        body = resp.content[: self._max_body_bytes]
         return FetchResult(
             url=str(resp.url),
             status_code=resp.status_code,
-            content_type=content_type,
-            body=_body_to_keep(resp.content, content_type, self._max_body_bytes),
+            content_type=resp.headers.get("content-type", ""),
+            body=body,
             retry_after=_parse_retry_after(resp.headers.get("retry-after")),
-        )
+        ).in_utf_8()
 
 
 class PageFetcher(Protocol):
@@ -279,14 +298,14 @@ class AuthenticatedStaticFetcher:
                     except Exception as exc:
                         raise FetchError("redirect left the scan's scope") from exc
                     continue
-                content_type = headers.get("content-type", "")
+                body = (await response.body())[: self._max_body_bytes]
                 return FetchResult(
                     url=current,
                     status_code=status,
-                    content_type=content_type,
-                    body=_body_to_keep(await response.body(), content_type, self._max_body_bytes),
+                    content_type=headers.get("content-type", ""),
+                    body=body,
                     retry_after=_parse_retry_after(headers.get("retry-after")),
-                )
+                ).in_utf_8()
             except FetchError:
                 raise
             except Exception as exc:
@@ -297,16 +316,6 @@ class AuthenticatedStaticFetcher:
                 if response is not None:
                     await response.dispose()
         raise FetchError("too many redirects")
-
-
-def _is_html(content_type: str) -> bool:
-    return content_type.split(";", 1)[0].strip().lower() in _HTML_CONTENT_TYPES
-
-
-def _body_to_keep(content: bytes, content_type: str, limit: int) -> bytes:
-    """A response's first ``limit`` bytes; a page in UTF-8, like the copy a browser gives."""
-    content = content[:limit]
-    return as_utf_8(content, content_type) if _is_html(content_type) else content
 
 
 def _parse_retry_after(raw: str | None) -> float | None:

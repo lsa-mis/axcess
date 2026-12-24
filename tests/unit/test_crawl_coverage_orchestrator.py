@@ -8,6 +8,7 @@ retried page that had been redirected was skipped as a duplicate of itself.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import AsyncIterator
@@ -279,3 +280,19 @@ def test_a_retried_redirect_is_not_a_duplicate_of_its_own_row(
     assert orchestrator._fetched_duplicate(ctx, old, _html(new)) is None
     # Another address redirected to the same page is still a duplicate.
     assert orchestrator._fetched_duplicate(ctx, SEED + "older.html", _html(new)) == old
+
+
+def test_a_page_that_an_older_version_stored_is_known_again(tmp_db: sqlite3.Connection) -> None:
+    """PR #167 review: that version stored the hash of what the server sent. When
+    the scan went on, a page not in UTF-8 was counted again under "/about"."""
+    scan_id = _scan(tmp_db)
+    ctx = _context(tmp_db, scan_id)
+    sent = "<p>caf\u00e9</p>".encode("cp1252")
+    tmp_db.execute(
+        "INSERT INTO pages (scan_id, url_normalized, status_code, render_mode, html_hash) "
+        "VALUES (?, ?, 200, 'static', ?)",
+        (scan_id, SEED + "About", hashlib.sha256(sent).hexdigest()),
+    )
+    again = _html(SEED + "about", sent).in_utf_8()
+    assert again.body == "<p>caf\u00e9</p>".encode()
+    assert orchestrator._fetched_duplicate(ctx, SEED + "about", again) == SEED + "About"
