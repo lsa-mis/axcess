@@ -274,8 +274,7 @@ class IssueLocation:
     # menu, then look at the field" versus "load the page".
     revealed_by: str | None = None
     # Every control to operate, in order, ending with that one. None when the
-    # scan did not save them (``audit.click_paths``). In a redacted export the
-    # names are redacted here, before a reader cuts one, as in ``report``.
+    # scan did not save them (``audit.click_paths``).
     click_path: tuple[str, ...] | None = None
     # The occurrence's own record and review status, for exports that list
     # one row per occurrence (the ITS technical review).

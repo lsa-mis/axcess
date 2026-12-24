@@ -1615,7 +1615,6 @@ _PAGE_OCCURRENCE_FIELDS = (
     "failure_summary",
     "status",
     "revealed_by",
-    "click_path",
     "revealed_state_key",
     "can_suggest",
     "review",
@@ -1647,6 +1646,8 @@ def _page(given: PageShow, answer: Any) -> Any:
             {
                 "occurrence": row["id"],
                 **{name: row[name] for name in _PAGE_OCCURRENCE_FIELDS},
+                # An Axcess older than this command (``--server``) does not send it.
+                "click_path": row.get("click_path"),
                 "has_screenshot": row["screenshot_hash"] is not None,
                 "has_screenshot_before": row["before_screenshot_hash"] is not None,
                 "app_address": occurrence_address(given.report, given.page, row["id"]),

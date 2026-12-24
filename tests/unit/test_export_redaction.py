@@ -699,19 +699,3 @@ def test_redact_evidence_returns_a_redacted_copy_and_keeps_the_locator() -> None
     assert (
         "private_suffix" not in redact_evidence({"target_selector": structured})["target_selector"]
     )
-
-
-def test_redact_evidence_redacts_the_names_of_the_clicked_controls() -> None:
-    """A report cuts a long name, and half an address no longer looks like one."""
-    name = "Email jane.doe@example.com"
-    stored = {"revealed_by": name, "click_path": json.dumps(["Menu", name])}
-
-    copy = redact_evidence(stored)
-
-    assert copy["revealed_by"] == f"Email {REDACTED_EMAIL}"
-    assert json.loads(copy["click_path"]) == ["Menu", f"Email {REDACTED_EMAIL}"]
-    # Shown as the page loads, or in a page state the scan did not save.
-    assert redact_evidence({"revealed_by": None, "click_path": None}) == {
-        "revealed_by": None,
-        "click_path": None,
-    }

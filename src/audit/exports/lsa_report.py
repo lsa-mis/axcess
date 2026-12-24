@@ -181,10 +181,9 @@ Two more decisions of the developer's (asked 2026-12-21):
   list of pages that finished. "About this file" holds the coverage facts,
   and every page where Click-Through stopped early.
 * **Redaction follows the "Remove private details" tick box.** ``redact``
-  here only makes the element descriptions and code, and the names of the
-  clicked controls, come from a redacted copy of the evidence; the caller
-  still runs :func:`audit.exports.redaction.redact_export` over the finished
-  file.
+  here only makes the element descriptions and code come from a redacted copy
+  of the evidence; the caller still runs
+  :func:`audit.exports.redaction.redact_export` over the finished file.
 
 Rules the file keeps, each pinned by ``tests/unit/test_exports_lsa_report.py``:
 
@@ -1242,7 +1241,10 @@ def _how_to_reproduce(issue: _Issue) -> str:
     # One step for each click. Without them a tester loads the page, does not
     # see the element, and reports that the problem cannot be found. With only
     # the last one, that control is not on the page either (2026-12-23).
-    clicks = [f"Click “{click_paths.short_name(name)}”" for name in place.clicks]
+    # Whole names, here and at each place: two controls on a page can begin
+    # with the same 40 letters, as on a real one. Of 751 names in saved
+    # reports, 95% have 74 letters or fewer.
+    clicks = [f"Click “{click_paths.short_name(name, None)}”" for name in place.clicks]
     steps = [f"Open {place.page_url}", *clicks]
     if place.selector not in _WHOLE_PAGE:
         steps.append(f"Find: {_which_element(place)}")
@@ -1300,7 +1302,8 @@ def _image_address(image_url: str | None) -> str:
 
 def _place_lines(place: IssueLocation, *, image: bool) -> list[str]:
     """One place under its page's address: its code, then its element locator."""
-    lines = [f"After clicking {click_paths.chain(place.clicks)}"] if place.clicks else []
+    clicks = click_paths.chain(place.clicks, limit=None)
+    lines = [f"After clicking {clicks}"] if clicks else []
     suggested = [f"{_SUGGESTED_ALT_HEADER}: {place.suggested_alt}"] if place.suggested_alt else []
     if image:
         # An image place is a description Axcess wrote ("Image 2, near the
@@ -2429,7 +2432,7 @@ def _place_values(
         values["Image address"] = _INLINE_SVG_TEXT if raw.startswith(_INLINE_SVG) else raw
         return values
     values["Where it shows"] = (
-        f"{FINDING_TYPE_LABELS['click_through']} {click_paths.chain(place.clicks)}"
+        f"{FINDING_TYPE_LABELS['click_through']} {click_paths.chain(place.clicks, limit=None)}"
         if place.clicks
         else FINDING_TYPE_LABELS["wcag"]
     )
@@ -3078,11 +3081,11 @@ def render_lsa_report(
     this scan only, with the occurrences a person checked as a problem to
     report.
 
-    ``redact`` is for a redacted download: the element descriptions, the
-    element code and the names of the clicked controls are then written from a
-    redacted copy of the evidence (see ``audit_report._locations_for_row``).
-    The caller still runs ``redaction.redact_export`` over the finished file;
-    this flag alone does not make the file redacted.
+    ``redact`` is for a redacted download: the element descriptions and the
+    element code are then written from a redacted copy of the evidence (see
+    ``audit_report._locations_for_row``). The caller still runs
+    ``redaction.redact_export`` over the finished file; this flag alone does
+    not make the file redacted.
 
     ``ui_base_url`` is where this Axcess is served, for each issue type's
     link back to it.

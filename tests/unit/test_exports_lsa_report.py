@@ -1307,13 +1307,12 @@ def test_every_click_to_a_place_is_a_step(tmp_db: sqlite3.Connection, rich: int)
     book = _book(_render(tmp_db, rich))
     issue_id = _issue_id_for(book, "axe:color-contrast")
     row = next(row for row in _overview(book) if row["Notes"].startswith(f"{issue_id} "))
-    # About 40 letters of each name, on one line; the agent's sheet has it whole.
-    cut, formula = "Every course in the department, by name…", f"{_HOSTILE_TITLE[:40]}…"
+    # Whole names: another control on the page can begin with the same words.
     assert row["How to Reproduce"].startswith(
-        f"1. Open https://example.org/about\n\n2. Click “Account”\n\n3. Click “{cut}”\n\n"
-        f"4. Click “{formula}”\n\n5. Find: "
+        f"1. Open https://example.org/about\n\n2. Click “Account”\n\n3. Click “{menu}”\n\n"
+        f"4. Click “{_HOSTILE_TITLE}”\n\n5. Find: "
     )
-    said = f"After clicking “Account” → “{cut}” → “{formula}”"
+    said = f"After clicking “Account” → “{menu}” → “{_HOSTILE_TITLE}”"
     assert f"\n1. {said}\n" in row["Page Link / Locations"]
     [sheet] = [name for name in book.sheetnames if name.startswith(f"{issue_id} ")]
     assert _places(book, sheet)[0]["Where it shows"] == said
@@ -1321,8 +1320,8 @@ def test_every_click_to_a_place_is_a_step(tmp_db: sqlite3.Connection, rich: int)
     assert place["scanned_click_path"] == f"1. Account\n2. {menu}\n3. {_HOSTILE_TITLE}"
 
 
-def test_a_name_is_redacted_before_it_is_cut(tmp_db: sqlite3.Connection, rich: int) -> None:
-    """Half an address no longer looks like one to the pass over the finished file."""
+def test_no_part_of_an_address_stays_in_a_long_name(tmp_db: sqlite3.Connection, rich: int) -> None:
+    """Cut short, an address no longer looks like one to the pass over the finished file."""
     name = "Email jane.doe@literature-science-and-arts.example.com"
     _first_place_after(tmp_db, rich, ("Contacts", name, "Send"))
     redacted = redact_export(_render(tmp_db, rich, redact=True), export_format="xlsx")

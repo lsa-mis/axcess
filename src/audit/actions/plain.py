@@ -467,8 +467,11 @@ def occurrence_list(given: catalogue.OccurrenceList, result: Any) -> Iterator[st
 
 
 def _after_clicks(row: dict[str, Any]) -> str:
-    """What to click to see an occurrence, in order. Empty if the page shows it as it loads."""
-    clicks = row["click_path"] or [row["revealed_by"]]
+    """What to click to see an occurrence, in order. Empty if the page shows it as it loads.
+
+    An Axcess older than this command (``--server``) sends the last control only.
+    """
+    clicks = row.get("click_path") or [row["revealed_by"]]
     if len(clicks) > 1:
         return f", after clicking {_clicks(clicks)}"
     return f", after clicking {text(clicks[0])}" if clicks[0] else ""

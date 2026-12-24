@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from audit import click_paths, evaluation
-from audit.actions import plain
+from audit.actions import catalogue, plain
 from audit.analyzer.interaction.base import StateCapture
 from audit.db import repo
 from audit.exports.audit_report import render_audit_report
@@ -206,6 +206,22 @@ def test_the_app_and_the_command_get_every_click(tmp_db: sqlite3.Connection, sca
             saved = clicks if element not in _NOT_SAVED and clicks else None
             assert places[element]["click_path"] == saved
         assert {place: plain._after_clicks(places[place]) for place in said} == said
+
+
+def test_the_command_reads_an_older_axcess(tmp_db: sqlite3.Connection, scan_id: int) -> None:
+    """``--server`` can reach one that sends the last control only."""
+    [page] = tmp_db.execute("SELECT id FROM pages").fetchone()
+    evidence = evaluation.get_page_evidence(tmp_db, scan_id=scan_id, page_id=page)
+    assert evidence is not None
+    listed = a11y_queries.findings_for_sc(tmp_db, scan_id, "4.1.2")
+    for row in (*evidence["a11y_findings"], *listed):
+        del row["click_path"]
+    shown = catalogue._page(catalogue.PageShow(report=scan_id, page=page), evidence)
+    assert {row["click_path"] for row in shown["occurrences"]} == {None}
+    for rows in (shown["occurrences"], listed):
+        said = {row["target_selector"]: plain._after_clicks(row) for row in rows}
+        assert said["#three"] == ", after clicking Filter"
+        assert said["#at-load"] == ""
 
 
 def test_a_database_from_before_page_states_still_exports(
