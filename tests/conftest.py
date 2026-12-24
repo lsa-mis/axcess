@@ -13,6 +13,9 @@ import pytest
 
 from audit.db.schema import connect
 
+# ``--part 2/4`` runs one part of the tests. CI splits the browser tests with it.
+pytest_plugins = ("support.parts",)
+
 TESTS_DIR = Path(__file__).resolve().parent
 MIGRATIONS_DIR = TESTS_DIR.parent / "src" / "audit" / "db" / "migrations"
 
