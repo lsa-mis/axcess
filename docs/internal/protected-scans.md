@@ -431,6 +431,13 @@ The companion takes an anchor such as `#contact` off every page address before i
 checks it, and never keeps it, because a sign-in can leave a token there. A route
 such as `#/projects` stays: it is a page of its own.
 
+A parameter such as `state`, `code`, `session`, `key` or `ticket` can hold a secret
+too, or just a filter, as in `/courses?state=MI`. The companion cannot tell. It
+keeps the address of such a page without the parameter, and goes on. If the sign-in
+ended on such a page, the crawl starts there, also without it. A link to such an
+address is not followed, and the report does not say so. A page whose own code moves
+the browser to one still stops the run as failed.
+
 Downloads, service workers, and WebSockets are blocked in both phases. Popups
 are kept during sign-in, because single sign-on often opens one, and closed
 once scanning starts. This is risk reduction, not proof of non-destructive

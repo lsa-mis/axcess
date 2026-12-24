@@ -163,6 +163,22 @@ def test_a_hosted_sign_in_scan_starts_on_a_page_without_its_anchor(page: str, an
     assert _hosted_scan(f"{COURSE}{page}#{anchor}")._entry_url == f"{COURSE}{page}"
 
 
+@pytest.mark.parametrize(
+    ("landed_on", "start"),
+    [
+        ("reports?ticket=ST-1", "reports"),
+        ("reports?code=a1&page=2&state=b2", "reports?page=2"),
+        ("logout?ticket=ST-1", ""),
+    ],
+)
+def test_a_hosted_sign_in_scan_starts_on_a_page_without_its_ticket(
+    landed_on: str, start: str
+) -> None:
+    """Its browser may not ask for an address with one. So every try ended before
+    the first page, and the auditor was asked to sign in again."""
+    assert _hosted_scan(f"{COURSE}{landed_on}")._entry_url == f"{COURSE}{start}"
+
+
 def test_the_service_can_add_to_what_a_hosted_scan_leaves_out_but_not_take_away() -> None:
     page = _links("archive/7", "admin/users", "logout", "reports")
 

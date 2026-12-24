@@ -744,6 +744,12 @@ merge.
 - Hosted Axcess behind a sign-in proxy: a page that adds an anchor to its own
   address, such as `#overview` on a page with tabs, no longer ends the whole scan as
   failed. Links with an anchor, such as `help#contact`, are now followed too.
+- Hosted Axcess behind a sign-in proxy: a page whose address has a parameter such as
+  `state`, `session` or `key`, as in `courses?state=MI`, no longer ends the whole scan
+  as failed. If the sign-in ends on such a page, for example one with `?ticket=`, the
+  scan now starts there. Before, it asked for a new sign-in every time. Links to such
+  addresses are still not followed, because a sign-in can put secrets there, and a page
+  whose own script loads one still ends the scan.
 - Hosted Axcess behind a sign-in proxy: one page that is too large, or a missing
   local AI service, no longer ends the whole scan as failed. The scan goes on
   without it. Axcess keeps a note of the reason, now also for a page that crashed

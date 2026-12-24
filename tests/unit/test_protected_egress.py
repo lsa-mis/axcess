@@ -11,6 +11,7 @@ from audit.protected.egress import (
     EgressViolation,
     ProtectedEgressPolicy,
     redact_url,
+    without_secrets,
 )
 
 
@@ -123,6 +124,31 @@ def test_browser_routes_do_not_relax_secret_checks(suffix: str) -> None:
     policy = ProtectedEgressPolicy(["https://app.example.edu"], resolver=_public_resolver)
     with pytest.raises(EgressViolation):
         policy.validate_page_url(f"https://app.example.edu/{suffix}")
+
+
+@pytest.mark.parametrize(
+    ("address", "kept"),
+    [
+        ("courses?state=MI", "courses"),
+        ("courses?dept=cs&state=MI&page=2", "courses?dept=cs&page=2"),
+        ("home?ticket=ST-1&", "home"),
+        ("?continue=/;SAMLResponse=secret", "?continue=/"),
+        ("?access%255Ftoken=secret&tab=1", "?tab=1"),
+        ("#/courses?state=MI", "#/courses"),
+        ("?key=1#!/courses?session=fall&page=2", "#!/courses?page=2"),
+    ],
+)
+def test_the_rest_of_an_address_with_a_secret_can_be_kept(address: str, kept: str) -> None:
+    policy = ProtectedEgressPolicy(["https://app.example.edu"], resolver=_public_resolver)
+    site = "https://app.example.edu/"
+
+    with pytest.raises(EgressViolation, match="sensitive_query_parameter"):
+        policy.validate_page_url(site + address)
+    assert without_secrets(site + address) == site + kept
+    assert policy.validate_page_url(site + kept).url == site + kept
+    # Nothing else is changed, or let through.
+    assert without_secrets(site + kept) == site + kept
+    assert without_secrets("http://a@b/?q=%00;x=a+b&&y") == "http://a@b/?q=%00;x=a+b&&y"
 
 
 def test_browser_routes_still_require_approved_origin_and_public_dns() -> None:

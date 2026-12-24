@@ -597,6 +597,30 @@ def split_safe_page_url(value: str) -> tuple[str, str]:
     return document, fragment
 
 
+def without_secrets(url: str) -> str:
+    """The address without the parameters that this policy takes for secrets.
+
+    ``state`` can belong to a sign-in, and just as well to a filter, as in
+    ``/courses?state=MI``. A scan whose browser is on such a page keeps the rest
+    of the address, and goes on. The policy still has to check that rest.
+
+    Not for a link: what is left of it can be another page, one that the site
+    itself does not link to.
+    """
+    document, hash_mark, route = url.partition("#")
+    return _without_secrets(document) + hash_mark + _without_secrets(route)
+
+
+def _without_secrets(address: str) -> str:
+    path, _, query = address.partition("?")
+    parameters = _PARAMETER_SEPARATOR.split(query)
+    kept = [parameter for parameter in parameters if not _names_a_secret(parameter)]
+    if len(kept) == len(parameters):
+        return address
+    rest = "&".join(kept)
+    return f"{path}?{rest}" if rest else path
+
+
 def _parse_request_url(value: str, *, allow_sensitive_query: bool = False) -> _ParsedUrl:
     return _parse_url(
         value,
@@ -671,25 +695,29 @@ def _valid_dns_name(host: str) -> bool:
     )
 
 
+# Treat both '&' and legacy ';' separators as parameters.  ``parse_qsl``
+# no longer recognizes ';' by default, which could otherwise hide a token
+# key in a URL accepted by older target infrastructure.
+_PARAMETER_SEPARATOR = re.compile(r"[&;]")
+
+
 def _reject_unsafe_query(query: str) -> None:
-    # Treat both '&' and legacy ';' separators as parameters.  ``parse_qsl``
-    # no longer recognizes ';' by default, which could otherwise hide a token
-    # key in a URL accepted by older target infrastructure.
-    for part in re.split(r"[&;]", query):
-        raw_key = part.split("=", 1)[0]
-        key = _bounded_unquote_plus(raw_key)
-        if _contains_control_characters(key):
+    for parameter in _PARAMETER_SEPARATOR.split(query):
+        if _contains_control_characters(_parameter_name(parameter)):
             raise EgressViolation("invalid_url")
-        normalized = re.sub(r"[-_.\s]", "", key).casefold()
-        if (
-            normalized in _NORMALIZED_SENSITIVE_QUERY_KEYS
-            or normalized.endswith("token")
-            or normalized.endswith("secret")
-            or normalized.endswith("password")
-            or normalized.endswith("credential")
-            or normalized.endswith("assertion")
-        ):
+        if _names_a_secret(parameter):
             raise EgressViolation("sensitive_query_parameter")
+
+
+def _parameter_name(parameter: str) -> str:
+    return _bounded_unquote_plus(parameter.split("=", 1)[0])
+
+
+def _names_a_secret(parameter: str) -> bool:
+    normalized = re.sub(r"[-_.\s]", "", _parameter_name(parameter)).casefold()
+    return normalized in _NORMALIZED_SENSITIVE_QUERY_KEYS or normalized.endswith(
+        ("token", "secret", "password", "credential", "assertion")
+    )
 
 
 def _reject_decoded_control_characters(*components: str) -> None:
