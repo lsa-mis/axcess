@@ -4248,7 +4248,7 @@
             "title": "Kept"
           },
           "changed": {
-            "items": {"$ref": "#/components/schemas/ReviewChange"},
+            "items": {"$ref": "#/components/schemas/ReviewChange-Output"},
             "type": "array",
             "title": "Changed"
           },
@@ -4505,14 +4505,40 @@
         "required": ["id", "seed_url", "started_at"],
         "title": "ReportIdentity"
       },
-      "ReviewChange": {
+      "ReviewChange-Input": {
         "properties": {
           "review_id": {"type": "integer", "title": "Review Id"},
           "page_id": {"type": "integer", "title": "Page Id"},
           "a11y_finding_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "A11Y Finding Id"},
           "page_image_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Page Image Id"},
-          "before": {"$ref": "#/components/schemas/ReviewState"},
-          "after": {"$ref": "#/components/schemas/ReviewState"},
+          "before": {"$ref": "#/components/schemas/ReviewState-Input"},
+          "after": {"$ref": "#/components/schemas/ReviewState-Input"},
+          "answer_id": {"type": "string", "title": "Answer Id"},
+          "status_change_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Status Change Id"}
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "review_id",
+          "page_id",
+          "a11y_finding_id",
+          "page_image_id",
+          "before",
+          "after",
+          "answer_id",
+          "status_change_id"
+        ],
+        "title": "ReviewChange",
+        "description": "What one save did to one occurrence's review."
+      },
+      "ReviewChange-Output": {
+        "properties": {
+          "review_id": {"type": "integer", "title": "Review Id"},
+          "page_id": {"type": "integer", "title": "Page Id"},
+          "a11y_finding_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "A11Y Finding Id"},
+          "page_image_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Page Image Id"},
+          "before": {"$ref": "#/components/schemas/ReviewState-Output"},
+          "after": {"$ref": "#/components/schemas/ReviewState-Output"},
           "answer_id": {"type": "string", "title": "Answer Id"},
           "status_change_id": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Status Change Id"}
         },
@@ -4530,7 +4556,22 @@
         "title": "ReviewChange",
         "description": "What one save did to one occurrence's review."
       },
-      "ReviewState": {
+      "ReviewState-Input": {
+        "properties": {
+          "decision": {
+            "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
+            "title": "Decision"
+          },
+          "title": {"type": "string", "title": "Title", "default": ""},
+          "repeat_of": {"anyOf": [{"type": "integer"}, {"type": "null"}], "title": "Repeat Of"},
+          "notes": {"type": "string", "title": "Notes", "default": ""}
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ReviewState",
+        "description": "What a review says."
+      },
+      "ReviewState-Output": {
         "properties": {
           "decision": {
             "anyOf": [{"type": "string", "enum": ["report", "repeat", "not_a_problem"]}, {"type": "null"}],
@@ -5108,7 +5149,7 @@
       "UndoReviewRequest": {
         "properties": {
           "changed": {
-            "items": {"$ref": "#/components/schemas/ReviewChange"},
+            "items": {"$ref": "#/components/schemas/ReviewChange-Input"},
             "type": "array",
             "title": "Changed"
           }
@@ -5122,7 +5163,7 @@
       "UndoReviewResponse": {
         "properties": {
           "changed": {
-            "items": {"$ref": "#/components/schemas/ReviewChange"},
+            "items": {"$ref": "#/components/schemas/ReviewChange-Output"},
             "type": "array",
             "title": "Changed"
           },
