@@ -363,3 +363,56 @@ def test_a_recorded_locator_is_kept_whole_and_its_value_redacted_elsewhere(
     if fmt in {"json", "jira"}:
         # These two print the element code, so the check above means something.
         assert full_text.count(_OWNER) > full_text.count(locator)
+
+
+def test_the_its_review_redacts_before_it_makes_a_test_name(
+    client: TestClient, seeded_db: tuple[Path, Path, int]
+) -> None:
+    """A Test name cuts a control's name, and half an address no longer looks like one.
+
+    Two Test names can also be the same once an address is taken out of them,
+    and a row would not say which page it is on.
+    """
+    db_path, _, scan_id = seeded_db
+    control = "Email jane.doe@literature-science-and-arts.example.com"
+    for rule_id in ("at-load", "after-clicks", "other-page"):
+        _seed_finding(
+            db_path, scan_id, rule_id=rule_id, selector=f"#{rule_id}", html_snippet="<input>"
+        )
+    with sqlite3.connect(db_path) as conn:
+        [home], [about] = conn.execute(
+            "SELECT id FROM pages WHERE scan_id = ? ORDER BY id", (scan_id,)
+        ).fetchall()
+        conn.execute("UPDATE pages SET title = 'jane.doe@example.com' WHERE id = ?", (home,))
+        conn.execute("UPDATE pages SET title = 'bob@example.com' WHERE id = ?", (about,))
+        conn.execute(
+            "UPDATE page_a11y_findings SET page_id = ? WHERE rule_id = 'other-page'", (about,)
+        )
+        conn.execute(
+            "UPDATE page_a11y_findings SET revealed_by = ?, revealed_state_key = 'opened' "
+            "WHERE rule_id = 'after-clicks'",
+            (control,),
+        )
+        conn.execute(
+            "INSERT INTO page_dom_states (page_id, scan_id, state_key, revealed_by, path_labels, "
+            "dom) VALUES (?, ?, 'opened', ?, ?, ?)",
+            (home, scan_id, control, json.dumps(["Menu", control]), b"x"),
+        )
+
+    def download(**redact: str) -> tuple[str, list[str]]:
+        response = client.get(
+            f"/api/scans/{scan_id}/export/its", params={"draft": "acknowledged", **redact}
+        )
+        assert response.status_code == 200, response.text
+        plan = load_workbook(io.BytesIO(response.content))["Test Plan"]
+        return _text_of("xlsx", response.content), [plan[f"A{row}"].value for row in range(5, 8)]
+
+    # The seed reaches the name that is cut, so the checks below mean something.
+    assert "jane.doe@literature" in download()[0]
+    text, names = download(redact="true")
+    assert "jane.doe" not in text
+    assert names == [
+        "[redacted email]",
+        "[redacted email], after clicking “Menu” → “Email [redacted email]”",
+        "[redacted email] (/about)",
+    ]

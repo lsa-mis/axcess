@@ -132,6 +132,7 @@ from audit import click_paths, coverage_matrix, evaluation
 from audit.exports.audit_report import plain_text
 from audit.exports.collector import ExportScan
 from audit.exports.dates import long_date
+from audit.exports.redaction import redact_field, redact_url
 from audit.labels import CHECK_LABEL
 from audit.logging import get_logger
 from audit.web import issues
@@ -506,7 +507,7 @@ def _in_batches(ids: list[int], size: int = 500) -> list[list[int]]:
     return [ids[start : start + size] for start in range(0, len(ids), size)]
 
 
-def _collect_rows(conn: sqlite3.Connection, scan_id: int) -> list[_Row]:
+def _collect_rows(conn: sqlite3.Connection, scan_id: int, *, redact: bool = False) -> list[_Row]:
     """One row per element a person reported, in the app's priority order.
 
     Occurrences are grouped into elements the way the inspector outlines
@@ -559,6 +560,9 @@ def _collect_rows(conn: sqlite3.Connection, scan_id: int) -> list[_Row]:
             a11y_issue = by_a11y.get(int(r[0]))
             # A page state the scan did not save is not a place of its own.
             clicks = click_paths.known(click_paths.read(r[6]), r[5]) if r[6] is not None else ()
+            if redact:
+                # Before ``chain`` cuts them: half an address no longer looks like one.
+                clicks = tuple(redact_field(name) for name in clicks)
             a11y_place = place(int(r[1]), r[2], click_paths.chain(clicks))
             if a11y_issue is None or a11y_place is None:
                 continue
@@ -610,13 +614,20 @@ def _collect_rows(conn: sqlite3.Connection, scan_id: int) -> list[_Row]:
     return [_Row(issue=row, place=where, notes=notes) for row, where, notes, _ in ordered]
 
 
-def _test_names(places: list[_Place]) -> dict[tuple[int, str | None], str]:
-    """A unique Test name per place: the page's title, then the clicks to the state."""
+def _test_names(places: list[_Place], *, redact: bool) -> dict[tuple[int, str | None], str]:
+    """A unique Test name per place: the page's title, then the clicks to the state.
+
+    With ``redact``, titles and paths are redacted first. Two of them can be the
+    same once an address is taken out, and a row would not say which page it is on.
+    """
     taken: set[str] = set()
     names: dict[tuple[int, str | None], str] = {}
     for where in places:
         path = urlsplit(where.url).path or "/"
-        base = " ".join(str(where.title or "").split()) or path
+        title = " ".join(str(where.title or "").split())
+        if redact:
+            title, path = redact_field(title), redact_url(path)
+        base = title or path
         if where.click_chain:
             base = f"{base}, after clicking {where.click_chain}"
         name = base
@@ -1123,12 +1134,18 @@ def _fill_summary(
     )
 
 
-def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection) -> bytes:
+def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection, redact: bool = False) -> bytes:
     """Fill the U-M ITS Technical Review template from ``scan``; return .xlsx bytes.
 
     ``conn`` is required: the rows are the elements a person reported in the
     page inspector, matched to the issues of the same ``issues.list_issues()``
     projection the app's Issues table shows.
+
+    ``redact`` is for a redacted download: page titles, paths and the names of
+    the clicked controls are then redacted before they are cut or made into a
+    Test name. The caller still runs
+    :func:`audit.exports.redaction.redact_export` over the finished file; this
+    flag alone does not make the file redacted.
     """
     source = resources.files(_TEMPLATE_PACKAGE).joinpath(*_TEMPLATE_PATH)
     # rich_text keeps the template's formatted words (the bold headings and
@@ -1138,9 +1155,9 @@ def render_its_review(scan: ExportScan, *, conn: sqlite3.Connection) -> bytes:
 
     scan_day = _scan_date(scan)
     scan_date = _human_date(scan_day)
-    rows = _collect_rows(conn, scan.id)
+    rows = _collect_rows(conn, scan.id, redact=redact)
     places = _places(rows)
-    names = _test_names(places)
+    names = _test_names(places, redact=redact)
 
     _fill_coversheet(wb[_COVER], scan, scan_day, evaluation.get_evaluation(conn, scan.id), rows)
     _fix_test_plan_note(wb[_PLAN])

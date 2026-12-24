@@ -472,6 +472,8 @@ merge.
 - Excel exports with **Remove private details**: text from a page that
   starts with "=" stays text. Before, a spreadsheet program could run it
   as a formula.
+- Excel exports with **Remove private details**: a long button name no longer
+  keeps the first half of an email address or a number.
 - ITS technical review: a page whose title or address has a character
   Excel cannot hold no longer makes the download fail.
 - Written report: a result of the form error check now shows the right
