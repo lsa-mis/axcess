@@ -405,6 +405,12 @@ merge.
 
 ### Fixed
 
+- A page that crashes its browser tab, or whose own script never ends, no
+  longer keeps a scan running for ever, in any kind of scan. Axcess closes
+  the tab and goes on: a page that crashed is tried again in a new tab, and
+  one that did not answer for 3 minutes is read without a browser, with the
+  reason in the log. In a sign-in scan, which cannot read it that way, it is
+  listed as not loaded.
 - Reports: the table's columns keep their widths from one page of sites to
   the next. They moved by up to 35px when a page had a longer address or a
   different rule check. The table also no longer has a scroll bar of its

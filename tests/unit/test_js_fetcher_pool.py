@@ -60,10 +60,18 @@ class _Page:
     async def close(self) -> None:
         self.closed = True
 
+    def is_closed(self) -> bool:
+        return self.closed
+
 
 @dataclass
 class _Context:
     new_page_calls: int = 0
+    #: None to watch: a tab's own watch has its own tests (test_tab_watch).
+    pages: tuple[_Page, ...] = ()
+
+    def on(self, event: str, listener: Any) -> None:
+        assert event in {"page", "close"}
 
     async def new_page(self) -> _Page:
         self.new_page_calls += 1

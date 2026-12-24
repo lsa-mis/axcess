@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 
-from audit.crawler import bot_check_pause, js_fetcher, live_progress
+from audit.crawler import bot_check_pause, js_fetcher, live_progress, tab_watch
 from audit.crawler.orchestrator import CrawlConfig, CrawlSummary, run_crawl
 
 PAGES = 6
@@ -40,6 +40,8 @@ class _Site:
     #: Paths that show the bot check until the browser has its cookie.
     checked: Callable[[str], bool] = lambda path: False
     script: str = ""
+    #: Scripts of single pages, by path.
+    scripts: dict[str, str] = field(default_factory=dict)
     #: Each page asked for by the browser, and whether it had the cookie.
     asked: list[tuple[str, bool]] = field(default_factory=list)
 
@@ -62,10 +64,11 @@ def site() -> Iterator[_Site]:
                     status, body = 403, _CHECK
                 else:
                     links = "".join(f'<a href="/p{n}">Page {n}</a> ' for n in range(PAGES))
+                    script = state.script + state.scripts.get(self.path, "")
                     status = 200
                     body = (
                         f"<!doctype html><html lang=en><title>Page {self.path}</title>"
-                        f"<main><h1>Page</h1>{links}</main>{state.script}</html>"
+                        f"<main><h1>Page</h1>{links}</main>{script}</html>"
                     )
             data = body.encode()
             self.send_response(status)
@@ -270,3 +273,85 @@ def test_a_scan_with_no_window_does_not_wait_for_a_person(
 
     assert summary.status == "completed"
     assert set(_saved(tmp_db).values()) == {(403, "bot_check")}
+
+
+def _titles(db: sqlite3.Connection) -> dict[str, str]:
+    return {
+        row["url_normalized"].rsplit("/", 1)[1]: row["title"]
+        for row in db.execute("SELECT url_normalized, title FROM pages")
+    }
+
+
+def _own_titles() -> dict[str, str]:
+    return {name: f"Page /{name}" for name in ["", *(f"p{n}" for n in range(PAGES))]}
+
+
+def test_closing_only_the_checks_tab_does_not_cost_its_page(
+    tmp_db: sqlite3.Connection, site: _Site, browsers: list[Any]
+) -> None:
+    """Its page is loaded in another tab, not saved as blocked."""
+    site.checked = lambda path: path != "/"
+    closed: list[str] = []
+
+    async def person(scan_id: int) -> None:
+        wait = live_progress.bot_check(scan_id)
+        assert wait is not None
+        (context,) = browsers[0].contexts
+        page = next(tab for tab in context.pages if tab.url == wait["url"])
+        if not closed:
+            closed.append(wait["url"])
+            await page.close()
+        else:
+            await page.get_by_role("button", name="I am human").click()
+
+    summary = _scan(tmp_db, site, minimized=False, person=person)
+
+    assert closed
+    assert summary.status == "completed"
+    assert set(_saved(tmp_db).values()) == {(200, None)}
+    assert _titles(tmp_db) == _own_titles()
+
+
+@pytest.mark.parametrize("minimized", [False, True])
+def test_a_crashed_tab_does_not_hang_the_scan(
+    tmp_db: sqlite3.Connection, site: _Site, browsers: list[Any], minimized: bool
+) -> None:
+    crashed: list[str] = []
+    capture = js_fetcher.capture_styles
+
+    async def crash_first(page: Any, *args: Any, **kwargs: Any) -> Any:
+        if not crashed and page.url.endswith("/p1"):
+            crashed.append(page.url)
+            session = await page.context.new_cdp_session(page)
+            crash = asyncio.ensure_future(session.send("Page.crash"))
+            crash.add_done_callback(lambda done: done.exception())
+            # What a check waits for when its tab dies: no answer ever comes.
+            await page.evaluate("new Promise(() => {})")
+        return await capture(page, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(js_fetcher, "capture_styles", crash_first)
+        summary = _scan(tmp_db, site, minimized=minimized)
+
+    assert crashed
+    assert summary.status == "completed"
+    assert set(_saved(tmp_db).values()) == {(200, None)}
+    assert _titles(tmp_db) == _own_titles()
+
+
+def test_a_page_whose_script_never_ends_does_not_hang_the_scan(
+    tmp_db: sqlite3.Connection,
+    site: _Site,
+    browsers: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tab_watch, "ASK_EVERY_SECONDS", 0.5)
+    monkeypatch.setattr(tab_watch, "SILENT_SECONDS", 3.0)
+    site.scripts["/p1"] = "<script>setTimeout(() => { while (true); }, 300)</script>"
+
+    summary = _scan(tmp_db, site, minimized=False)
+
+    assert summary.status == "completed"
+    # Read without a browser, and only once: its script would freeze it again.
+    assert _titles(tmp_db) == _own_titles()
+    assert sum(path == "/p1" for path, _human in site.asked) == 2

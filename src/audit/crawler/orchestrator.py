@@ -61,7 +61,7 @@ from audit.crawler import live_progress, load_problems, url_policy
 from audit.crawler.bot_check_pause import BotCheckPause
 from audit.crawler.connection import ConnectionLostError, ConnectionWatch
 from audit.crawler.fetcher import FetchError, FetchResult, PageFetcher, StaticFetcher
-from audit.crawler.js_fetcher import JsFetcher
+from audit.crawler.js_fetcher import JsFetcher, TabLostError
 from audit.crawler.links import discover_links
 from audit.crawler.load_problems import TryPageAgain
 from audit.crawler.rate_limit import HostLimiter
@@ -2444,6 +2444,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             # rather than save this one without its browser checks.
             if ctx.js.browser_closed:
                 raise
+            _try_in_another_tab(job, exc)
             # Nor fall back when the site cannot be reached at all: the
             # page waits for the connection instead (_worker).
             await ctx.connection.check_after_failure()
@@ -2476,6 +2477,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
                     # and neither is a site that cannot be reached at all.
                     if ctx.js.browser_closed:
                         raise
+                    _try_in_another_tab(job, exc)
                     await ctx.connection.check_after_failure()
                     # The class only, never the message or the URL. A protected
                     # target's address and a failure string can both carry session
@@ -2515,6 +2517,7 @@ async def _process_job(ctx: _WorkerContext, job: queue.Job) -> None:
             # is checked again, with its browser checks, once it answers.
             if ctx.js.browser_closed:
                 raise
+            _try_in_another_tab(job, exc)
             await ctx.connection.check_after_failure()
             log.warning("crawl.js_fetch_failed", url=url, error=str(exc))
             browser_failure = str(exc)
@@ -2918,6 +2921,23 @@ def _record_page(
     return page_id
 
 
+def _try_in_another_tab(job: queue.Job, exc: FetchError) -> None:
+    """Put a page back in the queue when it lost its tab part way.
+
+    Without this it was read again without a browser, so it got no browser
+    checks, and at a bot check that plain answer was the check's own page: a
+    person who closed one tab had its page saved as blocked, though they
+    passed the check a moment later (2026-12-24). At once, not after a wait:
+    nothing is wrong with the site.
+    """
+    if (
+        isinstance(exc, TabLostError)
+        and exc.try_again
+        and load_problems.has_tries_left(job.attempts)
+    ):
+        raise TryPageAgain(0, "tab_lost")
+
+
 def _no_answer(
     ctx: _WorkerContext, job: queue.Job, url: str, exc: FetchError, *, render_mode: str
 ) -> None:
@@ -2927,7 +2947,8 @@ def _no_answer(
     last, saves it as not loaded, with why when the error says
     (``load_problems.problem_of_error``).
     """
-    if load_problems.has_tries_left(job.attempts):
+    froze = isinstance(exc, TabLostError) and not exc.try_again
+    if load_problems.has_tries_left(job.attempts) and not froze:
         raise TryPageAgain(load_problems.wait_before_next_try(job.attempts), "no_answer")
     ctx.summary.errors += 1
     _record_page(

@@ -288,3 +288,21 @@ async def test_a_window_moved_off_screen_comes_back_for_a_bot_check(
         assert [(bounds["left"], bounds["top"]) for bounds in placed] == [(0, 0)]
     finally:
         await keeper.stop()
+
+
+async def test_a_tab_opened_after_every_tab_crashed_is_minimized_too() -> None:
+    """Its cover was forgotten with the others, so it stayed on screen."""
+    windows = _Windows()
+    context = _Context(windows, 1)
+    scan, cover = context.open_tab(), context.open_tab()
+    keeper = _keeper(context)
+    keeper.watch(context, scan_pages=(scan,), cover=cover)  # type: ignore[arg-type]
+    assert await keeper._hide_windows()
+    scan.close()
+    cover.close()
+    await keeper._hide_windows()
+
+    keeper.add_scan_tab(context.open_tab())  # type: ignore[arg-type]
+    await keeper._hide_windows()
+    assert context.new_pages == 1, "the new tab got no cover"
+    assert windows.states[1] == "minimized"

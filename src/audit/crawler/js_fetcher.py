@@ -64,6 +64,7 @@ from audit.crawler.scan_browser import PageGuard, guard_page, launch_scan_browse
 from audit.crawler.search import SearchExplorer
 from audit.crawler.style_snapshot import SheetCache, StyleSnapshot, capture_styles, concatenate
 from audit.crawler.tab_pool import TabPool
+from audit.crawler.tab_watch import SILENT_SECONDS, TabWatch
 from audit.crawler.url_policy import normalize
 from audit.logging import get_logger
 from audit.wcag_version import LEGACY_WCAG_VERSION, WcagVersion
@@ -342,6 +343,19 @@ def _empty_error_answer(
     )
 
 
+class TabLostError(FetchError):
+    """The page's tab closed before its checks were done.
+
+    The person closed it, or it crashed or froze (``audit.crawler.tab_watch``).
+    ``try_again``: whether the page is worth another tab. Not after a freeze,
+    which the page's own script causes each time.
+    """
+
+    def __init__(self, message: str, *, try_again: bool) -> None:
+        super().__init__(message)
+        self.try_again = try_again
+
+
 class RenderedPageTooLargeError(FetchError):
     """The caller-set rendered-HTML bound was exceeded before extraction.
 
@@ -491,7 +505,8 @@ class JsFetcher:
         # What each of those tabs refused, and the popups it left open.
         self._guards: dict[Page, PageGuard] = {}
         self._popups: dict[Page, list[Page]] = {}
-        self._crashed: set[Page] = set()
+        # Closes a tab that crashed or froze, in every kind of scan.
+        self._tab_watch = TabWatch()
         # Asks the person to pass a bot check; None in a scan with no window.
         self._bot_check_pause = bot_check_pause
         self._search_explorer = search_explorer
@@ -542,6 +557,7 @@ class JsFetcher:
             # resize it, which shows it. Its tabs are sized one by one.
             **({"no_viewport": True} if self._minimized else {"viewport": self._viewport}),
         )
+        self._tab_watch.watch(context)
         if self._minimized:
             await prepare_minimized_context(context)
 
@@ -559,11 +575,12 @@ class JsFetcher:
             self._popups[page] = popups
             # Functions of our own: Playwright takes no built-in method.
             page.on("popup", lambda popup: popups.append(popup))
-            page.on("crash", lambda crashed: self._crashed.add(crashed))
             return page
 
         tabs = [await open_tab() for _ in range(max(self._tabs, 1))]
-        self.tab_pool = TabPool(tuple(tabs), open_tab=open_tab)
+        self.tab_pool = TabPool(
+            tuple(tabs), open_tab=open_tab, crashed=self._tab_watch.crashed_or_froze
+        )
         if self._minimized:
             cover = await open_cover_tab(context)
             self._minimizer = MinimizedWindows(lambda: context.pages)
@@ -581,11 +598,6 @@ class JsFetcher:
         while popups:
             with contextlib.suppress(Exception):
                 await popups.pop().close(run_before_unload=False)
-        if page in self._crashed:
-            # Closed, so the pool opens another in its place.
-            self._crashed.discard(page)
-            with contextlib.suppress(Exception):
-                await page.close(run_before_unload=False)
         if page.is_closed():
             self._popups.pop(page, None)
             self._guards.pop(page, None)
@@ -753,6 +765,8 @@ class JsFetcher:
                 http_credentials=self._http_credentials,
             )
             owns_context = True
+        if ctx is not None:
+            self._tab_watch.watch(ctx)
         page: Page | None = None
         guard: PageGuard | None = None
         pooled_page = False
@@ -1203,8 +1217,18 @@ class JsFetcher:
                 form_outcomes=form_outcomes,
                 alfa_checks=alfa_checks,
             )
+            if self._tab_watch.gone(page):
+                # The checks that were running got an error for an answer and
+                # took it as "nothing found".
+                raise await self._tab_lost(page)
             alfa_handed_over = True
             return fetched
+        except TabLostError:
+            raise
+        except Exception as exc:
+            if page is not None and self._tab_watch.gone(page, exc):
+                raise await self._tab_lost(page) from exc
+            raise
         finally:
             # A fetch that failed after Alfa snapshots were taken returns no
             # result to await them, so stop them here rather than leave them
@@ -1223,6 +1247,26 @@ class JsFetcher:
             elif page is not None:
                 with contextlib.suppress(Exception):
                     await page.close()
+
+    async def _tab_lost(self, page: Page) -> TabLostError:
+        """Why ``page``'s tab is gone, for a page that failed because of it."""
+        # Closing the window closes its tabs one after another. Wait for the
+        # rest, or the first would look like one tab closed (``browser_closed``)
+        # and be opened again, with a new window.
+        await asyncio.sleep(0.5)
+        with contextlib.suppress(Exception):
+            # A crashed one may not be closed yet; the pool replaces closed ones.
+            await page.close(run_before_unload=False)
+        if page in self._tab_watch.frozen:
+            return TabLostError(
+                f"The page stopped answering for {SILENT_SECONDS:.0f} seconds, so Axcess "
+                "closed its browser tab.",
+                try_again=False,
+            )
+        return TabLostError(
+            "The page's browser tab closed or crashed before its checks were done.",
+            try_again=True,
+        )
 
     async def _capture_alfa(
         self,

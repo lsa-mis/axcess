@@ -629,8 +629,9 @@ class MinimizedWindows:
         for context, cover in list(self._covers.items()):
             if cover.is_closed():
                 if not any(page in self._scan_pages for page in context.pages):
-                    # The context is done with.
-                    self._covers.pop(context, None)
+                    # Every tab crashed at once, and another is on its way:
+                    # it needs a cover, so the context is not forgotten here,
+                    # only when it closes (``_forget_context``).
                     continue
                 cover = await open_cover_tab(context)
                 self._covers[context] = cover
