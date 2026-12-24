@@ -48,6 +48,15 @@ from audit.element_words import (
         ('<p data-when="width > 0">Visible words</p>', "Visible words"),
         ("<a class='a > b' href='/'>It's here</a>", "It's here"),
         ("<p><!-- don't show > this -->Words</p>", "Words"),
+        # A tag inside a word does not split it.
+        ("<a>P<span>art</span>ners</a>", "Partners"),
+        ("<a>Part<wbr>ners</a>", "Partners"),
+        ("<h2>Our 1<sup>st</sup> year</h2>", "Our 1st year"),
+        ("<p>Page <!-- -->3<!-- --> of 9, count<!-- -->er</p>", "Page 3 of 9, counter"),
+        # Two words that only the page's style keeps apart are still two.
+        ("<a><span>Partners</span><span>Nov 3</span></a>", "Partners Nov 3"),
+        ("<a>Report<span>Opens in a new tab</span></a>", "Report Opens in a new tab"),
+        ("<ul><li>one</li><li>two</li></ul>", "one two"),
     ],
 )
 def test_an_elements_title(code: str, title: str) -> None:

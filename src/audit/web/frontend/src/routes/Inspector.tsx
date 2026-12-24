@@ -1210,7 +1210,9 @@ export default function InspectorRoute() {
   });
   // The confirmed problems of the issue type, which others can be repeats of.
   // Opened for one element (``?selector=``), the issue type is that element's.
-  const reviewedType = issueKey ?? currentFindings[0]?.issue_key ?? null;
+  // An older link can name it in short ("alfa:sia-r111"), so its occurrences
+  // say what it is.
+  const reviewedType = currentFindings[0]?.issue_key ?? issueKey ?? null;
   const reviewedTypeQuery = issueDetailQuery(scan, reviewedType ?? "");
   const confirmed = useQuery({
     ...reviewedTypeQuery,
@@ -1304,8 +1306,11 @@ export default function InspectorRoute() {
     setNotesDrafts((drafts) => withDraft(drafts, key, change));
   const setTitleDraft = (problem: number, change: DraftChange) =>
     setTitleDrafts((drafts) => withDraft(drafts, problem, change));
+  const reviewsRead = useRef(0);
   /** Show what a save or an undo did at once, all of it that is on this page. */
   const reviewSaved = ({ changed, kept, named = [] }: ReviewsSaved, titled: boolean) => {
+    // A read that is still under way can be older than this.
+    reviewsRead.current += 1;
     setSavedReviews((reviews) => {
       const next = { ...reviews };
       for (const change of changed) {
@@ -1334,6 +1339,14 @@ export default function InspectorRoute() {
       },
     );
     void queryClient.invalidateQueries({ queryKey: ["issue-detail", scan], refetchType: "none" });
+  };
+  /** Show what another window has answered on this page since it was opened.
+   *  When that cannot be read, the screen stays as it is until the next time. */
+  const readReviews = async () => {
+    reviewsRead.current += 1;
+    const read = reviewsRead.current;
+    const now = await api.getPageReviews(scan, page).catch(() => null);
+    if (now && read === reviewsRead.current) reviewSaved({ changed: [], kept: now.reviews }, false);
   };
   // The elements, by their number, whose issue notes are not stored yet, for
   // the question before the page is left (UnsavedReviewsGuard). A box a
@@ -1861,7 +1874,10 @@ export default function InspectorRoute() {
             elsewhere={
               confirmed.data?.which ?? (reviewedType === null ? "all" : confirmed.isError ? "failed" : "loading")
             }
-            onLoadElsewhere={() => void confirmed.refetch()}
+            onListOpen={() => {
+              void readReviews();
+              if (confirmed.isError) void confirmed.refetch();
+            }}
             like={like}
             inPageState={acrossStates}
             including={including}
@@ -1871,7 +1887,10 @@ export default function InspectorRoute() {
             titleDrafts={titleDrafts}
             onTitleDraftChange={setTitleDraft}
             onSaved={reviewSaved}
-            onAnswered={() => decisionsChanged(queryClient)}
+            onAnswered={() => {
+              void readReviews();
+              decisionsChanged(queryClient);
+            }}
             onShowProblem={setShownProblem}
             came={came}
             roomAbove={roomAboveRef}

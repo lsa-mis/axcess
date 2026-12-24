@@ -1624,6 +1624,37 @@
         }
       }
     },
+    "/api/scans/{scan_id}/pages/{page_id}/reviews": {
+      "get": {
+        "summary": "Api Page Reviews",
+        "description": "This page's reviews alone, which the page inspector asks for again while it is open.",
+        "operationId": "api_page_reviews_api_scans__scan_id__pages__page_id__reviews_get",
+        "parameters": [
+          {
+            "name": "scan_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Scan Id"}
+          },
+          {
+            "name": "page_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "integer", "title": "Page Id"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PageReviewsResponse"}}}
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+          }
+        }
+      }
+    },
     "/api/scans/{scan_id}/pages/{page_id}/review": {
       "put": {
         "summary": "Api Save Occurrence Review",
@@ -4087,6 +4118,19 @@
         "required": ["page_id", "links", "hidden"],
         "title": "PageHiddenLinksModel",
         "description": "How many of one page's links to the file its saved copy hides."
+      },
+      "PageReviewsResponse": {
+        "properties": {
+          "reviews": {
+            "items": {"$ref": "#/components/schemas/ReviewedOccurrence"},
+            "type": "array",
+            "title": "Reviews"
+          }
+        },
+        "type": "object",
+        "required": ["reviews"],
+        "title": "PageReviewsResponse",
+        "description": "The reviews on one page, as they are stored now."
       },
       "PasteText": {
         "properties": {

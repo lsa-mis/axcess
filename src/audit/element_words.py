@@ -35,6 +35,14 @@ _IN_TAG = r"""(?:[^>"']|"[^"]*(?:"|\Z)|'[^']*(?:'|\Z))*"""
 _OPENING = re.compile(rf"<\s*([a-zA-Z][\w:-]*)\b({_IN_TAG})(>|\Z)")
 _ATTRIBUTE = re.compile(r"([\w:-]+)\s*=\s*(['\"])(.*?)(\2|\Z)", re.DOTALL)
 _TAG = re.compile(rf"<!--.*?(?:-->|\Z)|<{_IN_TAG}(?:>|\Z)", re.DOTALL)
+#: A tag that can stand inside a word.
+_INLINE = re.compile(
+    r"</?(?:a|abbr|b|bdi|bdo|big|code|del|em|font|i|ins|kbd|mark|q|s|samp|small|span|strike"
+    r"|strong|tt|u|var|wbr)\b",
+    re.IGNORECASE,
+)
+#: What never parts two words: a comment, and the tags in "1<sup>st</sup>".
+_NO_GAP = re.compile(r"<!--|</?su[bp]\b", re.IGNORECASE)
 #: Code a browser never shows as text.
 _NOT_TEXT = re.compile(r"<(script|style|template)\b.*?(?:</\1\s*>|\Z)", re.IGNORECASE | re.DOTALL)
 _INNER_ALT = re.compile(r"\balt\s*=\s*(['\"])(.*?)\1", re.IGNORECASE)
@@ -174,8 +182,27 @@ def _recorded_text(target: dict[str, Any]) -> str:
     return " ".join(" ".join(parts).split())
 
 
+def _gap(tag: re.Match[str]) -> str:
+    """What this tag leaves between the text before it and the text after it.
+
+    A space, or nothing inside a word: "P<span>art</span>ners". The code does
+    not say which it is, but the letter after an inline tag does: a small one
+    goes on with the word. A browser puts no space at any inline tag. Here most
+    leave one, because pages keep "<span>Partners</span><span>Nov 3</span>"
+    apart with their style, which is not in the recorded code. Counted on saved
+    pages of real sites (2026-12-24): a small letter after one inline tag went
+    on with the word 33 times in 42, a capital 2 in 51, and the next inline
+    element 7 in 201.
+    """
+    if _NO_GAP.match(tag[0]):
+        return ""
+    code, (start, end) = tag.string, tag.span()
+    in_a_word = code[start - 1 : start].isalnum() and code[end : end + 1].islower()
+    return "" if in_a_word and _INLINE.match(tag[0]) else " "
+
+
 def _visible_text(snippet: str) -> str:
-    return " ".join(html.unescape(_TAG.sub(" ", snippet)).split())
+    return " ".join(html.unescape(_TAG.sub(_gap, snippet)).split())
 
 
 def _cut_at_word(text: str, limit: int) -> str:

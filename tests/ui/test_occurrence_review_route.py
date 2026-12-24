@@ -1,6 +1,7 @@
 """PUT /api/scans/{id}/pages/{page}/review: a person's review of one element.
 
-And POST /api/scans/{id}/reviews/undo, which takes back what one of those did.
+And POST /api/scans/{id}/reviews/undo, which takes back what one of those did,
+and GET /api/scans/{id}/pages/{page}/reviews, which reads them all.
 """
 
 from __future__ import annotations
@@ -121,6 +122,32 @@ def test_saves_a_review_and_the_inspector_reads_it_back(
     assert finding["review"]["id"] == body["id"]
     images = [i for i in evidence["image_occurrences"] if i["occurrence_id"] == image_id]
     assert images and images[0]["review"]["notes"] == body["notes"]
+
+
+def test_a_pages_reviews_can_be_read_without_its_evidence(
+    client: TestClient, seeded_db: tuple[Path, Path, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page inspector asks for them again while it is open. The evidence has
+    them too, and took up to 2.7 seconds on real pages with many images."""
+    db_path, _, scan_id = seeded_db
+    page_id, image_id = _page_and_image(db_path, scan_id)
+    finding = _add_finding(db_path, scan_id, page_id)
+    pages = f"/api/scans/{scan_id}/pages"
+    url = f"{pages}/{page_id}/reviews"
+    assert client.get(url).json() == {"reviews": []}
+    answer = {"decision": "report", "notes": "Too pale."}
+    named = {"a11y_finding_ids": [finding], "page_image_ids": [image_id]}
+    saved = _review(client, scan_id, page_id, **named, **answer)
+    assert len(saved["named"]) == 2
+    assert client.get(url).json() == {"reviews": saved["named"]}
+
+    # Only this page's, and only in its own report.
+    elsewhere = next(one for one in _pages(db_path, scan_id) if one != page_id)
+    assert client.get(f"{pages}/{elsewhere}/reviews").json() == {"reviews": []}
+    for other in (_another_report(db_path), 99999):
+        assert client.get(f"/api/scans/{other}/pages/{page_id}/reviews").status_code == 404
+    monkeypatch.setattr(server, "_get_protected_scan_compat", lambda conn, scan_id: object())
+    assert client.get(url).status_code == 403
 
 
 def test_the_answer_no_and_the_status_not_a_problem_are_one_fact(

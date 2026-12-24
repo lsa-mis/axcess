@@ -299,6 +299,12 @@ class OccurrenceReviewResponse(BaseModel):
     changed: list[occurrence_reviews.ReviewChange]
 
 
+class PageReviewsResponse(BaseModel):
+    """The reviews on one page, as they are stored now."""
+
+    reviews: list[occurrence_reviews.ReviewedOccurrence]
+
+
 class UndoReviewRequest(BaseModel):
     """What a saved review changed, as its answer said it, to put it back."""
 
@@ -3584,7 +3590,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (sqlite3.OperationalError, sqlite3.IntegrityError) as exc:
             # An older table lacks a column, or refuses "not a problem".
-            names = ("occurrence_reviews", "decision", "title", "repeat_of", "answer_id")
+            names = ("occurrence_reviews", "decision", "title", "repeat_of", "answer")
             if not any(name in str(exc) for name in names):
                 raise
             raise HTTPException(
@@ -3592,6 +3598,16 @@ def create_app(
                 detail="Database migrations are incomplete. Restart Axcess, or run "
                 "`make migrate`, and try again.",
             ) from exc
+
+    @app.get(
+        "/api/scans/{scan_id:int}/pages/{page_id:int}/reviews",
+        response_model=PageReviewsResponse,
+    )
+    def api_page_reviews(scan_id: int, page_id: int) -> PageReviewsResponse:
+        """This page's reviews alone, which the page inspector asks for again while it is open."""
+        with get_conn() as conn, _saving_reviews(conn, scan_id):
+            reviews = occurrence_reviews.page_reviews(conn, scan_id=scan_id, page_id=page_id)
+        return PageReviewsResponse(reviews=list(reviews))
 
     @app.put(
         "/api/scans/{scan_id:int}/pages/{page_id:int}/review",

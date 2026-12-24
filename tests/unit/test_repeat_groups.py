@@ -960,6 +960,22 @@ def test_an_undo_leaves_notes_and_a_title_written_since(report: _Report) -> None
     assert report.save(home, [first], "report").title == "Names"
 
 
+def test_an_undo_leaves_newer_notes_that_say_the_same(report: _Report) -> None:
+    """Another window changed them, and changed them back. They looked like the
+    ones that came with the answer, so the undo took them back (2026-12-24)."""
+    home = report.page("Home")
+    first = report.flag(home, "A")
+    saved = report.save(home, [first], "report", notes="Suggested.")
+    for notes in ("My own words.", "Suggested."):
+        report.save(home, [first], KEEP, notes=notes)
+    report.undo(saved.changed)
+    assert (report.answers(), report.notes()) == ({}, {first: "Suggested."})
+    # Those that did come with an answer go with it, and the older ones are back.
+    saved = report.save(home, [first], "report", notes="Paler still.")
+    report.undo(saved.changed)
+    assert (report.answers(), report.notes()) == ({}, {first: "Suggested."})
+
+
 def test_a_repeat_that_is_back_finds_a_place_when_its_problem_is_gone(report: _Report) -> None:
     home = report.page("Home")
     first, second, third = (report.flag(home, words) for words in "ABC")
@@ -1104,7 +1120,7 @@ def test_0056_keeps_every_answer_both_ways(report: _Report) -> None:
     ).fetchall()
     assert [tuple(row) for row in kept] == [(first, "report", "Too pale."), (second, "repeat", "")]
     columns = {row[1] for row in conn.execute("PRAGMA table_info(occurrence_reviews)")}
-    assert not columns & {"title", "repeat_of", "answer_id"}
+    assert not columns & {"title", "repeat_of", "answer_id", "notes_with_answer"}
 
     conn.executescript((MIGRATIONS / "0056_repeat_groups.sql").read_text())
     # What the older table could not hold is gone, and nothing else.

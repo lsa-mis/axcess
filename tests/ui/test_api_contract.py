@@ -110,6 +110,7 @@ _ENDPOINTS: tuple[tuple[str, str], ...] = (
         "/api/scans/{scan}/a11y/findings?wcag_sc=1.4.3",
     ),
     ("GET /api/scans/{scan_id}/pages/{page_id}", "/api/scans/{scan}/pages/{page}"),
+    ("GET /api/scans/{scan_id}/pages/{page_id}/reviews", "/api/scans/{scan}/pages/{page}/reviews"),
     ("GET /api/scans/{scan_id}/evaluation", "/api/scans/{scan}/evaluation"),
     ("GET /api/scans/{scan_id}/evaluation (not saved)", "/api/scans/{baseline}/evaluation"),
     ("GET /api/scans/{scan_id}/manual-checks", "/api/scans/{scan}/manual-checks"),
@@ -215,6 +216,10 @@ _UNPINNED_PATHS: dict[tuple[str, str], str] = {
     ("GET /api/scans/{scan_id}/pages/{page_id}", "body.image_occurrences[].colors"): (
         "The two colors of a contrast problem, which no image has. It is there because a "
         "rule check's occurrences and the images share one shape (repeat_groups.Facts)."
+    ),
+    ("GET /api/scans/{scan_id}/pages/{page_id}/reviews", "body.reviews[].page_image_id"): (
+        "The seeded page's rule check occurrences come first and fill the sample; "
+        "tests/ui/test_occurrence_review_route.py reads an image's review from it."
     ),
 }
 

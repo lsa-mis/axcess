@@ -414,10 +414,10 @@ def undo_save(
         numbers = {it.id for it in back.values()}
         before = _repeats_of(conn, repeated | numbers) | now
         for it in back.values():
-            was, left = wanted[it.id].before, wanted[it.id].after
+            was = wanted[it.id].before
             there = was.repeat_of is None or was.repeat_of in repeated
             answer = was.answer if there else (None, None)
-            notes = normalize_notes(was.notes) if it.state.notes == left.notes else it.state.notes
+            notes = normalize_notes(was.notes) if it.notes_with_answer else it.state.notes
             conn.execute(
                 f"UPDATE occurrence_reviews SET decision = ?, repeat_of = ?, notes = ?, "  # noqa: S608
                 f"answer_id = {_NEW_ANSWER}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -468,6 +468,8 @@ class _Stored:
     page_id: int
     state: ReviewState
     answer_id: str
+    #: Whether the notes were last saved with an answer, and not on their own.
+    notes_with_answer: bool
 
 
 def _each(reviews: ScanReviews) -> tuple[ReviewedOccurrence, ...]:
@@ -531,7 +533,7 @@ def _stored(conn: sqlite3.Connection, where: str, *values: Any) -> dict[_Occurre
     for row in conn.execute(
         f"""
         SELECT r.id, r.page_id, r.a11y_finding_id, r.page_image_id, r.decision, r.title,
-               r.repeat_of, r.notes, r.answer_id
+               r.repeat_of, r.notes, r.answer_id, r.notes_with_answer
           FROM occurrence_reviews r
          WHERE {where}
          ORDER BY r.id
@@ -546,6 +548,7 @@ def _stored(conn: sqlite3.Connection, where: str, *values: Any) -> dict[_Occurre
             page_id=row[1],
             state=ReviewState(decision=row[4], title=row[5], repeat_of=row[6], notes=row[7]),
             answer_id=row[8],
+            notes_with_answer=bool(row[9]),
         )
     return stored
 
@@ -582,16 +585,19 @@ def _write(
 ) -> None:
     """Store an answer, notes or both. A new answer repeats nothing yet."""
     kept = decision == KEEP
+    with_answer = None if notes is None else not kept
     for column, occurrence in sorted(occurrences):
         conn.execute(
             f"""
-            INSERT INTO occurrence_reviews (scan_id, page_id, {column}, decision, notes, answer_id)
-            VALUES (?, ?, ?, ?, COALESCE(?, ''), {_NEW_ANSWER})
+            INSERT INTO occurrence_reviews
+                   (scan_id, page_id, {column}, decision, notes, notes_with_answer, answer_id)
+            VALUES (?, ?, ?, ?, COALESCE(?, ''), COALESCE(?, 0), {_NEW_ANSWER})
             ON CONFLICT ({column}) WHERE {column} IS NOT NULL
             DO UPDATE SET decision = CASE WHEN ? THEN decision ELSE excluded.decision END,
                           repeat_of = CASE WHEN ? THEN repeat_of END,
                           answer_id = CASE WHEN ? THEN answer_id ELSE excluded.answer_id END,
                           notes = COALESCE(?, notes),
+                          notes_with_answer = COALESCE(?, notes_with_answer),
                           updated_at = CURRENT_TIMESTAMP
             """,  # noqa: S608, one of two fixed names
             (
@@ -600,10 +606,12 @@ def _write(
                 occurrence,
                 None if kept else decision,
                 notes,
+                with_answer,
                 kept,
                 kept,
                 kept,
                 notes,
+                with_answer,
             ),
         )
 
@@ -991,6 +999,18 @@ def reviews_for_page(
         {one: asdict(review) for one, review in reviews.findings.items()},
         {one: asdict(review) for one, review in reviews.images.items()},
     )
+
+
+def page_reviews(
+    conn: sqlite3.Connection, *, scan_id: int, page_id: int
+) -> tuple[ReviewedOccurrence, ...]:
+    """This page's reviews, for an inspector that already shows the page.
+
+    It asks again after each answer, so not for the page's evidence: that has
+    them too, but took up to 2.7 seconds on real pages with many images.
+    """
+    _check_scope(conn, scan_id=scan_id, page_id=page_id, a11y_finding_ids=[], page_image_ids=[])
+    return _each(_read(conn, "r.scan_id = ? AND r.page_id = ?", scan_id, page_id))
 
 
 def reviews_for_scan(conn: sqlite3.Connection, scan_id: int) -> ScanReviews:

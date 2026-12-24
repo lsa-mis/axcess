@@ -1912,6 +1912,10 @@ export interface ReviewsSaved {
    *  already, from another window, is not among the changed ones. */
   named?: (OccurrenceReview & OccurrenceId)[];
 }
+/** ``GET /api/scans/{id}/pages/{page}/reviews``: each one on the page, as it is stored now. */
+export interface PageReviews {
+  reviews: (OccurrenceReview & OccurrenceId)[];
+}
 /** The review as stored, and what else the save did. */
 export type SavedOccurrenceReview = OccurrenceReview & Required<ReviewsSaved>;
 

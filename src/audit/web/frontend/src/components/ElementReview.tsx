@@ -298,7 +298,7 @@ export default function ElementReview({
   facts,
   problems,
   elsewhere,
-  onLoadElsewhere,
+  onListOpen,
   like,
   inPageState,
   including,
@@ -343,7 +343,8 @@ export default function ElementReview({
   problems: Problem[];
   /** Which of those on other pages are among them. */
   elsewhere: Elsewhere;
-  onLoadElsewhere: () => void;
+  /** The list of them opens. */
+  onListOpen: () => void;
   /** The elements a "yes" can include as repeats; none once there is an answer. */
   like: ReviewElement[];
   /** Other page states hold elements too, so ``like`` is said to be this one's. */
@@ -914,7 +915,7 @@ export default function ElementReview({
                 disabled={opening}
                 elsewhere={elsewhere}
                 ready={ready}
-                onOpen={() => elsewhere === "failed" && onLoadElsewhere()}
+                onOpen={onListOpen}
                 onChoose={(of, button) => void decide("repeat", button, of)}
                 onShow={setPointed}
               />

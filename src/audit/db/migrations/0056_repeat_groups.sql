@@ -4,7 +4,7 @@
 -- Until now an answer of "Yes, but a repeat" said only that. When two
 -- different problems of one issue type were confirmed, nobody could tell
 -- which of them a repeat went with, so the LSA audit report could only give
--- one number for all of them. Three columns:
+-- one number for all of them. Four columns:
 --
 -- * repeat_of: for a decision of 'repeat', the review of the confirmed
 --   problem it is the same as. NULL when a person did not say: every repeat
@@ -21,6 +21,9 @@
 --   says the same as the one before, and notes or a title change nothing here.
 --   "Undo answer" takes back the answer it is for, and no newer one. '' for an
 --   answer from before this migration.
+-- * notes_with_answer: 1 when the notes were last saved with an answer, 0 when
+--   on their own. "Undo answer" takes back only notes that came with it. Those
+--   saved on their own since are newer, also when they say the same.
 --
 -- Number 0055 is left for a branch that is not merged yet.
 ALTER TABLE occurrence_reviews
@@ -28,6 +31,7 @@ ALTER TABLE occurrence_reviews
 ALTER TABLE occurrence_reviews
     ADD COLUMN repeat_of INTEGER REFERENCES occurrence_reviews(id) ON DELETE SET NULL;
 ALTER TABLE occurrence_reviews ADD COLUMN answer_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE occurrence_reviews ADD COLUMN notes_with_answer INTEGER NOT NULL DEFAULT 0;
 
 CREATE INDEX idx_occurrence_reviews_repeat_of
     ON occurrence_reviews(repeat_of) WHERE repeat_of IS NOT NULL;

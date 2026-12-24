@@ -20,6 +20,7 @@ import type {
   ManualChecksResponse,
   ManualOutcome,
   PageEvidence,
+  PageReviews,
   ScanPagesResponse,
   ScanPagesSort,
   ScanDocumentsResponse,
@@ -350,6 +351,9 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  /** Quick, unlike the page's evidence, which has them too. */
+  getPageReviews: (scanId: number, pageId: number) =>
+    request<PageReviews>(`/api/scans/${scanId}/pages/${pageId}/reviews`),
   /** Save a person's review of the occurrences on one element of a page. */
   saveOccurrenceReview: (scanId: number, pageId: number, payload: OccurrenceReviewRequest) =>
     request<SavedOccurrenceReview>(`/api/scans/${scanId}/pages/${pageId}/review`, {

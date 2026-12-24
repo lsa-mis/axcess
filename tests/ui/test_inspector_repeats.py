@@ -17,6 +17,7 @@ them, is in test_inspector_outlines.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -32,6 +33,7 @@ from audit.occurrence_reviews import KEEP, Decision, Keep, save_review, set_stat
 from ._inspector_case import (
     CONTRAST,
     GREY,
+    LINKS,
     YELLOW,
     element_status,
     open_inspector,
@@ -365,11 +367,85 @@ async def test_an_undo_leaves_a_newer_answer_that_says_the_same(
     _save(db_path, "news", "repeat", of="partners")
     await _press(page, _undo(page))
     await expect(_said(page)).to_have_text(
-        "Not undone: there is a newer answer. 1 checked, 4 to check."
+        "Not undone: there is a newer answer. 2 checked, 3 to check."
     )
     await expect(element_status(page)).to_contain_text("Flagged element 1 of 5")
     await expect(_answer(page, YES)).to_have_attribute("aria-current", "true")
     assert _stored(db_path) == {"partners": "confirmed", "news": "repeats partners"}
+
+
+async def test_the_list_has_what_another_window_confirmed_since(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """On this page too. The list had only the answers of this window and those
+    from before the page was opened (2026-12-24)."""
+    db_path = seeded_db[0]
+    page = await _open(new_page, live_server, seed_links(db_path, seeded_db[2]))
+    listed = _question(page).get_by_role("listitem")
+    _save(db_path, "map", "report", title="Yellow links")
+    await _press(page, _repeat(page))
+    await expect(listed).to_have_text(["“Yellow links”"])
+    await page.keyboard.press("Escape")
+
+    # And one that is not a problem any more is not in it.
+    _save(db_path, "map", "not_a_problem")
+    _save(db_path, "contact", "report")
+    await _press(page, _repeat(page))
+    await expect(listed).to_have_text(["“Contact”"])
+    await _problem(page, "“Contact”").click()
+    await expect(_said(page)).to_have_text(
+        "Saved 2 elements as repeats of “Contact”. 4 checked, 1 to check."
+    )
+    await expect(element_status(page)).to_contain_text("Flagged element 5 of 5")
+
+    # Repeats can go to such a problem before the list is open.
+    _save(db_path, "partners", "report")
+    await _step(page, "Previous element").click()
+    await _press(page, _answer(page, NO))
+    await expect(_said(page)).to_have_text(
+        "Saved element 4 as not a problem. Its 1 repeat went to “Partners”. 4 checked, 1 to check."
+    )
+
+
+async def test_an_older_alfa_link_finds_the_pages_problems(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """It names the rule without an outcome, and each occurrence has one. So the
+    list of problems was always empty on this page (2026-12-24)."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed_links(db_path, scan_id)
+    conn = connect(db_path)
+    for name, words, _ in LINKS:
+        recorded = json.dumps(
+            {
+                "type": "element",
+                "path": f"//a[@id='{name}']",
+                "name": "a",
+                "attributes": [{"name": "id", "value": name}],
+                "text": words,
+            }
+        )
+        conn.execute(
+            "UPDATE page_a11y_findings SET pipeline = 'alfa', rule_id = 'sia-r111', "
+            "target_selector = ?, html_snippet = ? WHERE target_selector = ?",
+            (recorded, recorded, f"#{name}"),
+        )
+    conn.commit()
+    conn.close()
+    base, _ = live_server
+    page = await new_page(viewport={"width": 1280, "height": 900})
+    await page.goto(
+        f"{base}/app/scans/{scan_id}/pages/{page_id}/inspect?issue=alfa:sia-r111",
+        wait_until="networkidle",
+    )
+    await open_manual_review(page)
+    await _question(page).get_by_role("checkbox").uncheck()
+    await _press(page, _answer(page, YES))
+    await expect(element_status(page)).to_contain_text("Flagged element 2 of 5")
+    await _mark_as_repeat(page, "“Partners”")
+    await expect(_said(page)).to_have_text(
+        "Saved element 2 as a repeat of “Partners”. 2 checked, 3 to check."
+    )
 
 
 async def _press_at_once(page: Any, name: str) -> None:

@@ -1413,6 +1413,24 @@
       }
     }
   },
+  "GET /api/scans/{scan_id}/pages/{page_id}/reviews": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "reviews": [
+        {
+          "a11y_finding_id": "integer",
+          "decision": "string",
+          "id": "integer",
+          "notes": "string",
+          "page_image_id": "null",
+          "repeat_of": "integer|null",
+          "title": "string",
+          "updated_at": "string"
+        }
+      ]
+    }
+  },
   "GET /api/scans/{scan_id}/evaluation": {
     "status": 200,
     "content_type": "application/json",
