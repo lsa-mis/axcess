@@ -594,7 +594,8 @@ and in the app it runs only when you turn on **Check motion and animation**.
 - It misses other movement, such as a carousel, an animated picture (GIF), an
   embedded YouTube video, or a video that a script starts.
 - It can report a video that has a pause button, when the site made the button
-  itself. Look for one on the page.
+  itself and the page code does not say which video it is for
+  (`aria-controls`). Look for one on the page.
 - It misses most sound that plays by itself (WCAG 1.4.2), because the scan's
   browser blocks sound until a page gets a key press or a click.
   [axe-core](#axe-core) looks for it in the page code.
