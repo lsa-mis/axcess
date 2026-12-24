@@ -579,8 +579,12 @@ export const api = {
       `/api/protected-scans/${scanId}/companion-start`,
       { method: "POST" },
     ),
+  /** Answers with the record alone. `getProtectedScan` has the counts too. */
   stopProtectedScan: (scanId: number) =>
-    request<ProtectedScanRecord>(`/api/protected-scans/${scanId}/stop`, { method: "POST" }),
+    request<Omit<ProtectedScanRecord, "progress" | "left_out">>(
+      `/api/protected-scans/${scanId}/stop`,
+      { method: "POST" },
+    ),
   /** Explicit, identity-protected download of the minimal redacted summary. */
   downloadProtectedRedactedExport,
   /** Name, size and draft state of each file the Export panel offers. */
