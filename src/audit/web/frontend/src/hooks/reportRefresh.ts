@@ -32,7 +32,8 @@ const REPORT_QUERIES = [
 
 /**
  * The page in the page inspector. It stays too, but Axcess does not load it
- * again by itself: without a saved copy, every try opens the live site.
+ * again by itself: without a saved copy, every try opens the live site. The
+ * notice then says only that it could not be loaded again.
  */
 const INSPECTED_PAGE = "page-inspection";
 
@@ -155,14 +156,20 @@ function keepRecordBetweenChecks(client: QueryClient): void {
   });
 }
 
-/** Whether something on screen could not be refreshed, and is tried again. */
-export function useRefreshFailed(): boolean {
+/**
+ * What on screen could not be loaded again: something of a report, which Axcess
+ * tries again, or only the live page in the page inspector, which it does not.
+ */
+export function useRefreshFailed(): "report" | "live page" | null {
   const cache = useQueryClient().getQueryCache();
   return useSyncExternalStore(
     // In a batch, as the library's own hooks do: a screen makes its queries
     // while it is drawn, and another component may not be drawn again then.
     useCallback((changed: () => void) => cache.subscribe(notifyManager.batchCalls(changed)), [cache]),
-    () => cache.findAll({ type: "active", predicate: (query) => isReportQuery(query) && refreshFailed(query) }).length > 0,
+    () => {
+      const failed = cache.findAll({ type: "active", predicate: refreshFailed });
+      return failed.some(isReportQuery) ? "report" : failed.some(isInspectedPage) ? "live page" : null;
+    },
   );
 }
 

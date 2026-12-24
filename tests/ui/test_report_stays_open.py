@@ -53,6 +53,10 @@ IN_THE_WAY = """notice => {
       && it.top < box.bottom && it.bottom > box.top;
   }).map(control => control.textContent);
 }"""
+# How much of the control with the focus is under the notice, or under the top bar.
+OVER_THE_FOCUS = """notice => notice.closest('[role=status]').getBoundingClientRect().bottom
+  - document.activeElement.getBoundingClientRect().top"""
+WAKES_UP = "() => ['offline', 'online'].forEach(name => dispatchEvent(new Event(name)))"
 
 
 class _Report:
@@ -78,9 +82,8 @@ class _Report:
     async def refresh(self) -> None:
         """The computer wakes up: what is on screen is old, and is loaded again."""
         await self.page.clock.fast_forward(6_000)
-        await self.page.evaluate(
-            "() => ['offline', 'online'].forEach(name => dispatchEvent(new Event(name)))"
-        )
+        for frame in self.page.frames:  # a panel of Compare reports is a page of its own
+            await frame.evaluate(WAKES_UP)
 
     async def refresh_fails(self) -> None:
         self.says = NO_ANSWER
@@ -110,9 +113,7 @@ class _Person:
     async def is_checked(self, name: str | None) -> None:
         """The next check, with another answer: the report's record is loaded again for it."""
         self.name = name
-        record = self.page.expect_request(
-            lambda request: request.url.endswith(self.record)
-        )
+        record = self.page.expect_request(lambda request: request.url.endswith(self.record))
         async with record as asked:
             await self.page.clock.fast_forward(15_000)
         await (await asked.value).response()  # none when it fails
@@ -146,9 +147,7 @@ async def test_issues_stay_and_so_does_the_readers_place(
     report = await _open(new_page, live_server, ISSUES)
     search = report.page.get_by_role("searchbox")
     await search.fill("se")  # in one of the two issue types, and in the one below
-    await expect(report.table.get_by_role("row")).to_have_count(
-        2
-    )  # with the header row
+    await expect(report.table.get_by_role("row")).to_have_count(2)  # with the header row
     await report.table.evaluate(MARK)
     await report.page.evaluate("() => scrollTo(0, 150)")
     place = "table => [scrollY, table.getBoundingClientRect().top]"
@@ -161,9 +160,7 @@ async def test_issues_stay_and_so_does_the_readers_place(
     await expect(search).to_be_focused()
     await expect(search).to_have_value("se")
     assert await report.table.evaluate(place) == before
-    await expect(
-        report.page.get_by_role("status").filter(has=report.notice)
-    ).to_be_visible()
+    await expect(report.page.get_by_role("status").filter(has=report.notice)).to_be_visible()
 
     # The next try works: it brings what is new, and the notice goes.
     seed(db_path, scan_id, CAPTURE, RULE, FINDINGS)
@@ -174,9 +171,7 @@ async def test_issues_stay_and_so_does_the_readers_place(
     await expect(report.table).to_have_js_property("mine", True)
 
 
-async def test_the_list_of_reports_stays(
-    live_server: tuple[str, int], new_page: Any
-) -> None:
+async def test_the_list_of_reports_stays(live_server: tuple[str, int], new_page: Any) -> None:
     report = await _open(new_page, live_server, None)
     await report.table.evaluate(MARK)
 
@@ -201,13 +196,9 @@ async def test_words_typed_in_the_inspector_stay(
 ) -> None:
     db_path, _, scan_id = seeded_db
     page_id = seed(db_path, scan_id, CAPTURE, RULE, FINDINGS)
-    report = await _open(
-        new_page, live_server, f"/pages/{page_id}/inspect?issue=axe:{RULE}"
-    )
+    report = await _open(new_page, live_server, f"/pages/{page_id}/inspect?issue=axe:{RULE}")
     await open_manual_review(report.page)
-    await report.page.route(
-        "**/review", lambda route: route.abort()
-    )  # nor are they saved
+    await report.page.route("**/review", lambda route: route.abort())  # nor are they saved
     notes = report.page.get_by_role("textbox", name="Issue notes for the report")
     await notes.fill("Heard with a screen reader: no name.")
 
@@ -266,9 +257,7 @@ async def test_a_no_to_one_part_takes_that_part_away(
 ) -> None:
     """This screen reads its counts and not their error, so it went on showing them."""
     report = await _open(new_page, live_server, "/a11y")
-    counts = report.page.get_by_role(
-        "heading", name="Rule check issues by WCAG criterion"
-    )
+    counts = report.page.get_by_role("heading", name="Rule check issues by WCAG criterion")
     await expect(counts).to_be_visible()
 
     # Deleted, while the report's own record cannot be loaded, which keeps the screen.
@@ -289,6 +278,47 @@ async def test_a_no_to_one_part_takes_that_part_away(
     await expect(trail).not_to_contain_text("example.com")
 
 
+async def test_a_live_page_says_that_it_could_not_be_loaded_again(
+    live_server: tuple[str, int], seeded_db: tuple[Path, Path, int], new_page: Any
+) -> None:
+    """Without a saved copy, each load opens the site, so Axcess does not try again."""
+    db_path, _, scan_id = seeded_db
+    page_id = seed(db_path, scan_id, CAPTURE, RULE, FINDINGS)
+    report = await _open(new_page, live_server, f"/pages/{page_id}/inspect?issue=axe:{RULE}")
+    page, site = report.page, {"opened": 0, "answers": True}
+
+    async def live(route: Any) -> None:
+        site["opened"] += 1
+        if site["answers"]:
+            inspection = await (await route.fetch()).json()
+            inspection["page"]["saved_copy"] = False
+            inspection["render"]["source"] = "live"
+            await route.fulfill(json=inspection)
+        else:
+            await route.abort()
+
+    await page.route("**/api/scans/*/pages/*/inspect", live)
+    await page.reload(wait_until="networkidle")
+    shown = page.locator("iframe")
+    await shown.evaluate(MARK)
+    says = page.get_by_role("status").filter(has_text="Could not reload the live page.")
+    await expect(says).to_have_count(0)
+
+    site.update(opened=0, answers=False)
+    await report.refresh()
+    await expect(says).to_be_visible()
+    await expect(shown).to_have_js_property("mine", True)
+    for _ in range(3):
+        await page.clock.fast_forward(15_000)
+    await expect(says).to_be_visible()
+    assert site["opened"] == 1
+
+    # Loaded again when the network comes back, as before.
+    site["answers"] = True
+    await report.refresh()
+    await expect(says).to_have_count(0)
+
+
 async def test_a_failed_check_of_who_is_asking_keeps_a_public_report(
     live_server: tuple[str, int], new_page: Any
 ) -> None:
@@ -302,9 +332,7 @@ async def test_a_failed_check_of_who_is_asking_keeps_a_public_report(
     await page.route("**/api/protected-scans/identity-context", person.answer)
     await page.reload(wait_until="networkidle")
     # Open for some minutes: the record from before the first check is gone.
-    async with page.expect_request_finished(
-        lambda request: "identity-context" in request.url
-    ):
+    async with page.expect_request_finished(lambda request: "identity-context" in request.url):
         await page.clock.fast_forward(6 * 60_000)
     await report.table.evaluate(MARK)
 
@@ -363,3 +391,33 @@ async def test_the_notice_covers_no_control_on_a_narrow_screen(
         _AXE_TAGS,
     )
     assert not violations, _render_violations(violations)
+
+
+async def test_the_notice_never_covers_the_control_with_the_focus(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """Nothing scrolled the page for a control that had the focus before the notice came."""
+    report = await _open(new_page, live_server, ISSUES)
+    link = report.table.get_by_role("link").first
+    await link.focus()
+    # As Shift+Tab leaves it: under the top bar, where the notice comes.
+    await link.evaluate("link => scrollBy(0, link.getBoundingClientRect().top - 88)")
+
+    await report.refresh_fails()
+
+    await expect(link).to_be_focused()
+    assert await report.notice.evaluate(OVER_THE_FOCUS) <= 0
+
+
+async def test_the_notice_covers_no_tab_in_a_panel_of_compare_reports(
+    live_server: tuple[str, int], new_page: Any
+) -> None:
+    """A panel has no top bar, and less room over its tabs."""
+    report = await _open(new_page, live_server, "/compare", viewport={"width": 1000, "height": 900})
+    panel = report.page.frame_locator("iframe")
+    await expect(panel.get_by_role("navigation", name="Report views")).to_be_visible()
+    report.says = NO_ANSWER
+    await report.refresh()
+    notice = panel.get_by_text("Could not refresh. Trying again…")
+    await expect(notice).to_be_visible()
+    assert await notice.evaluate(IN_THE_WAY) == []
