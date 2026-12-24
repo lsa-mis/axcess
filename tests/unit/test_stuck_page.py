@@ -7,14 +7,21 @@ browser, in a whole scan: ``tests/integration/test_stuck_page_scan.py``.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+import contextlib
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
+from audit.analyzer.alfa_states import AlfaPageChecks
 from audit.crawler import stuck_page
+from audit.crawler.fetcher import FetchResult
 from audit.crawler.stuck_page import PageGivenUpError, visit_while_it_answers
+from audit.protected.companion import _ProtectedBrowserCrawler
+from audit.protected.egress import ProtectedEgressPolicy
+from audit.web.protected_api import AgentEventRequest
 
-RESULT = object()
+RESULT = SimpleNamespace(alfa_checks=None)
 
 
 class _Page:
@@ -180,6 +187,28 @@ async def test_a_visit_that_ends_with_the_crash_is_no_result(fails: bool) -> Non
     assert await _nothing_runs_on(page)
 
 
+@pytest.mark.parametrize("ends_with", ["the crash", "its closed tab"])
+async def test_no_alfa_check_runs_on_for_a_page_given_up(ends_with: str) -> None:
+    """They run in the background, and a visit that ends hands them over. It can
+    also end after its tab was closed, when a check takes that for its own error."""
+    page = _Page()
+    check: asyncio.Task[Any] = asyncio.create_task(asyncio.sleep(60))
+
+    async def ends(_page: _Page) -> Any:
+        if ends_with == "the crash":
+            page.crash()
+        else:
+            page.stuck = True
+            with contextlib.suppress(asyncio.CancelledError, RuntimeError):
+                await page.evaluate("a check")
+        return SimpleNamespace(alfa_checks=AlfaPageChecks(load=check))
+
+    with pytest.raises(PageGivenUpError):
+        await _end(page, _start(page, ends))
+    assert await _nothing_runs_on(page)
+    assert check.cancelled()
+
+
 async def test_a_page_goes_on_when_only_a_frame_in_it_crashed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -240,3 +269,44 @@ async def test_a_tab_that_never_closes_does_not_hold_the_scan(
     with pytest.raises(PageGivenUpError, match="did not answer"):
         await _end(page, _start(page, _held))
     assert await _nothing_runs_on(page), "the check was cancelled until it ended"
+
+
+async def test_the_companion_goes_on_after_a_page_given_up() -> None:
+    """It asks for a new sign-in after every other page that does not load. After
+    this one that would not help: the next scan comes to the same page."""
+    site = "https://app.test/"
+    told: list[str] = []
+
+    class Fetcher(contextlib.AbstractAsyncContextManager["Fetcher"]):
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def fetch(self, url: str) -> FetchResult:
+            if url == f"{site}stuck":
+                raise PageGivenUpError("The page crashed.")
+            links = b'<a href="/stuck">One</a> <a href="/next">Two</a>'
+            return FetchResult(url, 200, "text/html", links, None)
+
+    class Service:
+        async def event(self, event_type: str, **sent: Any) -> None:
+            AgentEventRequest(event_type=event_type, **sent)  # What it would refuse, this does.
+            told.append(event_type)
+
+    work = SimpleNamespace(
+        seed_url=site,
+        approved_target_origins=(site,),
+        config={"rps": 1000},
+        index_hmac_key="0" * 64,
+        run_lease_id="x" * 24,
+        protection=SimpleNamespace(allow_local_ai=False),
+    )
+    session = SimpleNamespace(create_shared_js_fetcher=lambda **_: Fetcher())
+    crawler = _ProtectedBrowserCrawler(
+        session=cast(Any, session), work=cast(Any, work), client=cast(Any, Service())
+    )
+    crawler._target_policy = ProtectedEgressPolicy((site,), resolver=lambda _host: ("8.8.8.8",))
+
+    stats = await crawler.crawl()
+
+    assert (stats.pages_indexed, stats.pages_failed) == (2, 1)
+    assert told == ["companion.page_indexed", "companion.page_skipped", "companion.page_indexed"]

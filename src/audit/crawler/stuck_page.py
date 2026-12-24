@@ -108,6 +108,7 @@ async def visit_while_it_answers(
     page.on("crash", note_crash)
     visiting = _start(visit)
     watching = {_start(_until_silent(page)), _start(_until_crashed(page, crash))}
+    kept = False
     try:
         done, _ = await asyncio.wait({visiting, *watching}, return_when=asyncio.FIRST_COMPLETED)
         if visiting not in done:
@@ -115,6 +116,7 @@ async def visit_while_it_answers(
         if crashed and await _has_crashed(page):
             # The visit ended first: every check after the crash failed at once.
             raise PageGivenUpError(_CRASHED)
+        kept = True
         return visiting.result(), crashed
     finally:
         page.remove_listener("crash", note_crash)
@@ -122,6 +124,8 @@ async def visit_while_it_answers(
             watcher.cancel()
         if not visiting.done():
             await _end(visiting, page)
+        if not kept:
+            _stop_alfa(visiting)
 
 
 async def press_key(page: Page, key: str) -> None:
@@ -204,3 +208,15 @@ async def _end(visiting: asyncio.Task[FetchResult], page: Page) -> None:
             return
         visiting.cancel()
         await asyncio.wait({visiting}, timeout=0.1)
+
+
+def _stop_alfa(visiting: asyncio.Task[FetchResult]) -> None:
+    """Stop the Alfa checks in a result that nobody gets.
+
+    They run in the background, and a visit that ends hands them over with its
+    result. One that does not end stops them itself.
+    """
+    if visiting.done() and not visiting.cancelled() and visiting.exception() is None:
+        checks = visiting.result().alfa_checks
+        if checks is not None:
+            checks.cancel()
