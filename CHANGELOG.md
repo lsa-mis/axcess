@@ -502,11 +502,12 @@ merge.
 - A page whose code names an older encoding, such as ISO-8859-1 or Shift_JIS, is
   now read with the right letters. Before, a scan that uses the browser garbled
   accented and non-Latin letters in its title, alt text and links, and could miss
-  the pages behind such links.
+  the pages behind such links. Older reports keep the wrong letters until the
+  site is scanned again.
 - Fast scan: a page that is not in UTF-8 is now read with the right letters when
   only the server names its encoding, and a page in a Western European language
-  also when nothing does. Its links lose no letters. The page inspector shows
-  the right letters too: it showed wrong ones for every such page.
+  also when nothing does. Its links lose no letters. In new reports, the page
+  inspector shows the right letters too: it showed wrong ones for every such page.
 - Fix suggestions: on a page that still names an older encoding, the text around
   an element now reaches the AI model with the right letters.
 - The address of an image is now the one its own page has for it, on every
