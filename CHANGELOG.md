@@ -23,8 +23,10 @@ merge.
 - A file that a scanned site sent as an image can no longer run as a page in
   Axcess. Opened by its own address, a drawing (SVG) or a file that is not an
   image is downloaded instead.
-- When you scan a public website, nothing from your own network gets into the
-  report. A scan that starts on your own network works as before.
+- When you scan a public website, Axcess no longer loads addresses on your own
+  network that the site names, so they stay out of the report. A site that
+  changes where its name leads in the middle of a scan (DNS rebinding) can still
+  get past this. A scan that starts on your own network works as before.
 - A user name and password in a start address, as in
   `https://name:password@example.edu`, are no longer saved. Axcess keeps them in
   memory while it scans, and takes them out of older reports. Such a report can
@@ -36,10 +38,10 @@ merge.
 - The `axcess` command does in a terminal what the app window does, such as scan
   a site, change a status and save an export. In the desktop app, turn it on in
   Settings, under **Command and AI agents**. `axcess --help` lists all it can do.
-- AI agents can use Axcess too, with `axcess mcp`. `axcess mcp --help` prints the
-  line to give your agent. An agent may send what it reads to the company that
-  runs it. Reports made with a sign-in stay closed to the command and to agents
-  until you allow it, in the same place in Settings.
+- AI agents can use Axcess too, with `axcess mcp`. Type it in a terminal to see
+  the line to give your agent. An agent may send what it reads to the company
+  that runs it. Reports made with a sign-in stay closed to the command and to
+  agents until you allow it, in the same place in Settings.
 - Settings, **Workspace**: **Open first in the page inspector** chooses what
   is open above every page you inspect, such as **Manual review**. It starts
   as **Last one used**, which works as before.

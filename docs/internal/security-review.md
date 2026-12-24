@@ -3,10 +3,10 @@
 What Axcess is built from, what in it has a known security problem, and what
 to upgrade next.
 
-**Last checked:** 23 December 2026. Everything in the app's lock files, and the
-scan browser, again on 24 December, after their upgrades (d7197a38 and
-4d8a2c7f). **Next check:** January 2027. A GitHub issue opens each month as the
-reminder.
+**Last checked:** 24 December 2026, after the upgrades of that day (d7197a38 and
+4d8a2c7f). That covers the packages of the app and its scan browser. The rest is
+from 23 December. **Next check:** January 2027. A GitHub issue opens each month
+as the reminder.
 
 The lock files decide which versions Axcess uses. The versions below are a
 copy from those dates, made again at each review.
