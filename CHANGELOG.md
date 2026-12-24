@@ -445,8 +445,6 @@ merge.
 - Searching a report's images with text now looks only at that report's own
   pages. It also matched the alt text and the address the same file has in
   other reports.
-- Axcess in a browser (`make run`, or a server you share): after an update, the new
-  version opens. The browser could show the one it had kept, for days.
 - Page inspector: a page state whose name is very long opens. Axcess said that
   the report had no saved copy of it.
 - Rule check (axe): a page that loads axe itself is checked with Axcess's own
@@ -576,6 +574,8 @@ merge.
   site), there is no box, and the table under the toolbar says the link is
   off the screen and that pages often show such a link only with keyboard
   focus. Something else off the screen gets no box, and the table says so.
+- Axcess in a browser (`make run`, or a server you share): after an update, the new
+  version opens. The browser could show the one it had kept, for days.
 - Inspector: a flagged link that wraps onto two lines gets a ring on each
   line, with the number on the first. One box used to cover both lines and
   the words beside them.
